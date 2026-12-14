@@ -849,14 +849,31 @@ A host placement moves a session's **tools** and leaves the daemon here; `--migr
 letibot --migrate SESSION --to lab2x1     laptop  -> lab2x1
 letibot --migrate SESSION --to local      lab2x1  -> laptop
 letibot --migrate SESSION --to lubuntu1   lab2x1  -> lubuntu1   (relayed through here)
+letibot --migrate SESSION --to arangodb1 --tree there   a folder already on that box
 ```
 
 Four things move: **the session** (the store's rows through `store::transfer`, carried and read in with the
-same hash-chain check a resume makes), **the tree** (a `git bundle` of the source HEAD, cloned on the far side
-onto `remote/<short id>`; nothing uncommitted is carried), **the daemon** (`harnessd --session ID` on the
-destination, on the build the host already has when it is this one and otherwise built there from a bundle of
-this tree; `--build-timeout SECS` for a slow machine), and **the socket** (`ssh -N -L <local>:<remote>`,
-recorded beside the launcher's own daemon records so a head finds it where it finds any daemon).
+same hash-chain check a resume makes), **the workspace** (one of three ways, below), **the daemon**
+(`harnessd --session ID` on the destination, on the build the host already has when it is this one and otherwise
+built there from a bundle of this tree; `--build-timeout SECS` for a slow machine), and **the socket**
+(`ssh -N -L <local>:<remote>`, recorded beside the launcher's own daemon records so a head finds it where it finds
+any daemon).
+
+**The workspace goes one of three ways**, because not every workspace is a repository. `--tree git` bundles the
+source HEAD and checks it out on the far side onto `remote/<short id>`, carrying nothing uncommitted - the default
+for a repository, and the only way that can say *this is exactly that commit*. `--tree rsync` copies the folder
+itself with `rsync -a`, riding the connection's own ssh (the host table's key, flags and control socket), and
+leaves out `target/` and whatever the folder's own `.letibotignore` names; it is the default for a folder with no
+`.git`, which is a 3 GB data workspace rather than a checkout, and a host-to-host copy of one is relayed through
+here in two hops for the same reason the rows are. `--tree there` copies **nothing** and checks that the folder is
+already on that box - which is how an operator who keeps one folder at one path on two machines moves a session
+for the cost of the rows. The destination is `--host-path DIR`, defaulting to the same absolute path the source
+has (and, coming home, to the folder this session's row names here); the moved session's workspace row is
+rewritten to it, and a folder move has no branch to record. A move **back** of an `rsync`/`there` workspace
+copies nothing by default - this box's folder is the one it never lost, and overwriting it with the remote's bytes
+would be the verb's choice, not the operator's - so the move says so and offers `--tree rsync`. The way is chosen
+and checked **before** the session is stopped: a move that cannot place the workspace, or that finds no `rsync` on
+a box the copy would touch, refuses with the session still running.
 
 **Which build runs the session** is asked of the host before a byte moves, in one round trip: the commit of the
 build a previous move left in the migration root, and the answer of `$HOME/.local/bin/harnessd --version`, which
@@ -867,7 +884,11 @@ builds this tree there, and the reason is printed rather than left to be inferre
 version, nothing installed, or a daemon naming no commit — which is every install from before the stamp, and is
 not a match because two builds answer its `--version` with the same words. A match against the *installed*
 binary is deliberately not written to the root's `build-commit` marker: that file says what a move compiled, and
-a fleet upgrade must not be trusted through a marker written before it.
+a fleet upgrade must not be trusted through a marker written before it. **`--src` is asked for only at this
+step** - it is the tree a host is *compiled* from, so a host that already runs this build never needs one, and a
+box with the installed binary and no checkout is not refused for a flag whose answer would not be used. With no
+`--src`, no `$LETIBOT_SRC` and no tree above this binary, the commit is read from this binary's own build stamp
+(R546) for the comparison, and the refusal to build names `--src` as the missing thing.
 
 Exactly one copy is live, and the marker says which: a move marks the source `session.lives_on` rather than
 deleting it, so `--sessions` says *lives on lab2x1 since …*. The local store is the index of record, which is

@@ -33,6 +33,17 @@ struct Fixture {
 
 impl Fixture {
     fn new(name: &str) -> Fixture {
+        Fixture::build(name, false)
+    }
+
+    /// The same world with a workspace that is a PLAIN FOLDER rather than a checkout: the shape of
+    /// the operator's 3.1 GB planner folder, which has no repository in it and so cannot go as a
+    /// branch. `--tree rsync` and `--tree there` are about this fixture.
+    fn plain(name: &str) -> Fixture {
+        Fixture::build(name, true)
+    }
+
+    fn build(name: &str, plain: bool) -> Fixture {
         let root = std::env::temp_dir().join("letibot-rh4-tests").join(format!(
             "{name}-{}-{:?}",
             std::process::id(),
@@ -61,7 +72,11 @@ impl Fixture {
         f.write_hosts();
         f.write_fake_ssh();
         f.make_fake_source();
-        f.make_checkout();
+        if plain {
+            f.make_plain_folder();
+        } else {
+            f.make_checkout();
+        }
         f.make_remotes();
         // Resolved LAST, because a Mac's `/var` is a symlink to `/private/var` and the host's
         // side answers `pwd -P`: two spellings of one directory would fail every comparison.
@@ -107,6 +122,11 @@ impl Fixture {
     /// The same fake, with a prelude - how a test makes a host misbehave. `prelude` runs before
     /// the command is dispatched, so a `sleep 300` there is a host that has stopped answering and an
     /// `exit 255` is one whose connection went away.
+    ///
+    /// The remote command is `"$*"`, joined - which is what real ssh does with it, and the shape a
+    /// multi-word one needs (`rsync --server -logDtpr… . /path`). And `-l` is skipped as an option
+    /// WITH its argument, because rsync names the login that way rather than as `user@host`: without
+    /// it the fake takes `dead` for the target and hands `lab2x1 rsync --server …` to a shell.
     fn write_fake_ssh_with(&self, prelude: &str) {
         // `[ $# -eq 0 ] && exit 0` first: `write_stub`'s probe runs this with no arguments, and
         // the prelude is how a test makes a host misbehave - a `sleep 300` run by the probe would
@@ -118,7 +138,7 @@ impl Fixture {
                  case \" $* \" in *\" -N \"*) exit 0 ;; esac\n\
                  while [ $# -gt 0 ]; do\n\
                    case \"$1\" in\n\
-                     -i|-o|-L|-F) shift 2 ;;\n\
+                     -i|-o|-L|-F|-l) shift 2 ;;\n\
                      -*) shift ;;\n\
                      *) break ;;\n\
                    esac\n\
@@ -126,7 +146,7 @@ impl Fixture {
                  {prelude}\
 \
                  target=\"$1\"; shift\n\
-                 cmd=\"$1\"\n\
+                 cmd=\"$*\"\n\
                  HOME=\"$LETIBOT_FAKE_REMOTES/${{target#*@}}\"\n\
                  export HOME\n\
                  mkdir -p \"$HOME/bin\"\n\
@@ -161,6 +181,31 @@ impl Fixture {
             &["commit", "-q", "-m", "the session's tree"],
         );
         std::fs::write(self.checkout.join("uncommitted.txt"), "left behind\n").unwrap();
+    }
+
+    /// A workspace that is a folder, not a repository: files that must travel, a build directory
+    /// that must not, and a `.letibotignore` naming one more thing to leave out.
+    fn make_plain_folder(&self) {
+        std::fs::create_dir_all(self.checkout.join("target")).unwrap();
+        std::fs::create_dir_all(self.checkout.join("scratch")).unwrap();
+        std::fs::create_dir_all(self.checkout.join("data")).unwrap();
+        std::fs::write(self.checkout.join("plan.md"), "# the plan\n").unwrap();
+        std::fs::write(self.checkout.join("data/notes.txt"), "notes\n").unwrap();
+        std::fs::write(
+            self.checkout.join("target/build.o"),
+            "an object file that must not travel\n",
+        )
+        .unwrap();
+        std::fs::write(
+            self.checkout.join("scratch/big.bin"),
+            "scratch, also not wanted\n",
+        )
+        .unwrap();
+        std::fs::write(
+            self.checkout.join(".letibotignore"),
+            "# what a copy leaves out\nscratch/\n",
+        )
+        .unwrap();
     }
 
     /// A session with three rows, a todo, a job and a mode - enough that a table the transfer
@@ -329,6 +374,23 @@ impl Fixture {
         for (k, v) in self.env() {
             cmd.env(k, v);
         }
+        cmd.output().expect("the migration verb ran")
+    }
+
+    /// The same verb with NO tree to build from - the laptop with an installed `letibot` and no
+    /// checkout, which is the case that must not be refused when the host already runs this build.
+    /// An empty `$LETIBOT_SRC` is how the fixture says "none": the test binary itself sits under a
+    /// target dir that could otherwise be walked up into a checkout, and an empty variable is what
+    /// a shell means by unsetting one.
+    fn migrate_without_src(&self, args: &[&str]) -> Output {
+        let mut cmd = letibot_testenv::command(env!("CARGO_BIN_EXE_letibot-multi"));
+        cmd.arg("--migrate").args(args);
+        for (k, v) in self.env() {
+            if k != "LETIBOT_SRC" {
+                cmd.env(k, v);
+            }
+        }
+        cmd.env("LETIBOT_SRC", "");
         cmd.output().expect("the migration verb ran")
     }
 
@@ -863,4 +925,331 @@ fn a_step_that_never_answers_is_killed_at_its_bound() {
         None,
         "nothing was moved, and no marker says otherwise"
     );
+}
+
+// --- a workspace that is a folder, not a repository -------------------------------------------
+
+/// A copy needs `rsync`, and a box without it proves nothing about one: the tests that copy skip,
+/// loudly, rather than failing on a machine that has never had rsync.
+fn have_rsync() -> bool {
+    std::process::Command::new("sh")
+        .args(["-c", "command -v rsync >/dev/null 2>&1"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// Whether `--src` would find a tree by walking up from this test's binary - which it does not on a
+/// target dir on its own disk, and does in a worktree that builds in place. The half of a test that
+/// needs "no tree anywhere above me" can only be run when this says no.
+fn a_default_src_is_above_the_binary() -> bool {
+    let mut dir = Path::new(env!("CARGO_BIN_EXE_letibot-multi"))
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    for _ in 0..4 {
+        if dir.join("crates/harnessd").is_dir() && dir.join("Cargo.toml").is_file() {
+            return true;
+        }
+        let Some(parent) = dir.parent() else { break };
+        dir = parent.to_path_buf();
+    }
+    false
+}
+
+/// A workspace with no `.git` in it has no HEAD to carry, so `--tree rsync` is what moves it: the
+/// copy lands where `--host-path` says, and the excludes - `target/` always, and whatever the
+/// folder's own `.letibotignore` names - are what did NOT arrive.
+#[test]
+fn a_plain_folder_moves_with_rsync_and_lands_where_the_host_path_says() {
+    if !have_rsync() {
+        eprintln!("skipping: this box has no rsync to copy with");
+        return;
+    }
+    let f = Fixture::plain("folder-rsync");
+    let dest = f.remotes.join("lab2x1").join("planner-loop");
+    let out = f.migrate(&[
+        SESSION,
+        "--to",
+        "lab2x1",
+        "--host-path",
+        &dest.display().to_string(),
+    ]);
+    let text = said(&out);
+    let log = f.ssh_log();
+    assert!(out.status.success(), "the move failed: {text}");
+    assert!(
+        text.contains("is not a git repository"),
+        "the verb says why this is not a branch: {text}"
+    );
+    assert!(text.contains("rsync"), "and which way it went: {text}");
+    assert!(
+        text.contains("leaving out target/, scratch/"),
+        "what the copy leaves out is said: {text}"
+    );
+
+    // The folder arrived, minus what a copy leaves out.
+    assert!(
+        dest.join("plan.md").is_file(),
+        "the workspace landed at {}: {text}",
+        dest.display()
+    );
+    assert!(
+        dest.join("data/notes.txt").is_file(),
+        "a subdirectory travels"
+    );
+    assert!(dest.join(".letibotignore").is_file());
+    assert!(
+        !dest.join("target/build.o").exists(),
+        "a build directory is rebuilt where it lands, not copied"
+    );
+    assert!(
+        !dest.join("scratch/big.bin").exists(),
+        "`.letibotignore` named `scratch/` and the copy left it out"
+    );
+    // The copy rode this connection's own ssh - it is not a bare `rsync -e ssh` that would ignore
+    // the host table's key, flags and control socket.
+    assert!(
+        log.contains("rsync --server"),
+        "rsync dialled through the fake ssh:\n{log}"
+    );
+
+    // The host's row names the folder the session works in there. A folder move has no placement
+    // under the migration root, because that shape is a git one and this is not a git workspace.
+    let there = Store::open(&f.remote_store("lab2x1")).unwrap();
+    let row = there.session(SESSION).unwrap().expect("the row moved");
+    assert_eq!(row.workspace_root, dest.display().to_string());
+    assert_eq!(f.remote_lives_on("lab2x1"), Some(None), "{text}");
+    assert_eq!(f.local_lives_on().as_deref(), Some("lab2x1"));
+    // And the record has no branch, because a folder has none.
+    let body = std::fs::read_to_string(f.record()).unwrap();
+    assert!(body.contains("\"branch\": \"\""), "a folder move: {body}");
+    let started = log
+        .lines()
+        .find(|l| l.contains("harnessd --workspace"))
+        .expect("a daemon was started on the host");
+    assert!(started.contains("planner-loop"), "{started}");
+}
+
+/// A folder asked to go as a branch is refused, and the refusal is the report's own sentence with
+/// the two ways that DO fit a folder named in it: the verb does not quietly copy instead of what
+/// the operator asked for, because `--tree git` is a claim about a commit that a folder cannot make.
+#[test]
+fn a_folder_asked_to_go_as_a_branch_is_refused_with_the_two_ways_that_fit() {
+    let f = Fixture::plain("folder-as-git");
+    let out = f.migrate(&[SESSION, "--to", "lab2x1", "--tree", "git"]);
+    let text = said(&out);
+    assert!(
+        !out.status.success(),
+        "a folder has no HEAD, and `--tree git` asks for one: {text}"
+    );
+    assert!(
+        text.contains("is not a git repository, so there is no HEAD to carry"),
+        "the refusal says what is missing: {text}"
+    );
+    assert!(
+        text.contains("--tree rsync") && text.contains("--tree there"),
+        "{text}"
+    );
+    assert_eq!(f.local_lives_on(), None, "nothing was moved: {text}");
+}
+
+/// `--tree git` and `--host-path` together name two placements for one checkout, and neither wins:
+/// a git move lands where it puts a checkout. The refusal says which flag to drop.
+#[test]
+fn a_host_path_and_a_branch_are_two_placements_and_are_refused_together() {
+    let f = Fixture::new("git-and-host-path");
+    let dest = f.remotes.join("lab2x1").join("somewhere-else");
+    let out = f.migrate(&[
+        SESSION,
+        "--to",
+        "lab2x1",
+        "--tree",
+        "git",
+        "--host-path",
+        &dest.display().to_string(),
+    ]);
+    let text = said(&out);
+    assert!(!out.status.success(), "one placement, not two: {text}");
+    assert!(
+        text.contains("--host-path") && text.contains("--tree git"),
+        "the refusal names both flags it cannot use together: {text}"
+    );
+    assert_eq!(f.local_lives_on(), None, "nothing was moved: {text}");
+}
+
+/// The other shape of the same fact: an operator who keeps one folder at one path on two boxes, so
+/// the workspace is ALREADY there. `--tree there` copies nothing, checks the path, and moves the
+/// rows - which is what a 3.1 GB folder costs when it does not have to be copied.
+#[test]
+fn a_folder_already_on_the_host_moves_with_there_and_copies_nothing() {
+    let f = Fixture::plain("folder-there");
+    let dest = f.remotes.join("lab2x1").join("planner-loop");
+    std::fs::create_dir_all(&dest).unwrap();
+    std::fs::write(dest.join("the-hosts-own.txt"), "written on the host\n").unwrap();
+
+    let out = f.migrate(&[
+        SESSION,
+        "--to",
+        "lab2x1",
+        "--tree",
+        "there",
+        "--host-path",
+        &dest.display().to_string(),
+    ]);
+    let text = said(&out);
+    assert!(out.status.success(), "the move failed: {text}");
+    assert!(
+        text.contains("already a folder on `lab2x1`"),
+        "the verb says it copied nothing: {text}"
+    );
+    assert!(
+        dest.join("the-hosts-own.txt").is_file(),
+        "the host's own file is untouched"
+    );
+    assert!(
+        !dest.join("plan.md").exists(),
+        "`there` copies nothing over the folder it was given: {text}"
+    );
+    assert!(
+        !f.ssh_log().contains("rsync --server"),
+        "no copy ran at all:\n{}",
+        f.ssh_log()
+    );
+
+    let there = Store::open(&f.remote_store("lab2x1")).unwrap();
+    let row = there.session(SESSION).unwrap().expect("the row moved");
+    assert_eq!(row.workspace_root, dest.display().to_string());
+    assert_eq!(f.remote_lives_on("lab2x1"), Some(None), "{text}");
+    assert_eq!(f.local_lives_on().as_deref(), Some("lab2x1"));
+}
+
+/// No `--host-path` means the SAME absolute path on the other box, which is exactly how a folder
+/// session is usually kept: one path, two machines.
+#[test]
+fn there_without_a_host_path_means_the_same_absolute_path() {
+    let f = Fixture::plain("there-default");
+    let out = f.migrate(&[SESSION, "--to", "lab2x1", "--tree", "there"]);
+    let text = said(&out);
+    assert!(out.status.success(), "the move failed: {text}");
+    let there = Store::open(&f.remote_store("lab2x1")).unwrap();
+    let row = there.session(SESSION).unwrap().expect("the row moved");
+    assert_eq!(
+        row.workspace_root,
+        f.checkout.display().to_string(),
+        "the host's row names the same path the source has: {text}"
+    );
+}
+
+/// A path that is not on the host is refused BY NAME, and before the session is stopped: a move
+/// that cannot place the workspace has no business interrupting the conversation that is running.
+#[test]
+fn there_naming_a_path_that_is_not_on_the_host_is_refused_and_the_path_is_named() {
+    let f = Fixture::plain("there-missing");
+    let dest = f.remotes.join("lab2x1").join("nowhere-at-all");
+    let out = f.migrate(&[
+        SESSION,
+        "--to",
+        "lab2x1",
+        "--tree",
+        "there",
+        "--host-path",
+        &dest.display().to_string(),
+    ]);
+    let text = said(&out);
+    assert!(
+        !out.status.success(),
+        "a folder that is not on the host must not move a session: {text}"
+    );
+    assert!(
+        text.contains("nowhere-at-all"),
+        "the refusal names the path it looked for: {text}"
+    );
+    assert!(
+        text.contains("--tree rsync"),
+        "and the way that would put it there: {text}"
+    );
+    assert!(text.contains("Nothing was moved"), "{text}");
+    // Nothing happened at all - not even the marker, and the session was never shut.
+    assert_eq!(
+        f.local_lives_on(),
+        None,
+        "the session still lives here: {text}"
+    );
+    assert!(
+        !f.remote_store("lab2x1").is_file(),
+        "no rows were written to the host"
+    );
+    assert!(!f.record().exists(), "and no record was left here");
+    let log = f.ssh_log();
+    assert!(
+        !log.contains("--mark"),
+        "the source was never marked:\n{log}"
+    );
+    assert!(
+        !log.contains("harnessd --workspace"),
+        "and no daemon was started:\n{log}"
+    );
+}
+
+/// `--src` is asked for only when a build is actually needed. A host that already runs this build
+/// needs no tree, so a box with an installed binary and no checkout moves; a host that does not run
+/// it is still told that a tree is what is missing.
+#[test]
+fn no_src_is_asked_when_the_host_already_runs_this_build() {
+    let stamp = letibot_bridge::exe_stamp::mine().to_string();
+    let Some(commit) = stamp
+        .split_once('+')
+        .map(|(_, c)| c.to_string())
+        .filter(|c| c.len() >= 7 && c.chars().all(|ch| ch.is_ascii_hexdigit()))
+    else {
+        eprintln!("skipping: this binary's build stamp names no commit ({stamp})");
+        return;
+    };
+    let f = Fixture::new("no-src");
+    f.install_harnessd(
+        "lab2x1",
+        &format!("harnessd {} {commit}", env!("CARGO_PKG_VERSION")),
+    );
+    let out = f.migrate_without_src(&[SESSION, "--to", "lab2x1"]);
+    let text = said(&out);
+    assert!(
+        out.status.success(),
+        "a host that runs this build needs no tree: {text}"
+    );
+    assert!(
+        text.contains("using the host's installed harnessd"),
+        "the host's own binary is what runs it: {text}"
+    );
+    assert!(
+        !text.contains("--src"),
+        "a flag whose answer would not be used was not asked for: {text}"
+    );
+    assert!(
+        !f.ssh_log().contains("cargo build"),
+        "and nothing was compiled:\n{}",
+        f.ssh_log()
+    );
+    assert_eq!(f.remote_lives_on("lab2x1"), Some(None), "{text}");
+
+    // The same box, a host that does NOT run this build: now the tree is needed, and the refusal
+    // says that instead of pretending it could compile from nothing. Skipped when this binary has a
+    // checkout above it, because then `--src` has a default and no refusal is owed.
+    if a_default_src_is_above_the_binary() {
+        eprintln!("skipping the half that needs no tree above the binary: one is above it");
+        return;
+    }
+    let g = Fixture::new("no-src-build");
+    let out = g.migrate_without_src(&[SESSION, "--to", "lab2x1"]);
+    let text = said(&out);
+    assert!(
+        !out.status.success(),
+        "a build with no tree cannot happen, so the verb says so: {text}"
+    );
+    assert!(
+        text.contains("--src"),
+        "the refusal names the flag it needs: {text}"
+    );
+    assert!(text.contains("Nothing was moved"), "{text}");
+    assert_eq!(g.local_lives_on(), None, "the session is where it was");
 }

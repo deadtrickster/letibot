@@ -13,7 +13,7 @@
 //! | what | how |
 //! |---|---|
 //! | the session | the store's rows, out of `letibot_tokencore::store::transfer` into a file, carried, and read in - with the same hash-chain check a resume makes |
-//! | the tree | `git bundle` of the source checkout's `HEAD`, cloned on the far side onto a branch `remote/<short id>`; nothing uncommitted is carried and the list of what was left behind is printed |
+//! | the tree | three ways, by what the workspace IS: `git` bundles the source checkout's `HEAD` and clones it on the far side onto a branch `remote/<short id>` (nothing uncommitted is carried, and the list of what was left behind is printed); `rsync` copies a plain folder that is no repository; `there` copies nothing, because the folder is already on that box |
 //! | the daemon | `harnessd --session ID` on the destination, built there from a bundle of this tree at this commit (`cargo build --release --offline`) |
 //! | the socket | `ssh -N -L <local>:<remote>`, recorded beside the launcher's own daemon records so a head finds it where it finds any daemon |
 //!
@@ -51,7 +51,9 @@
 //! # Remote tools are a different thing
 //!
 //! Remote sessions run a session's TOOLS on a host with the daemon staying here; this moves the
-//! daemon. They share `hosts.toml` and the git layout `root/<repo>/<short id>`.
+//! daemon. They share `hosts.toml` and the git layout `root/<repo>/<short id>` - which is a
+//! placement, and a folder moved with `--tree rsync` or `--tree there` does not live in it: the
+//! workspace stays at the path its operator keeps it at, on both boxes.
 
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -72,6 +74,7 @@ use letibot_tools::remote::{Host, Hosts, Paths, Ssh};
 use letibot_tools::rpc::{Outcome, Retried};
 
 use letibot_bridge::daemon as bridge_daemon;
+use letibot_bridge::exe_stamp;
 
 /// The name `local` has in this vocabulary - it is an endpoint like any other, and the marker
 /// column spells it the way a host is spelled.
@@ -84,7 +87,9 @@ pub const QUIESCE_PATIENCE: Duration = Duration::from_secs(60);
 
 /// How long the far side's `cargo build` is given, when the operator does not say. Thirty
 /// minutes: every other step on a host belongs inside `STEP_BOUND`, while a cold `cargo build
-/// --release` of this tree is tens of minutes. `--build-timeout SECS` is the door for more.
+/// --release` of this tree is tens of minutes. `--build-timeout SECS` is the door for more, and
+/// it is also the bound on a folder copy ([`Tree::Rsync`]), which is the other step whose length
+/// is the machine's and the link's rather than ours.
 pub const BUILD_BOUND: Duration = Duration::from_secs(30 * 60);
 
 /// How often a running build says the last thing it said. Ten seconds: long enough not to fill a
@@ -491,6 +496,38 @@ impl Endpoint {
         ));
         Ok(())
     }
+
+    /// The transport rsync dials with: this connection's own ssh program and every flag letibot's
+    /// ssh runs with - `-F /dev/null`, letibot's own known hosts, one multiplexed master, one
+    /// identity ([`letibot_tools::remote::flags`]). rsync splits the string on spaces and honours
+    /// quotes, so EVERY token is quoted: a `ControlPath` is one token and an unquoted one with a
+    /// space in it would be two, on a machine that then dials somewhere else.
+    fn rsync_transport(&self) -> Result<String, String> {
+        let ssh = self.ssh.as_ref().ok_or_else(|| {
+            format!(
+                "`{}` has no ssh connection to carry a folder copy",
+                self.name
+            )
+        })?;
+        let mut tokens = Vec::new();
+        for token in std::iter::once(ssh.program().display().to_string()).chain(ssh.flags()) {
+            tokens.push(sh_quote(&token)?);
+        }
+        Ok(tokens.join(" "))
+    }
+
+    /// A path on this endpoint the way rsync spells a remote one: `user@host:/path`. The path is
+    /// not quoted here - rsync quotes what it hands to the remote shell, and quoting it twice is
+    /// how a path arrives with two pairs of marks around it.
+    fn rsync_spec(&self, path: &str) -> Result<String, String> {
+        let ssh = self.ssh.as_ref().ok_or_else(|| {
+            format!(
+                "`{}` has no ssh connection to carry a folder copy",
+                self.name
+            )
+        })?;
+        Ok(format!("{}:{}", ssh.destination(), path))
+    }
 }
 
 fn sanitize(name: &str) -> String {
@@ -651,6 +688,114 @@ fn same_commit(a: &str, b: &str) -> bool {
 }
 
 // -------------------------------------------------------------------------------------------
+// Which way the tree goes
+// -------------------------------------------------------------------------------------------
+
+/// How the workspace gets to the other box. Three answers, because there are three kinds of
+/// workspace and one verb: a repository has a HEAD worth carrying, a plain folder has nothing but
+/// its bytes, and a workspace the operator keeps at one path on two boxes needs neither - the copy
+/// on the far side is theirs, put there by whatever put it there, and the move has no business
+/// overwriting it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tree {
+    /// A `git bundle` of `HEAD`, cloned on the far side onto `remote/<short id>`. The default for
+    /// a repository, and the only way a branch crosses.
+    Git,
+    /// `rsync -a` over the same ssh every other step uses. The default for a folder that is not a
+    /// repository: it has no HEAD, so its bytes are what there is to carry.
+    Rsync,
+    /// Nothing: the folder is already on the destination. The path is checked there and the row is
+    /// rewritten to it. This is also what a move home does by default, because the folder a session
+    /// comes home to is the one this box never lost.
+    There,
+}
+
+impl Tree {
+    /// The flag's word, or a refusal that says what each word means - so a typo is answered by the
+    /// choice the operator was trying to make.
+    fn parse(word: &str) -> Result<Tree, String> {
+        match word {
+            "git" => Ok(Tree::Git),
+            "rsync" => Ok(Tree::Rsync),
+            "there" => Ok(Tree::There),
+            other => Err(format!(
+                "--tree {other} is not a way to move a tree: `git` bundles a repository's HEAD, \
+                 `rsync` copies a plain folder, `there` says the folder is already on the other \
+                 box and copies nothing."
+            )),
+        }
+    }
+}
+
+/// Which way when the operator did not say. A repository's HEAD is a branch, and `git` is the only
+/// way that carries it. A plain folder has no HEAD, so it is copied - except on the way home, where
+/// the destination is the folder this box still has and a copy over it would be a verb discarding
+/// the operator's own bytes for a remote one. `--tree rsync` is what says otherwise.
+fn decide_tree(source_is_repo: bool, going_home: bool) -> Tree {
+    match (source_is_repo, going_home) {
+        (true, _) => Tree::Git,
+        (false, true) => Tree::There,
+        (false, false) => Tree::Rsync,
+    }
+}
+
+/// What a folder copy leaves out: `target/` - gigabytes, and rebuilt where it lands - and anything
+/// the workspace's own `.letibotignore` names. `.git` is NOT in the list: a folder that is no
+/// repository has none to exclude, and one that is a repository moved with `--tree rsync` on
+/// purpose keeps its history, which is the only reason to choose `rsync` for it.
+fn rsync_excludes(ignore: &str) -> Vec<String> {
+    let mut out = vec!["target/".to_string()];
+    out.extend(letibotignore_lines(ignore));
+    out
+}
+
+/// The `.letibotignore` at a workspace's root as rsync exclude patterns: one per line, blanks and
+/// `#` comments dropped, each pattern kept exactly as written - `build/` means "a directory named
+/// build" in rsync's own language and that is not this verb's business to rewrite.
+fn letibotignore_lines(text: &str) -> Vec<String> {
+    text.lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The rsync argv for one folder copy: a trailing slash on BOTH names, which is how rsync means
+/// "the contents of this directory, into that one", so the destination directory IS the workspace
+/// rather than a directory nested inside it. `--rsh` is this connection's own ssh with every flag
+/// letibot's ssh carries, so the copy multiplexes over the same master as the rows do instead of
+/// opening a second handshake to the same box.
+fn rsync_argv(transport: &str, from: &str, to: &str, excludes: &[String]) -> Vec<String> {
+    let mut argv = vec!["-a".to_string(), "--rsh".to_string(), transport.to_string()];
+    for pattern in excludes {
+        argv.push(format!("--exclude={pattern}"));
+    }
+    argv.push(with_slash(from));
+    argv.push(with_slash(to));
+    argv
+}
+
+/// Exactly one trailing `/`. A workspace path spelled without one by the operator, the store or
+/// `--host-path` is the same directory, and rsync reads the slash as the whole difference between
+/// copying a folder and copying into it.
+fn with_slash(path: &str) -> String {
+    if path.ends_with('/') {
+        path.to_string()
+    } else {
+        format!("{path}/")
+    }
+}
+
+/// A build stamp's commit half: `exe_stamp` carries `v<version>+<commit>`, and the commit is the
+/// thing a host's installed `harnessd` is compared with. `None` for the `+unknown` of a build made
+/// from an archive with no `.git`, which names no build and proves nothing - the same rule that
+/// refuses a host daemon naming no commit.
+fn commit_in_stamp(stamp: &str) -> Option<String> {
+    let sha = stamp.split_once('+')?.1;
+    (sha.len() >= 7 && sha.chars().all(|c| c.is_ascii_hexdigit())).then(|| sha.to_string())
+}
+
+// -------------------------------------------------------------------------------------------
 // The move
 // -------------------------------------------------------------------------------------------
 
@@ -691,8 +836,16 @@ pub struct Move {
     /// said (`--build-timeout`). A field rather than a constant read at the call, because a test
     /// that watched a real build would not be a test.
     pub build_bound: Duration,
-    /// The tree this build came from: what is bundled and built on the destination.
-    pub src: PathBuf,
+    /// The tree to build on a host: what is bundled and compiled there. `None` is not an error -
+    /// it is a box with no checkout above the installed binary - and it is asked for only when a
+    /// build is actually needed, because a host that already runs this build needs no tree at all.
+    pub src: Option<PathBuf>,
+    /// How the workspace gets to the other box, or `None` for "whatever this folder is": a
+    /// repository goes as a branch, a plain folder as a copy ([`Tree`]).
+    pub tree: Option<Tree>,
+    /// Where the workspace lives on the destination, when the operator named it. Otherwise the same
+    /// absolute path there - and on a move home, the folder this session's row names here.
+    pub host_path: Option<String>,
 }
 
 impl Move {
@@ -732,6 +885,10 @@ impl Move {
             }
         ));
 
+        // The tree's way, decided and checked BEFORE the session is shut: a move that cannot place
+        // the workspace has no business stopping the one that is running.
+        let tree = self.plan_tree(&facts, say)?;
+
         // Quiesce and shut, before anything is copied. What the copy is worth is exactly what
         // the quiet of this moment is worth.
         self.quiesce_and_shut(&facts, say)?;
@@ -745,7 +902,7 @@ impl Move {
 
         // The tree, then the rows: a session whose workspace did not arrive would open onto a
         // folder nobody has, and its rows would describe work in a directory that is not there.
-        let landed = self.move_tree(&facts, say)?;
+        let landed = self.move_tree(tree, &facts, say)?;
         let transfer = self.export(&from)?;
         say(&format!(
             "{}: {} transcript(s), {} item(s), {} todo(s), {} job(s), {} decision(s)",
@@ -882,8 +1039,287 @@ impl Move {
 
     // --- the tree -----------------------------------------------------------------------
 
+    /// Which way the tree goes, and the two things about a folder worth knowing before the session
+    /// is shut rather than after: that a path `--tree there` promises is on the far box, and that
+    /// every box a copy touches has an `rsync` on it. A refusal that arrives here costs the
+    /// operator nothing; the same refusal after `quiesce_and_shut` has stopped their conversation.
+    fn plan_tree(&self, facts: &Facts, say: &mut Say<'_>) -> Result<Tree, String> {
+        let tree = match self.tree {
+            Some(t) => t,
+            None => {
+                let repo = self.is_repo(&facts.workspace)?;
+                let tree = decide_tree(repo, self.to.is_local());
+                if !repo {
+                    say(&format!(
+                        "{} is not a git repository, so the workspace {}",
+                        facts.workspace,
+                        match tree {
+                            Tree::There =>
+                                "is taken as already here (`--tree there`); say \
+                                            `--tree rsync` to copy it over this box's folder",
+                            _ =>
+                                "goes as a copy of the folder (`--tree rsync`); say `--tree \
+                                 there` if it is already on that box",
+                        }
+                    ));
+                }
+                tree
+            }
+        };
+        if tree == Tree::Git {
+            if self.host_path.is_some() {
+                return Err(
+                    "--host-path names nothing for `--tree git`: a git move lands where the move \
+                     puts a checkout - `<root>/<repo>/<short>` on a host, and the folder the row \
+                     names coming home. Drop one of the two flags."
+                        .to_string(),
+                );
+            }
+            return Ok(tree);
+        }
+        let dest = self.folder_destination(facts)?;
+        self.check_folder(tree, &dest)?;
+        Ok(tree)
+    }
+
+    /// Is this path a git work tree ON ITS ENDPOINT - the box the workspace is on, not this one.
+    /// One read, and it decides both the tree's way and whether `git` is possible at all.
+    fn is_repo(&self, path: &str) -> Result<bool, String> {
+        let ws = sh_quote(path)?;
+        let inside = self.from.read_step(&format!(
+            "cd {ws} 2>/dev/null && git rev-parse --is-inside-work-tree 2>/dev/null || true"
+        ))?;
+        Ok(inside.trim() == "true")
+    }
+
+    /// The workspace's path on the destination: `--host-path` when the operator named one; on a
+    /// move home, the folder this session's row names HERE, which is the one they were working in
+    /// when it left; and otherwise the SAME absolute path the source has - the shape of a workspace
+    /// an operator keeps at one path on two boxes, which is what a folder session usually is.
+    fn folder_destination(&self, facts: &Facts) -> Result<String, String> {
+        if let Some(p) = &self.host_path {
+            return Ok(p.clone());
+        }
+        if self.to.is_local() {
+            let store = open_store(Path::new(&self.to.store), Some(&self.session))
+                .map_err(|e| format!("opening {}: {e}", self.to.store))?;
+            return store
+                .session_workspace(&self.session)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| {
+                    format!(
+                        "this store has no row for {}, so there is no folder here to open it in. \
+                         Name one with --host-path DIR.",
+                        self.session
+                    )
+                });
+        }
+        Ok(facts.workspace.clone())
+    }
+
+    /// The folder-mode checks, on the destination and on the boxes a copy would run across.
+    fn check_folder(&self, tree: Tree, dest: &str) -> Result<(), String> {
+        if tree == Tree::There {
+            let at = self.to.read_step(&format!(
+                "test -d {} && echo yes || echo no",
+                sh_quote(dest)?
+            ))?;
+            if at.trim() != "yes" {
+                return Err(format!(
+                    "{dest} is not a directory on `{}`, and `--tree there` copies nothing, so the \
+                     session would open onto a folder nobody has. Nothing was moved - put the \
+                     folder there, or move it with `--tree rsync`, which copies it.",
+                    self.to.name
+                ));
+            }
+            return Ok(());
+        }
+        // A copy needs an `rsync` on every box it touches, and rsync's own failure about a missing
+        // remote one names neither the box nor the fix.
+        for endpoint in self.copy_ends() {
+            let has =
+                endpoint.read_step("command -v rsync >/dev/null 2>&1 && echo yes || echo no")?;
+            if has.trim() != "yes" {
+                return Err(format!(
+                    "`{}` has no rsync, so a workspace folder cannot be copied {}. Nothing was \
+                     moved - install rsync there, or use `--tree there` if the folder is already \
+                     at its path.",
+                    endpoint.name,
+                    if endpoint.name == self.to.name {
+                        "to it"
+                    } else {
+                        "from it"
+                    }
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The boxes a folder copy needs an `rsync` on: this one, because the copy is driven from here
+    /// in every direction, plus each endpoint that is not this one. A host-to-host hop is relayed,
+    /// so that is three.
+    fn copy_ends(&self) -> Vec<&Endpoint> {
+        let mut ends = vec![&self.local];
+        if !self.from.is_local() {
+            ends.push(&self.from);
+        }
+        if !self.to.is_local() {
+            ends.push(&self.to);
+        }
+        ends
+    }
+
+    /// The tree, however it goes: as a branch, as a copy of a folder, or not at all.
+    fn move_tree(&self, tree: Tree, facts: &Facts, say: &mut Say<'_>) -> Result<Landed, String> {
+        match tree {
+            Tree::Git => self.move_checkout(facts, say),
+            tree => self.move_folder(tree, facts, say),
+        }
+    }
+
+    /// A workspace that is a folder rather than a checkout: copied, or already there. There is no
+    /// branch to name, so `Landed` carries an empty one and the row on the destination points at
+    /// the folder itself.
+    fn move_folder(&self, tree: Tree, facts: &Facts, say: &mut Say<'_>) -> Result<Landed, String> {
+        let dest = self.folder_destination(facts)?;
+        match tree {
+            Tree::There if self.to.is_local() => say(&format!(
+                "{dest}: this box still has the folder, so nothing was copied back and the copy on \
+                 `{}` stays as it is. `--tree rsync` copies it home over the top of this one.",
+                self.from.name
+            )),
+            Tree::There => say(&format!(
+                "{dest} is already a folder on `{}` — nothing was copied, and the copy on `{}` is \
+                 untouched.",
+                self.to.name, self.from.name
+            )),
+            _ => self.copy_folder(&facts.workspace, &dest, say)?,
+        }
+        Ok(Landed {
+            workspace: dest,
+            branch: String::new(),
+        })
+    }
+
+    /// The folder copy, in whichever direction this move is: here to a host, a host to here, or
+    /// host to host relayed through here - the same reason the rows are relayed, that a pipe
+    /// between two hosts is a thing that fails where neither side's refusals describe it.
+    fn copy_folder(&self, from: &str, to: &str, say: &mut Say<'_>) -> Result<(), String> {
+        let excludes = rsync_excludes(&self.ignore_file(from)?);
+        say(&format!(
+            "copying {} ({} KiB) to `{}` with rsync, leaving out {} - a large folder takes minutes, \
+             and `--build-timeout SECS` is the bound on it.",
+            from,
+            self.source_kib(from),
+            self.to.name,
+            excludes.join(", ")
+        ));
+        let began = Instant::now();
+        if self.from.is_local() || self.to.is_local() {
+            let (src, dst, through) = if self.to.is_local() {
+                (self.from.rsync_spec(from)?, to.to_string(), &self.from)
+            } else {
+                (from.to_string(), self.to.rsync_spec(to)?, &self.to)
+            };
+            self.run_rsync(through, &src, &dst, &excludes, say)?;
+        } else {
+            let staging = temp_path("folder")?;
+            std::fs::create_dir_all(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
+            let here = staging.display().to_string();
+            say(&format!(
+                "  host to host: through {} here, then on to `{}`",
+                here, self.to.name
+            ));
+            let pulled = self.from.rsync_spec(from)?;
+            self.run_rsync(&self.from, &pulled, &here, &excludes, say)?;
+            let onward = self.to.rsync_spec(to)?;
+            self.run_rsync(&self.to, &here, &onward, &excludes, say)?;
+            let _ = std::fs::remove_dir_all(&staging);
+        }
+        // The copy is what the session opens, so it has to be there before the row points at it.
+        let at = self
+            .to
+            .read_step(&format!("test -d {} && echo yes || echo no", sh_quote(to)?))?;
+        if at.trim() != "yes" {
+            return Err(format!(
+                "rsync said it copied {from} to {to} and there is no directory there now. Nothing \
+                 was imported; the rows are still on `{}`.",
+                self.from.name
+            ));
+        }
+        say(&format!("copied in {} s", began.elapsed().as_secs().max(1)));
+        Ok(())
+    }
+
+    /// One rsync, bounded and watched like the build - the same `--build-timeout` clock, because a
+    /// folder of a few gigabytes over a link is the other step whose length is not ours to guess.
+    /// `through` is the far endpoint's connection: the copy rides its ssh, master and all.
+    fn run_rsync(
+        &self,
+        through: &Endpoint,
+        from: &str,
+        to: &str,
+        excludes: &[String],
+        say: &mut Say<'_>,
+    ) -> Result<(), String> {
+        let transport = through.rsync_transport()?;
+        let mut cmd = Command::new("rsync");
+        cmd.args(rsync_argv(&transport, from, to, excludes));
+        let out = self.run_watched(
+            cmd,
+            &format!("the rsync of {from} to {to}"),
+            &format!(
+                "Nothing was imported; the rows and the workspace are still on `{}`.",
+                self.from.name
+            ),
+            say,
+        )?;
+        if !out.status.success() {
+            return Err(format!(
+                "rsync {from} → {to} failed: {}\nNothing was imported; the rows and the workspace \
+                 are still on `{}`.",
+                tail(&String::from_utf8_lossy(&out.stderr)),
+                self.from.name
+            ));
+        }
+        Ok(())
+    }
+
+    /// The workspace's own `.letibotignore`, from the box the copy starts on. A folder with no
+    /// such file is the common case, so its absence is not a failure and costs no words.
+    fn ignore_file(&self, from: &str) -> Result<String, String> {
+        let at = format!("{}/.letibotignore", from.trim_end_matches('/'));
+        let out = self
+            .from
+            .run(&format!("cat {} 2>/dev/null || true", sh_quote(&at)?))?;
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    /// How big the folder is, in KiB, as one number - what a person watching a copy of three
+    /// gigabytes wants to have seen before it started, not after. A folder that cannot be measured
+    /// says 0 and is no refusal: the copy reports what it could not read.
+    fn source_kib(&self, from: &str) -> u64 {
+        // A path that cannot be quoted is not measured here: the copy that follows refuses it, in
+        // the words that say why.
+        let Ok(at) = sh_quote(from) else {
+            return 0;
+        };
+        self.from
+            .run(&format!("du -sk {at} 2>/dev/null | head -1"))
+            .ok()
+            .and_then(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .split_whitespace()
+                    .next()
+                    .map(str::to_string)
+            })
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0)
+    }
+
     /// The checkout moves as a git branch, and what is uncommitted stays behind.
-    fn move_tree(&self, facts: &Facts, say: &mut Say<'_>) -> Result<Landed, String> {
+    fn move_checkout(&self, facts: &Facts, say: &mut Say<'_>) -> Result<Landed, String> {
         let short = short_id(&self.session);
         // The repository's name, not the checkout's directory name. A session that has already
         // hopped once works in `<root>/<repo>/<short>`, so the last component is the SESSION's id
@@ -902,16 +1338,15 @@ impl Move {
         };
         let ws = sh_quote(&facts.workspace)?;
 
-        // A folder that is not a repository has no HEAD to send, and copying it would be a
-        // different product. Both questions below only READ, so they are `Retried::Once`'s.
-        let inside = self.from.read_step(&format!(
-            "cd {ws} 2>/dev/null && git rev-parse --is-inside-work-tree 2>/dev/null || true"
-        ))?;
-        if inside.trim() != "true" {
+        // A folder that is not a repository has no HEAD to send. Reaching here with `--tree git`
+        // said is the operator choosing this way for a folder that cannot go it; reaching it by
+        // default cannot happen, because `decide_tree` asks the same question first.
+        if !self.is_repo(&facts.workspace)? {
             return Err(format!(
-                "{} is not a git repository, so there is no HEAD to carry. A remote placement in \
-                 this slice is a CHECKOUT, not a copy of a folder. Nothing was moved.",
-                facts.workspace
+                "{} is not a git repository, so there is no HEAD to carry. `--tree git` asks for a \
+                 checkout; a plain folder goes with `--tree rsync`, and one that is already on `{}` \
+                 goes with `--tree there`. Nothing was moved.",
+                facts.workspace, self.to.name
             ));
         }
         let dirty = self
@@ -1218,7 +1653,6 @@ impl Move {
         endpoint: &Endpoint,
         say: &mut Say<'_>,
     ) -> Result<Option<String>, String> {
-        let want = self.local_commit()?;
         let stamp = format!("{}/.letibot/build-commit", endpoint.root);
         // The migration root's directory, before anything else and whatever the ending is: the
         // bundle is dropped into it, the store is written there and the daemon's socket is bound
@@ -1238,39 +1672,51 @@ impl Move {
                 .read_step(&build_probe(endpoint)?)
                 .unwrap_or_default(),
         );
-        if have.built.as_deref() == Some(want.as_str()) {
-            say(&format!(
-                "{} runs this build ({})",
-                endpoint.name,
-                short_commit(&want)
-            ));
-            return Ok(None);
-        }
-        match use_installed_harnessd(
-            (env!("CARGO_PKG_VERSION"), &want),
-            have.installed
-                .as_ref()
-                .map(|(dir, answer)| (dir.as_str(), answer.as_str())),
-        ) {
-            Ok(dir) => {
+        // The commit a build would put on this host, if any is knowable: `--src`'s HEAD, or this
+        // binary's own build stamp when no tree is reachable. `None` is a box with nothing to
+        // compare with, and it falls through to the build - which is where `--src` is asked for,
+        // and where it is asked for ONLY. A host that already runs this build needs no tree, and a
+        // verb that demanded one before it had asked the host anything made an installed binary
+        // worthless.
+        if let Some(want) = self.wanted_commit() {
+            if have.built.as_deref() == Some(want.as_str()) {
                 say(&format!(
-                    "{}: using the host's installed harnessd {} ({}) at {dir} — nothing was built",
+                    "{} runs this build ({})",
                     endpoint.name,
-                    env!("CARGO_PKG_VERSION"),
                     short_commit(&want)
                 ));
-                return Ok(Some(dir.to_string()));
+                return Ok(None);
             }
-            Err(why) => say(&format!(
-                "{}: {why} — building this tree there",
-                endpoint.name
-            )),
+            match use_installed_harnessd(
+                (env!("CARGO_PKG_VERSION"), &want),
+                have.installed
+                    .as_ref()
+                    .map(|(dir, answer)| (dir.as_str(), answer.as_str())),
+            ) {
+                Ok(dir) => {
+                    say(&format!(
+                        "{}: using the host's installed harnessd {} ({}) at {dir} — nothing was \
+                         built",
+                        endpoint.name,
+                        env!("CARGO_PKG_VERSION"),
+                        short_commit(&want)
+                    ));
+                    return Ok(Some(dir.to_string()));
+                }
+                Err(why) => say(&format!(
+                    "{}: {why} — building this tree there",
+                    endpoint.name
+                )),
+            }
         }
 
+        // A build, then - the one step that needs a tree, and the only place `--src` is asked for.
+        let src = self.source_tree()?;
+        let want = self.commit_at(&src)?;
         let bundle = temp_path("source")?;
         let made = Command::new("git")
             .arg("-C")
-            .arg(&self.src)
+            .arg(&src)
             .arg("bundle")
             .arg("create")
             .arg(&bundle)
@@ -1280,7 +1726,7 @@ impl Move {
         if !made.status.success() {
             return Err(format!(
                 "bundling {} at HEAD: {}",
-                self.src.display(),
+                src.display(),
                 tail(&String::from_utf8_lossy(&made.stderr))
             ));
         }
@@ -1335,35 +1781,47 @@ impl Move {
         Ok(None)
     }
 
-    /// The far side's build, bounded and watched - [`Move::build_bound`] on the clock, and the
-    /// last thing cargo said every [`BUILD_PROGRESS`]. Its own runner, because a caller waiting on
-    /// a build needs the bound AND what it is doing. The whole group dies at the deadline.
+    /// The far side's build: the same watched run as a folder copy, with the ssh command the
+    /// endpoint's script makes and a refusal about binaries rather than about bytes.
     fn build_on(
         &self,
         endpoint: &Endpoint,
         script: &str,
         say: &mut Say<'_>,
     ) -> Result<std::process::Output, String> {
+        let cmd = endpoint.command(script);
+        self.run_watched(
+            cmd,
+            &format!("building on `{}`", endpoint.name),
+            &format!(
+                "The host's binaries are not this build's, and nothing was moved: the rows and the \
+                 tree are still on `{}`.",
+                self.from.name
+            ),
+            say,
+        )
+    }
+
+    /// A long step, bounded and watched: [`Move::build_bound`] on the clock, the last thing the
+    /// program said every [`BUILD_PROGRESS`], and the whole process group killed at the deadline.
+    /// Two steps need this and neither length is ours to guess - the far side's `cargo build
+    /// --release`, and an rsync of a workspace folder across a link - so one runner says *still
+    /// working* for both, which is the difference between a slow move and a wedged one.
+    fn run_watched(
+        &self,
+        mut cmd: Command,
+        what: &str,
+        fix: &str,
+        say: &mut Say<'_>,
+    ) -> Result<std::process::Output, String> {
         use std::io::Read;
-        let (program, args) = {
-            let command = endpoint.command(script);
-            let program = PathBuf::from(command.get_program());
-            let args: Vec<String> = command
-                .get_args()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect();
-            (program, args)
-        };
-        let mut child = Command::new(&program)
-            .args(&args)
-            .stdin(Stdio::null())
+        cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .process_group(0)
-            .spawn()
-            .map_err(|e| format!("running the build on {}: {e}", endpoint.name))?;
+            .process_group(0);
+        let mut child = cmd.spawn().map_err(|e| format!("running {what}: {e}"))?;
         let pid = child.id();
-        // stdout is what the script's last lines print; stderr is cargo's progress.
+        // stdout is what the step prints when it is done; stderr is its progress.
         let mut out_pipe = child.stdout.take().expect("piped");
         let mut err_pipe = child.stderr.take().expect("piped");
         let stdout = std::thread::spawn(move || {
@@ -1401,8 +1859,7 @@ impl Move {
             }
             if last_said.elapsed() >= BUILD_PROGRESS && !latest.is_empty() {
                 say(&format!(
-                    "  still building on `{}` ({} s): {latest}",
-                    endpoint.name,
+                    "  still {what} ({} s): {latest}",
                     began.elapsed().as_secs()
                 ));
                 last_said = Instant::now();
@@ -1424,7 +1881,7 @@ impl Move {
                 Err(e) => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(format!("waiting for the build on {}: {e}", endpoint.name));
+                    return Err(format!("waiting for {what}: {e}"));
                 }
             }
         };
@@ -1432,12 +1889,9 @@ impl Move {
         let err = stderr.join().unwrap_or_default();
         let Some(status) = status else {
             return Err(format!(
-                "the build on `{}` was killed at its {} min bound, so the host's binaries are not \
-                 this build's. Nothing was moved; the rows and the tree are still on `{}`. Give it \
-                 longer with `--build-timeout SECS` if the machine is simply slow.",
-                endpoint.name,
-                self.build_bound.as_secs() / 60,
-                self.from.name
+                "{what} was killed at its {} min bound, so it did not finish. {fix} Give it longer \
+                 with `--build-timeout SECS` if the machine or the link is simply slow.",
+                self.build_bound.as_secs() / 60
             ));
         };
         Ok(std::process::Output {
@@ -1447,18 +1901,50 @@ impl Move {
         })
     }
 
-    /// This tree's commit - what the far side must have been built from.
-    fn local_commit(&self) -> Result<String, String> {
+    /// The tree a host is compiled from: `--src`, then `$LETIBOT_SRC`, then the tree this binary
+    /// was built from. Asked at the step that needs it, so a host that runs this build is never
+    /// refused for a flag whose answer would not be used.
+    fn source_tree(&self) -> Result<PathBuf, String> {
+        // An empty `LETIBOT_SRC` names no tree: that is how a shell says *unset*, and building from
+        // `""` would fail about a path rather than saying what is missing.
+        let named = std::env::var_os("LETIBOT_SRC")
+            .map(PathBuf::from)
+            .filter(|p| !p.as_os_str().is_empty());
+        self.src
+            .clone()
+            .or_else(|| named.or_else(default_src))
+            .ok_or_else(|| {
+                "a build is needed and this cannot tell which letibot tree to build: pass --src \
+                 DIR (the checkout this binary was built from), or set LETIBOT_SRC. Nothing was \
+                 moved."
+                    .to_string()
+            })
+    }
+
+    /// The commit to compare a host's binaries with, and the best answer available: the tree the
+    /// operator pointed at (by flag, by `$LETIBOT_SRC`, or the one above this binary), and otherwise
+    /// this binary's own build stamp. `None` when neither names a commit - which leaves nothing to
+    /// match, so the host is built and `--src` is asked for.
+    fn wanted_commit(&self) -> Option<String> {
+        self.source_tree()
+            .ok()
+            .and_then(|src| self.commit_at(&src).ok())
+            .or_else(|| commit_in_stamp(exe_stamp::mine()))
+    }
+
+    /// A checkout's `HEAD`, refusing aloud for a directory that is not one: the commit the far side
+    /// is built from, and the number written into its `build-commit` marker.
+    fn commit_at(&self, src: &Path) -> Result<String, String> {
         let out = Command::new("git")
             .arg("-C")
-            .arg(&self.src)
+            .arg(src)
             .args(["rev-parse", "HEAD"])
             .output()
-            .map_err(|e| format!("asking {} for its commit: {e}", self.src.display()))?;
+            .map_err(|e| format!("asking {} for its commit: {e}", src.display()))?;
         if !out.status.success() {
             return Err(format!(
-                "{} is not a git checkout, so there is no commit to build a host from. Pass --src.",
-                self.src.display()
+                "{} is not a git checkout, so there is no commit to build a host from.",
+                src.display()
             ));
         }
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -1941,6 +2427,8 @@ fn run_inner(args: &[String]) -> Result<(), String> {
     let mut hosts: Option<PathBuf> = None;
     let mut store: Option<PathBuf> = None;
     let mut src: Option<PathBuf> = None;
+    let mut tree: Option<Tree> = None;
+    let mut host_path: Option<String> = None;
     let mut patience = QUIESCE_PATIENCE;
     let mut build_bound = BUILD_BOUND;
     // The far side's sub-verbs - internal, and flags so a host's `letibot-multi` reads its command line
@@ -1963,6 +2451,8 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             "--hosts" => hosts = Some(PathBuf::from(next("--hosts")?)),
             "--store" => store = Some(PathBuf::from(next("--store")?)),
             "--src" => src = Some(PathBuf::from(next("--src")?)),
+            "--tree" => tree = Some(Tree::parse(&next("--tree")?)?),
+            "--host-path" => host_path = Some(next("--host-path")?),
             "--patience" => {
                 patience = Duration::from_secs(
                     next("--patience")?
@@ -2152,15 +2642,10 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         }
     };
 
-    let src = src
-        .or_else(|| std::env::var_os("LETIBOT_SRC").map(PathBuf::from))
-        .or_else(default_src)
-        .ok_or_else(|| {
-            "cannot tell which letibot tree to build on a host: pass --src DIR (the checkout this \
-             binary was built from), or set LETIBOT_SRC."
-                .to_string()
-        })?;
-
+    // `--src` is NOT resolved here. It is the tree a host is COMPILED from, and a host that
+    // already runs this build compiles nothing - so `Move::source_tree` asks for it at the one
+    // step that needs it, and the operator with an installed host and no checkout is not refused
+    // for a flag whose answer would not be used.
     let mv = Move {
         session,
         from,
@@ -2170,6 +2655,8 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         copy_keys,
         build_bound,
         src,
+        tree,
+        host_path,
     };
     let mut say = |line: &str| println!("{line}");
     if reattach {
@@ -2430,18 +2917,33 @@ fn default_src() -> Option<PathBuf> {
 /// the launcher's prose to learn that `--to local` is how a move comes back.
 fn usage() -> String {
     "\
-letibot migrate SESSION --to HOST [--copy-keys] [--hosts FILE] [--store PATH]
+letibot migrate SESSION --to HOST [--tree git|rsync|there] [--host-path DIR]
+                [--copy-keys] [--hosts FILE] [--store PATH]
                 [--src DIR] [--patience SECS] [--build-timeout SECS]
-  Moves a session's whole daemon - its rows, its checkout and a harnessd on the host -
+  Moves a session's whole daemon - its rows, its workspace and a harnessd on the host -
   and leaves a marked copy here. `--to local` brings it back.
 
   A host whose installed harnessd (~/.local/bin, the fleet deploy) is THIS build runs
   the session as it stands and nothing is compiled there; why it could not be used is
-  said either way, and the tree is then bundled and built with cargo, offline.
+  said either way, and the tree is then bundled and built with cargo, offline. `--src`
+  is asked for only when a build is needed: no tree, and no flag for it, on a box that
+  already runs this build.
 
   SESSION                 the session to move (`letibot session list` lists them)
   --to local|NAME         where it goes: `local`, or a `[host.NAME]` in the host table;
                           required, unless --reattach
+  --tree git|rsync|there  how the workspace gets there. `git` bundles the repository's
+                          HEAD and checks it out on the far side; `rsync` copies a plain
+                          folder that is no repository (excluding `target/` and anything
+                          the folder's own `.letibotignore` names); `there` copies
+                          nothing and checks that the folder is already on that box.
+                          Default: `git` for a repository, `rsync` for a folder going out,
+                          and `there` for a folder coming home - a move back copies
+                          nothing unless you say `--tree rsync`.
+  --host-path DIR         where the workspace lives on the destination (default: the same
+                          absolute path; coming home, the folder this session's row names
+                          here). The moved session's workspace row is rewritten to it.
+                          Names nothing with `--tree git`, which places its own checkout.
   --copy-keys             copy this box's providers.toml to the host, mode 600, never printed
   --hosts FILE            the host table (default $LETIBOT_HOSTS, else
                           ~/.config/letibot/hosts.toml)
@@ -2451,12 +2953,15 @@ letibot migrate SESSION --to HOST [--copy-keys] [--hosts FILE] [--store PATH]
                           says which project file its history is in; the folder this verb was
                           typed in says nothing.
   --src DIR               the checkout to build on the host (default: the tree this binary
-                          was built from, else $LETIBOT_SRC)
+                          was built from, else $LETIBOT_SRC). Only needed when the host has
+                          to compile.
   --patience SECS         how long to wait for the session to go quiet (default 60)
-  --build-timeout SECS    how long the host's cargo build may take (default 1800)
+  --build-timeout SECS    how long the host's cargo build, or a folder copy, may take
+                          (default 1800)
 
   example:
     letibot migrate s-1789919514688401228 --to lab2x1
+    letibot migrate s-1789919514688401228 --to arangodb1 --tree there
 
 letibot --reattach SESSION   re-establish a moved session's daemon and forwarded socket"
         .to_string()
@@ -2864,5 +3369,120 @@ mod tests {
         assert_eq!(empty, HostBinaries::default());
         // A build there whose marker is empty is not a build at this commit.
         assert_eq!(parse_build_probe("built\t\n").built, None);
+    }
+
+    // --- the tree's way -------------------------------------------------------------------
+
+    /// A repository's HEAD is a branch whichever way it travels. A plain folder has no HEAD, so
+    /// going out it is copied - and coming home it is NOT, because the folder it comes home to is
+    /// the one this box never lost, and overwriting it would be the verb choosing the remote bytes.
+    #[test]
+    fn a_repository_goes_as_a_branch_and_a_plain_folder_as_a_copy() {
+        assert_eq!(decide_tree(true, false), Tree::Git);
+        assert_eq!(
+            decide_tree(true, true),
+            Tree::Git,
+            "a checkout comes back as a branch"
+        );
+        assert_eq!(decide_tree(false, false), Tree::Rsync);
+        assert_eq!(
+            decide_tree(false, true),
+            Tree::There,
+            "a move home copies nothing"
+        );
+    }
+
+    /// A word that is not a way is refused with the three that are: the flag is a choice, so the
+    /// refusal answers the choice.
+    #[test]
+    fn a_tree_word_that_is_not_one_names_the_three_that_are() {
+        assert_eq!(Tree::parse("git").unwrap(), Tree::Git);
+        assert_eq!(Tree::parse("rsync").unwrap(), Tree::Rsync);
+        assert_eq!(Tree::parse("there").unwrap(), Tree::There);
+        let why = Tree::parse("copy").unwrap_err();
+        for word in ["git", "rsync", "there"] {
+            assert!(why.contains(word), "{word} is missing from {why}");
+        }
+        assert!(
+            why.contains("--tree copy"),
+            "the wrong word is quoted back: {why}"
+        );
+    }
+
+    /// The copy leaves `target/` out always, and the folder's own `.letibotignore` lines besides:
+    /// blanks and comments dropped, a pattern kept exactly as written - `build/` means "a directory
+    /// named build" to rsync and `build` does not, so rewriting one is not this verb's business.
+    /// `.git` is NOT excluded: a folder moved with `rsync` on purpose keeps its history.
+    #[test]
+    fn a_folder_copy_leaves_out_the_build_and_whatever_the_ignore_file_names() {
+        let ignore = "# the planner's scratch\nscratch/\n\n  data.parquet  \n";
+        assert_eq!(
+            rsync_excludes(ignore),
+            vec!["target/", "scratch/", "data.parquet"]
+        );
+        // A folder with no `.letibotignore` still leaves the build out, and nothing else.
+        assert_eq!(rsync_excludes(""), vec!["target/"]);
+        assert!(
+            !rsync_excludes("").iter().any(|p| p.starts_with(".git")),
+            "a folder that is a repository keeps its history when rsync is asked for by name"
+        );
+    }
+
+    /// The argv, with the transport and the excludes in front of the two ends - each end carrying
+    /// the trailing slash that says "the contents of this directory, into that one". Without it the
+    /// workspace lands nested one directory deeper than the row says it lives.
+    #[test]
+    fn the_rsync_argv_carries_the_transport_the_excludes_and_two_slashed_ends() {
+        let transport = "'/usr/bin/ssh' -o 'ControlPath=/run/letibot/m'";
+        let argv = rsync_argv(
+            transport,
+            "/a/ws",
+            "dead@lab2x1:/Users/dead/Projects/planner-loop",
+            &["target/".to_string(), "scratch/".to_string()],
+        );
+        assert_eq!(argv[0], "-a");
+        assert_eq!(argv[1], "--rsh");
+        assert_eq!(
+            argv[2], transport,
+            "the connection's own ssh, quoted as rsync splits it"
+        );
+        assert_eq!(argv[3], "--exclude=target/");
+        assert_eq!(argv[4], "--exclude=scratch/");
+        assert_eq!(
+            argv[5], "/a/ws/",
+            "the source ends with the slash rsync reads"
+        );
+        assert_eq!(
+            argv[6], "dead@lab2x1:/Users/dead/Projects/planner-loop/",
+            "the destination is the workspace itself, not a directory inside it"
+        );
+        // An end already spelled with a slash is not given a second one.
+        assert_eq!(with_slash("/a/ws/"), "/a/ws/");
+    }
+
+    /// The stamp's commit half is the number a host's installed `harnessd` is compared with when no
+    /// tree is reachable, and `+unknown` names none - which proves nothing, the same rule that
+    /// refuses a host daemon that cannot say what it was built from.
+    #[test]
+    fn a_build_stamp_that_names_no_commit_is_nothing_to_match() {
+        assert_eq!(
+            commit_in_stamp("v0.9.22+5ec7e66f8a1b2c3d4e5f60718293a4b5c6d7e8f9").as_deref(),
+            Some("5ec7e66f8a1b2c3d4e5f60718293a4b5c6d7e8f9")
+        );
+        assert_eq!(commit_in_stamp("v0.9.22+unknown"), None);
+        assert_eq!(
+            commit_in_stamp("v0.9.22"),
+            None,
+            "a version alone names no build"
+        );
+        assert_eq!(
+            commit_in_stamp("v0.9.22+deadbe"),
+            None,
+            "six characters is a coincidence"
+        );
+        assert_eq!(
+            commit_in_stamp("v0.9.22+deadbeef").as_deref(),
+            Some("deadbeef")
+        );
     }
 }
