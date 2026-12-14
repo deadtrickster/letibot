@@ -2934,9 +2934,9 @@ impl Registry {
         self.assemble(rows, stored)
     }
 
-    /// `(session, the seat that started it)` for the store's rows, in one read - what a seat's
-    /// subtree room is worked out from. Empty for a registry with no store, and for a store whose
-    /// rows record no starter (a session this build's daemons and bridges did not open).
+    /// `(session, the seat that started it)` for the store's rows, in one read - what tells the open
+    /// that a session is a PACKAGE, whose room is its project's. Empty for a registry with no store,
+    /// and for a store whose rows record no starter (a session this build's daemons did not open).
     pub fn starters(&self) -> Vec<(String, String)> {
         self.source().map(|s| s.starters()).unwrap_or_default()
     }

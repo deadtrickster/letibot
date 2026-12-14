@@ -93,13 +93,12 @@ pub fn socket_exists() -> bool {
 }
 
 /// Whether a session is a top-level service, the kind that joins the room. A subagent speaks
-/// through its parent, and so does a package a Claude Code seat started (`--parent-seat`).
-/// A tag's agent is the exception: a child that holds a seat of its own.
+/// through its parent, and a package a Claude Code seat started is not top-level either - but it IS
+/// in a room: its project's, which is where the seat and the rest of that tree are.
 ///
-/// A session a seat STARTED is the other exception, and it is not asked here: its parent edge names
-/// the seat rather than a session, which is a question about the tree and not about the config -
-/// `crate::room::roster::Roster::seat_of`, read by `Harness::open`, and the room it joins is that
-/// seat's subtree (`subtree_key`).
+/// A tag's agent is the exception: a child that holds a seat of its own. A session a seat STARTED is
+/// asked at the open instead (`crate::room::roster::Roster::seat_of`), which is the question about
+/// the tree and not about the config.
 pub fn is_top_level(cfg: &crate::config::Config) -> bool {
     if cfg.parent_seat.is_some() {
         return false;
@@ -128,5 +127,52 @@ mod top_level_tests {
         cfg.parent_session_id = Some("s-parent".into());
         cfg.session_id = "s-child".into();
         assert!(!is_top_level(&cfg));
+    }
+}
+
+/// The sentence a session with no room is owed, and the two reasons that reach it: a subagent speaks
+/// through its parent, and a package in no project has no project room to be in. Neither is the
+/// coordinator's fault, and the sentence that said it was is the one this replaces.
+#[cfg(test)]
+mod no_room_tests {
+    use crate::harness::open::no_room_sentence;
+
+    fn package(workspace: &str) -> crate::config::Config {
+        let mut cfg = crate::config::Config::for_this_box(workspace);
+        cfg.parent_seat = Some("lab2x1/cc-7a1c4d2e".into());
+        cfg
+    }
+
+    #[test]
+    fn a_subagent_is_told_the_door_that_reaches_it() {
+        let mut cfg = package("/tmp/w");
+        cfg.parent_session_id = Some("s-alpha".into());
+        let said = no_room_sentence(&cfg);
+        assert!(said.contains("subagent of `s-alpha`"), "{said}");
+        assert!(said.contains("`task_message`"), "{said}");
+        assert!(
+            !said.contains("coordinator is a daemon of its own"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_package_in_no_project_is_told_so_and_which_seat_reaches_it() {
+        let mut cfg = package("/definitely/not/here");
+        cfg.workspace = "/definitely/not/here".into();
+        let said = no_room_sentence(&cfg);
+        assert!(said.contains("in no project"), "{said}");
+        assert!(
+            said.contains("`lab2x1/cc-7a1c4d2e` started"),
+            "it names the seat: {said}"
+        );
+        assert!(
+            said.contains("reaches this session through the bridge"),
+            "and how the seat reaches it: {said}"
+        );
+        assert!(
+            !said.contains("coordinator"),
+            "a coordinator that is up is not named: {said}"
+        );
     }
 }

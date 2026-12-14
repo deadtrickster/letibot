@@ -116,13 +116,10 @@ pub struct SessionRoom {
     todo_seen: Mutex<Option<std::collections::BTreeMap<String, String>>>,
     /// The harness's presence facts, sent on every tick. `None` on a fixture's link.
     seat: Arc<Mutex<Option<Arc<super::seat::SeatCell>>>>,
-    /// The Claude/MCP seat whose SUBTREE this session's room is, when it is one: the seat is asked in
-    /// as a guest (its side of the conversation reads the room as channel items), and the room ends
-    /// with its last member. `None` on a session that is in its project's room.
-    subtree: Mutex<Option<String>>,
-    /// Set once the seat was taken in, so the tick stops asking. A seat that is not connected yet is
-    /// asked again a second later: a bridge redials, and the room outlives that.
-    seat_taken_in: std::sync::atomic::AtomicBool,
+    /// The Claude/MCP seat this session hangs from when it is a PACKAGE: its room is that project's
+    /// and no other, so the host room is refused by name and its lines are not even read. `None` on a
+    /// session in its project's room on its own account.
+    package: Arc<Mutex<Option<String>>>,
 }
 
 /// Tell the room `session` has taken chat up to `seq`, which is its seen mark: the room retells
@@ -237,32 +234,6 @@ pub fn retire(session: &str) -> Result<String, String> {
 /// Chat lines the daemon keeps per session for its feed.
 pub const RECENT_CHAT: usize = 100;
 
-/// A subtree room ends with its last member: the link tells the room the tree it was holding has lost
-/// this session - the rest of the tree, as its roster has it - and the room drops it when the members
-/// left are none and nobody is connected. Which of those rows are still connected is the ROOM's
-/// question, and it prunes them there: a link's own picture is a second old, and two members closing
-/// together would each vouch for the other.
-impl Drop for SessionRoom {
-    fn drop(&mut self) {
-        if self.subtree_seat().is_none() {
-            return;
-        }
-        let Some(roster) = self.roster.as_ref() else {
-            return;
-        };
-        let rows: Vec<letibot_room::Member> = roster
-            .members(&self.project)
-            .into_iter()
-            .filter(|m| m.session != self.session)
-            .collect();
-        let _ = self.client.request(&Request::Members {
-            rows,
-            root: String::new(),
-            subtree: true,
-        });
-    }
-}
-
 impl std::fmt::Debug for SessionRoom {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SessionRoom")
@@ -343,6 +314,9 @@ impl SessionRoom {
         let recent: Arc<Mutex<std::collections::VecDeque<letibot_room::Message>>> = Arc::default();
         let seat: Arc<Mutex<Option<Arc<super::seat::SeatCell>>>> = Arc::default();
         let invited: Arc<Mutex<std::collections::BTreeSet<String>>> = Arc::default();
+        // The seat a PACKAGE hangs from, filled by the daemon after this link is made. Shared with
+        // the chat filter below, which drops the host room's lines for it.
+        let package: Arc<Mutex<Option<String>>> = Arc::default();
         // The room its project makes - the host room for a session in no project, which is the
         // coordinator's own. Rule: a session is woken by its own rooms, never by host chatter
         // between others.
@@ -354,6 +328,7 @@ impl SessionRoom {
         {
             let recent = Arc::clone(&recent);
             let invited = Arc::clone(&invited);
+            let package = Arc::clone(&package);
             let bell = Arc::clone(&bell);
             let me = me.clone();
             let sits_in = {
@@ -370,6 +345,16 @@ impl SessionRoom {
             let plain = letibot_room::tag_of_session(&key, session).is_none() && !arbiter;
             let judge = Arc::clone(&seat);
             client.on_chat(Arc::new(move |m: &letibot_room::Message, names: bool| {
+                // A package has no host-room seat, so a line said there is not its to read,
+                // answer or hold: a mention it cannot reply to would cost a turn for nothing.
+                let package_drops_it = m.room == letibot_room::chat::HOST_ROOM
+                    && package.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+                if package_drops_it {
+                    if !wake::seen_meanwhile(&me, m.seq) {
+                        ack_taken(&me, m.seq);
+                    }
+                    return;
+                }
                 {
                     let mut r = recent.lock().unwrap_or_else(|e| e.into_inner());
                     r.push_back(m.clone());
@@ -439,8 +424,7 @@ impl SessionRoom {
             // been up for an hour did not witness anything, so no marker is written.
             seen: Mutex::new(letibot_room::room_started_ms(socket)),
             bell,
-            subtree: Mutex::new(None),
-            seat_taken_in: std::sync::atomic::AtomicBool::new(false),
+            package,
         });
         SessionRoom::reader(&room);
         links()
@@ -471,10 +455,6 @@ impl SessionRoom {
                     // poll rather than on a change is what makes that self-healing.
                     me.say_who_is_here();
                     me.say_how_i_am();
-                    // The seat whose subtree this room is, taken in as a guest: its side of the
-                    // conversation reads the room as channel items, and until it is in, the room is
-                    // the sessions' alone. Asked again each tick until it answers yes.
-                    me.ask_the_seat_in();
                     // And a gap in the bell, said once. A connection that was down and is back
                     // was handed a count with its `Welcome`; the events are gone, so the session is
                     // woken to re-read the state rather than left believing it heard everything.
@@ -501,7 +481,9 @@ impl SessionRoom {
         let _ = self.client.request(&Request::Members {
             rows,
             root,
-            subtree: self.subtree_seat().is_some(),
+            // A project's room, never a seat's: every daemon in this tree keys a room by a
+            // folder, so no room is a subtree and none ends with its last member.
+            subtree: false,
         });
     }
 
@@ -510,40 +492,38 @@ impl SessionRoom {
         *self.seat.lock().unwrap_or_else(|e| e.into_inner()) = Some(seat);
     }
 
-    /// This session's room is a Claude/MCP seat's SUBTREE: `seat` is taken in as a guest, and the
-    /// room ends when its last member's link closes. Called by the daemon that opened a session whose
-    /// parent edge names a seat, before the link is handed out.
-    pub fn subtree_of(&self, seat: impl Into<String>) {
-        *self.subtree.lock().unwrap_or_else(|e| e.into_inner()) = Some(seat.into());
+    /// This session is a PACKAGE: a Claude/MCP seat started it, and its seat is its PROJECT's room.
+    /// The host room, which every other seat on the box may post in, is then refused by name.
+    pub fn only_the_projects_room(&self, seat: impl Into<String>) {
+        *self.package.lock().unwrap_or_else(|e| e.into_inner()) = Some(seat.into());
     }
 
-    fn subtree_seat(&self) -> Option<String> {
-        self.subtree
+    /// The seat this session hangs from, when it is a package.
+    fn package_seat(&self) -> Option<String> {
+        self.package
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
     }
 
-    /// Ask this room to take the seat in as a guest. Idempotent - the room answers a second ask for a
-    /// seat that is already in with the same roster - and quiet: a seat that is not connected yet is
-    /// the ordinary case at the moment a session opens.
-    fn ask_the_seat_in(&self) {
-        use std::sync::atomic::Ordering;
-        let Some(seat) = self.subtree_seat() else {
-            return;
+    /// A package's door: its project's room and the rooms it was invited into. The host room is the
+    /// whole box's, and a package is one project's - so a frame that names it is refused here rather
+    /// than sent to a room that would take it.
+    fn its_own_project_only(&self, request: &Request) -> Result<(), String> {
+        let Some(seat) = self.package_seat() else {
+            return Ok(());
         };
-        if self.seat_taken_in.load(Ordering::Relaxed) {
-            return;
+        if !names_the_host_room(request) {
+            return Ok(());
         }
-        let request = Request::Invite {
-            room: self.mine.clone(),
-            session: seat,
-        };
-        // A seat nobody answers to yet, and a coordinator too busy to say, are both the next tick's
-        // problem: neither is worth a line in the log.
-        if let Ok(Response::Roster { .. }) = self.client.request(&request) {
-            self.seat_taken_in.store(true, Ordering::Relaxed);
-        }
+        Err(format!(
+            "this session is in its project's room only: it is a package `{seat}` started, and a \
+             package a seat starts has a seat in the project it works in and none in the box's host \
+             room - so nothing was sent to `{}`. Say in `{}` (the default, its own room), address a \
+             member by `to` or `@`, or ask the operator's seat in that room",
+            letibot_room::chat::HOST_ROOM,
+            self.mine
+        ))
     }
 
     pub fn seat(&self) -> Option<Arc<super::seat::SeatCell>> {
@@ -901,8 +881,26 @@ impl SessionRoom {
             self.say_how_i_am();
             return Ok(said);
         }
+        // A package is in its project's room and the ones it was invited into: a list that offered
+        // the box's host room would be an invitation to a refusal.
+        if verb == "rooms" && self.package_seat().is_some() {
+            let response = self.client.request(&Request::Rooms).map_err(|e| {
+                format!("the room at {} did not answer: {e}", self.socket.display())
+            })?;
+            let kept = match response {
+                Response::Rooms { rows } => Response::Rooms {
+                    rows: rows
+                        .into_iter()
+                        .filter(|r| r.id != letibot_room::chat::HOST_ROOM)
+                        .collect(),
+                },
+                other => other,
+            };
+            return answer_sentence(&kept, &self.session);
+        }
         let files = self.upload(verb, args)?;
         let mut request = request_of(verb, args)?;
+        self.its_own_project_only(&request)?;
         if !files.is_empty() {
             let said = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
             let text = letibot_tools::builtins::room::referenced(said.trim(), &files);
@@ -1608,6 +1606,23 @@ fn request_of(verb: &str, args: &serde_json::Value) -> Result<Request, String> {
             ));
         }
     })
+}
+
+/// Whether a request names the box's own room. `host` is the one spelling of it: an empty room and
+/// `project` are the session's own, which the coordinator reads from the connection.
+fn names_the_host_room(request: &Request) -> bool {
+    let named = match request {
+        Request::Say { room, .. }
+        | Request::Ask { room, .. }
+        | Request::Read { room, .. }
+        | Request::Roster { room }
+        | Request::ArchiveRoom { room }
+        | Request::UnarchiveRoom { room }
+        | Request::Invite { room, .. }
+        | Request::Leave { room, .. } => room.as_str(),
+        _ => return false,
+    };
+    named.trim() == letibot_room::chat::HOST_ROOM
 }
 
 /// The room a model names: `host` is the host's, empty or `project` is its own project's.

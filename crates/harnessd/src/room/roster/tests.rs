@@ -282,14 +282,14 @@ fn a_child_and_a_gatekeeper_join_their_roots_project_room() {
     std::fs::create_dir_all(&clone).expect("a clone");
     let roster = Roster::new(letibot_sessionlog::registry::Registry::new());
     let want = letibot_room::project_key(&project.display().to_string());
-    let top = roster.room_key_of("s-top", None, None, &project.display().to_string());
+    let top = roster.room_key_of("s-top", None, &project.display().to_string());
     assert_eq!(top, want, "a plain folder is its own project");
     // The child is not in the registry yet, so its parent's row is absent too: the own-workspace
     // answer is what a dangling chain gives, and the registry-backed chain is `project_of_session`.
-    let child = roster.room_key_of("s-child", Some("s-top"), None, &clone.display().to_string());
+    let child = roster.room_key_of("s-child", Some("s-top"), &clone.display().to_string());
     assert_ne!(child, "");
     let gate_id = letibot_sessionlog::gatekeeper_session(&project);
-    let gate = roster.room_key_of(&gate_id, None, None, &clone.display().to_string());
+    let gate = roster.room_key_of(&gate_id, None, &clone.display().to_string());
     assert_eq!(gate, want, "a gatekeeper carries its project's key");
     let (ps, cs) = (project.display().to_string(), clone.display().to_string());
     let rows = vec![
@@ -317,6 +317,62 @@ fn a_child_and_a_gatekeeper_join_their_roots_project_room() {
         want,
         "a child under a temp dir is in its root's room"
     );
+}
+
+/// A package a Claude/MCP seat started, and everything under it, are in the project the package
+/// works in. Its chain ends at the SEAT - which is no row - so the top row the store holds is the
+/// package itself, and a child's own workspace (which can be a review clone of another repository)
+/// does not place it anywhere.
+#[test]
+fn a_package_and_its_children_are_in_the_projects_room() {
+    let base = std::env::temp_dir().join(format!("letibot-roster-package-{}", std::process::id()));
+    let project = base.join("proj");
+    let clone = base.join("review-clone");
+    std::fs::create_dir_all(&project).expect("a project");
+    std::fs::create_dir_all(&clone).expect("a review clone");
+    let roster = Roster::new(letibot_sessionlog::registry::Registry::new());
+    let want = letibot_room::project_key(&project.display().to_string());
+    let (ps, cs) = (project.display().to_string(), clone.display().to_string());
+    let rows = vec![
+        Row {
+            session: "s-package",
+            title: "planner-loop",
+            parent: Some("cc-7a1c4d2e"),
+            workspace: &ps,
+            origin: letibot_sessionlog::SessionOrigin::Package,
+            live: true,
+            moved_ms: 0,
+        },
+        Row {
+            session: "s-child",
+            title: "",
+            parent: Some("s-package"),
+            workspace: &cs,
+            origin: letibot_sessionlog::SessionOrigin::Package,
+            live: true,
+            moved_ms: 0,
+        },
+    ];
+    assert_eq!(
+        letibot_room::project_key(&roster.project_of_session(&rows, "s-package")),
+        want,
+        "a package's own workspace keys its room"
+    );
+    assert_eq!(
+        letibot_room::project_key(&roster.project_of_session(&rows, "s-child")),
+        want,
+        "a child is placed by the package, not by its own review clone"
+    );
+    // And the room's roster holds both, for the same reason: the root of the child's chain is the
+    // package, so the workspace read is the package's.
+    let members = members_of(&rows, &want, |w| roster.project_of(w));
+    let ids: Vec<&str> = members.iter().map(|m| m.session.as_str()).collect();
+    assert_eq!(ids, vec!["s-package", "s-child"], "{members:?}");
+    // A package is a top row (its parent is no row), and its child hangs under it.
+    assert_eq!(members[0].group, Group::Top, "{:?}", members[0]);
+    assert_eq!(members[1].group, Group::Sub, "{:?}", members[1]);
+    // Before the store holds the row at all, the workspace the open was given stands in for it.
+    assert_eq!(roster.room_key_of("s-package", None, &ps), want);
 }
 
 /// A named top-level session is a member by the slug of its name. Unnamed, a subagent, a slug

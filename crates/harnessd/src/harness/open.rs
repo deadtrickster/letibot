@@ -2828,9 +2828,11 @@ impl Harness {
         // seated. Two conditions are the design: a coordinator exists on this box, and this session
         // is top-level, since a subagent speaks through its parent. A tag's agent is the exception.
         //
-        // A session a Claude/MCP seat STARTED is the second exception: its parent edge names the
-        // seat (`cc-<conversation>`), not a session, so nothing holds it and it joins the one room
-        // that seat's sessions share - see `docs/room.md`, *A seat's subtree*.
+        // A session a Claude/MCP seat STARTED - a package - is the second exception, and it is in ONE
+        // room: its project's. Its parent edge names the seat, so nothing holds it as a member of a
+        // project's tree unless it says so itself, and that room is where the seat that started it,
+        // its siblings and the rest of the project's tree are - see `docs/room.md`, *A package's
+        // room*. The box's host room is not its to speak in.
         let top_level = crate::room::is_top_level(&cfg);
         //
         // A connection that cannot be made is said once and is not fatal: a session whose room is
@@ -2853,10 +2855,9 @@ impl Harness {
                 cfg.parent_seat.as_deref(),
             )
         };
-        roster.knowing(&cfg.session_id, seat_parent.as_deref());
         // Which room this session is in: the project its chain hangs from, keyed the way the rest of
-        // the tree keys a folder; the seat's SUBTREE when the chain hangs from a Claude/MCP seat; and
-        // the box's own room for one it cannot place. The coordinator's own sessions serve every
+        // the tree keys a folder - a package's included, whose chain ends in the seat that started it
+        // and therefore in the project it works in. The coordinator's own sessions serve every
         // project, so they are in the host room only.
         let project = if cfg.room {
             String::new()
@@ -2864,7 +2865,6 @@ impl Harness {
             roster.room_key_of(
                 &cfg.session_id,
                 cfg.parent_session_id.as_deref(),
-                seat_parent.as_deref(),
                 &cfg.workspace.display().to_string(),
             )
         };
@@ -2873,6 +2873,12 @@ impl Harness {
             top_level || seat_parent.is_some(),
             crate::room::socket_path(),
         ) {
+            // A package is in its project's room and nowhere else, so one whose workspace is no
+            // project has no room at all rather than the box's.
+            (true, true, _) if !top_level && project.is_empty() => {
+                room_late.explaining(no_room_sentence(&cfg));
+                None
+            }
             (true, true, Some(socket)) => {
                 let bell: std::sync::Arc<dyn Fn(&str) + Send + Sync> = {
                     let bell = std::sync::Arc::clone(session_registry.bell());
@@ -2891,7 +2897,9 @@ impl Harness {
                 let path = socket.clone();
                 let here = project.clone();
                 let seat = seat.clone();
-                let subtree = seat_parent.clone();
+                // A package's seat is its project's: the room it joins, and no other. `top_level`
+                // is false here only for a session whose chain hangs from a seat.
+                let package = (!top_level).then_some(seat_parent.clone()).flatten();
                 // The queue's rows the `read` claim check looks up: the store THIS daemon opened,
                 // which a link without one reports as a check it could not make.
                 let db = store
@@ -2909,10 +2917,8 @@ impl Harness {
                     )?;
                     room.set_seat(seat.clone());
                     room.set_store(db.clone());
-                    // Set before the link is handed out: the tick takes the seat in, and the room
-                    // ends with its last member.
-                    if let Some(seat) = &subtree {
-                        room.subtree_of(seat.clone());
+                    if let Some(seat) = &package {
+                        room.only_the_projects_room(seat.clone());
                     }
                     Ok(room)
                 });
@@ -2961,7 +2967,7 @@ impl Harness {
             // A session that is in no room, and the true reason for each. The one sentence this
             // case used to carry said the coordinator was down whatever the reason was.
             (true, false, _) => {
-                room_late.explaining(subagent_sentence(&cfg));
+                room_late.explaining(no_room_sentence(&cfg));
                 None
             }
             (true, true, None) => {
@@ -7631,14 +7637,32 @@ fn room_words(project: &str) -> String {
     }
 }
 
-/// Why a subagent has no room, in its own terms - it speaks through the session that started it.
-fn subagent_sentence(cfg: &Config) -> String {
-    let parent = cfg.parent_session_id.as_deref().unwrap_or("a session");
-    format!(
-        "this session has no room: it is a subagent of `{parent}`, and a subagent speaks through the \
-         session that started it - `task_message` from there, and its `task_result` is what that \
-         session reads. A seat's own sessions share their subtree room instead"
-    )
+/// Why a session has no room, in its own terms. Two reasons survive: a subagent, which speaks
+/// through the session that started it, and a package whose workspace is no project, which has no
+/// project room to be in. Neither of them is the coordinator's fault.
+pub(crate) fn no_room_sentence(cfg: &Config) -> String {
+    if let Some(parent) = cfg.parent_session_id.as_deref() {
+        return format!(
+            "this session has no room: it is a subagent of `{parent}`, and a subagent speaks \
+             through the session that started it - `task_message` from there, and its `task_result` \
+             is what that session reads. It is in that session's room as a row of its tree, not as a \
+             seat of its own"
+        );
+    }
+    if let Some(seat) = cfg.parent_seat.as_deref() {
+        return format!(
+            "this session has no room: it is a package `{seat}` started, and its workspace `{}` is \
+             in no project - a package's seat is its PROJECT's room and the box's host room is not \
+             its to speak in, so with no project there is nothing to post to, claim or hold. `{seat}` \
+             reaches this session through the bridge; a package run in a project's checkout joins \
+             that project's room by itself",
+            cfg.workspace.display()
+        );
+    }
+    "this session has no room: it hangs from neither a session nor a seat, so there is no tree it \
+     could be in. It has no parent edge, so it is in its project's room only if one was opened for \
+     it"
+    .to_string()
 }
 
 /// `[boundary] firecode_only` as a route for a session whose commands run on this machine; one in

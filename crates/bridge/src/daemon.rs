@@ -1580,7 +1580,7 @@ mod tests {
 
     /// A package is the seat's child, and the daemon is told the seat's ID rather than the label it
     /// is drawn by: the id is what a session created later in a running daemon carries as its parent,
-    /// so the two halves of one seat meet in one subtree room.
+    /// so both halves of one seat are read as one seat - and both are in the one project's room.
     #[test]
     fn every_daemon_the_bridge_starts_names_its_parent_seat() {
         let d = a_daemon();
