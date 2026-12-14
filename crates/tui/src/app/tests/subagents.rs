@@ -3144,14 +3144,16 @@ fn a_waiting_childs_row_keeps_its_task_as_the_title() {
     );
 }
 
-/// Enter on a STOPPING child's row goes in exactly as on a running one, and the FRAME is the proof:
-/// the switch seats the head and what it draws is the child's transcript, which is what a person
-/// watching a winding-down child came for. At base this arm refused - the row's state was one
-/// `no_session_yet` answered `Some` for - and said the refusal with no switch queued at all.
+/// Enter on a STOPPING child's row REFUSES and stays in the pane. A stop ends the child's thread,
+/// and `ChildSessionGuard` runs `registry.remove(id)` on the way out, so the session is gone: the
+/// switch would be refused by the store door, or would seat the head in a conversation that goes
+/// away under it. The row is still in the head's list - nothing tells a head a child left, the same
+/// stale-list shape `enter_on_a_child_the_daemon_closed_asks_the_resume_door` is about - and that
+/// stale row is not a reason to go.
 #[test]
-fn enter_opens_a_stopping_childs_session() {
-    // The parent's own view, with one row of its own conversation under the children: the screen
-    // the head is on its way out of, and the one that must not still be there after the Hello.
+fn enter_refuses_a_stopping_childs_session() {
+    // The parent's own view, with one row of its own conversation under the children: what the head
+    // is looking at, and what it must still be looking at after the key.
     let parent = Hub::new("s");
     publish_a_child_on_its_job(&parent, true);
     parent.publish(testing::appended("s.1", "user"));
@@ -3175,39 +3177,29 @@ fn enter_opens_a_stopping_childs_session() {
     a.key(Key::CtrlG);
     assert_eq!(
         a.key(Key::Enter),
-        Some(Action::ResumeSession("s-sub-1".into())),
-        "Enter refused a stopping child, which has a session to sit in: {:?}",
+        None,
+        "Enter asked the daemon for the session of a child that is stopping: {:?}",
         a.notice.clone().unwrap_or_default()
     );
+    let said = a.notice.clone().unwrap_or_default();
     assert!(
-        !a.notice
-            .clone()
-            .unwrap_or_default()
-            .contains("nothing to attach to yet"),
-        "the key answered a child that has a session with the no-session refusal"
+        said.contains("stopping") && said.contains("nothing to attach to"),
+        "the refusal does not say why: {said:?}"
     );
-    assert!(!a.is_open(Surface::Subagents), "switching closes the pane");
-
-    // The daemon's answer to the switch. The FRAME is the proof, not the action's word: the head
-    // is seated in the child, and what it draws is the child's conversation and not the one it
-    // was looking at a moment ago.
-    a.apply(hello(
-        "s-sub-1",
-        a_held_child_list(),
-        a_session_speaking(
-            "s-sub-1",
-            "the child's own row: the reader is at line forty",
-        ),
-    ));
-    assert_eq!(a.session_id, "s-sub-1", "the switch did not seat the head");
+    assert!(
+        a.is_open(Surface::Subagents),
+        "Enter closed the pane for a conversation that is going away: {said:?}"
+    );
+    assert_eq!(
+        a.session_id, "s",
+        "the head moved off the session it was on"
+    );
+    // And the pane is still drawn on the child's row, one key later: the person is where the key
+    // found them.
     let screen = a.screen(120, 24).join("\n");
     assert!(
-        screen.contains("the child's own row"),
-        "the switch landed and the frame is not the child's conversation:\n{screen}"
-    );
-    assert!(
-        !screen.contains("the parent's own row"),
-        "the frame still holds the session the head left:\n{screen}"
+        screen.contains("port the widgets"),
+        "the pane is no longer drawn on the child's row:\n{screen}"
     );
 }
 
@@ -3294,7 +3286,7 @@ fn enter_on_a_child_the_daemon_closed_asks_the_resume_door() {
 /// driver drains, with the `Hello`'s own bootstrap reads as the control that the door is a live one.
 #[test]
 fn an_enter_queues_no_message_and_no_prompt() {
-    for state in ["running", "held", "stopping", "queued", "opening"] {
+    for state in ["running", "held", "queued", "opening"] {
         // The two rows with no session behind them land on the page instead of a trip; which of the
         // two it was is not the point here - that neither sends anything is.
         let no_session = matches!(state, "queued" | "opening");
@@ -3452,10 +3444,12 @@ fn a_stopped_childs_row_is_titled_and_never_by_its_states_words() {
 /// through, and the proof is the FRAME the switch leaves - the child's own conversation, and not the
 /// screen being left. `queued` and `opening` have no session for the store to answer with and open
 /// the child's page instead, which the tests below and `enter_on_a_queued_child_lands_on_its_page`
-/// pin.
+/// pin. `stopping` has none either and is refused rather than switched: a stop ends the thread, and
+/// `ChildSessionGuard` takes the session out of the registry with it - see
+/// `enter_refuses_a_stopping_child_and_says_why`.
 #[test]
 fn enter_goes_into_every_state_that_has_a_session() {
-    for state in ["running", "held", "stopping"] {
+    for state in ["running", "held"] {
         // The parent speaks a line of its own, so the frame the head lands on can be told from the
         // one it was on its way out of.
         let parent = Hub::new("s");
@@ -3533,6 +3527,64 @@ fn enter_goes_into_every_state_that_has_a_session() {
             "the frame still holds the session the head left:\n{screen}"
         );
     }
+}
+
+/// Enter on a STOPPED child is refused, and the reason is the tree's own: ending the child's thread
+/// drops `ChildSessionGuard`, which runs `registry.remove(id)`, so there is no session left to land
+/// in. Switching would either be refused by the store door or seat the head in a conversation that
+/// goes away under it - and the row a person is looking at would say the switch failed for no stated
+/// reason. The pane stays, the row stays, and the line says what happened.
+#[test]
+fn enter_refuses_a_stopping_child_and_says_why() {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "parent", true)],
+        Hub::new("s").snapshot(),
+    ));
+    a.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::Subagent {
+            subagent_id: "s-sub-1".into(),
+            state: "stopping".into(),
+            prompt: "waiting on 1 job(s) it started: `j71070`".into(),
+            role: "coder".into(),
+            task: "port the widgets".into(),
+            model: String::new(),
+            answer: None,
+            slug: "port-widgets".into(),
+        },
+    )));
+    a.key(Key::CtrlG);
+    // The pane's own open queued what it asks the daemon for; what Enter sends is nothing, which
+    // is only readable against a door that was non-empty a moment ago.
+    let boot = a.take_actions();
+    assert!(
+        !boot.is_empty(),
+        "the premise: the pane's open asks the daemon for something: {boot:?}"
+    );
+    let went = a.key(Key::Enter);
+    let said = a.notice.clone().unwrap_or_default();
+    assert_eq!(
+        went, None,
+        "Enter asked the daemon for the session of a child that is stopping: {said:?}"
+    );
+    assert!(
+        a.is_open(Surface::Subagents),
+        "Enter left the pane for a conversation that is going away: {said:?}"
+    );
+    assert_eq!(
+        a.session_id, "s",
+        "the head moved off the session it was on"
+    );
+    assert!(
+        said.contains("stopping") && said.contains("nothing to attach to"),
+        "the refusal does not say why: {said:?}"
+    );
+    assert!(
+        a.take_actions().is_empty(),
+        "the refusal sent the daemon something anyway"
+    );
 }
 
 /// A parent speaking a line of its own, with one child the daemon has not opened, and the pane up

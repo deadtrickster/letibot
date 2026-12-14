@@ -497,6 +497,18 @@ impl App {
             }
             SubStop::Agent(i) => {
                 let row = self.subagents[i].clone();
+                // A child that was STOPPED has no session to land in, and this is checked before
+                // the pane is closed: `ChildSessionGuard` removes the session from the registry when
+                // the child's thread ends (`registry.remove`), so a switch now asks for a
+                // conversation that is going away - refused by the store door, or seated in a
+                // session that vanishes under the head. Enter stays where the person is and says so.
+                if row.state == STOPPING_STATE {
+                    self.say(
+                        "that subagent is stopping - its session goes with it, so there is nothing to \
+                         attach to. `p` reads what it said",
+                    );
+                    return ControlFlow::Break(None);
+                }
                 self.close_surface(Surface::Subagents);
                 // `queued` sits on the `[subagents]` cap and `opening` is inside its own open: neither
                 // has a hub, so the store door would refuse them by name and leave the person where
