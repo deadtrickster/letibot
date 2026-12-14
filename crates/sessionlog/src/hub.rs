@@ -2943,13 +2943,23 @@ impl Hub {
     /// ancestor's): a head's id is `<head id>-<n>` over this hub's own `h<n>` counter, so whose hand
     /// it was is the KIND of that head - a fact this hub keeps and the id does not. A session that is
     /// stopped has to stop its own children with that cause rather than its own.
+    ///
+    /// A stop the daemon submitted came on NO head: its submitter tag is the door's own mark and
+    /// not a connection, so it is answered as an empty head rather than passed on as one.
     pub fn take_queued_interrupt(&self) -> Option<(String, String, String)> {
         let mut g = self.lock();
         let i = (0..g.commands.len())
             .find(|&i| matches!(g.commands[i].kind, CommandKind::Interrupt { .. }))?;
         let cmd = g.commands.remove(i)?;
         match cmd.kind {
-            CommandKind::Interrupt { reason } => Some((reason, cmd.client_request_id, cmd.head_id)),
+            CommandKind::Interrupt { reason } => {
+                let head = if cmd.head_id == DAEMON_SUBMITTER {
+                    String::new()
+                } else {
+                    cmd.head_id
+                };
+                Some((reason, cmd.client_request_id, head))
+            }
             _ => None,
         }
     }
