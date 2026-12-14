@@ -960,6 +960,223 @@ fn the_childs_rows(hub: &letibot_sessionlog::Hub, handle: &str) -> Vec<(String, 
         .collect()
 }
 
+/// The tree's running places, as the caps count them: running children and waiters.
+fn places(runner: &HarnessTaskRunner) -> (usize, usize) {
+    let (running, _, waiting) = runner
+        .trees
+        .admission
+        .snapshot(crate::harness::admission::tree_key(&runner.slots));
+    (running, waiting)
+}
+
+/// A child of this session that PARKED: store-only, no hub, and its slot still in the tree's list.
+/// A message to it starts a turn, which is why it takes a running place.
+fn a_parked_child(runner: &HarnessTaskRunner, handle: &str) -> Arc<TaskSlot> {
+    let slot = Arc::new(TaskSlot::new("s-parent").with_slug("parked-one"));
+    slot.mark_parked();
+    runner
+        .slots
+        .lock()
+        .expect("task slots")
+        .push((handle.to_string(), slot.clone()));
+    slot
+}
+
+/// R533 (from R497): a message takes a running place BEFORE the child is reopened and before
+/// anything is queued, and every failure after that used to leave the permit on the slot for the
+/// daemon's life - a place held by a turn that never started. `max_running` such failures and the
+/// tree had no free place and nothing running, and every later spawn waited in `admit_or_wait` for
+/// ever. The place is a guard's now, and a delivery that fails gives it back.
+#[test]
+fn a_message_that_cannot_reopen_its_child_gives_the_place_back() {
+    use letibot_tools::builtins::task::TaskRunner as _;
+    let (mut runner, _hub, dir) = a_parent_with_a_hub("place-reopen-fails");
+    runner.base.leticode.subagents.max_running = Some(1);
+    let handle = "s-parent-sub-parked";
+    // A parked child this fixture's registry holds no resumable row for, which is the first
+    // failure arm: the place is taken, and then `reopen_parked` finds nothing to reopen.
+    a_parked_child(&runner, handle);
+    assert_eq!(places(&runner), (0, 0), "nothing is running yet");
+
+    let said = runner
+        .send(handle, "carry on with the second half")
+        .expect_err("a child the store cannot reopen takes no message");
+    assert!(
+        said.contains("the store has no row for it now"),
+        "the refusal is the reopen's own: {said}"
+    );
+    assert_eq!(
+        places(&runner),
+        (0, 0),
+        "the place the message took went back with it"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The second arm of the same guard: the place is taken, the child's queue takes the message, and
+/// the wake finds the hub closed - no turn will be started, so the place is not the child's either.
+#[test]
+fn a_message_whose_wake_finds_the_hub_closed_gives_the_place_back() {
+    use letibot_tools::builtins::task::TaskRunner as _;
+    let (mut runner, _hub, dir) = a_parent_with_a_hub("place-wake-closed");
+    runner.base.leticode.subagents.max_running = Some(1);
+    let handle = "s-parent-sub-idle";
+    // An idle child: live in the registry with no turn in flight and no place of its own, which is
+    // exactly the child a message starts a turn of. Its hub then closes under the message.
+    let hub = runner
+        .registry
+        .create_under(handle, "the idle child", Default::default(), None)
+        .expect("the child's hub");
+    runner
+        .slots
+        .lock()
+        .expect("task slots")
+        .push((handle.to_string(), Arc::new(TaskSlot::new("s-parent"))));
+    hub.close();
+
+    let said = runner
+        .send(handle, "carry on with the second half")
+        .expect_err("a closed hub takes no turn");
+    assert!(said.contains("its session went away"), "{said}");
+    assert_eq!(
+        places(&runner),
+        (0, 0),
+        "the place the message took went back with it"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The queued door's half of the same defect: `when_full = queue` writes the intent, waits for a
+/// place, and only THEN tries to reopen the child. A delivery that fails at that point left the
+/// place the waiter had just won on the slot, and the tree one place shorter for the daemon's life.
+#[test]
+fn a_waiting_message_whose_delivery_fails_gives_its_place_back() {
+    use letibot_tools::builtins::task::TaskRunner as _;
+    let (mut runner, _hub, dir) = a_parent_with_a_hub("place-queued-fails");
+    runner.base.leticode.subagents.max_running = Some(1);
+    runner.base.leticode.subagents.when_full = Some(crate::leticode_config::WhenFull::Queue);
+    let handle = "s-parent-sub-parked";
+    a_parked_child(&runner, handle);
+
+    // The tree's one place, taken by something else, so the message has to queue behind it.
+    let holder = runner
+        .trees
+        .admission
+        .try_admit(
+            crate::harness::admission::tree_key(&runner.slots),
+            runner.base.leticode.child_limits(),
+        )
+        .expect("the tree has one place");
+    let said = runner
+        .send(handle, "carry on with the second half")
+        .expect("a message that waits for a place is an answer");
+    assert!(said.contains("running place"), "{said}");
+    assert!(
+        crate::testing::wait_until(std::time::Duration::from_secs(20), || places(&runner).1
+            == 1),
+        "the message waits for a place: {:?}",
+        places(&runner)
+    );
+
+    // The place frees: the waiter takes it, and then cannot reopen the child it was for.
+    drop(holder);
+    assert!(
+        crate::testing::wait_until(std::time::Duration::from_secs(20), || places(&runner).1
+            == 0),
+        "the waiter took the place it waited for: {:?}",
+        places(&runner)
+    );
+    assert!(
+        crate::testing::wait_until(std::time::Duration::from_secs(20), || places(&runner).0
+            == 0),
+        "the place the failed delivery took went back with it: {:?}",
+        places(&runner)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A child of this session the runner holds NO slot for - its thread and its row are gone and the
+/// store's row is all that is left - still needs an owner for the place a message takes, so the
+/// runner mints one. A delivery that then fails has to take it out again: nothing else would ever
+/// settle it, and the tree's listing would keep a child nothing is running.
+#[test]
+fn a_minted_slot_for_a_message_that_never_arrived_is_taken_out_again() {
+    use letibot_sessionlog::registry::{SessionSource, StoredBrief};
+    use letibot_tools::builtins::task::TaskRunner as _;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A store that has the child's row when the message is judged and has lost it by the reopen -
+    /// which is what an archive between the two reads looks like.
+    struct TwiceRead(AtomicUsize);
+    impl SessionSource for TwiceRead {
+        fn list(&self) -> Vec<StoredBrief> {
+            Vec::new()
+        }
+        fn lookup(&self, id: &str) -> Option<StoredBrief> {
+            match self.0.fetch_add(1, Ordering::SeqCst) {
+                0 => Some(StoredBrief {
+                    session_id: id.to_string(),
+                    title: "the parked child".into(),
+                    items: 4,
+                    last_activity_ms: 0,
+                    wiring: Default::default(),
+                    parent_session_id: Some("s-parent".into()),
+                    context_tokens: None,
+                    context_cached: None,
+                    stored_end: None,
+                    nags_paused: None,
+                    waits_on_operator: 0,
+                    pending: Vec::new(),
+                    slug: "parked-one".into(),
+                    origin: letibot_sessionlog::SessionOrigin::Operator,
+                    role: String::new(),
+                    forked_from: None,
+                }),
+                _ => None,
+            }
+        }
+    }
+
+    let (mut runner, _hub, dir) = a_parent_with_a_hub("place-minted-slot");
+    runner.base.leticode.subagents.max_running = Some(1);
+    runner
+        .registry
+        .set_source(Arc::new(TwiceRead(AtomicUsize::new(0))));
+    let handle = "s-parent-sub-recorded";
+    assert!(
+        !runner
+            .slots
+            .lock()
+            .expect("task slots")
+            .iter()
+            .any(|(h, _)| h == handle),
+        "this child has no slot to start with"
+    );
+
+    let said = runner
+        .send(handle, "carry on with the second half")
+        .expect_err("a child the store lost takes no message");
+    assert!(
+        said.contains("the store has no row for it now"),
+        "the refusal is the reopen's own: {said}"
+    );
+    assert_eq!(
+        places(&runner),
+        (0, 0),
+        "the place the message took went back with it"
+    );
+    assert!(
+        !runner
+            .slots
+            .lock()
+            .expect("task slots")
+            .iter()
+            .any(|(h, _)| h == handle),
+        "and the slot minted to hold that place came out of the tree's table with it"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A child refused in setup never opens a session, so no turn ever published its ending: the pane
 /// had no row for it (or `queued` for ever) while `task_result` already said why. The thread's exit
 /// publishes the ending the slot settles with - once, and carrying the refusal's own words.

@@ -3160,17 +3160,84 @@ pub(crate) fn same_objective_refusal(
 /// [`HarnessTaskRunner::place_for_a_message`].
 enum MessagePlace {
     /// Say the message now: no place was needed (a turn is already running, or the session is not a
-    /// child of this tree), or a place was won and is held for the child.
-    Now,
+    /// child of this tree), or a place was won and is held by the guard.
+    Now(PlaceForTheTurn),
     /// `[subagents] when_full = queue`: no place is free yet. Everything the waiter needs travels
     /// here, so the door that starts it takes a message and one bundle rather than six arguments.
     Waits(Waiting),
+}
+
+/// A running place taken for the turn a message is about to start, and how to give it back.
+///
+/// The delivery has four failure arms after the place is taken - a parked child the store cannot
+/// reopen, no hub to queue on, a daemon that refuses the submit, a wake that finds the hub closed -
+/// and not one of them starts a turn, so the settlement that gives a place back never runs. A permit
+/// held on a slot with no turn behind it narrows the tree by one place until the daemon restarts:
+/// `max_running` such failures and the tree has no free place and nothing running, and every later
+/// spawn waits in `admit_or_wait` for ever.
+///
+/// So the permit stays HERE until the turn is certain to start, and dropping the guard is what gives
+/// it back - one `drop` rather than four `free_place` calls to keep in step with the arms. When the
+/// child had no slot of this runner's, [`HarnessTaskRunner::slot_to_hold_a_place`] minted one for the
+/// place to live on; a delivery that fails takes that slot out of the tree's table again, or a
+/// message that never arrived would leave a slot nothing ever settles holding a child's name.
+struct PlaceForTheTurn {
+    /// The slot the place is handed to. `None` when no place was needed.
+    slot: Option<Arc<TaskSlot>>,
+    /// The place itself, until [`Self::delivered`] hands it to the slot.
+    permit: Option<super::admission::Permit>,
+    /// Whether the slot is this call's own, and comes out of the tree's table if the message is
+    /// never delivered.
+    minted: bool,
+    /// The tree's table, for that removal.
+    slots: TaskSlots,
+}
+
+impl PlaceForTheTurn {
+    /// No place was needed: a turn of this child is already running and holds one, or the session is
+    /// not one of this tree's children.
+    fn nothing(slots: TaskSlots) -> Self {
+        PlaceForTheTurn {
+            slot: None,
+            permit: None,
+            minted: false,
+            slots,
+        }
+    }
+
+    /// The turn is certain to start, so the slot keeps the place and its own settlement gives it
+    /// back. Consumes the guard: what is left behind is a permit on a slot, which is the state every
+    /// running child is in.
+    fn delivered(mut self) {
+        if let (Some(slot), Some(permit)) = (self.slot.take(), self.permit.take()) {
+            slot.hold(permit);
+        }
+    }
+}
+
+impl Drop for PlaceForTheTurn {
+    fn drop(&mut self) {
+        // Dropping the permit IS giving the place back - `Permit::drop` decrements the tree's count
+        // and wakes the queue - so a delivery that failed owes nothing else here.
+        drop(self.permit.take());
+        if self.minted
+            && let Some(slot) = self.slot.take()
+        {
+            self.slots
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|(_, held)| !Arc::ptr_eq(held, &slot));
+        }
+    }
 }
 
 /// A message the caps would not take a place for: what it waits on, and what it is.
 struct Waiting {
     /// The place goes to this slot, and the turn that wins it reads its end.
     slot: Arc<TaskSlot>,
+    /// Whether that slot is one [`HarnessTaskRunner::slot_to_hold_a_place`] minted for this message,
+    /// and comes out of the tree's table again if the delivery fails.
+    minted: bool,
     /// The caps the wait is bounded by, as the spawn queued behind them is.
     limits: crate::leticode_config::ChildLimits,
     /// The cap's own words for why it is full, which the answer names.
@@ -3473,7 +3540,9 @@ impl HarnessTaskRunner {
         // A running turn holds the place this message would ask for; a session with no slot and no
         // parked row is a peer, not a child of this tree.
         if running || !(slot.is_some() || reopened) {
-            return Ok(MessagePlace::Now);
+            return Ok(MessagePlace::Now(PlaceForTheTurn::nothing(
+                self.slots.clone(),
+            )));
         }
         // A child whose turn ended with its place still held (`settle_waiting`) already counts as
         // one of the running: taking a second place for it would be two for one child, and `hold`
@@ -3482,7 +3551,9 @@ impl HarnessTaskRunner {
         if slot.as_ref().is_some_and(|s| s.holds_a_place())
             || self.base.session_id == crate::sessions::gatekeeper::session(&self.base.workspace)
         {
-            return Ok(MessagePlace::Now);
+            return Ok(MessagePlace::Now(PlaceForTheTurn::nothing(
+                self.slots.clone(),
+            )));
         }
         let limits = self.base.leticode.child_limits();
         let slots = self.slots.lock().expect("task slots").clone();
@@ -3496,8 +3567,13 @@ impl HarnessTaskRunner {
                 if limits.when_full == crate::leticode_config::WhenFull::Queue {
                     // The place is not free yet. The message waits with the turn, as a spawn queued
                     // behind the cap waits, and the same cap wakes it.
+                    let (slot, minted) = match slot {
+                        Some(slot) => (slot, false),
+                        None => (self.slot_to_hold_a_place(handle), true),
+                    };
                     return Ok(MessagePlace::Waits(Waiting {
-                        slot: slot.unwrap_or_else(|| self.slot_to_hold_a_place(handle)),
+                        slot,
+                        minted,
                         limits,
                         which: full.which(),
                         reopened,
@@ -3513,17 +3589,20 @@ impl HarnessTaskRunner {
                 ));
             }
         };
-        if let Some(slot) = slot {
-            slot.hold(permit);
-        } else {
+        let (slot, minted) = match slot {
+            Some(slot) => (slot, false),
             // A child this runner holds no slot for - its thread and its row are gone and the
-            // store's row is all that is left - still needs an owner for the place, or dropping the
-            // permit here would free it at once and the turn would run uncapped. This is the shape
+            // store's row is all that is left - still needs an owner for the place, or the permit
+            // would be freed at once and the turn would run uncapped. This is the shape
             // `bring_back_recorded` uses for the same child.
-            let slot = self.slot_to_hold_a_place(handle);
-            slot.hold(permit);
-        }
-        Ok(MessagePlace::Now)
+            None => (self.slot_to_hold_a_place(handle), true),
+        };
+        Ok(MessagePlace::Now(PlaceForTheTurn {
+            slot: Some(slot),
+            permit: Some(permit),
+            minted,
+            slots: self.slots.clone(),
+        }))
     }
 
     /// A slot of this session's to hold a running place for `handle`, in the tree's table so the
@@ -3554,6 +3633,7 @@ impl HarnessTaskRunner {
         let text = text.to_string();
         let Waiting {
             slot,
+            minted,
             limits,
             which,
             reopened,
@@ -3572,10 +3652,20 @@ impl HarnessTaskRunner {
                     .admit_or_wait(tree, limits, || slot.was_killed() || me.registry.is_stopping());
                 // Taken out of the tree while it waited, or the daemon is going: the message stays
                 // what it was when it was said - KEPT in the store, read when the session next
-                // opens - and the place this thread never won went with the guard.
-                if let Some(permit) = got.filter(|_| !slot.was_killed()) {
-                    slot.hold(permit);
-                    me.deliver_what_waited(&asked_for, &text, intent, reopened);
+                // opens - and the place this thread never won was never taken. What the guard still
+                // owes is the slot a minted one left in the table.
+                let permit = got.filter(|_| !slot.was_killed());
+                let won = permit.is_some();
+                let held = PlaceForTheTurn {
+                    slot: Some(slot),
+                    permit,
+                    minted,
+                    slots: me.slots.clone(),
+                };
+                // And a delivery that fails gives its place back the same way the immediate door's
+                // does: nothing starts the child's turn, so nothing would ever settle the permit.
+                if won && me.deliver_what_waited(&asked_for, &text, intent, reopened) {
+                    held.delivered();
                 }
             })
             .map(|_| {
@@ -3607,7 +3697,16 @@ impl HarnessTaskRunner {
     /// still closed, queue the message on its hub, wake its reader. The intent was written before
     /// the wait, so a delivery that cannot be made here loses nothing - the child reads what was
     /// kept when its session next opens - and the parent is told on its own hub.
-    fn deliver_what_waited(&self, handle: &str, text: &str, intent: Option<i64>, reopened: bool) {
+    ///
+    /// `false` is "nothing was delivered", and it is what the caller's guard reads to give the place
+    /// back: no turn will start, so nothing would ever settle the permit it won.
+    fn deliver_what_waited(
+        &self,
+        handle: &str,
+        text: &str,
+        intent: Option<i64>,
+        reopened: bool,
+    ) -> bool {
         let hub = match self.registry.get(handle) {
             Some(hub) => hub,
             None if reopened => match self.reopen_parked(handle) {
@@ -3620,7 +3719,7 @@ impl HarnessTaskRunner {
                              in the store and `{handle}` reads it when its session next opens."
                         ),
                     );
-                    return;
+                    return false;
                 }
             },
             None => {
@@ -3632,7 +3731,7 @@ impl HarnessTaskRunner {
                          it when it next opens."
                     ),
                 );
-                return;
+                return false;
             }
         };
         let frame = hub.submit(
@@ -3661,16 +3760,22 @@ impl HarnessTaskRunner {
                              boundary."
                         ),
                     );
+                    // The hub is closed: no reader takes the queue, so no turn starts.
+                    return false;
                 }
+                true
             }
-            other => self.say_here(
-                "task_message_waited_not_queued",
-                format!(
-                    "`task_message` did NOT reach `{handle}` after its wait: the daemon answered \
-                     {other:?}. Nothing was sent - the intent is still KEPT, and `task_message` is \
-                     the way to say it."
-                ),
-            ),
+            other => {
+                self.say_here(
+                    "task_message_waited_not_queued",
+                    format!(
+                        "`task_message` did NOT reach `{handle}` after its wait: the daemon answered \
+                         {other:?}. Nothing was sent - the intent is still KEPT, and `task_message` is \
+                         the way to say it."
+                    ),
+                );
+                false
+            }
         }
     }
 
@@ -5125,10 +5230,15 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         let place = self.place_for_a_message(handle, slot.clone(), reopened, running)?;
         // No place yet: the row is written, so the message is KEPT, and a waiter delivers it and starts
         // the child's turn when a place frees. A parked child is reopened THEN, not now.
-        if let MessagePlace::Waits(mut waiting) = place {
-            waiting.intent = self.put_message_intent(handle, text);
-            return self.say_it_when_a_place_frees(handle, text, waiting);
-        }
+        let held = match place {
+            MessagePlace::Waits(mut waiting) => {
+                waiting.intent = self.put_message_intent(handle, text);
+                return self.say_it_when_a_place_frees(handle, text, waiting);
+            }
+            // A place this message took, given back if the delivery below fails: see
+            // [`PlaceForTheTurn`]. Nothing holds it until the turn is certain to start.
+            MessagePlace::Now(held) => held,
+        };
         let hub = match reopened {
             true => Some(self.reopen_parked(handle)?),
             false => live,
@@ -5175,6 +5285,9 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                          `task_result` reads what the child answered."
                     ));
                 }
+                // The turn is going to start, so the place stays with the child: from here the
+                // child's own settlement is what gives it back.
+                held.delivered();
                 if reopened {
                     return Ok(format!(
                         "`{handle}` was told, as `{}`: it had been idle long enough to be parked \
