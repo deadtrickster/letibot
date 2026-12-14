@@ -482,10 +482,15 @@ impl FileLedger {
     /// `/…/x`, so without one resolution a hit never licenses the edit it was for. `root` is the
     /// session's `workspace_path()` - the cwd, not the root, on a whole-host seat - and `home` what
     /// a leading `~` expands to.
+    ///
+    /// The ROOT is put through [`real_path`] once, here: a workspace reached through a symlink (a
+    /// Mac's temp dir, a seat's `/tmp/lbt-<pid>` scratch alias) would otherwise give the relative
+    /// and the absolute spelling of one file two keys, which is the one thing this ledger exists to
+    /// prevent.
     pub fn under(root: Option<String>, home: Option<String>) -> Self {
         Self {
             seen: Mutex::new(BTreeMap::new()),
-            root: root.filter(|r| !r.is_empty()),
+            root: root.filter(|r| !r.is_empty()).map(|r| real_path(&r)),
             home: home.filter(|h| !h.is_empty()),
             journal: None,
             dirty: std::sync::atomic::AtomicBool::new(false),
@@ -556,14 +561,16 @@ impl FileLedger {
 
     /// The one key every spelling of a file is filed under: `~` expanded as the backend expands it
     /// (so `~/x` and `/home/<who>/x` agree), a relative path resolved against the workspace root,
-    /// then lexically normalised. Resolving lexically only is deliberate - the bytes a tool showed
-    /// are the bytes a tool may edit, and the backend's `stat` is what resolves a symlink.
+    /// and an ABSOLUTE path put through [`real_path`] - a link in a spelling is not a second file.
+    /// Then lexically normalised, so `.`, `..` and empty segments agree.
     pub fn key(&self, path: &str) -> String {
         let home = self.home.as_deref().unwrap_or("");
         let expanded = crate::backend::expand_tilde(path, std::path::Path::new(home));
         match &self.root {
+            // The root is resolved once, at [`FileLedger::under`], so what joins it needs no
+            // syscall - and a file that does not exist yet (`write`) is still one key both ways.
             Some(root) if !expanded.starts_with('/') => normalise(&format!("{root}/{expanded}")),
-            _ => normalise(&expanded),
+            _ => normalise(&real_path(&expanded)),
         }
     }
 
@@ -755,6 +762,17 @@ impl FileLedger {
             Err(_) => Vec::new(),
         }
     }
+}
+
+/// A path with its links resolved, when the filesystem can answer. A spelling is not a file: a
+/// session's workspace may be reached through a symlink (`/tmp` on a Mac leads to `/private/tmp`, a
+/// seat's scratch is a `/tmp/lbt-<pid>` alias), and the same file must not hold two ledger keys
+/// because two spellings differ in their links. A path the filesystem cannot answer for - one not
+/// written yet - keeps its lexical form, which is what a `write` of a new file marks under.
+fn real_path(path: &str) -> String {
+    std::fs::canonicalize(path)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| path.to_string())
 }
 
 /// The key two spellings of one path share once both are resolved: segments `.` and empty dropped and
