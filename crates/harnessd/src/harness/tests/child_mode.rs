@@ -542,8 +542,9 @@ fn a_seat_moves_a_childs_point_and_writes_the_childs_row_only() {
 
 /// A card is answered by a PERSON, and neither list that puts it in front of a head says whose hand
 /// typed: the socket hands every operator-role head the operator's signature, and `can_decide` is
-/// declared on the client's own attach frame. So the confirming door reads the head's KIND (R535) -
-/// and a program's answer leaves the card open for the person it was put in front of.
+/// declared on the client's own attach frame. So the ask goes to a person's head and to no other
+/// (R535/R526): a program's head is not on the card at all, and its attempt to answer is refused by
+/// the door that asks which heads were asked. The card stays open for the person.
 #[test]
 fn only_a_persons_head_answers_a_mode_card() {
     let dir = Scratch::new("mode-card-person");
@@ -564,12 +565,20 @@ fn only_a_persons_head_answers_a_mode_card() {
         Mode::WRITES_ALLOWED,
         "the premise: a widening waits for an answer"
     );
+    // The card went to the person and NOT to the program: the seat's head is not one of the heads
+    // the ask was put in front of, and the door says exactly that rather than reading its answer.
     let why = h
         .answer_mode_confirm("head-bridge:r1", true, &seat.head_id, "a-seat")
-        .expect_err("a program's head does not consent");
+        .expect_err("a program's head was never asked, so it cannot consent");
     assert!(
-        why.contains("a person") && why.contains("remote"),
-        "the refusal names the rule and the head it came from: {why}"
+        why.contains("was not put in front of this head"),
+        "the refusal says the card never reached the program: {why}"
+    );
+    assert!(
+        !h.hub
+            .deciding_heads_except_where("head-bridge", crate::waiting::a_persons_head)
+            .contains(&seat.head_id),
+        "the person's heads are the card's addressees, and a program's is not one of them"
     );
     assert_eq!(h.config().mode, Mode::WRITES_ALLOWED, "nothing moved");
     // The card is still open, and the same card takes the person's own yes.
