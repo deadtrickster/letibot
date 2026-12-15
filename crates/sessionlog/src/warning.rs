@@ -372,6 +372,10 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     ("limit_park_interrupted", Class::Routine, Action::Nothing),
     // A park's early re-try was answered: the limit cleared before the reset it named.
     ("limit_cleared_early", Class::Routine, Action::Nothing),
+    // A re-try was answered and the reset was never the provider's own instant: the limit is over.
+    ("limit_cleared", Class::Routine, Action::Nothing),
+    // The plan still reports the window spent, so the parked turn is held rather than sent again.
+    ("limit_park_held", Class::Routine, Action::Nothing),
     // A switch off the parked model: the parked turn goes on there without waiting for the reset.
     ("limit_unparked", Class::Routine, Action::Nothing),
     // A rate limit that named no instant: the long beat before the round is taken again. Past the
@@ -2067,12 +2071,12 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_128_routine_17_refused_and_134_failures() {
+    fn the_table_is_130_routine_17_refused_and_134_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 279, "the table's size");
-        // 128: housekeeping, a command's own answer, and a hiccup already being handled. The newest
-        // is R560's `fold_refused_smaller` (the door answering the FOLD refused its prompt for
+        assert_eq!(TABLE.len(), 281, "the table's size");
+        // 130: housekeeping, a command's own answer, and a hiccup already being handled. The newest
+        // are R561's `limit_cleared` and `limit_park_held`; before them R560's `fold_refused_smaller` (the door answering the FOLD refused its prompt for
         // length, and the fold is planned again under the window that door named); the newest
         // before it is R553's `empty_reply_reasked` (a door answered with nothing and no call, and
         // the round is going out again behind a nudge); before it R528's `model_refused_reasoning`
@@ -2083,9 +2087,9 @@ mod the_register_census {
         // a longer deadline),
         // `reseat_prompts_kept` (R442: the prompt came back), `endpoint_wait`, `mode_restored` and
         // `breaker_reopened`.
-        assert_eq!(count(Class::Routine), 128, "the limits are routine");
+        assert_eq!(count(Class::Routine), 130, "the limits are routine");
         assert_eq!(count(Class::Refused), 17, "the seventeen in READER_INPUT");
-        // 134, and 128 + 17 + 134 is the 279 above: every row sits in exactly one register.
+        // 134, and 130 + 17 + 134 is the 281 above: every row sits in exactly one register.
         // The newest failure is R560's `fold_refused_no_room` - a door whose whole window cannot
         // hold a fold at all, so nothing was compacted and another attempt is not the way out; a
         // wider model is; before it R542's `endpoint_refused` - a refused connection, a name that
