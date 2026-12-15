@@ -4810,6 +4810,7 @@ impl Harness {
             limited: Default::default(),
             limit_return: None,
             limit_probing: Default::default(),
+            limit_record: None,
             limit_saved: None,
             limit_row: Default::default(),
             limit_episodes,

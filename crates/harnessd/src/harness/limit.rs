@@ -23,6 +23,12 @@ pub struct LimitPark {
     pub model: String,
     /// The provider's own words, one line - the operator's copy, never the model's.
     pub said: String,
+    /// Whether `reset_ms` is an instant the PROVIDER stated - a wall clock in its prose, or the
+    /// reset its own usage endpoint reports - rather than one this build inferred from the width
+    /// of a window (`for 5 hour`) or from a bare `Retry-After`. Every sentence about the park is
+    /// worded from this: a guessed instant has not arrived merely because the clock passed it.
+    #[serde(default)]
+    pub stated: bool,
 }
 
 impl LimitPark {
@@ -78,6 +84,16 @@ pub(crate) struct Probing {
     /// reset it is counting to, and the reset is the provider's fact, not this build's.
     #[serde(default)]
     jitter: Option<u64>,
+    /// Whether the standing episode's instant was stated by the provider. A guessed one earns no
+    /// transcript row at the ask - only a round the provider took proves anything - and every
+    /// refused ask of it moves the next one a step out.
+    #[serde(default)]
+    stated: bool,
+    /// This episode's row has been said. One per episode however often the parked turn is asked
+    /// again: rows are append-only, and a row per wake grows the conversation for ever and claims
+    /// a lift each time it is written.
+    #[serde(default)]
+    noted: bool,
 }
 
 impl Default for Probing {
@@ -87,6 +103,8 @@ impl Default for Probing {
             asked: None,
             rng: letibot_http::retry::fresh_seed(),
             jitter: None,
+            stated: false,
+            noted: false,
         }
     }
 }
@@ -127,7 +145,9 @@ struct LimitState {
 /// What the limit rule says to do with a failure whose ladder is spent.
 pub(crate) enum LimitAnswer {
     /// The provider put a time on it: the reset as it named it, unbounded and without jitter.
-    Wait { reset_ms: u64 },
+    /// `stated` says the instant is the provider's own - a clock in its prose, or the reset its
+    /// usage endpoint reports - rather than one read off the width of a window.
+    Wait { reset_ms: u64, stated: bool },
     /// A rate limit that named no instant at all: wait the long beat and take the round again.
     Retry,
     /// Not a limit, or one nothing here can lift: the caller fails as it always did.
@@ -194,13 +214,61 @@ impl Harness {
         Some(now.saturating_add(u64::try_from(step.as_millis()).unwrap_or(u64::MAX)))
     }
 
+    /// The next ask of a park whose last ask was REFUSED, which is a different question from the
+    /// early re-try above: the instant that ask waited for has just been contradicted, so the
+    /// next one is a step from `now` and nothing pulls it back to the instant that failed. The
+    /// step is [`crate::config::Config::limit_probe`]'s, whose LAST entry is therefore the cap the
+    /// interval grows to; with probing off there is no schedule, and the park's own bound is the
+    /// only one.
+    fn step_from(&self, now: u64, jitter: u64) -> u64 {
+        let steps = &self.cfg.limit_probe;
+        let ms = steps
+            .get(
+                self.limit_probing
+                    .refused
+                    .min(steps.len().saturating_sub(1)),
+            )
+            .map_or(letibot_http::reset::LONGEST, |d| {
+                u64::try_from(d.as_millis()).unwrap_or(letibot_http::reset::LONGEST)
+            });
+        now.saturating_add(ms).saturating_add(jitter)
+    }
+
     /// A round answered. If it was a park's early re-try, the limit cleared before its reset: the
     /// model is no longer limited, and the session's log says when.
     pub(crate) fn a_round_answered(&mut self) {
         self.refused_run = (0, None);
+        // The episode's one row, when it was a park on an instant NOBODY stated: such an episode
+        // says nothing at the ask, because a refused round proves only that the guess was wrong.
+        // A round the provider took is the first fact worth a row, and this is where it lands.
+        if !self.limit_probing.stated
+            && !self.limit_probing.noted
+            && (self.limit_probing.asked.is_some() || self.limit_probing.refused > 0)
+        {
+            let model = self
+                .limit_probing
+                .asked
+                .as_ref()
+                .map(|(m, _)| m.clone())
+                .unwrap_or_else(|| self.model_name());
+            self.limit_record = Some(format!(
+                "{} {} refused this turn as a usage limit that named no reset, and it took the \
+                 work after being asked {} - on a backoff, because the instant was guessed. \
+                 Nothing it did was lost.",
+                crate::restart::LIMIT_EPISODE_OVER,
+                model,
+                if self.limit_probing.refused == 0 {
+                    "once".to_string()
+                } else {
+                    format!("{} times", self.limit_probing.refused + 1)
+                },
+            ));
+        }
         let was_refused = std::mem::take(&mut self.limit_probing.refused) > 0;
         // The limit is over: the next one is a new episode and draws its own offset.
         self.limit_probing.jitter = None;
+        self.limit_probing.stated = false;
+        self.limit_probing.noted = false;
         if let Some(pc) = &self.cfg.provider {
             super::door_limits::answered(&pc.name);
             // And the account behind the door is back in, if one was ever out: a call on it just
@@ -229,6 +297,19 @@ impl Harness {
         self.limited.remove(&model);
         self.save_limit_state();
         let now = self.limit_now_ms();
+        if reset_ms <= now {
+            // The instant was never the provider's (a bare `Retry-After`, a window's width), or it
+            // has gone by: the answer is simply that the model took the work, not that anything
+            // lifted early.
+            self.hub.warn(
+                "limit_cleared",
+                format!(
+                    "{model} answered the re-try at {}, so its limit is over for this session",
+                    clock_words(now)
+                ),
+            );
+            return;
+        }
         self.hub.warn(
             "limit_cleared_early",
             format!(
@@ -282,6 +363,7 @@ impl Harness {
     pub fn interrupt_a_park(&mut self, reason: &str) -> Option<String> {
         let park = self.lift_the_park()?;
         self.limit_probing = Probing::default();
+        self.limit_record = None;
         self.save_limit_state();
         let now = self.limit_now_ms();
         let said = format!(
@@ -357,7 +439,13 @@ impl Harness {
     /// What the policy says about one failure, asked once the ladder is spent. The reset is the
     /// provider's own instant, unbounded, so a weekly limit is recorded as the day it lifts; a rate
     /// limit that named none is the long retry, not a park, because there is no instant to park until.
-    pub(crate) fn limit_answer(&mut self, e: &letibot_turn::HttpError) -> LimitAnswer {
+    /// `stated_by_the_plan` comes from [`Harness::with_the_plans_reset`]; a clock in the refusal's
+    /// own prose states it too, and a window's width does not.
+    pub(crate) fn limit_answer(
+        &mut self,
+        e: &letibot_turn::HttpError,
+        stated_by_the_plan: bool,
+    ) -> LimitAnswer {
         use letibot_http::retry::{Policy, Trouble};
         if !matches!(Policy::trouble(e), Some(Trouble::RateLimit)) {
             return LimitAnswer::GiveUp;
@@ -365,48 +453,59 @@ impl Harness {
         let Some(reset_ms) = Policy::reset_unbounded_ms(e, self.limit_now_ms()) else {
             return LimitAnswer::Retry;
         };
+        let stated = stated_by_the_plan
+            || matches!(e, letibot_turn::HttpError::Status { body, .. }
+                if letibot_http::reset::names_a_wall_clock(body));
         let model = self.model_name();
         let jitter = self.limit_probing.jitter_ms();
         self.note_limited(&model, reset_ms.saturating_add(jitter));
-        LimitAnswer::Wait { reset_ms }
+        LimitAnswer::Wait { reset_ms, stated }
     }
 
     /// Park this session on the reset at `reset_ms` and say it with `words`: the status row, the
     /// session's own log, and the turn's ending. The park itself is bounded by
     /// [`letibot_http::reset::LONGEST`], so a weekly limit is asked again rather than slept through.
+    /// `stated` is whether the provider said that instant itself; a park on a guessed one writes no
+    /// transcript row until a round is taken (see [`Harness::a_round_answered`]).
     pub(crate) fn park_until(
         &mut self,
         reset_ms: u64,
         words: Option<String>,
         e: &letibot_turn::HttpError,
+        stated: bool,
     ) -> String {
         let model = self.model_name();
         let said = said_one_line(&e.to_string(), 200);
         let now = self.limit_now_ms();
-        // A re-try that was refused again moves the next one a step out.
-        if self.limit_probing.asked.take().is_some() {
+        // A re-try that was refused again moves the next one a step out, and the instant it waited
+        // for is disproved: from now on the next ask is a step from HERE. That is what stops a
+        // short or wrong instant - a bare `Retry-After`, a window read off prose - from being
+        // asked at the same minute for hours on end.
+        let disproved = self.limit_probing.asked.take().is_some();
+        if !disproved {
+            // A fresh refusal rather than this episode's re-ask, so the episode's row is owed
+            // again: its notice may be said once more, and any record of the last one is stale.
+            self.limit_probing.noted = false;
+            self.limit_record = None;
+        }
+        if disproved {
             self.limit_probing.refused += 1;
         }
-        let reset_ms = reset_ms.saturating_add(self.limit_probing.jitter_ms());
-        let probe_ms = self.next_probe_ms(now).map_or(u64::MAX, |at| {
-            at.saturating_add(self.limit_probing.jitter_ms())
-        });
-        let until_ms = reset_ms
-            .min(
-                now.saturating_add(letibot_http::reset::LONGEST)
-                    .saturating_add(self.limit_probing.jitter_ms()),
-            )
-            .min(probe_ms);
+        let jitter = self.limit_probing.jitter_ms();
+        let reset_ms = reset_ms.saturating_add(jitter);
+        let bound = now
+            .saturating_add(letibot_http::reset::LONGEST)
+            .saturating_add(jitter);
+        let until_ms = if disproved {
+            self.step_from(now, jitter).min(bound)
+        } else {
+            let probe_ms = self
+                .next_probe_ms(now)
+                .map_or(u64::MAX, |at| at.saturating_add(jitter));
+            reset_ms.min(bound).min(probe_ms)
+        };
         let words = words.unwrap_or_else(|| park_words(now, until_ms, reset_ms));
-        self.limit_park = Some(LimitPark {
-            until_ms,
-            reset_ms,
-            model: model.clone(),
-            said: said.clone(),
-        });
-        self.save_limit_state();
-        self.write_limit_row(Some(parked_row(&model, now, until_ms, reset_ms)));
-        self.seat.limited(Some((until_ms, words.clone())));
+        self.set_a_park(until_ms, reset_ms, &model, &said, stated, &words);
         self.hub.warn(
             "limit_park",
             format!(
@@ -418,8 +517,34 @@ impl Harness {
         words
     }
 
+    /// Arm a park and put it everywhere it is read: the session row, the status row, the seat.
+    fn set_a_park(
+        &mut self,
+        until_ms: u64,
+        reset_ms: u64,
+        model: &str,
+        said: &str,
+        stated: bool,
+        words: &str,
+    ) {
+        self.limit_park = Some(LimitPark {
+            until_ms,
+            reset_ms,
+            model: model.to_string(),
+            said: said.to_string(),
+            stated,
+        });
+        self.limit_probing.stated = stated;
+        self.save_limit_state();
+        let now = self.limit_now_ms();
+        self.write_limit_row(Some(parked_row(model, now, until_ms, reset_ms)));
+        self.seat.limited(Some((until_ms, words.to_string())));
+    }
+
     /// The reset has come: clear the park, say it, and hand back the notice the resumed turn opens
-    /// with. `None` when this session is not parked or the instant has not arrived.
+    /// with. `None` when this session is not parked or the instant has not arrived. An empty notice
+    /// is the ask going out with NO row: the instant this park waited for was guessed, so nothing
+    /// has been proved yet that the transcript should carry.
     pub fn take_a_due_park(&mut self) -> Option<String> {
         if !self.limit_park_due(self.limit_now_ms()) {
             return None;
@@ -427,31 +552,52 @@ impl Harness {
         if self.park_moved() {
             return self.unpark_after_a_switch();
         }
+        // The cheap question first, where the door answers it: the plan's report of its own windows
+        // is one small GET, and one that still shows a window spent means the parked conversation
+        // would only be refused again. The turn stays parked and NOTHING IS SENT - which is what
+        // keeps a session from re-sending megabytes of context once a minute for hours.
+        let parked = self.limit_park.clone()?;
+        if let Some(at) = self.the_plans_reset_now() {
+            self.hold_the_park_for_the_plan(&parked, at);
+            return None;
+        }
         let park = self.lift_the_park()?;
         let early = park.until_ms < park.reset_ms;
-        if early {
-            self.limit_probing.asked = Some((park.model.clone(), park.reset_ms));
-            self.save_limit_state();
-        }
+        // Every ask of a parked turn is a re-try now, early or not: a refusal of it moves the next
+        // ask a step out. Only an early one used to be counted, so a park on a short instant - a
+        // bare `Retry-After`, a window read off prose - was re-asked at the same instant for ever.
+        self.limit_probing.asked = Some((park.model.clone(), park.reset_ms));
+        self.save_limit_state();
         self.hub.warn(
             "limit_resumed",
-            if early {
-                format!(
+            match (park.stated, early) {
+                (true, true) => format!(
                     "{} is asked again before its reset at {}, so the turn it stopped goes on by \
                      itself; a refusal parks it again",
                     park.model,
                     clock_words_from(park.until_ms, park.reset_ms)
-                )
-            } else {
-                format!(
-                    "the limit on {} lifted, so the turn it stopped goes on by itself - nothing \
-                     was sent to make that happen",
-                    park.model
-                )
+                ),
+                (true, false) => format!(
+                    "the limit on {} named its reset as {}, which has passed, so the turn it \
+                     stopped goes on by itself - nothing was sent to make that happen",
+                    park.model,
+                    clock_words(park.reset_ms)
+                ),
+                (false, _) => format!(
+                    "{} is asked again at {}, although its refusal named no reset; a refusal parks \
+                     the turn again on a longer step",
+                    park.model,
+                    clock_words(park.until_ms)
+                ),
             },
         );
+        // Nothing the provider said supports a row: the instant this park waited for was inferred,
+        // so the transcript gains nothing until the model is actually answered.
+        if !park.stated {
+            return Some(String::new());
+        }
         // A park cut short by its bound has not seen the limit lift, and must not say it did.
-        let what = if park.until_ms < park.reset_ms {
+        let what = if early {
             format!(
                 "{} is limited until {} and this turn is asked again at {}",
                 park.model,
@@ -460,15 +606,47 @@ impl Harness {
             )
         } else {
             format!(
-                "the limit on {} lifted at {}",
+                "the reset {} named for its limit was {}, and it has passed",
                 park.model,
-                clock_words(park.until_ms)
+                clock_words(park.reset_ms)
             )
         };
         Some(format!(
             "[limit] {what}; this turn was parked on it and nothing it did was lost. Pick the work \
              up where it stopped and carry on; do not repeat what is already done."
         ))
+    }
+
+    /// The plan still reports one of its windows spent and says when that lifts: the parked turn
+    /// stays parked, to the earlier of the plan's instant and the next step of the backoff, and no
+    /// request goes out. The step advances, so a plan that keeps saying `spent` is read again on a
+    /// growing interval rather than every beat.
+    fn hold_the_park_for_the_plan(&mut self, parked: &LimitPark, at: u64) {
+        let now = self.limit_now_ms();
+        self.limit_probing.refused += 1;
+        let jitter = self.limit_probing.jitter_ms();
+        let reset_ms = at.saturating_add(jitter);
+        let until_ms = reset_ms.min(self.step_from(now, jitter));
+        let words = park_words(now, until_ms, reset_ms);
+        self.set_a_park(
+            until_ms,
+            reset_ms,
+            &parked.model,
+            &parked.said,
+            true,
+            &words,
+        );
+        self.hub.warn(
+            "limit_park_held",
+            format!(
+                "{} still reports a window spent until {}, so the parked turn was NOT sent again - \
+                 the plan is read again at {} and the turn goes out when it says there is room, or \
+                 when the backoff asks. Nothing was lost by holding it.",
+                parked.model,
+                clock_words_from(now, reset_ms),
+                clock_words_from(now, until_ms)
+            ),
+        );
     }
 
     /// The park lifted by a switch: the new model is not the one that refused, so the parked
@@ -479,6 +657,7 @@ impl Harness {
         }
         let park = self.lift_the_park()?;
         self.limit_probing = Probing::default();
+        self.limit_record = None;
         self.save_limit_state();
         // The switch was the operator's, not the limit rule's: no way back is owed, so no row
         // says the session is on the new model until a reset.
@@ -506,37 +685,35 @@ impl Harness {
     /// a fallback uses, because the prompt that was refused is still the last thing said and the
     /// model has to be told why it is being asked again.
     pub fn resume_after_limit(&mut self, notice: String) -> Result<Reply, HarnessError> {
-        let mut text = notice;
+        // A record left over from a turn this door did not finish is not this one's to write.
+        self.limit_record = None;
         let riding = self.batch_riding_in();
-        let mut batch = String::new();
-        if let Some(now) = &riding {
-            batch = now.text();
-            if !batch.is_empty() {
+        let batch = riding.as_ref().map(|b| b.text()).unwrap_or_default();
+        // The episode says itself ONCE, however many times the parked turn is asked again: rows are
+        // append-only, and one per wake grows the conversation for ever and claims a lift each time.
+        // An empty `notice` is `take_a_due_park` saying the instant was guessed and there is
+        // nothing true to say yet - then the ask goes out with no row at all.
+        let say = !notice.is_empty() && !(batch.is_empty() && self.limit_probing.noted);
+        let mut text = if say { notice } else { String::new() };
+        if !batch.is_empty() {
+            if !text.is_empty() {
                 text.push_str("\n\n");
-                text.push_str(&batch);
             }
+            text.push_str(&batch);
         }
         // The wall is checked BEFORE the send, like every other door: a resumed turn is not more
         // likely to fit, and a first round refused for LENGTH would read as a limit again.
         self.compact_if_at_the_wall();
-        // A re-try whose last one was refused finds that notice as the last row and sends it again:
-        // rows are append-only, and one notice per refusal grows the conversation for ever.
-        let notice_stands = batch.is_empty()
-            && self.limit_probing.asked.is_some()
-            && self
-                .items()
-                .iter()
-                .rev()
-                .find(|i| !crate::restart::display_only(i))
-                .is_some_and(crate::restart::a_parks_resume);
         self.trail.begin_turn();
         let mut items = Vec::new();
-        if !notice_stands {
+        if say {
             self.trail.say(Speaker::Agent, &text, Some(Instant::now()));
             items.push(TranscriptItem::User {
                 speaker: letibot_transcript::Speaker::Agent,
                 parts: vec![UserPart::Text { text }],
             });
+            self.limit_probing.noted = true;
+            self.save_limit_state();
         }
         let mut opened = false;
         let out = self.submit_items_then(items, |h| {
@@ -544,6 +721,14 @@ impl Harness {
             h.the_batch_stored(riding.as_ref());
         });
         self.the_batch_arrived(riding, opened);
+        // The row an episode on a guessed instant owes, written now that the provider has taken a
+        // round: this is a turn boundary, so it lands after the answer and never between a call
+        // and its result.
+        if out.is_ok()
+            && let Some(said) = self.limit_record.take()
+        {
+            self.record_notice(&said)?;
+        }
         out
     }
 
@@ -727,6 +912,8 @@ impl Harness {
                 asked: self.limit_probing.asked.clone(),
                 rng: self.limit_probing.rng,
                 jitter: self.limit_probing.jitter,
+                stated: self.limit_probing.stated,
+                noted: self.limit_probing.noted,
             },
             way_back: self.limit_return.clone(),
             limited: self.limited.clone(),
@@ -735,7 +922,8 @@ impl Harness {
             && state.way_back.is_none()
             && state.limited.is_empty()
             && state.probing.refused == 0
-            && state.probing.asked.is_none();
+            && state.probing.asked.is_none()
+            && !state.probing.noted;
         let json = if empty {
             None
         } else {
@@ -873,6 +1061,7 @@ impl Harness {
         &mut self,
         e: &letibot_turn::HttpError,
         tried: &mut Vec<String>,
+        stated_by_the_plan: bool,
     ) -> AfterTheLadder {
         use crate::leticode_config::OnLimit;
         if let Some(hooked) = self.limit_hook(e) {
@@ -881,8 +1070,8 @@ impl Harness {
         let here = self.model_name();
         // Asked first, and for every failure: it is what records `here` as limited when the provider
         // named an instant, which is the fact a fallback list is filtered by.
-        match self.limit_answer(e) {
-            LimitAnswer::Wait { reset_ms } => {
+        match self.limit_answer(e, stated_by_the_plan) {
+            LimitAnswer::Wait { reset_ms, stated } => {
                 let now = self.limit_now_ms();
                 let within = self.cfg.wait_if_within;
                 let left = std::time::Duration::from_millis(reset_ms.saturating_sub(now));
@@ -891,7 +1080,7 @@ impl Harness {
                     if left < within {
                         let until = reset_ms.saturating_add(self.limit_probing.jitter_ms());
                         let words = wait_words(now, until, within);
-                        let said = self.park_until(reset_ms, Some(words), e);
+                        let said = self.park_until(reset_ms, Some(words), e, stated);
                         return AfterTheLadder::Parked { said };
                     }
                     if let Some(next) = self.fall_back_from(e, tried) {
@@ -907,7 +1096,7 @@ impl Harness {
                 }
                 // No usable fallback - none named, or every one of them limited too - so waiting
                 // is the only answer left, and it is the one the operator ruled for anyway.
-                let said = self.park_until(reset_ms, None, e);
+                let said = self.park_until(reset_ms, None, e, stated);
                 AfterTheLadder::Parked { said }
             }
             LimitAnswer::Retry => AfterTheLadder::Retry,

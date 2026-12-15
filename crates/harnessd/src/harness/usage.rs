@@ -4,35 +4,50 @@
 use super::*;
 
 impl Harness {
-    /// `e`, carrying the plan's reset as its `Retry-After` when the refusal is a rate limit that
-    /// named no instant and the door reports one. One bounded request; any failure leaves `e`
-    /// as it was, so the window in its prose is still the reading.
+    /// `e`, carrying the plan's reset as its `Retry-After` when the refusal is a rate limit whose
+    /// BODY names no wall clock and the door reports one. One bounded request; any failure leaves
+    /// `e` as it was, so the window in its prose is still the reading. `true` when the instant
+    /// came from the plan, which is what lets a park say the provider said it.
+    ///
+    /// A header on a WINDOW limit is a wait of seconds, not the instant the window lifts, and it
+    /// used to shut the plan out entirely: a kimi `429` carrying `Retry-After: 60` parked a minute,
+    /// woke, was refused and parked a minute again, while the same door's usage endpoint said the
+    /// window reset hours out. Only a body naming its own clock outranks the plan's report.
     pub(super) fn with_the_plans_reset(
         &self,
         e: letibot_turn::HttpError,
-    ) -> letibot_turn::HttpError {
+    ) -> (letibot_turn::HttpError, bool) {
         use letibot_http::retry::{Policy, Trouble};
-        let letibot_turn::HttpError::Status {
-            code,
-            body,
-            retry_after: None,
-        } = &e
-        else {
-            return e;
+        let letibot_turn::HttpError::Status { code, body, .. } = &e else {
+            return (e, false);
         };
         if !matches!(Policy::trouble(&e), Some(Trouble::RateLimit))
             || letibot_http::reset::names_a_wall_clock(body)
         {
-            return e;
+            return (e, false);
         }
         let Some(secs) = self.plans_reset_secs() else {
-            return e;
+            return (e, false);
         };
-        letibot_turn::HttpError::Status {
-            code: *code,
-            body: body.clone(),
-            retry_after: Some(secs),
-        }
+        (
+            letibot_turn::HttpError::Status {
+                code: *code,
+                body: body.clone(),
+                retry_after: Some(secs),
+            },
+            true,
+        )
+    }
+
+    /// The plan's report, read NOW rather than from the poll's cache: `Some(at)` when one of its
+    /// windows is spent and says when it lifts. This is the cheap question at a park's wake - one
+    /// small GET, not the whole conversation sent to be refused again.
+    pub(super) fn the_plans_reset_now(&self) -> Option<u64> {
+        let (preset, creds) = self.usage_door()?;
+        let url = letibot_provider::usage::url(preset, &creds)?;
+        let body = letibot_provider::usage_poll::body(&url, &creds)?;
+        let at = letibot_provider::usage::reset_of(&body)?;
+        (at > self.limit_now_ms()).then_some(at)
     }
 
     /// Seconds from the limit clock to the latest reset among the plan's spent windows.

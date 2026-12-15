@@ -649,6 +649,11 @@ pub struct Harness {
     /// Early re-tries of a parked request: how many were refused in this run of parks, and the
     /// park the one in flight was taken from. See [`limit::Probing`].
     limit_probing: limit::Probing,
+    /// The row a park episode owes the transcript once a round is taken, built by
+    /// [`Harness::a_round_answered`] and written at the resumed turn's end by
+    /// [`Harness::resume_after_limit`]. Not persisted: a row never written is not worth recovering,
+    /// and one that were could be written twice.
+    limit_record: Option<String>,
     /// The limit state as last written to the session row, so an unchanged state is not rewritten.
     limit_saved: Option<String>,
     /// The status row's limit words, shared with the activity source: `paused until 21:02:27 UTC`,

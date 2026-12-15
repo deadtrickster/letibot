@@ -685,6 +685,12 @@ fn ends_a_park(item: &TranscriptItem) -> bool {
 /// the parked turn.
 pub const PARK_INTERRUPTED: &str = "[limit] the operator interrupted this turn";
 
+/// How the harness's row ENDING a limit episode begins: the turn was parked on a refusal that named
+/// no reset, and this says the provider took the work. Like the Esc, it is a row said after the
+/// turn, not one that re-opens it - it is written once the answer has landed, and a row that read
+/// as re-opening the turn would make a finished session look mid-turn to every reader of this.
+pub const LIMIT_EPISODE_OVER: &str = "[limit] the usage limit that parked this turn is over:";
+
 /// Whether a row is the harness's notice re-opening a parked turn, refused or not.
 pub fn a_parks_resume(item: &TranscriptItem) -> bool {
     let TranscriptItem::User {
@@ -696,7 +702,9 @@ pub fn a_parks_resume(item: &TranscriptItem) -> bool {
     };
     parts.iter().any(|p| {
         matches!(p, letibot_transcript::UserPart::Text { text }
-            if text.starts_with("[limit] ") && !text.starts_with(PARK_INTERRUPTED))
+            if text.starts_with("[limit] ")
+                && !text.starts_with(PARK_INTERRUPTED)
+                && !text.starts_with(LIMIT_EPISODE_OVER))
     })
 }
 

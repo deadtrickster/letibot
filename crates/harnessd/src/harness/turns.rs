@@ -3975,9 +3975,9 @@ impl Harness {
                         super::nags::refused_backoff(n).as_secs() / 3600,
                     );
                 }
-                let e = self.with_the_plans_reset(e);
+                let (e, stated_by_the_plan) = self.with_the_plans_reset(e);
                 let here = self.model_name();
-                match self.after_the_ladder(&e, &mut tried_fallbacks) {
+                match self.after_the_ladder(&e, &mut tried_fallbacks, stated_by_the_plan) {
                     limit::AfterTheLadder::Parked { said } => {
                         // The provider's own trouble, as a type, with the reset on it: this is what
                         // tells a head and the bridge `limited until X`.
