@@ -266,6 +266,14 @@ pub fn request_of(job: &Job<'_>) -> ReviewRequest {
              else's, so run nothing in it and read the diff.",
         );
     }
+    // The same question the queue's reviewer is asked: what this change did to a test that already
+    // existed. A pull from a fork has no head in this tree, and a detector that cannot read the diff
+    // leaves the list empty and says nothing in the brief - the queue's own read is the one that
+    // blocks a landing.
+    let test_changes =
+        letibot_tools::testchange::detect(&job.session.worktree, &pull.base_sha, &pull.head_sha)
+            .map(letibot_tools::gatekeeper::TestChanges::from)
+            .unwrap_or_default();
     ReviewRequest {
         brief,
         branch: pull.branch.clone(),
@@ -275,6 +283,7 @@ pub fn request_of(job: &Job<'_>) -> ReviewRequest {
         cut_from: String::new(),
         head_sha: pull.head_sha.clone(),
         cwd: job.session.worktree.display().to_string(),
+        test_changes,
     }
 }
 

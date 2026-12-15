@@ -10,7 +10,9 @@ use letibot_tokencore::store::{
 };
 use letibot_tools::builtins::task::{Placement, TaskRunner, TaskSpec, TaskStatus};
 use letibot_tools::builtins::verdict::ReviewDesk;
-use letibot_tools::gatekeeper::{Decision, LookedAt, ReviewRequest, Submission};
+use letibot_tools::gatekeeper::{
+    Decision, LookedAt, ReviewRequest, Submission, TestAnswer, TestVerdict,
+};
 
 use super::*;
 use crate::mergequeue::serve::tests::TempDir;
@@ -214,6 +216,7 @@ fn judge(
             cut_from: String::new(),
             head_sha: HEAD.into(),
             cwd: judged_tree.0.display().to_string(),
+            test_changes: letibot_tools::gatekeeper::TestChanges::default(),
         },
     );
     desk.submit(
@@ -225,6 +228,7 @@ fn judge(
                 files: vec!["crates/x.rs".into()],
                 commands: vec!["git diff base...head-1".into()],
             },
+            test_verdicts: Vec::new(),
         },
     )
     .expect("the reviewer's verdict is taken at the desk");
@@ -1134,6 +1138,7 @@ fn judged_under(
             cut_from: String::new(),
             head_sha: HEAD.into(),
             cwd: tree.0.display().to_string(),
+            test_changes: letibot_tools::gatekeeper::TestChanges::default(),
         },
     );
     desk.submit(
@@ -1145,6 +1150,7 @@ fn judged_under(
                 files: vec!["crates/x.rs".into()],
                 commands: vec!["git diff base...head-1".into()],
             },
+            test_verdicts: Vec::new(),
         },
     )
     .expect("the reviewer's verdict is taken at the desk");
@@ -1352,6 +1358,7 @@ fn a_reject_against_a_tip_the_target_has_moved_past_opens_no_fix_branch() {
             cut_from: red.clone(),
             head_sha: red.clone(),
             cwd: red_tree.0.display().to_string(),
+            test_changes: letibot_tools::gatekeeper::TestChanges::default(),
         },
     );
     desk.submit(
@@ -1363,6 +1370,7 @@ fn a_reject_against_a_tip_the_target_has_moved_past_opens_no_fix_branch() {
                 files: vec!["AGENTS.md".into()],
                 commands: vec!["git log --oneline -20".into()],
             },
+            test_verdicts: Vec::new(),
         },
     )
     .expect("the verdict is taken at the desk");
@@ -2573,6 +2581,7 @@ fn a_verdict_about_a_tree_that_went_away_is_a_wait_and_says_so() {
                 files: vec!["a.txt".into()],
                 commands: vec!["git diff base...head".into()],
             },
+            test_verdicts: Vec::new(),
         },
     )
     .expect("the desk takes the submission");
@@ -2620,6 +2629,7 @@ fn judged_with(
     decision: Decision,
     req: ReviewRequest,
     said: Vec<String>,
+    answers: Vec<TestVerdict>,
     heard: Arc<Heard>,
 ) -> ReviewState {
     let from = store.review_row(ID).unwrap().expect("the row").state;
@@ -2645,6 +2655,8 @@ fn judged_with(
         ID,
         ReviewRequest {
             cwd: tree.0.display().to_string(),
+            // The changed-test list is the CALLER's: a verdict is judged against the tests the
+            // reviewer was actually handed (R557).
             ..req
         },
     );
@@ -2657,6 +2669,7 @@ fn judged_with(
                 files: vec!["crates/x.rs".into()],
                 commands: vec!["git diff base...head-1".into()],
             },
+            test_verdicts: answers,
         },
     )
     .expect("the reviewer's verdict is taken at the desk");
@@ -2878,8 +2891,10 @@ fn a_verdict_stamps_the_head_and_base_it_was_handed_and_says_the_row_is_elsewher
             cut_from: "base".into(),
             head_sha: HEAD.into(),
             cwd: String::new(),
+            test_changes: letibot_tools::gatekeeper::TestChanges::default(),
         },
         vec!["the retry is bounded and the test covers it".into()],
+        Vec::new(),
         heard.clone(),
     );
     assert_eq!(state, ReviewState::Approved);
@@ -2940,8 +2955,10 @@ fn a_verdict_about_the_rows_own_head_says_nothing_about_a_move() {
             cut_from: "base".into(),
             head_sha: HEAD.into(),
             cwd: String::new(),
+            test_changes: letibot_tools::gatekeeper::TestChanges::default(),
         },
         vec![],
+        Vec::new(),
         heard.clone(),
     );
     assert_eq!(state, ReviewState::Approved);
@@ -2960,6 +2977,201 @@ fn a_verdict_about_the_rows_own_head_says_nothing_about_a_move() {
     assert!(
         !why.contains("NOT about"),
         "a verdict about the head the row names says nothing about a move: {why}"
+    );
+}
+
+// ===== The changed tests (R557) =====
+
+/// A request carrying the list the detector hands a reviewer: this change DELETES
+/// `crates/x.rs#a_deleted_one`. That id is the exact string the answer is keyed on, so a test that
+/// spells it wrong proves nothing about the wiring.
+fn a_request_with_one_deleted_test() -> ReviewRequest {
+    ReviewRequest {
+        brief: "do the work".into(),
+        branch: BRANCH.into(),
+        base_sha: "base".into(),
+        cut_from: "base".into(),
+        head_sha: HEAD.into(),
+        cwd: String::new(),
+        test_changes: TestChanges {
+            changes: vec![testchange::TestChange {
+                kind: testchange::TestChangeKind::Deleted,
+                path: "crates/x.rs".into(),
+                name: "a_deleted_one".into(),
+                old: "#[test]\nfn a_deleted_one() {\n    assert!(works());\n}\n".into(),
+                new: String::new(),
+                moved_to: String::new(),
+            }],
+            unreadable: Vec::new(),
+        },
+    }
+}
+
+/// The reviewer's answer on one flagged test.
+fn answered(test: &str, answer: TestAnswer) -> TestVerdict {
+    TestVerdict {
+        test: test.into(),
+        answer,
+        why: "judged against the ask".into(),
+    }
+}
+
+/// A `restore` stops the landing whatever the rest of the verdict says: the reviewer is saying a
+/// person asked for the behaviour the test pinned. The row is refused, the author is told what to put
+/// back, the operator hears it under its own code, and no landing is born.
+#[test]
+fn a_restore_answer_refuses_the_landing_under_an_accepting_verdict() {
+    let (_dir, store) = the_queue("tc-restore");
+    let heard = Arc::new(Heard::default());
+    let state = judged_with(
+        &store,
+        "s-gatekeeper-sub-1",
+        Decision::Accept,
+        a_request_with_one_deleted_test(),
+        vec!["the code does what the ask asked".into()],
+        vec![answered("crates/x.rs#a_deleted_one", TestAnswer::Restore)],
+        heard.clone(),
+    );
+    assert_eq!(
+        state,
+        ReviewState::Rejected,
+        "a restore outranks an accept: {state:?}"
+    );
+    let r = store.review_row(ID).unwrap().unwrap();
+    assert_eq!(r.verdict.as_deref(), Some("reject"), "{r:?}");
+    assert!(
+        r.reasons
+            .iter()
+            .any(|x| x.contains("crates/x.rs#a_deleted_one")),
+        "the row's reasons name the test: {:?}",
+        r.reasons
+    );
+    assert!(
+        store
+            .merge_rows(Some("/the/repository"))
+            .unwrap()
+            .is_empty(),
+        "nothing lands over a restore"
+    );
+
+    let went = heard.sent();
+    assert_eq!(went.len(), 1, "one refusal, to the author: {went:?}");
+    assert_eq!(went[0].0, CHILD);
+    for asked in [
+        "RESTORE",
+        "crates/x.rs#a_deleted_one",
+        "deleted",
+        BRANCH,
+        HEAD,
+    ] {
+        assert!(
+            went[0].1.contains(asked),
+            "`{asked}` is missing: {}",
+            went[0].1
+        );
+    }
+
+    let raised = heard.raised("queue_test_restore");
+    assert_eq!(raised.len(), 1, "{raised:?}");
+    for asked in [
+        "crates/x.rs#a_deleted_one",
+        BRANCH,
+        &format!("`/queue restart {ID}`"),
+    ] {
+        assert!(
+            raised[0].contains(asked),
+            "`{asked}` is missing from the raise: {}",
+            raised[0]
+        );
+    }
+    assert!(
+        heard.raised("queue_needs_human").is_empty(),
+        "an answered flag is not a question for a person: {:?}",
+        heard.raised("queue_needs_human")
+    );
+}
+
+/// The other answer lands: the reviewer read the flag, says the behaviour change was meant, and the
+/// row is approved with no raise at all. A rule that refused every deleted test would be a tax, not a
+/// review.
+#[test]
+fn a_keep_change_answer_lands_and_raises_nothing() {
+    let (_dir, store) = the_queue("tc-keep");
+    let heard = Arc::new(Heard::default());
+    let state = judged_with(
+        &store,
+        "s-gatekeeper-sub-1",
+        Decision::Accept,
+        a_request_with_one_deleted_test(),
+        vec!["the behaviour it pinned is gone by design".into()],
+        vec![answered(
+            "crates/x.rs#a_deleted_one",
+            TestAnswer::KeepChange,
+        )],
+        heard.clone(),
+    );
+    assert_eq!(state, ReviewState::Approved, "{state:?}");
+    assert!(
+        heard.raised("queue_test_restore").is_empty(),
+        "an answered flag raises nothing: {:?}",
+        heard.raised("queue_test_restore")
+    );
+    assert_eq!(
+        store
+            .merge_rows(Some("/the/repository"))
+            .expect("the landings")
+            .len(),
+        1,
+        "the landing was born"
+    );
+}
+
+/// A verdict that answers NOTHING about a flagged test has judged the branch without the one thing it
+/// was asked about. That is not an accept and not the author's fault: the row goes to a person.
+#[test]
+fn a_flagged_test_left_unanswered_is_not_a_verdict() {
+    let (_dir, store) = the_queue("tc-unanswered");
+    let heard = Arc::new(Heard::default());
+    let state = judged_with(
+        &store,
+        "s-gatekeeper-sub-1",
+        Decision::Accept,
+        a_request_with_one_deleted_test(),
+        vec!["the code does what the ask asked".into()],
+        Vec::new(),
+        heard.clone(),
+    );
+    assert_eq!(
+        state,
+        ReviewState::CannotDecide,
+        "an unanswered flag is a question for a person: {state:?}"
+    );
+    let r = store.review_row(ID).unwrap().unwrap();
+    assert!(
+        r.reasons
+            .iter()
+            .any(|x| x.contains("crates/x.rs#a_deleted_one")),
+        "the row says which test was left unjudged: {:?}",
+        r.reasons
+    );
+    assert!(
+        store
+            .merge_rows(Some("/the/repository"))
+            .unwrap()
+            .is_empty(),
+        "nothing lands on an unanswered flag"
+    );
+    let raised = heard.raised("queue_needs_human");
+    assert_eq!(raised.len(), 1, "{raised:?}");
+    assert!(
+        raised[0].contains("crates/x.rs#a_deleted_one"),
+        "and the operator is told which test: {}",
+        raised[0]
+    );
+    assert!(
+        heard.raised("queue_test_restore").is_empty(),
+        "nothing was restored, so nothing is raised under that code: {:?}",
+        heard.raised("queue_test_restore")
     );
 }
 
@@ -2982,8 +3194,10 @@ fn a_verdict_that_is_cleared_takes_its_base_with_it() {
             cut_from: "base".into(),
             head_sha: HEAD.into(),
             cwd: String::new(),
+            test_changes: letibot_tools::gatekeeper::TestChanges::default(),
         },
         vec!["the retry is unbounded".into()],
+        Vec::new(),
         heard,
     );
     assert_eq!(state, ReviewState::Rejected);

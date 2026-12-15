@@ -3583,6 +3583,7 @@ fn a_reviewer_has_judged(
             cut_from: String::new(),
             head_sha: String::new(),
             cwd: tree.display().to_string(),
+            test_changes: letibot_tools::gatekeeper::TestChanges::default(),
         },
     );
     desk.submit(
@@ -3594,6 +3595,7 @@ fn a_reviewer_has_judged(
                 files: vec!["vw.txt".into()],
                 commands: vec!["git diff base...HEAD".into()],
             },
+            test_verdicts: Vec::new(),
         },
     )
     .expect("the reviewer's verdict is taken at the desk");
@@ -3741,6 +3743,7 @@ fn a_reviewer_that_died_without_handing_a_verdict_in_is_still_re_seated() {
             cut_from: String::new(),
             head_sha: String::new(),
             cwd: wt.display().to_string(),
+            test_changes: letibot_tools::gatekeeper::TestChanges::default(),
         },
     );
     assert!(!desk.verdict_waiting("sub-1"), "nothing was handed in");

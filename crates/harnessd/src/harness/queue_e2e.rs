@@ -1513,6 +1513,7 @@ fn refuse(fx: &Fixture, id: &str, reasons: &[&str]) {
             cut_from: String::new(),
             head_sha: "head".into(),
             cwd: judged_tree.display().to_string(),
+            test_changes: letibot_tools::gatekeeper::TestChanges::default(),
         },
     );
     desk.submit(
@@ -1521,6 +1522,7 @@ fn refuse(fx: &Fixture, id: &str, reasons: &[&str]) {
             decision: letibot_tools::gatekeeper::Decision::Reject,
             reasons: reasons.iter().map(|r| r.to_string()).collect(),
             looked_at: Default::default(),
+            test_verdicts: Vec::new(),
         },
     )
     .expect("the verdict is taken");

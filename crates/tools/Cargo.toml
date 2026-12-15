@@ -6,6 +6,13 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# The changed-test detector's own executable, for the gate's step: `scripts/check-test-changes.sh`
+# is its front, and the review queue calls the same library in-process. It is not installed and it
+# is not in `install.sh`'s `BINARIES`.
+[[bin]]
+name = "letibot-test-changes"
+path = "src/bin/letibot-test-changes.rs"
+
 [dependencies]
 letibot-paths.workspace = true
 letibot-transcript.workspace = true

@@ -325,6 +325,7 @@ fn a_submitted_verdict_approves_the_bound_head_and_queues_the_landing() {
                     files: vec!["src/reader.rs".into()],
                     commands: vec![format!("git diff base...{head}")],
                 },
+                test_verdicts: Vec::new(),
             },
         )
         .expect("a reviewer of this queue may hand its verdict in");
@@ -354,6 +355,7 @@ fn a_submitted_verdict_approves_the_bound_head_and_queues_the_landing() {
                 decision: Decision::Reject,
                 reasons: vec!["on reflection".into()],
                 looked_at: LookedAt::default(),
+                test_verdicts: Vec::new(),
             },
         )
         .unwrap_err();
@@ -384,6 +386,7 @@ fn a_child_of_another_session_cannot_submit_for_this_queue() {
         decision: Decision::Accept,
         reasons: vec![why.into()],
         looked_at: LookedAt::default(),
+        test_verdicts: Vec::new(),
     };
     let refused = parts
         .reviews

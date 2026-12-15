@@ -16,7 +16,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use letibot_tools::gatekeeper::{Decision, Door, LookedAt, ReviewRequest, Submission};
+use letibot_tools::gatekeeper::{
+    Decision, Door, LookedAt, ReviewRequest, Submission, TestAnswer, TestVerdict,
+};
 use serde_json::{Value, json};
 
 /// The tools a run may use unless the project names its own: what a review reads, nothing that can
@@ -84,16 +86,31 @@ impl Settings {
 
 /// The verdict schema a run is asked for: the queue's own verdict, field for field - the words of
 /// [`Decision::ALL`] and the three evidence fields - so the two reviewer kinds cannot answer
-/// differently and a panel can mix them.
+/// differently and a panel can mix them. `test_changes` is OPTIONAL: it is required of a reviewer
+/// only when the change flagged a test, and the brief says so (R557).
 pub fn schema() -> Value {
     let words: Vec<&str> = Decision::ALL.iter().map(|d| d.as_str()).collect();
+    let answers: Vec<&str> = TestAnswer::ALL.iter().map(|a| a.as_str()).collect();
     json!({
         "type": "object",
         "properties": {
             "decision": { "type": "string", "enum": words },
             "reasons": { "type": "array", "items": { "type": "string" } },
             "files": { "type": "array", "items": { "type": "string" } },
-            "commands": { "type": "array", "items": { "type": "string" } }
+            "commands": { "type": "array", "items": { "type": "string" } },
+            "test_changes": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "test": { "type": "string" },
+                        "verdict": { "type": "string", "enum": answers },
+                        "why": { "type": "string" }
+                    },
+                    "required": ["test", "verdict"],
+                    "additionalProperties": false
+                }
+            }
         },
         "required": ["decision", "reasons", "files", "commands"],
         "additionalProperties": false
@@ -196,8 +213,54 @@ pub fn read_stdout(stdout: &str) -> Result<Answer, String> {
                 files: strings(structure.get("files")),
                 commands: strings(structure.get("commands")),
             },
+            test_verdicts: test_answers(structure.get("test_changes"))?,
         },
     })
+}
+
+/// The per-test answers out of a run's `structured_output`. A word outside [`TestAnswer::ALL`] is
+/// refused for the whole run rather than read as `keep_change`: that is the answer that lets a test's
+/// removal through, so a typo must not be taken for it.
+fn test_answers(value: Option<&Value>) -> Result<Vec<TestVerdict>, String> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let Some(items) = value.as_array() else {
+        return Err(
+            "the run's `test_changes` is not a list, so no answer can be read out of it"
+                .to_string(),
+        );
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(test) = item.get("test").and_then(Value::as_str) else {
+            return Err("an item of the run's `test_changes` names no `test`".to_string());
+        };
+        let Some(word) = item.get("verdict").and_then(Value::as_str) else {
+            return Err(format!(
+                "the run's answer about `{test}` carries no `verdict`"
+            ));
+        };
+        let Some(answer) = TestAnswer::parse(word) else {
+            let words: Vec<&str> = TestAnswer::ALL.iter().map(|a| a.as_str()).collect();
+            return Err(format!(
+                "the run's answer about `{test}` is `{word}`, which is not one of {} - a word \
+                 outside the set is refused rather than read as `keep_change`, because that is the \
+                 answer that lets a test's removal through",
+                words.join(", ")
+            ));
+        };
+        out.push(TestVerdict {
+            test: test.to_string(),
+            answer,
+            why: item
+                .get("why")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        });
+    }
+    Ok(out)
 }
 
 /// The last JSON object in a run's output: one object under `--output-format json`, one per line

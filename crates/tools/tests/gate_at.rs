@@ -56,10 +56,28 @@ fn gate(tag: &str, steps: &[&str], cargo_body: &str) -> Run {
 /// The same, with the test's own `PATH` replaced outright: the one case that needs it is a box
 /// where `cargo-nextest` cannot be found, which the real `PATH` always fails to be.
 fn gate_with_path(tag: &str, steps: &[&str], cargo_body: &str, path: Option<&str>) -> Run {
+    gate_with(tag, steps, cargo_body, path, &[], None, None)
+}
+
+/// The same, with the three things a changed-test case needs (R557): extra environment for the gate,
+/// a commit of its own on top of `the-base` (path, contents) so there is a diff to read, and a stub
+/// `letibot-test-changes` to point the check at. The stub is written INSIDE the scratch the gate runs
+/// on, which `scratch` would otherwise have just wiped.
+fn gate_with(
+    tag: &str,
+    steps: &[&str],
+    cargo_body: &str,
+    path: Option<&str>,
+    env: &[(&str, &str)],
+    head: Option<(&str, &str)>,
+    detector: Option<&str>,
+) -> Run {
     let dir = scratch(tag);
     let repo = dir.join("repo");
     std::fs::create_dir_all(repo.join("scripts")).unwrap();
-    for s in ["gate-env.sh", "gate-steps.sh"] {
+    // The scripts gate-at.sh calls by name: the env builder, the step reader, and the changed-test
+    // front that judges the landing after the steps (R557).
+    for s in ["gate-env.sh", "gate-steps.sh", "check-test-changes.sh"] {
         let from = root().join("scripts").join(s);
         if from.is_file() {
             std::fs::copy(&from, repo.join("scripts").join(s)).unwrap();
@@ -81,6 +99,13 @@ fn gate_with_path(tag: &str, steps: &[&str], cargo_body: &str, path: Option<&str
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-qm", "base"]);
     git(&repo, &["branch", "the-base"]);
+    if let Some((rel, body)) = head {
+        let p = repo.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, body).unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-qm", "the branch's own work"]);
+    }
     let bin = dir.join("bin");
     write_exe(&bin.join("cargo"), &format!("#!/bin/sh\n{cargo_body}\n"));
     let home = dir.join("home");
@@ -89,8 +114,8 @@ fn gate_with_path(tag: &str, steps: &[&str], cargo_body: &str, path: Option<&str
         Some(own) => format!("{}:{own}", bin.display()),
         None => format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
     };
-    let out = Command::new("sh")
-        .arg(root().join("scripts/gate-at.sh"))
+    let mut cmd = Command::new("sh");
+    cmd.arg(root().join("scripts/gate-at.sh"))
         .arg(&repo)
         .arg(dir.join("target"))
         .arg("the-base")
@@ -99,9 +124,16 @@ fn gate_with_path(tag: &str, steps: &[&str], cargo_body: &str, path: Option<&str
         .env("HOME", &home)
         .env("TMPDIR", &dir)
         .env("LETIBOT_GATE_LOCK", dir.join("gate.lock"))
-        .env("LETIBOT_GATE_LOGS", dir.join("logs"))
-        .output()
-        .unwrap();
+        .env("LETIBOT_GATE_LOGS", dir.join("logs"));
+    if let Some(body) = detector {
+        let stub = dir.join("detector");
+        write_exe(&stub, body);
+        cmd.env("LETIBOT_TEST_CHANGES_BIN", &stub);
+    }
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let out = cmd.output().unwrap();
     Run {
         code: out.status.code(),
         out: format!(
@@ -197,4 +229,107 @@ fn the_declared_steps_run_but_the_install() {
     assert_eq!(fmt.trim(), "the-base", "check-fmt compares against BASE");
     let ran = std::fs::read_to_string(r.dir.join("ran")).unwrap_or_default();
     assert_eq!(ran, "one\ncargo\n", "{}", r.out);
+}
+
+/// A stub detector that flags one test, in the shape the real one prints: the gate reads its exit
+/// status, so this is the whole contract between them.
+const FLAGGING_DETECTOR: &str = concat!(
+    "#!/bin/sh\n",
+    "echo 'deleted  src/lib.rs#keeps_the_last_record'\n",
+    "echo 'flagged 1 unreadable 0'\n",
+    "exit 3\n",
+);
+
+/// The head commit every changed-test case needs: one `.rs` file, so the check reaches the detector.
+const A_RS_FILE: (&str, &str) = ("src/lib.rs", "#[test]\nfn keeps_the_last_record() {}\n");
+
+/// A landing the detector says deletes a test is NOT green, whatever the steps said: the exit status
+/// is the gate's, the flag is printed, and the record says what the operator's word would be.
+#[test]
+fn a_landing_that_deletes_a_test_is_not_green() {
+    let r = gate_with(
+        "tc-flagged",
+        &["sh scripts/check-fmt.sh main", "cargo test --workspace"],
+        "echo 'test result: ok. 1 passed; 0 failed'",
+        None,
+        &[],
+        Some(A_RS_FILE),
+        Some(FLAGGING_DETECTOR),
+    );
+    // Not the bare word: the refusal prints "GATE NOT GREEN", which contains it. The verdict is the
+    // line the script prints by itself.
+    assert!(
+        !r.out.lines().any(|l| l.trim() == "GREEN"),
+        "a verdict line was printed: {}",
+        r.out
+    );
+    assert_eq!(r.code, Some(3), "{}", r.out);
+    assert!(
+        r.out.contains("keeps_the_last_record"),
+        "the flag is printed, not swallowed: {}",
+        r.out
+    );
+    assert!(
+        r.out.contains("GATE NOT GREEN"),
+        "the verdict is said in words: {}",
+        r.out
+    );
+    assert!(
+        r.out.contains("LETIBOT_TEST_CHANGES_OK"),
+        "the record names the word that carries it: {}",
+        r.out
+    );
+}
+
+/// The operator's word carries a flagged test past the hand gate, and prints the reason it was given:
+/// a green gate that quietly passed a deleted test is the thing this rule exists to stop.
+#[test]
+fn the_operators_word_carries_a_flagged_test_and_says_so() {
+    let r = gate_with(
+        "tc-approved",
+        &["sh scripts/check-fmt.sh main", "cargo test --workspace"],
+        "echo 'test result: ok. 1 passed; 0 failed'",
+        None,
+        &[(
+            "LETIBOT_TEST_CHANGES_OK",
+            "the behaviour is gone by design, agreed in the ask",
+        )],
+        Some(A_RS_FILE),
+        Some(FLAGGING_DETECTOR),
+    );
+    assert_eq!(r.code, Some(0), "{}", r.out);
+    assert!(r.out.contains("GREEN"), "{}", r.out);
+    assert!(
+        r.out.contains("APPROVED by the operator"),
+        "the approval is on the record: {}",
+        r.out
+    );
+    assert!(
+        r.out.contains("agreed in the ask"),
+        "with the reason: {}",
+        r.out
+    );
+}
+
+/// A change with nothing test-shaped in it never reaches the detector: the gate stays green on a box
+/// that has no binary built, which is the common case for a docs-only branch. The stub below flags
+/// everything it is asked about, so a gate that called it would go red.
+#[test]
+fn a_change_with_nothing_test_shaped_never_reaches_the_detector() {
+    let r = gate_with(
+        "tc-noshape",
+        &["sh scripts/check-fmt.sh main", "cargo test --workspace"],
+        "echo 'test result: ok. 1 passed; 0 failed'",
+        None,
+        &[],
+        Some(("docs/gate.md", "the hand gate now reads changed tests\n")),
+        Some(FLAGGING_DETECTOR),
+    );
+    assert_eq!(r.code, Some(0), "{}", r.out);
+    assert!(r.out.contains("GREEN"), "{}", r.out);
+    assert!(
+        r.out.contains("nothing test-shaped"),
+        "it says why it asked nothing: {}",
+        r.out
+    );
 }

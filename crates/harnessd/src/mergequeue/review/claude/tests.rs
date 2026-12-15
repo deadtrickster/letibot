@@ -166,6 +166,98 @@ fn a_decision_outside_the_set_is_refused_by_name() {
     assert!(read_stdout(none).unwrap_err().contains("`decision`"));
 }
 
+/// The headless door is asked the same question the native reviewer is (R557): an answer on every
+/// test the change deletes, renames or rewrites. The field is in the schema, carries the two words,
+/// and each item must name the test it answers - while staying OPTIONAL, so a change with nothing
+/// flagged is not asked to invent an answer.
+#[test]
+fn the_schema_asks_for_an_answer_on_each_changed_test() {
+    let s = schema();
+    let items = &s["properties"]["test_changes"]["items"];
+    let words: Vec<&str> = items["properties"]["verdict"]["enum"]
+        .as_array()
+        .expect("an enum of the answers")
+        .iter()
+        .map(|v| v.as_str().expect("a word"))
+        .collect();
+    assert_eq!(
+        words,
+        letibot_tools::gatekeeper::TestAnswer::ALL
+            .iter()
+            .map(|a| a.as_str())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        items["required"].as_array().expect("required").len(),
+        2,
+        "an answer names its test and says which: {items}"
+    );
+    assert_eq!(items["additionalProperties"], false, "{items}");
+    let top: Vec<&str> = s["required"]
+        .as_array()
+        .expect("the required fields")
+        .iter()
+        .map(|v| v.as_str().expect("a field name"))
+        .collect();
+    assert!(
+        !top.contains(&"test_changes"),
+        "a change that flags nothing answers nothing: {top:?}"
+    );
+}
+
+/// The answers come back with the verdict, keyed on the id the reviewer was handed. A run that says
+/// nothing about them has answered nothing, which is read as an empty list and NOT as `keep_change`.
+#[test]
+fn the_per_test_answers_come_back_with_the_verdict() {
+    let out = r#"{"structured_output":{"decision":"accept","reasons":["done"],"files":[],
+        "commands":["git diff base...head"],
+        "test_changes":[{"test":"crates/x.rs#a_deleted_one","verdict":"keep_change",
+        "why":"the behaviour is gone by design"},
+        {"test":"crates/y.sh#the case name","verdict":"restore","why":"person-facing"}]}}"#;
+    let answer = read_stdout(out).expect("a verdict");
+    let said = &answer.verdict.test_verdicts;
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert_eq!(said[0].test, "crates/x.rs#a_deleted_one");
+    assert_eq!(
+        said[0].answer,
+        letibot_tools::gatekeeper::TestAnswer::KeepChange
+    );
+    assert_eq!(
+        said[1].answer,
+        letibot_tools::gatekeeper::TestAnswer::Restore
+    );
+    assert_eq!(said[1].why, "person-facing");
+
+    // The same run with no `test_changes` at all: nothing answered, nothing invented.
+    let plain = read_stdout(
+        r#"{"structured_output":{"decision":"accept","reasons":[],"files":[],"commands":[]}}"#,
+    )
+    .expect("a verdict");
+    assert!(plain.verdict.test_verdicts.is_empty());
+}
+
+/// A word outside the two answers is refused for the whole run rather than read as `keep_change`:
+/// that is the answer that lets a test's removal through, so a typo must cost an attempt, not a
+/// landing. The refusal names the test it was about and the words it may say.
+#[test]
+fn an_answer_word_outside_the_set_refuses_the_run() {
+    let out = r#"{"structured_output":{"decision":"accept","reasons":[],"files":[],"commands":[],
+        "test_changes":[{"test":"crates/x.rs#a_deleted_one","verdict":"maybe"}]}}"#;
+    let why = read_stdout(out).expect_err("a word outside the set");
+    assert!(why.contains("crates/x.rs#a_deleted_one"), "{why}");
+    assert!(why.contains("maybe"), "{why}");
+    for word in letibot_tools::gatekeeper::TestAnswer::ALL
+        .iter()
+        .map(|a| a.as_str())
+    {
+        assert!(why.contains(word), "the sentence names `{word}`: {why}");
+    }
+    // An item that names no test cannot be matched to a flag, and is refused the same way.
+    let nameless = r#"{"structured_output":{"decision":"accept","reasons":[],"files":[],
+        "commands":[],"test_changes":[{"verdict":"keep_change"}]}}"#;
+    assert!(read_stdout(nameless).unwrap_err().contains("`test`"));
+}
+
 /// `--output-format json` prints one object, but a run started by hand or on a stream leaves the
 /// result among other lines: the newest object that carries the answer is the one read.
 #[test]

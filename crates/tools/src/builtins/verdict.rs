@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use crate::gatekeeper::{Decision, LookedAt, ReviewRequest, Submission, Verdict};
+use crate::gatekeeper::{
+    Decision, LookedAt, ReviewRequest, Submission, TestAnswer, TestVerdict, Verdict,
+};
 use crate::runtime::{Invocation, InvokeCtx, Tool};
 use crate::schema::{Access, ToolSchema};
 
@@ -76,6 +78,34 @@ impl ReviewDesk {
                  `{}`). A review is judged ONCE — a second verdict is not a second judgement, and \
                  the queue has the first one. No verdict was recorded and no row was written.",
                 row.req.branch, row.entry_id
+            ));
+        }
+        // An answer about a test nobody flagged is refused here rather than dropped: a verdict that
+        // misspells the key has answered nothing, and this is the last moment anyone can fix it -
+        // by the time the queue reads the verdict it cannot ask the reviewer again.
+        if let Some(stray) = said.test_verdicts.iter().find(|v| {
+            !row.req
+                .test_changes
+                .changes
+                .iter()
+                .any(|c| c.id() == v.test)
+        }) {
+            let asked: Vec<String> = row
+                .req
+                .test_changes
+                .changes
+                .iter()
+                .map(|c| c.id())
+                .collect();
+            return Err(format!(
+                "nothing was handed in: `{}` is not a test this review was asked about. {}",
+                stray.test,
+                if asked.is_empty() {
+                    "This change flagged no test, so `test_changes` has nothing to answer."
+                        .to_string()
+                } else {
+                    format!("The tests it flagged are: {}.", asked.join(", "))
+                }
             ));
         }
         let verdict = Verdict::for_request(
@@ -226,6 +256,89 @@ fn list(args: &Value, field: &str) -> Result<Vec<String>, Invocation> {
     }
 }
 
+/// The `test_changes` argument: one answer per flagged test. A malformed item is refused by name
+/// and never dropped - an answer that vanished reads as one never given, and the queue would park
+/// a branch its reviewer did judge.
+#[allow(clippy::result_large_err)] // Invocation is the failed row the caller shows; boxing it reshapes the tool API
+fn test_verdicts(args: &Value) -> Result<Vec<TestVerdict>, Invocation> {
+    let Some(v) = args.get("test_changes") else {
+        return Ok(Vec::new());
+    };
+    // One object is accepted for the case a model answers a single test without wrapping it - the
+    // same latitude `list` gives a single string.
+    let items: Vec<&Value> = match v {
+        Value::Null => return Ok(Vec::new()),
+        Value::Object(_) => vec![v],
+        Value::Array(items) => items.iter().collect(),
+        _ => {
+            return Err(Invocation::failed(
+                "`test_changes` is neither an object nor a list of objects",
+                "**nothing was handed in.** Send `test_changes` as a list of \
+                 `{\"test\": \"path#name\", \"verdict\": \"keep_change\"}` objects."
+                    .to_string(),
+            ));
+        }
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(obj) = item.as_object() else {
+            return Err(Invocation::failed(
+                "one `test_changes` item is not an object",
+                "**nothing was handed in.** Each item is \
+                 `{\"test\": \"path#name\", \"verdict\": \"keep_change\" | \"restore\", \"why\": \"...\"}`."
+                    .to_string(),
+            ));
+        };
+        let Some(test) = obj
+            .get("test")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return Err(Invocation::failed(
+                "one `test_changes` item names no `test`",
+                "**nothing was handed in.** `test` is the flagged test, keyed `path#name` exactly \
+                 as the brief showed it."
+                    .to_string(),
+            ));
+        };
+        let Some(word) = obj.get("verdict").and_then(Value::as_str) else {
+            return Err(Invocation::failed(
+                format!("the answer for `{test}` names no `verdict`"),
+                "**nothing was handed in.** Each answer's `verdict` is `keep_change` or `restore`."
+                    .to_string(),
+            ));
+        };
+        // The closed set, refused by name and never defaulted: a word outside it must not read as
+        // `keep_change`, which is the word that lets a removed test land.
+        let Some(answer) = TestAnswer::parse(word) else {
+            return Err(Invocation::failed(
+                format!("`{word}` is not an answer about `{test}`"),
+                format!(
+                    "**nothing was handed in.** A test's verdict is one of: {} — the words are \
+                     exact.",
+                    TestAnswer::ALL
+                        .iter()
+                        .map(|a| a.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            ));
+        };
+        out.push(TestVerdict {
+            test: test.to_string(),
+            answer,
+            why: obj
+                .get("why")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_string(),
+        });
+    }
+    Ok(out)
+}
+
 impl Tool for ReviewVerdictTool {
     fn schema(&self) -> ToolSchema {
         ToolSchema::new(
@@ -258,6 +371,19 @@ impl Tool for ReviewVerdictTool {
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "The commands you actually ran, one simple command per item, written the way you ran it."
+                    },
+                    "test_changes": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "test": {"type": "string", "description": "The flagged test, keyed `path#name` exactly as the brief showed it."},
+                                "verdict": {"type": "string", "enum": ["keep_change", "restore"], "description": "keep_change: the behaviour change is intended and the ask justifies it. restore: a person-facing or operator-requested behaviour was removed and should not have been, and it stops the landing."},
+                                "why": {"type": "string", "description": "Your reason for this one, in your own words."}
+                            },
+                            "required": ["test", "verdict"]
+                        },
+                        "description": "Your answer about EACH test the brief listed as deleted, renamed or rewritten. Leave it out only when the brief listed none."
                     }
                 },
                 "required": ["verdict"]
@@ -273,12 +399,15 @@ impl Tool for ReviewVerdictTool {
         // ignored is how a wrong call becomes a quiet one, here a verdict with no evidence.
         if let Some(obj) = args.as_object() {
             for key in obj.keys() {
-                if !matches!(key.as_str(), "verdict" | "reasons" | "files" | "commands") {
+                if !matches!(
+                    key.as_str(),
+                    "verdict" | "reasons" | "files" | "commands" | "test_changes"
+                ) {
                     return Invocation::failed(
                         format!("`{key}` is not an argument of `{TOOL}`"),
                         format!(
                             "**nothing was handed in.** The arguments are `verdict` (one of \
-                             {}), `reasons`, `files` and `commands`.",
+                             {}), `reasons`, `files`, `commands` and `test_changes`.",
                             Decision::ALL
                                 .iter()
                                 .map(|d| d.as_str())
@@ -330,10 +459,15 @@ impl Tool for ReviewVerdictTool {
             Ok(v) => v,
             Err(refusal) => return refusal,
         };
+        let test_verdicts = match test_verdicts(args) {
+            Ok(v) => v,
+            Err(refusal) => return refusal,
+        };
         let said = Submission {
             decision,
             reasons,
             looked_at: LookedAt { files, commands },
+            test_verdicts,
         };
         match self.desk.submit(&self.who, said) {
             Ok(verdict) => Invocation::ok(format!(
@@ -373,13 +507,20 @@ mod tests {
             cut_from: String::new(),
             head_sha: String::new(),
             cwd: String::new(),
+            test_changes: crate::gatekeeper::TestChanges::default(),
         }
     }
 
     /// A desk with one review open on `sub-1`, and the tool seated in the session `who`.
     fn desk_with_a_review(who: &str) -> (Arc<ReviewDesk>, ToolRuntime) {
+        desk_with(who, request())
+    }
+
+    /// The same, opened with a request the test wrote - the case being what the reviewer was ASKED
+    /// about, which for a changed test is the list it must answer (R557).
+    fn desk_with(who: &str, req: ReviewRequest) -> (Arc<ReviewDesk>, ToolRuntime) {
         let desk = Arc::new(ReviewDesk::new());
-        desk.opened("s-host", "sub-1", "m-1", request());
+        desk.opened("s-host", "sub-1", "m-1", req);
         let mut reg = Registry::new();
         reg.register(Box::new(ReviewVerdictTool::new(desk.clone(), who)))
             .expect("the tool registers");
@@ -389,6 +530,25 @@ mod tests {
         // complicate every caller - `todo`'s own tests do the same.
         std::mem::forget(dir);
         (desk, ToolRuntime::new(reg, Box::new(backend)))
+    }
+
+    /// A review whose change DELETES one test: the list the detector hands the reviewer, and the id
+    /// its answer must be keyed on.
+    fn a_flagged_request() -> ReviewRequest {
+        ReviewRequest {
+            test_changes: crate::gatekeeper::TestChanges {
+                changes: vec![crate::testchange::TestChange {
+                    kind: crate::testchange::TestChangeKind::Deleted,
+                    path: "src/lib.rs".into(),
+                    name: "keeps_the_last_record".into(),
+                    old: "#[test]\nfn keeps_the_last_record() {}\n".into(),
+                    new: String::new(),
+                    moved_to: String::new(),
+                }],
+                unreadable: Vec::new(),
+            },
+            ..request()
+        }
     }
 
     fn call(args: &str) -> ToolCall {
@@ -457,6 +617,93 @@ mod tests {
             desk.take_verdict("sub-1").is_none(),
             "and it is taken ONCE, so no pass can write it twice"
         );
+    }
+
+    /// The reviewer's answer on a changed test is handed in with the verdict (R557): the word it said,
+    /// the test it said it about, and its reason - the queue decides what that means, here.
+    #[test]
+    fn a_reviewer_answers_for_a_changed_test() {
+        let (desk, rt) = desk_with("sub-1", a_flagged_request());
+        let mut sink = RecordingToolSink::new();
+        let r = rt.invoke(
+            "t1",
+            &call(
+                r#"{"verdict": "accept",
+                    "reasons": ["the ask says the behaviour goes"],
+                    "files": ["src/lib.rs"],
+                    "commands": ["git diff abc123...agent/reader"],
+                    "test_changes": [{"test": "src/lib.rs#keeps_the_last_record",
+                                      "verdict": "restore",
+                                      "why": "the guarantee is operator-facing"}]}"#,
+            ),
+            &mut sink,
+        );
+        assert!(
+            matches!(r.outcome, ToolOutcome::Ok),
+            "the answer is taken: {r:?}"
+        );
+        let taken = desk
+            .take_verdict("sub-1")
+            .expect("the submission is waiting for the pass");
+        assert_eq!(taken.test_verdicts.len(), 1, "{taken:?}");
+        assert_eq!(
+            taken.test_verdicts[0].test,
+            "src/lib.rs#keeps_the_last_record"
+        );
+        assert_eq!(taken.test_verdicts[0].answer, TestAnswer::Restore);
+        assert_eq!(
+            taken.test_verdicts[0].why,
+            "the guarantee is operator-facing"
+        );
+    }
+
+    /// An answer about a test NOBODY flagged is refused by name, with the id that was actually asked
+    /// about: a key that does not match a flag would be an answer to no question, and a `restore` on
+    /// a name the reviewer invented could stop a landing for nothing.
+    #[test]
+    fn an_answer_about_a_test_nobody_flagged_is_refused() {
+        let (_desk, rt) = desk_with("sub-1", a_flagged_request());
+        let mut sink = RecordingToolSink::new();
+        let r = rt.invoke(
+            "t1",
+            &call(
+                r#"{"verdict": "accept", "reasons": ["done"], "files": [], "commands": [],
+                    "test_changes": [{"test": "src/lib.rs#a_test_that_was_not_flagged",
+                                      "verdict": "keep_change"}]}"#,
+            ),
+            &mut sink,
+        );
+        let said = refusal(&r);
+        assert!(
+            said.contains("a_test_that_was_not_flagged"),
+            "it names the stray key: {said}"
+        );
+        assert!(
+            said.contains("src/lib.rs#keeps_the_last_record"),
+            "and the id that was asked for: {said}"
+        );
+    }
+
+    /// A word outside the two answers is refused rather than read as the nearer one - `keep_change`
+    /// is the answer that lets a test's removal through.
+    #[test]
+    fn an_answer_word_outside_the_set_is_refused() {
+        let (_desk, rt) = desk_with("sub-1", a_flagged_request());
+        let mut sink = RecordingToolSink::new();
+        let r = rt.invoke(
+            "t1",
+            &call(
+                r#"{"verdict": "accept", "reasons": ["done"], "files": [], "commands": [],
+                    "test_changes": [{"test": "src/lib.rs#keeps_the_last_record",
+                                      "verdict": "probably_fine"}]}"#,
+            ),
+            &mut sink,
+        );
+        let said = refusal(&r);
+        assert!(said.contains("probably_fine"), "{said}");
+        for word in TestAnswer::ALL.iter().map(|a| a.as_str()) {
+            assert!(said.contains(word), "the sentence names `{word}`: {said}");
+        }
     }
 
     /// A verdict that is waiting can be SEEN without being taken - the queue's worker asks
@@ -678,6 +925,7 @@ mod tests {
                     decision: Decision::Accept,
                     reasons: Vec::new(),
                     looked_at: LookedAt::default(),
+                    test_verdicts: Vec::new(),
                 },
             )
             .unwrap_err();
@@ -689,6 +937,7 @@ mod tests {
                     decision: Decision::Accept,
                     reasons: Vec::new(),
                     looked_at: LookedAt::default(),
+                    test_verdicts: Vec::new(),
                 }
             )
             .is_ok(),

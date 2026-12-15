@@ -2,6 +2,75 @@
 //! It is given the child's brief and never its report, and it answers with a
 //! `review_verdict` call rather than with prose somebody reads a label out of.
 
+use crate::testchange::{self, TestChange};
+
+/// The tests a change deletes, renames or rewrites, and the files the detector could not read.
+/// Empty is the common case and costs nothing: no block in the brief, no question in the verdict.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TestChanges {
+    pub changes: Vec<TestChange>,
+    /// Paths the detector could not read. The list is then INCOMPLETE, and the reviewer is told so
+    /// rather than shown an empty list that reads as *nothing changed*.
+    pub unreadable: Vec<String>,
+}
+
+impl TestChanges {
+    pub fn empty(&self) -> bool {
+        self.changes.is_empty()
+    }
+
+    /// What one run of the detector said.
+    pub fn from_found(found: testchange::Found) -> Self {
+        TestChanges {
+            changes: found.changes,
+            unreadable: found.unreadable,
+        }
+    }
+}
+
+impl From<testchange::Found> for TestChanges {
+    fn from(found: testchange::Found) -> Self {
+        Self::from_found(found)
+    }
+}
+
+/// The reviewer's answer about ONE flagged test. The queue's own `Decision` is about the branch;
+/// this is about a test, and a `Restore` stops a landing an `Accept` would otherwise carry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TestAnswer {
+    /// The behaviour change is intended, and the ask justifies it.
+    KeepChange,
+    /// A person-facing or operator-requested behaviour was removed and should not have been.
+    Restore,
+}
+
+impl TestAnswer {
+    pub const ALL: [TestAnswer; 2] = [TestAnswer::KeepChange, TestAnswer::Restore];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TestAnswer::KeepChange => "keep_change",
+            TestAnswer::Restore => "restore",
+        }
+    }
+
+    /// The word names an answer, or nothing: an unknown word is never read as `keep_change`,
+    /// because a typo must not land the removal of a test a person asked for.
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.as_str() == word.trim())
+    }
+}
+
+/// One answer, keyed on the `path#name` the brief showed. There is no field for the branch or the
+/// base: those are the [`ReviewRequest`]'s, as always.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestVerdict {
+    pub test: String,
+    pub answer: TestAnswer,
+    /// The reviewer's reason, which may be empty.
+    pub why: String,
+}
+
 /// The request the gatekeeper is given: the original brief, verbatim, and the
 /// placement facts. There is no field for a report, so a report cannot be smuggled
 /// in, and the prompt is a function of exactly these fields and nothing else.
@@ -29,6 +98,10 @@ pub struct ReviewRequest {
     /// Where to run the review's commands: the repository on the host, or empty for the
     /// reviewer's own workspace (a VM booted on a clone of the branch).
     pub cwd: String,
+    /// The tests this change deletes, renames or rewrites, found by [`testchange::detect`] when the
+    /// reviewer was started. Empty means the change adds tests or touches none: no extra question,
+    /// no extra cost.
+    pub test_changes: TestChanges,
 }
 
 impl ReviewRequest {
@@ -44,6 +117,69 @@ impl ReviewRequest {
         } else {
             base
         }
+    }
+
+    /// The brief's section about the tests this change deletes, renames or rewrites, and the
+    /// question the reviewer must answer about each. Empty when there is nothing to say, so a
+    /// change that only adds tests is briefed exactly as it was before this existed.
+    pub fn test_change_block(&self, head: &str) -> String {
+        let tc = &self.test_changes;
+        let from = self.diff_from();
+        if tc.changes.is_empty() {
+            // Nothing flagged AND A BROKEN READ is not the same as nothing flagged: an empty list
+            // read from a diff git would not show is the mistake this whole rule exists to stop.
+            return if tc.unreadable.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "The changed-test detector could not read {} file(s) of this diff: {}. The list \
+                     it would have given is INCOMPLETE, so read `git diff {from}...{head}` yourself \
+                     for a test deleted or rewritten, and judge any you find as the rule below \
+                     says.\n\n",
+                    tc.unreadable.len(),
+                    tc.unreadable.join(", ")
+                )
+            };
+        }
+        let mut out = String::from(
+            "Tests this change DELETES, RENAMES or REWRITES. Each existed at the base; a test that \
+             changes is a behaviour change, and a green suite cannot tell one that was meant from \
+             one that quietly dropped a promise. Answer EVERY one:\n\n",
+        );
+        for (i, c) in tc.changes.iter().enumerate() {
+            let moved = match c.kind {
+                testchange::TestChangeKind::Renamed => format!(" -> {}", c.moved_to),
+                _ => String::new(),
+            };
+            out.push_str(&format!(
+                "[{}] {}  {}{}\n",
+                i + 1,
+                c.kind.as_str(),
+                // The id, not the path: this is the exact string the answer is keyed on, and a shell
+                // case's name appears nowhere in the text that follows.
+                c.id(),
+                moved
+            ));
+            for (label, text) in [("was", c.old.as_str()), ("now", c.new.as_str())] {
+                if text.is_empty() {
+                    continue;
+                }
+                out.push_str(&format!("  --- {label}\n"));
+                for line in text.split('\n') {
+                    out.push_str(&format!("    {line}\n"));
+                }
+            }
+        }
+        out.push_str(
+            "\nYour verdict must carry `test_changes`: one item per test above, keyed on the \
+             `path#name` exactly as shown, each with `verdict` one of `keep_change` - the behaviour \
+             change is intended and the ask justifies it - or `restore`, which says a person-facing \
+             or operator-requested behaviour was removed and should not have been. A `restore` \
+             stops the landing whatever the rest of your verdict says, and a flagged test left \
+             unanswered is not a verdict the queue accepts: it has judged the change without the \
+             one thing it was asked about.\n\n",
+        );
+        out
     }
 }
 
@@ -179,6 +315,56 @@ pub struct Submission {
     pub reasons: Vec<String>,
     /// What it actually looked at.
     pub looked_at: LookedAt,
+    /// Its answer about each flagged test - empty when the change flagged none, and read as
+    /// UNANSWERED when it did. A branch that rewrites a test cannot be accepted as a whole while
+    /// the rewrite goes unjudged (R557).
+    pub test_verdicts: Vec<TestVerdict>,
+}
+
+/// What the flagged tests say about a verdict that has come in. Both arms stop a landing, for two
+/// different reasons, and the queue tells the author and the operator each one in its own words.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TestGate {
+    /// Answered `restore`: behaviour a person asked for was removed.
+    pub restore: Vec<TestChange>,
+    /// Flagged, and the reviewer answered nothing about it.
+    pub unanswered: Vec<TestChange>,
+}
+
+impl TestGate {
+    pub fn blocks(&self) -> bool {
+        !self.restore.is_empty() || !self.unanswered.is_empty()
+    }
+}
+
+/// The tests named for a refusal a person can act on without opening the row: each with what was
+/// done to it and where it lives.
+pub fn test_change_names(list: &[TestChange]) -> String {
+    list.iter()
+        .map(|c| format!("{} ({} there)", c.id(), c.kind.as_str()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The flagged tests against the answers that came back. `None` when the change flagged nothing,
+/// which is every change that only adds tests: no question was asked, so none can be missing.
+/// An answer keyed on a test that was never flagged is refused at the door
+/// ([`crate::builtins::verdict::ReviewDesk::submit`]), so only real names are matched here.
+pub fn test_gate(req: &ReviewRequest, said: &Submission) -> Option<TestGate> {
+    if req.test_changes.changes.is_empty() {
+        return None;
+    }
+    let mut gate = TestGate::default();
+    for c in &req.test_changes.changes {
+        match said.test_verdicts.iter().find(|v| v.test == c.id()) {
+            Some(v) if v.answer == TestAnswer::Restore => gate.restore.push(c.clone()),
+            // No answer at all is not `keep_change`: the reviewer never said the removal was
+            // meant. That is a question for a person, not a pass.
+            None => gate.unanswered.push(c.clone()),
+            Some(_) => {}
+        }
+    }
+    Some(gate)
 }
 
 /// Which door a review's verdict goes through: the `review_verdict` tool a letibot reviewer holds,
@@ -381,10 +567,11 @@ pub fn review_prompt_with(
          - branch: {branch}\n\
          - head:   {head} — the commit you judge; the queue lands only this one\n\
          {base_line}{range_line}\
-         {cut}{cwd}\n",
+         {cut}{cwd}\n{tests}",
         brief = req.brief,
         branch = req.branch,
         head = req.head_sha.trim(),
+        tests = req.test_change_block(&head),
     );
     let body = match shape.and_then(|s| s.brief.as_deref()) {
         // A layer's words stand only where the reviewer can obey them: rules 4 and 5 are the
@@ -580,6 +767,7 @@ mod tests {
             cut_from: String::new(),
             head_sha: String::new(),
             cwd: String::new(),
+            test_changes: TestChanges::default(),
         }
     }
 

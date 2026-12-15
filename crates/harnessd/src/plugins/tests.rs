@@ -3138,6 +3138,7 @@ fn a_session_layer_of_the_reviewed_branch_does_not_reach_its_reviewer() {
         cut_from: String::new(),
         head_sha: "9d1c2ab".into(),
         cwd: "/build/wt-reviewed".into(),
+        test_changes: letibot_tools::gatekeeper::TestChanges::default(),
     };
     // (1) The queue's stack is discovered in the queue's directories, so the branch's layer is not
     // even loaded: what it says was never asked for.
@@ -3340,6 +3341,7 @@ fn the_builtin_review_layer_briefs_as_the_native_prompt_did() {
         cut_from: String::new(),
         head_sha: "9d1c2ab".into(),
         cwd: "/build/wt-gatekeeper".into(),
+        test_changes: letibot_tools::gatekeeper::TestChanges::default(),
     };
     let shaped = host
         .review_brief(&hub, &req)

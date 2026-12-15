@@ -4,6 +4,8 @@
 # gate - what a branch must pass to land, where the project declares two tiers. Every step but the
 # install (that one runs after the push), each in gate-env.sh's env, judged by its exit status;
 # `check-fmt.sh main` compares against BASE. docs/gate.md has the rest.
+# After the steps, scripts/check-test-changes.sh refuses a landing that deletes, renames or rewrites
+# a test; LETIBOT_TEST_CHANGES_OK="<the reason>" is the operator's word that carries it.
 set -u
 quick=${QUICK:-0}
 case ${4:-} in
@@ -136,5 +138,14 @@ leaks=$(find "$G" "$R" \( -name 'sessions.db' -o -name 'shared.db' \) 2>/dev/nul
 if [ -n "$leaks" ]; then
   printf '%s\n' "$leaks" | sed 's/^/LEAKED: /'
   exit 3
+fi
+# A landing that DELETES, RENAMES or REWRITES a test is not GREEN until a person says the rewrite is
+# intended (R557). Deliberately not a `Merge gate:` step: those are read from BASE, so a step written
+# on a branch could not gate the branch that adds it, and the queue would run it on every branch -
+# there, the reviewer is the one who answers for a changed test, with the same detector.
+rc=0
+CARGO_TARGET_DIR="$TD" sh scripts/check-test-changes.sh "$BASE_SHA" "$SHA" || rc=$?
+if [ "$rc" != 0 ]; then
+  exit "$rc"
 fi
 echo GREEN

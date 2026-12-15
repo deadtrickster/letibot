@@ -85,6 +85,9 @@ pub mod secrets;
 pub mod similarity;
 pub mod spill;
 pub mod stash;
+/// The tests a change DELETES, RENAMES or REWRITES — what makes a landing need a reviewer rather
+/// than only a green suite. Read by the review queue's brief and by `scripts/check-test-changes.sh`.
+pub mod testchange;
 pub mod view;
 
 #[cfg(any(test, feature = "testing"))]

@@ -12,7 +12,10 @@ use letibot_tools::builtins::task::{
     TaskRunner, TaskSpec, TaskStatus, WorktreePlacement, WorktreeSpec,
 };
 use letibot_tools::builtins::verdict::ReviewDesk;
-use letibot_tools::gatekeeper::{Decision, Door, ReviewRequest};
+use letibot_tools::gatekeeper::{
+    Decision, Door, ReviewRequest, TestChanges, test_change_names, test_gate,
+};
+use letibot_tools::testchange;
 
 use super::capacity;
 use super::gate::now_ms;
@@ -970,6 +973,23 @@ pub fn the_base_now(repo: &Path, r: &ReviewRow) -> Option<String> {
 /// cannot answer.
 fn request_of(repo: &Path, r: &ReviewRow, cwd: String) -> ReviewRequest {
     let base_now = the_base_now(repo, r);
+    // The base a diff is read from, in the same order the prompt and the commands use it: the fresh
+    // merge base, or the row's own cut point when git named none.
+    let from = base_now.clone().unwrap_or_else(|| r.base_sha.clone());
+    // What this change did to the tests that already existed (R557). This is a QUESTION for the
+    // reviewer, not a gate. A diff git would not answer is NOT "nothing changed": the reason rides on
+    // `unreadable`, and the brief then says the list is INCOMPLETE and tells the reviewer to read the
+    // diff for themselves, rather than showing an empty list that reads as a clean change.
+    let test_changes = if from.trim().is_empty() {
+        TestChanges::default()
+    } else {
+        testchange::detect(repo, &from, &r.head_sha)
+            .map(TestChanges::from)
+            .unwrap_or_else(|why| TestChanges {
+                changes: Vec::new(),
+                unreadable: vec![why],
+            })
+    };
     ReviewRequest {
         brief: r.brief.clone(),
         branch: r.branch.clone(),
@@ -982,6 +1002,7 @@ fn request_of(repo: &Path, r: &ReviewRow, cwd: String) -> ReviewRequest {
         cut_from: r.base_sha.clone(),
         head_sha: r.head_sha.clone(),
         cwd,
+        test_changes,
     }
 }
 
@@ -1383,6 +1404,34 @@ fn verdict(
     // A second opinion on a head that is not the row's current one is said as one, in the words the
     // operator and the session both read.
     let moved = judged_sha != r.head_sha;
+    // A flagged test the reviewer answered NOTHING about is not a verdict the queue can take: it has
+    // judged the branch without the one thing it was asked about. That is a question for a person, so
+    // the decision becomes `needs_human` and the row goes to the operator - not a refusal of the
+    // author, who has done nothing since the last verdict.
+    if let Some(gate) = test_gate(asked, &said) {
+        let unanswered = test_change_names(&gate.unanswered);
+        if !unanswered.is_empty() {
+            // FIRST, not last: the operator's raise line quotes the row's FIRST reason, and this one
+            // is why the row stops - the reviewer's own reasons said it accepted.
+            said.reasons.insert(0, format!("the reviewer answered nothing about the tests this change deletes, renames or rewrites: {unanswered}. Each existed at the base, and a rewrite that goes unjudged is the one thing a green suite cannot catch: a person has to say whether the behaviour change was meant."));
+            said.decision = Decision::NeedsHuman;
+        }
+    }
+    // The reviewer's own reasons in one line: what an acceptance, a refusal and a raise all quote.
+    // Read before the sentences this pass adds, so what a verdict is said to rest on is what the
+    // reviewer said.
+    let reasons_line = said.reasons.join("; ");
+    // A `restore` stops the landing whatever the rest of the verdict says: the reviewer is saying a
+    // person asked for the behaviour the test pinned, and it was removed. The sentence naming it goes
+    // into the reasons the ROW carries - the move's `why` is one line, and both a person reading the
+    // row and the author reading their refusal read the reasons. The operator hears of it under its own
+    // code besides: a refused test is the kind of thing a queue that goes green swallows.
+    let restore_names = test_gate(asked, &said)
+        .map(|g| test_change_names(&g.restore))
+        .unwrap_or_default();
+    if !restore_names.is_empty() {
+        said.reasons.push(format!("RESTORE the test: {restore_names}. The reviewer judged the removal wrong, and a landing does not pass over a `restore` - put the test back, or make the case that the behaviour it pinned is no longer wanted and get that agreed."));
+    }
     let reasons = serde_json::to_string(&said.reasons).unwrap_or_else(|_| "[]".into());
     let files = serde_json::to_string(&said.looked_at.files).unwrap_or_else(|_| "[]".into());
     let commands = serde_json::to_string(&said.looked_at.commands).unwrap_or_else(|_| "[]".into());
@@ -1403,7 +1452,34 @@ fn verdict(
             mv.set("reviewed_base", judged_base.clone())
         }
     };
-    let reasons_line = said.reasons.join("; ");
+    if !restore_names.is_empty() {
+        let names = restore_names;
+        let why = format!(
+            "refused at {judged_sha} by {by}: this change removes a test the reviewer says must \
+             stand ({names}){}",
+            if reasons_line.is_empty() {
+                String::new()
+            } else {
+                format!(": {reasons_line}")
+            }
+        );
+        if p.mv(r, ReviewState::Rejected, judged("reject", why.clone()))? {
+            // The author reads the RESTORE sentence beside the reviewer's own words: `said.reasons`
+            // has carried it since a few lines above.
+            deliver_refusal(p, r, &said.reasons);
+            p.raise(
+                &r.repository,
+                "queue_test_restore",
+                format!(
+                    "`{}` is refused: a reviewer says the change removes a test that should \
+                     stand - {names}. The author was told to restore it, and nothing lands over \
+                     a `restore`: `/queue restart {}` asks again once the test is back.",
+                    r.branch, r.id
+                ),
+            );
+        }
+        return Ok(());
+    }
     match (r.kind, said.decision) {
         (ReviewKind::Branch, Decision::Accept) => {
             let merge_id = format!("m-{}-{}", r.id, now_ms());

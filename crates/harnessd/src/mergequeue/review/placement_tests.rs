@@ -373,6 +373,7 @@ fn a_verdict_frees_the_place_the_reviewer_held() {
                 files: vec!["b.txt".into()],
                 commands: vec!["git diff".into()],
             },
+            test_verdicts: Vec::new(),
         },
     )
     .expect("the verdict is taken at the desk");
@@ -527,6 +528,7 @@ fn a_host_that_refused_the_placement_is_left_out_and_the_review_runs_here() {
                 files: vec!["b.txt".into()],
                 commands: vec!["git diff".into()],
             },
+            test_verdicts: Vec::new(),
         },
     )
     .expect("a verdict from the fallback reviewer is taken at the desk");

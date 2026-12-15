@@ -271,6 +271,7 @@ impl World {
                         files: vec![],
                         commands: vec![],
                     },
+                    test_verdicts: Vec::new(),
                 },
             )
             .expect("the verdict is taken at the desk");

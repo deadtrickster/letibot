@@ -87,6 +87,13 @@ sh scripts/install-gate-build.sh
   `cargo nextest run --profile gate -E 'rdeps(<those crates>)'`: the touched crates and everything
   that depends on them. A change to a manifest or the nextest profile runs everything; a change to
   prose runs nothing and says so. `--print` says what it would run and runs nothing.
+- `scripts/check-test-changes.sh` runs last, after the steps and before `GREEN`, and is deliberately
+  NOT a step of this block: the steps are read from `main`, so a branch could not gate itself, and in
+  the queue the reviewer already answers for a changed test. It asks `letibot-test-changes` (the
+  workspace bin these steps build) what the landing DELETES, RENAMES or REWRITES over `BASE..HEAD`,
+  and a scripted run has nobody to ask: any flag is `GATE NOT GREEN`, with the test named. The
+  operator's own word carries a flagged landing past a HAND run - `LETIBOT_TEST_CHANGES_OK="<why>"`,
+  printed on the record beside the reason.
 - The build and the install are here, not below, because the install is the LANDING's: it copies
   what this gate built into `target/release` after the push (`install-gate-build`), and a project
   whose quick gate does not build has nothing to install. `Full gate` keeps the same line, where it

@@ -2830,6 +2830,7 @@ mod gatekeeper_reviews {
             cut_from: String::new(),
             head_sha: "def456".into(),
             cwd: String::new(),
+            test_changes: letibot_tools::gatekeeper::TestChanges::default(),
         }
     }
 
