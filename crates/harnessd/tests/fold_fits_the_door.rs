@@ -186,7 +186,7 @@ fn prompt_tokens(body: &str, per_mille: u64) -> u64 {
                     .unwrap_or(0)
         })
         .unwrap_or(0);
-    (bytes * per_mille as u64) / 4000
+    (bytes * per_mille) / 4000
 }
 
 /// One request: the request line and the body its `Content-Length` names.
