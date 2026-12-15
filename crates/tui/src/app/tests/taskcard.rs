@@ -80,8 +80,8 @@ fn a_click_on_the_line_switches_to_the_child() {
     assert_eq!(child, "s-sub-1");
     assert_eq!(
         a.key(Key::Click { x: 10, y: y as u16 }),
-        Some(Action::ResumeSession("s-sub-1".into())),
-        "the click asks the child's own door, as Enter on its row does"
+        Some(Action::Switch("s-sub-1".into())),
+        "the click asks the child's own view door, as Enter on its row does"
     );
     assert!(
         a.diff_popup.is_none(),
@@ -97,7 +97,7 @@ fn esc_comes_back_to_the_session_the_card_was_in() {
     let (y, _) = drawn(&mut a);
     assert_eq!(
         a.key(Key::Click { x: 10, y: y as u16 }),
-        Some(Action::ResumeSession("s-sub-1".into()))
+        Some(Action::Switch("s-sub-1".into()))
     );
     // The switch answered: this head is now seated in the child, with the same list in hand.
     a.apply(hello("s-sub-1", a_family(), Hub::new("s-sub-1").snapshot()));
@@ -129,7 +129,7 @@ fn each_childs_line_switches_to_that_child() {
             x: 10,
             y: first as u16
         }),
-        Some(Action::ResumeSession("s-sub-1".into()))
+        Some(Action::Switch("s-sub-1".into()))
     );
     let (second, _) = rows[1];
     assert_eq!(
@@ -137,7 +137,7 @@ fn each_childs_line_switches_to_that_child() {
             x: 10,
             y: second as u16
         }),
-        Some(Action::ResumeSession("s-sub-2".into())),
+        Some(Action::Switch("s-sub-2".into())),
         "the second line is the second child's"
     );
 }
@@ -155,16 +155,18 @@ fn a_failed_childs_line_switches_to_it() {
     assert_eq!(child, "s-sub-1");
     assert_eq!(
         a.key(Key::Click { x: 10, y: y as u16 }),
-        Some(Action::ResumeSession("s-sub-1".into()))
+        Some(Action::Switch("s-sub-1".into()))
     );
     assert!(a.diff_popup.is_none());
 }
 
-/// A child the daemon has finished but still knows is resumed, not refused: the settlement arrives
-/// *because* the child finished, so its session is the one case where the switch is usually to
-/// something no longer held open - and `switch_to` brings it back from the store.
+/// A child the store holds and this daemon does NOT (the list says `live: false`): the click, like
+/// Enter on the row (R558), opens the child's PAGE and asks the daemon nothing - a look may not
+/// reopen a session. The reopen is the pane's `O`, pinned by
+/// `the_closed_childs_page_holds_the_answer_and_reopen_opens_the_store`; the LIST's own door
+/// (`switch_to`, the picker) still takes the store door, which the control below keeps.
 #[test]
-fn a_finished_child_is_resumed_from_the_store() {
+fn a_finished_child_click_lands_on_its_page_and_the_lists_door_still_resumes() {
     let mut a = app();
     let mut child = brief("s-sub-1", "find the bug in the reader", false);
     child.parent_session_id = Some("s".into());
@@ -188,9 +190,16 @@ fn a_finished_child_is_resumed_from_the_store() {
     assert_eq!(child, "s-sub-1");
     assert_eq!(
         a.key(Key::Click { x: 10, y: y as u16 }),
-        Some(Action::ResumeSession("s-sub-1".into())),
-        "a child the store holds is resumed, not refused"
+        None,
+        "a click asked the store door for a child the daemon's own list says it does not hold"
     );
+    assert_eq!(
+        a.child_page.as_deref(),
+        Some("s-sub-1"),
+        "the click left the person nowhere: {:?}",
+        a.notice.clone().unwrap_or_default()
+    );
+    assert!(a.diff_popup.is_none());
     // A settlement line is a CHILD's row, so its door is quiet - see
     // `enter_on_a_child_the_list_says_is_not_live_says_nothing_on_the_way`. The control belongs to a
     // door that reads the list and finds nothing holding the row: that one may say so, and does.

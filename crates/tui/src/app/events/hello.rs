@@ -26,6 +26,10 @@ impl App {
                 ..
             } => {
                 let moved = !self.session_id.is_empty() && self.session_id != session_id;
+                // A seating ends any CLOSED VIEW this head was holding: whatever the daemon has just
+                // seated it in has a session, which is the fact the frozen rows stood in for. The
+                // usual way here is `esc` out of a child whose session ended (`App::dead_view`).
+                self.dead_view = None;
                 // A fold is the SESSION's and not this head's: `compacting`, its clock and its why,
                 // and a compaction announced but not yet running were set by one session's own
                 // warning and are ended only by that session's report. Carried across a `Hello`

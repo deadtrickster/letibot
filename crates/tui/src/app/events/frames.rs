@@ -147,8 +147,10 @@ impl App {
                         // `Hello` that seats it says who opens the session. `fetching` is set by
                         // every door that resumes and by no door that creates. A child's trip is the
                         // exception the door cannot sign for: this same frame is also the answer for
-                        // a child still open, and that one is held, so nothing is opened here.
-                        if self.fetching.as_deref() == Some(id.as_str()) && self.trip != Trip::Child
+                        // a child still open, and that one is held, so nothing is opened here. A VIEW
+                        // trip neither resumes nor can open, and claims nothing on arrival either.
+                        if self.fetching.as_deref() == Some(id.as_str())
+                            && !matches!(self.trip, Trip::Child | Trip::View)
                         {
                             self.resuming = Some(id.clone());
                         }
@@ -543,6 +545,19 @@ impl App {
                     // operator need not remember which row Enter took. No seqs: a refused trip is not a
                     // disagreement about where this head is, and two numbers here said nothing.
                     self.behind = actual_seq.saturating_sub(self.seq);
+                    // A refused VIEW trip is not a dead end. The key asked a door that cannot open
+                    // anything, so a hub the daemon no longer holds leaves the person at a row that
+                    // says a child exists: the honest landing is that child's PAGE, not a sentence
+                    // about a session that is not there.
+                    if self.trip == Trip::View
+                        && self.subagents.iter().any(|s| s.session_id == asked)
+                    {
+                        if self.model_card_for.take().is_some() {
+                            self.say("that child was not seated - nothing was offered to switch");
+                        }
+                        self.open_child_page(&asked, true);
+                        return Disposition::Control;
+                    }
                     let said = format!("{}: {reason}", self.session_label(&asked));
                     self.say(&said);
                     return Disposition::Control;
@@ -569,6 +584,16 @@ impl App {
                 // going down, the head keeps trying and stays on the screen.
                 if self.restarting() {
                     self.link_down(&reason);
+                    return Disposition::Control;
+                }
+                // A head seated in a CHILD: this goodbye is that child's session ending, not this
+                // head's. Enter opened the view the way a file is opened, so the file closing does not
+                // close the reader - the rows already held stay on the screen, `esc` gives the parent
+                // back, and a later reconnect is aimed at the parent rather than at the session that
+                // just went. A stop this head asked for is its own ending, and that one still leaves:
+                // `stopping` is the ask this Bye answers.
+                if self.stopping.is_none() && self.parent_session().is_some() {
+                    self.freeze_the_child_view(&reason);
                     return Disposition::Control;
                 }
                 // Into the transcript, AND kept for after the terminal is restored: a `Bye` is the last

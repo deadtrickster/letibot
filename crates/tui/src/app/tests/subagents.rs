@@ -493,11 +493,9 @@ fn enter_into_a_subagent_and_one_esc_goes_back_up_to_the_list_it_came_from() {
     a.apply(hello("s", a_family(), Hub::new("s").snapshot()));
     a.key(Key::CtrlG);
 
-    // Down a level: Enter IS the switch.
-    assert_eq!(
-        a.key(Key::Enter),
-        Some(Action::ResumeSession("s-sub-1".into()))
-    );
+    // Down a level: Enter IS the view of the child - the plain `Switch`, which cannot open a
+    // session it is only looking at.
+    assert_eq!(a.key(Key::Enter), Some(Action::Switch("s-sub-1".into())));
     assert!(
         !a.is_open(Surface::Subagents),
         "switching closes the pane it was opened from"
@@ -561,7 +559,7 @@ fn m_in_the_subagents_pane_switches_into_the_child_and_offers_its_models() {
 
     assert_eq!(
         a.key(Key::Char('M')),
-        Some(Action::ResumeSession("s-sub-1".into()))
+        Some(Action::Switch("s-sub-1".into()))
     );
     assert_eq!(
         a.model_card_for.as_deref(),
@@ -604,7 +602,7 @@ fn a_model_ask_held_across_a_switch_is_spent_by_a_hello_for_another_session() {
     a.key(Key::CtrlG);
     assert_eq!(
         a.key(Key::Char('M')),
-        Some(Action::ResumeSession("s-sub-1".into()))
+        Some(Action::Switch("s-sub-1".into()))
     );
 
     a.apply(hello("s-other", a_family(), Hub::new("s-other").snapshot()));
@@ -819,10 +817,7 @@ fn switching_into_a_subagent_drops_the_parents_tree_and_coming_back_rebuilds_it(
     a.apply(ServerFrame::Event(env(1, spawn.clone())));
     a.key(Key::CtrlG);
     // Enter is the way in.
-    assert_eq!(
-        a.key(Key::Enter),
-        Some(Action::ResumeSession("s-sub-1".into()))
-    );
+    assert_eq!(a.key(Key::Enter), Some(Action::Switch("s-sub-1".into())));
     assert!(!a.is_open(Surface::Subagents), "switching closes the pane");
 
     a.apply(hello(
@@ -946,7 +941,7 @@ fn enter_on_a_subagent_row_switches_into_its_session() {
     a.key(Key::CtrlG);
     assert_eq!(
         a.key(Key::Enter),
-        Some(Action::ResumeSession("s-sub-1".into())),
+        Some(Action::Switch("s-sub-1".into())),
         "Enter read the row instead of going to it"
     );
     assert!(!a.is_open(Surface::Subagents), "switching closes the pane");
@@ -1113,7 +1108,7 @@ fn esc_leaves_the_output_and_enter_switches_into_the_subagent() {
     // Enter is the way in.
     assert!(matches!(
         a.key(Key::Enter),
-        Some(Action::ResumeSession(id)) if id == "s-sub-1"
+        Some(Action::Switch(id)) if id == "s-sub-1"
     ));
 }
 
@@ -1573,10 +1568,7 @@ fn the_fold_survives_going_down_into_a_child_and_back_up() {
 
     // Down: Enter on the live child is the switch, and the child's own session has no children
     // of its own.
-    assert_eq!(
-        a.key(Key::Enter),
-        Some(Action::ResumeSession("s-sub-1".into()))
-    );
+    assert_eq!(a.key(Key::Enter), Some(Action::Switch("s-sub-1".into())));
     a.apply(hello("s-sub-1", a_family(), Hub::new("s-sub-1").snapshot()));
     assert_eq!(a.session_id, "s-sub-1");
 
@@ -1724,10 +1716,7 @@ fn entering_a_subagent_says_that_a_switch_is_in_flight() {
     let mut a = app();
     a.apply(hello("s", a_family(), Hub::new("s").snapshot()));
     a.key(Key::CtrlG);
-    assert_eq!(
-        a.key(Key::Enter),
-        Some(Action::ResumeSession("s-sub-1".into()))
-    );
+    assert_eq!(a.key(Key::Enter), Some(Action::Switch("s-sub-1".into())));
 
     // The wait, which is the whole finding. Nothing has answered yet.
     assert!(
@@ -1765,10 +1754,7 @@ fn a_hello_for_another_session_leaves_the_switch_pending() {
     let mut a = app();
     a.apply(hello("s", a_family(), Hub::new("s").snapshot()));
     a.key(Key::CtrlG);
-    assert_eq!(
-        a.key(Key::Enter),
-        Some(Action::ResumeSession("s-sub-1".into()))
-    );
+    assert_eq!(a.key(Key::Enter), Some(Action::Switch("s-sub-1".into())));
     // The answer to something else entirely - the daemon seating this head where it already was.
     a.apply(hello("s", a_family(), Hub::new("s").snapshot()));
     assert!(
@@ -1842,10 +1828,7 @@ fn a_snapshot_after_esc_up_keeps_the_cursor_on_the_child_it_came_from() {
     a.key(Key::CtrlG);
     // Down onto the second child, so the row this head goes into is not the pane's first.
     a.key(Key::Down);
-    assert_eq!(
-        a.key(Key::Enter),
-        Some(Action::ResumeSession("s-sub-2".into()))
-    );
+    assert_eq!(a.key(Key::Enter), Some(Action::Switch("s-sub-2".into())));
     a.apply(hello(
         "s-sub-2",
         two_live_children(),
@@ -1880,10 +1863,7 @@ fn a_child_gone_from_the_list_clamps_the_cursor_rather_than_the_top_row() {
     a.key(Key::CtrlG);
     a.key(Key::Down);
     a.key(Key::Down);
-    assert_eq!(
-        a.key(Key::Enter),
-        Some(Action::ResumeSession("s-sub-3".into()))
-    );
+    assert_eq!(a.key(Key::Enter), Some(Action::Switch("s-sub-3".into())));
     a.apply(hello("s-sub-3", family, Hub::new("s-sub-3").snapshot()));
 
     assert_eq!(a.key(Key::Esc), Some(Action::Switch("s".into())));
@@ -1924,10 +1904,7 @@ fn entering_a_subagent_stops_drawing_the_conversation_it_is_leaving() {
     );
 
     a.key(Key::CtrlG);
-    assert_eq!(
-        a.key(Key::Enter),
-        Some(Action::ResumeSession("s-sub-1".into()))
-    );
+    assert_eq!(a.key(Key::Enter), Some(Action::Switch("s-sub-1".into())));
 
     // Nothing has answered yet. The pane is the one the operator reported: a full screen
     // of the session he asked to leave.
@@ -3144,16 +3121,18 @@ fn a_waiting_childs_row_keeps_its_task_as_the_title() {
     );
 }
 
-/// Enter on a STOPPING child's row REFUSES and stays in the pane. A stop ends the child's thread,
-/// and `ChildSessionGuard` runs `registry.remove(id)` on the way out, so the session is gone: the
-/// switch would be refused by the store door, or would seat the head in a conversation that goes
-/// away under it. The row is still in the head's list - nothing tells a head a child left, the same
-/// stale-list shape `enter_on_a_child_the_daemon_closed_asks_the_resume_door` is about - and that
-/// stale row is not a reason to go.
+/// Enter on a STOPPING child's row goes in exactly as on a running one, and the FRAME is the proof:
+/// the switch seats the head and what it draws is the child's transcript, which is what a person
+/// watching a winding-down child came for. Refusing this row (a8bff63f4) solved the wrong problem:
+/// the session going away under a seated head is fixed by KEEPING the view when it ends
+/// (`a_bye_on_a_childs_view_keeps_the_conversation`), not by barring the door while it is open.
+/// The key asks the VIEW door - `Switch`, the one that attaches to a hub and never opens a
+/// session - so a child that ended between the row's publish and the key lands on its page
+/// (`enter_never_signals_the_child_it_opens`) instead of being reopened.
 #[test]
-fn enter_refuses_a_stopping_childs_session() {
-    // The parent's own view, with one row of its own conversation under the children: what the head
-    // is looking at, and what it must still be looking at after the key.
+fn enter_opens_a_stopping_childs_session() {
+    // The parent's own view, with one row of its own conversation under the children: the screen
+    // the head is on its way out of, and the one that must not still be there after the Hello.
     let parent = Hub::new("s");
     publish_a_child_on_its_job(&parent, true);
     parent.publish(testing::appended("s.1", "user"));
@@ -3177,41 +3156,56 @@ fn enter_refuses_a_stopping_childs_session() {
     a.key(Key::CtrlG);
     assert_eq!(
         a.key(Key::Enter),
-        None,
-        "Enter asked the daemon for the session of a child that is stopping: {:?}",
+        Some(Action::Switch("s-sub-1".into())),
+        "Enter refused a stopping child, which has a session to sit in: {:?}",
         a.notice.clone().unwrap_or_default()
     );
-    let said = a.notice.clone().unwrap_or_default();
+    // The row's state and the door say the same thing now, and neither is a resume: Enter is a
+    // view, and a view that cannot land must not open what it looked at.
     assert!(
-        said.contains("stopping") && said.contains("nothing to attach to"),
-        "the refusal does not say why: {said:?}"
+        !a.queued
+            .iter()
+            .any(|x| matches!(x, Action::ResumeSession(_))),
+        "Enter on a child asked the store door, which opens a session: {:?}",
+        a.queued
     );
-    assert!(
-        a.is_open(Surface::Subagents),
-        "Enter closed the pane for a conversation that is going away: {said:?}"
-    );
-    assert_eq!(
-        a.session_id, "s",
-        "the head moved off the session it was on"
-    );
-    // And the pane is still drawn on the child's row, one key later: the person is where the key
-    // found them.
+    assert!(!a.is_open(Surface::Subagents), "switching closes the pane");
+
+    // The daemon's answer to the switch. The FRAME is the proof, not the action's word: the head
+    // is seated in the child, and what it draws is the child's conversation and not the one it
+    // was looking at a moment ago.
+    a.apply(hello(
+        "s-sub-1",
+        a_held_child_list(),
+        a_session_speaking(
+            "s-sub-1",
+            "the child's own row: the reader is at line forty",
+        ),
+    ));
+    assert_eq!(a.session_id, "s-sub-1", "the switch did not seat the head");
     let screen = a.screen(120, 24).join("\n");
     assert!(
-        screen.contains("port the widgets"),
-        "the pane is no longer drawn on the child's row:\n{screen}"
+        screen.contains("the child's own row"),
+        "the switch landed and the frame is not the child's conversation:\n{screen}"
+    );
+    assert!(
+        !screen.contains("the parent's own row"),
+        "the frame still holds the session the head left:\n{screen}"
     );
 }
 
 /// Enter on a child the DAEMON CLOSED. A daemon's close sends no `Sessions` frame
 /// (`Sessions::close`, `crates/harnessd/src/sessions.rs`, drops the harness and the writer `Claim`
 /// and publishes no list), so the head goes on holding a row whose state word is the last one it
-/// heard and a list that still says the session is live. At base Enter read that list, found the
-/// child live, and sent a `Switch`, which the daemon refuses by name for an id it cannot resolve
-/// (`REJECT_UNKNOWN_SESSION`, `crates/sessionlog/src/server.rs:1841`). The key now asks the resume
-/// door whatever the list says: that door opens the session or says where it is.
+/// heard and a list that still says the session is live. Enter asks the VIEW door - the plain
+/// `Switch` - which the daemon refuses by name for an id it cannot resolve
+/// (`REJECT_UNKNOWN_SESSION`, `crates/sessionlog/src/server.rs:1841`) and, unlike the store door
+/// 6c83ed77f put in its place, cannot OPEN as a side effect of looking. The refusal is the landing
+/// gear: the key opens the child's PAGE - what the head holds of it - rather than saying `no such
+/// session` at a person who only wanted to read. The reopen the old Enter performed is the pane's
+/// own `O` now, one deliberate key.
 #[test]
-fn enter_on_a_child_the_daemon_closed_asks_the_resume_door() {
+fn enter_on_a_child_the_daemon_closed_lands_on_its_page_and_the_pane_reopens_it() {
     let mut a = app();
     a.apply(hello("s", a_held_child_list(), a_child_held_over_its_job()));
     let row = a
@@ -3233,50 +3227,63 @@ fn enter_on_a_child_the_daemon_closed_asks_the_resume_door() {
     a.key(Key::CtrlG);
     assert_eq!(
         a.key(Key::Enter),
-        Some(Action::ResumeSession("s-sub-1".into())),
-        "Enter on a child went to the door a closed session cannot answer: {:?}",
+        Some(Action::Switch("s-sub-1".into())),
+        "Enter on a child did not ask the view door: {:?}",
         a.notice.clone().unwrap_or_default()
     );
-    // The wait says nothing. This same ask is what Enter on a child STILL OPEN sends, and for that
-    // child the door answers a hub it holds - so no door may promise a store read from this row.
+    assert!(
+        !a.queued
+            .iter()
+            .any(|x| matches!(x, Action::ResumeSession(_))),
+        "Enter on a child asked the store door, which opens a closed session as a side effect \
+         of the person looking at its row: {:?}",
+        a.queued
+    );
     let said = a.notice.clone().unwrap_or_default();
     assert!(
         !said.contains("from the store"),
         "a child's wait promised a store read for a child that may be live: {said:?}"
     );
-    assert!(
-        !said.contains("no such session"),
-        "the key answered its own ask: {said:?}"
-    );
 
-    // The door's answer, which is one frame for a hub kept and a hub reopened, and the seating.
-    a.apply(ServerFrame::Sessions {
-        sessions: a_held_child_list(),
-        current: "s".into(),
-        created: Some("s-sub-1".into()),
-        archived: Vec::new(),
+    // The daemon's refusal of the switch: the hub is gone. The key lands on the page.
+    a.apply(ServerFrame::Rejected {
+        client_request_id: "switch:s-sub-1".into(),
+        reason: "no such session \"s-sub-1\"".into(),
+        expected_seq: 0,
+        actual_seq: 4,
     });
-    a.apply(hello(
-        "s-sub-1",
-        a_held_child_list(),
-        a_session_speaking(
-            "s-sub-1",
-            "the child's own row: the reader is at line forty",
-        ),
-    ));
-    assert_eq!(a.session_id, "s-sub-1", "the trip did not seat the head");
+    assert_eq!(
+        a.child_page.as_deref(),
+        Some("s-sub-1"),
+        "the refused view left the person nowhere: {:?}",
+        a.notice.clone().unwrap_or_default()
+    );
+    assert_eq!(
+        a.session_id, "s",
+        "the page moved the head out of its session"
+    );
     let screen = a.screen(120, 24).join("\n");
     assert!(
-        screen.contains("the child's own row"),
-        "the head landed and is not drawing the child's conversation:\n{screen}"
+        screen.contains("port the widgets"),
+        "the page does not show what the head holds of the child:\n{screen}"
     );
-    // And the arrival claims nothing about who opened it, for the same reason the wait said nothing:
-    // a child this daemon never closed is one it is holding, and every wiring in these fixtures is
-    // another folder, so the clause would fire on a child that was never gone.
-    let said = a.notice.clone().unwrap_or_default();
     assert!(
-        !said.contains("held by nobody"),
-        "the arrival promised this daemon opened a child it may be holding: {said:?}"
+        !screen.contains("no such session"),
+        "the key dead-ended on the daemon's refusal:\n{screen}"
+    );
+
+    // `esc` gives the parent back with the cursor on the row Enter started from, and `O` - the
+    // explicit reopen - asks the store door, the capability nothing deleted.
+    a.key(Key::Esc);
+    assert!(
+        a.is_open(Surface::Subagents),
+        "esc did not return to the pane"
+    );
+    assert_eq!(
+        a.key(Key::Char('O')),
+        Some(Action::ResumeSession("s-sub-1".into())),
+        "`O` on the child's row did not ask the store door: {:?}",
+        a.notice.clone().unwrap_or_default()
     );
 }
 
@@ -3286,7 +3293,7 @@ fn enter_on_a_child_the_daemon_closed_asks_the_resume_door() {
 /// driver drains, with the `Hello`'s own bootstrap reads as the control that the door is a live one.
 #[test]
 fn an_enter_queues_no_message_and_no_prompt() {
-    for state in ["running", "held", "queued", "opening"] {
+    for state in ["running", "held", "stopping", "queued", "opening"] {
         // The two rows with no session behind them land on the page instead of a trip; which of the
         // two it was is not the point here - that neither sends anything is.
         let no_session = matches!(state, "queued" | "opening");
@@ -3330,13 +3337,13 @@ fn an_enter_queues_no_message_and_no_prompt() {
                 "Enter sent the daemon a request for a {state} child's session, which it does not have"
             );
         } else {
-            // The CHILD's store door, which is what Enter on a child asks on `main` and what the
-            // salvaged half of this test predates. The page arm above is the change this branch
-            // carries; which door the states that DO have a session ask is `main`'s rule.
+            // The VIEW door: `Switch`, which attaches to a hub the daemon holds and refuses one it
+            // does not - and opens NOTHING on the way. The store door (`ResumeSession`) is `O`'s:
+            // a person looking at a row must not be the act that reopens a session.
             assert_eq!(
                 went,
-                Some(Action::ResumeSession("s-sub-1".into())),
-                "Enter did not ask the store door for a {state} child, so there is nothing to say about what else it sent"
+                Some(Action::Switch("s-sub-1".into())),
+                "Enter did not ask the view door for a {state} child, so there is nothing to say about what else it sent"
             );
         }
         assert!(
@@ -3440,16 +3447,16 @@ fn a_stopped_childs_row_is_titled_and_never_by_its_states_words() {
     );
 }
 
-/// The line Enter is made of, as ONE table: every state whose row has a session behind it goes
+/// The line Enter is made of, as ONE table: every state whose row may have a session behind it goes
 /// through, and the proof is the FRAME the switch leaves - the child's own conversation, and not the
-/// screen being left. `queued` and `opening` have no session for the store to answer with and open
+/// screen being left. `queued` and `opening` have no session for the daemon to answer with and open
 /// the child's page instead, which the tests below and `enter_on_a_queued_child_lands_on_its_page`
-/// pin. `stopping` has none either and is refused rather than switched: a stop ends the thread, and
-/// `ChildSessionGuard` takes the session out of the registry with it - see
-/// `enter_refuses_a_stopping_child_and_says_why`.
+/// pin. `stopping` goes in with the rest: its session is live until the thread ends, and when it
+/// ends under a seated head the view stays (see `a_bye_on_a_childs_view_keeps_the_conversation`),
+/// which is the honest fix for what a8bff63f4 tried to solve by refusing the row.
 #[test]
 fn enter_goes_into_every_state_that_has_a_session() {
-    for state in ["running", "held"] {
+    for state in ["running", "held", "stopping"] {
         // The parent speaks a line of its own, so the frame the head lands on can be told from the
         // one it was on its way out of.
         let parent = Hub::new("s");
@@ -3488,8 +3495,15 @@ fn enter_goes_into_every_state_that_has_a_session() {
         let said = a.notice.clone().unwrap_or_default();
         assert_eq!(
             went,
-            Some(Action::ResumeSession("s-sub-1".into())),
+            Some(Action::Switch("s-sub-1".into())),
             "Enter did not switch a {state} child: {said:?}"
+        );
+        assert!(
+            !a.queued
+                .iter()
+                .any(|x| matches!(x, Action::ResumeSession(_))),
+            "Enter on a {state} child asked the store door, which opens sessions: {:?}",
+            a.queued
         );
         assert!(
             !a.is_open(Surface::Subagents),
@@ -3529,62 +3543,306 @@ fn enter_goes_into_every_state_that_has_a_session() {
     }
 }
 
-/// Enter on a STOPPED child is refused, and the reason is the tree's own: ending the child's thread
-/// drops `ChildSessionGuard`, which runs `registry.remove(id)`, so there is no session left to land
-/// in. Switching would either be refused by the store door or seat the head in a conversation that
-/// goes away under it - and the row a person is looking at would say the switch failed for no stated
-/// reason. The pane stays, the row stays, and the line says what happened.
+/// The rule the pane is built on, as ONE table: Enter opens the child's view and signals nothing.
+/// What the key queues is the view door (`Switch`, which attaches to a hub the daemon holds) or
+/// nothing at all (the page states, where there is no hub to attach to) - never the store's reopen,
+/// an interrupt, a stop, a prompt or a read. And the row's own state word after the key is the word
+/// before it: a person reading a child is not the act that changes it. The reopen this key performed
+/// until R558 is the pane's `O`, and the view surviving a child that ends under a seated head is
+/// `a_bye_on_a_childs_view_keeps_the_conversation`.
 #[test]
-fn enter_refuses_a_stopping_child_and_says_why() {
-    let mut a = app();
-    a.apply(hello(
-        "s",
-        vec![brief("s", "parent", true)],
-        Hub::new("s").snapshot(),
-    ));
+fn enter_never_signals_the_child_it_opens() {
+    // (state, the child's own answer, whether the landing is the page rather than a seat)
+    for (state, answer, page) in [
+        ("running", None, false),
+        ("held", None, false),
+        ("stopping", None, false),
+        (
+            "done",
+            Some("the widgets are ported; 3529 files touched"),
+            true,
+        ),
+        ("failed", None, true),
+        ("queued", None, true),
+        ("opening", None, true),
+    ] {
+        let mut a = a_parent_with_an_unopened_child(
+            state,
+            "waiting on 1 job(s) it started: `j71070`",
+            "port the widgets",
+        );
+        if let Some(answer) = answer {
+            a.apply(ServerFrame::Event(env(
+                2,
+                SessionEvent::Subagent {
+                    subagent_id: "s-sub-1".into(),
+                    state: state.into(),
+                    prompt: "the widgets are ported".into(),
+                    role: String::new(),
+                    task: String::new(),
+                    model: String::new(),
+                    answer: Some(answer.into()),
+                    slug: "port-widgets".into(),
+                },
+            )));
+        }
+        // The control: the pane's open asks the daemon for something, so an empty door below means
+        // the key queued nothing, not that the door carries nothing.
+        let boot = a.take_actions();
+        assert!(!boot.is_empty(), "the premise ({state}): {boot:?}");
+        if matches!(state, "done" | "failed") {
+            // A finished row lives under the group header: unfold it and step onto the row, so the
+            // key below is pressed over the child and not over the header.
+            a.key(Key::Enter);
+            a.key(Key::Down);
+            assert!(
+                matches!(a.subagent_stops()[a.subagents_sel], SubStop::Agent(_)),
+                "the cursor did not reach the {state} child's row"
+            );
+        }
+
+        let went = a.key(Key::Enter);
+        let sent = a.take_actions();
+        for a in went.iter().chain(sent.iter()) {
+            assert!(
+                matches!(a, Action::Switch(_)),
+                "Enter on a {state} child asked the daemon {a:?}: the only thing the key may ask is \
+                 the view's `Switch` - never the store's reopen, an interrupt, a prompt or a read. A \
+                 view that lands nowhere must not open, wake, interrupt or stop what it looked at."
+            );
+        }
+        if page {
+            assert_eq!(
+                went, None,
+                "Enter on a {state} child asked the daemon for anything at all"
+            );
+            assert_eq!(
+                a.child_page.as_deref(),
+                Some("s-sub-1"),
+                "no page for the {state} child: {:?}",
+                a.notice.clone().unwrap_or_default()
+            );
+        } else {
+            assert_eq!(
+                went,
+                Some(Action::Switch("s-sub-1".into())),
+                "Enter on a {state} child did not ask the view door"
+            );
+        }
+        let row = a
+            .subagents
+            .iter()
+            .find(|s| s.session_id == "s-sub-1")
+            .expect("the child's row");
+        assert_eq!(
+            row.state, state,
+            "Enter changed the child's state word from {state:?}"
+        );
+    }
+}
+
+/// A FINISHED child's Enter lands on the CLOSED page: the answer this head holds, the daemon's
+/// sentence, the way out (`esc`) and the way to the full rows (`O`) - and then `O` itself asks the
+/// store door, the capability Enter gave up. The reopen is the only key on this pane that may say
+/// the store's name to the daemon.
+#[test]
+fn the_closed_childs_page_holds_the_answer_and_reopen_opens_the_store() {
+    let mut a =
+        a_parent_with_an_unopened_child("done", "the widgets are ported", "port the widgets");
     a.apply(ServerFrame::Event(env(
-        1,
+        2,
         SessionEvent::Subagent {
             subagent_id: "s-sub-1".into(),
-            state: "stopping".into(),
-            prompt: "waiting on 1 job(s) it started: `j71070`".into(),
-            role: "coder".into(),
-            task: "port the widgets".into(),
+            state: "done".into(),
+            prompt: "the widgets are ported".into(),
+            role: String::new(),
+            task: String::new(),
             model: String::new(),
-            answer: None,
+            answer: Some("3529 files touched; the old names all stand".into()),
             slug: "port-widgets".into(),
         },
     )));
-    a.key(Key::CtrlG);
-    // The pane's own open queued what it asks the daemon for; what Enter sends is nothing, which
-    // is only readable against a door that was non-empty a moment ago.
-    let boot = a.take_actions();
+    a.key(Key::Enter);
+    a.key(Key::Down);
+    assert_eq!(a.key(Key::Enter), None, "Enter reopened a closed session");
+    assert_eq!(a.child_page.as_deref(), Some("s-sub-1"));
+    let screen = a.screen(120, 24).join("\n");
+    for want in [
+        "is closed",
+        "3529 files touched",
+        "esc gives the parent back",
+        "O opens",
+    ] {
+        assert!(
+            screen.contains(want),
+            "the closed page does not hold {want:?}:\n{screen}"
+        );
+    }
     assert!(
-        !boot.is_empty(),
-        "the premise: the pane's open asks the daemon for something: {boot:?}"
+        !screen.contains("no such session"),
+        "the page dead-ended on the daemon's refusal:\n{screen}"
     );
-    let went = a.key(Key::Enter);
-    let said = a.notice.clone().unwrap_or_default();
+
+    // `esc` gives the parent back with the cursor on the row, and `O` there asks the store door -
+    // one deliberate key, the same round trip Enter makes to the page.
+    a.key(Key::Esc);
+    assert!(
+        a.is_open(Surface::Subagents),
+        "esc did not bring the pane back"
+    );
     assert_eq!(
-        went, None,
-        "Enter asked the daemon for the session of a child that is stopping: {said:?}"
+        a.key(Key::Char('O')),
+        Some(Action::ResumeSession("s-sub-1".into())),
+        "`O` on the finished child's row did not ask the store door: {:?}",
+        a.notice.clone().unwrap_or_default()
+    );
+}
+
+/// A child's session CLOSED under a head seated in it ends the CHILD, not the head: the rows this
+/// head holds stay on the screen as a closed view, the composer refuses (a line typed here reaches
+/// no session), and `esc` gives the parent back. This is the fact that made a8bff63f4 bar the door -
+/// Enter on a stopping child, then the child ends, then the head quits - and the honest fix is the
+/// view surviving, not the key refusing to open it.
+#[test]
+fn a_bye_on_a_childs_view_keeps_the_conversation() {
+    let mut a = app();
+    a.apply(hello("s", a_family(), Hub::new("s").snapshot()));
+    a.apply(hello(
+        "s-sub-1",
+        a_family(),
+        a_session_speaking(
+            "s-sub-1",
+            "the child's own row: the reader is at line forty",
+        ),
+    ));
+    assert_eq!(a.session_id, "s-sub-1", "the premise: seated in the child");
+    let boot = a.take_actions();
+    assert!(!boot.is_empty(), "the premise: seating asked the daemon");
+
+    // The child's thread ends, `ChildSessionGuard` removes the session, and the pump's goodbye
+    // arrives. A head at the top of the tree takes this as final (session.rs pins that); a head
+    // READING a child holds a view, and a view does not quit.
+    a.apply(ServerFrame::Bye {
+        reason: "the daemon shutting down".into(),
+    });
+    assert!(
+        !a.should_quit(),
+        "the child's session ending ended the head that was reading it"
+    );
+    assert!(a.farewell().is_none(), "a frozen view is not a farewell");
+    let screen = a.screen(120, 24).join("\n");
+    assert!(
+        screen.contains("the child's own row"),
+        "the rows were taken from under the head:\n{screen}"
+    );
+    // The status row says whose closed session these rows are and how to leave them; the screen
+    // helper draws the transcript, so the row itself is read.
+    let line = a.child_page_line().unwrap_or_default();
+    assert!(
+        line.contains("closed") && line.contains("esc gives"),
+        "the status row does not say the view is closed or how to leave it: {line:?}"
+    );
+    let said = a.notice.clone().unwrap_or_default();
+    assert!(
+        said.contains("the child's session has ended"),
+        "the head never said what happened to the session it was reading: {said:?}"
+    );
+
+    // A line typed into the closed view is held, not sent: the rows on the screen name a session
+    // that is gone, and a prompt would run in nothing.
+    typed(&mut a, "keep going");
+    assert_eq!(
+        a.key(Key::Enter),
+        None,
+        "a prompt left the composer of a closed child view"
+    );
+    assert_eq!(
+        a.editor.text(),
+        "keep going",
+        "the line was dropped, not held"
+    );
+    let asked = a.take_actions();
+    assert!(
+        asked.is_empty(),
+        "the closed view asked the daemon for anything: {asked:?}"
+    );
+
+    // `esc` gives the parent back - the plain switch up, on the same connection.
+    assert_eq!(
+        a.key(Key::Esc),
+        Some(Action::Switch("s".into())),
+        "esc did not climb out of the closed view: {:?}",
+        a.notice.clone().unwrap_or_default()
+    );
+}
+
+/// `M` over a child whose session is closed refuses instead of switching: the card is aimed at the
+/// LIVE seat, so a trip that lands on the page would hold a card with nowhere to open. The line says
+/// what to press first.
+#[test]
+fn m_refuses_a_child_whose_session_has_ended() {
+    let mut a =
+        a_parent_with_an_unopened_child("done", "the widgets are ported", "port the widgets");
+    let boot = a.take_actions();
+    assert!(!boot.is_empty(), "the premise: the pane's open asked");
+    // The done row sits under the group header: unfold and step onto it, so `M` is over the child.
+    a.key(Key::Enter);
+    a.key(Key::Down);
+    assert_eq!(
+        a.key(Key::Char('M')),
+        None,
+        "`M` asked to seat a head in a session the daemon has closed: {:?}",
+        a.queued
+    );
+    assert!(
+        a.model_card_for.is_none(),
+        "an ask was held for a child with no live session to seat"
     );
     assert!(
         a.is_open(Surface::Subagents),
-        "Enter left the pane for a conversation that is going away: {said:?}"
+        "the refusal closed the pane the person was in"
     );
-    assert_eq!(
-        a.session_id, "s",
-        "the head moved off the session it was on"
-    );
+    let said = a.notice.clone().unwrap_or_default();
     assert!(
-        said.contains("stopping") && said.contains("nothing to attach to"),
-        "the refusal does not say why: {said:?}"
+        said.contains("closed") && said.contains("O opens it"),
+        "the refusal does not say what stops it or what to press: {said:?}"
     );
     assert!(
         a.take_actions().is_empty(),
-        "the refusal sent the daemon something anyway"
+        "the refusal asked the daemon anyway"
     );
+}
+
+/// `O` refuses what the store cannot answer either: a `queued`/`opening` child has no rows anywhere
+/// of its own, so the reopen door says so and leaves the person on the row - it does not send the
+/// daemon a name it can only refuse.
+#[test]
+fn reopen_refuses_a_child_the_store_has_no_rows_for_yet() {
+    for state in ["queued", "opening"] {
+        let mut a =
+            a_parent_with_an_unopened_child(state, "waiting for a place", "port the widgets");
+        let boot = a.take_actions();
+        assert!(
+            !boot.is_empty(),
+            "the premise ({state}): the pane's open asked"
+        );
+        assert_eq!(
+            a.key(Key::Char('O')),
+            None,
+            "`O` asked the store for a {state} child's rows, which do not exist: {:?}",
+            a.queued
+        );
+        let said = a.notice.clone().unwrap_or_default();
+        assert!(
+            said.contains("no rows of its own to open yet"),
+            "the {state} refusal does not say why: {said:?}"
+        );
+        assert!(a.is_open(Surface::Subagents), "the refusal closed the pane");
+        assert!(
+            a.take_actions().is_empty(),
+            "the refusal asked the daemon anyway"
+        );
+    }
 }
 
 /// A parent speaking a line of its own, with one child the daemon has not opened, and the pane up
@@ -3811,9 +4069,9 @@ fn the_child_page_gives_way_to_the_conversation_the_moment_the_child_opens() {
     assert!(
         a.queued.iter().any(|a| matches!(
             a,
-            Action::ResumeSession(id) if id == "s-sub-1"
+            Action::Switch(id) if id == "s-sub-1"
         )),
-        "the page left no trip queued, or not the child's own store door: {:?}",
+        "the page left no trip queued, or not the view door Enter itself asks: {:?}",
         a.queued
     );
     assert_eq!(

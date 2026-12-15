@@ -418,9 +418,11 @@ impl App {
 
         // Esc inside a subagent's session goes back UP the tree: Enter goes down a level, Esc comes
         // up. It sits after every other Esc contract and never reaches the composer, so the pair
-        // cannot interrupt the child; an open decision is said rather than armed.
+        // cannot interrupt the child; an open decision is said rather than armed. A CLOSED child
+        // view is the same way out: the child's session ended under the head, and the parent named
+        // by the frozen view is the way back.
         if matches!(k, Key::Esc)
-            && let Some(parent) = self.parent_session()
+            && let Some(parent) = self.parent_session().or_else(|| self.dead_view.clone())
         {
             if !self.open.is_empty() {
                 self.say("a decision is waiting in this subagent — answer it, then esc goes up");

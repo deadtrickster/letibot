@@ -406,6 +406,15 @@ impl Link {
         &self.session
     }
 
+    /// Aim a later RECONNECT at another session: a head seated in a CLOSED CHILD view must not come
+    /// back into the session that ended, but into the parent it can still be given back to.
+    /// Idempotent; the `Hello` that lands writes [`Link::session`] by the ordinary path.
+    pub fn aim_at(&mut self, session: &str) {
+        if !session.is_empty() && self.session != session {
+            self.session = session.to_string();
+        }
+    }
+
     /// Drop the dead socket and try for a new one, resuming where this head got to. `since_seq` is passed in
     /// because the read mark belongs to the head that read the frames. The old connection goes first, since its
     /// reader thread is blocked in a `read` and only a channel with no receiver ends it.

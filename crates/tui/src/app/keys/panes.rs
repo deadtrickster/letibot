@@ -178,6 +178,8 @@ impl App {
             },
             Act::Peek => self.subagents_peek(),
             Act::Model => self.subagents_model(),
+            // `O` on a child's row: the explicit reopen from the store. Enter only looks.
+            Act::Resume => self.subagents_resume(),
             Act::Hand => self.skill_hand(),
             // `o` goes into the reviewer's session: the row under the cursor, or the one opened
             // whole.
@@ -480,11 +482,16 @@ impl App {
         ControlFlow::Break(None)
     }
 
-    /// Enter on the subagent tree IS the switch into that subagent's session: Enter means one thing
-    /// everywhere in this head, and a row is a child, not a status. A child with no session yet gets
-    /// the page instead of a trip that cannot land ([`App::open_child_page`]). The group row is the
-    /// other thing Enter means here - Enter on it unfolds the finished children, the rule the todos
-    /// pane keeps.
+    /// Enter on the subagent tree IS the view of that child: Enter means one thing everywhere in
+    /// this head, and a row is a child, not a status. The view is opened the way a file is - it
+    /// shows the child and changes nothing about it. A session the daemon holds seats the head in it
+    /// ([`App::view_child`], the plain `Switch`); a session it does not - a finished child, a row the
+    /// daemon closed without telling this head - opens the child's PAGE
+    /// ([`App::open_child_page`]), and a view trip refused mid-flight lands on that page too. Enter
+    /// itself NEVER asks the store door: opening a closed session is a state change, and the key
+    /// that reopens is the pane's own `O` ([`App::subagents_resume`]). The group row is the other
+    /// thing Enter means here - Enter on it unfolds the finished children, the rule the todos pane
+    /// keeps.
     fn subagents_enter(&mut self) -> ControlFlow<Option<Action>> {
         let stops = self.subagent_stops();
         let Some(stop) = stops.get(self.subagents_sel.min(stops.len().saturating_sub(1))) else {
@@ -496,35 +503,35 @@ impl App {
                 ControlFlow::Break(None)
             }
             SubStop::Agent(i) => {
-                let row = self.subagents[i].clone();
-                // A child that was STOPPED has no session to land in, and this is checked before
-                // the pane is closed: `ChildSessionGuard` removes the session from the registry when
-                // the child's thread ends (`registry.remove`), so a switch now asks for a
-                // conversation that is going away - refused by the store door, or seated in a
-                // session that vanishes under the head. Enter stays where the person is and says so.
-                if row.state == STOPPING_STATE {
-                    self.say(
-                        "that subagent is stopping - its session goes with it, so there is nothing to \
-                         attach to. `p` reads what it said",
-                    );
-                    return ControlFlow::Break(None);
-                }
+                let id = self.subagents[i].session_id.clone();
                 self.close_surface(Surface::Subagents);
-                // `queued` sits on the `[subagents]` cap and `opening` is inside its own open: neither
-                // has a hub, so the store door would refuse them by name and leave the person where
-                // they were, with a row that says a child exists and nothing of what it is. The page
-                // is the honest landing, and `p` still reads without leaving.
-                if row.no_session_yet().is_some() {
-                    self.open_child_page(&row.session_id);
-                    return ControlFlow::Break(None);
-                }
-                // Every other state asks the CHILD's door and nothing beside it: no message, no
-                // prompt, no wake. It goes to the store rather than the live door, because the row is
-                // the head's memory of a child and nothing tells it when the daemon closed one
-                // (`App::enter_child`); a child still open is answered by the same frame either way.
-                ControlFlow::Break(self.enter_child(row.session_id))
+                ControlFlow::Break(self.open_child(id))
             }
         }
+    }
+
+    /// `O`: the REOPEN door on the child under the cursor - the store, which opens a closed child's
+    /// session from its rows and seats the head in it. This is the act Enter performed without being
+    /// asked until R558 took it out of the view door and onto this key: a person looking at a row
+    /// must not be the act that reopens a session, and a person meaning to reopen presses `O`.
+    /// `queued`/`opening` have no session anywhere yet, store included, and say so.
+    fn subagents_resume(&mut self) -> ControlFlow<Option<Action>> {
+        let stops = self.subagent_stops();
+        let Some(SubStop::Agent(i)) = stops
+            .get(self.subagents_sel.min(stops.len().saturating_sub(1)))
+            .copied()
+        else {
+            return ControlFlow::Continue(());
+        };
+        let row = self.subagents[i].clone();
+        if let Some(why) = row.no_session_yet() {
+            self.say(&format!(
+                "that subagent is {why} - the store has no rows of its own to open yet"
+            ));
+            return ControlFlow::Break(None);
+        }
+        self.close_surface(Surface::Subagents);
+        ControlFlow::Break(self.enter_child(row.session_id))
     }
 
     /// The brief a queued child was spawned with, opened whole: the text the `Subagent` event carried
@@ -594,6 +601,15 @@ impl App {
             self.say(&format!(
                 "that subagent is {why} - no session to pick a model for"
             ));
+            return ControlFlow::Break(None);
+        }
+        // The card is aimed at a LIVE seat: over a child whose session is closed there is no
+        // session to pick for, and the trip M makes would land on the page with a card that has
+        // nowhere to open. `O` first, then `M`.
+        if row.is_finished() && !self.child_holds_a_hub(&row.session_id) {
+            self.say(
+                "that subagent's session is closed - no live session to pick a model for; O opens it",
+            );
             return ControlFlow::Break(None);
         }
         self.model_card_for = Some(row.session_id.clone());
