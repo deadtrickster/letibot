@@ -299,9 +299,10 @@ async function refresh($: any): Promise<void> {
     return
   }
   // No board: the bridge is not publishing. Say it plainly — the clock retries on its own.
+  const dir = await panesDirOf($)
   await update($, board, cur => ({
     ...cur,
-    error: `no letibot board for this folder yet (${await panesDirOf($)}): the seat is not running with the leticode bridge`,
+    error: `no letibot board for this folder yet (${dir}): the seat is not running with the leticode bridge`,
   }))
 }
 
