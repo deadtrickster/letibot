@@ -2756,6 +2756,8 @@ impl Harness {
                 plugin_slot: plugin_slot.clone(),
                 live_model: live_model.clone(),
                 subagent_choice: subagent_choice.clone(),
+                // Nothing read yet: the first spawn of this session reads the two levels and fills it.
+                spawn_files: Default::default(),
                 hubs: parts.hubs.clone(),
             });
         // Cloned before `with_session_tools` takes it: `digest` folds its findings through the same
