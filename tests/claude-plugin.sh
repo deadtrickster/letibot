@@ -340,6 +340,17 @@ else
   fail "a box with no installed plugin is said, not failed" "exit $st: $said"
 fi
 
+# The engine parses the hooks module the way `claude plugin validate` does; a module that does
+# not parse loads no hook at all, and only a box running the plugin would say so.
+if command -v claude >/dev/null 2>&1; then
+  said="$(claude plugin validate "$PLUGIN" 2>&1)"
+  st=$?
+  [ "$st" -eq 0 ] && note "the plugin validates, its hooks module included" ||
+    fail "the plugin validates, its hooks module included" "exit $st: $said"
+else
+  note "no claude on PATH: the plugin's validation was not run"
+fi
+
 # ---------------------------------------------------------------------------------------
 [ "$fails" -eq 0 ] || {
   echo "$fails check(s) failed"
