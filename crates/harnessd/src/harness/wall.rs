@@ -2093,7 +2093,6 @@ impl Harness {
         // A compaction is a summary, and a summary is a side call even inside a turn somebody is
         // sitting in front of: it waits on the model too, but nobody is waiting for ITS answer.
         let _side = self.a_side_call();
-        let mut sink = CapturingSink::new(self.hub.clone());
 
         // A compaction re-seats: it is already forking onto a fresh transcript and paying a new prefix's cold
         // prefill, so carrying the tool list this daemon seats NOW is free - and not carrying it made `/compact`
@@ -2110,18 +2109,120 @@ impl Harness {
             })
             .collect();
         let prefix_tokens = self.session.ledger.prefix_len() as u64;
-        // Ledger units: `per_item` and `prefix_tokens` below are the ledger's.
-        let window = self.cfg.planning_window().unwrap_or(u64::MAX);
-        // What the next turn needs, in the same units: the wall a fold has to get under.
-        let headroom = self.cfg.headroom();
         let rows = self.plan_rows();
+
+        // Ledger units, and the window of the model that RUNS the fold. After a switch the standing
+        // ratio is the one the session LEFT, so the plan this makes can be over the door's own
+        // `n_ctx`; such a door answers with its two numbers, and the loop re-plans by them (R560).
+        let mut window = fold_budget(&self.cfg);
+        let mut tried: u32 = 0;
+        let mut said = DoorSay::default();
+        loop {
+            tried += 1;
+            match self.fold_at(
+                fold,
+                reseat.clone(),
+                &per_item,
+                prefix_tokens,
+                &rows,
+                window,
+            ) {
+                Ok(report) => return Ok(report),
+                Err(e) => match self.note_fold_refusal(&e, window, tried, &mut said) {
+                    Some(next) => window = next,
+                    None => return Err(e),
+                },
+            }
+            // The refused attempt evicted bodies into a map describing a fork that never landed,
+            // and the retry evicts its own slice; the map a later fork writes is that one's.
+            self.recall_map.clear();
+        }
+    }
+
+    /// What a fold's failure says about the next attempt: `Some(window)` to plan again under a
+    /// smaller one, `None` to give up and hand the failure back. A door refusing for length is the
+    /// only authority on its own window, so its two numbers set the next plan.
+    fn note_fold_refusal(
+        &mut self,
+        e: &HarnessError,
+        window: u64,
+        tried: u32,
+        said: &mut DoorSay,
+    ) -> Option<u64> {
+        let Some(refusal) = super::turns::context_refusal_of(e) else {
+            if said.refused {
+                self.say_no_room(tried, said.window);
+                // One give-up sentence per compaction, whatever else comes after it.
+                said.refused = false;
+            }
+            return None;
+        };
+        said.refused = true;
+        said.window = refusal.limit.or(said.window);
+        let next = fold_window_after_refusal(window, refusal, fold_output_cap(&self.cfg));
+        let Some(next) = next.filter(|_| tried < MAX_FOLD_ATTEMPTS) else {
+            self.say_no_room(tried, said.window);
+            said.refused = false;
+            return None;
+        };
+        let named = |n: Option<u64>| n.map(|n| n.to_string()).unwrap_or_else(|| "-".into());
+        self.hub.warn(
+            "fold_refused_smaller",
+            format!(
+                "the door refused the fold's prompt for length (it counted {}, its window is {}), \
+                 so the fold is planned again under {} token(s) instead of {} - the window of the \
+                 model that runs it, not the one the resident count was taken on.",
+                named(refusal.requested),
+                named(refusal.limit),
+                next,
+                window
+            ),
+        );
+        Some(next)
+    }
+
+    /// The fold is over: this door cannot hold it, and nothing was compacted. Said once per
+    /// compaction, by the attempt that stopped asking.
+    fn say_no_room(&mut self, tried: u32, door: Option<u64>) {
+        let window = match door {
+            Some(d) => format!("{d} token(s)"),
+            None => "not one this fold can plan inside".to_string(),
+        };
+        self.hub.warn(
+            "fold_refused_no_room",
+            format!(
+                "the fold asked {} time(s) and stopped: the door's window is {} and no plan this \
+                 side of it fits. Nothing was compacted and the conversation is as it was. What \
+                 helps is a model with a larger window, or a larger -c on the server that answers \
+                 this one.",
+                tried, window
+            ),
+        );
+    }
+
+    /// The fold, planned against `window` in ledger units: every plan below reads it as the window
+    /// the folding model has. Split out of `compact_inner` so a refusal can re-plan it against a
+    /// smaller one; nothing here decides whether to run again.
+    fn fold_at(
+        &mut self,
+        fold: crate::wall::Fold,
+        reseat: Option<(StablePrefix, String)>,
+        per_item: &[u64],
+        prefix_tokens: u64,
+        rows: &[String],
+        window: u64,
+    ) -> Result<CompactReport, HarnessError> {
+        let mut sink = CapturingSink::new(self.hub.clone());
+        // What the next turn needs, in the same units: the wall a fold has to get under. Off THIS
+        // window, so an attempt the door cut down reserves against the number that cut it.
+        let headroom = crate::config::headroom_of(window);
 
         // The fold the controller named. The ordinary one is the fold the size calls for; the sliced fold is the
         // two-half plan asked for by NAME, since a history that fits one summary call never reaches it by size.
         use crate::wall::Fold;
         let smaller = fold == Fold::SmallerTail;
         let plan = if fold == Fold::Sliced {
-            plan_cut(&per_item, prefix_tokens, window)
+            plan_cut(per_item, prefix_tokens, window)
         } else {
             // The thought the summary turn may spend before its record, in ledger units like the rest.
             let thinking = match self.cfg.scale() {
@@ -2130,7 +2231,7 @@ impl Harness {
                 }
                 _ => letibot_turn::SUMMARY_REASONING_TOKENS,
             };
-            letibot_turn::plan_overrun_beside(&per_item, prefix_tokens, window, thinking)
+            letibot_turn::plan_overrun_beside(per_item, prefix_tokens, window, thinking)
         };
         match plan {
             // The ordinary path, and the one that runs almost always.
@@ -2146,8 +2247,7 @@ impl Harness {
                 // The room a fold's verbatim tail may spend: the number `plan_fold` plans against
                 // itself, halved where the smaller-tail fold halves its budget.
                 let fold_room = {
-                    let room =
-                        letibot_turn::fold_tail_room(window, prefix_tokens, self.cfg.headroom());
+                    let room = letibot_turn::fold_tail_room(window, prefix_tokens, headroom);
                     if smaller { room / 2 } else { room }
                 };
                 // The first choice when a remote backend can afford it: the fold is the cleanest of the three
@@ -2155,11 +2255,11 @@ impl Harness {
                 // a resumed session does not have the whole history summarised down to a 15,000-token tail.
                 let raw_fold = self
                     .cloud_cache()
-                    .then(|| plan_fold(&per_item, prefix_tokens, window, self.cfg.headroom()))
+                    .then(|| plan_fold(per_item, prefix_tokens, window, headroom))
                     .flatten()
                     .map(|split| {
                         if smaller {
-                            smaller_tail(&per_item, prefix_tokens, window, split)
+                            smaller_tail(per_item, prefix_tokens, window, split)
                         } else {
                             split
                         }
@@ -2173,16 +2273,13 @@ impl Harness {
                     (Some(tail_budget(window)), None)
                 } else {
                     match letibot_turn::tail_budget_with_share(
-                        self.cfg.planning_window(),
+                        Some(window),
                         prefix_tokens,
-                        self.cfg.headroom(),
+                        headroom,
                         self.cfg.tail_share_per_mille(),
                     ) {
                         Some(b) => (Some(b), None),
-                        None => (
-                            None,
-                            Some(local_no_tail_because(self.cfg.planning_window())),
-                        ),
+                        None => (None, Some(local_no_tail_because(Some(window)))),
                     }
                 };
                 let tail_allowance = tail_allowance.map(|b| if smaller { b / 2 } else { b });
@@ -2191,7 +2288,7 @@ impl Harness {
                 // at or past the newest of these two is never read - and scoring it is one forward
                 // pass per item on this box, with no provider call anywhere in it.
                 let mut tail_plan =
-                    tail_allowance.map_or(TailPlan::None, |b| plan_tail(&items, &per_item, b));
+                    tail_allowance.map_or(TailPlan::None, |b| plan_tail(&items, per_item, b));
                 // The work in hand, scored against the old half. With the second tier on, an
                 // old exchange that is about a row on the board is kept whole instead of
                 // summarised; mode `off` scores nothing and both plans below stay as they were.
@@ -2211,14 +2308,14 @@ impl Harness {
                 let folded = raw_fold
                     .map(|split| match &relevant {
                         Some(scores) => crate::compaction_relevance::keep(
-                            &items, &per_item, split, fold_room, scores,
+                            &items, per_item, split, fold_room, scores,
                         ),
                         None => split,
                     })
                     // The residue, before a turn is spent on it: a fold that keeps so much
                     // verbatim that the wall is still there has freed nothing.
                     .and_then(|split| {
-                        fold_split_with_room(split, &per_item, prefix_tokens, window, headroom)
+                        fold_split_with_room(split, per_item, prefix_tokens, window, headroom)
                     });
                 if let Some(fold) = folded {
                     let split = fold.split;
@@ -2283,7 +2380,7 @@ impl Harness {
                             let allowance =
                                 tail_allowance.expect("a plan was made under an allowance");
                             crate::compaction_relevance::keep(
-                                &items, &per_item, from, allowance, scores,
+                                &items, per_item, from, allowance, scores,
                             )
                         }
                         _ => from,
@@ -2383,7 +2480,7 @@ impl Harness {
                 let budget = letibot_turn::summary_budget(
                     window,
                     prefix_tokens,
-                    self.cfg.headroom(),
+                    headroom,
                     prefix_tokens + per_item.iter().sum::<u64>(),
                 );
                 let carried = letibot_turn::carried_text(&tail);
@@ -2418,7 +2515,19 @@ impl Harness {
                 // walked the rows it left: the census is restated here, and again by a refusal,
                 // which takes those rows back.
                 self.restate_footprint();
-                let (outcome, summary_cost_micros) = ran?;
+                let (outcome, summary_cost_micros) = match ran {
+                    Ok(ran) => ran,
+                    Err(e) => {
+                        // A door that refused this prompt for length is answered by the smaller plan
+                        // the refusal makes possible, not by these rows: the retry re-plans from the
+                        // history as it stood, and a leftover instruction spends the room it seeks.
+                        if super::turns::context_refusal_of(&e).is_some() {
+                            letibot_turn::undo_refused_summary(&mut self.session, mark, witness);
+                            self.restate_footprint();
+                        }
+                        return Err(e);
+                    }
+                };
                 if outcome.tool_calls > 0 {
                     self.refuse_the_summary(mark, witness, outcome.tool_calls);
                     return Err(HarnessError::Setup(format!(
@@ -2456,7 +2565,7 @@ impl Harness {
                     // record really took. A plan that carries nothing is not taken here - the
                     // bodies below are the better cut, because they keep the exchange.
                     let left = target.saturating_sub(prefix_tokens).saturating_sub(record);
-                    let smaller = plan_tail(&items, &per_item, left);
+                    let smaller = plan_tail(&items, per_item, left);
                     if let Some(from) = smaller.from() {
                         tail = items[from..].to_vec();
                         kept = per_item[from..].to_vec();
@@ -2586,11 +2695,11 @@ impl Harness {
                     // one this arm was asked about. The sliced fold skips the verbatim half, which is what the gentler
                     // folds were measured leaving at the wall.
                     let split = (fold != Fold::Sliced)
-                        .then(|| plan_fold(&per_item, prefix_tokens, window, self.cfg.headroom()))
+                        .then(|| plan_fold(per_item, prefix_tokens, window, headroom))
                         .flatten()
                         .map(|split| {
                             if smaller {
-                                smaller_tail(&per_item, prefix_tokens, window, split)
+                                smaller_tail(per_item, prefix_tokens, window, split)
                             } else {
                                 split
                             }
@@ -2598,7 +2707,7 @@ impl Harness {
                         // And the same residue test: a tail that alone sits at the wall frees
                         // nothing, and this arm's answer is the record with no tail at all.
                         .and_then(|split| {
-                            fold_split_with_room(split, &per_item, prefix_tokens, window, headroom)
+                            fold_split_with_room(split, per_item, prefix_tokens, window, headroom)
                         });
                     match split {
                         Some(chosen) => {
@@ -2614,14 +2723,14 @@ impl Harness {
                         None => {
                             let answerer = Self::answerer(&self.provider, &self.prefix);
                             let runtime = self.runtime.clone();
-                            let rolling = rolling_plan(&items, &per_item, prefix_tokens, window)?;
+                            let rolling = rolling_plan(&items, per_item, prefix_tokens, window)?;
                             let h = summarise_rolling(
                                 &mut self.engine,
                                 &prefix,
                                 &scratch,
                                 &items,
                                 &rolling,
-                                &rows,
+                                rows,
                                 &Spilled(&*runtime.spiller.store),
                                 &mut sink,
                                 &answerer,
@@ -2637,7 +2746,7 @@ impl Harness {
                 } else {
                     // The rolling plan, asked for before the sentence that names it: the count on the
                     // progress line and the count in the announcement are this one number.
-                    let rolling = rolling_plan(&items, &per_item, prefix_tokens, window)?;
+                    let rolling = rolling_plan(&items, per_item, prefix_tokens, window)?;
                     self.hub.warn(
                         "compacting",
                         format!(
@@ -2658,7 +2767,7 @@ impl Harness {
                         &scratch,
                         &items,
                         &rolling,
-                        &rows,
+                        rows,
                         &Spilled(&*runtime.spiller.store),
                         &mut sink,
                         &answerer,
@@ -3386,6 +3495,83 @@ pub(crate) fn fold_split_with_room(
             split: per_item.len(),
             passed_over: Some(passed_over),
         })
+}
+
+/// What the fold's loop has learned from the door: that it refused the fold for length, and the
+/// window it named when it named one. Both go into the give-up sentence, because the attempt that
+/// stops asking is not always one the door refused - a halved budget can simply leave a plan with
+/// nowhere to fit.
+#[derive(Default)]
+struct DoorSay {
+    refused: bool,
+    window: Option<u64>,
+}
+
+/// How much of a door's own window a fold leaves unspoken for, in per-mille. The number is a
+/// measured error: a child switched from a 1M-token model to a 262144 one had its fold prompt
+/// counted 1.2% OVER the new door's `n_ctx`, because the ratio converting the resident count was
+/// the model the session left. 25 per mille clears that, and is small enough to leave every plan
+/// that fits the door's own number where the fixtures sized by that number still find it.
+pub(crate) const FOLD_MARGIN_PER_MILLE: u64 = 25;
+
+/// How many times one compaction may ask the door at all. Every ask after a refusal is smaller than
+/// the one it answers, so this bounds the waste rather than the correctness: four asks is enough to
+/// come at a window from any estimate this side of nonsense, and a door still refusing after that
+/// is not going to read the fold.
+pub(crate) const MAX_FOLD_ATTEMPTS: u32 = 4;
+
+/// What a fold's request asks to WRITE as well as read, in the door's tokens: the cap the request
+/// names, which a messages door counts against its window. The daemon's own completion door is sent
+/// no cap (`crates/turn/src/completion.rs` has no `n_predict`) and refuses on the prompt alone, so
+/// for it the reserve is nothing. Of the fold's two caps this is the record's, the larger.
+pub(crate) fn fold_output_cap(cfg: &Config) -> u64 {
+    match cfg.provider {
+        Some(_) => u64::from(letibot_turn::summary_output_tokens(None)),
+        None => 0,
+    }
+}
+
+/// The window the FIRST fold attempt plans against, in ledger units. `planning_window` is the right
+/// answer when the ratio in it was measured on the door answering; when it is carried from another
+/// model - the standing state after a switch to a smaller one - the same text is a different size
+/// to the door that has to read it, so the plan keeps the margin that error is measured at.
+pub(crate) fn fold_budget(cfg: &Config) -> u64 {
+    let window = cfg.planning_window().unwrap_or(u64::MAX);
+    if cfg.carried_note().is_none() {
+        return window;
+    }
+    window - (u128::from(window) * u128::from(FOLD_MARGIN_PER_MILLE) / 1000) as u64
+}
+
+/// The window to plan the NEXT fold against, from the door's own two numbers. `requested` is what
+/// the door counted the refused prompt as and `limit` is its window, both in the DOOR's tokens;
+/// `window` is this box's ledger budget for the fold. The largest prompt the door will read is its
+/// window less what the request also asked to write and less the margin, so the budget that maps to
+/// it is that share of what it refused. `Some` only for a window STRICTLY smaller than the one given
+/// - a refused request is never sent twice - and `None` for a door with no room left to shrink into.
+pub(crate) fn fold_window_after_refusal(
+    window: u64,
+    refusal: super::turns::ContextLengthRefusal,
+    cap: u64,
+) -> Option<u64> {
+    let (Some(counted), Some(limit)) = (refusal.requested, refusal.limit) else {
+        // A refusal naming neither number is still a refusal for length: halve the budget rather
+        // than re-send the prompt that was just refused.
+        return (window > 1).then_some(window / 2);
+    };
+    if counted == 0 || limit == 0 {
+        return None;
+    }
+    let room = limit
+        .checked_sub(cap)?
+        .checked_sub(limit / FOLD_MARGIN_PER_MILLE)?;
+    if room == 0 {
+        return None;
+    }
+    // `min` because `window` is in ledger tokens and `counted` in the door's, and only the smaller
+    // of the two cannot turn an answer into a request bigger than the one refused.
+    let next = ((window.min(counted) as u128) * u128::from(room) / u128::from(counted)) as u64;
+    (next > 0 && next < window).then_some(next)
 }
 
 /// What a piece of text costs, in the ledger's own count: this session's vocabulary, with the

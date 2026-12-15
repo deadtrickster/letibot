@@ -1494,8 +1494,9 @@ fn is_known_section(name: &str) -> bool {
 
 /// A sixteenth of `w`, floored at 2k and capped at a quarter - see
 /// [`Config::headroom`] for why each bound is there. One spelling, because the
-/// planning window and the shown one must reserve by the same rule.
-fn headroom_of(w: u64) -> u64 {
+/// planning window and the shown one must reserve by the same rule. `pub(crate)` for the fold,
+/// which reserves against the window the DOOR let it plan with rather than the session's.
+pub(crate) fn headroom_of(w: u64) -> u64 {
     (w / 16).max(2048).min(w / 4)
 }
 

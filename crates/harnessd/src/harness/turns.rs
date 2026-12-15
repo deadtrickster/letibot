@@ -6435,9 +6435,9 @@ fn retry_host(provider: Option<&dyn letibot_backend::MessagesBackend>, local: &E
 /// it refused against, either of which a body may carry alone. They are the PROVIDER's counts, not this box's
 /// ledger, and a caller comparing them with its own must say which is which.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ContextLengthRefusal {
-    requested: Option<u64>,
-    limit: Option<u64>,
+pub(crate) struct ContextLengthRefusal {
+    pub(crate) requested: Option<u64>,
+    pub(crate) limit: Option<u64>,
 }
 
 /// The HTTP status a failure names, when it is a provider refusing what was SENT: 4xx is that class, while 429 is
@@ -6448,13 +6448,24 @@ pub(crate) fn provider_refusal(e: &HarnessError) -> Option<u16> {
         .and_then(letibot_http::retry::Policy::refusal_of_what_was_sent)
 }
 
+/// The context-length refusal underneath a failure, with the two numbers the door gave. The FOLD
+/// asks this of its own failure: the refused request was the fold's, so its prompt size and the
+/// door's window together say how much to take off the next plan.
+pub(crate) fn context_refusal_of(e: &HarnessError) -> Option<ContextLengthRefusal> {
+    let letibot_turn::HttpError::Status { body, .. } = e.http_cause()? else {
+        return None;
+    };
+    context_length_refusal(body)
+}
+
 /// Is this HTTP failure the context wall? A provider refuses an over-long prompt with a status,
 /// which lands as a backend error, so every recovery gated on `HarnessError::ContextWall` misses it.
 ///
 /// Read as fields when the body is JSON (`error.type = "exceed_context_size_error"` with
 /// `n_prompt_tokens`/`n_ctx`, or `error.code = "context_length_exceeded"`), else by the text's two
 /// anchors (`maximum context length is`, `However, you requested`). Otherwise it does not guess.
-fn context_length_refusal(body: &str) -> Option<ContextLengthRefusal> {
+/// `pub(crate)` for the fold, whose next attempt is sized by these two numbers.
+pub(crate) fn context_length_refusal(body: &str) -> Option<ContextLengthRefusal> {
     // The structured half: a JSON error object with a field that NAMES the context as the complaint. Both fields are
     // read independently, since an OpenAI-shaped body carries a `type` and a `code` together, so `type` cannot be the
     // only gate.
@@ -6482,7 +6493,54 @@ fn context_length_refusal(body: &str) -> Option<ContextLengthRefusal> {
     // The text half: not JSON at all (the measured deepseek body), so the sentence
     // is the only carrier. Both anchors must be present - either alone is a phrase a
     // body about something else could contain.
-    openai_context_numbers(body)
+    match openai_context_numbers(body) {
+        Some(numbers) => Some(numbers),
+        // llama.cpp's sentence with the JSON around it taken away. The provider client keeps
+        // `error.message` and drops the fields, so the `type` that named this the wall is gone by
+        // the time a caller sees the body - the words are what is left.
+        None => llama_context_refusal(body),
+    }
+}
+
+/// llama.cpp's own words - `request (265432 tokens) exceeds the available context size (262144
+/// tokens), try increasing it` - as they reach a caller after the envelope was unwrapped. The
+/// phrase is the anchor; the two numbers ride in parentheses and are read when they are there. A
+/// body that carries the sentence and no numbers is still a refusal for length, and says so with
+/// both fields empty.
+fn llama_context_refusal(body: &str) -> Option<ContextLengthRefusal> {
+    let at = body.find("exceeds the available context size")?;
+    Some(ContextLengthRefusal {
+        requested: paren_number(&body[..at]),
+        limit: paren_number(&body[at..]),
+    })
+}
+
+/// The number in the first parenthesis of `s`. A group that says `tokens` is the one llama.cpp
+/// meant; a bare one is taken only when nothing said so (its older `request size (4096)` wording),
+/// so the status the provider client appends behind the message cannot be mistaken for a window.
+fn paren_number(s: &str) -> Option<u64> {
+    let mut bare = None;
+    let mut rest = s;
+    while let (Some(open), Some(close)) = (rest.find('('), rest.find(')')) {
+        if close < open {
+            rest = &rest[close + 1..];
+            continue;
+        }
+        let inner = rest[open + 1..close].trim();
+        rest = &rest[close + 1..];
+        let (digits, said_tokens) = match inner.strip_suffix("tokens") {
+            Some(rest) => (rest.trim(), true),
+            None => (inner, false),
+        };
+        match digits.parse::<u64>() {
+            Ok(n) if said_tokens => return Some(n),
+            Ok(n) => {
+                bare.get_or_insert(n);
+            }
+            Err(_) => {}
+        }
+    }
+    bare
 }
 
 /// The two numbers out of an OpenAI-shaped refusal sentence, or `None` when the
@@ -7778,6 +7836,49 @@ mod endpoint_retry {
                 requested: Some(1_463_497),
                 limit: Some(1_048_576),
             }
+        );
+    }
+
+    /// What the fold is left with when the provider client has unwrapped the refusal: the client
+    /// keeps `error.message` and drops the fields, so the `type` that named the wall is gone and the
+    /// sentence is all that is left. R560's field failure reached the fold in exactly this shape.
+    #[test]
+    fn the_unwrapped_llama_sentence_is_the_wall_and_brings_its_numbers() {
+        assert_eq!(
+            context_length_refusal(
+                "request (265432 tokens) exceeds the available context size (262144 tokens), try \
+                 increasing it (400)"
+            ),
+            Some(ContextLengthRefusal {
+                requested: Some(265_432),
+                limit: Some(262_144),
+            }),
+            "the two numbers are in parentheses, and the status the client appended is neither"
+        );
+        // A door that says only that the prompt is too big is still refused for length; it names no
+        // numbers, and the caller has to say so rather than pretend it has a window.
+        assert_eq!(
+            context_length_refusal("request exceeds the available context size, try increasing it"),
+            Some(ContextLengthRefusal {
+                requested: None,
+                limit: None,
+            })
+        );
+        // llama.cpp's older wording, where the numbers are bare: the status behind them is not one.
+        assert_eq!(
+            context_length_refusal(
+                "the request size (4096) exceeds the available context size (2048), try increasing \
+                 the context size (-c flag) with a larger value (400)"
+            ),
+            Some(ContextLengthRefusal {
+                requested: Some(4096),
+                limit: Some(2048),
+            })
+        );
+        // And a body that does not say the context is the complaint is still not the wall.
+        assert!(
+            context_length_refusal("request (4 tokens) is malformed, try increasing nothing")
+                .is_none()
         );
     }
 
