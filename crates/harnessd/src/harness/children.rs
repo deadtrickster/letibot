@@ -2752,10 +2752,60 @@ pub(crate) struct HarnessTaskRunner {
     /// `Harness::apply_subagents_model_choice` and read by every spawn that no `model:` and no role
     /// overrides. `None` = no choice, and the tree's `[subagents] model` decides as it always did.
     pub(crate) subagent_choice: Arc<std::sync::Mutex<Option<String>>>,
+    /// The `leticode.toml` reading a spawn's model word comes from, and the fault it has already
+    /// said about a reading that did not parse. The spawn re-reads the files - see
+    /// [`HarnessTaskRunner::spawn_leticode_now`] - and this is what a file that broke afterwards
+    /// falls back to.
+    pub(crate) spawn_files: Arc<std::sync::Mutex<SpawnFiles>>,
     /// The daemon's hubs, so a child's card reaches a head attached to any session of this daemon -
     /// `tree_watch`'s shape, one level over.
     pub(crate) hubs:
         std::sync::Arc<std::sync::Mutex<Vec<std::sync::Weak<letibot_sessionlog::Hub>>>>,
+}
+
+/// The last `leticode.toml` reading that parsed, and the fault this session has already said about
+/// one that did not. Only a spawn's model word reads it; see
+/// [`HarnessTaskRunner::spawn_leticode_now`].
+#[derive(Default)]
+pub(crate) struct SpawnFiles {
+    /// The two levels as one, as of the last reading where both parsed.
+    good: Option<crate::leticode_config::LeticodeConfig>,
+    /// The fault already said, so a file left broken is said once and not per spawn.
+    said: Option<String>,
+}
+
+/// The two `leticode.toml` levels as one, read NOW from the paths the daemon resolved for them.
+///
+/// A spawn, the line that discloses it and the `task` schema all ask this rather than
+/// `cfg.leticode`, the merge the daemon made once at its own start: the operator moves
+/// `subagent_model`, expects the NEXT child to be on it, and the reference names only `[gc]`,
+/// `[docker]`, `[firecode]` and `[memory]` as needing a restart. The same precedence as the start
+/// read - the user file, the project's over it - so a key means the same thing at both moments.
+///
+/// A level whose path the start did not record read no file, and there is nothing to re-read: that
+/// is what keeps a fixture whose config came from a scratch of its own from picking up this box's
+/// `~/.config/letibot/leticode.toml`. It also means a file the operator CREATES after the daemon
+/// started waits for a restart, as every other key in this file does under a running daemon.
+///
+/// `Err` is a file that stopped parsing: the caller keeps what it already had.
+pub(crate) fn leticode_now(cfg: &Config) -> Result<crate::leticode_config::LeticodeConfig, String> {
+    let user = match cfg.leticode_user.path.as_deref() {
+        None => cfg.leticode_user.clone(),
+        Some(at) => crate::leticode_config::LeticodeConfig::load_as(
+            at,
+            crate::leticode_config::Level::User,
+        )?,
+    };
+    // The merged reading carries only the higher file's path, so the project's is in it when the
+    // level says a project file was read - and nowhere else.
+    if !cfg.read_project_config || cfg.leticode.level != crate::leticode_config::Level::Project {
+        return Ok(user);
+    }
+    match cfg.leticode.path.as_deref() {
+        None => Ok(user),
+        Some(at) => crate::leticode_config::LeticodeConfig::load(at)
+            .map(|project| user.overridden_by(&project)),
+    }
 }
 
 /// One `task_start` child, as the runner remembers it: the two things the enqueue needs and nothing else in
@@ -3852,6 +3902,46 @@ impl HarnessTaskRunner {
             .is_some_and(|b| b.parent_session_id.as_deref() == Some(self.base.session_id.as_str()))
     }
 
+    /// The file's answer for this spawn, read now; a reading that stopped parsing leaves the last
+    /// good one standing, which [`Self::stands_after_a_bad_read`] says once rather than per spawn.
+    fn spawn_leticode_now(&self) -> crate::leticode_config::LeticodeConfig {
+        let merged = match leticode_now(&self.base) {
+            Ok(merged) => merged,
+            Err(why) => return self.stands_after_a_bad_read(why),
+        };
+        self.spawn_files
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .good = Some(merged.clone());
+        merged
+    }
+
+    /// A reading that does not parse changes nothing: the last good one stands - `base.leticode`,
+    /// what the daemon read at its own start, if none - and the fault is said once, not per spawn.
+    /// A file the operator broke mid-edit is no reason to refuse a child that could have run.
+    fn stands_after_a_bad_read(&self, why: String) -> crate::leticode_config::LeticodeConfig {
+        let mut files = self.spawn_files.lock().unwrap_or_else(|e| e.into_inner());
+        let first_time = files.said.as_deref() != Some(why.as_str());
+        if first_time {
+            files.said = Some(why.clone());
+        }
+        let stands = files
+            .good
+            .clone()
+            .unwrap_or_else(|| self.base.leticode.clone());
+        drop(files);
+        if first_time {
+            self.say_here(
+                "spawn_config_unreadable",
+                format!(
+                    "{why} - the last good `leticode.toml` reading stands for a spawn's \
+                        model, and no child was refused."
+                ),
+            );
+        }
+        stands
+    }
+
     /// R509: the model word this spawn names, before it is resolved - the call's `model:`, then what
     /// the operator chose for this session's subagents, then the role's, then the tree's. One door,
     /// because [`Self::relocate_a_spawn`] and `run_to_completion` must not disagree about which word
@@ -3873,8 +3963,7 @@ impl HarnessTaskRunner {
         )
         .map(str::to_string)
         .or_else(|| {
-            self.base
-                .leticode
+            self.spawn_leticode_now()
                 .spawn_model(profile.seat())
                 .map(str::to_string)
         })
@@ -5782,8 +5871,7 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
             .unwrap_or_else(|e| e.into_inner())
             .clone()
             .or_else(|| {
-                self.base
-                    .leticode
+                self.spawn_leticode_now()
                     .spawn_model("subagent")
                     .map(str::to_string)
             })
@@ -6247,6 +6335,8 @@ impl HarnessTaskRunner {
             // The session's own choice for its subagents, read off the row here so a fixture that
             // seeds one spawns on it exactly as a restarted daemon would.
             subagent_choice: Arc::new(std::sync::Mutex::new(seeded_choice)),
+            // Nothing read yet: the first spawn reads the files and fills this.
+            spawn_files: Default::default(),
             // And the daemon's hub list: a test that starts no child needs no other session's.
             hubs: parts.hubs.clone(),
             // No spawn runs through this constructor, so no child's estate is ever settled
@@ -6558,8 +6648,10 @@ impl HarnessTaskRunner {
         said
     }
 
-    /// The child's own config, settled from its spawn spec: worktree and build cache, VM tree and attachment, local model address and sampling, and the project's parameters for its seat.
-    /// Facts about the call, not the parent, so they cannot ride `..base.clone()`.
+    /// The child's own config, settled from its spawn spec: worktree and build cache, VM tree and
+    /// attachment, local model address and sampling. Facts about the call, not the parent, so they
+    /// cannot ride `..base.clone()`. The project's parameters for the child's seat are the caller's,
+    /// because they are read at the spawn.
     #[allow(clippy::too_many_arguments)]
     fn seat_the_child(
         base: &Config,
@@ -6571,7 +6663,6 @@ impl HarnessTaskRunner {
         sub_local: &Option<letibot_provider::keys::LocalModel>,
         sub_switch: &Option<LocalSwitch>,
         sub_window: Option<Option<u64>>,
-        seat: Seat,
     ) {
         // The worktree `task_start` arranged is the child's workspace, not the parent's tree: a child whose
         // workspace is not the worktree the tool reported would work in the wrong tree while the answer said
@@ -6626,10 +6717,6 @@ impl HarnessTaskRunner {
             // the provider's number stands rather than the parent's scaled one.
             cfg.ledger_scale = None;
         }
-        // And the project's parameters for the role this child was seated on, which are the last word on how it
-        // samples: the file beats the `[model.*]` profile, the way the project beats `~/.config/letibot/`
-        // everywhere else. They touch `sampling` and not the window, which belongs to the box answering.
-        apply_spawn_parameters(cfg, &base.leticode, seat.as_str());
     }
 
     /// The spawn's own thread, from the placement to the child's ending. `pub(crate)` so a test in
@@ -6950,8 +7037,13 @@ impl HarnessTaskRunner {
             &sub_local,
             &sub_switch,
             sub_window,
-            seat,
         );
+        // And the project's parameters for the seat this child was seated on, which are the last
+        // word on how it samples: the file beats the `[model.*]` profile, the way the project beats
+        // `~/.config/letibot/` everywhere else. Read at the spawn, as the model word was, so a file
+        // an operator edits under a running daemon is the one the next child samples on. They touch
+        // `sampling` and not the window, which belongs to the box answering.
+        apply_spawn_parameters(&mut sub_cfg, &self.spawn_leticode_now(), seat.as_str());
 
         // And say which wall the child plans against, and WHICH TREE its VM is booted on, in the line a person
         // is already reading: nothing else records either, and the sentence must not say *copying the workspace*,

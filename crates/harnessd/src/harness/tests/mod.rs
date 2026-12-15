@@ -162,6 +162,8 @@ mod steer_door;
 mod store_writes;
 // `/subagents` at the session's door: the row, the refusal, the cap that comes back on a restart.
 mod subagent_cap;
+// The file's `subagent_model` answers at the spawn, not at the daemon's start (R559).
+mod subagent_model_live;
 mod switch_cost;
 mod unbounded;
 mod usage_notice;

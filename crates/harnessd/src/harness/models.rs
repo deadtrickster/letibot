@@ -1289,12 +1289,15 @@ impl Harness {
     }
 
     /// What a spawn would run on with nothing named, for the line that says where a session's
-    /// subagents go when nobody chose: the tree's `[subagents] model` in the words the operator
-    /// writes it in, or *the parent's own model* when the tree names none.
+    /// subagents go when nobody chose: the file's `subagent_model` read NOW - this is where the
+    /// operator checks what the next child lands on - or *the parent's own model* when none is named.
     pub(crate) fn tree_subagent_choice(&self) -> String {
-        match self.cfg.leticode.subagent_model.as_deref() {
-            Some(m) => format!("the tree's [subagents] model, `{m}`"),
-            None => "their parent's own model (this tree names no `[subagents] model`)".to_string(),
+        match crate::harness::children::leticode_now(&self.cfg)
+            .ok()
+            .and_then(|files| files.subagent_model)
+        {
+            Some(m) => format!("the file's `subagent_model`, `{m}`"),
+            None => "their parent's own model (no `subagent_model` in the file)".to_string(),
         }
     }
 
