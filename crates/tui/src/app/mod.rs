@@ -1262,11 +1262,23 @@ pub struct App {
     /// may say that THIS daemon opened the session. Every door that sets [`Self::fetching`] sets it.
     pub(crate) trip: Trip,
     /// The child this head is showing a PAGE for: `queued` or `opening`, so a child with no
-    /// conversation anywhere to go. Not a trip - the daemon is asked nothing while this is set,
-    /// which is why it is not a second use of [`Self::fetching`]: the `Rejected` arm takes that
-    /// field, so a refusal about anything else would end the page with a sentence about a session
-    /// nobody asked for. See [`App::open_child_page`].
+    /// conversation anywhere to go; a FINISHED one, whose session this head is not going to reopen
+    /// by looking at its row; or a child whose session the daemon refused the view trip by name.
+    /// Not a trip - the daemon is asked nothing while this is set, which is why it is not a second
+    /// use of [`Self::fetching`]: the `Rejected` arm takes that field, so a refusal about anything
+    /// else would end the page with a sentence about a session nobody asked for. See
+    /// [`App::open_child_page`].
     pub(crate) child_page: Option<String>,
+    /// Which kind of page [`Self::child_page`] is: `true` when the child's session ran and ended (the
+    /// page says `closed`, shows the answer the head holds, and names `r` as the way to the full rows
+    /// in the store), `false` when it has not started yet. Written by [`App::open_child_page`], read
+    /// by the page and the status row.
+    pub(crate) child_page_closed: bool,
+    /// A CHILD's session closed while this head was seated in it. The head does not end with the
+    /// child it was reading: the rows it holds stay on the screen, the composer is refused, `esc`
+    /// gives the parent back, and a later reconnect asks for the parent named here. Cleared by the
+    /// next seating. See [`App::freeze_the_child_view`].
+    pub(crate) dead_view: Option<String>,
     /// The resume whose `Switch` is in flight: the daemon answered `Sessions { created }` for a
     /// session this head asked to resume, and the `Hello` that seats it says who opens the session,
     /// because a session of another folder, held by nobody, is opened by THIS daemon. Taken by that
@@ -1920,6 +1932,8 @@ impl App {
             fetching: None,
             trip: Trip::List,
             child_page: None,
+            child_page_closed: false,
+            dead_view: None,
             resuming: None,
             open_refused: None,
             restoring: None,

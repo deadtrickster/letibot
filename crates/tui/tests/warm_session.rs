@@ -494,14 +494,17 @@ impl SessionSource for DoorStore {
 }
 
 /// A CHILD session the daemon closed for its own reasons. Nothing reaches a head when a session is
-/// closed - `Registry::close_session` removes the hub, rings the bell and sends no `Sessions` frame -
-/// so the head goes on holding a row for a session that is gone. Enter read the daemon's list and
-/// sent a `Switch`, which the daemon refuses by name for an id it cannot resolve
-/// (`REJECT_UNKNOWN_SESSION`, `crates/sessionlog/src/server.rs:1841`): the operator was left in the
-/// parent with `no such session`. A child's row now asks the resume door, which has the store to fall
-/// back on and brings the session back.
+/// closed (`Registry::close_session` removes the hub, rings the bell and sends no `Sessions`
+/// frame), so the head goes on holding a row for a session that is gone. At base Enter read the
+/// daemon's list, found the child "live", and sent a `Switch`, which the daemon refuses by name
+/// for an id it cannot resolve (`REJECT_UNKNOWN_SESSION`, `crates/sessionlog/src/server.rs:1841`):
+/// the operator was left in the parent with `no such session`. 6c83ed77f put the STORE door behind
+/// the row, which answered by REOPENING the session - a state change caused by a person merely
+/// looking at a row. R558 takes the reopen off Enter: the key asks the view door, the refusal lands
+/// on the child's PAGE, and the session stays closed until the pane's own `O` asks for it - which
+/// still works, because the capability was moved behind a key that says so, not deleted.
 #[test]
-fn enter_on_a_child_the_daemon_closed_reopens_it_rather_than_saying_no_such_session() {
+fn enter_on_a_child_the_daemon_closed_lands_on_its_page_and_the_pane_reopens_it() {
     const CHILD: &str = "s-child";
     let mut child = brief(CHILD, "port the widgets", 40);
     child.parent_session_id = Some(SEATED.into());
@@ -545,25 +548,40 @@ fn enter_on_a_child_the_daemon_closed_reopens_it_rather_than_saying_no_such_sess
 
     press(&mut link, &mut a, Key::CtrlG);
     press(&mut link, &mut a, Key::Enter);
-    // Either the child reopened or the daemon refused the key, and both are a round trip: waiting for
-    // the first of the two to appear is not a race, and the second is exactly the base's answer.
-    let landed = until(&mut link, &mut a, "an answer to the child's Enter", |a| {
-        if a.session_id() == CHILD {
-            Some(true)
-        } else if a.screen(260, 30).join("\n").contains("no such session") {
-            Some(false)
-        } else {
-            None
-        }
-    });
+    // The view door over a real socket: the daemon refuses a hub it does not hold, and the refusal
+    // lands on the page rather than as a dead end. The head stays seated where it was and the
+    // session stays shut - Enter opened nothing, which is the whole rule.
+    until(
+        &mut link,
+        &mut a,
+        "the refused view lands on the child's page, and opened nothing",
+        |a| {
+            (a.session_id() == SEATED
+                && registry.get(CHILD).is_none()
+                && a.screen(260, 30).join("\n").contains("is closed"))
+            .then_some(())
+        },
+    );
+    let wide = a.screen(260, 30).join("\n");
     assert!(
-        landed,
-        "the key got the refusal a `Switch` naming a closed child must get: the row is the head's \
-         memory of a child, and the store door is the one that can open it"
+        wide.contains("port the widgets"),
+        "the page shows neither the child nor its brief:\n{wide}"
     );
     assert!(
-        registry.get(CHILD).is_some(),
-        "the trip asked for the session and did not bring it back"
+        !wide.contains("no such session"),
+        "the key dead-ended on the daemon's refusal:\n{wide}"
+    );
+
+    // `esc` gives the parent back with the cursor on the row, and `O` - the explicit reopen - asks
+    // the store door: the session comes back from its rows and the head is seated in it. The
+    // capability is the same frame the old Enter sent; only the key that sends it is a new one.
+    press(&mut link, &mut a, Key::Esc);
+    press(&mut link, &mut a, Key::Char('O'));
+    until(
+        &mut link,
+        &mut a,
+        "`O` reopens the closed child from the store and seats the head",
+        |a| (a.session_id() == CHILD && registry.get(CHILD).is_some()).then_some(()),
     );
     let wide = a.screen(260, 30).join("\n");
     assert!(
@@ -574,11 +592,11 @@ fn enter_on_a_child_the_daemon_closed_reopens_it_rather_than_saying_no_such_sess
     link.detach();
 }
 
-/// The same key on a child the daemon never closed. The resume door answers a hub it still holds
-/// with the one frame and opens nothing (`crates/sessionlog/src/server.rs:1648`), so the arrival may
-/// not say THIS daemon opened the session: the folder clause is a promise about a resume, and a
-/// child that was never gone is one this daemon is holding. Its wiring is another folder's, so the
-/// clause would print if the door were believed to have opened it.
+/// The same key on a child the daemon never closed. The view door attaches to the hub the daemon
+/// holds - the same hub, unchanged (`Arc::ptr_eq` below) - and opens nothing, so the arrival may not
+/// say THIS daemon opened the session: the folder clause is a promise about a resume, and a child
+/// that was never gone is one this daemon is holding. Its wiring is another folder's, so the clause
+/// would print if the arrival were believed to have opened it.
 #[test]
 fn enter_on_a_child_still_open_lands_without_saying_this_daemon_opened_it() {
     const CHILD: &str = "s-child";
@@ -653,14 +671,14 @@ fn enter_on_a_child_still_open_lands_without_saying_this_daemon_opened_it() {
 /// field to set. Whether a row is live is the registry's answer and never the store's, so "not live"
 /// is made here by NOT calling `create_under`, and asserted off `registry.list()`.
 ///
-/// What this pins is not which door the key reaches. With a `live: false` row in the list the base's
-/// `switch_to` took the store arm too; what the base SAID on the way is the defect. Its store arm
-/// promised `resuming X from the store…` while the trip waited, and its arrival promised `held by
-/// nobody when picked: this daemon opens it`. Neither is a child's row's to say, because the same ask
-/// answered by the same frame is what Enter on a child still open sends: `Trip::Child` takes both
-/// sentences back, and this test is the pair of absences, on the frame, over a real socket.
+/// What this pins since R558: the key asks the view door, the refusal lands on the child's page,
+/// and NOTHING opens - the store's rows stay in the store until the pane's `O` asks for them. The
+/// base SAID `resuming X from the store…` on the way and REOPENED the session without being asked;
+/// the view door says nothing on the way (it is the ordinary switch) and opens nothing on arrival.
+/// The reopen survives as `O`, and only as `O`: the last stretch of this test is the store's child
+/// coming back and its rows being drawn, one deliberate key after the look.
 #[test]
-fn enter_on_a_child_the_list_says_is_not_live_lands_without_promising_a_resume() {
+fn enter_on_a_child_the_list_says_is_not_live_lands_on_its_page_and_the_reopen_opens_the_store() {
     const CHILD: &str = "s-child";
     let mut child = brief(CHILD, "port the widgets", 2);
     child.parent_session_id = Some(SEATED.into());
@@ -707,8 +725,8 @@ fn enter_on_a_child_the_list_says_is_not_live_lands_without_promising_a_resume()
     press(&mut link, &mut a, Key::Enter);
     // The wait, on the frame the key drew. `Link::tick` sends what a key produced AFTER the draw
     // (the actions loop under its step 2, `crates/tui/src/driver.rs`), so nothing can have answered
-    // this pass. The base spoke here; a child's trip says nothing, because this same ask is what
-    // Enter on a child still open sends, and for that child nothing is being resumed.
+    // this pass. The row says `held`, so the key asked the view door - and the view door promises
+    // no resume: the word never appears on the way or on arrival.
     let waiting = a.screen(260, 30).join("\n");
     assert_eq!(
         a.session_id(),
@@ -716,32 +734,39 @@ fn enter_on_a_child_the_list_says_is_not_live_lands_without_promising_a_resume()
         "the ask answered before it was drawn, so the wait is not observable here:\n{waiting}"
     );
     assert!(
-        !waiting.contains("from the store"),
-        "the wait promised a store read for a child this daemon may be holding:\n{waiting}"
+        !waiting.contains("resuming"),
+        "the key promised a resume it was not asked for:\n{waiting}"
     );
 
+    // The page, at once: the session is the store's and stays the store's - no hub appeared, and
+    // the head did not move.
+    until(
+        &mut link,
+        &mut a,
+        "the refused view lands on the child's page, and opened nothing",
+        |a| {
+            (a.session_id() == SEATED
+                && registry.get(CHILD).is_none()
+                && a.screen(260, 30).join("\n").contains("is closed"))
+            .then_some(())
+        },
+    );
+    let page = a.screen(260, 30).join("\n");
+    assert!(
+        page.contains("port the widgets") && !page.contains("no such session"),
+        "the page neither holds the child's brief nor refuses the daemon's sentence:\n{page}"
+    );
+
+    // `esc` back to the row, then `O`: the reopen, asked. The store's child comes back, the head is
+    // seated in it, and the conversation arrives - the restore, as `Harness::republish_after`
+    // publishes it, drawn in the child's own pane rather than the parent's.
+    press(&mut link, &mut a, Key::Esc);
+    press(&mut link, &mut a, Key::Char('O'));
     until(&mut link, &mut a, "the child's seating", |a| {
         (a.session_id() == CHILD).then_some(())
     });
-    // Not only that a switch was issued: the head stands in the child and is drawing it.
-    let arrived = a.screen(260, 30).join("\n");
-    assert!(
-        arrived.contains("port the widgets"),
-        "seated in the child but not drawing it:\n{arrived}"
-    );
-    assert!(
-        !arrived.contains("held by nobody"),
-        "the arrival promised this daemon opened a session its door may only have answered for:\n{arrived}"
-    );
-    assert!(
-        !arrived.contains("from the store"),
-        "the store read the wait refused to promise did not appear on arrival either:\n{arrived}"
-    );
-
-    // And the conversation arrives: the restore, as `Harness::republish_after` publishes it, drawn
-    // in the child's own pane rather than the parent's.
     publish_rows(
-        &registry.get(CHILD).expect("the ask brought the child back"),
+        &registry.get(CHILD).expect("`O` brought the child back"),
         "the widgets, ported",
     );
     until(&mut link, &mut a, "the child's own rows", |a| {

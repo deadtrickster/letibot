@@ -876,16 +876,47 @@ impl App {
         self.trip_to(id, Trip::List)
     }
 
-    /// Enter on a CHILD's row: the same trip, asked at the store door whatever the head's list says.
-    /// The list cannot decide this one: a daemon closing a session sends no `Sessions` frame
-    /// (`Sessions::close`, `crates/harnessd/src/sessions.rs:3649`), so a head holds a row for a
-    /// session that is gone, and a `Switch` naming an id the daemon cannot resolve is refused by name
-    /// (`REJECT_UNKNOWN_SESSION`, `crates/sessionlog/src/server.rs:1841`). A child still open is not
-    /// disturbed by the ask: the door's first arm answers a hub it holds with the same
-    /// `Sessions { created }` and no wake, no publish and no `create_as`
-    /// (`crates/sessionlog/src/server.rs:1648`) - the frame a `Switch` seats on, one round trip later.
+    /// `O` on a CHILD's row: the RESUME door. The store opens a closed child's session from its
+    /// rows, or answers with the hub it already holds - and this is the only child-row key that may
+    /// do that, because opening a session is a state change and a person merely reading a row must
+    /// not cause one. Enter, the click and the settled page all ask [`App::view_child`] instead.
+    /// The list cannot answer for this one either way: a daemon closing a session sends no
+    /// `Sessions` frame (`Sessions::close`, `crates/harnessd/src/sessions.rs:3649`), so a head holds
+    /// a row for a session that is gone, and a `Switch` naming an id the daemon cannot resolve is
+    /// refused by name (`REJECT_UNKNOWN_SESSION`, `crates/sessionlog/src/server.rs:1841`).
     pub(crate) fn enter_child(&mut self, id: String) -> Option<Action> {
         self.trip_to(id, Trip::Child)
+    }
+
+    /// Enter on a CHILD's row: the view door, in every state, and never the store. `Switch` seats
+    /// the head where a hub is held; where none is, the daemon's refusal by name is not a dead end
+    /// but the landing gear - the `Rejected` arm opens the child's page (`Trip::View`). The key
+    /// cannot reopen, wake, interrupt or stop the child it looks at: the child's state after Enter
+    /// is its state before it (`enter_never_signals_the_child_it_opens`).
+    pub(crate) fn view_child(&mut self, id: String) -> Option<Action> {
+        self.trip_to(id, Trip::View)
+    }
+
+    /// The VIEW of a child named by id alone, wherever the name came from - the row under the
+    /// cursor, the click on a child's line in the conversation: the same decision, so one door can
+    /// never reopen what the other only opens. A row that says no session yet opens the not-yet
+    /// page; a finished row whose session the daemon no longer holds opens the CLOSED page (its full
+    /// rows are in the store, and `O` opens them); everything else asks the view door, whose refusal
+    /// lands on the page too. A finished row whose session IS held again (reopened elsewhere) goes in
+    /// like any live one.
+    pub(crate) fn open_child(&mut self, id: String) -> Option<Action> {
+        let row = self.subagents.iter().find(|s| s.session_id == id).cloned();
+        match row {
+            Some(row) if row.no_session_yet().is_some() => {
+                self.open_child_page(&id, false);
+                None
+            }
+            Some(row) if row.is_finished() && !self.child_holds_a_hub(&id) => {
+                self.open_child_page(&id, true);
+                None
+            }
+            _ => self.view_child(id),
+        }
     }
 
     /// The trip both doors take. Only [`Trip::List`] reads the daemon's list to choose the arm; the
@@ -912,9 +943,12 @@ impl App {
         }
         // A session on disk but not in this daemon is brought in first: two frames, the second sent
         // on the answer. An archived row is the same case; the daemon unarchives it as it opens it.
-        if trip != Trip::List
-            || self.sessions.iter().any(|b| b.session_id == id && !b.live)
-            || self.archived_here(&id)
+        // The view door never takes this arm: it looks and cannot open, which is the whole rule.
+        if trip == Trip::Child
+            || trip == Trip::Store
+            || (trip == Trip::List
+                && (self.sessions.iter().any(|b| b.session_id == id && !b.live)
+                    || self.archived_here(&id)))
         {
             self.want_new_session = true;
             // The store's own doors may say what they are doing; a child's row may not, because the
@@ -943,6 +977,7 @@ impl App {
         // The head is going somewhere, which is the end of any page: a page is the view of a child
         // that has nowhere to go, and it must not outlive the trip that replaces it.
         self.child_page = None;
+        self.child_page_closed = false;
         self.fetching = Some(id.to_string());
         self.trip = trip;
         self.begin_attach();
@@ -961,14 +996,18 @@ impl App {
         }
     }
 
-    /// Enter on a child with no conversation: the PAGE. A `queued` child sits on the `[subagents]`
-    /// cap and an `opening` one is inside its own open, and both are refused by name at the daemon's
-    /// store door (`no such session in the store`), so the trip landed nowhere and left the person at
-    /// the row they pressed. The head holds all there is of such a child - the brief it was sent with
-    /// and the daemon's sentence about it - so it shows them, and says in words that this is a page
-    /// and not a conversation. It is not a trip: nothing is asked of the daemon, which is why the
-    /// state is not [`App::fetching`] (a `Rejected` about anything else would end it).
-    pub(crate) fn open_child_page(&mut self, id: &str) {
+    /// Enter on a child the head cannot be seated in: the PAGE. A `queued` child sits on the
+    /// `[subagents]` cap, an `opening` one is inside its own open, a finished one has no session for
+    /// the daemon to seat a head in, and a view trip the daemon refused named a session that is
+    /// gone. All four left the person at the row they pressed with a sentence about a session that
+    /// is not there. The head holds what there is of such a child - the brief it was sent with, the
+    /// daemon's sentence about it, and a `done` child's answer - so it shows them, and says in
+    /// words that this is a page and not a conversation. It is not a trip: nothing is asked of the
+    /// daemon, which is why the state is not [`App::fetching`] (a `Rejected` about anything else
+    /// would end it). `closed` tells the two kinds apart: a child that has not started yet, and one
+    /// whose session ran and ended - the latter's full rows are in the store and the pane's `O`
+    /// opens them.
+    pub(crate) fn open_child_page(&mut self, id: &str, closed: bool) {
         let name = self
             .subagents
             .iter()
@@ -976,10 +1015,21 @@ impl App {
             .map(|s| s.name())
             .unwrap_or_else(|| self.session_label(id));
         self.child_page = Some(id.to_string());
+        self.child_page_closed = closed;
         // The pane the Enter came from closes, as a switch closes it: the page takes the body.
         self.close_surface(Surface::Subagents);
         self.say(&format!(
-            "{name} has no session yet - showing what the head holds of it. esc gives the parent back"
+            "{name} {} - showing what the head holds of it. {}",
+            if closed {
+                "is closed"
+            } else {
+                "has no session yet"
+            },
+            if closed {
+                "`O` opens the conversation from the store; esc gives the parent back"
+            } else {
+                "esc gives the parent back"
+            }
         ));
     }
 
@@ -995,6 +1045,7 @@ impl App {
     /// it, so the round trip is one key each way.
     pub(crate) fn leave_child_page(&mut self) {
         self.up_from = self.child_page.take();
+        self.child_page_closed = false;
         self.push_surface(Surface::Subagents);
     }
 
@@ -1002,18 +1053,68 @@ impl App {
     /// parent, and the page names a child. A prompt sent from here would run in the parent under a
     /// screen that says something else, so the page holds the line instead of passing it through.
     pub(crate) fn page_refusal(&self) -> Option<String> {
+        // A child's session closed under a head seated in it: the rows on the screen name a session
+        // that is gone, and a line typed here - prompt, `!` command or slash verb - would run in no
+        // session at all. The line is held, and `esc` is named as the way out.
+        if self.dead_view.is_some() {
+            return Some(
+                "that child's session has ended - nothing typed here reaches it, and nothing here acts. esc gives the parent back"
+                    .to_string(),
+            );
+        }
         let row = self.the_page_child()?;
         Some(format!(
-            "{} has no session yet - nothing typed here reaches it, and nothing here acts. esc gives the parent back",
-            row.name()
+            "{} {} - nothing typed here reaches it, and nothing here acts. {}",
+            row.name(),
+            if self.child_page_closed {
+                "is closed"
+            } else {
+                "has no session yet"
+            },
+            if self.child_page_closed {
+                "`O` opens the conversation from the store; esc gives the parent back"
+            } else {
+                "esc gives the parent back"
+            }
         ))
+    }
+
+    /// A child's session CLOSED while this head sat in it. The view was opened the way a file is,
+    /// so the child ending does not end the head: the rows it holds stay on the screen, this says
+    /// what happened in the status row, and `esc` gives the parent back. Holds that parent - the
+    /// session `esc` returns to and the one a later reconnect should ask for, since the seated one
+    /// is gone.
+    pub(crate) fn closed_view_of(&self) -> Option<&str> {
+        self.dead_view.as_deref()
+    }
+
+    /// What the `Bye` arm does when the head was seated in a CHILD: the child's session went, this
+    /// head did not. The rows it already holds are the conversation, so nothing is cleared; the
+    /// composer is refused by [`App::page_refusal`]'s closed branch and `esc` by the arm that already
+    /// gives the parent back. The link is aimed at the parent so a later reconnect lands on a session
+    /// that exists, and nothing here resumes, wakes or stops the child: its session closed, and a
+    /// head reading it is not the act that decides what comes after.
+    pub(crate) fn freeze_the_child_view(&mut self, reason: &str) {
+        let Some(parent) = self.parent_session() else {
+            return;
+        };
+        self.dead_view = Some(parent.clone());
+        self.fetching = None;
+        self.attaching = false;
+        // A model card aimed at this child was waiting for the seating that is never coming.
+        if self.model_card_for.take().is_some() {
+            self.say("that child was not seated - nothing was offered to switch");
+        }
+        self.say(&format!(
+            "the child's session has ended ({reason}) - its rows stay here; esc gives the parent back"
+        ));
     }
 
     /// Whether this child has a conversation this head can be seated in: the daemon's list carries a
     /// row for it at all - a session row is only written once the harness opens, so a child parked on
     /// the cap is not in the list whatever else the head holds - or its row has reached `running`,
     /// which the daemon publishes only once the hub is in the registry.
-    fn child_has_a_session(&self, id: &str) -> bool {
+    pub(crate) fn child_has_a_session(&self, id: &str) -> bool {
         self.sessions.iter().any(|b| b.session_id == id)
             || self
                 .subagents
@@ -1021,11 +1122,23 @@ impl App {
                 .any(|s| s.session_id == id && s.state == "running")
     }
 
+    /// Whether the daemon's list says a hub STANDS for this child now - the weaker question
+    /// [`App::child_has_a_session`] asks is whether it ever opened, and a stored row (`live: false`)
+    /// names a session no view door can attach to: seating it needs the store door, which a look
+    /// must never ask for (R558). Enter, a click and `M` are all judged by this one.
+    pub(crate) fn child_holds_a_hub(&self, id: &str) -> bool {
+        self.sessions.iter().any(|b| b.session_id == id && b.live)
+            || self
+                .subagents
+                .iter()
+                .any(|s| s.session_id == id && s.state == "running")
+    }
+
     /// The page gives way to the conversation the moment the child has one: the Enter the person
-    /// pressed is honoured then, with no second key, at the CHILD's door - the same one Enter uses, so
-    /// a child the daemon closed in the meantime is reopened rather than refused by name. A child
-    /// that ends without ever opening keeps the page: there is nothing to switch to, and its last word
-    /// is what the page draws.
+    /// pressed is honoured then, with no second key, at the VIEW door - the same one Enter uses, so a
+    /// child the daemon closed in the meantime is refused by name and lands back on its page rather
+    /// than reopened by a key that only wanted to look. A child that ends without ever opening keeps
+    /// the page: there is nothing to switch to, and its last word is what the page draws.
     pub(crate) fn settle_the_child_page(&mut self) {
         let Some(id) = self.child_page.clone() else {
             return;
@@ -1039,9 +1152,20 @@ impl App {
         if !self.child_has_a_session(&id) {
             return;
         }
+        // A page opened CLOSED does not yield on the list's word: the list that says this child has
+        // a session is the one the daemon's own refusal just contradicted, and yielding to it would
+        // send the head back on the trip that fails. A closed page's doors are the person's: `O`,
+        // or Enter again once the list is proven by a seat that holds.
+        if self.child_page_closed {
+            return;
+        }
         self.child_page = None;
-        if let Some(a) = self.enter_child(id) {
+        if let Some(a) = self.view_child(id.clone()) {
             self.queued.push(a);
+        } else {
+            // The door declined - the child was closed in the moment between. The page stays up
+            // rather than the screen falling back on a row that still says a child exists.
+            self.child_page = Some(id);
         }
     }
 
@@ -1073,7 +1197,22 @@ impl App {
     /// daemon's own words. The row would otherwise say the parent's state while the body shows a
     /// child, which is the half-truth the page exists to close.
     pub(crate) fn child_page_line(&self) -> Option<String> {
+        // A child's session closed under a head seated in it: the rows on the screen are the child's
+        // and the status row says whose they are and how to go back.
+        if let Some(parent) = self.dead_view.as_deref() {
+            let name = self.session_label(&self.session_id);
+            let back = self.session_label(parent);
+            return Some(format!("{name} · closed · esc gives {back} back"));
+        }
         let row = self.the_page_child()?;
+        // A page opened for a child whose session ran and ended says `closed`, which is a different
+        // fact from `never opened`: the rows are in the store, and `O` opens them.
+        if self.child_page_closed {
+            return Some(format!(
+                "{} · closed · O opens it from the store",
+                row.name()
+            ));
+        }
         // The status row is read in the present, so it says `never opened` for a child that will not:
         // the same word the page's head uses, for the same reason.
         let why = if row.is_finished() {
@@ -1336,8 +1475,15 @@ pub(crate) enum Trip {
     /// A door that names the store: `/resume ID`, and what `--continue` turns into. The wait says so.
     Store,
     /// Enter on a child's row: the store door in every state, and silent, because the child may be
-    /// open and the daemon answers an open hub and a reopened one identically.
+    /// open and the daemon answers an open hub and a reopened one identically. The pane's explicit
+    /// `O` - the reopen - is what asks here now; the key that merely LOOKS asks [`Trip::View`].
     Child,
+    /// Enter on a child's row: the VIEW door, `Switch` and nothing beside it. It attaches to a hub
+    /// the daemon holds and is refused by name for one it does not, and unlike [`Trip::Child`] it
+    /// cannot OPEN a session as a side effect of the person looking at its row. A refusal naming a
+    /// child this head holds a row for lands on the child's page, not as a dead end
+    /// (`enter_on_a_child_the_daemon_closed_lands_on_its_page_and_the_pane_reopens_it`).
+    View,
 }
 
 /// Whether a session's workspace is a folder other than the one this head was started in - the

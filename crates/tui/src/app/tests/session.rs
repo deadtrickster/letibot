@@ -1058,14 +1058,10 @@ fn a_switch_away_and_back_re_asks_for_the_rows_the_jobs_and_the_settings() {
         );
     }
 
-    // Away. A child's Enter asks the store door, and the daemon's answer is its `Sessions` frame and
-    // then a second `Hello` on the same connection - that is the whole of the switch path, so the ask
-    // rides the same arm.
+    // Away. A child's Enter asks the VIEW door - `Switch` - and the daemon's answer is its `Hello`
+    // on the same connection; the ask rides the same arm.
     a.key(Key::CtrlG);
-    assert_eq!(
-        a.key(Key::Enter),
-        Some(Action::ResumeSession("s-sub-1".into()))
-    );
+    assert_eq!(a.key(Key::Enter), Some(Action::Switch("s-sub-1".into())));
     a.apply(hello("s-sub-1", a_family(), Hub::new("s-sub-1").snapshot()));
     assert!(
         a.take_actions().contains(&Action::ListSessions),
@@ -1124,8 +1120,8 @@ fn a_running_child_is_still_counted_after_a_switch_away_and_back() {
     a.key(Key::CtrlG);
     assert_eq!(
         a.key(Key::Enter),
-        Some(Action::ResumeSession("s-sub-1".into())),
-        "Enter on a child asks the store door, which is the one a closed child can answer"
+        Some(Action::Switch("s-sub-1".into())),
+        "Enter on a child asks the view door, which attaches and never opens"
     );
     a.apply(hello("s-sub-1", a_family(), Hub::new("s-sub-1").snapshot()));
     assert_eq!(a.session_id, "s-sub-1");
@@ -1168,10 +1164,7 @@ fn a_switch_re_asks_for_the_jobs_and_the_daemons_answer_refills_the_pane() {
     a.apply(hello("s", a_family(), Hub::new("s").snapshot()));
     a.take_actions();
     assert_eq!(a.key(Key::CtrlG), None);
-    assert_eq!(
-        a.key(Key::Enter),
-        Some(Action::ResumeSession("s-sub-1".into()))
-    );
+    assert_eq!(a.key(Key::Enter), Some(Action::Switch("s-sub-1".into())));
     // The switch's own `Hello` asks again - this is the half that was missing for
     // subagents, which had no frame to ask with.
     a.apply(hello("s-sub-1", a_family(), Hub::new("s-sub-1").snapshot()));

@@ -1081,6 +1081,13 @@ fn live(
                 // The window title, after the tick: `draw` holds the terminal while `tick` holds
                 // the app, so it is read here - once a tick, written only when it changed.
                 outside_the_frame(t, &mut app);
+                // A CLOSED CHILD view aims the link at the parent: the seated child's session is gone,
+                // so a reconnect that named it would ask for a conversation that no longer exists. Said
+                // every tick and cheap - the aim holds the parent's id until a seating clears the view.
+                if let Some(parent) = app.closed_view_of() {
+                    let parent = parent.to_string();
+                    link.aim_at(&parent);
+                }
                 // Getting back is this loop's job, because the socket is this layer's: the head knows that the link
                 // is down and how long, and only here is there a path to open and a `Link` to replace.
                 if app.should_reconnect() {

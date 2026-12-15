@@ -16,8 +16,17 @@ const PAGE_HEAD: &str = "has no session yet - nothing typed here reaches it, and
 /// about a fact that has become `never` - the reason under it is the daemon's own.
 const PAGE_HEAD_ENDED: &str = "never opened - nothing typed here reaches it, and nothing here acts";
 
+/// The head for a child whose session RAN and is closed. Different from the two above in what it
+/// offers: the full rows are in the store, and the pane's `O` opens them - the page itself is what
+/// this head holds, and Enter cannot and must not bring the session back to look at them.
+const PAGE_HEAD_CLOSED: &str = "is closed - O opens the conversation from the store; nothing typed here reaches it, and nothing here acts";
+
 /// The way out, at the foot of it.
 const PAGE_FOOT: &str = "esc gives the parent back";
+
+/// The foot of a CLOSED page: the way out and the way in, in one line.
+const PAGE_FOOT_CLOSED: &str =
+    "esc gives the parent back · O opens the conversation from the store";
 
 impl App {
     /// The body for a child that has no conversation: the daemon's sentence about why it waits, then
@@ -50,9 +59,19 @@ impl App {
             return Vec::new();
         };
         let name = row.name();
+        let closed = self.child_page_closed;
         // The daemon's own words: the cap sentence for a queued child, the ending sentence for a child
         // that failed before it opened, and the state word only when nothing else came with the row.
-        let why = if row.is_finished() {
+        let why = if closed {
+            // A closed session's page: the last word the row carries, which for a `done` child is its
+            // ending sentence and for a refused view trip is the state word the list left behind.
+            let note = row.prompt.trim();
+            if note.is_empty() {
+                format!("its last state word was `{}`", row.state)
+            } else {
+                note.to_string()
+            }
+        } else if row.is_finished() {
             let note = row.prompt.trim();
             if note.is_empty() {
                 "the daemon sent no word about why it never opened".to_string()
@@ -71,7 +90,9 @@ impl App {
                 "page",
                 &format!(
                     "{name} {}",
-                    if row.is_finished() {
+                    if closed {
+                        PAGE_HEAD_CLOSED
+                    } else if row.is_finished() {
                         PAGE_HEAD_ENDED
                     } else {
                         PAGE_HEAD
@@ -99,15 +120,29 @@ impl App {
                 cfg,
             ));
         }
+        // A closed child's own last word, under the brief it was sent with: what the head holds of
+        // the answer is the half of the conversation a person reading a finished child came for, and
+        // it is in the row already. The full rows are the store's, and the foot names the key.
+        let answer = row.answer.as_deref().unwrap_or("").trim().to_string();
+        if !answer.is_empty() {
+            rows.push(String::new());
+            rows.extend(crate::ui::transcript::blocks::parent_block(
+                &row.name(),
+                &answer,
+                row.spawned_ms,
+                cfg,
+            ));
+        }
         // The foot says how to go, and how much of the page the screen lost: one row when there is
         // room, and the count is of the whole page because the brief is the part a long one loses.
         let cut = rows.len().saturating_sub(room.saturating_sub(1));
+        let way_out = if closed { PAGE_FOOT_CLOSED } else { PAGE_FOOT };
         let foot = if cut > 0 {
             format!(
-                "{cut} more line(s) here - p in the subagents pane shows the brief whole · {PAGE_FOOT}"
+                "{cut} more line(s) here - p in the subagents pane shows the brief whole · {way_out}"
             )
         } else {
-            PAGE_FOOT.to_string()
+            way_out.to_string()
         };
         let foot = wrapped(&foot, w, Role::Faint);
         let over = rows.len().saturating_sub(room.saturating_sub(foot.len()));

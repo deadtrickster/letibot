@@ -112,6 +112,10 @@ pub(crate) enum Act {
     /// card - not a card drawn from over here, which would list the parent's models. Capital
     /// because `m` is the rooms view's DM key and one letter means one act everywhere (R289).
     Model,
+    /// The subagents pane's `O`: open a CLOSED child's session from the store - the REOPEN that
+    /// Enter performed unasked until R558 took it off the view door and onto this key. Enter looks
+    /// and never opens; this asks, in words, for the opening.
+    Resume,
     /// Read the open output again.
     Reread,
     /// The next page of a job's output (→, enter) or back the way it came (←).
@@ -510,6 +514,12 @@ const SUBAGENTS: &[Binding] = &[
         Empty,
         Act::Model,
         Text("goes into it and offers the models to answer on"),
+    ),
+    b(
+        &[On::Char('O')],
+        Empty,
+        Act::Resume,
+        Text("opens a closed child's session from the store"),
     ),
     LIST_PAGE,
     WHEEL,
