@@ -333,3 +333,46 @@ fn a_change_with_nothing_test_shaped_never_reaches_the_detector() {
         r.out
     );
 }
+
+/// A gate whose caller named no jobs defaults the build to 8: cargo's own default is the core
+/// count (32 on lab2x1), and a full-width gate took the box to load 400.
+#[test]
+fn the_gate_defaults_cargo_build_jobs_to_8() {
+    let r = gate(
+        "jobs-default",
+        &[
+            "sh scripts/check-fmt.sh main",
+            "printf '%s' \"$CARGO_BUILD_JOBS\" > \"$TMPDIR/jobs\"",
+        ],
+        "echo 'test result: ok. 1 passed; 0 failed'",
+    );
+    assert_eq!(r.code, Some(0), "{}", r.out);
+    assert!(r.out.contains("GREEN"), "{}", r.out);
+    let jobs = std::fs::read_to_string(r.dir.join("jobs")).expect("the step wrote its jobs");
+    assert_eq!(
+        jobs, "8",
+        "a gate with no jobs named defaults to 8: {:?}",
+        jobs
+    );
+}
+
+/// A caller's explicit `CARGO_BUILD_JOBS` wins over the default.
+#[test]
+fn the_gates_caller_value_for_cargo_build_jobs_wins() {
+    let r = gate_with(
+        "jobs-set",
+        &[
+            "sh scripts/check-fmt.sh main",
+            "printf '%s' \"$CARGO_BUILD_JOBS\" > \"$TMPDIR/jobs\"",
+        ],
+        "echo 'test result: ok. 1 passed; 0 failed'",
+        None,
+        &[("CARGO_BUILD_JOBS", "3")],
+        None,
+        None,
+    );
+    assert_eq!(r.code, Some(0), "{}", r.out);
+    assert!(r.out.contains("GREEN"), "{}", r.out);
+    let jobs = std::fs::read_to_string(r.dir.join("jobs")).expect("the step wrote its jobs");
+    assert_eq!(jobs, "3", "the caller's value is kept: {:?}", jobs);
+}

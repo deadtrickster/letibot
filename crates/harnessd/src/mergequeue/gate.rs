@@ -110,6 +110,10 @@ const GATE_TMP_NAME_CHARS: usize = 16;
 /// letting cargo guess from the core count. See [`build_jobs`].
 pub const GATE_BUILD_JOBS: &str = "CARGO_BUILD_JOBS";
 
+/// How many jobs a queue gate's build gets when nothing else says: the same default
+/// `scripts/gate-at.sh` writes, so cargo cannot raise it to the core count (32 on lab2x1).
+pub const GATE_DEFAULT_JOBS: usize = 8;
+
 /// One rustc job per this much of the step's cap: a workspace build runs at roughly 0.7–0.8 GiB per
 /// job, and 2 GiB leaves room for the linker and the test run that follow in the same step.
 pub const GATE_JOB_MEMORY: u64 = 2 << 30;
@@ -565,11 +569,16 @@ impl StepEnv {
         scratch: &Path,
         cap: Option<u64>,
         subject: &GateSubject,
+        max_jobs: Option<usize>,
     ) -> StepEnv {
+        let jobs = match max_jobs {
+            Some(max) => Some(build_jobs(cap).map_or(max, |j| j.min(max))),
+            None => build_jobs(cap),
+        };
         StepEnv {
             target: gate_target_dir(worktree),
             tmp: scratch.to_path_buf(),
-            jobs: build_jobs(cap),
+            jobs,
             subject: subject.clone(),
         }
     }
@@ -1138,6 +1147,31 @@ pub fn run_with_tick_subject(
             isolate: true,
             tick: *tick,
             subject,
+            max_jobs: None,
+        },
+    )
+}
+
+/// [`run_with_subject`] for the queue itself: the build's jobs are bounded by
+/// [`GATE_DEFAULT_JOBS`], so a memory cap that pays for more never raises it above the default.
+fn run_with_default_jobs(
+    worktree: &Path,
+    steps: &[String],
+    ctl: &GateControl,
+    memory: Ask,
+    subject: &GateSubject,
+) -> GateRun {
+    run_steps(
+        worktree,
+        steps,
+        ctl,
+        memory,
+        How {
+            launch: &|s| s.to_string(),
+            isolate: true,
+            tick: Tick::default(),
+            subject,
+            max_jobs: Some(GATE_DEFAULT_JOBS),
         },
     )
 }
@@ -1183,6 +1217,7 @@ pub fn run_with_launcher_subject(
             isolate: false,
             tick: Tick::default(),
             subject,
+            max_jobs: Some(GATE_DEFAULT_JOBS),
         },
     )
 }
@@ -1195,6 +1230,9 @@ struct How<'a> {
     isolate: bool,
     tick: Tick,
     subject: &'a GateSubject,
+    /// The queue's ceiling on `CARGO_BUILD_JOBS`, and the default when the gate is uncapped;
+    /// `None` for a low-level caller whose cap decides the whole number.
+    max_jobs: Option<usize>,
 }
 
 fn run_steps(
@@ -1209,6 +1247,7 @@ fn run_steps(
         isolate,
         tick,
         subject,
+        max_jobs,
     } = how;
     // The cap is resolved once and used twice: the cgroup the step joins is capped with it and the
     // build's parallelism is bounded by it ([`StepEnv`]), so a step is never judged by two numbers.
@@ -1233,6 +1272,7 @@ fn run_steps(
         isolate,
         tick,
         subject,
+        max_jobs,
     };
     // Asked once, as a gate host is, so a machine that cannot meet the demand says so before the
     // suite runs and not after it.
@@ -1521,7 +1561,7 @@ pub fn run_gate_for(
 ) -> GateRun {
     match host {
         Some(name) => super::gate_host::run_on_host_for(name, worktree, steps, ctl, false, subject),
-        None => run_with_subject(worktree, steps, ctl, memory, subject),
+        None => run_with_default_jobs(worktree, steps, ctl, memory, subject),
     }
 }
 
@@ -1568,6 +1608,8 @@ struct Bound<'a> {
     tick: Tick,
     /// What the run is compared against, in every step's environment.
     subject: &'a GateSubject,
+    /// The queue's ceiling on the step's build jobs; `None` leaves the cap's number alone.
+    max_jobs: Option<usize>,
 }
 
 /// `scripts/gate-env.sh`, the clean step environment `scripts/gate-at.sh` also uses: compiled in,
@@ -1597,8 +1639,9 @@ fn run_step(
         isolate,
         tick,
         subject,
+        max_jobs,
     } = *bound;
-    let env = StepEnv::for_run(worktree, scratch, cap, subject);
+    let env = StepEnv::for_run(worktree, scratch, cap, subject, max_jobs);
     let log = match tempfile_in(worktree) {
         Ok(l) => l,
         Err(e) => return (StepEnd::Infra(e), StepMemory::Unknown, 0),

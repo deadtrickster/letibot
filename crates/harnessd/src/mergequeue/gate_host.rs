@@ -9,8 +9,9 @@ use letibot_tools::remote::{Hosts, Paths, Ssh, expand_root};
 use letibot_tools::rpc;
 
 use super::gate::{
-    Done, GateControl, GateRun, GateVerdict, Judged, StepEnd, StepExit, StepMemory,
-    apparatus_absent_words, assemble, clause_of, judge, many, now_ms, read_excerpt, tempfile_in,
+    Done, GATE_DEFAULT_JOBS, GateControl, GateRun, GateVerdict, Judged, StepEnd, StepExit,
+    StepMemory, apparatus_absent_words, assemble, clause_of, judge, many, now_ms, read_excerpt,
+    tempfile_in,
 };
 use super::gate_tick::{self, Tick};
 use super::git;
@@ -1515,6 +1516,7 @@ pub fn launcher_script_for(
          ulimit -c 0\n\
          cd '{tree}' || exit 97\n\
          export CARGO_TARGET_DIR='{target}'\n\
+         export CARGO_BUILD_JOBS=\"${{CARGO_BUILD_JOBS:-{GATE_DEFAULT_JOBS}}}\"\n\
          rm -f '{out}.refused'\n\
          export LETIBOT_APPARATUS_REFUSALS='{out}.refused'\n\
          {apparatus}\n\

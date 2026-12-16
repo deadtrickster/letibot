@@ -2251,3 +2251,34 @@ fn a_local_step_demanding_absent_apparatus_is_not_started() {
     assert!(!started, "the step was started");
     assert_eq!(run.steps[0].outcome, MergeGateOutcome::NotRun);
 }
+
+/// The queue's own entry caps the build at [`GATE_DEFAULT_JOBS`] even when its memory cap pays
+/// for more, and sets 8 rather than leaving cargo's core-count default when it is uncapped.
+#[test]
+fn the_queues_gate_never_raises_the_build_jobs_above_the_default() {
+    let wt = std::env::temp_dir().join(format!("letibot-gate-qjobs-{}", std::process::id()));
+    std::fs::create_dir_all(&wt).unwrap();
+    let stop = AtomicBool::new(false);
+    let alive = || true;
+    let ctl = GateControl {
+        deadline: Instant::now() + Duration::from_secs(60),
+        budget: Duration::from_secs(60),
+        stop: &stop,
+        alive: &alive,
+    };
+    let step = "printf 'jobs=<%s>' \"$CARGO_BUILD_JOBS\"".to_string();
+    let said = |ask: Ask| {
+        let run = run_gate(None, &wt, std::slice::from_ref(&step), &ctl, ask);
+        assert_eq!(run.verdict, GateVerdict::Passed, "{run:#?}");
+        step_said(&run)
+    };
+    assert_eq!(said(Ask::Uncapped), "jobs=<8>");
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+    assert_eq!(
+        said(Ask::Amount(Amount::Bytes(25 << 30))),
+        format!("jobs=<{}>", 8.min(cores))
+    );
+    let _ = std::fs::remove_dir_all(&wt);
+}

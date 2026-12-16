@@ -7,6 +7,12 @@
 # After the steps, scripts/check-test-changes.sh refuses a landing that deletes, renames or rewrites
 # a test; LETIBOT_TEST_CHANGES_OK="<the reason>" is the operator's word that carries it.
 set -u
+# A gate whose caller named no jobs ran cargo at the core count (32 on lab2x1) and took the box
+# to load 400; default to 8 and run the step below the box's own work. A caller's value wins.
+if [ -z "${CARGO_BUILD_JOBS:-}" ]; then
+  CARGO_BUILD_JOBS=8
+fi
+export CARGO_BUILD_JOBS
 quick=${QUICK:-0}
 case ${4:-} in
   '' | --quick) ;;
@@ -116,7 +122,7 @@ while IFS= read -r step <&3; do
   # A skip is not a pass: a test whose apparatus is missing fails instead of skipping.
   sh scripts/gate-env.sh "$G" XDG_RUNTIME_DIR="$R" CARGO_TARGET_DIR="$TD" LETIBOT_REQUIRE_APPARATUS=1 \
     LETIBOT_APPARATUS_REFUSALS="$refused" LETIBOT_GATE_BASE="$BASE_SHA" \
-    LETIBOT_GATE_CHANGED="$CHANGED" sh -c "$step" >"$log" 2>&1 </dev/null 9>&-
+    LETIBOT_GATE_CHANGED="$CHANGED" nice -n 19 sh -c "$step" >"$log" 2>&1 </dev/null 9>&-
   rc=$?
   # What passed: libtest's line per test binary, or nextest's own one-line summary for the step.
   ok=$(grep -cE '^test result: ok\.' "$log")
