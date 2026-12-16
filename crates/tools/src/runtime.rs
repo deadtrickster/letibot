@@ -2109,10 +2109,12 @@ pub struct ToolRuntime {
     pub registry: Registry,
     pub backend: std::sync::Arc<dyn ExecBackend>,
     pub spiller: Spiller,
-    /// Behind a mutex because the runtime is shared and the gate is the one field that mutates
-    /// in place. The mutex is the gate's, held only across the decision, and the ungated path
-    /// never takes it: there is nobody left to ask, so nothing to wait behind.
-    pub gate: std::sync::Mutex<Box<dyn Gate>>,
+    /// Behind a shared mutex because the runtime is shared and the gate is the one field that
+    /// mutates in place. Shared so a reader that needs only the gate (the head's immediate
+    /// command door) can hold it without keeping the runtime alive. The mutex is the gate's,
+    /// held only across the decision, and the ungated path never takes it: there is nobody left
+    /// to ask, so nothing to wait behind.
+    pub gate: std::sync::Arc<std::sync::Mutex<Box<dyn Gate>>>,
     pub limits: Limits,
     /// Session-scoped, and on the runtime rather than on a tool because
     /// read-before-write is a fact about the *session*, not about `edit`.
@@ -2234,7 +2236,7 @@ impl ToolRuntime {
             spiller: Spiller::unset(),
             // Fail closed by default: a runtime nobody configured refuses every
             // non-read call rather than allowing it.
-            gate: std::sync::Mutex::new(Box::new(NoBoundary) as Box<dyn Gate>),
+            gate: std::sync::Arc::new(std::sync::Mutex::new(Box::new(NoBoundary) as Box<dyn Gate>)),
             limits: Limits::default(),
             files,
             operator_waiting: None,
@@ -2415,7 +2417,7 @@ impl ToolRuntime {
     }
 
     pub fn with_gate(mut self, gate: Box<dyn Gate>) -> Self {
-        self.gate = std::sync::Mutex::new(gate);
+        self.gate = std::sync::Arc::new(std::sync::Mutex::new(gate));
         self
     }
 
@@ -3210,7 +3212,7 @@ impl ToolRuntime {
                 // between the two entries; see `InvokeCtx::tty`.
                 tty: !gated,
                 actor,
-                gate: gated.then_some(&self.gate),
+                gate: gated.then_some(self.gate.as_ref()),
                 plan_open: self
                     .registry
                     .get("todo_write")
