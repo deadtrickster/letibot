@@ -1850,10 +1850,29 @@ impl Config {
     }
 
     /// A ledger count, in the units the operator's header shows. The ledger holds the reasoning rows
-    /// a messages provider is never sent, so it over-counts. Falls back to the ledger's figure when
-    /// there is nothing to convert.
+    /// a messages provider is never sent, so it over-counts. Falls back to the four-bytes estimate
+    /// on a provider session's byte ledger, and to the ledger's own figure otherwise.
     pub fn shown_tokens(&self, ledger_tokens: u64) -> u64 {
-        self.provider_tokens(ledger_tokens).unwrap_or(ledger_tokens)
+        self.provider_tokens(ledger_tokens).unwrap_or_else(|| {
+            self.shown_ledger_tokens(
+                ledger_tokens,
+                self.provider.is_some() && self.vocab_gguf.is_none(),
+            )
+        })
+    }
+
+    /// Whether the ledger counts one id per BYTE: no GGUF was loaded, so the byte vocabulary is in
+    /// force and a ledger id is a rendered byte, not a model token.
+    pub fn ledger_is_bytes(&self) -> bool {
+        self.vocab_gguf.is_none()
+    }
+
+    /// A ledger count in token units, with the four-bytes-a-token estimate applied when there is no
+    /// measured pair and the ledger counts bytes. The one conversion for printed counts; a token
+    /// ledger is left one-for-one.
+    pub fn shown_ledger_tokens(&self, ledger_tokens: u64, ledger_is_bytes: bool) -> u64 {
+        self.provider_tokens(ledger_tokens)
+            .unwrap_or_else(|| ledger_tokens / ledger_ids_a_token(ledger_is_bytes))
     }
 
     /// True when [`Config::shown_tokens`] is saying something different from the
@@ -3007,7 +3026,9 @@ impl Config {
             "vocab",
             match &self.vocab_gguf {
                 Some(p) => p.display().to_string(),
-                None => "none — the byte vocabulary: a cloud provider's, or no model chosen yet"
+                None => "none — the vocabulary is unreachable (no GGUF loaded): the byte \
+                         vocabulary is in use, so every token count is estimated at four bytes a \
+                         token"
                     .to_string(),
             },
             "--vocab",
@@ -3399,6 +3420,16 @@ impl Config {
             "session model",
             self.model_source.render(&self.prompt_model_name()),
         ));
+        if self.vocab_gguf.is_none() {
+            out.push(Disclosure::off(
+                "vocab",
+                "UNREACHABLE",
+                "the vocabulary is unreachable — no model vocabulary (GGUF) was loaded, so the \
+                 ledger counts one id per byte and every token count shown is estimated at four \
+                 bytes a token. Pass --vocab <the served model's GGUF> to count with a real \
+                 tokenizer.",
+            ));
+        }
         let cap = self.output_cap();
         if cap.bytes.is_none() && cap.lines.is_none() {
             out.push(Disclosure::off(

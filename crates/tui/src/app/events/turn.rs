@@ -338,6 +338,8 @@ impl App {
                 // conversation carries, and that is asked between turns, when the pane may have been
                 // superseded by the transcript. The turn measured its own cache, so the number is real.
                 self.usage = Some(usage);
+                // A finished round's count is the model's measured prompt, not the ledger estimate.
+                self.context_estimated = false;
                 // The round is over, so no wait for its first byte is left to draw.
                 self.end_the_wait_row();
                 // Summed as the turns land. A turn with no cost - a local server, or a metered model

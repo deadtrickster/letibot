@@ -2134,9 +2134,11 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                 seat.clone(),
             )));
     }
-    let (prefix_tokens, ledger_head) = sessions
-        .with_harness(&session_id, |h| (h.tokens().len(), h.ledger_head()))
-        .unwrap_or((0, String::new()));
+    let (prefix_tokens, prefix_unit, ledger_head) = sessions
+        .with_harness(&session_id, |h| {
+            (h.shown_prefix_tokens(), h.token_unit(), h.ledger_head())
+        })
+        .unwrap_or((0, "tokens".into(), String::new()));
 
     // After the session is open, not before: the adjudication line is read from the backend
     // the gate and the seated schemas, and none of those exist until the harness is built. A
@@ -2153,7 +2155,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     eprintln!("  dialect  {dialect}");
     eprintln!("  workspace {workspace}");
     eprintln!("  socket   {socket}");
-    eprintln!("  prefix   {prefix_tokens} tokens, head {ledger_head}");
+    eprintln!("  prefix   {prefix_tokens} {prefix_unit}, head {ledger_head}");
     {
         // Say the wall and what happens at it. A session that will compact itself
         // without warning is a session doing something the operator did not see
@@ -2194,9 +2196,18 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             let counted = sessions.with_harness(&session_id, move |h| {
                 // The wall's own unit, and a count in it: a metered session nothing has measured
                 // prints its estimate, not the ledger's bytes under an estimate's unit.
-                (h.wall_count(r.tokens as u64), h.token_unit())
+                (
+                    h.wall_count(r.tokens as u64),
+                    h.token_unit(),
+                    h.ledger_unit(),
+                )
             });
-            eprintln!("{}", resumed_line(&r, counted));
+            let pair = counted.as_ref().map(|(n, unit, _)| (*n, unit.clone()));
+            let ledger_unit = counted
+                .as_ref()
+                .map(|(_, _, unit)| *unit)
+                .unwrap_or("ledger tokens");
+            eprintln!("{}", resumed_line_with(&r, pair, ledger_unit));
             for note in &r.notes {
                 for line in wrap(note, term_cols().clamp(48, 100).saturating_sub(11)) {
                     eprintln!("           {line}");
@@ -4306,12 +4317,22 @@ fn context_line(c: &crate::config::Config) -> String {
 }
 
 /// The banner's `RESUMED` line, its count in the unit the wall is judged in.
+#[cfg(test)]
 fn resumed_line(r: &crate::harness::ResumeReport, counted: Option<(u64, String)>) -> String {
+    resumed_line_with(r, counted, "ledger tokens")
+}
+
+/// [`resumed_line`] with the raw ledger ids named for what they are: bytes on a byte vocabulary.
+fn resumed_line_with(
+    r: &crate::harness::ResumeReport,
+    counted: Option<(u64, String)>,
+    ledger_unit: &str,
+) -> String {
     let ledger = r.tokens as u64;
     let tokens = match counted {
-        Some((n, unit)) if n != ledger => format!("{n} {unit} ({ledger} ledger tokens)"),
+        Some((n, unit)) if n != ledger => format!("{n} {unit} ({ledger} {ledger_unit})"),
         Some((n, unit)) => format!("{n} {unit}"),
-        None => format!("{ledger} ledger tokens"),
+        None => format!("{ledger} {ledger_unit}"),
     };
     format!(
         "  RESUMED  {} — {} row(s), {tokens}, head {}",

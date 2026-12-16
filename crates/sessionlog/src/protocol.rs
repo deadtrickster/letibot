@@ -188,6 +188,12 @@ pub const CONTEXT_WINDOW_KEY: &str = "context.window";
 /// screen cannot warn about a wall the daemon would not act on.
 pub const CONTEXT_MARK_KEY: &str = "context.mark";
 
+/// Whether the context count the header shows is an estimate rather than a measured count:
+/// `yes` when the ledger counts bytes with no vocabulary loaded or no round has measured the
+/// answering model yet, `no` when a round or the provider measured it. A head marks the meter
+/// as estimated while this says `yes`.
+pub const CONTEXT_ESTIMATED_KEY: &str = "context.estimated";
+
 /// One door-tool as the daemon describes it to a head: which field a bare line goes into, and
 /// what that field is, so a head can turn `/web_search` into a call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

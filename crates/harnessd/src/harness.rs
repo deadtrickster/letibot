@@ -1805,20 +1805,37 @@ impl Harness {
         // arithmetic the round's reserve decides with (`Config::round_reserve`), published rather
         // than re-derived on the other side of the wire.
         {
-            use letibot_sessionlog::protocol::{CONTEXT_MARK_KEY, CONTEXT_WINDOW_KEY};
+            use letibot_sessionlog::protocol::{
+                CONTEXT_ESTIMATED_KEY, CONTEXT_MARK_KEY, CONTEXT_WINDOW_KEY,
+            };
             let (window, _) = self.cfg.shown_wall();
+            let mut keys = Vec::new();
             if window > 0 {
-                let mark = window.saturating_sub(self.cfg.shown_tokens(self.cfg.round_reserve(0)));
-                for (key, value) in [(CONTEXT_WINDOW_KEY, window), (CONTEXT_MARK_KEY, mark)] {
-                    rows.push(letibot_sessionlog::protocol::SettingRow {
-                        key: key.into(),
-                        value: value.to_string(),
-                        source: "the wall this session plans against".into(),
-                        editable: String::new(),
-                        choices: Vec::new(),
-                        tools: Vec::new(),
-                    });
-                }
+                let reserve = self.cfg.round_reserve(0);
+                let reserve = if self.cfg.scale().is_none() && self.provider.is_some() {
+                    reserve
+                } else {
+                    self.cfg
+                        .shown_ledger_tokens(reserve, self.engine.vocab().is_bytes())
+                };
+                let mark = window.saturating_sub(reserve);
+                keys.push((CONTEXT_WINDOW_KEY, window.to_string()));
+                keys.push((CONTEXT_MARK_KEY, mark.to_string()));
+            }
+            let estimated = self.counts_are_estimated();
+            keys.push((
+                CONTEXT_ESTIMATED_KEY,
+                if estimated { "yes" } else { "no" }.to_string(),
+            ));
+            for (key, value) in keys {
+                rows.push(letibot_sessionlog::protocol::SettingRow {
+                    key: key.into(),
+                    value,
+                    source: "the wall this session plans against".into(),
+                    editable: String::new(),
+                    choices: Vec::new(),
+                    tools: Vec::new(),
+                });
             }
         }
         // What this session's subagents run on, for the head's model card: its scope row reads this
@@ -2103,6 +2120,37 @@ impl Harness {
         self.session.ledger.len()
     }
 
+    /// The ledger's size in token units: the four-bytes-a-token estimate on a byte ledger,
+    /// a measured conversion when one exists, and the exact count on a real tokenizer.
+    pub fn shown_ledger_tokens(&self) -> u64 {
+        self.wall_count(self.session.ledger.len() as u64)
+    }
+
+    /// The stable prefix in the units the start banner prints: the same conversion as
+    /// [`Harness::shown_ledger_tokens`], since the prefix has no provider measurement of its own.
+    pub fn shown_prefix_tokens(&self) -> u64 {
+        self.wall_count(self.tokens().len() as u64)
+    }
+
+    /// What the raw ledger ids are called in a line that prints them: bytes on a byte vocabulary,
+    /// tokens on a real one. Never the same word for both.
+    pub fn ledger_unit(&self) -> &'static str {
+        if self.engine.vocab().is_bytes() {
+            "ledger bytes"
+        } else {
+            "ledger tokens"
+        }
+    }
+
+    /// Whether a count derived from this session's ledger is an estimate: a byte-vocabulary
+    /// session counts bytes, and a provider nothing has measured yet is estimated until a round.
+    pub fn counts_are_estimated(&self) -> bool {
+        match &self.provider {
+            Some(_) => self.cfg.ledger_scale.is_none(),
+            None => self.engine.vocab().is_bytes(),
+        }
+    }
+
     /// Whether this session's turns go to a metered provider - the case where the
     /// ledger and the provider's count are two different numbers.
     pub fn is_metered(&self) -> bool {
@@ -2132,6 +2180,9 @@ impl Harness {
                 Some(model) => format!("{} tokens (estimated from {model}'s last round)", p.name()),
                 None => format!("{} tokens (estimated, four bytes a token)", p.name()),
             },
+            (None, _) if self.engine.vocab().is_bytes() => {
+                "tokens (estimated, four bytes a token)".into()
+            }
             (None, _) => "tokens".into(),
         }
     }
@@ -2399,7 +2450,7 @@ impl Harness {
         let after = self.session.ledger.len() as u64;
         let door = if tidy { "pre-wall" } else { "refused-door" };
         let outcome = if ok { "ok" } else { "failed" };
-        let shown = (before.0, self.cfg.shown_tokens(after));
+        let shown = (before.0, self.wall_count(after));
         let unit = self.token_unit();
         let session = &self.cfg.session_id;
         crate::instruments::compaction(

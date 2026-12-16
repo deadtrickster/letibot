@@ -2654,7 +2654,9 @@ fn window_moved(
     ledger_tokens: u64,
 ) -> String {
     let resident = match cfg.provider.is_some() {
-        true => cfg.shown_tokens(ledger_tokens),
+        // An unmeasured provider count is the ledger's own figure until a round measures the ratio.
+        true => cfg.provider_tokens(ledger_tokens).unwrap_or(ledger_tokens),
+        false if cfg.ledger_is_bytes() => cfg.shown_ledger_tokens(ledger_tokens, true),
         false => ledger_tokens,
     };
     let mut said = match was {

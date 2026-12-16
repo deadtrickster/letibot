@@ -4830,7 +4830,10 @@ impl<'a> Sessions<'a> {
                                     .harness_of(session_id)
                                     .map(|h| h.config().clone())
                                     .unwrap_or_else(|| self.base.clone());
-                                let resident = c.shown_tokens(r.fork.was_tokens as u64);
+                                let resident = c.shown_ledger_tokens(
+                                    r.fork.was_tokens as u64,
+                                    c.ledger_is_bytes(),
+                                );
                                 Box::new(compaction_wire(
                                     &crate::harness::CompactReport {
                                         fork: r.fork.clone(),

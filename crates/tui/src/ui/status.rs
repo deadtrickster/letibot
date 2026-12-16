@@ -335,6 +335,35 @@ impl App {
                  asks for every ten seconds while /rooms is closed.",
             );
         }
+        if let Some((tokens, _, _)) = self.context_usage() {
+            let est = self.context_is_estimated();
+            let window = self
+                .context_mark()
+                .map(|(w, _)| format!(" of {}", rano::agent::header::thousands(w)))
+                .unwrap_or_default();
+            row(
+                "context",
+                format!(
+                    "{}{}{window}{}",
+                    if est { "~" } else { "" },
+                    rano::agent::header::thousands(tokens),
+                    if est { " (estimated)" } else { "" }
+                ),
+                "How big the conversation is, from the last round's count or the estimate the \
+                 daemon published. `~` and `(estimated)` mean the number is the four-bytes-a-token \
+                 estimate (a byte-counted ledger or a model no round has measured yet), not a \
+                 measured token count.",
+            );
+        }
+        if let Some(r) = self.settings.iter().find(|r| r.key == "vocab") {
+            row(
+                "vocab",
+                r.value.clone(),
+                "The vocabulary the ledger tokenizes with, from the daemon's settings row. \
+                 `none — the vocabulary is unreachable` means the byte vocabulary is in force and \
+                 token counts are four-bytes-a-token estimates.",
+            );
+        }
         row(
             "seq",
             format!("{} · {} rendered", self.seq, self.rendered),

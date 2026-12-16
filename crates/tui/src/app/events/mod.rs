@@ -191,6 +191,7 @@ impl App {
             self.job_edits.clear();
             self.usage = None;
             self.usage_cache_measured = true;
+            self.context_estimated = false;
             self.turn_ended_ts = 0;
             self.last_timings = None;
             // The total belongs to the conversation, not to the head: switching
@@ -312,6 +313,7 @@ impl App {
             // real even though the row's copy may not have been.
             self.usage = Some(*usage);
             self.usage_cache_measured = true;
+            self.context_estimated = false;
             self.last_timings = Some(*timings);
         }
         if let Some(after) = s.context_after {
@@ -732,6 +734,7 @@ impl App {
         u.prompt_tokens = after.tokens;
         u.cached_tokens = 0;
         self.usage_cache_measured = false;
+        self.context_estimated = after.estimated;
     }
 
     /// The rows this head holds that are numbered in a transcript the session has left: the head's half of

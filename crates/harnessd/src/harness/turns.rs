@@ -2475,7 +2475,12 @@ impl Harness {
                 // In the units the operator's header shows, and the count the decision was made on. The ledger's
                 // own figures are named once at the end, because three conversions in one sentence is not a sentence.
                 let (w, _) = self.cfg.shown_wall();
-                let h = self.cfg.shown_tokens(reserve);
+                let h = if self.cfg.scale().is_none() && self.provider.is_some() {
+                    reserve
+                } else {
+                    self.cfg
+                        .shown_ledger_tokens(reserve, self.engine.vocab().is_bytes())
+                };
                 let r = now.map(|n| n.tokens).unwrap_or(resident);
                 let unit = self.token_unit();
                 let here = self
@@ -2884,6 +2889,7 @@ impl Harness {
                         echoed,
                     ),
                 });
+                let was_unscaled = self.cfg.ledger_scale.is_none();
                 self.cfg.ledger_scale = Some((rendered_at, ok.metrics.prompt_tokens));
                 // The provider's own count of this conversation, input plus the output it generated, at
                 // the ledger length that held both. A switch clears the ratio; this is what the wall's
@@ -2894,6 +2900,9 @@ impl Harness {
                     tokens: ok.metrics.prompt_tokens + ok.metrics.predicted_tokens,
                 });
                 self.measure_resident();
+                if was_unscaled && !self.counts_are_estimated() {
+                    self.publish_settings_quietly();
+                }
                 // The measurement the wall controller waits for: the first round on a folded base is where did the fold
                 // make room is answered, by the provider's own count. Not the summary turn's rounds, which count the
                 // history being folded.
@@ -4532,7 +4541,7 @@ impl Harness {
         let cold = !self.doors_sent.contains(&host);
         let tokens = self
             .measured_prompt()
-            .unwrap_or_else(|| self.cfg.shown_tokens(self.session.ledger.len() as u64));
+            .unwrap_or_else(|| self.wall_count(self.session.ledger.len() as u64));
         // The round's own bound, which `take_the_round` counts in and the head only draws: a
         // session that retries nothing says one, and a door with no first-byte knob (the local
         // one, whose silence is its own prefill) has no deadline to show.
@@ -5193,7 +5202,7 @@ impl Harness {
         self.cfg.planning_window()?;
         let resident = self.session.ledger.len() as u64;
         Some(crate::context_claim::Fill {
-            resident: self.cfg.shown_tokens(resident),
+            resident: self.wall_count(resident),
             // The window as it was GIVEN (`shown_wall`, the rule for a line), not
             // `shown_tokens(planning_window())` - a round trip through the ratio, which is where
             // every row of the log got `999999` for a 1,000,000-token window.

@@ -290,6 +290,17 @@ impl App {
         }
     }
 
+    /// Whether the context number the header shows is an estimate: a live prefill total is the
+    /// server's own count, and otherwise the daemon's `context.estimated` row or a fork says.
+    pub(crate) fn context_is_estimated(&self) -> bool {
+        let prefilling = self
+            .turn
+            .as_ref()
+            .and_then(|t| t.progress.as_ref())
+            .is_some_and(|p| p.total > 0);
+        !prefilling && self.context_estimated
+    }
+
     /// The window this session's wall is judged against and the count it turns at, from the daemon's
     /// own rows (`context.window`, `context.mark`). `None` when the daemon published neither - a
     /// daemon older than the keys, or a session whose window is unknown - and then the header draws
@@ -330,20 +341,28 @@ impl App {
     /// one pass over the drawn spans - the same shape `header_row` already uses to find the path's.
     /// Collapses into `header_view` the day rano's `Context` carries the window.
     fn ctx_against_the_window(&self, line: rano::render::text::Line) -> rano::render::text::Line {
-        let (Some((window, _)), Some((tokens, _, _))) = (self.context_mark(), self.context_usage())
-        else {
+        let Some((tokens, _, _)) = self.context_usage() else {
             return line;
         };
+        let window = self.context_mark().map(|(window, _)| window);
+        let estimated = self.context_is_estimated();
+        if window.is_none() && !estimated {
+            return line;
+        }
         let role = match self.at_the_context_mark() {
             Mark::Over => Some(Role::Failure),
             Mark::Near => Some(Role::Warning),
             Mark::Under | Mark::None => None,
         };
-        let said = format!(
-            "{}/{} ctx",
-            rano::agent::header::thousands(tokens),
-            rano::agent::header::thousands(window)
-        );
+        let mark = if estimated { "~" } else { "" };
+        let said = match window {
+            Some(window) => format!(
+                "{mark}{}/{} ctx",
+                rano::agent::header::thousands(tokens),
+                rano::agent::header::thousands(window)
+            ),
+            None => format!("{mark}{} ctx", rano::agent::header::thousands(tokens)),
+        };
         // rano draws the whole right-hand tail as ONE span - every fact joined by ` · ` - so the
         // fact is cut out of it and the span split in three, which is also what leaves the colour
         // on the context size alone rather than on the model and the rate beside it.
@@ -363,6 +382,20 @@ impl App {
             }
             let start = span.content[..i].rfind(" · ").map_or(0, |j| j + 3);
             let end = (i + 4).min(span.content.len());
+            // rano pads the row to the full width before the tail; a longer count retires that
+            // padding rather than pushing the count past the edge where the frame trims it.
+            let mut extra = crate::ui::render::visible_width(&said).saturating_sub(end - start);
+            for prev in out.iter_mut().rev() {
+                if extra == 0 {
+                    break;
+                }
+                if prev.content.chars().all(|c| c == ' ') {
+                    let w = crate::ui::render::visible_width(&prev.content);
+                    let cut = extra.min(w);
+                    prev.content = " ".repeat(w - cut);
+                    extra -= cut;
+                }
+            }
             let before = span.content[..start].to_string();
             let after = span.content[end..].to_string();
             let plain = span.style.clone();

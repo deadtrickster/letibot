@@ -278,6 +278,13 @@ impl App {
             }
             ServerFrame::Settings { rows } => {
                 self.settings = rows;
+                if let Some(r) = self
+                    .settings
+                    .iter()
+                    .find(|r| r.key == letibot_sessionlog::protocol::CONTEXT_ESTIMATED_KEY)
+                {
+                    self.context_estimated = r.value.trim() == "yes";
+                }
                 // The stood-down compaction, for a head that attached AFTER the guard fired: the warning
                 // arm is the live half, this is the durable one, read whenever settings arrive. Keyed on
                 // the `off -` spelling, because a `--no-auto-compact` the operator typed is not news.

@@ -4609,6 +4609,19 @@ impl Harness {
                 ),
             });
         }
+        // A byte ledger's ids are bytes, not tokens: a row written before a measured pair existed may
+        // hold the byte count in `context_tokens`. Store the four-bytes estimate instead, so the
+        // head's context meter cannot show the ledger's bytes as the model's token count.
+        if cfg.vocab_gguf.is_none()
+            && cfg.scale().is_none()
+            && let Some(store) = &store
+            && let Ok(Some(row)) = store.session(&cfg.session_id)
+            && row.context_tokens.is_some()
+        {
+            let estimate =
+                crate::config::estimated_before_a_scale(None, session.ledger.len() as u64, true);
+            let _ = store.set_context(&cfg.session_id, Some(estimate), None, None);
+        }
         // Fill the harness view's slot, now that there is something to disclose: the tool was registered before the
         // gate and the backend existed, to be in the prompt, and this is the first point where its disclosures exist.
         *disclosure_slot.lock().unwrap_or_else(|e| e.into_inner()) = cfg

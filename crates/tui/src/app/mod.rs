@@ -413,6 +413,9 @@ pub struct App {
     /// session's row after a restart knows the prompt size but not the cache fraction, and the
     /// header shows a percentage only when one was measured.
     pub(crate) usage_cache_measured: bool,
+    /// Whether the context number the header shows is an estimate (a byte-counted ledger or a
+    /// model no round has measured yet), so the meter is marked as one.
+    pub(crate) context_estimated: bool,
     /// When the last turn ended, on the daemon's clock: a limit notice older than that is about a
     /// turn that is over.
     pub(crate) turn_ended_ts: u64,
@@ -1668,6 +1671,7 @@ impl App {
             model_card_for: None,
             usage: None,
             usage_cache_measured: true,
+            context_estimated: false,
             turn_ended_ts: 0,
             last_timings: None,
             prefix_check: None,

@@ -477,7 +477,8 @@ impl Harness {
             };
             out.push((
                 kept_label(&self.session.items, item),
-                self.cfg.shown_tokens(tokens),
+                self.cfg
+                    .shown_ledger_tokens(tokens, self.engine.vocab().is_bytes()),
             ));
         }
         out.sort_by_key(|a| std::cmp::Reverse(a.1));
@@ -512,10 +513,10 @@ impl Harness {
             self.wall_anchor = None;
             // Nothing has measured this ledger, so its bytes are not tokens: a metered session is counted
             // as its provider's last report plus four bytes a token since, while a local session's ledger
-            // IS the prompt. A report from before a switch is an anchor here, not a measurement.
+            // IS the prompt only on a real vocabulary - a byte ledger is still divided.
             if self.provider.is_none() {
                 return Resident {
-                    tokens: len,
+                    tokens: len / crate::config::ledger_ids_a_token(self.engine.vocab().is_bytes()),
                     measured: None,
                     since: 0,
                 };
@@ -537,7 +538,9 @@ impl Harness {
         }
         let Some(anchor) = &self.wall_anchor else {
             return Resident {
-                tokens: self.cfg.shown_tokens(len),
+                tokens: self
+                    .cfg
+                    .shown_ledger_tokens(len, self.engine.vocab().is_bytes()),
                 measured: None,
                 since: 0,
             };
@@ -586,17 +589,15 @@ impl Harness {
     /// [`Harness::measure_resident`]'s number without the roll, which writes state. A metered session
     /// nothing has measured is the estimate, because its ledger bytes are not the provider's tokens.
     pub fn wall_count(&self, ledger: u64) -> u64 {
-        if self.provider.is_none() {
-            return ledger;
-        }
-        if self.cfg.ledger_scale.is_none() {
+        if self.provider.is_some() && self.cfg.ledger_scale.is_none() {
             return crate::config::estimated_before_a_scale(
                 self.reported_now().as_ref(),
                 ledger,
                 self.engine.vocab().is_bytes(),
             );
         }
-        self.cfg.shown_tokens(ledger)
+        self.cfg
+            .shown_ledger_tokens(ledger, self.engine.vocab().is_bytes())
     }
 
     /// The turn after a re-seat: the model is told it happened and answers. The same seam as
@@ -3129,8 +3130,8 @@ impl Harness {
                 estimated: !verbatim || prefix_delta != 0,
             },
             None => letibot_sessionlog::event::ContextAfter {
-                tokens: self.cfg.shown_tokens(self.session.ledger.len() as u64),
-                estimated: self.provider.is_some(),
+                tokens: self.wall_count(self.session.ledger.len() as u64),
+                estimated: self.provider.is_some() || self.engine.vocab().is_bytes(),
             },
         };
         // AND EVERY ROW JUST PUBLISHED REPLACED THE ONES EVERY READER HOLDS: `append_items` publishes under
