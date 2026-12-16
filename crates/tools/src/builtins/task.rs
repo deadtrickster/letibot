@@ -1835,16 +1835,44 @@ impl TaskTool {
         self.providers = Some(providers);
         self
     }
-}
 
-/// The `wake` argument's description, the same for `task` and `task_start` (`task_start`
-/// had none, while its result promised a delivery `wake` decides).
-const WAKE_ARG: &str = "`later` says you do not need waking for it: the answer is shown at your \
-     next turn and a `wait` does not hold on it. `now`: the moment it finishes, even mid-turn. \
-     Absent (the default): its end wakes you.";
+    /// `task`'s own opening prose, before the configured roles and model doors.
+    fn description_head() -> &'static str {
+        "Start a subtask in a subagent. Give `prompt` (the subtask); optionally \
+         `role` to pick the subagent's profile, `access` to \
+         narrow it BELOW your own permissions (`read-only` for a survey that must \
+         not write; or `no-write`, `no-exec`, `no-network`), `where` (`host`, \
+         the default, or `firecode` for a VM), and `model` to run the child on a \
+         different model than yours (`local`, or `PROVIDER/MODEL` — an unknown \
+         name or a missing key is refused at the spawn, naming the fix). A \
+         subagent inherits your \
+         permissions and can only be given less, never more. This returns as soon \
+         as the subagent has STARTED, with a handle — a subagent is minutes of \
+         work and this call does not wait for it, so the rest of your calls run \
+         while it does. "
+    }
 
-impl Tool for TaskTool {
-    fn schema(&self) -> ToolSchema {
+    /// `task`'s own closing prose, after the configured middle.
+    fn description_tail() -> String {
+        format!(
+            "{} `task_result` shows its state or re-reads its answer. When the work is in \
+              ANOTHER repository than the one this session is in, give `worktree`: the child then \
+              opens in that tree, its own project read-write with no card, instead of in yours, \
+              where every file of its work would be outside its view. **A child that \
+             writes code must be told, in its prompt, to END with \
+             the repository's own format check (`sh scripts/check-fmt.sh <the ref it was cut from>` in this tree)**: code a child has \
+             written, built and TESTED can still be unformatted, because `cargo fmt` \
+             is in no brief and CI's `Format (the files this change touches)` job is \
+             the only thing that reads it. The same one line goes for `cargo test \
+             --workspace --no-run` when the child changes a type's SHAPE — one change \
+             reaches callers in crates the child never ran.",
+            super::DELIVERED
+        )
+    }
+
+    /// The configured middle of `task`'s description: the roles this seat may start and the model
+    /// doors this box answers on. Both are operator data, which the clause-6 lint must not judge.
+    fn description_config(&self) -> String {
         // The roles are the seat's; listing them lets a model choose one instead of learning from
         // a refusal. A description is prompt bytes, so nothing is written with no daemon behind
         // the registry, and a fixture's `task` then refuses every name, which is true there.
@@ -1889,35 +1917,27 @@ impl Tool for TaskTool {
                 )
             }
         };
+        roles + &doors
+    }
+}
+
+/// The `wake` argument's description, the same for `task` and `task_start` (`task_start`
+/// had none, while its result promised a delivery `wake` decides).
+const WAKE_ARG: &str = "`later` says you do not need waking for it: the answer is shown at your \
+     next turn and a `wait` does not hold on it. `now`: the moment it finishes, even mid-turn. \
+     Absent (the default): its end wakes you.";
+
+impl Tool for TaskTool {
+    fn schema(&self) -> ToolSchema {
+        let description = format!(
+            "{}{}{}",
+            Self::description_head(),
+            self.description_config(),
+            Self::description_tail()
+        );
         ToolSchema::new(
             "task",
-            "Start a subtask in a subagent. Give `prompt` (the subtask); optionally \
-             `role` to pick the subagent's profile, `access` to \
-             narrow it BELOW your own permissions (`read-only` for a survey that must \
-             not write; or `no-write`, `no-exec`, `no-network`), `where` (`host`, \
-             the default, or `firecode` for a VM), and `model` to run the child on a \
-             different model than yours (`local`, or `PROVIDER/MODEL` — an unknown \
-             name or a missing key is refused at the spawn, naming the fix). A \
-             subagent inherits your \
-             permissions and can only be given less, never more. This returns as soon \
-             as the subagent has STARTED, with a handle — a subagent is minutes of \
-             work and this call does not wait for it, so the rest of your calls run \
-             while it does. "
-                .to_string()
-                + &roles
-                + &doors
-                + super::DELIVERED
-                + " `task_result` shows its state or re-reads its answer. When the work is in \
-              ANOTHER repository than the one this session is in, give `worktree`: the child then \
-              opens in that tree, its own project read-write with no card, instead of in yours, \
-              where every file of its work would be outside its view. **A child that \
-             writes code must be told, in its prompt, to END with \
-             the repository's own format check (`sh scripts/check-fmt.sh <the ref it was cut from>` in this tree)**: code a child has \
-             written, built and TESTED can still be unformatted, because `cargo fmt` \
-             is in no brief and CI's `Format (the files this change touches)` job is \
-             the only thing that reads it. The same one line goes for `cargo test \
-             --workspace --no-run` when the child changes a type's SHAPE — one change \
-             reaches callers in crates the child never ran.",
+            description,
             json!({
                 "type": "object",
                 "properties": {
@@ -1944,6 +1964,12 @@ impl Tool for TaskTool {
             // asks, and a subagent that could not be spawned without a head would never run.
             Access::Session,
         )
+    }
+
+    /// The lint judges only `task`'s own prose: the roles and model doors it lists are operator
+    /// data, and a version or year in a configured model name must never stop a daemon starting.
+    fn description_to_lint(&self, _schema: &ToolSchema) -> String {
+        format!("{}{}", Self::description_head(), Self::description_tail())
     }
 
     fn invoke(&self, ctx: &mut InvokeCtx<'_>, args: &serde_json::Value) -> Invocation {

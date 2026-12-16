@@ -166,6 +166,8 @@ mod subagent_cap;
 // The file's `subagent_model` answers at the spawn, not at the daemon's start (R559).
 mod subagent_model_live;
 mod switch_cost;
+// `providers.toml` model names are operator data; the clause-6 lint must not refuse them.
+mod task_config_models;
 mod unbounded;
 mod usage_notice;
 mod waiting;

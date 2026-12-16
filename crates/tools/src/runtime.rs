@@ -884,6 +884,13 @@ pub enum Holds {
 pub trait Tool: Send + Sync {
     fn schema(&self) -> ToolSchema;
 
+    /// The description text the clause-6 lint judges. The default is the whole description; a
+    /// tool whose description interpolates operator config returns its prose without it, so a
+    /// configured model name can never stop a daemon from starting.
+    fn description_to_lint(&self, schema: &ToolSchema) -> String {
+        schema.description.clone()
+    }
+
     /// `args` has already been salvaged against the schema, so a tool sees an object with
     /// the right key names and value types or nothing at all. It must still handle a missing
     /// argument, because supplying one would be inventing meaning.
@@ -1935,7 +1942,7 @@ impl Registry {
         if self.get(&schema.name).is_some() {
             return Err(RegisterError::Duplicate(schema.name));
         }
-        let findings = lint_description(&schema.description);
+        let findings = lint_description(&tool.description_to_lint(&schema));
         if !findings.is_empty() {
             return Err(RegisterError::Description {
                 tool: schema.name,
