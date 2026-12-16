@@ -1193,6 +1193,8 @@ impl OpenAiProvider {
         let lines = lines_off_thread(resp.into_body().into_reader());
         let mut acc = Accumulator::default();
         let mut aborted = false;
+        // The last `completion_tokens` a chunk carried: the exact count, said once per change.
+        let mut usage_tokens: Option<u64> = None;
         // Whether the provider said the stream was over. A socket that closes cleanly after half an
         // answer looks exactly like a finished one, so the absence of this has to be a failure.
         let mut ended = false;
@@ -1226,7 +1228,15 @@ impl OpenAiProvider {
             if let Some(refusal) = in_band_refusal(&chunk, status, retry_after) {
                 return Err(refusal);
             }
-            for d in acc.absorb(&chunk) {
+            let mut deltas = acc.absorb(&chunk);
+            // Read outside `absorb`: its callers count deltas, and a usage count is not a delta.
+            if let Some(n) = usage_generated(&chunk)
+                && usage_tokens != Some(n)
+            {
+                usage_tokens = Some(n);
+                deltas.push(Delta::Usage { generated: n });
+            }
+            for d in deltas {
                 if on_delta(&d) == StreamFlow::Stop {
                     aborted = true;
                     break;
@@ -1261,6 +1271,20 @@ impl OpenAiProvider {
             &self.catalogue.get(),
         ))
     }
+}
+
+/// A stream chunk's `completion_tokens` from its own usage object: at the top level, or inside a
+/// choice as Kimi sends it. `None` when no usage reached this chunk.
+fn usage_generated(chunk: &Value) -> Option<u64> {
+    let n = |u: &Value| u.get("completion_tokens").and_then(Value::as_u64);
+    if let Some(n) = chunk.get("usage").filter(|u| !u.is_null()).and_then(n) {
+        return Some(n);
+    }
+    chunk
+        .get("choices")
+        .and_then(Value::as_array)?
+        .iter()
+        .find_map(|c| c.get("usage").filter(|u| !u.is_null()).and_then(n))
 }
 
 /// The refusal a provider sends INSIDE its stream, which has no status of its own: the response's

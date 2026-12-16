@@ -207,10 +207,16 @@ impl App {
                 if t.turn_id != turn_id {
                     return Disposition::Filtered;
                 }
-                // The counter this event moves is not drawn. It still counts as
-                // `Rendered` - the spinner beside the clock moves on it, which is the row's whole
-                // business now - and as liveness for the stuck line, the same way a delta does.
-                let _ = tokens;
+                // The row draws the count and its rate while one is in flight; a snapshot's
+                // zero clock keeps it off the row as it did before.
+                let at = if ts > 0 { ts } else { self.now_ms };
+                if tokens > t.generated_tokens {
+                    if t.gen_started_ms == 0 {
+                        t.gen_started_ms = at;
+                    }
+                    t.generated_tokens = tokens;
+                    t.gen_last_ms = at;
+                }
                 // A generation counter only moves once the door is producing, so the round has
                 // its first byte: the same moment, the same door.
                 self.first_byte_of_round();
@@ -248,8 +254,8 @@ impl App {
             // wait row it decorates: a head that attaches into the middle of a wait reads nothing and
             // says nothing, as it does for `FirstByte`. `0` is the door saying the line is empty - the
             // clause goes down, and the wait row keeps whatever else it had.
-            SessionEvent::DoorQueue { queued, .. } => {
-                self.door_queue = (queued > 0).then_some(queued);
+            SessionEvent::DoorQueue { queued, host } => {
+                self.door_queue = (queued > 0).then_some((queued, host));
                 Disposition::Rendered
             }
             SessionEvent::Delta {

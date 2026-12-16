@@ -86,12 +86,27 @@ impl App {
             )]),
             None => match waiting_on {
                 Some(c) => self.call_wait_line(c, &status, w),
+                // The door is holding this prompt for a slot: name the line and the door instead
+                // of a phase word, and keep the wait's own facts when there are any.
+                None if self.door_queue.is_some() => {
+                    let (queued, door) = self.door_queue.as_ref().expect("guarded above");
+                    queued_line(
+                        *queued,
+                        door,
+                        self.first_byte.as_ref(),
+                        status.elapsed_ms,
+                        self.now_ms,
+                        w,
+                        status.slow,
+                    )
+                }
                 // A round whose prompt is out and whose door has said nothing yet says WHAT it is
                 // waiting for, not `Responding`: over a cold 700k prefill that word was 4m37s of a
                 // screen that told a person nothing (mac1 #4531, R514).
                 None => match self.first_byte.as_ref() {
-                    Some(wait) => {
-                        first_byte_line(wait, self.door_queue, self.now_ms, w, status.slow)
+                    Some(wait) => first_byte_line(wait, self.now_ms, w, status.slow),
+                    None if t.generated_tokens > 0 && t.gen_started_ms != 0 => {
+                        generating_line(t, &status, w)
                     }
                     None => status.line(w),
                 },
@@ -650,24 +665,12 @@ impl App {
 }
 
 /// The wait before a door's first byte, in the row's own words (R514):
-/// `waiting for glm-coding/glm-5.4 · 700k sent cold · 3 queued · attempt 2 of 3 · 45s of 2m00s`.
+/// `waiting for glm-coding/glm-5.4 · 700k sent cold · attempt 2 of 3 · 45s of 2m00s`.
 ///
 /// The facts are the daemon's ([`FirstByteWait`]); the clock is the head's, counted from the envelope
 /// that announced this SEND - which is what makes the row move while not one byte of the answer
 /// exists. A narrow row drops facts and keeps the clock, the only thing on it that changes on its own.
-///
-/// `queued` is the door's own word for how many requests it is holding for a slot
-/// (`SessionEvent::DoorQueue`): on a server with every slot taken it is the difference between a
-/// prompt being worked on and one standing in a line, which for 132 s was the whole of what the
-/// operator could not see. It is a fact about the DOOR and never a reading of progress: the bar, when
-/// one exists, carries the token counters and nothing else.
-fn first_byte_line(
-    wait: &FirstByteWait,
-    queued: Option<u64>,
-    now_ms: u64,
-    w: usize,
-    slow: bool,
-) -> Line {
+fn first_byte_line(wait: &FirstByteWait, now_ms: u64, w: usize, slow: bool) -> Line {
     let tone = if slow { Role::Pending } else { Role::Success };
     let elapsed = now_ms.saturating_sub(wait.since_ms);
     // `45s of 2m00s`, or the bare clock for a door with no first-byte bound of its own (the local
@@ -677,9 +680,6 @@ fn first_byte_line(
         None => span(elapsed),
     };
     let attempt = (wait.attempt > 0).then(|| format!("attempt {} of {}", wait.attempt, wait.of));
-    // The door's number, in the row's shortest spelling: a cut from the right needs the short form,
-    // and `ahead of you` is the same fact in more columns.
-    let queue = queued.map(|n| format!("{n} queued"));
     let size = (wait.tokens > 0).then(|| {
         format!(
             "{} sent{}",
@@ -696,24 +696,13 @@ fn first_byte_line(
         s
     };
     // Longest first, and each is the one above with a fact DROPPED - never with one invented. The size
-    // gives way before the queue does: the queue is why this round has not started, the size is a fact
-    // about a prompt that left already.
+    // gives way before the attempt does, and the clock is the last thing to go.
     let candidates = [
         mood(
             &wait.model,
-            vec![
-                size.clone(),
-                queue.clone(),
-                attempt.clone(),
-                Some(clock.clone()),
-            ],
+            vec![size.clone(), attempt.clone(), Some(clock.clone())],
         ),
-        mood(
-            &wait.model,
-            vec![queue.clone(), attempt.clone(), Some(clock.clone())],
-        ),
-        mood(&wait.model, vec![queue, Some(clock.clone())]),
-        mood(&wait.model, vec![attempt, Some(clock.clone())]),
+        mood(&wait.model, vec![attempt.clone(), Some(clock.clone())]),
         mood(&wait.model, vec![Some(clock.clone())]),
         format!("waiting · {clock}"),
         "waiting".to_string(),
@@ -729,6 +718,128 @@ fn first_byte_line(
         Span::raw(" "),
         Span::role(text, tone),
     ])
+}
+
+/// A door holding this prompt for a slot: `queued behind N at HOST`, including the short `N queued`
+/// spelling older rows used, with the wait's size/attempt/clock while it has them.
+#[allow(clippy::too_many_arguments)]
+fn queued_line(
+    queued: u64,
+    door: &str,
+    wait: Option<&FirstByteWait>,
+    elapsed_ms: Option<u64>,
+    now_ms: u64,
+    w: usize,
+    slow: bool,
+) -> Line {
+    let tone = if slow { Role::Pending } else { Role::Success };
+    let head = format!("queued behind {queued} at {door}");
+    let short = format!("{queued} queued");
+    let clock = match wait {
+        Some(wait) => {
+            let elapsed = now_ms.saturating_sub(wait.since_ms);
+            Some(match wait.deadline_ms {
+                Some(limit) => format!("{a} of {b}", a = span(elapsed), b = span(limit)),
+                None => span(elapsed),
+            })
+        }
+        None => elapsed_ms.map(rano::agent::text::duration),
+    };
+    let attempt = wait
+        .filter(|w| w.attempt > 0)
+        .map(|w| format!("attempt {} of {}", w.attempt, w.of));
+    let size = wait.filter(|w| w.tokens > 0).map(|w| {
+        format!(
+            "{} sent{}",
+            tokens(w.tokens),
+            if w.cold { " cold" } else { "" }
+        )
+    });
+    let join = |parts: &[Option<String>]| -> String {
+        parts
+            .iter()
+            .flatten()
+            .fold(None::<String>, |acc, p| {
+                Some(match acc {
+                    Some(mut s) => {
+                        s.push_str(" · ");
+                        s.push_str(p);
+                        s
+                    }
+                    None => p.clone(),
+                })
+            })
+            .unwrap_or_default()
+    };
+    let candidates = vec![
+        join(&[
+            Some(head.clone()),
+            Some(short.clone()),
+            size.clone(),
+            attempt.clone(),
+            clock.clone(),
+        ]),
+        join(&[Some(head.clone()), Some(short.clone()), size, clock.clone()]),
+        join(&[
+            Some(head.clone()),
+            Some(short.clone()),
+            attempt,
+            clock.clone(),
+        ]),
+        join(&[Some(head.clone()), Some(short.clone()), clock.clone()]),
+        join(&[Some(head.clone()), Some(short.clone())]),
+        join(&[Some(short.clone()), clock.clone()]),
+        short,
+        join(&[Some(head), clock.clone()]),
+        clock.unwrap_or_else(|| "queued".to_string()),
+    ];
+    let room = w.saturating_sub(2);
+    let text = candidates
+        .into_iter()
+        .find(|c| visible_width(c) <= room)
+        .unwrap_or_else(|| "queued".to_string());
+    Line::new(vec![
+        Span::role(spinner_str(now_ms), tone),
+        Span::raw(" "),
+        Span::role(text, tone),
+    ])
+}
+
+fn spinner_str(now_ms: u64) -> String {
+    rano::agent::text::spinner(now_ms).to_string()
+}
+
+/// Live decode progress while the round generates: tokens so far, their rate since the first,
+/// and the turn's own elapsed clock.
+fn generating_line(t: &crate::app::TurnPane, status: &TurnStatus, w: usize) -> Line {
+    let tone = if status.slow {
+        Role::Pending
+    } else {
+        Role::Success
+    };
+    let now = if status.now_ms >= t.gen_started_ms {
+        status.now_ms
+    } else {
+        t.gen_last_ms
+    };
+    let since = now.saturating_sub(t.gen_started_ms);
+    let rate = if since > 0 {
+        ((t.generated_tokens as u128 * 1000 + since as u128 / 2) / since as u128) as u64
+    } else {
+        0
+    };
+    let mut said = format!(" Responding · {} tok · {} tok/s", t.generated_tokens, rate);
+    if let Some(ms) = status.elapsed_ms {
+        said.push_str(&format!(" · {}", rano::agent::text::duration(ms)));
+    }
+    let line = Line::new(vec![
+        Span::styled(
+            rano::agent::text::spinner(status.now_ms).to_string(),
+            rano::render::Style::of(tone).role(tone),
+        ),
+        Span::role(said, tone),
+    ]);
+    rano::render::text::truncate_owned(line, w)
 }
 
 /// `45s`, `2m00s` - a wait spelled the way the row's own clock spells it: no decimals, and a minute

@@ -107,6 +107,11 @@ pub(crate) struct TurnPane {
     /// snapshot and has no honest duration.
     pub(crate) think_started_ms: u64,
     pub(crate) think_last_ms: u64,
+    /// Generated tokens the daemon's `TokensGenerated` last reported for this round, and when the
+    /// first and last ones arrived: the rate is the count over that span, not over the whole turn.
+    pub(crate) generated_tokens: u64,
+    pub(crate) gen_started_ms: u64,
+    pub(crate) gen_last_ms: u64,
     /// The daemon's word on the last finish this pane saw: `Some(false)` is a ROUND that ended with the prompt still
     /// running, so the row stays up. `None` until one arrives: a snapshot carries a state and no finish, and reading
     /// that as *the turn continues* would leave a row nobody can stand down.

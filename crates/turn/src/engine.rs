@@ -1430,6 +1430,9 @@ impl TurnEngine {
         let mut urgent: Option<String> = None;
         // The first-token clock: the first delta of any kind, against the turn's start.
         let mut first_byte_ms: Option<u64> = None;
+        // Generated tokens so far: reasoning and content deltas counted together, or the
+        // provider's own `completion_tokens` when a usage chunk reports it.
+        let mut generated_tokens: u64 = 0;
         // A provider stream has no token ids for `GuardSet`, so its loops are caught as text.
         let mut text_guard = TextRepeat::new("text");
         let mut reasoning_guard = TextRepeat::new("reasoning");
@@ -1479,6 +1482,13 @@ impl TurnEngine {
                         target: DeltaTarget::Text,
                         text: t.clone(),
                     });
+                    if !t.is_empty() {
+                        generated_tokens += 1;
+                        sink.emit(TurnEvent::TokensGenerated {
+                            turn_id: turn_id.clone(),
+                            tokens: generated_tokens,
+                        });
+                    }
                     text_guard.observe(t)
                 }
                 Delta::Reasoning(t) => {
@@ -1487,6 +1497,13 @@ impl TurnEngine {
                         target: DeltaTarget::Reasoning,
                         text: t.clone(),
                     });
+                    if !t.is_empty() {
+                        generated_tokens += 1;
+                        sink.emit(TurnEvent::TokensGenerated {
+                            turn_id: turn_id.clone(),
+                            tokens: generated_tokens,
+                        });
+                    }
                     reasoning_guard.observe(t)
                 }
                 // Said on the call channel, so a head can show a call being written rather than a
@@ -1498,6 +1515,16 @@ impl TurnEngine {
                         text: arguments.clone(),
                     });
                     call_guard.observe(arguments)
+                }
+                Delta::Usage { generated } => {
+                    if *generated > generated_tokens {
+                        generated_tokens = *generated;
+                        sink.emit(TurnEvent::TokensGenerated {
+                            turn_id: turn_id.clone(),
+                            tokens: generated_tokens,
+                        });
+                    }
+                    None
                 }
                 Delta::Progress { .. } | Delta::Idle => None,
             };
@@ -1663,6 +1690,13 @@ impl TurnEngine {
             }
         };
         let wall_ms = started.elapsed().as_millis() as u64;
+        // The completed answer's usage is the exact count; say it before the ending if it moved.
+        if done.cost.generated_tokens > generated_tokens {
+            sink.emit(TurnEvent::TokensGenerated {
+                turn_id: turn_id.clone(),
+                tokens: done.cost.generated_tokens,
+            });
+        }
 
         for call in &done.tool_calls {
             sink.emit(TurnEvent::ToolCallProposed {

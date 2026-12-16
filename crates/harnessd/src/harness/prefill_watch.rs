@@ -26,6 +26,8 @@ enum Plan {
     Probe,
     /// sushi's prefill gauges: `GET /metrics.json`.
     Metrics,
+    /// llama.cpp's Prometheus metrics: `GET /metrics` (`requests_processing`, `requests_deferred`).
+    Prometheus,
     /// llama.cpp's own per-slot counters: `GET /slots`.
     Slots,
     /// The door answers none of them and its stream said nothing: never asked again.
@@ -43,6 +45,25 @@ fn remember(door: &str, plan: Plan) {
     if let Ok(mut d) = decided().lock() {
         d.insert(door.to_string(), plan);
     }
+}
+
+/// The queue endpoint for a door whose progress is on its stream: a separate decision so the
+/// stream's own plan is not overwritten, and asked once for the door's life.
+fn queue_decided() -> &'static Mutex<BTreeMap<String, Plan>> {
+    static QUEUE: OnceLock<Mutex<BTreeMap<String, Plan>>> = OnceLock::new();
+    QUEUE.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+fn queue_plan_of(door: &str, ep: &letibot_http::Endpoint) -> Plan {
+    let Ok(mut d) = queue_decided().lock() else {
+        return probe_queue(ep).0;
+    };
+    if let Some(plan) = d.get(door) {
+        return *plan;
+    }
+    let (plan, _) = probe_queue(ep);
+    d.insert(door.to_string(), plan);
+    plan
 }
 
 /// The door's plan, deciding the undecided case from what the backend did with the request: a
@@ -67,6 +88,72 @@ fn demote(door: &str) {
     {
         d.insert(door.to_string(), Plan::Probe);
     }
+}
+
+/// llama.cpp's `/metrics` gauges: `(requests_processing, requests_deferred)`. Prometheus text in
+/// the server's own spelling, or the same two names in a JSON body.
+pub(crate) fn llama_metrics(text: &str) -> Option<(u64, u64)> {
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(text) {
+        let g = v.get("gauges").unwrap_or(&v);
+        let n = |k: &str| {
+            g.get(k)
+                .and_then(|x| x.as_u64().or_else(|| x.as_f64().map(|f| f as u64)))
+        };
+        let processing = n("requests_processing");
+        let deferred = n("requests_deferred");
+        if processing.is_some() || deferred.is_some() {
+            return Some((processing.unwrap_or(0), deferred.unwrap_or(0)));
+        }
+        return None;
+    }
+    let (mut processing, mut deferred) = (None, None);
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let Some(name) = parts.next() else { continue };
+        let name = name.split('{').next().unwrap_or("");
+        let Some(value) = parts.next().and_then(|v| v.parse::<f64>().ok()) else {
+            continue;
+        };
+        let value = value as u64;
+        match name {
+            "llamacpp:requests_processing" => processing = Some(value),
+            "llamacpp:requests_deferred" => deferred = Some(value),
+            _ => {}
+        }
+    }
+    (processing.is_some() || deferred.is_some())
+        .then_some((processing.unwrap_or(0), deferred.unwrap_or(0)))
+}
+
+/// How many requests are ahead of ours: processing slots plus the deferred line, less our own
+/// place when it is in that line.
+fn queued_from_metrics(processing: u64, deferred: u64) -> Option<u64> {
+    if processing == 0 && deferred == 0 {
+        return None;
+    }
+    let ahead = if deferred > 0 {
+        processing + deferred - 1
+    } else {
+        processing
+    };
+    Some(ahead.max(1))
+}
+
+/// Every slot busy with a request of its own: the door has no free slot for this round.
+fn slot_queue(slots: &serde_json::Value) -> Option<u64> {
+    let arr = slots.as_array()?;
+    if arr.is_empty() {
+        return None;
+    }
+    let busy = arr
+        .iter()
+        .filter(|s| s.get("is_processing").and_then(|v| v.as_bool()) == Some(true))
+        .count();
+    (busy == arr.len()).then_some(busy as u64)
 }
 
 /// A reading of sushi's `/metrics.json` gauges, or `None` when nothing is prefilling.
@@ -169,9 +256,7 @@ impl PrefillWatch {
             return watch;
         };
         let plan = plan_of(&door, on_the_stream);
-        // Nothing to do and nothing to ask: the stream carries it, or the door was asked already
-        // and answered that it has none.
-        if matches!(plan, Plan::Stream | Plan::Nothing) {
+        if matches!(plan, Plan::Nothing) {
             return watch;
         }
         let Some(mut ep) = letibot_http::Endpoint::parse(&door).ok() else {
@@ -182,6 +267,7 @@ impl PrefillWatch {
         let flag = watch.stop.clone();
         watch.handle = Some(std::thread::spawn(move || {
             let started = Instant::now();
+            let stream_only = plan == Plan::Stream;
             // The probe is this thread's first act and happens once for the door's life. Its answer
             // IS a reading of the endpoint it settles on, so the poll it just made is not thrown
             // away and a sushi door publishes exactly what it published before.
@@ -189,14 +275,25 @@ impl PrefillWatch {
                 let (decided, seed) = probe(&ep, on_the_stream);
                 remember(&door, decided);
                 (decided, seed)
+            } else if stream_only {
+                // The stream carries the prefill bar; poll only for the queue before it opens.
+                if round.streamed.load(Ordering::SeqCst) || round.progress.load(Ordering::SeqCst) {
+                    return;
+                }
+                (queue_plan_of(&door, &ep), None)
             } else {
                 (plan, None)
             };
             if matches!(plan, Plan::Stream | Plan::Probe | Plan::Nothing) {
                 return;
             }
-            let (turn, spoke, streamed, said) =
-                (round.turn, round.spoke, round.streamed, round.said);
+            let (turn, spoke, streamed, said, progress) = (
+                round.turn,
+                round.spoke,
+                round.streamed,
+                round.said,
+                round.progress,
+            );
             let mut last: Option<Reading> = None;
             // The queue depth already said, so a wait of two minutes is ONE row that moves.
             let mut seen: Option<u64> = None;
@@ -242,12 +339,24 @@ impl PrefillWatch {
             };
             while !flag.load(Ordering::SeqCst) {
                 if streamed.load(Ordering::SeqCst) {
-                    return done(last);
+                    if !stream_only {
+                        done(last);
+                    }
+                    return;
+                }
+                if stream_only && progress.load(Ordering::SeqCst) {
+                    return;
                 }
                 // A failure ends the watch: an endpoint that stopped answering is not polled again
                 // this round, and the door keeps its plan for the next one.
                 match poll(&ep, plan) {
-                    Err(()) => return done(last),
+                    Err(()) => {
+                        if !stream_only {
+                            done(last);
+                        }
+                        return;
+                    }
+                    Ok(Some(Pick::Reading(_))) if stream_only => {}
                     Ok(Some(Pick::Reading(now))) if last != Some(now) => {
                         last = Some(now);
                         spoke.store(true, Ordering::SeqCst);
@@ -258,6 +367,12 @@ impl PrefillWatch {
                     // round is one of them. Said ONCE per change - two minutes in the line is one row
                     // that moves, not a frame every poll - and the watch keeps polling, because the
                     // wait ends with a reading and the bar takes the clause's place.
+                    Ok(Some(Pick::Queued(n))) if stream_only => {
+                        if seen != Some(n) {
+                            seen = Some(n);
+                            tell(n);
+                        }
+                    }
                     Ok(Some(Pick::Queued(n))) if last.is_none() => {
                         if seen != Some(n) {
                             seen = Some(n);
@@ -265,13 +380,21 @@ impl PrefillWatch {
                         }
                     }
                     // Our OWN prefill ended and the depth the door reports now is somebody else's.
-                    Ok(Some(Pick::Queued(_))) => return done(last),
-                    Ok(None) if last.is_some() => return done(last),
+                    Ok(Some(Pick::Queued(_))) => {
+                        done(last);
+                        return;
+                    }
+                    Ok(None) if last.is_some() => {
+                        done(last);
+                        return;
+                    }
                     Ok(None) => {}
                 }
                 std::thread::sleep(every);
             }
-            done(last);
+            if !stream_only {
+                done(last);
+            }
         }));
         watch
     }
@@ -304,51 +427,114 @@ enum Pick {
 fn poll(ep: &letibot_http::Endpoint, plan: Plan) -> Result<Option<Pick>, ()> {
     let path = match plan {
         Plan::Metrics => "/metrics.json",
+        Plan::Prometheus => "/metrics",
         Plan::Slots => "/slots",
         _ => return Err(()),
     };
-    let v = answers(ep, path).ok_or(())?;
+    let text = fetch_text(ep, path).ok_or(())?;
     Ok(match plan {
         // The prefill first: while a prompt is working the depth the door reports is another
         // request's, and the bar is the fact this round has.
-        Plan::Metrics => reading(&v)
-            .map(|(processed, total)| Pick::Reading((processed, total, 0)))
-            // A depth of nothing is no fact: it must not take the row's clause down (the bar does
-            // that) and above all it must not be read as the door having said something.
-            .or_else(|| waiting(&v).filter(|n| *n > 0).map(Pick::Queued)),
-        _ => slot_reading(&v).map(Pick::Reading),
+        Plan::Metrics => {
+            let v: serde_json::Value = serde_json::from_str(&text).map_err(|_| ())?;
+            reading(&v)
+                .map(|(processed, total)| Pick::Reading((processed, total, 0)))
+                // A depth of nothing is no fact: it must not take the row's clause down (the bar does
+                // that) and above all it must not be read as the door having said something.
+                .or_else(|| waiting(&v).filter(|n| *n > 0).map(Pick::Queued))
+        }
+        Plan::Prometheus => {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+                if let Some((processed, total)) = reading(&v) {
+                    return Ok(Some(Pick::Reading((processed, total, 0))));
+                }
+                if let Some(n) = waiting(&v).filter(|n| *n > 0) {
+                    return Ok(Some(Pick::Queued(n)));
+                }
+            }
+            llama_metrics(&text)
+                .and_then(|(processing, deferred)| queued_from_metrics(processing, deferred))
+                .map(Pick::Queued)
+        }
+        _ => {
+            let v: serde_json::Value = serde_json::from_str(&text).map_err(|_| ())?;
+            if let Some(reading) = slot_reading(&v) {
+                Some(Pick::Reading(reading))
+            } else {
+                slot_queue(&v).map(Pick::Queued)
+            }
+        }
     })
 }
 
-/// The body of a `GET` on `path`, when it is JSON at all.
-fn answers(ep: &letibot_http::Endpoint, path: &str) -> Option<serde_json::Value> {
+/// The body of a `GET` on `path`, as text.
+fn fetch_text(ep: &letibot_http::Endpoint, path: &str) -> Option<String> {
     let body = letibot_http::get(ep, path).ok()?;
-    let text = body.read_to_string().ok()?;
-    serde_json::from_str(&text).ok()
+    body.read_to_string().ok()
+}
+
+/// Whether a body has the shape of the plan's endpoint.
+fn shaped(plan: Plan, text: &str) -> bool {
+    match plan {
+        Plan::Slots => serde_json::from_str::<serde_json::Value>(text)
+            .ok()
+            .is_some_and(|v| v.is_array()),
+        Plan::Prometheus => llama_metrics(text).is_some(),
+        Plan::Metrics => serde_json::from_str::<serde_json::Value>(text)
+            .ok()
+            .is_some_and(|v| v.get("gauges").is_some()),
+        _ => false,
+    }
 }
 
 /// Which endpoint publishes this door's progress, asked once: a chat-completions door whose stream
 /// said nothing is llama.cpp, so `/slots` is asked first and `/metrics.json` is not touched; anything
 /// else is sushi, whose `/metrics.json` is asked first. The reading it answered with comes back too.
 fn probe(ep: &letibot_http::Endpoint, on_the_stream: bool) -> (Plan, Option<Reading>) {
-    let order: [(&str, Plan); 2] = if on_the_stream {
-        [("/slots", Plan::Slots), ("/metrics.json", Plan::Metrics)]
+    let order: Vec<(&str, Plan)> = if on_the_stream {
+        vec![
+            ("/slots", Plan::Slots),
+            ("/metrics", Plan::Prometheus),
+            ("/metrics.json", Plan::Metrics),
+        ]
     } else {
-        [("/metrics.json", Plan::Metrics), ("/slots", Plan::Slots)]
+        vec![("/metrics.json", Plan::Metrics), ("/slots", Plan::Slots)]
     };
     for (path, plan) in order {
-        let Some(v) = answers(ep, path) else { continue };
-        // The SHAPE, not a reading: an idle server publishes zeros and is still the one to ask.
-        let shaped = match plan {
-            Plan::Slots => v.is_array(),
-            _ => v.get("gauges").is_some(),
+        let Some(text) = fetch_text(ep, path) else {
+            continue;
         };
-        if shaped {
-            let seed = match plan {
-                Plan::Slots => slot_reading(&v),
-                _ => reading(&v).map(|(processed, total)| (processed, total, 0)),
-            };
-            return (plan, seed);
+        // The SHAPE, not a reading: an idle server publishes zeros and is still the one to ask.
+        if !shaped(plan, &text) {
+            continue;
+        }
+        let seed = match plan {
+            Plan::Slots => serde_json::from_str::<serde_json::Value>(&text)
+                .ok()
+                .and_then(|v| slot_reading(&v)),
+            Plan::Metrics => serde_json::from_str::<serde_json::Value>(&text)
+                .ok()
+                .and_then(|v| reading(&v))
+                .map(|(processed, total)| (processed, total, 0)),
+            _ => None,
+        };
+        return (plan, seed);
+    }
+    (Plan::Nothing, None)
+}
+
+/// The queue endpoint for a door whose progress comes on the stream, tried once for its life.
+fn probe_queue(ep: &letibot_http::Endpoint) -> (Plan, Option<Reading>) {
+    for (path, plan) in [
+        ("/slots", Plan::Slots),
+        ("/metrics", Plan::Prometheus),
+        ("/metrics.json", Plan::Metrics),
+    ] {
+        let Some(text) = fetch_text(ep, path) else {
+            continue;
+        };
+        if shaped(plan, &text) {
+            return (plan, None);
         }
     }
     (Plan::Nothing, None)
@@ -457,6 +643,132 @@ mod tests {
             "prefill_tokens_live": live,
             "prefill_tokens_expected": expected,
         }})
+    }
+
+    /// A server whose answer depends on the path: `Some(body)` is 200 with that body, `None` is
+    /// 404. It answers any number of connections so a poll loop has a fact to read every tick.
+    fn serve_paths(
+        reply: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
+    ) -> (String, Arc<Mutex<Vec<String>>>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = l.local_addr().unwrap().to_string();
+        let asked: Arc<Mutex<Vec<String>>> = Default::default();
+        let record = asked.clone();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let Ok(mut c) = c else { return };
+                let mut buf = [0u8; 2048];
+                let read = c.read(&mut buf).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..read]).into_owned();
+                let path = head
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split(' ').nth(1))
+                    .unwrap_or("")
+                    .to_string();
+                record
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(path.clone());
+                let reply = match reply(&path) {
+                    Some(b) => format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}",
+                        b.len()
+                    ),
+                    None => {
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .into()
+                    }
+                };
+                let _ = c.write_all(reply.as_bytes());
+            }
+        });
+        (at, asked)
+    }
+
+    /// llama-server's `/slots` with every slot busy generating, so a new request cannot start.
+    fn booked_slots(n: usize) -> String {
+        let slots: Vec<serde_json::Value> = (0..n)
+            .map(|i| {
+                serde_json::json!({
+                    "id": i,
+                    "is_processing": true,
+                    "n_prompt_tokens": 4000,
+                    "n_prompt_tokens_processed": 4000,
+                    "n_prompt_tokens_cache": 0,
+                })
+            })
+            .collect();
+        serde_json::Value::Array(slots).to_string()
+    }
+
+    /// llama-server's `/metrics` Prometheus gauges.
+    fn prometheus_metrics(processing: u64, deferred: u64) -> String {
+        format!(
+            "# HELP llamacpp:requests_processing Number of requests processing\n\
+             # TYPE llamacpp:requests_processing gauge\n\
+             llamacpp:requests_processing {processing}\n\
+             # HELP llamacpp:requests_deferred Number of requests deferred\n\
+             # TYPE llamacpp:requests_deferred gauge\n\
+             llamacpp:requests_deferred {deferred}\n"
+        )
+    }
+
+    #[test]
+    fn a_busy_llama_slot_is_queued_before_the_first_byte() {
+        let slots = booked_slots(1);
+        let (at, _asked) = serve_paths(move |p| (p == "/slots").then(|| slots.clone()));
+        let streamed = Arc::new(AtomicBool::new(false));
+        let (hub, w) = watch(
+            at,
+            true,
+            Round {
+                streamed: streamed.clone(),
+                ..round(false, false)
+            },
+        );
+        std::thread::sleep(Duration::from_millis(120));
+        let depths = queue(&hub);
+        w.finish();
+        assert_eq!(
+            depths,
+            vec![1],
+            "the busy slot is one request ahead, said before any token: {depths:?}"
+        );
+    }
+
+    #[test]
+    fn a_busy_slot_reported_by_polling_says_the_depth() {
+        let slots = booked_slots(1);
+        let (at, _asked) = serve_paths(move |p| (p == "/slots").then(|| slots.clone()));
+        let (hub, w) = watch(at, false, round(false, false));
+        std::thread::sleep(Duration::from_millis(120));
+        let depths = queue(&hub);
+        w.finish();
+        assert_eq!(depths, vec![1], "polling /slots says the depth: {depths:?}");
+    }
+
+    #[test]
+    fn llama_metrics_says_how_many_requests_are_queued() {
+        let body = prometheus_metrics(1, 2);
+        let (at, _asked) = serve_paths(move |p| (p == "/metrics").then(|| body.clone()));
+        let streamed = Arc::new(AtomicBool::new(false));
+        let (hub, w) = watch(
+            at,
+            true,
+            Round {
+                streamed: streamed.clone(),
+                ..round(false, false)
+            },
+        );
+        std::thread::sleep(Duration::from_millis(120));
+        let depths = queue(&hub);
+        w.finish();
+        assert_eq!(
+            depths,
+            vec![2],
+            "requests_processing 1 + requests_deferred 2 - our own = 2 ahead: {depths:?}"
+        );
     }
 
     fn progress(hub: &Hub) -> Vec<(u64, u64)> {

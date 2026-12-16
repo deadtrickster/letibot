@@ -2542,3 +2542,159 @@ fn a_running_call_names_the_wait_and_counts_to_its_move() {
         "the way out is on the row: {line:?}"
     );
 }
+/// A round that streams only reasoning still shows its progress on the status row: the tokens
+/// counted so far, the rate since the first one, and the turn's own clock. The head counts what
+/// the daemon's `TokensGenerated` says - a provider stream counted from its deltas.
+#[test]
+fn a_reasoning_only_round_shows_live_tokens_and_rate() {
+    let mut a = app();
+    a.clock(1_000);
+    a.apply(ServerFrame::Event(env_at(
+        1,
+        1_000,
+        SessionEvent::TurnStarted {
+            turn_id: "t1".into(),
+            model: "deepseek41/deepseek-v4.1-flash".into(),
+            ledger_head: "0000".into(),
+            began_ms: Some(1_000),
+        },
+    )));
+    // Five hundred reasoning deltas over ten seconds after the first token: 50 tok/s.
+    a.apply(ServerFrame::Event(env_at(
+        2,
+        1_000,
+        testing::reasoning("t1", "thinking about the tool result"),
+    )));
+    a.apply(ServerFrame::Event(env_at(
+        3,
+        1_000,
+        testing::tokens_generated("t1", 1),
+    )));
+    a.apply(ServerFrame::Event(env_at(
+        4,
+        11_000,
+        testing::tokens_generated("t1", 500),
+    )));
+    a.clock(11_000);
+    let row = a.turn_status(160);
+    assert!(row.contains("Responding"), "{row}");
+    assert!(row.contains("500 tok"), "tokens so far: {row}");
+    assert!(
+        row.contains("50 tok/s"),
+        "the rate since the first token: {row}"
+    );
+    assert!(row.contains("10.0s"), "elapsed: {row}");
+    assert!(
+        a.turn
+            .as_ref()
+            .is_some_and(|t| t.reasoning.raw().contains("thinking about the tool result")),
+        "the reasoning text reached the head's state"
+    );
+}
+
+/// The round after a tool result is its own pane, and the head clears the previous round's
+/// stream on its `TurnStarted`. The reasoning arriving after it still reaches the live state and
+/// the status row shows the new round's tokens and rate - not only a first round's.
+#[test]
+fn the_round_after_a_tool_result_streams_reasoning_and_progress() {
+    let mut a = app();
+    a.clock(1_000);
+    a.apply(ServerFrame::Event(env_at(
+        1,
+        1_000,
+        SessionEvent::TurnStarted {
+            turn_id: "r1".into(),
+            model: "deepseek41/deepseek-v4.1-flash".into(),
+            ledger_head: "0000".into(),
+            began_ms: Some(1_000),
+        },
+    )));
+    a.apply(ServerFrame::Event(env_at(
+        2,
+        1_100,
+        testing::proposed_on("r1", "c1", "read", "a.rs"),
+    )));
+    a.apply(ServerFrame::Event(env_at(
+        3,
+        1_500,
+        testing::turn_finished_round("r1"),
+    )));
+    a.apply(ServerFrame::Event(env_at(
+        4,
+        4_500,
+        SessionEvent::TurnStarted {
+            turn_id: "r2".into(),
+            model: "deepseek41/deepseek-v4.1-flash".into(),
+            ledger_head: "0000".into(),
+            began_ms: Some(1_000),
+        },
+    )));
+    a.clock(5_000);
+    a.apply(ServerFrame::Event(env_at(
+        5,
+        5_000,
+        testing::reasoning("r2", "checking the tool result before answering"),
+    )));
+    a.apply(ServerFrame::Event(env_at(
+        6,
+        5_000,
+        testing::tokens_generated("r2", 1),
+    )));
+    a.apply(ServerFrame::Event(env_at(
+        7,
+        15_000,
+        testing::tokens_generated("r2", 1000),
+    )));
+    a.clock(15_000);
+    let row = a.turn_status(160);
+    assert!(row.contains("Responding"), "{row}");
+    assert!(row.contains("1000 tok"), "the new round's tokens: {row}");
+    assert!(row.contains("100 tok/s"), "the new round's rate: {row}");
+    assert!(
+        a.turn
+            .as_ref()
+            .is_some_and(|t| t.reasoning.raw().contains("checking the tool result")),
+        "the round after a tool result did not receive its reasoning live"
+    );
+    let screen = a.screen(120, 30).join("\n");
+    assert!(
+        screen.contains("checking the tool result"),
+        "the live pane hid the reasoning stream after the tool result:\n{screen}"
+    );
+}
+
+/// The queued state named the way the operator asked: who is ahead of this prompt and at which
+/// door, instead of a bare phase word. A busy llama-server gives the prefill watch its depth.
+#[test]
+fn a_queued_self_hosted_door_says_queued_behind_n_at_the_door() {
+    let mut a = app();
+    a.clock(1_000);
+    a.apply(ServerFrame::Event(env_at(
+        1,
+        1_000,
+        SessionEvent::TurnStarted {
+            turn_id: "t1".into(),
+            model: "deepseek41/deepseek-v4.1-flash".into(),
+            ledger_head: "0000".into(),
+            began_ms: Some(1_000),
+        },
+    )));
+    a.apply(ServerFrame::Event(env_at(
+        2,
+        1_000,
+        SessionEvent::DoorQueue {
+            host: "127.0.0.1:8090".into(),
+            queued: 2,
+        },
+    )));
+    a.clock(3_000);
+    let row = a.turn_status(160);
+    assert!(
+        row.contains("queued behind 2 at 127.0.0.1:8090"),
+        "the queued state is not named: {row}"
+    );
+    assert!(
+        !row.contains("Responding"),
+        "a queued prompt is not responding: {row}"
+    );
+}
