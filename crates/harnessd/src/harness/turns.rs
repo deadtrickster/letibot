@@ -8,6 +8,10 @@ use letibot_tokencore::store::{Watch, WatchGuard, watch_busy_waits};
 use std::sync::Mutex;
 use std::time::Instant;
 
+/// R568: the most endpoint-wait rungs a `hosting = "self"` door takes; the shipped first three
+/// are 1, 2 and 5 minutes, enough for our own server to come back after a restart.
+pub const SELF_DOOR_ENDPOINT_WAITS: usize = 3;
+
 /// The one notice door, for every caller: the harness's sentence offered to the `notice_<kind>`
 /// layer for the facts' kind, and `None` when a layer dropped a kind that may be dropped. Free
 /// rather than a method because a `HubSteering` says its sentences where no `Harness` is behind it.
@@ -3622,6 +3626,13 @@ impl Harness {
         let mut limit_retries = 0u32;
         // How many of the long waits after a spent ladder on a failing server this round has taken.
         let mut endpoint_waits = 0usize;
+        // R568: the operator's own door is usually our server restarting, so a refused connect
+        // takes the endpoint waits instead of R542's fail-fast.
+        let self_door = self
+            .cfg
+            .provider
+            .as_ref()
+            .is_some_and(|p| p.self_hosted(self.cfg.providers_file.as_deref()));
         // R451: how many times this round has been sent because the door never sent a first byte.
         // Its own count, and not the ladder's: see the arm under the failure.
         let mut first_byte_misses = 0u32;
@@ -4122,18 +4133,37 @@ impl Harness {
                         // MINUTES. Nobody can start a listener by waiting, so the round's ending is
                         // the whole answer: the operator's own report is a session that sat on
                         // `attempt 1 of 3 · 27s of 5m00s` against a port with nothing in it.
+                        let wait_cap = if self_door {
+                            self.cfg.endpoint_waits.len().min(SELF_DOOR_ENDPOINT_WAITS)
+                        } else {
+                            self.cfg.endpoint_waits.len()
+                        };
+                        let next_wait = (endpoint_waits < wait_cap)
+                            .then(|| self.cfg.endpoint_waits.get(endpoint_waits).copied())
+                            .flatten();
                         if next.is_none()
                             && self.first_byte_ending.is_none()
-                            && !nothing_listens
+                            && (!nothing_listens || self_door)
                             && letibot_http::retry::Policy::standard()
                                 .class(&e)
                                 .retryable()
-                            && let Some(wait) = self.cfg.endpoint_waits.get(endpoint_waits).copied()
+                            && let Some(wait) = next_wait
                         {
                             endpoint_waits += 1;
                             self.publish_trouble(&e, None);
-                            self.hub.warn(
-                                "endpoint_wait",
+                            let detail = if self_door && nothing_listens {
+                                format!(
+                                    "waiting for {} to come back ({} of {}) · esc esc stops the \
+                                     turn. The model server refused the connection at {} — nothing \
+                                     listens there; the daemon waits {} and takes the round again. \
+                                     Nothing was recorded by the round that failed.",
+                                    self.model_name(),
+                                    endpoint_waits,
+                                    wait_cap,
+                                    attempt_host,
+                                    crate::restart::span(wait),
+                                )
+                            } else {
                                 format!(
                                     "the model server kept failing ({}), so the daemon waits {} \
                                      and takes the round again ({} of {}); esc esc stops the \
@@ -4141,9 +4171,10 @@ impl Harness {
                                     limit::said_one_line(&e.to_string(), 160),
                                     crate::restart::span(wait),
                                     endpoint_waits,
-                                    self.cfg.endpoint_waits.len(),
-                                ),
-                            );
+                                    wait_cap,
+                                )
+                            };
+                            self.hub.warn("endpoint_wait", detail);
                             match self.wait_through_retry(wait) {
                                 Waited::Out | Waited::Reask => {
                                     ladder = letibot_http::retry::Ladder::new(
