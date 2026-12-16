@@ -231,11 +231,7 @@ impl Harness {
                         "harnessd: warm {model}: {prompt} prompt, {cached} cached, \
                          {generated} generated in {wall_ms} ms"
                     );
-                    hub.publish(SessionEvent::Warning {
-                        code: "model_warm".into(),
-                        detail: "warm".into(),
-                        compaction: None,
-                    });
+                    hub.warn("model_warm", "warm");
                 }
                 Outcome::Failed(why) => {
                     instruments::warm_up(
