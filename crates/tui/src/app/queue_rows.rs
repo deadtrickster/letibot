@@ -139,6 +139,9 @@ impl App {
             .iter()
             .find(|t| t.repository == repo && t.state == "gating" && t.running_gate.is_some())?;
         let g = t.running_gate.as_ref()?;
+        if g.died {
+            return Some(crate::ui::panes::queue::gate_died_words(&t.sha, g.step));
+        }
         let step = match (g.step, g.of) {
             (n, of) if n > 0 && of > 0 => format!("{n}/{of}"),
             _ => "a step".to_string(),

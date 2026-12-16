@@ -559,12 +559,17 @@ fn every(store: &Store) -> Result<String, String> {
             None => "no target".into(),
         };
         if let Ok(Some(g)) = store.live_gate(repo) {
-            state.push_str(&format!(
-                " · step {} of {} · {}",
-                g.step.max(1),
-                g.of_step.max(1),
-                dur_human(now.saturating_sub(g.started_ms))
-            ));
+            let lease = leases.iter().find(|l| l.repository == *repo);
+            if super::lease::gate_gone(&g, lease, now).is_some() {
+                state = gate_died_words(&g);
+            } else {
+                state.push_str(&format!(
+                    " · step {} of {} · {}",
+                    g.step.max(1),
+                    g.of_step.max(1),
+                    dur_human(now.saturating_sub(g.started_ms))
+                ));
+            }
         }
         let open = states_of(
             reviews
@@ -631,7 +636,9 @@ fn bounded(store: &Store, repo: &str) -> Result<String, String> {
         .count();
     let mut out = format!("the queue for {repo}\n");
     let gate = running_gate(store, repo);
-    let gate_seen = gate.as_ref().map(|(g, machine)| (g, machine.as_str()));
+    let gate_seen = gate
+        .as_ref()
+        .map(|(g, machine, dead)| (g, machine.as_str(), *dead));
     if healths.is_empty() {
         out.push_str("no target is gated here — the queue has not looked at this repository\n");
     }
@@ -724,7 +731,9 @@ pub fn status(store: &Store, repository: Option<&str>) -> Result<String, String>
     // What is gated, and what the machine running it says about itself - read once, so every line that
     // mentions the gate mentions the same gate.
     let gate = repository.and_then(|repo| running_gate(store, repo));
-    let gate_seen = gate.as_ref().map(|(g, machine)| (g, machine.as_str()));
+    let gate_seen = gate
+        .as_ref()
+        .map(|(g, machine, dead)| (g, machine.as_str(), *dead));
     let mut out = targets(&healths, None, gate_seen);
     let reviews = store.review_rows(None).map_err(|e| e.to_string())?;
     // Read before the rows are chosen: whether an `approved` row is one of them is a fact about its
@@ -770,27 +779,33 @@ pub fn status(store: &Store, repository: Option<&str>) -> Result<String, String>
 fn targets(
     healths: &[TargetHealth],
     tail: Option<usize>,
-    gate: Option<(&LiveGate, &str)>,
+    gate: Option<(&LiveGate, &str, bool)>,
 ) -> String {
     let now = now_ms();
     let mut out = String::new();
     for h in healths {
         // The tip's OWN gate, not a landing's: one repository runs one gate at a time, and the row's
-        // line is where a landing's is said. The health row is what says a gate is on this tip at all -
-        // a published row left by a worker that died is not a gate.
-        let running = gate
-            .filter(|(g, _)| {
-                h.state == HealthState::Gating && g.kind == "target" && g.target == h.target
-            })
-            .map(|(g, machine)| format!(" · {}", gate_said(g, now, machine)))
-            .unwrap_or_default();
+        // line is where a landing's is said. A dead gate_live row says so rather than `running`.
+        let mine = gate.filter(|(g, _, _)| {
+            h.state == HealthState::Gating && g.kind == "target" && g.target == h.target
+        });
+        let (state, at, running) = match mine {
+            Some((g, _, true)) => (gate_died_words(g), String::new(), String::new()),
+            Some((g, machine, false)) => (
+                plain_state(h.state.as_str()),
+                format!(" at {}", short_sha(&h.sha)),
+                format!(" · {}", gate_said(g, now, machine)),
+            ),
+            None => (
+                plain_state(h.state.as_str()),
+                format!(" at {}", short_sha(&h.sha)),
+                String::new(),
+            ),
+        };
         out.push_str(&format!(
-            "target `{}` in {}: {} at {}{}\n  {}\n",
+            "target `{}` in {}: {state}{at}{running}\n  {}\n",
             h.target,
             h.repository,
-            plain_state(h.state.as_str()),
-            short_sha(&h.sha),
-            running,
             h.evidence.lines().next().unwrap_or_default()
         ));
         if h.state == HealthState::Green {
@@ -820,10 +835,21 @@ fn targets(
 
 /// The gate this repository is running - the published row and what the machine running it says about
 /// itself. `None` when nothing is gated here, which is the honest answer for a repository at rest.
-fn running_gate(store: &Store, repo: &str) -> Option<(LiveGate, String)> {
+fn running_gate(store: &Store, repo: &str) -> Option<(LiveGate, String, bool)> {
     let gate = store.live_gate(repo).ok().flatten()?;
+    let lease = store.queue_lease(repo).ok().flatten();
+    let dead = super::lease::gate_gone(&gate, lease.as_ref(), now_ms()).is_some();
     let machine = machine_facts(&gate);
-    Some((gate, machine))
+    Some((gate, machine, dead))
+}
+
+/// What a dead gate row reads as, instead of `running`: the tip, the step it died on, and why.
+pub(super) fn gate_died_words(g: &LiveGate) -> String {
+    format!(
+        "the gate at {} died at step {} (its daemon is gone)",
+        short_sha(&g.sha),
+        g.step
+    )
 }
 
 /// The machine a gate runs on, and - when this daemon is the one running it - whether its output is
@@ -983,7 +1009,7 @@ fn bytes_human(n: u64) -> String {
 fn first_rows(
     reviews: &[ReviewRow],
     merges: &[MergeRow],
-    gate: Option<(&LiveGate, &str)>,
+    gate: Option<(&LiveGate, &str, bool)>,
 ) -> (Vec<String>, usize) {
     let mut lines: Vec<((u8, usize, u64), String)> = Vec::new();
     for r in reviews.iter().filter(|r| on_somebody(r, merges)) {
@@ -1128,16 +1154,22 @@ fn landing_did(m: &MergeRow) -> String {
 }
 
 /// One landing row as one line, the same shape one queue over.
-fn merge_line(m: &MergeRow, cap: Option<usize>, gate: Option<(&LiveGate, &str)>) -> String {
+fn merge_line(m: &MergeRow, cap: Option<usize>, gate: Option<(&LiveGate, &str, bool)>) -> String {
     // A landing under the gate says what it is doing: the row alone can only say `gating`.
-    let running = gate
-        .filter(|(g, _)| m.state == MergeState::Gating && g.entries().contains(&m.id.as_str()))
-        .map(|(g, machine)| format!("\n      the gate: {}", gate_said(g, now_ms(), machine)))
-        .unwrap_or_default();
+    let mine = gate
+        .filter(|(g, _, _)| m.state == MergeState::Gating && g.entries().contains(&m.id.as_str()));
+    let (state, running) = match mine {
+        Some((g, _, true)) => (gate_died_words(g), String::new()),
+        Some((g, machine, false)) => (
+            plain_state(m.state.as_str()),
+            format!("\n      the gate: {}", gate_said(g, now_ms(), machine)),
+        ),
+        None => (plain_state(m.state.as_str()), String::new()),
+    };
     format!(
         "  `{}` {} `{}` → `{}`: {}{running}",
         m.id,
-        plain_state(m.state.as_str()),
+        state,
         m.branch,
         m.target,
         shorten(m.evidence.lines().next().unwrap_or_default(), cap)
@@ -1591,6 +1623,10 @@ mod tests {
             started_ms,
             stop_by: String::new(),
             stop_why: String::new(),
+            owner: crate::mergequeue::lease::this_daemon().owner.clone(),
+            owner_pid: crate::mergequeue::lease::this_daemon().pid,
+            owner_host: crate::mergequeue::lease::this_daemon().host.clone(),
+            pid: 0,
         }
     }
 
@@ -1658,6 +1694,14 @@ mod tests {
         let mine = a_repo(&dir.0, "mine", None);
         let db = dir.0.join("sessions.db");
         let store = Store::open(&db).unwrap();
+        store
+            .acquire_queue_lease(
+                &mine,
+                crate::mergequeue::lease::this_daemon(),
+                now_ms(),
+                crate::mergequeue::lease::LEASE_TTL_MS,
+            )
+            .unwrap();
         let (id, merge) = a_gating_row(&store, &mine);
         store
             .gate_began(&a_live_gate(
@@ -2101,6 +2145,14 @@ mod tests {
         let mine = a_repo(&dir.0, "mine", None);
         let db = dir.0.join("sessions.db");
         let store = Store::open(&db).unwrap();
+        store
+            .acquire_queue_lease(
+                &mine,
+                crate::mergequeue::lease::this_daemon(),
+                now_ms(),
+                crate::mergequeue::lease::LEASE_TTL_MS,
+            )
+            .unwrap();
         let wt = dir.0.join("landing");
         std::fs::create_dir_all(&wt).unwrap();
         let log = dir.0.join("step.log");
@@ -2200,6 +2252,14 @@ mod tests {
         let other = a_repo(&dir.0, "other", None);
         let db = dir.0.join("sessions.db");
         let store = Store::open(&db).unwrap();
+        store
+            .acquire_queue_lease(
+                &mine,
+                crate::mergequeue::lease::this_daemon(),
+                now_ms(),
+                crate::mergequeue::lease::LEASE_TTL_MS,
+            )
+            .unwrap();
         let wt = dir.0.join("landing");
         std::fs::create_dir_all(&wt).unwrap();
         let log = dir.0.join("step.log");
@@ -2470,5 +2530,50 @@ mod tests {
             .unwrap_or_else(|| panic!("{all}"));
         assert_eq!(line, "mine  no target · 0 open", "{all}");
         assert!(!all.contains("unserved"), "{all}");
+    }
+
+    /// R566: a gate_live row whose owner process is dead is not a gate running - status and the
+    /// one-line listing both say where it died instead.
+    #[test]
+    fn a_gate_row_whose_owner_pid_is_dead_reads_as_died_not_running() {
+        let dir = TempDir::new("desk-dead-gate");
+        let mine = a_repo(&dir.0, "mine", None);
+        let db = dir.0.join("sessions.db");
+        let store = Store::open(&db).unwrap();
+        store
+            .set_target_health(
+                &TargetHealth {
+                    repository: mine.clone(),
+                    target: "main".into(),
+                    sha: "ec3cb01e8a6f4d2c9b1a".into(),
+                    state: HealthState::Gating,
+                    checked_ms: 1,
+                    evidence: "gating `main`'s tip".into(),
+                    gate_steps: vec![],
+                },
+                "test",
+            )
+            .unwrap();
+        let mut gate = a_live_gate(&mine, "target", "", &dir.0.display().to_string(), now_ms());
+        gate.step = 4;
+        gate.of_step = 7;
+        gate.owner = "lab2x1/4000000/0".into();
+        gate.owner_pid = 4_000_000;
+        gate.owner_host = crate::mergequeue::lease::this_daemon().host.clone();
+        store.gate_began(&gate).unwrap();
+
+        let desk = a_desk(&db, Path::new(&mine));
+        let said = desk.status(false, None).unwrap();
+        assert!(
+            said.contains("the gate at ec3cb01e8a6f died at step 4 (its daemon is gone)"),
+            "{said}"
+        );
+        assert!(!said.contains("the gate is running"), "{said}");
+        let every = desk.status(true, None).unwrap();
+        assert!(
+            every.contains("the gate at ec3cb01e8a6f died at step 4 (its daemon is gone)"),
+            "{every}"
+        );
+        assert!(!every.contains("the gate is running"), "{every}");
     }
 }

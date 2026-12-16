@@ -117,8 +117,10 @@ pub const READER_ARMS: &[(i64, Arm)] = &[
     // stop whose cause was recorded here is read by it exactly as every stop
     // was read before - as a person's, which is what it refuses a resume for
     (70, Arm::Additive), // review_queue.reviewed_base: the same shape - a NULLed column an older
-                         // reader never names, and a verdict written before it reads as "judged the
-                         // diff the row named then", which is what it judged
+    // reader never names, and a verdict written before it reads as "judged the
+    // diff the row named then", which is what it judged
+    (71, Arm::Additive), // gate_live.owner/owner_pid/owner_host/pid: defaulted columns an older
+                         // reader never names
 ];
 
 /// The floor a store at `version` carries: the newest arm at or below it that [`Arm::Breaks`],

@@ -237,6 +237,8 @@ struct RunningGate {
     tail: String,
     #[serde(default)]
     still_ms: u64,
+    #[serde(default)]
+    died: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -525,6 +527,11 @@ fn merge_row(m: &Merge, feed: &Feed, show_repo: bool, picked: bool) -> Out {
         Some(w) => format!("waits for the gate: {w}"),
         // Or what its own gate is doing, when the row is the one gating.
         None => match &m.running_gate {
+            Some(g) if g.died => format!(
+                "the gate at {} died at step {} (its daemon is gone)",
+                m.short_sha,
+                g.step.max(1)
+            ),
             Some(g) => format!(
                 "{}the gate is on step {} of {}{}",
                 tier_prefix(&m.gate),
@@ -701,6 +708,11 @@ fn chrome(feed: &Feed) -> Vec<Value> {
             "gating" => lines.push(json!({
                 "label": format!("{where_} is being gated"),
                 "value": match &t.running_gate {
+                    Some(g) if g.died => format!(
+                        "the gate at {} died at step {} (its daemon is gone)",
+                        t.short_sha,
+                        g.step.max(1)
+                    ),
                     Some(g) => format!(
                         "{}running {}/{} on {} for {}",
                         tier_prefix(&t.gate),
@@ -1186,6 +1198,15 @@ fn target_gate_of<'a>(feed: &'a Feed, m: &Merge) -> Option<&'a RunningGate> {
 /// moved, and the end of what it has written - the answer to *is it stuck?*. `waiting` says the
 /// gate is the target's rather than the row's, so the reader knows whose step they are reading.
 fn gate_detail(g: &RunningGate, waiting: bool, feed: &Feed) -> Vec<String> {
+    if g.died {
+        return vec![field(
+            "gate",
+            &format!(
+                "the gate died at step {} (its daemon is gone)",
+                g.step.max(1)
+            ),
+        )];
+    }
     let head = if waiting {
         format!(
             "waiting on the target's gate: step {} of {} · running {}",

@@ -1038,6 +1038,10 @@ fn the_running_gate_is_one_row_and_a_stop_is_bound_to_one_run() {
         started_ms: 100,
         stop_by: String::new(),
         stop_why: String::new(),
+        owner: String::new(),
+        owner_pid: 0,
+        owner_host: String::new(),
+        pid: 0,
     };
     s.gate_began(&gate("run-1", "aaa")).unwrap();
     let live = s.live_gate("/repo").unwrap().expect("the row");
@@ -1076,4 +1080,59 @@ fn the_running_gate_is_one_row_and_a_stop_is_bound_to_one_run() {
     assert_eq!(s.live_gate("/repo").unwrap().unwrap().run_id, "run-2");
     s.gate_ended("/repo", "run-2").unwrap();
     assert_eq!(s.live_gate("/repo").unwrap(), None);
+}
+
+/// R566: the daemon that next claims the lease reaps a dead gate_live row at once and records the
+/// death in queue_transition.
+#[test]
+fn a_lease_claim_reaps_a_dead_gate_row_and_records_its_death() {
+    let d = TempDir::new("reap-dead-gate");
+    let s = Store::open(&d.db()).unwrap();
+    s.gate_began(&LiveGate {
+        repository: "/repo".into(),
+        run_id: "run-dead".into(),
+        kind: "target".into(),
+        target: "main".into(),
+        entry: String::new(),
+        sha: "a16b138d0365".into(),
+        host: "local".into(),
+        dir: "/build/gate/repo-1f/target".into(),
+        step: 4,
+        of_step: 7,
+        command: "cargo nextest run".into(),
+        step_ms: 1,
+        started_ms: 100,
+        stop_by: String::new(),
+        stop_why: String::new(),
+        owner: "lab2x1/631936/0".into(),
+        owner_pid: 631_936,
+        owner_host: "lab2x1".into(),
+        pid: 0,
+    })
+    .unwrap();
+    let me = LeaseClaim {
+        owner: "lab2x1/777/9".into(),
+        pid: 777,
+        host: "lab2x1".into(),
+        build: "test".into(),
+    };
+    assert!(matches!(
+        s.acquire_queue_lease("/repo", &me, 1_000, 90_000).unwrap(),
+        LeaseOutcome::Held { .. }
+    ));
+    assert_eq!(
+        s.live_gate("/repo").unwrap(),
+        None,
+        "the dead row is reaped"
+    );
+    let moves = s.transitions("gate", "run-dead").unwrap();
+    assert_eq!(moves.len(), 1, "{moves:?}");
+    assert_eq!(moves[0].to_state, "died");
+    assert!(
+        moves[0]
+            .why
+            .contains("the gate at a16b138d0365 died at step 4 (its daemon is gone)"),
+        "{}",
+        moves[0].why
+    );
 }

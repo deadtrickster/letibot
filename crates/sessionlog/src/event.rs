@@ -500,6 +500,9 @@ pub struct QueueRunningGate {
     /// is what tells a slow suite from a forgotten one: the incident's said `6866m32s so far`.
     #[serde(default)]
     pub run_ms: u64,
+    /// The published row's daemon is gone: this is not a gate running, it is where it died.
+    #[serde(default)]
+    pub died: bool,
 }
 
 /// One move of one row - the transition history.

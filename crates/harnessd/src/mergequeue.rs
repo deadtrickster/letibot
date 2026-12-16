@@ -243,12 +243,24 @@ pub fn snapshot(store: &Store) -> letibot_sessionlog::event::QueueSnapshot {
     // The gate each repository is running, as its worker published it: the machine it is on and
     // when the RUN started are facts only that row has, and they are what a head needs to show a
     // gate at all.
+    let now = gate::now_ms();
     let running: std::collections::HashMap<String, letibot_tokencore::store::LiveGate> = store
         .live_gates()
         .unwrap_or_default()
         .into_iter()
         .map(|g| (g.repository.clone(), g))
         .collect();
+    let lease_of: std::collections::HashMap<String, letibot_tokencore::store::QueueLease> = store
+        .queue_leases()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|l| (l.repository.clone(), l))
+        .collect();
+    let wire_published = |repo: &str| -> Option<letibot_sessionlog::event::QueueRunningGate> {
+        let live = running.get(repo)?;
+        let dead = lease::gate_gone(live, lease_of.get(repo), now).is_some();
+        Some(wire_live_gate(live, dead))
+    };
     // The rows still in a queue, so the moves below can keep each one's own - collected where the
     // rows are read, because that is the only place their states are known as states.
     let mut live: Vec<(&'static str, String)> = Vec::new();
@@ -317,9 +329,12 @@ pub fn snapshot(store: &Store) -> letibot_sessionlog::event::QueueSnapshot {
                     // The step its gate is running, while it is running it: the pane's answer to
                     // *is it stuck?* without opening a file on this box (see `gate::running`).
                     running_gate: (m.state == letibot_tokencore::store::MergeState::Gating)
-                        .then(|| gate::running(&m.repository))
-                        .flatten()
-                        .map(|g| wire_running_gate(g, running.get(&m.repository))),
+                        .then(|| {
+                            gate::running(&m.repository)
+                                .map(|g| wire_running_gate(g, running.get(&m.repository)))
+                                .or_else(|| wire_published(&m.repository))
+                        })
+                        .flatten(),
                     created_ms: m.created_ms,
                     state_ms: m.state_ms,
                 })
@@ -369,9 +384,12 @@ pub fn snapshot(store: &Store) -> letibot_sessionlog::event::QueueSnapshot {
                     // waiting on exactly this, and *which step, and how long* is the answer to
                     // *why is nothing landing?*
                     running_gate: (h.state == letibot_tokencore::store::HealthState::Gating)
-                        .then(|| gate::running(&h.repository))
-                        .flatten()
-                        .map(|g| wire_running_gate(g, running.get(&h.repository))),
+                        .then(|| {
+                            gate::running(&h.repository)
+                                .map(|g| wire_running_gate(g, running.get(&h.repository)))
+                                .or_else(|| wire_published(&h.repository))
+                        })
+                        .flatten(),
                 });
             }
             not_queued.sort();
@@ -443,6 +461,25 @@ pub fn wire_running_gate(
         log_bytes: g.log_bytes,
         host: live.map(|l| l.host.clone()).unwrap_or_default(),
         run_ms: live.map(|l| l.started_ms).unwrap_or(0),
+        died: false,
+    }
+}
+
+/// A gate_live row no daemon is driving, as the wire carries it: where it died, not that it runs.
+pub fn wire_live_gate(
+    live: &letibot_tokencore::store::LiveGate,
+    died: bool,
+) -> letibot_sessionlog::event::QueueRunningGate {
+    letibot_sessionlog::event::QueueRunningGate {
+        command: live.command.clone(),
+        step: live.step,
+        of: live.of_step,
+        started_ms: live.step_ms,
+        tail: String::new(),
+        log_bytes: 0,
+        host: live.host.clone(),
+        run_ms: live.started_ms,
+        died,
     }
 }
 

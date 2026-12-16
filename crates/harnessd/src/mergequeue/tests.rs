@@ -249,3 +249,44 @@ fn a_live_rows_own_moves_are_in_the_snapshot_whatever_else_the_queue_has_done() 
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// R566: a gating row whose published gate_live row belongs to a dead daemon carries `died` (not a
+/// running step) in the snapshot the head pane draws.
+#[test]
+fn a_gate_row_whose_daemon_is_dead_is_marked_died_in_the_snapshot() {
+    let (store, dir, repo) = gating_row("dead-gate");
+    store
+        .gate_began(&letibot_tokencore::store::LiveGate {
+            repository: repo.clone(),
+            run_id: "dead-1".into(),
+            kind: "land".into(),
+            target: "main".into(),
+            entry: "m-one".into(),
+            sha: "b".repeat(40),
+            host: "local".into(),
+            dir: dir.display().to_string(),
+            step: 4,
+            of_step: 7,
+            command: "cargo nextest run".into(),
+            step_ms: 1,
+            started_ms: 1,
+            stop_by: String::new(),
+            stop_why: String::new(),
+            owner: "lab2x1/4000000/0".into(),
+            owner_pid: 4_000_000,
+            owner_host: "lab2x1".into(),
+            pid: 0,
+        })
+        .unwrap();
+    let snap = super::snapshot(&store);
+    let g = snap
+        .merges
+        .iter()
+        .find(|m| m.id == "m-one")
+        .and_then(|m| m.running_gate.as_ref())
+        .expect("the dead gate row is carried as died");
+    assert!(g.died, "not a gate running: {g:?}");
+    assert_eq!(g.step, 4);
+    assert_eq!(g.command, "cargo nextest run");
+    let _ = std::fs::remove_dir_all(&dir);
+}

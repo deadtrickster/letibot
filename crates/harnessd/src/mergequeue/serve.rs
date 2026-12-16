@@ -1265,6 +1265,10 @@ impl RepoQueue {
             started_ms,
             stop_by: String::new(),
             stop_why: String::new(),
+            owner: self.env.me.owner.clone(),
+            owner_pid: self.env.me.pid,
+            owner_host: self.env.me.host.clone(),
+            pid: 0,
         };
         // Published before the thread can finish: no reader sees a gate running unpublished, and no
         // stop can name a run that is not there yet.
@@ -1325,11 +1329,32 @@ impl RepoQueue {
             // Published for readers, and not work: the idle loop already looks for the gate's end
             // every 100 ms, and a pass that counted this ran back to back for the whole gate.
         }
+        self.store
+            .gate_pid_at(&self.key, &run_id, gate::running_pid(&self.key))?;
         // The row a reader sees must be THIS run's. A pass that finds nothing, or another run's row,
-        // puts its own back: the age a head draws is then this run's, never a predecessor's.
-        match self.store.live_gate(&self.key)? {
-            Some(live) if live.run_id == run_id => {}
-            _ => self.store.gate_began(&row)?,
+        // puts its own back - unless an operator stopped and cleared it, which stays cleared.
+        let live_now = self.store.live_gate(&self.key)?;
+        let mine = live_now.as_ref().is_some_and(|l| l.run_id == run_id);
+        let stopped = if mine {
+            None
+        } else {
+            self.store
+                .transitions("gate", &run_id)
+                .ok()
+                .and_then(|ts| ts.into_iter().rev().find(|t| t.to_state == "stopped"))
+        };
+        if !mine && stopped.is_none() {
+            self.store.gate_began(&row)?;
+        }
+        if let Some(t) = stopped {
+            let words = format!("{STOPPED} by {}: {}", t.by, t.why);
+            let mut slot = self.slot();
+            if let Some(g) = slot.as_mut() {
+                g.stop = Some(words.clone());
+                g.cancel.store(true, Ordering::Relaxed);
+            }
+            eprintln!("  merge queue: {}: {words}; the gate is killed", self.key);
+            return Ok(true);
         }
         if asked {
             return Ok(worked);
@@ -1449,12 +1474,22 @@ impl RepoQueue {
         let Some(live) = self.store.live_gate(&self.key)? else {
             return Ok(());
         };
+        let lease = self.store.queue_lease(&self.key)?;
+        let gone = super::lease::gate_gone(&live, lease.as_ref(), gate::now_ms());
+        let words = match gone {
+            Some(_) => super::desk::gate_died_words(&live),
+            None => format!(
+                "the gate at {} died at step {} (its daemon is gone)",
+                super::desk::short_sha(&live.sha),
+                live.step
+            ),
+        };
         eprintln!(
-            "  merge queue: {}: the gate row on {} was published by a run that is over ({}); it is \
-             cleared",
+            "  merge queue: {}: {words}; the row on {} ({}) is cleared",
             self.key, live.sha, live.run_id
         );
-        self.gate_over(&live.run_id);
+        self.store
+            .gate_died(&self.key, &live.run_id, self.me(), &words, gate::now_ms())?;
         Ok(())
     }
 

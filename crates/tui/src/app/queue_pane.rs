@@ -632,6 +632,7 @@ fn gate_of(
         "bytes": g.log_bytes,
         "tail": cut(&g.tail, whole),
         "still_ms": since_ms.map_or(0, |at| now.saturating_sub(at)),
+        "died": g.died,
     })
 }
 

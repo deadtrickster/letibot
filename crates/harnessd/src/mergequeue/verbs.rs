@@ -7,8 +7,8 @@ use letibot_sessionlog::SessionEvent;
 
 use crate::slash::QueueScope;
 use letibot_tokencore::store::{
-    Approval, HealthState, MergeRow, MergeState, Move, ReviewKind, ReviewRow, ReviewState, Store,
-    TargetHealth,
+    Approval, HealthState, LiveGate, MergeRow, MergeState, Move, ReviewKind, ReviewRow,
+    ReviewState, Store, TargetHealth,
 };
 
 use super::gate::now_ms;
@@ -787,9 +787,46 @@ pub fn withdraw_by(
     }
 }
 
+/// Why a published gate row has no daemon behind it now, or `None` while its owner holds the lease.
+fn gate_gone_now(store: &Store, gate: &LiveGate) -> Option<String> {
+    let lease = store.queue_lease(&gate.repository).ok().flatten();
+    super::lease::gate_gone(gate, lease.as_ref(), now_ms())
+}
+
+/// Kill the gate's process group (on this box) and clear its row, recording what happened. A worker
+/// that still exists learns of the stop through the transition, so its verdict is `stopped`.
+fn stop_gate_now(
+    store: &Store,
+    gate: &LiveGate,
+    who: &str,
+    why: &str,
+    events: &dyn Fn(SessionEvent),
+) -> Result<String, String> {
+    if gate.host.starts_with("local") && gate.pid > 0 {
+        super::gate::kill_process_group(gate.pid);
+    }
+    if gate_gone_now(store, gate).is_some() {
+        let said = super::desk::gate_died_words(gate);
+        let full = format!("{said} ({why})");
+        store
+            .gate_died(&gate.repository, &gate.run_id, who, &full, now_ms())
+            .map_err(|e| e.to_string())?;
+        announce(events, "gate", &gate.run_id, "died", &said);
+        return Ok(said);
+    }
+    store
+        .gate_stopped(&gate.repository, &gate.run_id, who, why, now_ms())
+        .map_err(|e| e.to_string())?;
+    let said = format!("{} by {who}: {why}", super::serve::STOPPED);
+    announce(events, "gate", &gate.run_id, "stopped", &said);
+    Ok(format!(
+        "the gate of {} is stopped and its row cleared: {said}",
+        gate.repository
+    ))
+}
+
 /// Stop the gate this repository is running - `queue`'s `stop`, and what withdrawing a gated row does
-/// first. The worker notices on its next pass, kills the run, and the verdict it applies is `stopped`:
-/// the rows go back in line, with this request's words on them.
+/// first. A real step group is killed and the row cleared; a worker-driven gate is asked to stop.
 pub fn stop_by(
     store: &Store,
     repository: &str,
@@ -804,6 +841,11 @@ pub fn stop_by(
         ));
     };
     may_stop(store, &gate, who)?;
+    // A dead row is cleared here; a live one with a spawned step group is killed and cleared too.
+    if gate_gone_now(store, &gate).is_some() || gate.pid > 0 {
+        let said = stop_gate_now(store, &gate, who, why, events)?;
+        return Ok(format!("{said}; the row is cleared"));
+    }
     if gate.stopping() {
         return Err(format!(
             "{} already asked this gate to stop ({}), and its worker has not killed it yet",
@@ -928,15 +970,37 @@ pub fn reset_by(
     who: &str,
     events: &dyn Fn(SessionEvent),
 ) -> Result<String, String> {
-    if let Some(id) = id {
-        return restart_by(store, id, who, events);
+    let (mut out, scope) = if let Some(id) = id {
+        let said = restart_by(store, id, who, events)?;
+        let repo = repository
+            .map(str::to_string)
+            .or_else(|| row_repository(store, id));
+        (said, repo)
+    } else {
+        let ids = parked(store, repository)?;
+        let n = ids
+            .iter()
+            .filter(|id| restart_by(store, id, who, events).is_ok())
+            .count();
+        (
+            format!("{n} parked row(s) restarted"),
+            repository.map(str::to_string),
+        )
+    };
+    // Reset is also the operator's way out of a gate that is stuck or whose daemon died: kill its
+    // process group where it is on this box and clear the published row.
+    let mut stopped: Vec<String> = Vec::new();
+    for gate in store.live_gates().map_err(|e| e.to_string())? {
+        if scope.as_deref().is_some_and(|r| r != gate.repository) {
+            continue;
+        }
+        may_stop(store, &gate, who)?;
+        stopped.push(stop_gate_now(store, &gate, who, "reset", events)?);
     }
-    let ids = parked(store, repository)?;
-    let n = ids
-        .iter()
-        .filter(|id| restart_by(store, id, who, events).is_ok())
-        .count();
-    Ok(format!("{n} parked row(s) restarted"))
+    for s in stopped {
+        out.push_str(&format!("; {s}"));
+    }
+    Ok(out)
 }
 
 /// `/queue clean [ID]` - withdraw one parked row, or every one in `repository` (`None`: every
@@ -1607,6 +1671,14 @@ mod tests {
         let dir = TempDir::new("verbs-target-gate");
         let store = Store::open(&dir.0.join("sessions.db")).unwrap();
         store
+            .acquire_queue_lease(
+                "/r",
+                crate::mergequeue::lease::this_daemon(),
+                now_ms(),
+                crate::mergequeue::lease::LEASE_TTL_MS,
+            )
+            .unwrap();
+        store
             .set_target_health(
                 &TargetHealth {
                     repository: "/r".into(),
@@ -1637,6 +1709,10 @@ mod tests {
                 started_ms: 1,
                 stop_by: String::new(),
                 stop_why: String::new(),
+                owner: crate::mergequeue::lease::this_daemon().owner.clone(),
+                owner_pid: crate::mergequeue::lease::this_daemon().pid,
+                owner_host: crate::mergequeue::lease::this_daemon().host.clone(),
+                pid: 0,
             })
             .unwrap();
         let refused = stop_by(&store, "/r", "agent:s-other", "not mine", &|_| {})
@@ -1755,5 +1831,110 @@ mod tests {
             Some(head.as_str()),
             "the branch stays where it is"
         );
+    }
+
+    /// R566: the stop verb kills a live gate process group and clears its row.
+    #[test]
+    fn stop_kills_a_live_fake_gate_process_and_clears_the_row() {
+        use std::os::unix::process::CommandExt;
+        let dir = TempDir::new("verbs-stop-kill");
+        let store = Store::open(&dir.0.join("sessions.db")).unwrap();
+        store
+            .acquire_queue_lease(
+                "/r",
+                crate::mergequeue::lease::this_daemon(),
+                now_ms(),
+                crate::mergequeue::lease::LEASE_TTL_MS,
+            )
+            .unwrap();
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .process_group(0)
+            .spawn()
+            .expect("the fake gate process starts");
+        let pid = child.id();
+        store
+            .gate_began(&LiveGate {
+                repository: "/r".into(),
+                run_id: "deadbeef-1".into(),
+                kind: "target".into(),
+                target: "main".into(),
+                entry: String::new(),
+                sha: "deadbeefcafe".into(),
+                host: "local".into(),
+                dir: "/w/target".into(),
+                step: 4,
+                of_step: 7,
+                command: "cargo test".into(),
+                step_ms: 1,
+                started_ms: 1,
+                stop_by: String::new(),
+                stop_why: String::new(),
+                owner: crate::mergequeue::lease::this_daemon().owner.clone(),
+                owner_pid: crate::mergequeue::lease::this_daemon().pid,
+                owner_host: crate::mergequeue::lease::this_daemon().host.clone(),
+                pid,
+            })
+            .unwrap();
+
+        let said = stop_by(&store, "/r", "operator:s-op", "the build thrashes", &|_| {})
+            .expect("the stop verb");
+        assert!(said.contains("stopped"), "{said}");
+        assert_eq!(store.live_gate("/r").unwrap(), None, "the row is cleared");
+        assert!(
+            !crate::mergequeue::lease::process_alive(pid),
+            "the fake gate process was killed"
+        );
+        let _ = child.wait();
+    }
+
+    /// R566: the operator's reset also clears a dead gate row whose process group still lives,
+    /// after killing that group - what `/queue reset` could not do before.
+    #[test]
+    fn reset_clears_a_dead_gate_row_and_kills_its_process_group() {
+        use std::os::unix::process::CommandExt;
+        let dir = TempDir::new("verbs-reset-dead-gate");
+        let store = Store::open(&dir.0.join("sessions.db")).unwrap();
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .process_group(0)
+            .spawn()
+            .expect("the fake gate process starts");
+        let pid = child.id();
+        store
+            .gate_began(&LiveGate {
+                repository: "/r".into(),
+                run_id: "deadbeef-2".into(),
+                kind: "target".into(),
+                target: "main".into(),
+                entry: String::new(),
+                sha: "deadbeefcafe".into(),
+                host: "local".into(),
+                dir: "/w/target".into(),
+                step: 4,
+                of_step: 7,
+                command: "cargo test".into(),
+                step_ms: 1,
+                started_ms: 1,
+                stop_by: String::new(),
+                stop_why: String::new(),
+                owner: "lab2x1/4000000/0".into(),
+                owner_pid: 4_000_000,
+                owner_host: crate::mergequeue::lease::this_daemon().host.clone(),
+                pid,
+            })
+            .unwrap();
+
+        let said = reset_by(&store, None, Some("/r"), "operator:s-op", &|_| {}).expect("reset");
+        assert!(
+            said.contains("died at step 4 (its daemon is gone)"),
+            "{said}"
+        );
+        assert_eq!(store.live_gate("/r").unwrap(), None, "the row is cleared");
+        assert!(
+            !crate::mergequeue::lease::process_alive(pid),
+            "the fake gate process was killed"
+        );
+        let _ = child.wait();
     }
 }

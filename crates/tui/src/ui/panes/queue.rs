@@ -387,6 +387,12 @@ pub(crate) fn gate_running_words(sha: &str, for_ms: u64) -> String {
     format!("gate running on {short} for {}m", for_ms / 60_000)
 }
 
+/// The phrase a head draws for a gate_live row whose daemon is gone.
+pub(crate) fn gate_died_words(sha: &str, step: usize) -> String {
+    let short: String = sha.chars().take(12).collect();
+    format!("the gate at {short} died at step {step} (its daemon is gone)")
+}
+
 /// The gate each repository is running (one at a time) - what its queued landings wait for.
 /// The store has it: a `gating` target since its `checked_ms`, or a `gating` landing since its
 /// `state_ms`, rebased.
@@ -396,17 +402,19 @@ pub(crate) fn gates_running(
 ) -> std::collections::HashMap<&str, String> {
     let mut out = std::collections::HashMap::new();
     for t in q.targets.iter().filter(|t| t.state == "gating") {
-        out.insert(
-            t.repository.as_str(),
-            gate_running_words(&t.sha, now.saturating_sub(t.checked_ms)),
-        );
+        let words = match t.running_gate.as_ref().filter(|g| g.died) {
+            Some(g) => gate_died_words(&t.sha, g.step),
+            None => gate_running_words(&t.sha, now.saturating_sub(t.checked_ms)),
+        };
+        out.insert(t.repository.as_str(), words);
     }
     for m in q.merges.iter().filter(|m| m.state == "gating") {
         if let Some(sha) = m.rebased_sha.as_deref() {
-            out.insert(
-                m.repository.as_str(),
-                gate_running_words(sha, now.saturating_sub(m.state_ms)),
-            );
+            let words = match m.running_gate.as_ref().filter(|g| g.died) {
+                Some(g) => gate_died_words(sha, g.step),
+                None => gate_running_words(sha, now.saturating_sub(m.state_ms)),
+            };
+            out.insert(m.repository.as_str(), words);
         }
     }
     out

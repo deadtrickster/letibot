@@ -2486,6 +2486,10 @@ fn a_published_gate_row_nobody_is_running_is_cleared() {
             started_ms: 1,
             stop_by: String::new(),
             stop_why: String::new(),
+            owner: String::new(),
+            owner_pid: 0,
+            owner_host: String::new(),
+            pid: 0,
         })
         .unwrap();
     let q = w.worker(Arc::new(GreenGate), "a");

@@ -334,6 +334,8 @@ struct Running {
     of: usize,
     started_ms: u64,
     log: PathBuf,
+    /// The process group of the step, once it has spawned.
+    pid: u32,
 }
 
 /// Every landing worktree a gate is (or was last) running in - one process-wide list, because the
@@ -373,8 +375,29 @@ pub(super) fn watch_step(worktree: &Path, command: &str, step: usize, of: usize,
             of,
             started_ms: now_ms(),
             log: log.to_path_buf(),
+            pid: 0,
         });
     }
+}
+
+/// Publish the process group the step now owns, so a stop from another process can kill it.
+pub(super) fn watch_pid(worktree: &Path, pid: u32) {
+    let mut all = watched();
+    if let Some(w) = all.iter_mut().find(|w| w.worktree == worktree) {
+        if let Some(step) = w.step.as_mut() {
+            step.pid = pid;
+        }
+    }
+}
+
+/// The process group of the step `repository` is running now, or 0 when it is between steps.
+pub fn running_pid(repository: &str) -> u32 {
+    let all = watched();
+    all.iter()
+        .find(|w| w.repository == repository)
+        .and_then(|w| w.step.as_ref())
+        .map(|r| r.pid)
+        .unwrap_or(0)
 }
 
 /// The step ended (however it ended) - the worktree has no step running any more.
@@ -1726,6 +1749,7 @@ fn run_step(
         }
     };
     let pgid = child.id() as i32;
+    watch_pid(worktree, pgid as u32);
     let kill = |child: &mut std::process::Child| kill_group(pgid, child, scope.as_ref());
     // The first poke lands with the spawn, so the window the watchdog counts starts now and not a
     // tick from now. A step whose owner is killed here is ended by the watchdog a window later.
@@ -1810,6 +1834,45 @@ fn no_core_dumps(cmd: &mut Command) {
             Ok(())
         });
     }
+}
+
+/// Kill another process's step group: `SIGTERM`, up to two seconds, then `SIGKILL`. Falls back to
+/// the leader's own pid when it was never its own group leader.
+pub fn kill_process_group(pid: u32) {
+    if pid == 0 || pid == std::process::id() {
+        return;
+    }
+    let pgid = pid as i32;
+    // SAFETY: `killpg` with a pid a gate recorded for its own step; a gone group answers ESRCH.
+    let term = unsafe { libc::killpg(pgid, libc::SIGTERM) };
+    if term != 0 {
+        unsafe {
+            libc::kill(pgid, libc::SIGTERM);
+        }
+    }
+    let until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < until && !group_gone(pid) {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    if group_gone(pid) {
+        return;
+    }
+    let kill = unsafe { libc::killpg(pgid, libc::SIGKILL) };
+    if kill != 0 {
+        unsafe {
+            libc::kill(pgid, libc::SIGKILL);
+        }
+    }
+    std::thread::sleep(Duration::from_millis(100));
+}
+
+fn group_gone(pid: u32) -> bool {
+    let leader = letibot_tools::exec::procs::read(pid);
+    if leader.is_some_and(|p| p.state != 'Z') {
+        return false;
+    }
+    // The leader is gone or a zombie; a survivor in its group still answers `killpg 0`.
+    (unsafe { libc::killpg(pid as i32, 0) }) != 0
 }
 
 /// `SIGTERM` to the whole group, five seconds, then `SIGKILL` - and `cgroup.kill` on the step's

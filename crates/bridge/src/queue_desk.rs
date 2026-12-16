@@ -153,8 +153,8 @@ fn row_status(store: &Store, repo: &str, id: &str) -> Result<Value, String> {
 /// The verb tool's name.
 pub const VERB_TOOL: &str = "leticode_queue_verb";
 
-const VERBS: [&str; 7] = [
-    "approve", "restart", "veto", "rm", "reset", "clean", "regate",
+const VERBS: [&str; 8] = [
+    "approve", "restart", "veto", "rm", "reset", "clean", "regate", "stop",
 ];
 
 /// The verb tool's schema, for `tools/list`.
@@ -219,6 +219,10 @@ pub fn verb_call(bridge: &Bridge, args: &Value) -> Result<Value, String> {
         Some("regate") => {
             let (repo, target) = desk::resolve(&folder, None, arg(args, "target"))?;
             verbs::regate(&store, &repo, &target, &who, &quiet)?
+        }
+        Some("stop") => {
+            let why = arg(args, "why").unwrap_or("stopped by the operator");
+            verbs::stop_by(&store, &repo, &who, why, &quiet)?
         }
         Some(other) => {
             return Err(format!(

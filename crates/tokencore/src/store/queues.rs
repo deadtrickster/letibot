@@ -163,7 +163,11 @@ CREATE TABLE IF NOT EXISTS gate_live (
     step_ms     INTEGER NOT NULL DEFAULT 0,
     started_ms  INTEGER NOT NULL,
     stop_by     TEXT NOT NULL DEFAULT '',
-    stop_why    TEXT NOT NULL DEFAULT ''
+    stop_why    TEXT NOT NULL DEFAULT '',
+    owner       TEXT NOT NULL DEFAULT '',
+    owner_pid   INTEGER NOT NULL DEFAULT 0,
+    owner_host  TEXT NOT NULL DEFAULT '',
+    pid         INTEGER NOT NULL DEFAULT 0
 );
 "#;
 
@@ -560,6 +564,12 @@ pub struct LiveGate {
     /// Who asked for this gate to be stopped, and why - empty until somebody does.
     pub stop_by: String,
     pub stop_why: String,
+    /// The daemon that published this row: its lease owner identity, pid and host.
+    pub owner: String,
+    pub owner_pid: u32,
+    pub owner_host: String,
+    /// The process group of the step running now, where the gate runs on this box.
+    pub pid: u32,
 }
 
 impl LiveGate {
@@ -823,6 +833,32 @@ fn merge_from_row(r: &rusqlite::Row) -> rusqlite::Result<Result<MergeRow>> {
         })
     })();
     Ok(row)
+}
+
+const LIVE_GATE_COLUMNS: &str = "repository, run_id, kind, target, entry, sha, host, dir, step, of_step, command, step_ms, started_ms, stop_by, stop_why, owner, owner_pid, owner_host, pid";
+
+fn live_gate_from_row(r: &rusqlite::Row) -> rusqlite::Result<LiveGate> {
+    Ok(LiveGate {
+        repository: r.get(0)?,
+        run_id: r.get(1)?,
+        kind: r.get(2)?,
+        target: r.get(3)?,
+        entry: r.get(4)?,
+        sha: r.get(5)?,
+        host: r.get(6)?,
+        dir: r.get(7)?,
+        step: ms(r.get(8)?) as usize,
+        of_step: ms(r.get(9)?) as usize,
+        command: r.get(10)?,
+        step_ms: ms(r.get(11)?),
+        started_ms: ms(r.get(12)?),
+        stop_by: r.get(13)?,
+        stop_why: r.get(14)?,
+        owner: r.get(15)?,
+        owner_pid: r.get::<_, i64>(16)?.max(0) as u32,
+        owner_host: r.get(17)?,
+        pid: r.get::<_, i64>(18)?.max(0) as u32,
+    })
 }
 
 fn lease_from_row(r: &rusqlite::Row) -> rusqlite::Result<QueueLease> {
@@ -1691,6 +1727,38 @@ impl Store {
                     &me.owner,
                     &why,
                 )?;
+                // One lease, one gate: a gate_live row another daemon left is a gate whose daemon
+                // is gone, and the new holder reaps it before anything can read it as running.
+                let stale: Option<LiveGate> = tx
+                    .query_row(
+                        &format!(
+                            "SELECT {LIVE_GATE_COLUMNS} FROM gate_live WHERE repository = ?1"
+                        ),
+                        params![repository],
+                        live_gate_from_row,
+                    )
+                    .optional()?;
+                if let Some(g) = stale.filter(|g| g.owner != me.owner) {
+                    tx.execute(
+                        "DELETE FROM gate_live WHERE repository = ?1 AND run_id = ?2",
+                        params![repository, g.run_id],
+                    )?;
+                    let short: String = g.sha.chars().take(12).collect();
+                    record(
+                        tx,
+                        "gate",
+                        &g.run_id,
+                        repository,
+                        Some("running"),
+                        "died",
+                        now_ms,
+                        &me.owner,
+                        &format!(
+                            "the gate at {short} died at step {} (its daemon is gone)",
+                            g.step
+                        ),
+                    )?;
+                }
             }
             Ok(LeaseOutcome::Held { previous })
         })
@@ -1781,6 +1849,17 @@ impl Store {
             .query_map([], lease_from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    pub fn queue_lease(&self, repository: &str) -> Result<Option<QueueLease>> {
+        Ok(self
+            .conn()
+            .query_row(
+                &format!("SELECT {LEASE_COLUMNS} FROM queue_lease WHERE repository = ?1"),
+                params![repository],
+                lease_from_row,
+            )
+            .optional()?)
     }
 
     /// Recovery, and only the recovery a lease entitles: rows of `repository` that an owner other
@@ -1941,14 +2020,18 @@ impl Store {
     pub fn gate_began(&self, g: &LiveGate) -> Result<()> {
         self.exec(
             "INSERT INTO gate_live (repository, run_id, kind, target, entry, sha, host, dir, step,
-                 of_step, command, step_ms, started_ms, stop_by, stop_why)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, '', '')
+                 of_step, command, step_ms, started_ms, stop_by, stop_why, owner, owner_pid,
+                 owner_host, pid)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, '', '', ?14, ?15,
+                 ?16, ?17)
              ON CONFLICT(repository) DO UPDATE SET run_id = excluded.run_id, kind = excluded.kind,
                  target = excluded.target, entry = excluded.entry, sha = excluded.sha,
                  host = excluded.host, dir = excluded.dir, step = excluded.step,
                  of_step = excluded.of_step, command = excluded.command,
                  step_ms = excluded.step_ms, started_ms = excluded.started_ms,
-                 stop_by = '', stop_why = ''",
+                 stop_by = '', stop_why = '', owner = excluded.owner,
+                 owner_pid = excluded.owner_pid, owner_host = excluded.owner_host,
+                 pid = excluded.pid",
             params![
                 g.repository,
                 g.run_id,
@@ -1963,7 +2046,20 @@ impl Store {
                 g.command,
                 g.step_ms as i64,
                 g.started_ms as i64,
+                g.owner,
+                g.owner_pid as i64,
+                g.owner_host,
+                g.pid as i64,
             ],
+        )?;
+        Ok(())
+    }
+
+    /// The process group of the step a run is on: recorded while it runs, and cleared when the step ends.
+    pub fn gate_pid_at(&self, repository: &str, run_id: &str, pid: u32) -> Result<()> {
+        self.exec(
+            "UPDATE gate_live SET pid = ?3 WHERE repository = ?1 AND run_id = ?2",
+            params![repository, run_id, pid as i64],
         )?;
         Ok(())
     }
@@ -2007,31 +2103,13 @@ impl Store {
     /// on another machine is a thing a person can see rather than a sentence in a log.
     pub fn live_gates(&self) -> Result<Vec<LiveGate>> {
         let conn = self.conn();
-        let mut st = conn.prepare(
-            "SELECT repository, run_id, kind, target, entry, sha, host, dir, step, of_step,
-                    command, step_ms, started_ms, stop_by, stop_why
-               FROM gate_live ORDER BY started_ms, repository",
-        )?;
-        let rows = st.query_map([], |r| {
-            Ok(LiveGate {
-                repository: r.get(0)?,
-                run_id: r.get(1)?,
-                kind: r.get(2)?,
-                target: r.get(3)?,
-                entry: r.get(4)?,
-                sha: r.get(5)?,
-                host: r.get(6)?,
-                dir: r.get(7)?,
-                step: ms(r.get(8)?) as usize,
-                of_step: ms(r.get(9)?) as usize,
-                command: r.get(10)?,
-                step_ms: ms(r.get(11)?),
-                started_ms: ms(r.get(12)?),
-                stop_by: r.get(13)?,
-                stop_why: r.get(14)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let mut st = conn.prepare(&format!(
+            "SELECT {LIVE_GATE_COLUMNS} FROM gate_live ORDER BY started_ms, repository"
+        ))?;
+        let rows = st
+            .query_map([], live_gate_from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     /// The gate this repository is running, as its worker published it.
@@ -2039,31 +2117,67 @@ impl Store {
         Ok(self
             .conn()
             .query_row(
-                "SELECT repository, run_id, kind, target, entry, sha, host, dir, step, of_step,
-                     command, step_ms, started_ms, stop_by, stop_why
-                   FROM gate_live WHERE repository = ?1",
+                &format!("SELECT {LIVE_GATE_COLUMNS} FROM gate_live WHERE repository = ?1"),
                 params![repository],
-                |r| {
-                    Ok(LiveGate {
-                        repository: r.get(0)?,
-                        run_id: r.get(1)?,
-                        kind: r.get(2)?,
-                        target: r.get(3)?,
-                        entry: r.get(4)?,
-                        sha: r.get(5)?,
-                        host: r.get(6)?,
-                        dir: r.get(7)?,
-                        step: ms(r.get(8)?) as usize,
-                        of_step: ms(r.get(9)?) as usize,
-                        command: r.get(10)?,
-                        step_ms: ms(r.get(11)?),
-                        started_ms: ms(r.get(12)?),
-                        stop_by: r.get(13)?,
-                        stop_why: r.get(14)?,
-                    })
-                },
+                live_gate_from_row,
             )
             .optional()?)
+    }
+
+    /// Reap a gate row whose daemon is gone, and record the death in the history. `false` when the
+    /// row was already gone or is another run's.
+    pub fn gate_died(
+        &self,
+        repository: &str,
+        run_id: &str,
+        by: &str,
+        why: &str,
+        now_ms: u64,
+    ) -> Result<bool> {
+        self.reap_gate_row(repository, run_id, by, "died", why, now_ms)
+    }
+
+    /// Reap a gate row an operator stopped, and record that in the history.
+    pub fn gate_stopped(
+        &self,
+        repository: &str,
+        run_id: &str,
+        by: &str,
+        why: &str,
+        now_ms: u64,
+    ) -> Result<bool> {
+        self.reap_gate_row(repository, run_id, by, "stopped", why, now_ms)
+    }
+
+    fn reap_gate_row(
+        &self,
+        repository: &str,
+        run_id: &str,
+        by: &str,
+        to_state: &str,
+        why: &str,
+        now_ms: u64,
+    ) -> Result<bool> {
+        self.write_tx(|tx| {
+            let n = tx.execute(
+                "DELETE FROM gate_live WHERE repository = ?1 AND run_id = ?2",
+                params![repository, run_id],
+            )?;
+            if n == 1 {
+                record(
+                    tx,
+                    "gate",
+                    run_id,
+                    repository,
+                    Some("running"),
+                    to_state,
+                    now_ms,
+                    by,
+                    why,
+                )?;
+            }
+            Ok(n == 1)
+        })
     }
 
     /// Ask the gate `run_id` to stop - `false` when that run is over and no such gate is running, which
