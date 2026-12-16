@@ -276,8 +276,15 @@ impl PrefillWatch {
                 remember(&door, decided);
                 (decided, seed)
             } else if stream_only {
-                // The stream carries the prefill bar; poll only for the queue before it opens.
-                if round.streamed.load(Ordering::SeqCst) || round.progress.load(Ordering::SeqCst) {
+                // A door whose stream carries the bar is never polled while its stream is alive:
+                // it gets six of its own poll intervals of total silence before the queue is asked.
+                // A door that answers on its stream has spoken long before that, and only a door
+                // holding the request for a free slot - the single-slot llama-server - sends no
+                // byte at all until one is free, so the depth still comes before the first token.
+                // The grace is in poll intervals, so a tighter cadence does not wait seconds for
+                // the first question.
+                let grace = (every * 6).min(Duration::from_secs(6));
+                if !silent_for(&flag, &round, grace) {
                     return;
                 }
                 (queue_plan_of(&door, &ep), None)
@@ -413,6 +420,25 @@ impl PrefillWatch {
         {
             demote(door);
         }
+    }
+}
+
+/// Whether the stream stayed silent for `grace`: `false` the moment a delta, a progress frame or
+/// the round's end arrives first, so the wait ends as soon as the door speaks.
+fn silent_for(flag: &AtomicBool, round: &Round, grace: Duration) -> bool {
+    let until = Instant::now() + grace;
+    loop {
+        if round.streamed.load(Ordering::SeqCst)
+            || round.progress.load(Ordering::SeqCst)
+            || flag.load(Ordering::SeqCst)
+        {
+            return false;
+        }
+        let now = Instant::now();
+        if now >= until {
+            return true;
+        }
+        std::thread::sleep((until - now).min(Duration::from_millis(10)));
     }
 }
 
