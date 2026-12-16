@@ -62,7 +62,7 @@ pub(crate) struct SwitchFacts {
 #[derive(Debug)]
 pub(crate) enum Asked {
     /// A card is up for `target`: a second ask waits for the first to be answered.
-    Open { target: String },
+    Open { target: String, line: String },
     /// A shortcut's line the turn has not read yet, `now` or `next-round`: resolved where it is applied.
     Line { line: String, when: SwitchWhen },
     /// A card answered. The choice is resolved here, since the card's costs needed it.
@@ -130,6 +130,12 @@ pub(crate) struct SwitchAsk {
     /// cannot see that field, and a line coming off must put the pended row back rather than leave
     /// the key empty - the two facts are one key (R537).
     pended: Mutex<Option<letibot_sessionlog::protocol::SettingRow>>,
+    /// The open card's target a shortcut promoted from its turn-end default, for the sentence
+    /// naming the promotion (R500's default is not stored until the turn reads the shortcut).
+    promoted: Mutex<Option<String>>,
+    /// A shortcut line the steering poll already said in `model_switch_pending`, so the turn's
+    /// later reading of the same line does not say it twice.
+    warned_line: Mutex<Option<(String, SwitchWhen)>>,
 }
 
 impl SwitchAsk {
@@ -152,7 +158,56 @@ impl SwitchAsk {
             registry,
             wrote: Mutex::new(None),
             pended: Mutex::new(None),
+            promoted: Mutex::new(None),
+            warned_line: Mutex::new(None),
         }
+    }
+
+    /// Remember that `target` for `when` was already said, by the steering poll.
+    pub(crate) fn note_line_warned(&self, target: &str, when: SwitchWhen) {
+        *self.warned_line.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((target.to_string(), when));
+    }
+
+    /// Whether this line was already said, taken once.
+    pub(crate) fn take_line_warned(&self, target: &str, when: SwitchWhen) -> bool {
+        let mut g = self.warned_line.lock().unwrap_or_else(|e| e.into_inner());
+        match g.as_ref() {
+            Some((t, w)) if t == target && *w == when => {
+                g.take();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// What answers now, as the card's sentence names it.
+    pub(crate) fn now_name(&self) -> String {
+        self.facts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|f| f.now.clone())
+            .unwrap_or_else(|| "the model this turn started on".into())
+    }
+
+    /// An open card the turn ended under: its line, taken so the end can apply the default.
+    pub(crate) fn take_open_default(&self) -> Option<String> {
+        let mut g = self.lock();
+        if matches!(g.as_ref(), Some(Asked::Open { .. })) {
+            if let Some(Asked::Open { line, .. }) = g.take() {
+                return Some(line);
+            }
+        }
+        None
+    }
+
+    /// The open target a shortcut promoted from the turn-end default, taken once.
+    pub(crate) fn take_promoted(&self) -> Option<String> {
+        self.promoted
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
     }
 
     /// The row a switch pended at a boundary stands for, as the harness just published it (`None`
@@ -226,6 +281,14 @@ impl SwitchAsk {
         }
     }
 
+    /// Whether an answer or shortcut is waiting to be read, without taking an open card.
+    pub(crate) fn has_answer(&self) -> bool {
+        matches!(
+            self.lock().as_ref(),
+            Some(Asked::Answered { .. } | Asked::Line { .. } | Asked::Cancelled { .. })
+        )
+    }
+
     /// Whether a cancel for the switch is waiting to be heard; taken by the poll that hears it.
     pub(crate) fn take_abort(&self) -> bool {
         self.abort.swap(false, Ordering::SeqCst)
@@ -261,7 +324,12 @@ impl SwitchAsk {
     /// the one rule every switch goes through. `Open`, an empty cell and the card's CANCEL answer
     /// `None` - a cancel is no switch, and the turn asks for it by name first.
     pub(crate) fn resolve(&self) -> Option<Result<AskedSwitch, String>> {
-        if matches!(*self.lock(), Some(Asked::Cancelled { .. })) {
+        // An open card or a cancel is not a switch: leave the cell as it is, so a boundary does
+        // not consume the card the person is still looking at.
+        if !matches!(
+            self.lock().as_ref(),
+            Some(Asked::Answered { .. } | Asked::Line { .. })
+        ) {
             return None;
         }
         let taken = self.lock().take()?;
@@ -313,7 +381,20 @@ impl SwitchAsk {
 
     /// A shortcut's line taken by the steering poll, which cannot resolve it: left for the turn.
     pub(crate) fn stash_line(&self, line: String, when: SwitchWhen) {
-        *self.lock() = Some(Asked::Line { line, when });
+        let target = line
+            .split_whitespace()
+            .nth(1)
+            .unwrap_or_default()
+            .to_string();
+        {
+            let mut g = self.lock();
+            if let Some(Asked::Open { target: open, .. }) = g.as_ref()
+                && *open == target
+            {
+                *self.promoted.lock().unwrap_or_else(|e| e.into_inner()) = Some(open.clone());
+            }
+            *g = Some(Asked::Line { line, when });
+        }
         self.sync_pending_row(true);
         if when == SwitchWhen::Now {
             self.abort.store(true, Ordering::SeqCst);
@@ -339,7 +420,7 @@ impl SwitchAsk {
         {
             let mut g = self.lock();
             match g.as_ref() {
-                Some(Asked::Open { target: open }) => {
+                Some(Asked::Open { target: open, .. }) => {
                     return Err(format!(
                         "a card is already asking when to switch to {open}; answer it - this line \
                          changed nothing"
@@ -356,6 +437,7 @@ impl SwitchAsk {
             }
             *g = Some(Asked::Open {
                 target: target.clone(),
+                line: line.clone(),
             });
         }
         let (ask, hub) = (self.clone(), hub.clone());
@@ -561,6 +643,11 @@ fn the_ask(ask: Arc<SwitchAsk>, hub: Arc<Hub>, line: String, between_turns: bool
             }),
         ),
         Err(e) => {
+            // A card cancelled by a stop was never answered: leave the open cell for the turn's
+            // end to apply its turn-end default instead of silently dropping the line.
+            if matches!(e, AskError::Unanswered(_)) {
+                return;
+            }
             ask.clear();
             hub.warn(
                 "model_switch_not_asked",
@@ -966,12 +1053,13 @@ impl Harness {
             // Both moments are "not this boundary": a turn's end and a fold are each later than the
             // round the answer is read at, so neither is made here. `pend_switch_at` keeps the
             // moment, which is what decides which of the two doors takes it.
-            self.pend_switch_at(asked.choice, asked.target, asked.when);
+            let said = self.switch_ask.take_line_warned(&asked.target, asked.when);
+            self.pend_switch_at_said(asked.choice, asked.target, asked.when, !said);
             return Ok(true);
         }
         let target = asked.target.clone();
         // A switch already waiting for another moment is PROMOTED, and said once, here.
-        let promoted = match self.pending_switch.take() {
+        let mut promoted = match self.pending_switch.take() {
             Some(gone) if gone.model == target && gone.when != asked.when => format!(
                 "the switch to {target} is promoted from {} to {}; ",
                 gone.when.word(),
@@ -981,6 +1069,16 @@ impl Harness {
             Some(gone) => format!("it replaces the switch to {}; ", gone.model),
             None => String::new(),
         };
+        if promoted.is_empty()
+            && matches!(how, ReadAs::Boundary | ReadAs::Cancelled)
+            && let Some(open) = self.switch_ask.take_promoted()
+            && open == target
+        {
+            promoted = format!(
+                "the switch to {target} is promoted from turn-end to {}; ",
+                asked.when.word()
+            );
+        }
         let said = match how {
             ReadAs::Cancelled => format!(
                 "the call in flight was cancelled for the switch to {target}, chosen by {}, and its \

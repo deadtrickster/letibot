@@ -4791,6 +4791,8 @@ impl Harness {
             pending_switch: None,
             providers_seen,
             switch_ask,
+            head_answers: Arc::new(std::sync::RwLock::new(head_slash::HeadAnswers::default())),
+            immediate_modes: Arc::new(Mutex::new(Vec::new())),
             turn_tools: None,
             // And no turn owed: only a fallback ever arms one.
             fallback_continuation: None,
@@ -4840,6 +4842,7 @@ impl Harness {
         };
         // The live door (R481) starts at the model this session opens on, before a switch moves it.
         h.note_the_model_door();
+        h.install_head_sink();
         h.announce_the_open(stale, stale_for_model);
         h.import_the_foreign_conversation();
         Ok(h)

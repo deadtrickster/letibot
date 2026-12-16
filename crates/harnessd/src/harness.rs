@@ -582,6 +582,12 @@ pub struct Harness {
     /// The one "when to switch?" a turn in flight may have open, and the cell its answer and the
     /// pending line's shortcuts reach the running turn through - see `harness::switch_ask`.
     switch_ask: Arc<SwitchAsk>,
+    /// Read-only verb answers refreshed whenever a fact they read moves, so the hub's immediate
+    /// handler can answer a head while this turn is blocked in a call or a card.
+    head_answers: Arc<std::sync::RwLock<head_slash::HeadAnswers>>,
+    /// Points `/mode` moved from the hub's immediate handler, to fold into this harness at its
+    /// next safe point: the gate and project row already moved at the door.
+    immediate_modes: Arc<Mutex<Vec<letibot_tools::mode::Mode>>>,
     /// A command file's `allowed-tools`, held to while the turn that file started runs.
     turn_tools: Option<crate::commands::ToolRules>,
     /// The turn the daemon owes after it moved this session off a model that was out: the notice that
@@ -1043,6 +1049,7 @@ impl Harness {
         let adjudicator = self.gate().describe();
         self.wiring.adjudicator = adjudicator;
         self.publish_settings();
+        self.refresh_head_answers();
         Ok(said)
     }
 
@@ -1987,6 +1994,7 @@ impl Harness {
         let adjudicator = self.gate().describe();
         self.wiring.adjudicator = adjudicator;
         self.publish_settings();
+        self.refresh_head_answers();
         Ok(said)
     }
 
@@ -2687,6 +2695,7 @@ mod error;
 mod door_limits;
 pub use door_limits::forget_daemon_wide_limits;
 pub(crate) mod guidance;
+mod head_slash;
 mod hub_io;
 // The harness's half of `pending_intent`: which rows deliver an intent, and the mark each carries.
 mod intents;

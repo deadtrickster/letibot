@@ -48,6 +48,8 @@ pub(crate) enum Waited {
     Out,
     Closed,
     Interrupted,
+    /// A switch answered while the ladder waited: the round is asked again on the new door.
+    Reask,
 }
 
 /// What a wait on a busy store leaves the write: take it again, leave it for the next store write
@@ -61,7 +63,7 @@ pub(crate) enum BusyWait {
 
 pub(crate) fn busy_after(w: Waited) -> BusyWait {
     match w {
-        Waited::Out => BusyWait::Again,
+        Waited::Out | Waited::Reask => BusyWait::Again,
         Waited::Interrupted => BusyWait::Leave,
         Waited::Closed => BusyWait::Gone,
     }
@@ -644,6 +646,7 @@ impl Harness {
     /// cannot inherit this one's clock. And this is where a switch the operator made during the turn
     /// takes effect, because every way out of a turn comes through here.
     pub fn end_turn_clock(&mut self) {
+        self.sync_immediate_modes();
         self.turn_began_ms = None;
         self.engine.turn_began_ms = None;
         // The turn the tail took is over - see the field. Cleared here rather than in `run_turn`
@@ -685,6 +688,29 @@ impl Harness {
         // called off and the door below has nothing to record. It is asked first because a cancel
         // is not a `SwitchWhen` and `resolve` refuses one.
         if self.the_switch_was_cancelled() {
+            return;
+        }
+        // A card nobody answered before the turn ended applies its turn-end default.
+        if let Some(line) = self.switch_ask.take_open_default() {
+            match crate::harness::switch_ask::resolve_line(
+                &line,
+                self.cfg.providers_file.as_deref(),
+            ) {
+                Ok((choice, target, false)) => {
+                    if self.pending_switch.is_none() {
+                        self.pending_switch =
+                            Some(PendingSwitch::at(choice, target, SwitchWhen::TurnEnd));
+                    }
+                }
+                Ok((_, _, true)) => {}
+                Err(why) => {
+                    self.hub.warn(
+                        "slash_refused",
+                        format!("/{}\n{why}", crate::slash::echo(&line)),
+                    );
+                }
+            }
+            self.switch_ask.stand_down();
             return;
         }
         let Some(Ok(asked)) = self.switch_ask.resolve() else {
@@ -2307,6 +2333,7 @@ impl Harness {
         // on the log when it asks for its turn. A no-op when `submit_items_then` started it, which is every other
         // door; a door that finds nothing to say must not start it at all.
         self.begin_turn_clock(letibot_sessionlog::event::now_ms());
+        self.sync_immediate_modes();
         self.follow_its_parent();
         let out = self.rounds();
         let (unread, left) = {
@@ -3256,6 +3283,7 @@ impl Harness {
         turn_id: &str,
         progress: &mut crate::progress::ProgressDetector,
     ) -> (Vec<TranscriptItem>, bool) {
+        self.sync_immediate_modes();
         // R458 (mac1 #4227): the ssh calls this session has already made, each with its
         // transcript row, so a `pgrep -f` that matches a client one of them left behind says
         // WHICH call it was (a `nohup` launcher lingers, and its argv is that call's operand).
@@ -3603,6 +3631,7 @@ impl Harness {
         // And the same for a door that was not there at all (R542).
         self.connect_ending = None;
         let outcome = loop {
+            self.sync_immediate_modes();
             // The operator's own line, answered before the attempt rather than after
             // it - the window they type in. What comes back says when the switch
             // takes; nothing about this attempt moves.
@@ -4029,8 +4058,8 @@ impl Harness {
                                 self.cfg.limit_retry_rounds,
                             ),
                         );
-                        match self.sleep_unless_closed(self.cfg.limit_retry_wait) {
-                            Waited::Out => {
+                        match self.wait_through_retry(self.cfg.limit_retry_wait) {
+                            Waited::Out | Waited::Reask => {
                                 ladder = letibot_http::retry::Ladder::new(
                                     letibot_http::retry::Policy::new(self.cfg.http_retries)
                                         .offline_for(self.cfg.http_offline_budget),
@@ -4111,8 +4140,8 @@ impl Harness {
                                     self.cfg.endpoint_waits.len(),
                                 ),
                             );
-                            match self.sleep_unless_closed(wait) {
-                                Waited::Out => {
+                            match self.wait_through_retry(wait) {
+                                Waited::Out | Waited::Reask => {
                                     ladder = letibot_http::retry::Ladder::new(
                                         letibot_http::retry::Policy::new(self.cfg.http_retries)
                                             .offline_for(self.cfg.http_offline_budget),
@@ -4258,8 +4287,15 @@ impl Harness {
             };
             // Nothing is published here: the wait is not news. The attempt that just failed moved the row
             // (`outage_failed`), and a row per attempt - three in three seconds for one endpoint - is the wall.
-            match self.sleep_unless_closed(wait) {
+            match self.wait_through_retry(wait) {
                 Waited::Out => {}
+                Waited::Reask => {
+                    ladder = letibot_http::retry::Ladder::new(
+                        letibot_http::retry::Policy::new(self.cfg.http_retries)
+                            .offline_for(self.cfg.http_offline_budget),
+                    );
+                    continue;
+                }
                 Waited::Closed => break Err(TurnFailure::Http(e)),
                 // The stop is the news, not the endpoint: the ladder stops where it is,
                 // since taking the round again spends another wait on an answer the person
@@ -4361,30 +4397,29 @@ impl Harness {
     }
 
     pub(crate) fn apply_queued_mode(&mut self) {
-        let Some(cmd) = self.hub.try_mode_command() else {
-            return;
-        };
-        let letibot_sessionlog::hub::CommandKind::Mode { name, consented } = &cmd.kind else {
-            return;
-        };
-        let mode = match letibot_tools::mode::Mode::parse(name) {
-            Ok(m) => m,
-            Err(e) => {
-                self.hub.warn("mode_unknown", e);
-                return;
-            }
-        };
-        match self.move_mode(mode, *consented) {
-            Ok(said) => {
-                let applied = self.cfg.mode;
-                self.hub
-                    .warn("mode_set", format!("{said}. {}", applied.summary));
-            }
-            Err(why) => {
-                self.hub.warn(
-                    "mode_set_refused",
-                    format!("this session stays at `{}`: {why}", self.cfg.mode.name),
-                );
+        while let Some(cmd) = self.hub.try_mode_command() {
+            let letibot_sessionlog::hub::CommandKind::Mode { name, consented } = &cmd.kind else {
+                continue;
+            };
+            let mode = match letibot_tools::mode::Mode::parse(name) {
+                Ok(m) => m,
+                Err(e) => {
+                    self.hub.warn("mode_unknown", e);
+                    continue;
+                }
+            };
+            match self.move_mode(mode, *consented) {
+                Ok(said) => {
+                    let applied = self.cfg.mode;
+                    self.hub
+                        .warn("mode_set", format!("{said}. {}", applied.summary));
+                }
+                Err(why) => {
+                    self.hub.warn(
+                        "mode_set_refused",
+                        format!("this session stays at `{}`: {why}", self.cfg.mode.name),
+                    );
+                }
             }
         }
     }
@@ -4396,6 +4431,12 @@ impl Harness {
     /// `pub(crate)` for one test's reason: a session forwards a model choice to each running child as a line in
     /// the child's queue, and the only door that proves the child reads the MOMENT out of it is this one.
     pub(crate) fn apply_queued_model(&mut self) -> bool {
+        self.apply_queued_model_in(false)
+    }
+
+    /// [`Harness::apply_queued_model`] with `plain_asks`: a plain person's `/models NAME` typed
+    /// while the retry ladder waits is a question too, not a silent pend for the turn's end.
+    pub(crate) fn apply_queued_model_in(&mut self, plain_asks: bool) -> bool {
         // A when-word read here has no call to wait for: `next-round` and `now` both stand at once,
         // and the caller checks the new window's wall. That is what `made` says.
         let mut made = false;
@@ -4404,17 +4445,31 @@ impl Harness {
                 continue;
             };
             let line = line.clone();
-            let when = match crate::slash::Slash::parse(&line) {
-                crate::slash::Slash::ModelsSet { when, .. } => when,
+            let parsed = crate::slash::Slash::parse(&line);
+            let when = match &parsed {
+                crate::slash::Slash::ModelsSet { when, .. } => *when,
                 _ => crate::slash::ModelsWhen::TurnEnd,
             };
+            let subagents = matches!(
+                &parsed,
+                crate::slash::Slash::ModelsSet {
+                    subagents: true,
+                    ..
+                }
+            );
+            let by = crate::nag_pause::NagBy::from_identity(&cmd.identity, &self.cfg.session_id);
             // The picker's `when` is a question, and the card is its reply: asked from its own
             // thread, since the question door blocks its caller until it is answered. The moment is
             // RESOLVED and RECORDED here, though, not left to the card: this door has `&mut self`,
             // so a conversation switch is pended for the turn's end before the card is posed, and a
             // line this turn would refuse is answered here rather than dropped (R500). The card's
             // answer, when one comes, promotes or replaces what stands.
-            if when == crate::slash::ModelsWhen::Ask {
+            let asks = when == crate::slash::ModelsWhen::Ask
+                || (plain_asks
+                    && when == crate::slash::ModelsWhen::Unasked
+                    && by == crate::nag_pause::NagBy::Operator
+                    && !subagents);
+            if asks {
                 match crate::harness::switch_ask::resolve_line(
                     &line,
                     self.cfg.providers_file.as_deref(),
@@ -5711,6 +5766,30 @@ impl Harness {
             // them waiting out a minute they had already given up on.
             if self.hub.has_queued_interrupt() {
                 return Waited::Interrupted;
+            }
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                return Waited::Out;
+            }
+            std::thread::sleep(slice.min(deadline - now));
+        }
+    }
+
+    /// The retry ladder's wait: the same stop and closure, and every head command queued in the
+    /// meantime is answered here, where the Harness is in hand. A switch that answers `now`
+    /// returns `Reask` so the round goes out on the new door without waiting out the rung.
+    fn wait_through_retry(&mut self, total: std::time::Duration) -> Waited {
+        let slice = std::time::Duration::from_millis(50);
+        let deadline = std::time::Instant::now() + total;
+        loop {
+            if self.hub.is_closed() {
+                return Waited::Closed;
+            }
+            if self.hub.has_queued_interrupt() {
+                return Waited::Interrupted;
+            }
+            if self.service_head_commands() {
+                return Waited::Reask;
             }
             let now = std::time::Instant::now();
             if now >= deadline {

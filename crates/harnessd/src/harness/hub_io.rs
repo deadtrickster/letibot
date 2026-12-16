@@ -286,6 +286,7 @@ impl HubSteering {
                         "model_switch_pending",
                         super::models::pending_said(&now, &target, moment),
                     );
+                    ask.note_line_warned(&target, moment);
                 }
             }
         }
@@ -363,6 +364,8 @@ impl SteeringSource for HubSteering {
         if let Some(urgent) = self.switch_asked() {
             return Some(urgent);
         }
+        // A verb the running turn will not act on now says so at once, not silence until the end.
+        super::head_slash::announce_deferred_slashes(&self.hub);
         // The head first: somebody is waiting on it. Steering-scoped, so a
         // compaction queued behind this turn stays queued for the worker - see
         // [`Hub::try_steering_command`].

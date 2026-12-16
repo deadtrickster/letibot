@@ -10,6 +10,7 @@ use letibot_flowy::{Seat, SeatState};
 use crate::config::ProviderConfig;
 
 /// One verb's outcome: lines for the head, and whether it worked.
+#[derive(Debug, Clone)]
 pub struct SlashReply {
     pub lines: Vec<String>,
     pub ok: bool,

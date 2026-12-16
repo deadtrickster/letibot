@@ -328,6 +328,13 @@ impl Reply {
     }
 }
 
+/// A head command the daemon can answer while a turn holds the session's own reader: the
+/// handler is offered a just-queued command and removes it from the queue when it answers.
+pub trait HeadCommandSink: Send + Sync {
+    /// Offer a queued command while a turn is running. True when this sink took and answered it.
+    fn offer(&self, cmd: &QueuedCommand) -> bool;
+}
+
 /// Where an answer goes when somebody is blocked waiting for it. The command queue is the wrong
 /// door: the thread that would drain it is the one blocked.
 pub trait AnswerSink: Send + Sync {
@@ -812,6 +819,8 @@ struct Inner {
     /// The metrics tap: the session's "now" for a mark, and the rows the hub already carries.
     /// See [`crate::metrics_tap`].
     tap: crate::metrics_tap::Tap,
+    /// Command ids already told they are waiting behind a turn, so one line is said once.
+    queued_said: std::collections::BTreeSet<String>,
 }
 
 /// How the daemon above a hub computes what the session is waiting on. A closure rather than a
@@ -956,6 +965,8 @@ pub struct Hub {
     /// too - the project's heads, not one session's - and the answer comes back through the
     /// asker's own sink.
     peers: Mutex<Option<Peers>>,
+    /// The daemon's handler for commands a running turn can answer without the session reader.
+    head_sink: Mutex<Option<Arc<dyn HeadCommandSink>>>,
 }
 
 impl Hub {
@@ -996,10 +1007,12 @@ impl Hub {
                 screens: HashMap::new(),
                 next_screen: 0,
                 tap: Default::default(),
+                queued_said: std::collections::BTreeSet::new(),
             }),
             cv: Condvar::new(),
             started_by_a_package: std::sync::atomic::AtomicBool::new(false),
             peers: Mutex::new(None),
+            head_sink: Mutex::new(None),
             owner: std::sync::atomic::AtomicU8::new(0),
             promote: Arc::new(Mutex::new(None)),
             run_interrupt: Arc::new(Mutex::new(None)),
@@ -2230,6 +2243,7 @@ impl Hub {
         // without ringing, and `None` here would be a value nothing ever reads.
         let ring: Option<(Arc<crate::registry::Bell>, String)>;
         let cancellation: Option<(Arc<dyn AnswerSink>, String)>;
+        let mut offered: Option<QueuedCommand> = None;
         // An answer that has a waiter comes out of the lock as `Err`, to be handed to the waiter
         // before anything is announced: the waiter's own word decides what the head is told.
         let frame = {
@@ -2554,14 +2568,21 @@ impl Hub {
             } else {
                 // An ask the take-back found still queued is not queued in its place either.
                 if !collapsed && off_queue.is_none() {
-                    g.commands.push_back(QueuedCommand {
+                    let q = QueuedCommand {
                         head_id: head_id.to_string(),
                         identity: identity.clone(),
                         client_request_id: client_request_id.clone(),
                         at_seq: actual,
                         enqueued_ms: crate::event::now_ms(),
                         kind,
-                    });
+                    };
+                    if matches!(
+                        &q.kind,
+                        CommandKind::Slash { .. } | CommandKind::Mode { .. }
+                    ) {
+                        offered = Some(q.clone());
+                    }
+                    g.commands.push_back(q);
                 }
                 // Announced as an event, so both heads see it and who did it.
                 let env = g.append_and_fan(SessionEvent::CommandIssued {
@@ -2579,6 +2600,18 @@ impl Hub {
             }
         };
         self.cv.notify_all();
+        if let Some(cmd) = offered
+            && self.turn_in_flight()
+        {
+            let sink = self
+                .head_sink
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if let Some(sink) = sink {
+                sink.offer(&cmd);
+            }
+        }
         let frame = match frame {
             Ok(frame) => frame,
             Err(w) => {
@@ -2991,6 +3024,46 @@ impl Hub {
         let mut g = self.lock();
         let i = (0..g.commands.len()).find(|&i| want(&g.commands[i].kind))?;
         g.commands.remove(i)
+    }
+
+    /// A copy of the queued commands `want` accepts, leaving the queue untouched: a reader
+    /// that only needs to say what is waiting must not remove it.
+    pub fn queued_commands_matching(
+        &self,
+        want: impl Fn(&CommandKind) -> bool,
+    ) -> Vec<QueuedCommand> {
+        let g = self.lock();
+        g.commands
+            .iter()
+            .filter(|c| want(&c.kind))
+            .cloned()
+            .collect()
+    }
+
+    /// Mark a queued command as told it is waiting. True the first time only.
+    pub fn mark_queued_said(&self, client_request_id: &str) -> bool {
+        let mut g = self.lock();
+        if g.queued_said.len() >= 1024 {
+            g.queued_said.clear();
+        }
+        g.queued_said.insert(client_request_id.to_string())
+    }
+
+    /// Install the handler that answers head commands a running turn can take without the
+    /// session reader. Set once by the session's harness at open.
+    pub fn set_head_command_sink(&self, sink: Arc<dyn HeadCommandSink>) {
+        *self.head_sink.lock().unwrap_or_else(|e| e.into_inner()) = Some(sink);
+    }
+
+    /// Remove one queued command by its request id, so the immediate handler and the reader
+    /// cannot both answer it.
+    pub fn take_command_by_id(&self, client_request_id: &str) -> Option<QueuedCommand> {
+        let mut g = self.lock();
+        let at = g
+            .commands
+            .iter()
+            .position(|c| c.client_request_id == client_request_id)?;
+        g.commands.remove(at)
     }
 
     /// The next take-back a running turn can act on, dropping the issuing head's still-queued

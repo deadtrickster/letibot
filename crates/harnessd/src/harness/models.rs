@@ -823,6 +823,7 @@ impl Harness {
     /// made a seat act on a model it was not on. Called wherever the model moves.
     pub(crate) fn note_the_model_door(&self) {
         *self.model_door.lock().unwrap_or_else(|e| e.into_inner()) = Some(self.provider_line());
+        self.refresh_head_answers();
     }
 
     /// Say this child's model on its PARENT's hub, so the pane that draws the tree re-reads it.
@@ -869,6 +870,17 @@ impl Harness {
         target: String,
         when: SwitchWhen,
     ) -> String {
+        self.pend_switch_at_said(choice, target, when, true)
+    }
+
+    /// [`Self::pend_switch_at`] with `announce` false when the head has already been told.
+    pub(crate) fn pend_switch_at_said(
+        &mut self,
+        choice: Option<crate::config::ProviderConfig>,
+        target: String,
+        when: SwitchWhen,
+        announce: bool,
+    ) -> String {
         let now = self.model_name();
         // The row the switch is, written first, so a daemon that dies before the turn ends leaves it
         // for the next one - and it carries the MOMENT, because a restart must resume both the
@@ -898,7 +910,9 @@ impl Harness {
             model: target,
             when,
         });
-        self.hub.warn("model_switch_pending", said.clone());
+        if announce {
+            self.hub.warn("model_switch_pending", said.clone());
+        }
         self.publish_settings_quietly();
         said
     }
