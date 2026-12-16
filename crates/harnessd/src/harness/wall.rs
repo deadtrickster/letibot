@@ -496,10 +496,10 @@ impl Harness {
         let prefix = self.session.ledger.prefix_len() as u64;
         let cold = (fork.base_tokens as u64).saturating_sub(prefix);
         // The rate is the server's, so the count is divided as the server's: the pair the last round
-        // measured turns the ledger's into it. With either missing the count is said alone - over a
-        // rate in another tokenizer's tokens the seconds would be off by that ratio.
+        // measured turns the ledger's into it. With either missing the count is said alone, in the
+        // estimate a byte ledger needs - never its raw bytes under the word token.
         let measured = self.cfg.provider_tokens(cold).zip(self.prefill_rate);
-        reread_said(cold, measured)
+        reread_said(self.fold_shown(cold), measured)
     }
 
     /// How big this conversation is in the units its wall is in, and the pair every `Config` conversion reads.
@@ -598,6 +598,27 @@ impl Harness {
         }
         self.cfg
             .shown_ledger_tokens(ledger, self.engine.vocab().is_bytes())
+    }
+
+    /// A fold's ledger count in the units its refusal is worded in: the measured ratio when one
+    /// stands, else the four-bytes-a-token estimate on a byte ledger. Never raw ledger bytes.
+    fn fold_shown(&self, ledger: u64) -> u64 {
+        self.cfg
+            .shown_ledger_tokens(ledger, self.engine.vocab().is_bytes())
+    }
+
+    /// A door's token count in the fold's ledger units: the measured ledger/provider ratio when one
+    /// stands, else the four-bytes-a-token estimate on a byte ledger. A refusal names the door's
+    /// tokens while the fold plans in the ledger's, and this is the one conversion between them.
+    fn fold_ledger_for_door(&self, door_tokens: u64) -> u64 {
+        match self.cfg.scale() {
+            Some((ledger, provider)) if ledger > 0 && provider > 0 => {
+                ((door_tokens as u128 * ledger as u128) / provider as u128) as u64
+            }
+            _ => door_tokens.saturating_mul(crate::config::ledger_ids_a_token(
+                self.engine.vocab().is_bytes(),
+            )),
+        }
     }
 
     /// The turn after a re-seat: the model is told it happened and answers. The same seam as
@@ -2160,13 +2181,21 @@ impl Harness {
         };
         said.refused = true;
         said.window = refusal.limit.or(said.window);
-        let next = fold_window_after_refusal(window, refusal, fold_output_cap(&self.cfg));
+        // The refusal names the door's tokens; the fold's window and the next plan are in ledger
+        // units, which on a byte ledger are not tokens at all. Convert once before planning.
+        let in_ledger = super::turns::ContextLengthRefusal {
+            requested: refusal.requested.map(|n| self.fold_ledger_for_door(n)),
+            limit: refusal.limit.map(|n| self.fold_ledger_for_door(n)),
+        };
+        let cap = self.fold_ledger_for_door(fold_output_cap(&self.cfg));
+        let next = fold_window_after_refusal(window, in_ledger, cap);
         let Some(next) = next.filter(|_| tried < MAX_FOLD_ATTEMPTS) else {
             self.say_no_room(tried, said.window);
             said.refused = false;
             return None;
         };
         let named = |n: Option<u64>| n.map(|n| n.to_string()).unwrap_or_else(|| "-".into());
+        let (next_shown, window_shown) = (self.fold_shown(next), self.fold_shown(window));
         self.hub.warn(
             "fold_refused_smaller",
             format!(
@@ -2175,8 +2204,8 @@ impl Harness {
                  model that runs it, not the one the resident count was taken on.",
                 named(refusal.requested),
                 named(refusal.limit),
-                next,
-                window
+                next_shown,
+                window_shown
             ),
         );
         Some(next)
@@ -2230,7 +2259,10 @@ impl Harness {
                 Some((ledger, door)) if ledger > 0 && door > 0 => {
                     letibot_turn::SUMMARY_REASONING_TOKENS * ledger / door
                 }
-                _ => letibot_turn::SUMMARY_REASONING_TOKENS,
+                _ => {
+                    letibot_turn::SUMMARY_REASONING_TOKENS
+                        * crate::config::ledger_ids_a_token(self.engine.vocab().is_bytes())
+                }
             };
             letibot_turn::plan_overrun_beside(per_item, prefix_tokens, window, thinking)
         };
@@ -2675,13 +2707,17 @@ impl Harness {
             OverrunPlan::Hopeless {
                 prefix_tokens,
                 window,
-            } => Err(HarnessError::Setup(format!(
-                "this session's PROMPT is {prefix_tokens} token(s) of a {window} token \
-                 window, so no summary of the conversation can make room however short it \
-                 is. Message zero is the system prompt and the tool schemas, and compaction \
-                 never rewrites it. What helps is a larger --context-window if the server \
-                 has one, a shorter --system, or fewer seated tools. Nothing was compacted."
-            ))),
+            } => {
+                let (prefix_shown, window_shown) =
+                    (self.fold_shown(prefix_tokens), self.fold_shown(window));
+                Err(HarnessError::Setup(format!(
+                    "this session's PROMPT is {prefix_shown} token(s) of a {window_shown} token \
+                     window, so no summary of the conversation can make room however short it \
+                     is. Message zero is the system prompt and the tool schemas, and compaction \
+                     never rewrites it. What helps is a larger --context-window if the server \
+                     has one, a shorter --system, or fewer seated tools. Nothing was compacted."
+                )))
+            }
 
             OverrunPlan::Cut { .. } => {
                 let items: Vec<TranscriptItem> = self.session.items.clone();
@@ -2724,7 +2760,10 @@ impl Harness {
                         None => {
                             let answerer = Self::answerer(&self.provider, &self.prefix);
                             let runtime = self.runtime.clone();
-                            let rolling = rolling_plan(&items, per_item, prefix_tokens, window)?;
+                            let rolling =
+                                rolling_plan(&items, per_item, prefix_tokens, window, |n| {
+                                    self.fold_shown(n)
+                                })?;
                             let h = summarise_rolling(
                                 &mut self.engine,
                                 &prefix,
@@ -2747,7 +2786,9 @@ impl Harness {
                 } else {
                     // The rolling plan, asked for before the sentence that names it: the count on the
                     // progress line and the count in the announcement are this one number.
-                    let rolling = rolling_plan(&items, per_item, prefix_tokens, window)?;
+                    let rolling = rolling_plan(&items, per_item, prefix_tokens, window, |n| {
+                        self.fold_shown(n)
+                    })?;
                     self.hub.warn(
                         "compacting",
                         format!(
@@ -3544,12 +3585,10 @@ pub(crate) fn fold_budget(cfg: &Config) -> u64 {
     window - (u128::from(window) * u128::from(FOLD_MARGIN_PER_MILLE) / 1000) as u64
 }
 
-/// The window to plan the NEXT fold against, from the door's own two numbers. `requested` is what
-/// the door counted the refused prompt as and `limit` is its window, both in the DOOR's tokens;
-/// `window` is this box's ledger budget for the fold. The largest prompt the door will read is its
-/// window less what the request also asked to write and less the margin, so the budget that maps to
-/// it is that share of what it refused. `Some` only for a window STRICTLY smaller than the one given
-/// - a refused request is never sent twice - and `None` for a door with no room left to shrink into.
+/// The window to plan the NEXT fold against, from the door's own two numbers, all in the fold's
+/// ledger units (the caller converts the refusal first). Its window less the request's write cap
+/// and the margin is the room; the budget maps to it by the share of what the door refused.
+/// `Some` only for a window STRICTLY smaller than the one given, and `None` when no room is left.
 pub(crate) fn fold_window_after_refusal(
     window: u64,
     refusal: super::turns::ContextLengthRefusal,
@@ -3569,8 +3608,8 @@ pub(crate) fn fold_window_after_refusal(
     if room == 0 {
         return None;
     }
-    // `min` because `window` is in ledger tokens and `counted` in the door's, and only the smaller
-    // of the two cannot turn an answer into a request bigger than the one refused.
+    // A plan that overran the budget is cut in proportion to what the door counted; one that fit
+    // under the budget is cut to the door's own room. Both are the same unit now.
     let next = ((window.min(counted) as u128) * u128::from(room) / u128::from(counted)) as u64;
     (next > 0 && next < window).then_some(next)
 }
@@ -3593,13 +3632,16 @@ fn rolling_plan(
     per_item: &[u64],
     prefix_tokens: u64,
     window: u64,
+    shown: impl Fn(u64) -> u64,
 ) -> Result<letibot_turn::RollingPlan, HarnessError> {
     letibot_turn::plan_rolling(items, per_item, prefix_tokens, window).ok_or_else(|| {
         HarnessError::Setup(format!(
-            "this session's PROMPT is {prefix_tokens} token(s) of a {window} token window, and \
+            "this session's PROMPT is {} token(s) of a {} token window, and \
              what is left of it cannot hold a record and the slice a fold would read. Nothing was \
              compacted. What helps is a larger --context-window if the server has one, a shorter \
-             --system, or fewer seated tools."
+             --system, or fewer seated tools.",
+            shown(prefix_tokens),
+            shown(window)
         ))
     })
 }

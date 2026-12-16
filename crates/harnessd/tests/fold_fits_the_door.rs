@@ -44,6 +44,9 @@ struct Door {
     named: Arc<AtomicBool>,
     /// Whether the 400 is about length at all.
     other: Arc<AtomicBool>,
+    /// Whether a successful completion carries `usage`, so the session measures this door's
+    /// own count of the prompt rather than estimating it at four bytes a token.
+    report_usage: Arc<AtomicBool>,
     /// Every request since the last `clear`, as the door counted it.
     asked: Arc<Mutex<Vec<u64>>>,
 }
@@ -58,6 +61,7 @@ impl Door {
             per_mille: Arc::new(AtomicU64::new(4_000)),
             named: Arc::new(AtomicBool::new(true)),
             other: Arc::new(AtomicBool::new(false)),
+            report_usage: Arc::new(AtomicBool::new(false)),
             asked: Arc::new(Mutex::new(Vec::new())),
         });
         let d = door.clone();
@@ -85,6 +89,11 @@ impl Door {
 
     fn refusals_are_unnamed(&self) {
         self.named.store(false, Ordering::SeqCst);
+    }
+
+    /// Make every successful answer report this door's own prompt count, as llama-server does.
+    fn reports_usage(&self) {
+        self.report_usage.store(true, Ordering::SeqCst);
     }
 
     /// Answer everything with a 400 that is NOT about length: the fold has no number to shrink by
@@ -139,7 +148,13 @@ fn answer(mut stream: TcpStream, door: &Door) -> std::io::Result<()> {
             serde_json::Value::String(format!("{line}\n"))
         ));
     }
-    sse.push_str("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n");
+    if door.report_usage.load(Ordering::SeqCst) {
+        sse.push_str(&format!(
+            "data: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"stop\"}}],\"usage\":{{\"prompt_tokens\":{counted},\"completion_tokens\":4}}}}\n\n"
+        ));
+    } else {
+        sse.push_str("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n");
+    }
     sse.push_str("data: [DONE]\n\n");
     write!(
         stream,
@@ -260,6 +275,18 @@ const MAX_ASKS: usize = 4;
 /// A provider session on the byte vocabulary - no GGUF, no weights, no server but this one. The
 /// window and everything else is the test's to set.
 fn opened(dir: &TempDir, door: &Door, session: &str, window: u64) -> (Harness, Arc<Hub>) {
+    opened_with(dir, door, session, window, |_| {})
+}
+
+/// [`opened`] with one more change to the config before the session opens, for a fixture that
+/// needs a bigger system prompt than this box composes.
+fn opened_with(
+    dir: &TempDir,
+    door: &Door,
+    session: &str,
+    window: u64,
+    tweak: impl FnOnce(&mut Config),
+) -> (Harness, Arc<Hub>) {
     let config = dir.path().join("config");
     std::fs::create_dir_all(config.join("letibot")).expect("the config dir");
     std::fs::write(
@@ -297,6 +324,7 @@ fn opened(dir: &TempDir, door: &Door, session: &str, window: u64) -> (Harness, A
     cfg.context_window = Some(window);
     cfg.store = Some(dir.path().join("sessions.db"));
     cfg.session_id = session.into();
+    tweak(&mut cfg);
 
     let parts = Parts::load(&cfg).expect("a provider session opens on the byte vocabulary");
     let hub = Hub::new(&cfg.session_id);
@@ -458,6 +486,99 @@ fn a_refusal_that_names_no_numbers_asks_again_with_less_and_stops() {
         h.ledger_len(),
         before,
         "a fold that gave up left the conversation where it found it"
+    );
+}
+
+/// R571 field case: a 114 KB byte prefix (about 29k tokens) against a door at 131k n_ctx that
+/// refuses the first plan. The fold must re-plan inside the door's room and land, not call the
+/// byte-counted prefix hopeless against the door's token window.
+#[test]
+fn a_byte_ledger_prompt_is_planned_in_tokens_after_the_door_refuses_the_fold() {
+    let _serial = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let door = Door::start();
+    door.switch_to(10_000_000, 1_000);
+    door.reports_usage();
+    let dir = TempDir::new("harnessd-fold-byte-ledger-prompt");
+
+    // The prefix is about 114 KB: pad the seated system prompt to that size, measured rather than
+    // assumed, since the tool schemas are this build's own.
+    let base_prefix = {
+        let (probe, _) = opened(&dir, &door, "r571-prefix-probe", 8_000_000);
+        probe.ledger_len()
+    };
+    let target_prefix: usize = 114 * 1024;
+    let pad = target_prefix.saturating_sub(base_prefix);
+    let window = 262_144;
+    let (mut h, hub) = opened_with(&dir, &door, "r571-byte-ledger-prompt", window, |cfg| {
+        cfg.system.push_str(&"x".repeat(pad))
+    });
+    let prefix = h.ledger_len() as u64;
+    assert!(
+        (100 * 1024..=130 * 1024).contains(&prefix),
+        "the fixture's prefix is about 114 KB, got {prefix} bytes"
+    );
+
+    // Rounds report the door's own count: about four ledger bytes a real tokenizer spends.
+    let rows = 12;
+    history(&mut h, rows, "grown");
+    let (ledger_at, provider) = h
+        .config()
+        .ledger_scale
+        .expect("the rounds measured this door's count");
+    assert!(
+        ledger_at > 3 * provider && ledger_at < 5 * provider,
+        "the door counts about four ledger bytes a token: {ledger_at} bytes to {provider} tokens"
+    );
+    let resident = h.ledger_len() as u64;
+    println!(
+        "prefix {prefix} bytes, window {window}, resident {resident} ledger bytes, scale {ledger_at}/{provider} over {rows} row(s)"
+    );
+
+    // The door's real slot is half the config window, as on the field's llama-server.
+    let n_ctx = 131_072;
+    door.switch_to(n_ctx, 1_000);
+    let out = h.compact();
+    let asked = door.asked();
+    println!(
+        "the door was asked {} time(s): {:?} against n_ctx {n_ctx}",
+        asked.len(),
+        asked
+    );
+    assert!(
+        asked.first().is_some_and(|t| *t > n_ctx),
+        "the first plan must be over the door's slot for the fixture to prove anything: {asked:?}"
+    );
+    let report = out.unwrap_or_else(|e| {
+        panic!("the fold must be planned in tokens and land, not refused for bytes: {e}")
+    });
+    assert!(
+        report.fork.transcript_id != report.fork.parent_id && report.fork.was_tokens > 0,
+        "a fold landed on a new transcript"
+    );
+    for (i, t) in asked.iter().enumerate().skip(1) {
+        assert!(
+            *t <= n_ctx,
+            "request {i} of {} is {t} tokens against a window of {n_ctx}: the refusal taught \
+             nothing. Every ask: {asked:?}",
+            asked.len()
+        );
+    }
+    assert!(
+        (h.ledger_len() as u64) < resident,
+        "a fold that lands makes the base smaller"
+    );
+    let warnings = warnings_of(&hub);
+    assert!(
+        !warnings
+            .iter()
+            .any(|(_, d)| d.contains("PROMPT is") || d.contains("token window")),
+        "the fold is not refused as hopeless at a byte-counted prefix: {warnings:?}"
+    );
+    let note = said(&warnings, "fold_refused_smaller")
+        .expect("the fold says it was refused and what it planned instead");
+    assert!(
+        note.contains(&n_ctx.to_string()),
+        "the note names the door's own window: {note}"
     );
 }
 
