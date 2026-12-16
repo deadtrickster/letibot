@@ -383,10 +383,10 @@ pub(super) fn watch_step(worktree: &Path, command: &str, step: usize, of: usize,
 /// Publish the process group the step now owns, so a stop from another process can kill it.
 pub(super) fn watch_pid(worktree: &Path, pid: u32) {
     let mut all = watched();
-    if let Some(w) = all.iter_mut().find(|w| w.worktree == worktree) {
-        if let Some(step) = w.step.as_mut() {
-            step.pid = pid;
-        }
+    if let Some(w) = all.iter_mut().find(|w| w.worktree == worktree)
+        && let Some(step) = w.step.as_mut()
+    {
+        step.pid = pid;
     }
 }
 

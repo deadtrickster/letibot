@@ -18,20 +18,20 @@ impl Harness {
     /// (`apply_queued_model`), and the daemon's own doors (flowy, gate, permissions, shadow, a
     /// command file) belong to the court thread; those wait, and say so.
     pub(crate) fn handles_slash_while_busy(line: &str) -> bool {
-        match Slash::parse(line) {
+        !matches!(
+            Slash::parse(line),
             Slash::ModelsSet { .. }
-            | Slash::Unknown { .. }
-            | Slash::FlowyStatus
-            | Slash::FlowyLogin { .. }
-            | Slash::FlowyLogout
-            | Slash::Gate(_)
-            | Slash::Permissions { .. }
-            | Slash::Shadow { .. }
-            | Slash::Clear { .. }
-            | Slash::Prune
-            | Slash::Fork(_) => false,
-            _ => true,
-        }
+                | Slash::Unknown { .. }
+                | Slash::FlowyStatus
+                | Slash::FlowyLogin { .. }
+                | Slash::FlowyLogout
+                | Slash::Gate(_)
+                | Slash::Permissions { .. }
+                | Slash::Shadow { .. }
+                | Slash::Clear { .. }
+                | Slash::Prune
+                | Slash::Fork(_)
+        )
     }
 
     /// One verb `handles_slash_while_busy` accepted, answered against this harness. `None` only

@@ -194,10 +194,10 @@ impl SwitchAsk {
     /// An open card the turn ended under: its line, taken so the end can apply the default.
     pub(crate) fn take_open_default(&self) -> Option<String> {
         let mut g = self.lock();
-        if matches!(g.as_ref(), Some(Asked::Open { .. })) {
-            if let Some(Asked::Open { line, .. }) = g.take() {
-                return Some(line);
-            }
+        if matches!(g.as_ref(), Some(Asked::Open { .. }))
+            && let Some(Asked::Open { line, .. }) = g.take()
+        {
+            return Some(line);
         }
         None
     }
