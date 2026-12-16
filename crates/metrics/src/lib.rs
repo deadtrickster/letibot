@@ -24,6 +24,9 @@ pub mod kind {
     /// One model request. `name` = model; `outcome` = finish reason; n = prompt / cached /
     /// output; `attrs.ttfb_ms` the time to the first token.
     pub const ROUND: &str = "round";
+    /// A background warm-up of a door's prompt cache after a switch: `name` = model;
+    /// `outcome` = warm / cancelled / failed; n = prompt / cached / output tokens.
+    pub const WARM: &str = "warm";
     /// One tool call. `name` = tool; n = inline bytes / full bytes / memory peak KiB.
     pub const TOOL_CALL: &str = "tool.call";
     /// A job's or a child's end reaching the model. `name` = what; `outcome` = how.

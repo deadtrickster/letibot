@@ -141,6 +141,8 @@ fn one_turn(
     // something to say. What this buys is the door that answers `Ok(None)`: no clock was
     // started, so no reader is told a turn was in flight.
     h.turn_taken();
+    // A prompt is going out: whatever warm-up was running for the previous door is over.
+    h.cancel_warm_up();
     if door.is_spoken_to() {
         owner.spoken_to(h);
     }

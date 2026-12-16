@@ -612,6 +612,8 @@ impl Harness {
     /// with the engine's field carried on every `TurnStarted` so a head does not restart its clock. Idempotent
     /// within one prompt, and not called by the door: a door that says nothing must not publish a turn.
     pub fn begin_turn_clock(&mut self, began_ms: u64) {
+        // A prompt is going out now, so any background warm-up is no longer worth waiting for.
+        self.cancel_warm_up();
         // A settlement taken for this turn is no longer owed - the words are in the rows this
         // turn opens with, whether or not the clock below starts. See
         // `JobWatchers::settlement_in_flight`.
@@ -2182,6 +2184,8 @@ impl Harness {
         mut items: Vec<TranscriptItem>,
         opened: impl FnOnce(&mut Self),
     ) -> Result<Reply, HarnessError> {
+        // A prompt arrived: a warm-up on the old prompt would only queue ahead of this turn.
+        self.cancel_warm_up();
         // Between turns, before the clock: the reseat forks the conversation the rows go into. The clock
         // then starts before the rows, since the append publishes and a waiting head should read `turn`.
         // Idempotent: a wall-continuation arrives with the clock running.

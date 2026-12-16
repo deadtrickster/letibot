@@ -524,6 +524,9 @@ pub struct Harness {
     /// that would spend the prefill. Not persisted - after a restart this build says nothing about
     /// a door rather than guessing (R514).
     doors_sent: std::collections::BTreeSet<String>,
+    /// R567: the background warm-up a switch started for the door it landed on. One at a time:
+    /// a prompt or a newer switch cancels it, and dropping the harness leaves its flag set.
+    warm: Option<warm::WarmUp>,
     /// The cloud provider the turns go to, when the session has one. `None` is
     /// the local server through the engine's own `/completion` path - unless
     /// [`Harness::key_wanted`] is set, which is a provider with no key yet.
@@ -2724,6 +2727,7 @@ mod trail;
 mod turns;
 pub use turns::Voice;
 pub(crate) mod usage;
+mod warm;
 // `/prune`: the fork that carries every row with the oldest bodies stubbed - the one fork with
 // no model behind it. See the module's header for the rules it keeps.
 mod prune;

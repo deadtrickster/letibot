@@ -324,6 +324,36 @@ impl TurnMeter {
     }
 }
 
+/// A switch's background warm-up, recorded under its own kind so it never counts as a turn.
+#[allow(clippy::too_many_arguments)]
+pub fn warm_up(
+    session: &str,
+    transcript: &str,
+    door: &str,
+    outcome: &str,
+    prompt: u64,
+    cached: u64,
+    generated: u64,
+    cost_micros: Option<u64>,
+    wall_ms: u64,
+) {
+    if !letibot_metrics::enabled() {
+        return;
+    }
+    Event::new(kind::WARM)
+        .session(session)
+        .transcript(transcript)
+        .dur(wall_ms)
+        .name(door)
+        .outcome(outcome)
+        .n1(prompt)
+        .n2(cached)
+        .n3(generated)
+        .attr("door", door)
+        .attr_opt("cost_micros_usd", cost_micros)
+        .emit();
+}
+
 /// Start this daemon's metrics writer - `metrics.db` beside the store (so on the
 /// operator's box `~/.local/share/letibot/metrics.db`, and a test's temp store gets a temp
 /// file), under the `[metrics]` section of `providers.toml` (on by default).

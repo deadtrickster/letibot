@@ -4769,6 +4769,7 @@ impl Harness {
             gate_told: Default::default(),
             outage: None,
             doors_sent: Default::default(),
+            warm: None,
             provider,
             waiting,
             first_byte_ending: None,

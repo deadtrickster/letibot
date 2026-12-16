@@ -308,7 +308,8 @@ impl Harness {
         // Off any metered provider first, and by its own door, so the ledger scale and the restored window are handled
         // where that is understood. Its report is discarded, since it describes a move to the daemon's own server, a
         // waypoint here. The other-weights arm withholds that door's re-seat so one decision does not pay two prefills.
-        match switch {
+        let before = self.model_name();
+        let out = match switch {
             LocalSwitch::SameWeights => {
                 // The UNGATED door: this is a waypoint on the road to a fleet model, not a switch the operator asked
                 // for, and the gated door would see a prompt in flight, record `local` as pending and then move the
@@ -325,7 +326,11 @@ impl Harness {
                 self.set_own_server(false)?;
                 self.set_local_model_weights(&want, m, props, dialect, unmatched_template_sha, gguf)
             }
+        };
+        if out.is_ok() && self.model_name() != before {
+            self.start_warm_up();
         }
+        out
     }
 
     /// The address move a same-weights switch is: the engine, the dialect and the conversation all
@@ -765,6 +770,7 @@ impl Harness {
         // A switch made between turns replaces one that waits - one a daemon brought back from the
         // store after a restart, when nothing is in flight to wait for. Last wins, and the one
         // replaced is named.
+        let before = self.model_name();
         let waiting = self.pending_switch.take();
         let mut line = self.set_provider_now(choice)?;
         // A switch made with nothing in flight has no moment of the card's to name: it was taken
@@ -784,6 +790,9 @@ impl Harness {
                 " The pending switch to {} is replaced by this one.",
                 gone.model
             ));
+        }
+        if self.model_name() != before {
+            self.start_warm_up();
         }
         Ok(line)
     }
@@ -2027,6 +2036,8 @@ impl Harness {
     ) {
         // The moment is read before `pending` is taken apart by the call below.
         let moment = pending.when;
+        let before = self.model_name();
+        let mut warms = false;
         match self.set_provider_now(pending.choice) {
             Ok(line) => {
                 // Say on the record WHICH moment this landed at, for a reader of this session that
@@ -2048,6 +2059,7 @@ impl Harness {
                 self.switch_carried_out(pending.id);
                 self.hub
                     .warn("model_switch_applied", format!("{how}: {line}"));
+                warms = self.model_name() != before;
             }
             Err(e) => {
                 self.switch_not_carried_out(pending.id, &format!("not applied: {e}"));
@@ -2063,6 +2075,9 @@ impl Harness {
             }
         }
         self.publish_settings_quietly();
+        if warms {
+            self.start_warm_up();
+        }
     }
 
     /// A limit's move, made HERE rather than at the turn's end. `switch_on_a_refusal` records the

@@ -128,7 +128,7 @@ impl App {
         let now_ms = self.now_ms;
         let mut out: Vec<Progress> = Vec::new();
         if let Some((what, unit, done, total)) = &self.filling
-            && *total >= MIN_FILLING
+            && (*total >= MIN_FILLING || what.starts_with("warming "))
         {
             let counts = format!("{} {unit}", of(*done, *total));
             out.push(Progress {
