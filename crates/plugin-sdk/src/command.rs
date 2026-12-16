@@ -141,6 +141,8 @@ pub const HOST_VERBS: &[&str] = &[
     "permissions",
     "grants",
     "prune",
+    "reconnect",
+    "retry",
     "supervise",
     "supervised",
     // The door's, hyphenated from the tool's own name (`sessionlog::head_run_verb`), so `/read` and

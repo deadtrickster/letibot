@@ -75,6 +75,8 @@ struct Session {
     calls: BTreeMap<String, ToolKind>,
     /// The client asked for this turn to stop: the answer is `cancelled` whatever the turn says.
     cancelled: bool,
+    /// R568: this prompt is a `/retry` waiting on the failed turn's re-asked request.
+    retrying: bool,
     /// Why the connection is gone, once it is.
     closed: Option<String>,
 }
@@ -335,6 +337,7 @@ impl<W: Write> Adapter<W> {
                 protocol,
                 calls: BTreeMap::new(),
                 cancelled: false,
+                retrying: false,
                 closed: None,
             },
         );
@@ -392,6 +395,21 @@ impl<W: Write> Adapter<W> {
             return self.write(wire::error(id, crate::acp::code::SESSION, &why));
         }
         let (text, context) = context::split(&asked.prompt);
+        if matches!(text.trim(), "/retry" | "/reconnect") {
+            match session.client.slash(0, "retry") {
+                Ok(_) => {
+                    session.in_flight.push_back(id);
+                    session.cancelled = false;
+                    session.retrying = true;
+                }
+                Err(e) => self.write(wire::error(
+                    id,
+                    crate::acp::code::INTERNAL,
+                    &format!("the retry did not reach the daemon: {e}"),
+                )),
+            }
+            return;
+        }
         // `expected_seq = 0` is the protocol's "I am not claiming a position": this head is a
         // second one on a session a person may be typing into, and a prompt must never be dropped.
         match session
@@ -676,6 +694,7 @@ impl<W: Write> Adapter<W> {
             SessionEvent::TurnEnded { .. } => finish(out, session, StopReason::EndTurn),
             SessionEvent::TurnInterrupted { .. } => finish(out, session, StopReason::Cancelled),
             SessionEvent::TurnFailed { error, .. } => {
+                session.retrying = false;
                 if let Some(id) = session.in_flight.pop_front() {
                     write(
                         out,
@@ -692,6 +711,12 @@ impl<W: Write> Adapter<W> {
             // advertises `session.notices`.
             SessionEvent::Warning { code, detail, .. } => {
                 eprintln!("acp: {session_id}: {code}: {detail}");
+                if session.retrying && code == "slash_refused" {
+                    session.retrying = false;
+                    if let Some(id) = session.in_flight.pop_front() {
+                        write(out, wire::error(id, crate::acp::code::INTERNAL, &detail));
+                    }
+                }
             }
             _ => {}
         }
@@ -784,6 +809,7 @@ fn ack(session: &mut Session) {
 /// Answer the prompt whose turn just ended, oldest first: a queued prompt is a turn of its own. A
 /// turn this adapter did not start is left alone: ACP has no row for a reply nobody asked it for.
 fn finish<W: Write>(out: &mut W, session: &mut Session, why: StopReason) {
+    session.retrying = false;
     let Some(id) = session.in_flight.pop_front() else {
         return;
     };

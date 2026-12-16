@@ -2739,10 +2739,10 @@ enum SendLine<'a> {
 /// operator holds; delivering them as a prompt is worse, because it shows a model an instruction it
 /// cannot act on and answers nothing.
 const SLASH_NOT_HERE: &str = "a line that begins with a slash is a command, not a prompt, and this \
-     door runs only `/models`. The rest (`/gate`, `/queue`, `/note`, `/login`, `/clear`, ...) are the \
-     operator's own commands, typed at a head. Move the model with `leticode_model`, which takes the \
-     same `when`; a line that only starts with a path (`/home/dead/x is broken`) is an ordinary \
-     prompt and is not what this refuses.";
+     door runs only `/models` and `/retry`. The rest (`/gate`, `/queue`, `/note`, `/login`, \
+     `/clear`, ...) are the operator's own commands, typed at a head. Move the model with \
+     `leticode_model`, which takes the same `when`; a line that only starts with a path \
+     (`/home/dead/x is broken`) is an ordinary prompt and is not what this refuses.";
 
 /// The rule, in one place. `/models` runs because moving the model is exactly what a seat is asked
 /// to do and the daemon's door for it is per-session; every OTHER word the daemon lists as a verb
@@ -2757,7 +2757,7 @@ fn slash_line(text: &str) -> SendLine<'_> {
     let Some(first) = rest.split_whitespace().next() else {
         return SendLine::Prompt;
     };
-    if first == "models" {
+    if matches!(first, "models" | "retry" | "reconnect") {
         return SendLine::Run(rest);
     }
     if letibot_harnessd::slash::VERBS.contains(&first) {

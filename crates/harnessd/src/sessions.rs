@@ -1474,6 +1474,45 @@ impl<'a> Sessions<'a> {
                     _ => reply,
                 }
             }
+            // R568: ask the failed turn's last request again as it stood, adding no user row.
+            Slash::Retry => {
+                if let Err(e) = self.harness(session_id) {
+                    return SlashReply {
+                        lines: vec![e.to_string()],
+                        ok: false,
+                    };
+                }
+                if !self
+                    .open
+                    .get(session_id)
+                    .is_some_and(|h| h.has_failed_turn())
+                {
+                    return SlashReply {
+                        lines: vec![
+                            "there is no failed turn to retry: the last turn did not \
+                                     end on a provider failure, so nothing was kept to ask again"
+                                .into(),
+                        ],
+                        ok: false,
+                    };
+                }
+                match self.turn(session_id, crate::turn_tail::Door::Wake, |h| {
+                    h.retry_failed_turn().map(Some)
+                }) {
+                    Some(Ok(_)) => SlashReply {
+                        lines: vec!["the failed turn's last request was asked again".into()],
+                        ok: true,
+                    },
+                    Some(Err(e)) => SlashReply {
+                        lines: vec![e.to_string()],
+                        ok: false,
+                    },
+                    None => SlashReply {
+                        lines: vec![format!("session {session_id} is not open")],
+                        ok: false,
+                    },
+                }
+            }
             // A fresh conversation for this session, keeping its todos and jobs.
             Slash::Clear { next } => {
                 let h = match self.harness(session_id) {
@@ -5493,6 +5532,7 @@ impl<'a> Sessions<'a> {
                     crate::slash::Slash::parse(line),
                     crate::slash::Slash::Clear { .. }
                         | crate::slash::Slash::Prune
+                        | crate::slash::Slash::Retry
                         | crate::slash::Slash::Nag(_)
                 ) && self.hand_back_to_the_owner(session_id, &hub, cmd)
                 {

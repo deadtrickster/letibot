@@ -70,7 +70,13 @@ impl std::fmt::Display for HarnessError {
             HarnessError::Turn(e) => write!(f, "{e}"),
             // The whole account of one endpoint failure: what it was, how many calls it
             // took, and what the provider said last. See [`HarnessError::Endpoint`].
-            HarnessError::Endpoint { said, .. } => write!(f, "{said}"),
+            HarnessError::Endpoint { said, .. } => {
+                if said.contains("/retry asks again") {
+                    write!(f, "{said}")
+                } else {
+                    write!(f, "{said} · /retry asks again")
+                }
+            }
             HarnessError::Store(s) => write!(f, "store: {s}"),
             // Never "the model called tools N times without answering": it WAS answering and had not
             // finished, and reaching here means every round still produced new results, which is a fact

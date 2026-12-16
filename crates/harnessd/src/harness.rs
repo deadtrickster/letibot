@@ -194,6 +194,18 @@ pub(crate) fn consent_stands(bounded: bool) -> &'static str {
     }
 }
 
+/// R568: the last failed turn's request, kept so `/retry` can re-ask it exactly as it stood
+/// without adding a user row, notice row or steering text to the transcript.
+#[derive(Clone)]
+pub(crate) struct RetryRequest {
+    pub system: String,
+    pub tools_json: Vec<String>,
+    pub tail: Vec<TranscriptItem>,
+    pub max_output_tokens: Option<u32>,
+    pub thinking: Option<bool>,
+    pub turn_id: Option<String>,
+}
+
 /// One session: the engine, the transcript, the tools, the log and the store.
 pub struct Harness {
     cfg: Config,
@@ -544,6 +556,13 @@ pub struct Harness {
     /// things about the same silence (a bound that ran out, and an address with nothing behind it),
     /// and the fallback's notice reads the difference. Round state, cleared the same way.
     connect_ending: Option<String>,
+    /// R568: the last failed turn's request, kept for `/retry`. Cleared when the next turn
+    /// succeeds or a new prompt starts.
+    retry_request: Option<RetryRequest>,
+    /// The failed request the round about to run asks again: taken by `rounds` for its first round.
+    retry_round: Option<RetryRequest>,
+    /// R568: `/retry` re-asks the failed request as it stood, so no steering text may join it.
+    retry_quiet: bool,
     /// What this session's provider has learned about pictures: the bytes it refused, and the
     /// models that take text only. The session's own, so a refusal here never re-renders another
     /// session's history, and on its row so a restart keeps it.

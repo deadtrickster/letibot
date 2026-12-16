@@ -51,10 +51,17 @@ pub(crate) fn turn_footer(cfg: &RenderConfig, state: &TurnState) -> Vec<String> 
         TurnState::Failed {
             error,
             partial_kept,
-        } => TurnEnd::Failed {
-            error: error.clone(),
-            kept: *partial_kept,
-        },
+        } => {
+            let error = if error.contains("gave up") && !error.contains("/retry asks again") {
+                format!("{error} · /retry asks again")
+            } else {
+                error.clone()
+            };
+            TurnEnd::Failed {
+                error,
+                kept: *partial_kept,
+            }
+        }
     };
     row_strings(&end.lines(cfg.width), cfg.palette())
 }

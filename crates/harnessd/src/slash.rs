@@ -136,6 +136,7 @@ pub const VERBS: &[&str] = &[
     "permissions",
     "prune",
     "queue",
+    "retry",
     "shadow",
     "subagents",
     "supervise",
@@ -177,6 +178,9 @@ pub enum Slash {
     /// `/listen [-REPO] [+REPO] [only REPO|this] [all]` - which repositories of a folder project
     /// this folder's sessions hear gate news of. No words lists them.
     Listen(Vec<String>),
+    /// R568: `/retry` (alias `/reconnect`) asks the failed turn's last request again as it was,
+    /// adding no user, notice or steering row.
+    Retry,
     /// `/prune` - the oldest tool-call bodies leave this conversation as stubs, each kept in
     /// the spill store under an id `recall` opens. No summary runs, so the verb works with no
     /// model behind it. See `harness/prune.rs`.
@@ -527,6 +531,7 @@ impl Slash {
                     .map(str::to_string),
             },
             Some("prune") => Slash::Prune,
+            Some("retry") | Some("reconnect") => Slash::Retry,
             Some("fork") => match words.get(1) {
                 None => Slash::Fork(ForkPoint::List),
                 // A row id is how a head names a message it holds but cannot number, and the
@@ -3098,6 +3103,7 @@ mod the_verb_table_is_the_parser {
             match v {
                 "default" | "default_model" => "default-model",
                 "model" => "models",
+                "reconnect" => "retry",
                 "supervised" => "supervise",
                 other => other,
             }

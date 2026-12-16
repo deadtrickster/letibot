@@ -322,6 +322,9 @@ pub struct TurnEngine {
     /// [`TurnEngine::with_session`], and again on every reseat, because the id is the session's and
     /// not the engine's.
     pub session: String,
+    /// R568: the turn id a `/retry` round reuses for the failed turn it continues; taken by the
+    /// first round and absent for every other turn.
+    pub reuse_turn_id: Option<String>,
 }
 
 impl TurnEngine {
@@ -354,6 +357,14 @@ impl TurnEngine {
     pub fn with_session(mut self, session: impl Into<String>) -> Self {
         self.session = session.into();
         self
+    }
+
+    /// Take the next round's turn id, or the one a `/retry` kept for the turn it continues.
+    fn next_turn_id(&mut self, session: &mut Session) -> String {
+        session.turn_seq += 1;
+        self.reuse_turn_id
+            .take()
+            .unwrap_or_else(|| format!("{}#{}", session.transcript_id, session.turn_seq))
     }
 
     /// How many times a reply cut by `finish_reason=length` is asked for the rest of ITSELF, before
@@ -430,6 +441,7 @@ impl TurnEngine {
             expect_an_answer: false,
             // Nobody's session yet: see `with_session`, which every opener calls.
             session: String::new(),
+            reuse_turn_id: None,
         })
     }
 
@@ -689,8 +701,7 @@ impl TurnEngine {
                     .into(),
             )));
         }
-        session.turn_seq += 1;
-        let turn_id = format!("{}#{}", session.transcript_id, session.turn_seq);
+        let turn_id = self.next_turn_id(session);
         let started = Instant::now();
 
         sink.emit(TurnEvent::TurnStarted {
@@ -1385,8 +1396,7 @@ impl TurnEngine {
     ) -> Result<RoundOutcome, TurnFailure> {
         use letibot_backend::{BackendError, Delta, Finish, StreamFlow, TurnRequest};
 
-        session.turn_seq += 1;
-        let turn_id = format!("{}#{}", session.transcript_id, session.turn_seq);
+        let turn_id = self.next_turn_id(session);
         let started = Instant::now();
         let model = format!("{}/{}", backend.name(), backend.model());
         sink.emit(TurnEvent::TurnStarted {

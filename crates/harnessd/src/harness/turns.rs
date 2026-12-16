@@ -2190,6 +2190,8 @@ impl Harness {
     ) -> Result<Reply, HarnessError> {
         // A prompt arrived: a warm-up on the old prompt would only queue ahead of this turn.
         self.cancel_warm_up();
+        // A new turn's rows replace the failed request `/retry` would have re-asked.
+        self.retry_request = None;
         // Between turns, before the clock: the reseat forks the conversation the rows go into. The clock
         // then starts before the rows, since the append publishes and a waiting head should read `turn`.
         // Idempotent: a wall-continuation arrives with the clock running.
@@ -2344,6 +2346,9 @@ impl Harness {
         self.sync_immediate_modes();
         self.follow_its_parent();
         let out = self.rounds();
+        if out.is_ok() {
+            self.retry_request = None;
+        }
         let (unread, left) = {
             let mut held = self.handed_back.lock().unwrap_or_else(|e| e.into_inner());
             held.retain(|m| !m.urgent);
@@ -2387,6 +2392,56 @@ impl Harness {
             );
         }
         out
+    }
+
+    /// R568: whether the last turn ended on a provider failure whose request `/retry` kept.
+    pub(crate) fn has_failed_turn(&self) -> bool {
+        self.retry_request.is_some()
+    }
+
+    /// R568: continue the failed turn by asking its last request again as it stood - no user
+    /// row, notice row or steering text - on the session's current model.
+    pub fn retry_failed_turn(&mut self) -> Result<Reply, HarnessError> {
+        let Some(req) = self.retry_request.clone() else {
+            return Err(HarnessError::Setup(
+                "there is no failed turn to retry: the last turn did not end on a provider \
+                 failure, so nothing was kept to ask again"
+                    .into(),
+            ));
+        };
+        self.retry_round = Some(req.clone());
+        self.engine.reuse_turn_id = req.turn_id.clone();
+        self.retry_quiet = true;
+        let out = self.run_rounds();
+        self.retry_quiet = false;
+        self.engine.reuse_turn_id = None;
+        self.retry_round = None;
+        if out.is_ok() {
+            self.retry_request = None;
+        }
+        self.note_turn_ended(&out);
+        out
+    }
+
+    /// The failed request's snapshot, keeping the tail and settings that round used.
+    fn retry_snapshot(
+        &self,
+        retry: Option<&RetryRequest>,
+        tail: &[TranscriptItem],
+        max_output_tokens: Option<u32>,
+    ) -> RetryRequest {
+        RetryRequest {
+            system: retry
+                .map(|r| r.system.clone())
+                .unwrap_or_else(|| self.prefix.system.clone()),
+            tools_json: retry
+                .map(|r| r.tools_json.clone())
+                .unwrap_or_else(|| self.prefix.tools_json.clone()),
+            tail: tail.to_vec(),
+            max_output_tokens,
+            thinking: retry.map(|r| r.thinking).unwrap_or(self.engine.thinking),
+            turn_id: (!self.last_turn_id.is_empty()).then(|| self.last_turn_id.clone()),
+        }
     }
 
     /// A message this turn never read, made a row anyway: the one path on which a parent's words could reach a
@@ -2721,8 +2776,11 @@ impl Harness {
         // restored session is not handed the rules a second time.
         self.policy_held.seed(&self.session.items);
 
+        let mut retry = std::mem::take(&mut self.retry_round);
         let backstop = round_backstop(self.cfg.max_tool_rounds);
         for round in 0..backstop {
+            let round_retry = retry.take();
+            let retrying = round_retry.is_some();
             self.stop_the_turn_at_the_wall(round)?;
             // A switch asked for while a call was in flight, answered or promoted since the last
             // read: at a boundary, `now` and `next-round` are both the next call.
@@ -2748,7 +2806,7 @@ impl Harness {
             sink.note_prefill_to(prefill_window.clone());
             // This round's offer, a trailing item `session.items` never sees. Not on a compaction turn,
             // where it would settle against calls the summary never made, nor on a cheap turn.
-            if !self.compacting && !self.cheap_turn {
+            if !self.compacting && !self.cheap_turn && !retrying {
                 // The instruction files through the session's own backend, the project's notes from
                 // the notes checkout.
                 let notes =
@@ -2827,15 +2885,29 @@ impl Harness {
                     );
                 }
             }
-            let mut tail = offers.tail();
-            tail.extend(skill_offers.tail());
-            tail.extend(waits.tail());
-            tail.extend(done.tail());
-            tail.extend(recall.tail());
+            let tail = match &round_retry {
+                Some(r) => r.tail.clone(),
+                None => {
+                    let mut tail = offers.tail();
+                    tail.extend(skill_offers.tail());
+                    tail.extend(waits.tail());
+                    tail.extend(done.tail());
+                    tail.extend(recall.tail());
+                    tail
+                }
+            };
+            let max_output_tokens = match &round_retry {
+                Some(r) => r.max_output_tokens,
+                None => match self.cheap_turn {
+                    true => Some(CHEAP_WAKE_TOKENS),
+                    false => self.cfg.round_output_cap(),
+                },
+            };
             // Take the round again when the endpoint is what failed: an inner loop, so a retry does not spend a
             // `max_tool_rounds`, since it produced nothing. And `/models` is ANSWERED here but not APPLIED, because a
             // re-issued round carries the rest of the old turn, which a thinking-mode provider refuses.
-            let (outcome, ladder) = self.take_the_round(round, &mut sink, &tail, &mut key_asks)?;
+            let (outcome, ladder) =
+                self.take_the_round(round, &mut sink, &tail, &mut key_asks, round_retry.as_ref())?;
             // The outage this round was in, if any, is over, and it is said ONCE here where the count is final: a
             // round that ended on anything but an HTTP failure was answered, and a silent recovery is how somebody
             // spends an afternoon believing the endpoint is still down.
@@ -2844,10 +2916,11 @@ impl Harness {
             // matters most is the error that propagates. A failure whose turn id is only recorded on the success path
             // is a failure the daemon cannot name.
             self.last_turn_id = sink.turn_id.clone().unwrap_or_default();
-            let ok: TurnOk = match self.judge_the_round(outcome, &ladder, round)? {
-                RoundEnd::Go(ok) => *ok,
-                RoundEnd::Again => continue,
-                RoundEnd::Silent(m) => {
+            let judged = self.judge_the_round(outcome, &ladder, round);
+            let ok: TurnOk = match judged {
+                Ok(RoundEnd::Go(ok)) => *ok,
+                Ok(RoundEnd::Again) => continue,
+                Ok(RoundEnd::Silent(m)) => {
                     sink.finish(false);
                     metrics.push(*m);
                     self.publish_jobs();
@@ -2858,6 +2931,16 @@ impl Harness {
                         tool_calls,
                         truncated,
                     });
+                }
+                Err(e) => {
+                    if matches!(e, HarnessError::Endpoint { .. }) {
+                        self.retry_request = Some(self.retry_snapshot(
+                            round_retry.as_ref(),
+                            &tail,
+                            max_output_tokens,
+                        ));
+                    }
+                    return Err(e);
                 }
             };
 
@@ -2973,25 +3056,31 @@ impl Harness {
             let text = visible_text(&appended);
             // The offer is settled here, where the round's calls are known, and logged whichever way it went. A round
             // that ends the turn with no calls settles with an empty list, which is an untaken offer recorded as one.
-            let note_offer = offers
-                .settle(&self.cfg.daemon_logs(), &self.cfg.session_id, &calls)
-                .cloned();
-            let skill_taken =
-                skill_offers.settle(&self.cfg.daemon_logs(), &self.cfg.session_id, &calls);
-            let mut staged = self.offer_rows(note_offer.as_ref(), &skill_taken);
-            waits.settle(&self.cfg.daemon_logs(), &self.cfg.session_id, &calls);
-            done.settle(&self.cfg.daemon_logs(), &self.cfg.session_id, &calls);
-            // On the record: a model that was told its brief looks done and went to look is how a
-            // session ends a minute old with nothing built.
-            if let Some(offer) = done.took() {
-                crate::start_record::say(format!(
-                    "done offer taken on {}, score {:.3}",
-                    offer.label, offer.score
-                ));
-            }
-            // The recall hint's take-up: the round's own `transcript`/`digest` call, matched on the
-            // term the hint named. Logged either way, because the ratio is what tunes the floor.
-            recall.settle(&self.cfg.daemon_logs(), &self.cfg.session_id, &calls);
+            // A `/retry` carries the failed request's own tail and composes no new offer, so nothing is staged.
+            let mut staged = if retrying {
+                Vec::new()
+            } else {
+                let note_offer = offers
+                    .settle(&self.cfg.daemon_logs(), &self.cfg.session_id, &calls)
+                    .cloned();
+                let skill_taken =
+                    skill_offers.settle(&self.cfg.daemon_logs(), &self.cfg.session_id, &calls);
+                let staged = self.offer_rows(note_offer.as_ref(), &skill_taken);
+                waits.settle(&self.cfg.daemon_logs(), &self.cfg.session_id, &calls);
+                done.settle(&self.cfg.daemon_logs(), &self.cfg.session_id, &calls);
+                // On the record: a model that was told its brief looks done and went to look is how a
+                // session ends a minute old with nothing built.
+                if let Some(offer) = done.took() {
+                    crate::start_record::say(format!(
+                        "done offer taken on {}, score {:.3}",
+                        offer.label, offer.score
+                    ));
+                }
+                // The recall hint's take-up: the round's own `transcript`/`digest` call, matched on the
+                // term the hint named. Logged either way, because the ratio is what tunes the floor.
+                recall.settle(&self.cfg.daemon_logs(), &self.cfg.session_id, &calls);
+                staged
+            };
             // What the agent says it is doing, recorded before its calls are adjudicated: the sentence in front of its
             // tool calls is what the guard is missing when the operator's instruction names a goal rather than a file.
             // Never an authorisation and never citable.
@@ -3585,6 +3674,7 @@ impl Harness {
         sink: &mut CapturingSink,
         tail: &[TranscriptItem],
         key_asks: &mut usize,
+        retry: Option<&RetryRequest>,
     ) -> Result<(Result<TurnOk, TurnFailure>, letibot_http::retry::Ladder), HarnessError> {
         // A prompt arriving while parked waits unsent: the provider's clock has not reached the reset,
         // and the prompt is already a row the reset's turn answers. A session moved off the parked model
@@ -3612,8 +3702,13 @@ impl Harness {
         let mut limit_rerun: Option<String> = None;
         // One steering per round, outside the retry loop. A failed attempt
         // hands what it took back to this value, and the retried attempt's greedy poll
-        // must find it there; one built per pass dropped it on the floor.
-        let mut steering = self.steering();
+        // must find it there; one built per pass dropped it on the floor. A retry re-asks
+        // the failed request as it stood, so it takes no steering text at all.
+        let mut steering = if self.retry_quiet {
+            RoundSteering::None
+        } else {
+            RoundSteering::Hub(self.steering())
+        };
         // The ladder this turn walks, and the only thing that decides whether a round is taken again. It is
         // also what the turn's ending is said from, since the count and the waiting are nobody else's to
         // report and a failure with no count is the report this was written for.
@@ -3798,23 +3893,34 @@ impl Harness {
                     // answer than a short one. A cheap wake's round is capped by design and its
                     // silence is the answer, so it is never asked twice.
                     self.engine.expect_an_answer = !self.cheap_turn;
+                    let system = retry
+                        .map(|r| r.system.as_str())
+                        .unwrap_or(self.prefix.system.as_str());
+                    let tools_json = retry
+                        .map(|r| r.tools_json.as_slice())
+                        .unwrap_or(self.prefix.tools_json.as_slice());
+                    let cap = match retry {
+                        Some(r) => r.max_output_tokens,
+                        None => match self.cheap_turn {
+                            true => Some(CHEAP_WAKE_TOKENS),
+                            false => self.cfg.round_output_cap(),
+                        },
+                    };
+                    let was_thinking = self.engine.thinking;
+                    if let Some(r) = retry {
+                        self.engine.thinking = r.thinking;
+                    }
                     let attempted = self.engine.run_turn_messages_with_tail(
                         &mut self.session,
                         sink,
                         &mut steering,
                         p.as_ref(),
-                        &self.prefix.system,
-                        &self.prefix.tools_json,
+                        system,
+                        tools_json,
                         tail,
-                        // A cheap wake names its small cap. A main turn names this door's own round
-                        // reserve, so the door's DEFAULT cannot answer it: a request that asks for
-                        // nothing was being cut at 2000 tokens mid-sentence, on a server whose `-n`
-                        // was 32768, and the turn ended as if that were the whole answer.
-                        match self.cheap_turn {
-                            true => Some(CHEAP_WAKE_TOKENS),
-                            false => self.cfg.round_output_cap(),
-                        },
+                        cap,
                     );
+                    self.engine.thinking = was_thinking;
                     self.engine.expect_an_answer = false;
                     attempted
                 }
@@ -6135,6 +6241,39 @@ impl Harness {
 /// and only that, since the RULE is `letibot_http::retry::Policy`. Five, doubling from a second, which is the
 /// measured cold reload the ladder exists for. A caller that knows the port is dead sets it to 0.
 pub const MAX_HTTP_RETRIES: u32 = letibot_http::retry::STANDARD_RETRIES;
+
+/// R568: the steering source a round uses: the session's own, or none for a retry that must ask
+/// the failed request again with nothing spliced into it.
+#[allow(clippy::large_enum_variant)] // one per round; boxing a HubSteering buys nothing here
+enum RoundSteering {
+    Hub(HubSteering),
+    None,
+}
+
+impl letibot_turn::SteeringSource for RoundSteering {
+    fn try_next(&mut self) -> Option<SteeringMessage> {
+        match self {
+            RoundSteering::Hub(h) => h.try_next(),
+            RoundSteering::None => None,
+        }
+    }
+    fn try_withdraw(&mut self) -> bool {
+        match self {
+            RoundSteering::Hub(h) => h.try_withdraw(),
+            RoundSteering::None => false,
+        }
+    }
+    fn give_back(&mut self, msgs: Vec<SteeringMessage>) {
+        if let RoundSteering::Hub(h) = self {
+            h.give_back(msgs);
+        }
+    }
+    fn at_a_step_boundary(&mut self) {
+        if let RoundSteering::Hub(h) = self {
+            h.at_a_step_boundary();
+        }
+    }
+}
 
 /// R451: how many times ONE round is sent to a door that never returned a first byte. Three, then
 /// the turn ends and says so: a server still working its way through a long prompt answers on the
