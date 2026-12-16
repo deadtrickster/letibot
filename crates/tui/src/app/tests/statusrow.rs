@@ -1660,3 +1660,133 @@ fn a_retry_does_not_keep_the_depth_of_the_send_it_replaced() {
     );
     assert!(row.contains("attempt 2 of 3"), "{row}");
 }
+
+/// R570: the first-byte wait holds one state - queued once the door names a depth, else waiting -
+/// and the events about it (the slow notice, a stall, a filling tick, an activity change) do not
+/// drive the tone back to green or put another state on the row.
+#[test]
+fn a_first_byte_wait_holds_one_state_and_tone_across_its_events() {
+    let (mut a, _hub) = conversation(true);
+    let seq = a.seq;
+    let wait_row = |a: &App| {
+        let line = a.turn_line(W);
+        (line.plain(), line.spans[0].style.top())
+    };
+    a.clock(1_000);
+    a.apply(ServerFrame::Event(env_at(
+        seq + 1,
+        1_000,
+        SessionEvent::FirstByte {
+            model: "deepseek41/deepseek-v4.1-flash".into(),
+            host: "192.168.1.79:8090".into(),
+            tokens: 217_000,
+            cold: false,
+            attempt: 1,
+            of: 3,
+            deadline_ms: Some(300_000),
+        },
+    )));
+    let (text, role) = wait_row(&a);
+    assert!(
+        text.contains("waiting for deepseek41/deepseek-v4.1-flash"),
+        "the wait row did not name the model: {text}"
+    );
+    assert!(!text.contains("queued"), "{text}");
+    assert_eq!(role, Role::Success, "a fresh wait is green: {text}");
+
+    // The door names its queue: queued wins over waiting while the depth is known.
+    a.clock(3_000);
+    a.apply(ServerFrame::Event(env_at(
+        seq + 2,
+        3_000,
+        SessionEvent::DoorQueue {
+            host: "192.168.1.79:8090".into(),
+            queued: 1,
+        },
+    )));
+    let (text, role) = wait_row(&a);
+    assert!(
+        text.contains("queued behind 1 at 192.168.1.79:8090"),
+        "{text}"
+    );
+    assert!(text.contains("attempt 1 of 3"), "{text}");
+    assert!(text.contains("2s of 5m00s"), "{text}");
+    assert_eq!(role, Role::Success, "{text}");
+
+    // Past the slow threshold the tone is pending, and the events that publish during a held
+    // first byte do not reset it or change the state the row is showing.
+    a.clock(20_000);
+    let (text, role) = wait_row(&a);
+    assert!(text.contains("queued behind 1"), "{text}");
+    assert_eq!(role, Role::Pending, "the slow wait is pending: {text}");
+    let events = vec![
+        (
+            "the slow notice",
+            SessionEvent::Warning {
+                code: "model_slow_first_byte".into(),
+                detail: "no answer yet".into(),
+                compaction: None,
+            },
+        ),
+        (
+            "the stall trouble",
+            SessionEvent::ProviderTrouble {
+                kind: "stall".into(),
+                model: "deepseek41/deepseek-v4.1-flash".into(),
+                detail: "silent".into(),
+                reset_ms: None,
+                count: 1,
+                switched_to: None,
+            },
+        ),
+        (
+            "a filling tick",
+            filling("warming deepseek41/deepseek-v4.1-flash", 1, 10),
+        ),
+        (
+            "the activity list",
+            SessionEvent::ActivityChanged {
+                activity: letibot_sessionlog::activity::Activity::of(vec![
+                    letibot_sessionlog::activity::Waiting::Turn,
+                ]),
+            },
+        ),
+    ];
+    for (at, (what, event)) in events.into_iter().enumerate() {
+        a.apply(ServerFrame::Event(env_at(
+            seq + 3 + at as u64,
+            20_000,
+            event,
+        )));
+        let (text, role) = wait_row(&a);
+        assert!(
+            text.contains("queued behind 1 at 192.168.1.79:8090"),
+            "{what} changed the wait's state: {text}"
+        );
+        assert!(!text.contains("waiting for"), "{what}: {text}");
+        assert_eq!(role, Role::Pending, "{what} reset the wait's tone: {text}");
+        let (screen_row, _) = a.status_row(160);
+        assert!(
+            screen_row.contains("queued behind 1") && !screen_row.contains("Warming"),
+            "{what} put another state on the status row: {screen_row}"
+        );
+    }
+
+    // The door admits the prompt: the wait keeps its pending tone and takes back its waiting
+    // spelling.
+    a.apply(ServerFrame::Event(env_at(
+        seq + 7,
+        20_000,
+        SessionEvent::DoorQueue {
+            host: "192.168.1.79:8090".into(),
+            queued: 0,
+        },
+    )));
+    let (text, role) = wait_row(&a);
+    assert!(
+        text.contains("waiting for deepseek41/deepseek-v4.1-flash"),
+        "{text}"
+    );
+    assert!(!text.contains("queued"), "{text}");
+    assert_eq!(role, Role::Pending, "{text}");
+}

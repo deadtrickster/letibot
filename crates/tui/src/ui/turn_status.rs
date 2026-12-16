@@ -12,6 +12,12 @@ use rano::render::{Line, Role, Span};
 /// this a cut sentence is an ellipsis with a word in front of it, which says nothing.
 pub(crate) const TRANSIENT_MIN: usize = 12;
 
+/// The door's own wait, as the row shows it: `Queued` wins whenever the door has named a depth.
+enum DoorWait<'a> {
+    Queued { queued: u64, door: &'a str },
+    Waiting(&'a FirstByteWait),
+}
+
 impl App {
     /// The turn's status, inlaid in the composer's bottom border: spinner, phase, and how much
     /// once anything arrived. `Prefill`'s `processed` INCLUDES `cache`, so the fraction is
@@ -30,6 +36,29 @@ impl App {
             // so this takes no line from the conversation.
             _ => return self.activity_line(w),
         };
+        // A prefill is the one phase whose row is not rano's: the rate a reader needs is the last few
+        // seconds', and the wait before the first frame is a number of its own. The spinner, the tone
+        // and the cut around the segment are the row's as they were.
+        // A fold is the turn's work while it runs, and the progress after this row names it: the
+        // phase words would say `Responding` beside `Compacting`.
+        let folding = self.compacting.is_some() || self.compaction_pending.is_some();
+        let waiting_on = (!folding).then(|| self.blocking_call()).flatten();
+        let door_wait = self.door_wait(t);
+        // The wait has its own clock: an event about it (a queue depth, a warning, a fill) resets
+        // `last_event_at` but not how long the door has held this prompt.
+        let wait_since = match &door_wait {
+            Some(DoorWait::Waiting(wait)) => Some(wait.since_ms),
+            Some(DoorWait::Queued { .. }) => self
+                .first_byte
+                .as_ref()
+                .map(|wait| wait.since_ms)
+                .or_else(|| (t.started_ms != 0).then_some(t.started_ms)),
+            None => None,
+        };
+        let slow = match wait_since {
+            Some(since) => self.now_ms.saturating_sub(since) > SLOW_AFTER_MS,
+            None => self.turn_slow(),
+        };
         let status = TurnStatus {
             busy: true,
             // `started_ms == 0` means the turn came out of a snapshot, which has no timestamps:
@@ -42,15 +71,8 @@ impl App {
                 time_ms: pp.time_ms,
             }),
             now_ms: self.now_ms,
-            slow: self.turn_slow(),
+            slow,
         };
-        // A prefill is the one phase whose row is not rano's: the rate a reader needs is the last few
-        // seconds', and the wait before the first frame is a number of its own. The spinner, the tone
-        // and the cut around the segment are the row's as they were.
-        // A fold is the turn's work while it runs, and the progress after this row names it: the
-        // phase words would say `Responding` beside `Compacting`.
-        let folding = self.compacting.is_some() || self.compaction_pending.is_some();
-        let waiting_on = (!folding).then(|| self.blocking_call()).flatten();
         let mut line = match status
             .prefill
             .filter(|p| p.total > 0 && p.processed < p.total && !folding)
@@ -86,25 +108,22 @@ impl App {
             )]),
             None => match waiting_on {
                 Some(c) => self.call_wait_line(c, &status, w),
-                // The door is holding this prompt for a slot: name the line and the door instead
-                // of a phase word, and keep the wait's own facts when there are any.
-                None if self.door_queue.is_some() => {
-                    let (queued, door) = self.door_queue.as_ref().expect("guarded above");
-                    queued_line(
-                        *queued,
+                // The door's wait: queued when known, else waiting for its first byte - not
+                // `Responding`: over a cold 700k prefill that word was 4m37s of a screen that
+                // told a person nothing (mac1 #4531, R514).
+                None => match door_wait {
+                    Some(DoorWait::Queued { queued, door }) => queued_line(
+                        queued,
                         door,
                         self.first_byte.as_ref(),
                         status.elapsed_ms,
                         self.now_ms,
                         w,
                         status.slow,
-                    )
-                }
-                // A round whose prompt is out and whose door has said nothing yet says WHAT it is
-                // waiting for, not `Responding`: over a cold 700k prefill that word was 4m37s of a
-                // screen that told a person nothing (mac1 #4531, R514).
-                None => match self.first_byte.as_ref() {
-                    Some(wait) => first_byte_line(wait, self.now_ms, w, status.slow),
+                    ),
+                    Some(DoorWait::Waiting(wait)) => {
+                        first_byte_line(wait, self.now_ms, w, status.slow)
+                    }
                     None if t.generated_tokens > 0 && t.gen_started_ms != 0 => {
                         generating_line(t, &status, w)
                     }
@@ -410,7 +429,17 @@ impl App {
             }
             turn = rano::render::text::truncate_owned(place, w);
         }
-        let progress = self.progress_shown();
+        // The door's wait is one state and the progress fills do not outrank it: a filling tick
+        // during a held first byte does not turn the row into another operation.
+        let wait_wins = self
+            .turn
+            .as_ref()
+            .is_some_and(|t| self.door_wait(t).is_some());
+        let progress = if wait_wins {
+            None
+        } else {
+            self.progress_shown()
+        };
         let Some((forms, detail, more)) = progress else {
             let (line, cut, _) = self.with_transients(turn, w);
             let click = cut.then(|| {
@@ -651,6 +680,28 @@ impl App {
             return Some(format!("after this call: {}{failed}", kinds.join(" · ")));
         }
         Some(format!("held: {}{failed}", kinds.join(" · ")))
+    }
+
+    /// The door's wait the row is showing: queued when the door named a depth, else waiting for
+    /// its first byte. A fold, a running call and an active prefill own the row instead.
+    fn door_wait<'a>(&'a self, t: &'a TurnPane) -> Option<DoorWait<'a>> {
+        let folding = self.compacting.is_some() || self.compaction_pending.is_some();
+        if !self.turn_busy()
+            || folding
+            || self.blocking_call().is_some()
+            || t.progress
+                .as_ref()
+                .is_some_and(|p| p.total > 0 && p.processed < p.total)
+        {
+            return None;
+        }
+        if let Some((queued, door)) = self.door_queue.as_ref() {
+            return Some(DoorWait::Queued {
+                queued: *queued,
+                door,
+            });
+        }
+        self.first_byte.as_ref().map(DoorWait::Waiting)
     }
 
     /// The turn is slow: the model should be emitting and nothing has arrived for

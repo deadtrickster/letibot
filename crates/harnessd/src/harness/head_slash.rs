@@ -658,16 +658,24 @@ impl HeadCommandSink for ImmediateHead {
             hub.warn(code, detail);
             return true;
         }
-        // A person's bare `/models NAME` mid-turn asks WHEN with the four mid-turn moments, and
-        // applies nothing until the card is answered. A program's line keeps its named moment.
-        if matches!(
-            parsed,
+        // A person's bare `/models NAME` asks WHEN and applies nothing until answered; the
+        // picker's `when` is the same question before an answer streams - the first-byte wait has
+        // no round boundary to pose it at. A program's line keeps its named moment.
+        let asks_now = match &parsed {
             Slash::ModelsSet {
                 when: ModelsWhen::Unasked,
                 subagents: false,
                 ..
-            }
-        ) && NagBy::from_identity(&cmd.identity, &self.session_id) == NagBy::Operator
+            } => true,
+            Slash::ModelsSet {
+                when: ModelsWhen::Ask,
+                subagents: false,
+                ..
+            } => !hub.round_is_streaming(),
+            _ => false,
+        };
+        if asks_now
+            && NagBy::from_identity(&cmd.identity, &self.session_id) == NagBy::Operator
             && !self.stalled.load(std::sync::atomic::Ordering::SeqCst)
         {
             if hub.take_command_by_id(&cmd.client_request_id).is_none() {

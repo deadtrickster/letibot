@@ -2745,6 +2745,25 @@ impl Hub {
         }
     }
 
+    /// Whether the answer has already started: a delta on any channel, a generation count, a call
+    /// or an appended row. A prefill frame is not an answer, so a round waiting on it still counts
+    /// as the first-byte wait a door holding its request creates.
+    pub fn round_is_streaming(&self) -> bool {
+        let g = self.lock();
+        match g.view.turn() {
+            Some(t) => {
+                t.state.is_running()
+                    && (t.tokens > 0
+                        || !t.text.is_empty()
+                        || !t.reasoning.is_empty()
+                        || !t.raw_calls.is_empty()
+                        || !t.calls.is_empty()
+                        || !t.appended.is_empty())
+            }
+            None => false,
+        }
+    }
+
     /// Whether a TURN is in flight here, which is not what `SessionStatus::running` answers: that
     /// is the round-level flag, false for the whole of a round's tool calls.
     pub fn turn_in_flight(&self) -> bool {

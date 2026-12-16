@@ -200,17 +200,16 @@ impl HubSteering {
 }
 
 impl HubSteering {
-    /// Whether a queued line is a PLAIN `/models NAME` - a conversation switch with no when-word
-    /// that an attempt boundary would take up (`mid_turn_switch_ok`). The when-word lines are
-    /// [`Self::asks_when`]'s, and a `--subagents` line moves the children rather than this round,
-    /// so neither is the stalled round's to cut (R421).
+    /// Whether a queued line is a PLAIN `/models NAME` or the picker's `when` asking the same
+    /// question: a switch an attempt boundary takes up (`mid_turn_switch_ok`). A `--subagents`
+    /// line moves the children, not this round, so it is not the stalled round's to cut (R421).
     fn plain_switch(kind: &CommandKind, foreign: bool) -> bool {
         match kind {
             CommandKind::Slash { line } => {
                 matches!(
                     crate::slash::Slash::parse(line),
                     crate::slash::Slash::ModelsSet {
-                        when: crate::slash::ModelsWhen::Unasked,
+                        when: crate::slash::ModelsWhen::Unasked | crate::slash::ModelsWhen::Ask,
                         subagents: false,
                         ..
                     }
