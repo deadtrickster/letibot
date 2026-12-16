@@ -231,7 +231,10 @@ impl Harness {
                         "harnessd: warm {model}: {prompt} prompt, {cached} cached, \
                          {generated} generated in {wall_ms} ms"
                     );
-                    hub.warn("model_warm", "warm");
+                    hub.warn(
+                        "model_warm",
+                        "the new door holds this session's prompt: warm",
+                    );
                 }
                 Outcome::Failed(why) => {
                     instruments::warm_up(
