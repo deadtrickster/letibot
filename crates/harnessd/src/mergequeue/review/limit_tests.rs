@@ -36,12 +36,14 @@ const MODEL: &str = "glm-coding/glm-5.3";
 enum Next {
     Limited,
     Runs,
+    Quota,
 }
 
 struct Placer {
     db: PathBuf,
     script: Mutex<VecDeque<Next>>,
     started: Mutex<Vec<(String, Next)>>,
+    specs: Mutex<Vec<TaskSpec>>,
     /// The reset every limited child leaves in its row, ahead of the clock.
     reset_ms: u64,
 }
@@ -52,6 +54,7 @@ impl Placer {
             db,
             script: Mutex::new(script.iter().cloned().collect()),
             started: Mutex::new(Vec::new()),
+            specs: Mutex::new(Vec::new()),
             reset_ms,
         }
     }
@@ -91,7 +94,8 @@ impl Placer {
 }
 
 impl TaskRunner for Placer {
-    fn start(&self, _prompt: &str, _spec: &TaskSpec) -> Result<String, String> {
+    fn start(&self, _prompt: &str, spec: &TaskSpec) -> Result<String, String> {
+        self.specs.lock().unwrap().push(spec.clone());
         let next = self
             .script
             .lock()
@@ -127,6 +131,9 @@ impl TaskRunner for Placer {
             Some(Next::Runs) => TaskStatus::Running {
                 note: None,
                 child: None,
+            },
+            Some(Next::Quota) => TaskStatus::Failed {
+                why: "http 429: balance exhausted / no resource package - top up (1113)".into(),
             },
             None => TaskStatus::Unknown,
         }
@@ -488,4 +495,99 @@ fn three_refusals_by_the_provider_never_block_the_branch() {
         .filter(|t| t.why.starts_with(WAITING_FOR_LIMIT))
         .count();
     assert_eq!(counted, 3);
+}
+
+/// A reviewer parked on its model's limit says so on the row, holds no attempt, and the row is
+/// claimed again only at the provider's reset.
+#[test]
+fn a_parked_reviewer_says_parked_until_its_reset_and_requeues_there() {
+    let reset = gate::now_ms() + 3_600_000;
+    let w = World::new("parked-reset", &[Next::Limited, Next::Runs], reset);
+    w.one_limited_reviewer();
+    let r = w.row();
+    assert_eq!(r.state, ReviewState::Waiting, "{r:?}");
+    assert_eq!(r.attempts, 0, "{:?}", r.failure);
+    assert!(
+        r.failure.contains("parked on a limit until"),
+        "the row says why it waits: {}",
+        r.failure
+    );
+    assert!(r.failure.contains("UTC"), "{}", r.failure);
+    assert_eq!(r.deadline_ms, Some(reset), "held to the provider's reset");
+    assert!(
+        capacity::held_until(&r.failure, r.deadline_ms, gate::now_ms()),
+        "a parked reviewer is not claimed before its reset"
+    );
+    w.time_passes();
+    w.queue_pass();
+    assert_eq!(w.row().state, ReviewState::Reviewing, "{:?}", w.row());
+}
+
+/// A quota-class provider loss is not a failed review attempt: three of them never block the
+/// branch and none is counted.
+#[test]
+fn a_quota_class_loss_never_counts_toward_the_block() {
+    let reset = gate::now_ms() + 60_000;
+    let w = World::new("quota", &[Next::Quota, Next::Quota, Next::Quota], reset);
+    for _ in 0..3 {
+        w.queue_pass();
+        assert_eq!(w.row().state, ReviewState::Reviewing, "{:?}", w.row());
+        w.serve();
+        w.serve();
+        let r = w.row();
+        assert_eq!(r.state, ReviewState::Waiting, "{r:?}");
+        assert_eq!(r.attempts, 0, "quota loss counted: {:?}", r.failure);
+        assert!(
+            r.failure.starts_with(model_limit::WAITING_FOR_QUOTA),
+            "{}",
+            r.failure
+        );
+        w.time_passes();
+    }
+    assert!(w.raised("queue_blocked").is_empty());
+}
+
+/// The reviewer is spawned as the gatekeeper seat, the seat that follows a fallback on a limit.
+#[test]
+fn a_reviewer_is_spawned_as_the_gatekeeper_seat() {
+    let w = World::new("switch-spec", &[Next::Runs], gate::now_ms() + 60_000);
+    w.queue_pass();
+    w.serve();
+    let specs = w.placer.specs.lock().unwrap().clone();
+    assert_eq!(specs.len(), 1);
+    assert_eq!(specs[0].role, "gatekeeper");
+}
+
+/// Even if a reviewer's deadline passes while its child is parked, the queue's upkeep records the
+/// wait rather than counting an attempt or blocking the branch.
+#[test]
+fn a_parked_reviewer_is_not_late_and_spends_no_attempt_at_its_deadline() {
+    let reset = gate::now_ms() + 3_600_000;
+    let w = World::new("parked-deadline", &[Next::Limited], reset);
+    w.queue_pass();
+    let handle = format!("{HOST}-sub1");
+    w.placer.write_the_park(&handle).unwrap();
+    assert!(
+        w.store()
+            .move_review(
+                ID,
+                ReviewState::Reviewing,
+                ReviewState::Reviewing,
+                &Move::new("test", "reviewer started")
+                    .set("reviewer", handle)
+                    .set("deadline_ms", 1u64),
+                gate::now_ms(),
+            )
+            .unwrap()
+    );
+    w.queue_pass();
+    let r = w.row();
+    assert_eq!(r.state, ReviewState::Waiting, "{r:?}");
+    assert_eq!(r.attempts, 0, "{:?}", r.failure);
+    assert!(
+        r.failure.contains("parked on a limit until"),
+        "{}",
+        r.failure
+    );
+    assert_eq!(r.deadline_ms, Some(reset));
 }

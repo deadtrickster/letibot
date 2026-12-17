@@ -1666,6 +1666,36 @@ impl RepoQueue {
                     let handed_in = r.reviewer.as_deref().is_some_and(|c| {
                         self.env.desk.as_ref().is_some_and(|d| d.verdict_waiting(c))
                     });
+                    // A reviewer parked on its model's usage limit is waiting, not late: its
+                    // deadline does not run while parked and the row requeues at the reset.
+                    let parked = if !is_process && !handed_in {
+                        r.reviewer
+                            .as_deref()
+                            .and_then(|c| super::model_limit::the_parked_limit(&self.store, c, now))
+                    } else {
+                        None
+                    };
+                    if let Some(limit) = parked {
+                        let reset = crate::harness::limit::clock_words_from(now, limit.reset_ms);
+                        let said = super::notices::limit_wait(r, &limit.model, &reset);
+                        let wait = self.review_to(
+                            r,
+                            ReviewState::Waiting,
+                            Move::new(&me, said.clone())
+                                .owned_by(&me)
+                                .set("owner", "")
+                                .set("failure", said)
+                                .set("deadline_ms", limit.reset_ms),
+                        )?;
+                        if wait {
+                            moved = true;
+                            self.raise(
+                                "queue_reviewer_limited",
+                                super::notices::reviewer_limited(r, &limit.model, &reset),
+                            );
+                        }
+                        continue;
+                    }
                     if never_started {
                         let why = format!(
                             "no reviewer started for `{}` within {} s of the claim — the review \

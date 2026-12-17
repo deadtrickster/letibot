@@ -198,7 +198,8 @@ pub fn held_until(failure: &str, deadline_ms: Option<u64>, now_ms: u64) -> bool 
     (failure.starts_with(WAITING_FOR_SLOT)
         || failure.starts_with(WAITING_FOR_ROOM)
         || failure.starts_with(super::review::WAITING_FOR_TREE)
-        || super::model_limit::is_a_limit_clause(failure))
+        || super::model_limit::is_a_limit_clause(failure)
+        || super::model_limit::is_quota_clause(failure))
         && deadline_ms.is_some_and(|d| d > now_ms)
 }
 

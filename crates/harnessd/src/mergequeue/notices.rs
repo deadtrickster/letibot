@@ -852,12 +852,25 @@ pub fn reviewer_limited(r: &ReviewRow, model: &str, reset: &str) -> String {
 /// by and what `Pool::blocked_sentence` passes over rather than counting as an attempt.
 pub fn limit_wait(r: &ReviewRow, model: &str, reset: &str) -> String {
     format!(
-        "{} for `{}`: `{}` is limited until {reset} - the review waits for the door and is asked \
-         again when it says it has room. No attempt is counted, and nothing about the branch was \
-         judged.",
+        "{} for `{}`: `{}` is limited until {reset} - the reviewer is parked on a limit until \
+         {reset}, and the review waits for the door and is asked again when it says it has room. \
+         No attempt is counted, and nothing about the branch was judged.",
         super::model_limit::WAITING_FOR_LIMIT,
         r.branch,
         model,
+    )
+}
+
+/// The `failure` after a quota-class provider loss: nothing was judged, and the loss does not
+/// count toward the attempt block (`review::Pool::wait_for_quota`).
+pub fn quota_wait(r: &ReviewRow, why: &str) -> String {
+    format!(
+        "{} for `{}`: the reviewer's provider refused with a quota-class loss, which judged \
+         nothing and is not counted toward the attempt block; the review is tried again after the \
+         wait: {}",
+        super::model_limit::WAITING_FOR_QUOTA,
+        r.branch,
+        super::capacity::gist(why),
     )
 }
 

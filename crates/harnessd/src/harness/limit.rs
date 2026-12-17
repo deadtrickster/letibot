@@ -1134,6 +1134,22 @@ impl Harness {
 /// fact, so a `BTreeMap` and one spelling of the reading.
 pub(crate) type Limited = BTreeMap<String, u64>;
 
+/// The park in a session's own row, when the session is parked now: the model and provider reset.
+/// A switch leaves its old model in `limited` with no park, so this never mistakes a working
+/// fallback reviewer for a parked one.
+pub(crate) fn the_park_in_the_row(
+    store: &letibot_tokencore::store::Store,
+    session: &str,
+    now_ms: u64,
+) -> Option<(String, u64)> {
+    let json = store.limit_state(session).ok().flatten()?;
+    let state: LimitState = serde_json::from_str(&json).ok()?;
+    state
+        .park
+        .filter(|p| p.reset_ms > now_ms)
+        .map(|p| (p.model, p.reset_ms))
+}
+
 /// What a session's OWN row says it was limited by: the model and the provider's reset, `None`
 /// when nothing is in force. The door for a reader with no harness - the review queue asking what
 /// its reviewer died of, and asking again later. The park is the episode's fact and comes first.

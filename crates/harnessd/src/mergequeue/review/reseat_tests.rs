@@ -24,6 +24,7 @@ const REVIEWER: &str = "s-gatekeeper-sub-1";
 #[derive(Default)]
 struct Runner {
     reopen_refused: bool,
+    missing_transcript: bool,
     started: Mutex<Vec<String>>,
     reopened: Mutex<Vec<String>>,
 }
@@ -41,6 +42,14 @@ impl TaskRunner for Runner {
         Ok(handle.into())
     }
     fn collect(&self, handle: &str, _timeout: std::time::Duration) -> TaskStatus {
+        if self.missing_transcript
+            && handle == REVIEWER
+            && self.reopened.lock().unwrap().iter().any(|h| h == handle)
+        {
+            return TaskStatus::Failed {
+                why: format!("store: not found: transcript {handle}#t0"),
+            };
+        }
         // The runner of a daemon that just started knows only what it started or reopened.
         let known = self.reopened.lock().unwrap().iter().any(|h| h == handle)
             || handle == "s-gatekeeper-sub-fresh" && !self.started.lock().unwrap().is_empty();
@@ -179,4 +188,29 @@ fn a_reviewer_that_cannot_be_reopened_is_replaced_without_an_attempt() {
         .why
         .clone();
     assert!(why.contains("could not be reopened"), "{why}");
+}
+
+#[test]
+fn a_reopen_with_no_stored_transcript_starts_fresh_without_an_attempt() {
+    let dir = TempDir::new("reseat-no-transcript");
+    let (store, key) = left_by_a_stop(&dir);
+    store.recover_queue(&key, ME, 10, 60_000).unwrap();
+    let runner = Runner {
+        missing_transcript: true,
+        ..Runner::default()
+    };
+    let desk = ReviewDesk::new();
+    pass(&store, &dir, &runner, &desk);
+    assert_eq!(runner.started.lock().unwrap().len(), 1, "a fresh reviewer");
+    let r = store.review_row("the-review").unwrap().unwrap();
+    assert_eq!(r.reviewer.as_deref(), Some("s-gatekeeper-sub-fresh"));
+    assert_eq!(r.attempts, 0, "a missing transcript is not an attempt");
+    let why = store
+        .transitions("review", "the-review")
+        .unwrap()
+        .last()
+        .unwrap()
+        .why
+        .clone();
+    assert!(why.contains("had no stored transcript"), "{why}");
 }

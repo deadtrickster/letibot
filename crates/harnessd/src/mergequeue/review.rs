@@ -168,8 +168,12 @@ impl Pool<'_> {
             .put_claude_review(&r.id, &r.repository, &r.branch, session, None, now_ms())
     }
 
-    /// An attempt that reached no verdict: back to `waiting`, counted; the third is a raise.
+    /// An attempt that reached no verdict: back to `waiting`, counted; the third is a raise. A
+    /// quota-class provider loss judged nothing and never counts toward that block.
     fn attempt_failed(&self, r: &ReviewRow, why: String) -> Result<bool, StoreError> {
+        if model_limit::is_quota_class_loss(&why) {
+            return self.wait_for_quota(r, &why);
+        }
         let attempts = r.attempts + 1;
         let base = Move::new(self.me, why.clone())
             .owned_by(self.me)
@@ -208,6 +212,7 @@ impl Pool<'_> {
                 if !t.why.starts_with(capacity::WAITING_FOR_SLOT)
                     && !t.why.starts_with(WAITING_FOR_TREE)
                     && !model_limit::is_a_limit_clause(&t.why)
+                    && !model_limit::is_quota_clause(&t.why)
                 {
                     earlier.push(t.why.clone());
                 }
@@ -357,7 +362,7 @@ impl Pool<'_> {
 
     /// The reviewer's model refused with a limit that has a reset: not an attempt, and not a block -
     /// the branch was never judged, and the clock that lifts it is the provider's. The row waits to
-    /// the reset (bounded), keeps naming the child, and is re-asked by the pass in [`super::serve`].
+    /// the reset, keeps naming the child, and is re-asked at the reset or when the door has room.
     fn wait_for_limit(
         &self,
         r: &ReviewRow,
@@ -373,7 +378,7 @@ impl Pool<'_> {
                 .owned_by(self.me)
                 .set("owner", "")
                 .set("failure", said)
-                .set("deadline_ms", now + limit.hold_ms(now)),
+                .set("deadline_ms", limit.reset_ms),
         )?;
         if ok {
             self.raise(
@@ -383,6 +388,71 @@ impl Pool<'_> {
             );
         }
         Ok(ok)
+    }
+
+    /// A quota-class provider loss (spent account, plan expired, transient quota) is not a failed
+    /// review attempt: the branch was never judged, and three such losses must not block it.
+    fn wait_for_quota(&self, r: &ReviewRow, why: &str) -> Result<bool, StoreError> {
+        let now = now_ms();
+        let said = notices::quota_wait(r, why);
+        self.mv(
+            r,
+            ReviewState::Waiting,
+            Move::new(self.me, said.clone())
+                .owned_by(self.me)
+                .set("owner", "")
+                .clear("reviewer")
+                .set("deadline_ms", now + model_limit::QUOTA_RETRY_MS)
+                .set("failure", said),
+        )
+    }
+
+    /// A reviewer whose stored session has no transcript to reopen starts fresh: nothing was
+    /// judged and no attempt is spent.
+    fn restart_fresh(
+        &self,
+        r: &ReviewRow,
+        child: &str,
+        why: &str,
+        still: &mut Vec<String>,
+    ) -> Result<bool, StoreError> {
+        match start_reviewer(self, r, false) {
+            Ok(Started {
+                handle,
+                req,
+                machine,
+            }) => {
+                let said = format!(
+                    "reviewer {child} had no stored transcript to reopen ({}) — reviewer {handle} \
+                     started fresh on {}; nothing was judged and no attempt is counted",
+                    capacity::gist(why),
+                    r.head_sha
+                );
+                let moved = self.mv(
+                    r,
+                    ReviewState::Reviewing,
+                    Move::new(self.me, said)
+                        .owned_by(self.me)
+                        .set("reviewer", handle.clone()),
+                )?;
+                if moved {
+                    if let Some(m) = &machine {
+                        self.machines.started(&handle, m);
+                    }
+                    self.desk.opened(self.host, &handle, &r.id, req);
+                    still.push(handle);
+                } else {
+                    let _ = self.runner.kill(&handle);
+                }
+                Ok(moved)
+            }
+            Err(CouldNotStart::Full(why)) => self.wait_for_room(r, why),
+            Err(CouldNotStart::Tree(why)) => self.wait_for_tree(r, why),
+            Err(CouldNotStart::Runner(why)) => self.attempt_failed(
+                r,
+                format!("a reviewer for `{}` could not start: {why}", r.branch),
+            ),
+        }
     }
 
     /// The same wait for a reviewer that is a PROCESS: its run named the reset and nothing else, so
@@ -710,6 +780,14 @@ pub fn serve(p: &Pool) -> Result<Served, StoreError> {
             }
             continue;
         }
+        // A reviewer whose own session row says it is parked on a usage limit is waiting, not
+        // failing: record the wait to its reset and let the queue claim it again then.
+        if let Some(limit) = model_limit::the_parked_limit(p.store, &child, now) {
+            out.moved = true;
+            let _ = p.wait_for_limit(&r, &limit)?;
+            p.stop(&child, now);
+            continue;
+        }
         match p.runner.collect(&child, std::time::Duration::ZERO) {
             TaskStatus::Running { .. } => still.push(child),
             TaskStatus::Done { .. } => {
@@ -725,6 +803,12 @@ pub fn serve(p: &Pool) -> Result<Served, StoreError> {
             }
             TaskStatus::Failed { why } => {
                 out.moved = true;
+                // A reviewer reopened on a session whose first turn never wrote `#t0` cannot
+                // reopen it; start a fresh one rather than charging an attempt for a missing file.
+                if why.contains("not found: transcript") && why.contains("#t0") {
+                    p.restart_fresh(&r, &child, &why, &mut still)?;
+                    continue;
+                }
                 // A machine that refused the placement is not a verdict: nothing was judged, so
                 // no attempt is counted and the review starts here.
                 let on_host = p.machines.where_is(&child).flatten();
@@ -758,10 +842,22 @@ pub fn serve(p: &Pool) -> Result<Served, StoreError> {
                                     p.wait_for_limit(&r, &limit)?;
                                 }
                                 None => {
-                                    p.attempt_failed(
-                                        &r,
-                                        format!("the reviewer `{child}` failed: {why}"),
-                                    )?;
+                                    if let Some(reset_ms) =
+                                        model_limit::reset_in_failure_words(&why, now_ms())
+                                    {
+                                        let limit = model_limit::ModelLimit {
+                                            model: "the reviewer's model".into(),
+                                            reset_ms,
+                                        };
+                                        p.wait_for_limit(&r, &limit)?;
+                                    } else if model_limit::is_quota_class_loss(&why) {
+                                        p.wait_for_quota(&r, &why)?;
+                                    } else {
+                                        p.attempt_failed(
+                                            &r,
+                                            format!("the reviewer `{child}` failed: {why}"),
+                                        )?;
+                                    }
                                 }
                             }
                         }

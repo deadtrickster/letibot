@@ -136,3 +136,176 @@ fn only_a_move_a_limit_made_puts_the_old_model_on_the_row() {
         "{row}"
     );
 }
+
+/// One loopback provider stub: drain a request and answer with `head`+`body`, or skip a
+/// body-less GET probe. Returns its port and the number of real rounds it took.
+fn loopback_stub(head: &str, body: &str) -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let listener = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
+    let port = listener.local_addr().unwrap().port();
+    let hits = std::sync::Arc::new(AtomicUsize::new(0));
+    let seen = hits.clone();
+    let head = head.to_string();
+    let body = body.to_string();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { continue };
+            let mut acc: Vec<u8> = Vec::new();
+            let mut buf = [0u8; 4096];
+            let mut head_end = None;
+            let mut want = 0usize;
+            loop {
+                match s.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => acc.extend_from_slice(&buf[..n]),
+                }
+                if head_end.is_none()
+                    && let Some(at) = acc.windows(4).position(|w| w == b"\r\n\r\n")
+                {
+                    head_end = Some(at);
+                    want = acc[..at]
+                        .split(|b| *b == b'\n')
+                        .find_map(|line| {
+                            let line = String::from_utf8_lossy(line);
+                            let (name, value) = line.split_once(':')?;
+                            name.trim()
+                                .eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())?
+                        })
+                        .unwrap_or(0);
+                }
+                if let Some(at) = head_end
+                    && acc.len() - (at + 4) >= want
+                {
+                    break;
+                }
+            }
+            let text = String::from_utf8_lossy(&acc);
+            let line = text.lines().next().unwrap_or("").trim().to_string();
+            let body_len = head_end
+                .map(|at| acc.len().saturating_sub(at + 4))
+                .unwrap_or(0);
+            if body_len == 0 && line.starts_with("GET ") && !line.starts_with("GET /props ") {
+                let _ = s.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                let _ = s.flush();
+                continue;
+            }
+            seen.fetch_add(1, Ordering::SeqCst);
+            let _ = write!(s, "{head}{body}");
+            let _ = s.flush();
+        }
+    });
+    (port, hits)
+}
+
+/// A reviewer is spawned as the gatekeeper seat: even with the project's `on_limit = "wait"`,
+/// the child follows its fallback on a 429 and finishes with an answer.
+#[test]
+fn a_child_that_asks_for_limit_switch_follows_the_fallback_and_answers() {
+    use letibot_tools::builtins::task::{Placement, TaskRunner as _, TaskSpec, TaskStatus};
+    use std::sync::atomic::Ordering;
+    let dir = Scratch::new("child-switch");
+    let limit = "Weekly/Monthly Limit Exhausted. Your limit will reset at 2030-01-01 \
+                 00:00:00. (1310)";
+    let refuse = format!("{{\"error\":{{\"message\":\"{limit}\",\"code\":\"1310\"}}}}");
+    let (glm_port, glm_hits) = loopback_stub(
+        &format!(
+            "HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n",
+            refuse.len()
+        ),
+        &refuse,
+    );
+    let answer = "data: {\"choices\":[{\"delta\":{\"content\":\"STUB_ANSWER\"}}]}\n\n\
+                  data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n\
+                  data: {\"choices\":[],\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":4}}\n\n\
+                  data: [DONE]\n\n";
+    let (ds_port, ds_hits) = loopback_stub(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+        answer,
+    );
+    let providers = dir.0.join("providers.toml");
+    std::fs::write(
+        &providers,
+        format!(
+            "[glm]\nkey = \"sk-test\"\nurl = \"http://127.0.0.1:{glm_port}/v1/chat/completions\"\nwindow = 131072\n\n\
+             [deepseek]\nkey = \"sk-test\"\nurl = \"http://127.0.0.1:{ds_port}/v1/chat/completions\"\nwindow = 131072\n"
+        ),
+    )
+    .expect("the fixture's providers");
+    let mut base = Config::for_this_box(&dir.0);
+    at_always_ask(&mut base);
+    base.session_id = "s-gatekeeper".into();
+    base.providers_file = Some(providers);
+    base.on_limit = crate::leticode_config::OnLimit::Wait;
+    base.wait_if_within = std::time::Duration::from_secs(45 * 60);
+    base.fallback = vec!["deepseek/deepseek-flash".into()];
+    base.fallback_for = Default::default();
+    base.http_retries = 0;
+    base.endpoint_waits = Vec::new();
+    base.limit_probe = Vec::new();
+    let parts = Parts::load(&base).expect("the byte vocabulary needs no file");
+    let registry = letibot_sessionlog::registry::Registry::new();
+    registry
+        .create_under("s-gatekeeper", "the parent", Default::default(), None)
+        .expect("the parent's hub");
+    let runner = crate::harness::children::HarnessTaskRunner::for_enqueue(
+        &parts,
+        base,
+        registry,
+        Vec::new(),
+    );
+    *runner.local_window.lock().unwrap() = Some(Some(32_768));
+    let spec = TaskSpec {
+        role: "gatekeeper".into(),
+        placement: Placement::Host,
+        placement_asked: true,
+        model: Some("glm/glm-5.3".into()),
+        ..TaskSpec::default()
+    };
+    let handle = runner
+        .start("review this change", &spec)
+        .expect("the child starts");
+    let slot = runner
+        .slots
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(h, _)| h == &handle)
+        .map(|(_, s)| s.clone())
+        .expect("a slot for the child");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let settled = loop {
+        if let Some(status) = slot.settled_status() {
+            break status;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the child did not finish after switching: {:?}",
+            slot.status()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    match settled {
+        TaskStatus::Done { answer, .. } => {
+            assert!(
+                answer.contains("STUB_ANSWER"),
+                "the fallback answered: {answer}"
+            )
+        }
+        other => panic!("expected an answer from the fallback, got {other:?}"),
+    }
+    assert_eq!(
+        glm_hits.load(Ordering::SeqCst),
+        1,
+        "the limited model was asked once"
+    );
+    assert!(
+        ds_hits.load(Ordering::SeqCst) >= 1,
+        "the fallback door took the round"
+    );
+}

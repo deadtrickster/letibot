@@ -17,6 +17,13 @@ pub const WAITING_FOR_LIMIT: &str = "waiting for a model limit to lift";
 /// neither, so [`super::serve`]'s lift check leaves this one to the row's own not-before time.
 pub const WAITING_FOR_CLAUDE_LIMIT: &str = "waiting for its Claude reviewer's usage limit to lift";
 
+/// The clause a review waits under after a quota-class provider loss - a spent account or plan,
+/// or a quota refusal that named no reset. It is not an attempt and must not block the branch.
+pub const WAITING_FOR_QUOTA: &str = "waiting for the provider's quota to return";
+
+/// How long a review waits before asking a quota-class refusal again.
+pub const QUOTA_RETRY_MS: u64 = 15 * 60 * 1000;
+
 /// The longest a row is held before it asks again. A reset a week off is waited out in steps so a
 /// lift the provider never published (a window lifted by hand, a plan changed) is still found, and
 /// each step re-reads the door's own newest reset.
@@ -53,10 +60,46 @@ pub fn the_reviewers_limit(store: &Store, reviewer: &str, now_ms: u64) -> Option
     Some(ModelLimit { model, reset_ms })
 }
 
+/// The park a still-running reviewer's own session row carries, when it is parked now.
+pub fn the_parked_limit(store: &Store, reviewer: &str, now_ms: u64) -> Option<ModelLimit> {
+    let (model, reset_ms) = crate::harness::limit::the_park_in_the_row(store, reviewer, now_ms)?;
+    Some(ModelLimit { model, reset_ms })
+}
+
 /// Is this waiting row held by a model-limit wait? The clause is the whole answer, and it is what
 /// the row carries rather than what a reader has to remember about it.
 pub fn is_a_limit_wait(r: &ReviewRow) -> bool {
     is_a_limit_clause(&r.failure)
+}
+
+/// Is this the words of a quota-class wait - not a limit wait, and not a counted attempt.
+pub fn is_quota_clause(why: &str) -> bool {
+    why.starts_with(WAITING_FOR_QUOTA)
+}
+
+/// Is this failure the provider's quota rather than the branch's? A spent account, a plan that
+/// expired, a model outside the plan, a bare quota refusal, or a 429 limit without a reset row
+/// are losses that judged nothing and must not count toward the three-attempt block.
+pub fn is_quota_class_loss(why: &str) -> bool {
+    use letibot_http::retry::Policy;
+    if Policy::states_a_refusal(why) || letibot_http::zai::limit(why).is_some() {
+        return true;
+    }
+    let lower = why.to_ascii_lowercase();
+    if lower.contains("http 402") || lower.contains("payment required") {
+        return true;
+    }
+    lower.contains("exceeded_current_quota")
+        || lower.contains("insufficient quota")
+        || lower.contains("quota exceeded")
+        || lower.contains("quota exhausted")
+        || lower.contains("usage limit exhausted")
+        || lower.contains("weekly/monthly limit")
+        || (lower.contains("http 429")
+            && (lower.contains("quota")
+                || lower.contains("usage limit")
+                || lower.contains("rate limit")
+                || lower.contains("limit reached")))
 }
 
 /// [`is_a_limit_wait`] on the words themselves, for a reader holding a transition's `why`.
@@ -85,6 +128,18 @@ pub fn reset_in_run_words(why: &str, now_ms: u64) -> Option<u64> {
         return (at > now_ms).then_some(at);
     }
     let at = letibot_http::reset::from_prose(why, now_ms)?;
+    (at > now_ms).then_some(at)
+}
+
+/// The reset named by a reviewer's own failure words, when the child wrote no limit state row:
+/// the same prose reader a session's 429 goes through, without the six-hour ceiling.
+pub fn reset_in_failure_words(why: &str, now_ms: u64) -> Option<u64> {
+    if why.to_ascii_lowercase().contains("limit reached")
+        && let Some(at) = epoch_after_a_bar(why)
+    {
+        return (at > now_ms).then_some(at);
+    }
+    let at = letibot_http::reset::from_prose_unbounded(why, now_ms)?;
     (at > now_ms).then_some(at)
 }
 

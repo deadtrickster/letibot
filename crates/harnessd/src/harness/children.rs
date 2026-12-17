@@ -4980,6 +4980,29 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                 self.base.session_id
             ));
         }
+        // A child that never wrote its first turn has no transcript to continue; reopening it
+        // would fail at open with `not found: transcript <handle>#t0`, so let the caller start fresh.
+        let no_transcript = match self.run_store() {
+            Some(store) => store
+                .with(|s| {
+                    let Some(row) = s.session(handle).map_err(|e| e.to_string())? else {
+                        return Ok(true);
+                    };
+                    let present = row.items > 0
+                        && row.transcript_id.as_deref().is_some_and(|tid| {
+                            s.transcript_prefix_id(tid).ok().flatten().is_some()
+                        });
+                    Ok(!present)
+                })
+                .unwrap_or(false),
+            None => stored.items == 0,
+        };
+        if no_transcript {
+            return Err(format!(
+                "`{handle}` has no stored transcript (`{handle}#t0` is missing), so there is \
+                 nothing to reopen on its stored session"
+            ));
+        }
         self.slots
             .lock()
             .expect("task slots")
@@ -7044,6 +7067,12 @@ impl HarnessTaskRunner {
         // an operator edits under a running daemon is the one the next child samples on. They touch
         // `sampling` and not the window, which belongs to the box answering.
         apply_spawn_parameters(&mut sub_cfg, &self.spawn_leticode_now(), seat.as_str());
+        // A review has a deadline, so a reviewer cannot wait out a usage limit: the gatekeeper
+        // seat a reviewer is spawned as follows the fallback, never waiting while it is free.
+        if role == "gatekeeper" {
+            sub_cfg.on_limit = crate::leticode_config::OnLimit::Switch;
+            sub_cfg.wait_if_within = std::time::Duration::ZERO;
+        }
 
         // And say which wall the child plans against, and WHICH TREE its VM is booted on, in the line a person
         // is already reading: nothing else records either, and the sentence must not say *copying the workspace*,
