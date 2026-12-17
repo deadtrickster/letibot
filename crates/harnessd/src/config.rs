@@ -545,8 +545,8 @@ pub struct Config {
     pub system: String,
     /// Tiers 1 and 2 only: the shared stable prefix, hashable and shareable across sessions.
     pub system_shared: String,
-    /// Tier 3: session-volatile lines (scratch, workspace, notes listing, own paragraph, fabric),
-    /// delivered after the shared prefix and the tool schemas.
+    /// Tier 3: session-volatile lines (scratch, view, workspace, notes listing, session-specific
+    /// own lines), delivered after the shared prefix and the tool schemas.
     pub system_late: String,
     /// Compose [`Config::system`] at open, for the tools this session seats. `Some` for every
     /// session the daemon opens; `None` keeps `system` exactly as given, which is a test's fixture
@@ -1271,10 +1271,12 @@ pub struct SeatOverlay {
     /// allowlist is applied to this as well, so a role cannot hand a child a tool its parent
     /// lacks. `None` for a session with no parent, which is every root.
     pub parent_tools: Option<Vec<String>>,
-    /// The paragraph only this session is given (the review queue's), appended after
-    /// the standing notes and after the role's overlay. `None` for every session the operator
-    /// started.
+    /// The role's own paragraph (the review queue's), appended after the standing notes and
+    /// after the role's overlay. `None` for every session the operator started.
     pub own: Option<String>,
+    /// The session-specific part of `own` (the review queue's room handle, derived from the
+    /// workspace path), carried in the volatile tier so the shared prefix stays identical.
+    pub own_late: Option<String>,
     /// The fabric block, for a root session holding a seat - rendered at open, when
     /// the session's tools are known, so it names only the doors it has.
     pub fabric: Option<FabricPart>,
@@ -2698,6 +2700,13 @@ impl Config {
         if let Some(own) = &overlay.own {
             system.push_str(own);
         }
+        if let Some(own_late) = &overlay.own_late {
+            system = format!(
+                "{}\n\n{}",
+                system.trim_end(),
+                own_late.trim_start_matches('\n')
+            );
+        }
         if let Some(fabric) = &overlay.fabric {
             system = format!(
                 "{}\n\n{}",
@@ -2737,9 +2746,9 @@ impl Config {
         self.tiered_system(seat, overlay, None, late_notes).1
     }
 
-    /// The tiered composition: fixed instructions + role overlay (tier 1), standing instruction
-    /// index (tier 2), then scratch, workspace/session, notes listing, own paragraph and fabric
-    /// (tier 3).
+    /// The tiered composition: fixed instructions + role overlay, standing instruction index,
+    /// role's own paragraph and fabric (tiers 1-2), then view, scratch, workspace/session, notes
+    /// listing and session-specific own lines (tier 3).
     fn tiered_system(
         &self,
         seat: &SeatFacts,
@@ -2761,6 +2770,16 @@ impl Config {
         if let Some(notes) = shared_notes {
             shared = crate::standing_notes::replace(&shared, Some(notes));
         }
+        if let Some(own) = &overlay.own {
+            shared = format!("{}\n\n{}", shared.trim_end(), own.trim_start_matches('\n'));
+        }
+        if let Some(fabric) = &overlay.fabric {
+            shared = format!(
+                "{}\n\n{}",
+                shared.trim_end(),
+                fabric.render(seat.fabric_reach())
+            );
+        }
         let mut late_parts: Vec<String> = Vec::new();
         if let Some(view) = self.prompts.section(&name, "view", seat) {
             late_parts.push(view);
@@ -2778,11 +2797,8 @@ impl Config {
         if let Some(notes) = late_notes.filter(|n| !n.trim().is_empty()) {
             late_parts.push(notes.to_string());
         }
-        if let Some(own) = &overlay.own {
-            late_parts.push(own.trim_start_matches('\n').to_string());
-        }
-        if let Some(fabric) = &overlay.fabric {
-            late_parts.push(fabric.render(seat.fabric_reach()));
+        if let Some(own_late) = &overlay.own_late {
+            late_parts.push(own_late.trim_start_matches('\n').to_string());
         }
         let late = late_parts.join("\n\n");
         (shared, late)

@@ -456,6 +456,9 @@ struct OwnSession {
     /// What this session is told that no other session is - appended to the composed prompt at
     /// open, and `None` for a session the ordinary prompt is right for.
     prompt: Option<String>,
+    /// The session-specific part of `prompt` (the room handle, derived from the workspace path),
+    /// carried in the volatile tier so the shared prefix stays identical across worktrees.
+    late_prompt: Option<String>,
 }
 
 /// Which sessions attach to the seat, and how the attachment is wired. Root sessions only.
@@ -2508,6 +2511,7 @@ impl<'a> Sessions<'a> {
             // And the two facts of a session the DAEMON owns, when the caller named one. Set on the
             // SESSION's config and never on `self.base`
             let mut prompt = None;
+            let mut late_prompt = None;
             if let Some(own) = own {
                 cfg.seat = own.seat;
                 // The title is on the config and not only in the registry, which is what makes
@@ -2515,6 +2519,7 @@ impl<'a> Sessions<'a> {
                 // back `(unnamed)` in `--sessions` after every restart.
                 cfg.title = own.title;
                 prompt = own.prompt;
+                late_prompt = own.late_prompt;
             } else {
                 // A session a head CREATED with a title (a package's, a bridge worker's, a
                 // person's `/new NAME`) holds it in the registry entry, which is where the store
@@ -2528,10 +2533,12 @@ impl<'a> Sessions<'a> {
             }
             let (tool, cond) = self.seat_tool(session_id);
             // The system prompt is composed at open, for the tools the seat holds, with this
-            // session's own paragraph after the notes in the frozen prefix. The daemon's role rode
-            // in through `self.base` and must survive a fresh overlay.
+            // session's own paragraph after the notes in the frozen prefix and its workspace-
+            // derived part in the late tier. The daemon's role rode in through `self.base` and
+            // must survive a fresh overlay.
             let mut overlay = cfg.seat_overlay.take().unwrap_or_default();
             overlay.own = prompt;
+            overlay.own_late = late_prompt;
             overlay.fabric = None;
             cfg.seat_overlay = Some(overlay);
             let cfg = self.with_fabric(cfg, cond.is_some());
@@ -3389,7 +3396,7 @@ impl<'a> Sessions<'a> {
             .get(&self.base.session_id)
             .and_then(|h| h.plugin_host().map(|host| (host, h.hub().clone())))
             .and_then(|(host, hub)| host.review_queue_brief(&hub));
-        let prompt = gatekeeper::prompt_with(
+        let (prompt, late_prompt) = gatekeeper::prompt_tiers_with(
             &gatekeeper::reviewer_placement(
                 self.base.reviewers == crate::config::Reviewers::Vm,
                 letibot_tools::firecode::firecode_available(),
@@ -3416,6 +3423,7 @@ impl<'a> Sessions<'a> {
                     seat: gatekeeper::SEAT,
                     title,
                     prompt: Some(prompt),
+                    late_prompt,
                 }),
             );
         }
@@ -3432,6 +3440,7 @@ impl<'a> Sessions<'a> {
                 seat: gatekeeper::SEAT,
                 title,
                 prompt: Some(prompt),
+                late_prompt,
             }),
         )
     }

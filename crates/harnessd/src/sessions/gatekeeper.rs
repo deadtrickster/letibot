@@ -226,6 +226,28 @@ pub fn prompt_with(
     out
 }
 
+/// [`prompt_with`] split for the prompt tiers: the room paragraph names a handle derived from
+/// the workspace path, so it goes to the volatile tier while the rest stays shared.
+pub fn prompt_tiers_with(
+    placement: &ReviewerPlacement,
+    handle: &str,
+    shaped: Option<&letibot_plugin::review::Brief>,
+) -> (String, Option<String>) {
+    let full = prompt_with(placement, handle, shaped);
+    let start = full
+        .find("In the room you are `")
+        .expect("PROMPT carries the room paragraph");
+    let para_start = full[..start].rfind("\n\n").map(|i| i + 2).unwrap_or(0);
+    let para_end = full[start..]
+        .find("\n\n")
+        .map(|i| start + i)
+        .unwrap_or(full.len());
+    let late = full[para_start..para_end].to_string();
+    let rest = full.get(para_end + 2..).unwrap_or("");
+    let shared = format!("{}{}", &full[..para_start], rest);
+    (shared, Some(late))
+}
+
 /// The rows on the review queue's board - one per review this daemon's queues serve that is
 /// waiting for a reviewer or under one, in the order the queue claims them, with no child on any
 /// of them. The harness marks the ones a review child is working ([`row`]).

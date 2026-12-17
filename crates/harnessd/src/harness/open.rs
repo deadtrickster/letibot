@@ -4485,7 +4485,8 @@ impl Harness {
             declared.as_deref(),
         );
         // And the base prompt is composed here when the session asked for it: tiers 1 and 2 in the
-        // shared prefix, tier 3 (scratch, workspace, notes listing, own paragraph, fabric) late.
+        // shared prefix, tier 3 (view, scratch, workspace, notes listing, session-specific own
+        // lines) late.
         match cfg.seat_overlay.clone() {
             Some(overlay) => cfg.compose_for_seat_tiers(
                 &seat_facts,
