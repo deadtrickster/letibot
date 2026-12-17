@@ -432,6 +432,20 @@ impl App {
                 events,
                 snapshot,
             } => {
+                // A shadow offer's popup asked for the shadow session's rows: it fills that popup
+                // and opens no surface.
+                if self
+                    .shadow_offer
+                    .as_ref()
+                    .is_some_and(|s| s.session_id == session_id)
+                {
+                    let lines = match &snapshot {
+                        Some(s) => self.sub_out_from_rows(&s.items),
+                        None => subagent_out_lines(&events),
+                    };
+                    self.shadow_offer_filled(&session_id, lines);
+                    return Disposition::Rendered;
+                }
                 // A read nobody is waiting for any more is not opened: the surface
                 // that asked was closed meanwhile (`App::forget_surface`), and the output would
                 // land over whatever the operator went on to.
@@ -534,6 +548,13 @@ impl App {
                     self.fetch_below = None;
                     self.fetch_earlier = None;
                     self.say(&format!("rejected: {reason}"));
+                    return Disposition::Control;
+                }
+                // A shadow popup's read that the daemon refused: the offer's details stay, and
+                // the popup says plainly that the shadow is not held and has no stored transcript.
+                if let Some(id) = client_request_id.strip_prefix("peek:")
+                    && self.shadow_offer_refused(id)
+                {
                     return Disposition::Control;
                 }
                 // A refused answer puts its card back: it was closed when the

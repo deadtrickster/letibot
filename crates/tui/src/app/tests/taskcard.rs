@@ -228,6 +228,123 @@ fn a_finished_child_click_lands_on_its_page_and_the_lists_door_still_resumes() {
     );
 }
 
+/// Clicking a shadow offer while its shadow session is not held shows the offer's details and
+/// reads the shadow's stored transcript, without a resume, a switch or any signal (R584).
+#[test]
+fn a_click_on_a_shadow_offer_shows_its_details_and_reads_the_stored_transcript() {
+    let mut a = app();
+    let mut shadow = brief("s-w-shadow", "shadow · turn_end on", false);
+    shadow.live = false;
+    shadow.parent_session_id = Some("s".into());
+    shadow.origin = letibot_sessionlog::SessionOrigin::Shadow;
+    shadow.role = letibot_sessionlog::SHADOW_SEAT.into();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "parent", false), shadow],
+        Hub::new("s").snapshot(),
+    ));
+    let body = "shadow suggests saving a note:\n\nTeardown exposed a helper bug: custom unit \
+                names were not reused during stop.\n\nquoted from the operator at 18:46 UTC (row 4)\
+                \n\nshadow session: s-w-shadow";
+    shell_row(
+        &mut a,
+        1,
+        "s.0",
+        "offer",
+        TranscriptItem::Offer {
+            kind: letibot_transcript::OfferKind::Shadow,
+            title: "shadow suggests saving a note: Teardown exposed a helper bug".into(),
+            body: body.into(),
+        },
+    );
+    let _ = a.take_actions();
+    let screen = a.screen(160, 30);
+    let y = screen
+        .iter()
+        .position(|l| l.contains("Teardown exposed"))
+        .unwrap_or_else(|| panic!("the offer row is drawn:\n{}", screen.join("\n")));
+    assert_eq!(
+        a.key(Key::Click { x: 10, y: y as u16 }),
+        None,
+        "the click must not switch, resume or signal the shadow session"
+    );
+    let actions = a.take_actions();
+    assert!(
+        actions.iter().all(|x| !matches!(
+            x,
+            Action::ResumeSession(_)
+                | Action::Switch(_)
+                | Action::Interrupt(_)
+                | Action::StopDaemon
+        )),
+        "a look sent a signal or reopened the session: {actions:?}"
+    );
+    assert!(
+        actions
+            .iter()
+            .any(|x| matches!(x, Action::Peek(id) if id == "s-w-shadow")),
+        "the popup should read the shadow's transcript read-only: {actions:?}"
+    );
+    let shown = popup_text(&mut a);
+    assert!(
+        holds(&shown, "Teardown exposed a helper bug"),
+        "the offer row's details did not show:\n{shown}"
+    );
+    assert!(
+        holds(&shown, "shadow session: s-w-shadow"),
+        "the offer row's own text did not show whole:\n{shown}"
+    );
+    // The daemon answers the read-only peek from the store, even though no hub is held.
+    let mut snap = Hub::new("s-w-shadow").snapshot();
+    snap.items = vec![letibot_sessionlog::view::SnapshotItem {
+        citations: Vec::new(),
+        item_id: "s-w-shadow.0".into(),
+        kind: "offer".into(),
+        ledger_head: "beef".into(),
+        ts: 0,
+        item: Some(TranscriptItem::Offer {
+            kind: letibot_transcript::OfferKind::Shadow,
+            title: "turn_end · none · nothing owed".into(),
+            body: "turn_end checked the promise".into(),
+        }),
+    }];
+    a.apply(ServerFrame::Peeked {
+        session_id: "s-w-shadow".into(),
+        dropped: 0,
+        events: vec![],
+        snapshot: Some(Box::new(snap)),
+    });
+    let shown = popup_text(&mut a);
+    assert!(
+        holds(&shown, "turn_end · none · nothing owed"),
+        "the shadow's stored transcript did not join the details:\n{shown}"
+    );
+    assert!(a.child_page.is_none(), "a look opened a child page");
+    assert!(a.sub_out.is_none(), "a look opened another session's pane");
+    assert!(!shown.contains("no such session"), "{shown}");
+    // A daemon that cannot read the shadow at all says so plainly, never `no such session`.
+    assert_eq!(a.key(Key::Esc), None);
+    let screen = a.screen(160, 30);
+    let y = screen
+        .iter()
+        .position(|l| l.contains("Teardown exposed"))
+        .expect("the offer row is still drawn");
+    a.key(Key::Click { x: 10, y: y as u16 });
+    let _ = a.take_actions();
+    a.apply(ServerFrame::Rejected {
+        client_request_id: "peek:s-w-shadow".into(),
+        reason: "no such session \"s-w-shadow\"".into(),
+        expected_seq: 0,
+        actual_seq: 4,
+    });
+    let shown = popup_text(&mut a);
+    assert!(
+        holds(&shown, "not live and has no stored transcript"),
+        "the refusal did not say plainly what was unavailable:\n{shown}"
+    );
+    assert!(!shown.contains("no such session"), "{shown}");
+}
+
 /// A child this head can no longer name keeps the popup - a card whose subagent is gone is
 /// not a switch to nothing. The same notice drawn by a head that does not hold the child.
 #[test]

@@ -960,6 +960,9 @@ pub struct App {
     /// The change a click opened, as a popup over the conversation. `None` when nothing is open.
     /// See `ui::diff_popup`.
     pub(crate) diff_popup: Option<crate::app::diff_popup::DiffPopup>,
+    /// The shadow session whose transcript a shadow offer's popup asked the daemon to read, and
+    /// the offer's own words to keep above it. Cleared when the popup opens or closes.
+    pub(crate) shadow_offer: Option<crate::app::diff_popup::ShadowOfferAsk>,
     /// The job-output view the jobs pane's Enter opens, until Esc returns to the
     /// jobs list. The bytes the pane was counting, finally shown in the pane.
     pub(crate) job_out: Option<JobOut>,
@@ -1856,6 +1859,7 @@ impl App {
             sub_out_from: None,
             up_from: None,
             diff_popup: None,
+            shadow_offer: None,
             job_out: None,
             todos: Vec::new(),
             seat_boards: Vec::new(),

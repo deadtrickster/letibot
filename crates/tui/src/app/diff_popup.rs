@@ -52,6 +52,14 @@ pub(crate) struct RecordAsk {
     pub(crate) stub: String,
 }
 
+/// A shadow offer's popup while its session's transcript is read: the session the offer names
+/// and the offer's own words, kept above the transcript the answer lands under.
+#[derive(Debug, Clone)]
+pub(crate) struct ShadowOfferAsk {
+    pub(crate) session_id: String,
+    pub(crate) base: String,
+}
+
 /// What a popup over the conversation holds: a change, a job's completion notice, a picture.
 /// One popup rather than three, because the act is the same (read, scroll, Esc) and a second
 /// overlay would be a second set of keys, a second `drawn()` entry, a second cursor hiding.
@@ -160,6 +168,7 @@ impl App {
         // placed where that view put it, and the rows that named it go with the view: the terminal
         // cannot free what nothing draws.
         self.close_popup();
+        self.shadow_offer = None;
         self.diff_popup = Some(DiffPopup {
             body,
             scroll: 0,
@@ -210,6 +219,7 @@ impl App {
         // view's rectangle, which is not on the glass any more.
         self.picture_fixed = None;
         self.diff_popup = None;
+        self.shadow_offer = None;
     }
 
     /// The bytes a picture popup needs, for the box the frame drew - the rano widget's own
@@ -245,9 +255,21 @@ impl App {
             });
             return;
         }
-        // An offer to the model is one faint line; the click opens what was offered.
+        // An offer to the model is one faint line; the click opens what was offered. A shadow's
+        // offer also names its shadow session, whose stored rows the same popup reads in.
         if let Some((title, body)) = offer_row_text(it) {
-            self.open_text_popup(body, (title, Role::Faint));
+            let shadow = matches!(
+                it.item.as_ref(),
+                Some(letibot_transcript::TranscriptItem::Offer {
+                    kind: letibot_transcript::OfferKind::Shadow,
+                    ..
+                })
+            );
+            let shadow_id = shadow.then(|| shadow_session_of(&body)).flatten();
+            match shadow_id {
+                Some(id) => self.open_shadow_offer(title, body, id),
+                None => self.open_text_popup(body, (title, Role::Faint)),
+            }
             return;
         }
         // A skill the operator handed over is drawn as one folded line; the click reads it whole.
@@ -294,6 +316,75 @@ impl App {
             answer,
             title: None,
         });
+    }
+
+    /// A shadow offer's details: the offer row's own words, then the shadow session's transcript
+    /// read through `Peek` - a read, never a switch, a resume or a signal (R558).
+    pub(crate) fn open_shadow_offer(&mut self, title: String, body: String, session_id: String) {
+        let opening = format!("{body}\n\nreading the shadow's stored transcript…");
+        self.open_text_popup(opening, (title, Role::Faint));
+        self.shadow_offer = Some(ShadowOfferAsk {
+            session_id: session_id.clone(),
+            base: body,
+        });
+        self.queued.push(Action::Peek(session_id));
+    }
+
+    /// The shadow's transcript arrived: keep the offer row's words above the rendered rows. The
+    /// popup is left alone when the reader closed or replaced it while the read was in flight.
+    pub(crate) fn shadow_offer_filled(&mut self, session_id: &str, lines: Vec<String>) -> bool {
+        if !self
+            .shadow_offer
+            .as_ref()
+            .is_some_and(|a| a.session_id == session_id)
+        {
+            return false;
+        }
+        let Some(ask) = self.shadow_offer.take() else {
+            return false;
+        };
+        let section = if lines.is_empty() {
+            format!("(the shadow session {session_id} has no stored rows)")
+        } else {
+            lines.join("\n")
+        };
+        let text = format!(
+            "{}\n\n── shadow transcript · {session_id} ──\n\n{section}",
+            ask.base
+        );
+        if let Some(p) = self.diff_popup.as_mut()
+            && let PopupBody::Notice { text: t, .. } = &mut p.body
+        {
+            *t = text;
+            p.laid = None;
+        }
+        true
+    }
+
+    /// The daemon has no transcript to read for the shadow offer's session. Says so plainly rather
+    /// than repeating the daemon's `no such session` at a person who only wanted the details.
+    pub(crate) fn shadow_offer_refused(&mut self, session_id: &str) -> bool {
+        if !self
+            .shadow_offer
+            .as_ref()
+            .is_some_and(|a| a.session_id == session_id)
+        {
+            return false;
+        }
+        let Some(ask) = self.shadow_offer.take() else {
+            return false;
+        };
+        let text = format!(
+            "{}\n\nthe shadow session {} is not live and has no stored transcript this daemon can read",
+            ask.base, ask.session_id
+        );
+        if let Some(p) = self.diff_popup.as_mut()
+            && let PopupBody::Notice { text: t, .. } = &mut p.body
+        {
+            *t = text;
+            p.laid = None;
+        }
+        true
     }
 
     /// Open a room record whole: the row as the model was sent it, and the ask that fills in the
@@ -621,19 +712,6 @@ impl App {
                                 &cards,
                             )
                         }
-                        // A shadow's suggestion is a door to the shadow session that made it.
-                        (
-                            Some(letibot_sessionlog::view::SnapshotItem {
-                                item:
-                                    Some(letibot_transcript::TranscriptItem::Offer {
-                                        kind: letibot_transcript::OfferKind::Shadow,
-                                        body,
-                                        ..
-                                    }),
-                                ..
-                            }),
-                            _,
-                        ) => shadow_session_of(body).into_iter().map(Some).collect(),
                         _ => Vec::new(),
                     };
                     // One list or none - see this function's docstring.

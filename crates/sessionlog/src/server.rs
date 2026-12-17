@@ -2142,13 +2142,31 @@ pub fn serve_conn_on(
                         writer.lock().unwrap().write(&f)?;
                     }
                     None => {
-                        let f = ServerFrame::Rejected {
-                            client_request_id: format!("peek:{session_id}"),
-                            reason: format!("{REJECT_UNKNOWN_SESSION} {session_id:?}"),
-                            expected_seq: 0,
-                            actual_seq: seat.hub.head_seq(),
-                        };
-                        writer.lock().unwrap().write(&f)?;
+                        // A stored session this daemon does not hold is still readable when the
+                        // head asked for rows: the store is the read-only half Peek's contract
+                        // promises, and nothing is opened or woken by it.
+                        if let (PeekShape::Rows, Some(snapshot)) =
+                            (shape, registry.stored_snapshot(&session_id))
+                        {
+                            let head = protocol_version;
+                            let f = ServerFrame::Peeked {
+                                session_id,
+                                dropped: 0,
+                                events: Vec::new(),
+                                snapshot: Some(Box::new(crate::compat::snapshot_for(
+                                    head, snapshot,
+                                ))),
+                            };
+                            writer.lock().unwrap().write(&f)?;
+                        } else {
+                            let f = ServerFrame::Rejected {
+                                client_request_id: format!("peek:{session_id}"),
+                                reason: format!("{REJECT_UNKNOWN_SESSION} {session_id:?}"),
+                                expected_seq: 0,
+                                actual_seq: seat.hub.head_seq(),
+                            };
+                            writer.lock().unwrap().write(&f)?;
+                        }
                     }
                 }
             }

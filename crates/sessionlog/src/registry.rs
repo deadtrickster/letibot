@@ -1891,6 +1891,49 @@ impl Registry {
             .unwrap_or_default()
     }
 
+    /// The stored rows of a session this daemon does not hold, shaped as the snapshot a read-only
+    /// `Peek` answers with. `None` when the store knows no such session - the answer is a refusal,
+    /// not an empty transcript.
+    pub fn stored_snapshot(&self, session_id: &str) -> Option<crate::view::Snapshot> {
+        let brief = self.source()?.lookup(session_id)?;
+        let max = crate::view::ViewBounds::default().items;
+        let mut items = Vec::new();
+        while items.len() < max {
+            let want = (max - items.len()).min(256);
+            let page = self.rows_from_store(session_id, items.len(), want);
+            if page.is_empty() {
+                break;
+            }
+            let mut stopped = false;
+            for (at, item) in page {
+                if at != items.len() {
+                    stopped = true;
+                    break;
+                }
+                items.push(item);
+            }
+            if stopped {
+                break;
+            }
+        }
+        Some(crate::view::Snapshot {
+            session_id: session_id.to_string(),
+            seq: 0,
+            dropped: 0,
+            items_dropped: u64::from(brief.items.saturating_sub(items.len() as u32)),
+            items_lead: 0,
+            items,
+            turn: None,
+            open_decisions: Vec::new(),
+            settled_decisions: Vec::new(),
+            warnings: Vec::new(),
+            heads: Vec::new(),
+            subagents: Vec::new(),
+            activity: Default::default(),
+            context_after: None,
+        })
+    }
+
     /// Conversation search, through the source that has the store. `None` is a daemon with no
     /// store: the caller says so in the answer rather than drawing an empty result list.
     pub fn search(

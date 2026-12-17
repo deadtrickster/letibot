@@ -10,7 +10,9 @@ use letibot_sessionlog::client::{HeadClient, Inbound, pump};
 use letibot_sessionlog::event::{DeltaTarget, SessionEvent};
 use letibot_sessionlog::hub::Hub;
 use letibot_sessionlog::protocol::{Caps, ClientFrame, PROTOCOL_VERSION, PeekShape, ServerFrame};
-use letibot_sessionlog::registry::{Registry, SessionWiring};
+use letibot_sessionlog::registry::{
+    Registry, RowSource, SessionSource, SessionWiring, StoredBrief,
+};
 use letibot_sessionlog::server::{ServerHandle, serve, serve_conn};
 use letibot_sessionlog::testing::*;
 use letibot_sessionlog::wire::{FrameReader, FrameWriter};
@@ -854,6 +856,124 @@ fn old_head_hello_snapshot_decodes_with_peer_speaker() {
         "{state:?}"
     );
     server.shutdown();
+}
+
+/// A peek at a session the daemon does not hold answers with its STORED rows when rows were
+/// asked for, and opens no hub on the way: the read-only half of the contract R584 needs.
+#[test]
+fn a_peek_reads_a_stored_sessions_rows_without_opening_it() {
+    struct Disk;
+    impl SessionSource for Disk {
+        fn list(&self) -> Vec<StoredBrief> {
+            vec![StoredBrief {
+                session_id: "s-shadow".into(),
+                title: "shadow · turn_end on".into(),
+                items: 1,
+                last_activity_ms: 1_788_990_321_957,
+                wiring: SessionWiring::default(),
+                parent_session_id: Some("s-parent".into()),
+                context_tokens: None,
+                context_cached: None,
+                stored_end: None,
+                nags_paused: None,
+                waits_on_operator: 0,
+                pending: Vec::new(),
+                slug: String::new(),
+                role: letibot_sessionlog::SHADOW_SEAT.into(),
+                origin: letibot_sessionlog::SessionOrigin::Shadow,
+                forked_from: None,
+            }]
+        }
+    }
+    struct Rows;
+    impl RowSource for Rows {
+        fn row_body(&self, _session_id: &str, _row: usize) -> Option<String> {
+            None
+        }
+        fn row_items(
+            &self,
+            session_id: &str,
+            from: usize,
+            count: usize,
+        ) -> Vec<(usize, letibot_sessionlog::view::SnapshotItem)> {
+            if session_id != "s-shadow" || from > 0 || count == 0 {
+                return Vec::new();
+            }
+            vec![(
+                0,
+                letibot_sessionlog::view::SnapshotItem {
+                    citations: Vec::new(),
+                    item_id: "s-shadow.0".into(),
+                    kind: "offer".into(),
+                    ledger_head: "beef".into(),
+                    ts: 0,
+                    item: Some(letibot_transcript::TranscriptItem::Offer {
+                        kind: letibot_transcript::OfferKind::Shadow,
+                        title: "turn_end · none".into(),
+                        body: "nothing owed".into(),
+                    }),
+                },
+            )]
+        }
+    }
+
+    let registry = Registry::new();
+    let parent = registry
+        .create("s-parent", "parent", SessionWiring::default())
+        .expect("create");
+    registry.set_source(Arc::new(Disk));
+    registry.set_row_source(Arc::new(Rows));
+
+    let (a, b) = UnixStream::pair().expect("pair");
+    let reg = registry.clone();
+    let _server = std::thread::spawn(move || {
+        let _ = serve_conn(reg, a);
+    });
+    let mut w = FrameWriter::new(b.try_clone().expect("clone"));
+    let mut r = FrameReader::new(b);
+    w.write(&ClientFrame::Attach {
+        protocol_version: PROTOCOL_VERSION,
+        session_id: "s-parent".into(),
+        since_seq: 0,
+        kind: "tui".into(),
+        identity: "test".into(),
+        caps: Caps::default(),
+    })
+    .expect("attach");
+    assert!(matches!(
+        r.read::<ServerFrame>().expect("hello"),
+        ServerFrame::Hello { .. }
+    ));
+
+    w.write(&ClientFrame::Peek {
+        session_id: "s-shadow".into(),
+        shape: PeekShape::Rows,
+    })
+    .expect("peek");
+    match r.read::<ServerFrame>().expect("peeked") {
+        ServerFrame::Peeked {
+            session_id,
+            events,
+            snapshot,
+            ..
+        } => {
+            assert_eq!(session_id, "s-shadow");
+            assert!(events.is_empty(), "{events:?}");
+            let snap = snapshot.expect("the stored rows came back");
+            assert_eq!(snap.items.len(), 1, "{:?}", snap.items);
+            assert_eq!(snap.items[0].item_id, "s-shadow.0");
+        }
+        other => panic!("expected Peeked, got {other:?}"),
+    }
+    assert!(
+        registry.get("s-shadow").is_none(),
+        "a read-only peek opened the stored session's hub"
+    );
+    parent.publish(warn("still here"));
+    assert!(matches!(
+        r.read::<ServerFrame>().expect("parent event"),
+        ServerFrame::Event(_)
+    ));
 }
 
 /// Below the oldest head `compat` translates for, the attach is refused by name, not served a
