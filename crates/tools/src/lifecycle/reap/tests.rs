@@ -236,6 +236,7 @@ fn a_second_close_restarts_work_grace() {
         state: letibot_tokencore::store::HoldingState::Held,
         stamp: String::new(),
         bytes: None,
+        size_age_ms: None,
         archive: None,
         why: None,
         memory: None,

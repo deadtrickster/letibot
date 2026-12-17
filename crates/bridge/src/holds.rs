@@ -272,8 +272,15 @@ fn row(owner: &str, h: &HoldingView) -> Value {
 /// The one line `leticode_status` carries for a session: its own `holds:` line, or `None` when the
 /// owner was never recorded - a session opened before this build, which is not a failure.
 pub fn status_line(bridge: &Bridge, session: &str) -> Option<String> {
-    let plan = plan_of(bridge, Some(session)).ok()?;
-    plan.owners.first().map(|o| o.holds_line(plan.now_ms))
+    let store_path = store_of(bridge).ok()?;
+    if !crate::store::exists(&store_path) {
+        return None;
+    }
+    let store = crate::store::open_read(&store_path, "owner", None).ok()?;
+    let places = Places::here();
+    let now = letibot_tools::lifecycle::now_ms();
+    let view = lifecycle::owner_status(&store, &places, session).ok()??;
+    Some(view.holds_line(now))
 }
 
 #[cfg(test)]

@@ -72,6 +72,8 @@ pub struct HoldingView {
     pub state: HoldingState,
     pub stamp: String,
     pub bytes: Option<u64>,
+    /// How old a cached size is; `None` for a size measured on this call or read from the store.
+    pub size_age_ms: Option<u64>,
     /// Where its content was preserved, once it was.
     pub archive: Option<String>,
     /// What the resource itself says: a live VM's pid and tap, a cgroup's process count and memory.
@@ -88,6 +90,16 @@ impl HoldingView {
     /// `6.1G`, or `?` for a size nobody measured - which is said rather than shown as nothing.
     pub fn size(&self) -> String {
         self.bytes.map(human_bytes).unwrap_or_else(|| "?".into())
+    }
+
+    /// The size with its cache age when it came from the background cache: `52 MiB, 3m ago`.
+    pub fn size_with_age(&self) -> String {
+        match (self.bytes, self.size_age_ms) {
+            (Some(bytes), Some(age)) => {
+                format!("{}, {} ago", human_bytes(bytes), human_millis(age))
+            }
+            _ => self.size(),
+        }
     }
 
     /// One line: `worktree <path> 38G keep — …`.
@@ -193,7 +205,7 @@ impl OwnerView {
             }
             parts.push(match h.kind.as_str() {
                 "scope" => format!("scope {}", h.why.clone().unwrap_or_default()),
-                "vm" => format!("vm {} ({})", h.handle, h.size()),
+                "vm" => format!("vm {} ({})", h.handle, h.size_with_age()),
                 "daemon" => format!("daemon {}", h.handle),
                 // d.9's line names the thing - `wt pk/r193`, not a bare size - because the reader
                 // of a `holds:` row is deciding what to settle.
@@ -203,11 +215,11 @@ impl OwnerView {
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_else(|| h.handle.clone()),
-                    h.size()
+                    h.size_with_age()
                 ),
-                "branch" => format!("branch {} ({})", h.handle, h.size()),
+                "branch" => format!("branch {} ({})", h.handle, h.size_with_age()),
                 DETACHED_JOB => format!("job {} detached", h.handle),
-                other => format!("{other} {}", h.size()),
+                other => format!("{other} {}", h.size_with_age()),
             });
         }
         let mut line = format!("holds: {}", parts.join(", "));
@@ -513,6 +525,7 @@ impl Plan {
                         "stamp": h.stamp,
                         "bytes": h.bytes,
                         "size": h.size(),
+                        "size_age_ms": h.size_age_ms,
                         "archive": h.archive,
                         "why": h.why,
                         "verdict": h.verdict.word(),
@@ -698,107 +711,15 @@ pub fn plan(store: &Store, places: &Places, only: Option<&str>, now_ms: i64) -> 
     };
     for owner in &owners {
         let rows = store.holdings_of(&owner.id)?;
-        let found: BTreeMap<(String, Option<String>, String), Found> =
-            discover_all(store, owner, places)
-                .into_iter()
-                .map(|f| ((f.kind.clone(), f.host.clone(), f.handle.clone()), f))
-                .collect();
-        let mut holds: Vec<HoldingView> = Vec::new();
-        for row in &rows {
-            // A job a restart kept: no walk finds it, so its row and its stamp are what is said.
-            if row.kind == DETACHED_JOB {
-                if row.state != HoldingState::Gone {
-                    holds.push(HoldingView {
-                        kind: row.kind.clone(),
-                        class: row.class,
-                        host: row.host.clone(),
-                        handle: row.handle.clone(),
-                        state: row.state,
-                        stamp: row.stamp.clone(),
-                        bytes: None,
-                        archive: None,
-                        why: row.why.clone(),
-                        memory: None,
-                        verdict: Verdict::Keep(String::new()),
-                    });
-                }
-                continue;
-            }
-            let key = (row.kind.clone(), row.host.clone(), row.handle.clone());
-            let view = match found.get(&key) {
-                Some(f) => HoldingView {
-                    kind: row.kind.clone(),
-                    class: row.class,
-                    host: row.host.clone(),
-                    handle: row.handle.clone(),
-                    state: HoldingState::Held,
-                    stamp: f.stamp.clone(),
-                    bytes: f.bytes.or(row.bytes),
-                    archive: row.archive.clone(),
-                    why: f.why.clone().or_else(|| row.why.clone()),
-                    memory: f.use_,
-                    verdict: Verdict::Keep(String::new()),
-                },
-                None => HoldingView {
-                    kind: row.kind.clone(),
-                    class: row.class,
-                    host: row.host.clone(),
-                    handle: row.handle.clone(),
-                    // The walk sees this box. A row on another machine is not "not found" - it is
-                    // nobody's look, so the row's own state is the only witness there is.
-                    state: if row.host.as_deref().is_some_and(|h| h != places.box_id) {
-                        row.state
-                    } else {
-                        HoldingState::Gone
-                    },
-                    stamp: row.stamp.clone(),
-                    bytes: row.bytes,
-                    archive: row.archive.clone(),
-                    why: row.why.clone(),
-                    memory: None,
-                    verdict: Verdict::Keep(String::new()),
-                },
-            };
-            holds.push(view);
-        }
-        // Found and not in the store: a resource the index has not learned yet. A plan reports it
-        // as it is rather than hiding it - that is the case `refresh` exists to write down.
-        for ((kind, host, handle), f) in &found {
-            if rows
-                .iter()
-                .any(|r| r.kind == *kind && r.host == *host && r.handle == *handle)
-            {
-                continue;
-            }
-            holds.push(HoldingView {
-                kind: kind.clone(),
-                class: f.class,
-                host: host.clone(),
-                handle: handle.clone(),
-                state: HoldingState::Held,
-                stamp: f.stamp.clone(),
-                bytes: f.bytes,
-                archive: None,
-                why: f.why.clone(),
-                memory: f.use_,
-                verdict: Verdict::Keep(String::new()),
-            });
-        }
+        let found: BTreeMap<HoldKey, Found> = discover_all(store, owner, places)
+            .into_iter()
+            .map(|f| ((f.kind.clone(), f.host.clone(), f.handle.clone()), f))
+            .collect();
+        let mut holds = merged_holds(&rows, &found, places);
         for h in &mut holds {
             h.verdict = judge(owner, h, places, now_ms, Some(&in_use));
         }
-        let view = OwnerView {
-            id: owner.id.clone(),
-            kind: owner.kind,
-            state: owner.state,
-            repo: owner.repo.clone(),
-            closed_ms: owner.closed_ms,
-            held_until_ms: owner.held_until_ms,
-            ttl_ms: owner.idle_ttl_ms,
-            lease_ms: owner.lease_ms,
-            holds,
-        };
-        out.owners.push(view);
+        out.owners.push(owner_view(owner, holds));
     }
     out.looks_like_ours = unowned(places, &known)
         .into_iter()
@@ -813,6 +734,140 @@ pub fn plan(store: &Store, places: &Places, only: Option<&str>, now_ms: i64) -> 
         })
         .collect();
     Ok(out)
+}
+
+type HoldKey = (String, Option<String>, String);
+
+fn owner_view(owner: &OwnerRow, holds: Vec<HoldingView>) -> OwnerView {
+    OwnerView {
+        id: owner.id.clone(),
+        kind: owner.kind,
+        state: owner.state,
+        repo: owner.repo.clone(),
+        closed_ms: owner.closed_ms,
+        held_until_ms: owner.held_until_ms,
+        ttl_ms: owner.idle_ttl_ms,
+        lease_ms: owner.lease_ms,
+        holds,
+    }
+}
+
+/// One owner's holdings as the store's rows merged with what discovery found. No verdict is
+/// judged here: the caller either judges in full or only renders the status line.
+fn merged_holds(
+    rows: &[letibot_tokencore::store::HoldingRow],
+    found: &BTreeMap<HoldKey, Found>,
+    places: &Places,
+) -> Vec<HoldingView> {
+    let mut holds = Vec::new();
+    for row in rows {
+        // A job a restart kept: no walk finds it, so its row and its stamp are what is said.
+        if row.kind == DETACHED_JOB {
+            if row.state != HoldingState::Gone {
+                holds.push(HoldingView {
+                    kind: row.kind.clone(),
+                    class: row.class,
+                    host: row.host.clone(),
+                    handle: row.handle.clone(),
+                    state: row.state,
+                    stamp: row.stamp.clone(),
+                    bytes: None,
+                    size_age_ms: None,
+                    archive: None,
+                    why: row.why.clone(),
+                    memory: None,
+                    verdict: Verdict::Keep(String::new()),
+                });
+            }
+            continue;
+        }
+        let key = (row.kind.clone(), row.host.clone(), row.handle.clone());
+        let view = match found.get(&key) {
+            Some(f) => {
+                let (bytes, size_age_ms) = match f.bytes {
+                    Some(bytes) => (Some(bytes), f.size_age_ms),
+                    None => (row.bytes, None),
+                };
+                HoldingView {
+                    kind: row.kind.clone(),
+                    class: row.class,
+                    host: row.host.clone(),
+                    handle: row.handle.clone(),
+                    state: HoldingState::Held,
+                    stamp: f.stamp.clone(),
+                    bytes,
+                    size_age_ms,
+                    archive: row.archive.clone(),
+                    why: f.why.clone().or_else(|| row.why.clone()),
+                    memory: f.use_,
+                    verdict: Verdict::Keep(String::new()),
+                }
+            }
+            None => HoldingView {
+                kind: row.kind.clone(),
+                class: row.class,
+                host: row.host.clone(),
+                handle: row.handle.clone(),
+                // The walk sees this box. A row on another machine is not "not found" - it is
+                // nobody's look, so the row's own state is the only witness there is.
+                state: if row.host.as_deref().is_some_and(|h| h != places.box_id) {
+                    row.state
+                } else {
+                    HoldingState::Gone
+                },
+                stamp: row.stamp.clone(),
+                bytes: row.bytes,
+                size_age_ms: None,
+                archive: row.archive.clone(),
+                why: row.why.clone(),
+                memory: None,
+                verdict: Verdict::Keep(String::new()),
+            },
+        };
+        holds.push(view);
+    }
+    // Found and not in the store: a resource the index has not learned yet. A plan reports it
+    // as it is rather than hiding it - that is the case `refresh` exists to write down.
+    for (key, f) in found {
+        let (kind, host, handle) = key;
+        if rows
+            .iter()
+            .any(|r| r.kind == *kind && r.host == *host && r.handle == *handle)
+        {
+            continue;
+        }
+        holds.push(HoldingView {
+            kind: kind.clone(),
+            class: f.class,
+            host: host.clone(),
+            handle: handle.clone(),
+            state: HoldingState::Held,
+            stamp: f.stamp.clone(),
+            bytes: f.bytes,
+            size_age_ms: f.size_age_ms,
+            archive: None,
+            why: f.why.clone(),
+            memory: f.use_,
+            verdict: Verdict::Keep(String::new()),
+        });
+    }
+    holds
+}
+
+/// One owner's status line plan, for `leticode_status`: only this owner, sizes read from the
+/// background cache, and none of the box-wide stranger, log or gate-cache scans. A request
+/// thread never walks an owner's tree here; the worker fills the cache and a later call shows it.
+pub fn owner_status(store: &Store, places: &Places, only: &str) -> StoreResult<Option<OwnerView>> {
+    let Some(owner) = store.owner(only)? else {
+        return Ok(None);
+    };
+    let rows = store.holdings_of(&owner.id)?;
+    let found: BTreeMap<HoldKey, Found> = super::discover_all_cached(store, &owner, places)
+        .into_iter()
+        .map(|f| ((f.kind.clone(), f.host.clone(), f.handle.clone()), f))
+        .collect();
+    let holds = merged_holds(&rows, &found, places);
+    Ok(Some(owner_view(&owner, holds)))
 }
 
 /// The one in-use predicate, handed to [`judge`] read-only: the same witness the executor asks
@@ -1026,6 +1081,7 @@ mod tests {
             state: HoldingState::Held,
             stamp: "a stamp".into(),
             bytes: Some(1024),
+            size_age_ms: None,
             archive: None,
             why: None,
             memory: None,

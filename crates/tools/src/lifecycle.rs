@@ -28,6 +28,7 @@ pub mod logs;
 mod plan;
 mod reap;
 mod remote;
+pub mod sizes;
 pub mod systemd;
 #[cfg(test)]
 mod tests;
@@ -46,8 +47,8 @@ pub use archive::{Kept, fetch_bundle, keep, namespace};
 pub use config::{FirecodePolicy, Settings, SharedTarget, bytes as size_bytes, config_file};
 pub use plan::{
     DETACHED_JOB, HoldingView, LANDED_GRACE_MS, OwnerView, Plan, SpillHolding, Stranger,
-    UNLANDED_GRACE_MS, Verdict, all_spill_holdings, bounded_holdings, judge, plan, session_ages,
-    spill_holdings, stamp_of,
+    UNLANDED_GRACE_MS, Verdict, all_spill_holdings, bounded_holdings, judge, owner_status, plan,
+    session_ages, spill_holdings, stamp_of,
 };
 pub use reap::{
     Act, Activity, BoxHands, COPY_OUT_DEADLINE_MS, Ended, Hands, NOTICE_LEAD_MS, Ops, Pass, busy,
@@ -430,6 +431,8 @@ pub struct Found {
     /// The cgroup facts, when the resource is a cgroup: the answer no `ps` in another PID
     /// namespace can give.
     pub use_: Option<ScopeUse>,
+    /// How old a cached size is; `None` for a measurement the plan took itself on this call.
+    pub size_age_ms: Option<u64>,
 }
 
 impl Found {
@@ -576,14 +579,39 @@ pub fn refresh(store: &Store, owner: &OwnerRow, places: &Places) -> StoreResult<
 
 // ---------------------------------------------------------------- the discovery walk
 
+/// Whether a discovery pass measures a tree now or reads the background size cache. The request
+/// path uses [`SizeMode::Cached`] so no MCP call walks an owner's build tree.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SizeMode {
+    Live,
+    Cached,
+}
+
+fn measure(path: &Path, mode: SizeMode) -> (Option<u64>, bool, Option<u64>) {
+    match mode {
+        SizeMode::Live => {
+            let (bytes, complete) = size_of(path);
+            (bytes, complete, None)
+        }
+        SizeMode::Cached => {
+            let reading = sizes::cached(path);
+            (reading.bytes, reading.complete, reading.age_ms)
+        }
+    }
+}
+
 /// Every resource this box can still prove is this owner's, re-derived from the filesystem and the
 /// kernel alone - the owner row says what to look for, never which holdings exist.
 pub fn discover(owner: &OwnerRow, places: &Places) -> Vec<Found> {
+    discover_with(owner, places, SizeMode::Live)
+}
+
+fn discover_with(owner: &OwnerRow, places: &Places, mode: SizeMode) -> Vec<Found> {
     let mut out = Vec::new();
-    out.extend(from_root(owner, places));
+    out.extend(from_root(owner, places, mode));
     out.extend(from_daemon(owner, places));
     out.extend(scopes_of(owner, places));
-    out.extend(from_firecode(owner, places));
+    out.extend(from_firecode(owner, places, mode));
     out.extend(from_docker(owner, places));
     out
 }
@@ -610,10 +638,17 @@ fn from_docker(owner: &OwnerRow, places: &Places) -> Vec<Found> {
                 bytes: d.bytes,
                 why: Some(d.why),
                 use_: None,
+                size_age_ms: None,
             })
             .collect(),
         Err(_) => Vec::new(),
     }
+}
+
+/// [`discover`] over the background size cache: the request path's half of a plan. No tree is
+/// walked on this thread; a missing size is queued for the worker and appears on a later call.
+pub(crate) fn discover_all_cached(store: &Store, owner: &OwnerRow, places: &Places) -> Vec<Found> {
+    discover_all_with(store, owner, places, SizeMode::Cached)
 }
 
 /// [`discover`], plus what a row already in the store still names.
@@ -627,7 +662,16 @@ fn from_docker(owner: &OwnerRow, places: &Places) -> Vec<Found> {
 ///
 /// A `stuck` holding is carried, so the plan keeps saying it and nothing re-tries it in the dark.
 pub fn discover_all(store: &Store, owner: &OwnerRow, places: &Places) -> Vec<Found> {
-    let mut out = discover(owner, places);
+    discover_all_with(store, owner, places, SizeMode::Live)
+}
+
+fn discover_all_with(
+    store: &Store,
+    owner: &OwnerRow,
+    places: &Places,
+    mode: SizeMode,
+) -> Vec<Found> {
+    let mut out = discover_with(owner, places, mode);
     for row in store.holdings_of(&owner.id).unwrap_or_default() {
         if row.state == HoldingState::Gone {
             continue;
@@ -660,6 +704,7 @@ pub fn discover_all(store: &Store, owner: &OwnerRow, places: &Places) -> Vec<Fou
                     bytes: row.bytes,
                     why: row.why.clone(),
                     use_: None,
+                    size_age_ms: None,
                 });
             }
             continue;
@@ -681,6 +726,7 @@ pub fn discover_all(store: &Store, owner: &OwnerRow, places: &Places) -> Vec<Fou
             bytes: use_.memory_current,
             why: Some(scope_clause(&use_)),
             use_: Some(use_),
+            size_age_ms: None,
         });
     }
     out
@@ -703,7 +749,7 @@ pub fn human_millis(ms: u64) -> String {
 
 /// The owner root's own directories: each one a holding because of where it is, and the file beside
 /// them naming whose it is.
-fn from_root(owner: &OwnerRow, places: &Places) -> Vec<Found> {
+fn from_root(owner: &OwnerRow, places: &Places, mode: SizeMode) -> Vec<Found> {
     let root = places.owner_root(&owner.id);
     let Some(stamp) = places.stamp_at(&root) else {
         return Vec::new();
@@ -724,7 +770,7 @@ fn from_root(owner: &OwnerRow, places: &Places) -> Vec<Found> {
         if dir == "wt" {
             let paths = worktree::under(&root);
             if paths.is_empty() {
-                let (bytes, complete) = size_of(&path);
+                let (bytes, complete, size_age_ms) = measure(&path, mode);
                 out.push(Found {
                     owner: owner.id.clone(),
                     kind: kind.to_string(),
@@ -736,15 +782,16 @@ fn from_root(owner: &OwnerRow, places: &Places) -> Vec<Found> {
                     why: (!complete)
                         .then(|| "its size was not measured whole (too big to walk)".into()),
                     use_: None,
+                    size_age_ms,
                 });
                 continue;
             }
             for wt in paths {
-                out.extend(worktree_found(owner, &root, &wt));
+                out.extend(worktree_found(owner, &root, &wt, mode));
             }
             continue;
         }
-        let (bytes, complete) = size_of(&path);
+        let (bytes, complete, size_age_ms) = measure(&path, mode);
         out.push(Found {
             owner: owner.id.clone(),
             kind: kind.to_string(),
@@ -755,6 +802,7 @@ fn from_root(owner: &OwnerRow, places: &Places) -> Vec<Found> {
             bytes,
             why: (!complete).then(|| "its size was not measured whole (too big to walk)".into()),
             use_: None,
+            size_age_ms,
         });
     }
     if let Some(repo) = owner.repo.as_deref()
@@ -776,6 +824,7 @@ fn from_root(owner: &OwnerRow, places: &Places) -> Vec<Found> {
                 owner.id
             )),
             use_: None,
+            size_age_ms: None,
         });
     }
     out
@@ -783,7 +832,12 @@ fn from_root(owner: &OwnerRow, places: &Places) -> Vec<Found> {
 
 /// One worktree of an owner root, and the branch it is on, each as its own holding: the worktree is
 /// the tree, the branch is the ref, and a settle step ends both.
-fn worktree_found(owner: &OwnerRow, root: &std::path::Path, wt: &std::path::Path) -> Vec<Found> {
+fn worktree_found(
+    owner: &OwnerRow,
+    root: &std::path::Path,
+    wt: &std::path::Path,
+    mode: SizeMode,
+) -> Vec<Found> {
     let mut out = Vec::new();
     let repo = owner.repo.as_deref().map(std::path::PathBuf::from);
     let branch = worktree::branch_of(wt);
@@ -804,7 +858,7 @@ fn worktree_found(owner: &OwnerRow, root: &std::path::Path, wt: &std::path::Path
                 .unwrap_or_default()
         ),
     };
-    let (bytes, complete) = size_of(wt);
+    let (bytes, complete, size_age_ms) = measure(wt, mode);
     out.push(Found {
         owner: owner.id.clone(),
         kind: WORKTREE.to_string(),
@@ -815,6 +869,7 @@ fn worktree_found(owner: &OwnerRow, root: &std::path::Path, wt: &std::path::Path
         bytes,
         why: (!complete).then(|| "its size was not measured whole (too big to walk)".into()),
         use_: None,
+        size_age_ms,
     });
     if let Some(branch) = branch {
         out.push(Found {
@@ -830,6 +885,7 @@ fn worktree_found(owner: &OwnerRow, root: &std::path::Path, wt: &std::path::Path
                 root.display()
             )),
             use_: None,
+            size_age_ms: None,
         });
     }
     out
@@ -950,6 +1006,7 @@ fn from_daemon(owner: &OwnerRow, places: &Places) -> Vec<Found> {
                 )
             }),
             use_: None,
+            size_age_ms: None,
         });
     }
     out
@@ -983,6 +1040,7 @@ fn scopes_of(owner: &OwnerRow, places: &Places) -> Vec<Found> {
                 bytes: use_.memory_current,
                 why: Some(scope_clause(&use_)),
                 use_: Some(use_),
+                size_age_ms: None,
             });
         }
     }
@@ -1026,7 +1084,7 @@ fn daemon_pids(owner: &OwnerRow, places: &Places) -> Vec<u32> {
 
 /// firecode's own records: the live run (its `owner` file, written at `up`), the copy it was booted
 /// on, and the copy-out beside it - the last being the only copy of that work until it is fetched.
-fn from_firecode(owner: &OwnerRow, places: &Places) -> Vec<Found> {
+fn from_firecode(owner: &OwnerRow, places: &Places, mode: SizeMode) -> Vec<Found> {
     let mut out = Vec::new();
     let live = places
         .firecode_runs
@@ -1065,6 +1123,7 @@ fn from_firecode(owner: &OwnerRow, places: &Places) -> Vec<Found> {
                 }),
                 why: Some(vm.line()),
                 use_: vm.cgroup.as_deref().and_then(scope::use_at),
+                size_age_ms: None,
             });
         }
         // And a run whose owner file names it but whose firecracker is gone: a record, not a VM.
@@ -1076,6 +1135,7 @@ fn from_firecode(owner: &OwnerRow, places: &Places) -> Vec<Found> {
                 {
                     continue;
                 }
+                let (bytes, _complete, size_age_ms) = measure(&entry.path(), mode);
                 out.push(Found {
                     owner: owner.id.clone(),
                     kind: VM.to_string(),
@@ -1083,13 +1143,14 @@ fn from_firecode(owner: &OwnerRow, places: &Places) -> Vec<Found> {
                     handle: run.clone(),
                     class: HoldingClass::Record,
                     stamp: format!("{} names its owner", runs.join(&run).join("owner").display()),
-                    bytes: size_of(&entry.path()).0,
+                    bytes,
                     why: Some(
                         "its owner file is here and no firecracker carries its id: the run is over, \
                          its directory is a record"
                             .into(),
                     ),
                     use_: None,
+                    size_age_ms,
                 });
             }
         }
@@ -1102,7 +1163,7 @@ fn from_firecode(owner: &OwnerRow, places: &Places) -> Vec<Found> {
     if let Some(state) = &places.settings.firecode_state {
         let layer = state.join(&owner.id);
         if layer.is_dir() {
-            let (bytes, complete) = size_of(&layer);
+            let (bytes, complete, size_age_ms) = measure(&layer, mode);
             out.push(Found {
                 owner: owner.id.clone(),
                 kind: STATE.to_string(),
@@ -1116,6 +1177,7 @@ fn from_firecode(owner: &OwnerRow, places: &Places) -> Vec<Found> {
                 bytes,
                 why: (!complete).then(|| "its size was not measured whole".into()),
                 use_: None,
+                size_age_ms,
             });
         }
     }
@@ -1123,7 +1185,7 @@ fn from_firecode(owner: &OwnerRow, places: &Places) -> Vec<Found> {
     if let Some(cache) = &places.firecode_cache {
         let copy = cache.join(&owner.id);
         if copy.is_dir() {
-            let (bytes, complete) = size_of(&copy);
+            let (bytes, complete, size_age_ms) = measure(&copy, mode);
             out.push(Found {
                 owner: owner.id.clone(),
                 kind: COPY.to_string(),
@@ -1134,6 +1196,7 @@ fn from_firecode(owner: &OwnerRow, places: &Places) -> Vec<Found> {
                 bytes,
                 why: (!complete).then(|| "its size was not measured whole".into()),
                 use_: None,
+                size_age_ms,
             });
         }
         let prefix = format!("{}-", owner.id);
@@ -1143,7 +1206,7 @@ fn from_firecode(owner: &OwnerRow, places: &Places) -> Vec<Found> {
                 if !name.starts_with(&prefix) || !entry.path().is_dir() {
                     continue;
                 }
-                let (bytes, complete) = size_of(&entry.path());
+                let (bytes, complete, size_age_ms) = measure(&entry.path(), mode);
                 out.push(Found {
                     owner: owner.id.clone(),
                     kind: COPY_OUT.to_string(),
@@ -1154,6 +1217,7 @@ fn from_firecode(owner: &OwnerRow, places: &Places) -> Vec<Found> {
                     bytes,
                     why: (!complete).then(|| "its size was not measured whole".into()),
                     use_: None,
+                    size_age_ms,
                 });
             }
         }
@@ -1202,6 +1266,7 @@ pub fn unowned(places: &Places, known: &BTreeSet<String>) -> Vec<Found> {
                     None => "it looks like an owner root and nothing in it says whose".into(),
                 }),
                 use_: None,
+                size_age_ms: None,
             });
         }
     }
@@ -1231,6 +1296,7 @@ pub fn unowned(places: &Places, known: &BTreeSet<String>) -> Vec<Found> {
                 bytes,
                 why: Some("its name says whose it is and this store has no such owner".into()),
                 use_: None,
+                size_age_ms: None,
             });
         }
     }
@@ -1257,30 +1323,13 @@ fn owner_of_cache_name(name: &str) -> Option<String> {
 /// answers the size it reached and `false`, which every caller says rather than passing off as a
 /// measurement - on a box with two 38G targets, an honest partial number beats a hung plan.
 pub fn size_of(path: &Path) -> (Option<u64>, bool) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
-    let mut total = 0u64;
-    let mut entries = 0usize;
-    let mut stack = vec![path.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in rd.flatten() {
-            entries += 1;
-            if entries > 200_000 || std::time::Instant::now() > deadline {
-                return (Some(total), false);
-            }
-            let Ok(meta) = entry.metadata() else {
-                continue;
-            };
-            if meta.is_dir() {
-                stack.push(entry.path());
-            } else {
-                total += meta.len();
-            }
-        }
-    }
-    (Some(total), true)
+    sizes::walk_bounded(path, std::time::Duration::from_millis(250), 200_000)
+}
+
+/// How many bounded size walks this process has started: the status path's test reads the delta
+/// around one call to prove it read the cache and walked nothing.
+pub fn size_walks() -> u64 {
+    sizes::walks()
 }
 
 /// This box's clock, as the store's rows are stamped.

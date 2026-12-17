@@ -1034,6 +1034,7 @@ fn docker_work(
             state: HoldingState::Held,
             stamp: row.stamp.clone(),
             bytes: row.bytes,
+            size_age_ms: None,
             archive: row.archive.clone(),
             why: row.why.clone(),
             verdict: Verdict::Keep(String::new()),
