@@ -826,8 +826,9 @@ fn one_part(p: &Value) -> String {
 /// after a fork onto text only that session has, which is the cost R488 is about.
 fn system_instruction(req: &TurnRequest<'_>) -> Option<Value> {
     let mut said = String::new();
-    if !req.system.trim().is_empty() {
-        said.push_str(req.system);
+    let (shared, _) = letibot_transcript::split_late_system(req.system);
+    if !shared.trim().is_empty() {
+        said.push_str(shared);
     }
     if let Some(TranscriptItem::System { text, .. }) = req.items.first()
         && crate::mid_system::leads_with_the_prompt(req.items)
@@ -854,6 +855,11 @@ fn contents(
     sigs: &Signatures,
 ) -> Vec<Value> {
     let mut out = Contents::default();
+    if let (_, Some(late)) = letibot_transcript::split_late_system(req.system)
+        && !late.trim().is_empty()
+    {
+        out.push_turn(json!({"role": "user", "parts": [{"text": late}]}));
+    }
     // A leading System item is the system instruction, not a turn — but only a `Bootstrap` one.
     // A fork's note is a turn and stays here, where every other System item already goes.
     let items = if crate::mid_system::leads_with_the_prompt(req.items) {

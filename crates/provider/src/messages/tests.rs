@@ -1325,3 +1325,28 @@ fn a_call_that_is_not_a_json_object_carries_its_text() {
     assert_eq!(wire_arguments("  "), json!({}));
     assert_eq!(wire_arguments_text(""), "{}");
 }
+
+/// The late tier travels in the request string after an internal boundary, and the conversion
+/// splits it into a second system turn so the model sees the shared prefix first and no marker.
+#[test]
+fn a_late_block_arrives_as_a_second_system_turn_without_the_marker() {
+    let combined = format!(
+        "shared prefix{}session volatile",
+        letibot_transcript::LATE_SYSTEM_MARK
+    );
+    let items = vec![TranscriptItem::User {
+        speaker: letibot_transcript::Speaker::Operator,
+        parts: vec![letibot_transcript::UserPart::Text { text: "go".into() }],
+    }];
+    let msgs = convert(&combined, &items, false);
+    assert_eq!(msgs[0]["role"], "system");
+    assert_eq!(msgs[0]["content"], "shared prefix");
+    assert_eq!(msgs[1]["role"], "system");
+    assert_eq!(msgs[1]["content"], "session volatile");
+    assert!(
+        msgs.iter()
+            .all(|m| !m["content"].as_str().unwrap_or("").contains("letibot-late")),
+        "the boundary marker is never sent to the model: {msgs:?}"
+    );
+    assert_eq!(msgs[2]["role"], "user");
+}

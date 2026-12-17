@@ -532,6 +532,8 @@ impl TurnEngine {
             transcript_id: transcript_id.to_string(),
             ledger,
             items: Vec::new(),
+            late: Vec::new(),
+            late_tokens: Vec::new(),
             witness: None,
             turn_seq: 0,
             render_state: (0, RenderState::default()),
@@ -545,6 +547,10 @@ pub struct Session {
     pub transcript_id: String,
     pub ledger: TokenLedger,
     pub items: Vec<TranscriptItem>,
+    /// Tier-3 session-volatile items, rendered after the shared prefix + tools and before the
+    /// transcript. Not ledger rows: they stay outside the content-addressed stable prefix.
+    late: Vec<TranscriptItem>,
+    late_tokens: Vec<TokenId>,
     witness: Option<PrefixWitness>,
     turn_seq: u64,
     /// The renderer's boundary state at the end of `items`, with the item count it was taken at.
@@ -554,6 +560,61 @@ pub struct Session {
 }
 
 impl Session {
+    /// Install the session-volatile (tier 3) items. They render after the shared prefix and its
+    /// tool schemas, outside the ledger's prefix so two sessions with the same tiers 1 and 2
+    /// still address one stable prefix.
+    pub fn set_late(
+        &mut self,
+        engine: &TurnEngine,
+        items: Vec<TranscriptItem>,
+    ) -> Result<(), EngineError> {
+        let spans = engine.renderer.render_incremental(&[], &items);
+        self.late_tokens = engine.tokenize(&spans)?;
+        self.late = items;
+        self.render_state = (0, RenderState::default());
+        Ok(())
+    }
+
+    /// The late items, as the model reads them after the shared prefix.
+    pub fn late_items(&self) -> &[TranscriptItem] {
+        &self.late
+    }
+
+    /// The late block's tokens, which sit between the shared prefix and the item rows.
+    pub fn late_tokens(&self) -> &[TokenId] {
+        &self.late_tokens
+    }
+
+    /// The full prompt length: shared prefix, late block and item rows together.
+    pub fn prompt_len(&self) -> usize {
+        self.ledger.len() + self.late_tokens.len()
+    }
+
+    /// The prefix as the model sees it: shared stable prefix plus the late block.
+    pub fn prompt_prefix_len(&self) -> usize {
+        self.ledger.prefix_len() as usize + self.late_tokens.len()
+    }
+
+    /// The ledger's tokens with the late block spliced in after the shared prefix.
+    pub fn prompt_tokens(&self) -> Vec<TokenId> {
+        let ledger = self.ledger.tokens();
+        let prefix = self.ledger.prefix_len() as usize;
+        let mut out = Vec::with_capacity(ledger.len() + self.late_tokens.len());
+        out.extend_from_slice(&ledger[..prefix]);
+        out.extend_from_slice(&self.late_tokens);
+        out.extend_from_slice(&ledger[prefix..]);
+        out
+    }
+
+    /// The history the renderer replays: late items first, then the transcript.
+    fn render_history(&self, extra: &[TranscriptItem]) -> Vec<TranscriptItem> {
+        let mut out = Vec::with_capacity(self.late.len() + self.items.len() + extra.len());
+        out.extend_from_slice(&self.late);
+        out.extend_from_slice(&self.items);
+        out.extend_from_slice(extra);
+        out
+    }
+
     /// Seat a session over a ledger that was rebuilt from the store.
     ///
     /// `pub(crate)`: `restore_parts` is the only way in, and it verified the chain.
@@ -567,6 +628,8 @@ impl Session {
             transcript_id,
             ledger,
             items,
+            late: Vec::new(),
+            late_tokens: Vec::new(),
             witness: None,
             turn_seq,
             render_state: (0, RenderState::default()),
@@ -599,15 +662,16 @@ impl Session {
         // The token is taken out and only put back when the whole batch lands. A partial append
         // would leave a state describing rows the transcript does not hold, and a length check
         // cannot see that when the item that failed was the batch's first.
-        let mut state = if self.render_state.0 == self.items.len() {
+        let history_len = self.late.len() + self.items.len();
+        let mut state = if self.render_state.0 == history_len {
             std::mem::take(&mut self.render_state.1)
         } else {
             RenderState::default()
         };
-        let (spans, ends) =
-            engine
-                .renderer
-                .render_incremental_from(&self.items, &mut state, new_items);
+        let history = self.render_history(&[]);
+        let (spans, ends) = engine
+            .renderer
+            .render_incremental_from(&history, &mut state, new_items);
         if ends.len() != new_items.len() {
             // A renderer that answers the wrong number of seams cannot be trusted to have put the
             // items in the order it was handed, so the ledger would record the wrong text.
@@ -640,7 +704,7 @@ impl Session {
             });
             progress(done as u64 + 1, total);
         }
-        self.render_state = (self.items.len(), state);
+        self.render_state = (self.late.len() + self.items.len(), state);
         Ok(())
     }
 
@@ -739,19 +803,21 @@ impl TurnEngine {
                 self.renderer.generation_prompt()
             },
         )?;
-        let mut prompt = session.ledger.tokens().to_vec();
+        let mut prompt = session.prompt_tokens();
         // The round's tail, rendered by the transcript's renderer and appended after everything the
         // ledger holds. The token is COPIED, not moved: nothing of the tail is written, so the state
         // the transcript stands at must not move with it - and without it every round replays all.
         if !tail.is_empty() {
-            let mut state = if session.render_state.0 == session.items.len() {
+            let history_len = session.late.len() + session.items.len();
+            let mut state = if session.render_state.0 == history_len {
                 session.render_state.1.clone()
             } else {
                 RenderState::default()
             };
-            let (spans, _) =
-                self.renderer
-                    .render_incremental_from(&session.items, &mut state, tail);
+            let history = session.render_history(&[]);
+            let (spans, _) = self
+                .renderer
+                .render_incremental_from(&history, &mut state, tail);
             prompt.extend_from_slice(&self.tokenize(&spans)?);
         }
         prompt.extend_from_slice(&lead);
@@ -1094,9 +1160,10 @@ impl TurnEngine {
                 // Rendered against the history as it stands before this item,
                 // which is `render_incremental`'s contract and the same one
                 // `Session::append_items` renders under.
+                let history = session.render_history(&[]);
                 let spans = self
                     .renderer
-                    .render_incremental(&session.items, std::slice::from_ref(&produced_item.item));
+                    .render_incremental(&history, std::slice::from_ref(&produced_item.item));
                 elided = match self.tokenize(&spans) {
                     Ok(x) => x,
                     Err(e) => {
@@ -1169,7 +1236,7 @@ impl TurnEngine {
         // Over the ledger the turn committed, which is what the next prompt begins with: the tail
         // rides on this round and is committed nowhere, so hashing the prompt makes every round that
         // carries one end the NEXT turn as a divergence.
-        let covered = session.ledger.tokens().to_vec();
+        let covered = session.prompt_tokens();
         session.witness = Some(PrefixWitness::record_committed(
             prompt_tokens,
             (produced.tokens.len() - lead.len()) as u64,

@@ -332,13 +332,19 @@ fn input_items(
     withheld: Withheld<'_>,
     ledger: &[Issued],
 ) -> (Option<String>, Vec<Value>) {
+    let (shared, late) = letibot_transcript::split_late_system(req.system);
     let instructions =
-        if crate::mid_system::leads_with_the_prompt(req.items) || req.system.trim().is_empty() {
+        if crate::mid_system::leads_with_the_prompt(req.items) || shared.trim().is_empty() {
             None
         } else {
-            Some(req.system.to_string())
+            Some(shared.to_string())
         };
-    let mut rows: Vec<Input> = Vec::with_capacity(req.items.len() + req.tail.len());
+    let mut rows: Vec<Input> = Vec::with_capacity(req.items.len() + req.tail.len() + 1);
+    if let Some(late) = late
+        && !late.trim().is_empty()
+    {
+        rows.push(plain(json!({"role": "developer", "content": late})));
+    }
     // The cursor is what keeps a record from answering two rows: a row may only pair with a
     // record at or after the one the previous row took, because both are in stream order.
     let mut cursor = 0usize;

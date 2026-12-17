@@ -429,7 +429,7 @@ impl Harness {
         // path, or `bytes:<hash>` for a daemon that started with no GGUF of its
         // own - which is exactly the daemon this arm is new for.
         let old_gguf = self.engine.vocab().source().to_string();
-        let was_tokens = self.session.ledger.len();
+        let was_tokens = self.session.prompt_len();
 
         // The vocabulary of the weights that will answer: the second a process ever loads, and
         // CPU-only by the shim's own construction, which is what lets a daemon already holding one
@@ -632,7 +632,7 @@ impl Harness {
                 // A local endpoint counts with the ledger's own vocabulary, so no conversion
                 // applies and `window_moved` leaves the figure alone.
                 self.cfg.context_window = Some(w);
-                window_moved(&self.cfg, was, w, self.session.ledger.len() as u64)
+                window_moved(&self.cfg, was, w, self.session.prompt_len() as u64)
             }
             None => format!(
                 ". {} did not report an n_ctx, so there is no wall to plan against — \
@@ -1838,7 +1838,7 @@ impl Harness {
                 self.cfg.context_window = Some(w);
                 // `window_moved` converts, because a metered model counts with the provider's
                 // units and the ledger's count over-counts by the rows it is never sent.
-                window_moved(&self.cfg, was, w, self.session.ledger.len() as u64)
+                window_moved(&self.cfg, was, w, self.session.prompt_len() as u64)
             }
             None => format!(
                 ". The catalogue has no window for {}/{}, so compaction still plans \

@@ -4476,7 +4476,7 @@ impl Harness {
         let notes_files = crate::standing_notes::Reader::new(&*runtime.backend, &cfg.workspace)
             .with_notes(cfg.project_notes())
             .with_guidance(named_guidance.clone());
-        let standing = crate::standing_notes::section_with_skills(
+        let standing = crate::standing_notes::section_tiers(
             &notes_files,
             &cfg.global_notes(),
             &cfg.box_dirs,
@@ -4484,13 +4484,23 @@ impl Harness {
             Some(parts.skills.as_ref()),
             declared.as_deref(),
         );
-        // And the base prompt is composed here when the session asked for it: for the tools just seated, with the
-        // notes, the role's overlay, the session's own paragraph and its fabric block in that order. A config without
-        // it keeps the `system` it was given.
+        // And the base prompt is composed here when the session asked for it: tiers 1 and 2 in the
+        // shared prefix, tier 3 (scratch, workspace, notes listing, own paragraph, fabric) late.
         match cfg.seat_overlay.clone() {
-            Some(overlay) => cfg.compose_for_seat(&seat_facts, &overlay, standing.as_deref()),
-            None => cfg.system = crate::standing_notes::replace(&cfg.system, standing.as_deref()),
+            Some(overlay) => cfg.compose_for_seat_tiers(
+                &seat_facts,
+                &overlay,
+                standing.shared.as_deref(),
+                standing.late.as_deref(),
+            ),
+            None => {
+                cfg.system =
+                    crate::standing_notes::replace(&cfg.system, standing.shared.as_deref());
+                cfg.system_shared = cfg.system.clone();
+                cfg.system_late = standing.late.clone().unwrap_or_default();
+            }
         }
+        let late_system = cfg.system_late.clone();
         cfg.seat_facts = Some(seat_facts);
         let prefix = StablePrefix {
             system: cfg.system.clone(),
@@ -4503,7 +4513,7 @@ impl Harness {
 
         let (
             transcript_id,
-            session,
+            mut session,
             persisted,
             resume,
             prefix,
@@ -4528,6 +4538,17 @@ impl Harness {
         // composition itself is kept: it is what the next stale check compares against.
         let base_system = cfg.system.clone();
         cfg.system = prefix.system.clone();
+        if !late_system.trim().is_empty() {
+            session
+                .set_late(
+                    &engine,
+                    vec![TranscriptItem::System {
+                        text: late_system.clone(),
+                        origin: SystemOrigin::Update,
+                    }],
+                )
+                .map_err(|e| HarnessError::Setup(format!("rendering the late prompt: {e}")))?;
+        }
         // The sentence is left in the registry at the END of `open`, after the stored
         // conversation has been republished - see the comment there.
 
@@ -4726,6 +4747,7 @@ impl Harness {
             transcript_id,
             prefix,
             base_system,
+            late_system,
             prefix_id,
             persisted,
             system_updates: 0,

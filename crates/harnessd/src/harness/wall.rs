@@ -455,7 +455,7 @@ impl Harness {
     /// then the whole ledger is the prompt and reserving for it twice would fold a conversation that
     /// fits.
     pub(crate) fn pending_since_the_last_round(&self) -> u64 {
-        let len = self.session.ledger.len() as u64;
+        let len = self.session.prompt_len() as u64;
         self.wall_anchor
             .as_ref()
             .filter(|a| a.transcript == self.session.transcript_id)
@@ -493,7 +493,7 @@ impl Harness {
     /// cache. `ForkReport::base_tokens` is the prefix plus the record and the tail, so the cold part
     /// is what that leaves over the prefix this session speaks under now.
     fn fold_reread_said(&self, fork: &ForkReport) -> String {
-        let prefix = self.session.ledger.prefix_len() as u64;
+        let prefix = self.session.prompt_prefix_len() as u64;
         let cold = (fork.base_tokens as u64).saturating_sub(prefix);
         // The rate is the server's, so the count is divided as the server's: the pair the last round
         // measured turns the ledger's into it. With either missing the count is said alone, in the
@@ -506,7 +506,7 @@ impl Harness {
     /// Called before every wall decision, since the ledger moves between rounds and a stale pair would convert
     /// those rows by a ratio they have nothing to do with. With nothing measured, it is the estimate.
     pub fn measure_resident(&mut self) -> Resident {
-        let len = self.session.ledger.len() as u64;
+        let len = self.session.prompt_len() as u64;
         if self.cfg.ledger_scale.is_none() {
             // A switch cleared the scale (`set_provider`, `set_own_server`): the anchor
             // was a measurement on the model before, and goes with it.
@@ -580,7 +580,7 @@ impl Harness {
     /// of the old conversation is dropped rather than rolled onto one it never saw.
     fn reported_now(&self) -> Option<ReportedUsage> {
         let reported = self.reported.as_ref()?;
-        let len = self.session.ledger.len() as u64;
+        let len = self.session.prompt_len() as u64;
         (reported.transcript == self.session.transcript_id && reported.ledger <= len)
             .then(|| reported.clone())
     }
@@ -709,7 +709,7 @@ impl Harness {
         // ledger and the provider-sized count, and `should_compact` on the ledger figure below is then exactly the
         // provider's count against the provider's window.
         let now = self.measure_resident();
-        let resident = self.session.ledger.len() as u64;
+        let resident = self.session.prompt_len() as u64;
         // The tool results in hand, which the round about to run carries: the one count this door needs
         // and could not derive, since it is a fact about the rounds and not about the ledger.
         let pending = self.pending_since_the_last_round();
@@ -874,7 +874,7 @@ impl Harness {
         let shrinks_a_tail = self.provider.is_some()
             || letibot_turn::tail_budget_with_share(
                 self.cfg.planning_window(),
-                self.session.ledger.prefix_len() as u64,
+                self.session.prompt_prefix_len() as u64,
                 self.cfg.headroom(),
                 self.cfg.tail_share_per_mille(),
             )
@@ -1239,7 +1239,7 @@ impl Harness {
         let files = crate::standing_notes::Reader::new(&*self.runtime.backend, &self.cfg.workspace)
             .with_notes(self.cfg.project_notes())
             .with_guidance(open::role_guidance(&self.cfg));
-        let notes = crate::standing_notes::section_with_skills(
+        let notes = crate::standing_notes::section_tiers(
             &files,
             &self.cfg.global_notes(),
             &self.cfg.box_dirs,
@@ -1247,7 +1247,32 @@ impl Harness {
             Some(self.skills.as_ref()),
             declared.as_deref(),
         );
-        crate::standing_notes::replace(&self.base_system, notes.as_deref())
+        crate::standing_notes::replace(&self.base_system, notes.shared.as_deref())
+    }
+
+    /// Tier 3 as this build would compose it now, with the notes listing re-read and the same
+    /// session facts `compose_for_seat` had.
+    fn late_with_live_notes_measured(&self, vocab: &letibot_tokencore::Vocab) -> String {
+        let declared = crate::standing_notes::preloaded(self.skills.as_ref(), &self.cfg.skills);
+        let files = crate::standing_notes::Reader::new(&*self.runtime.backend, &self.cfg.workspace)
+            .with_notes(self.cfg.project_notes())
+            .with_guidance(open::role_guidance(&self.cfg));
+        let notes = crate::standing_notes::section_tiers(
+            &files,
+            &self.cfg.global_notes(),
+            &self.cfg.box_dirs,
+            vocab,
+            Some(self.skills.as_ref()),
+            declared.as_deref(),
+        );
+        let seat = self.cfg.seat_facts.clone().unwrap_or_default();
+        let overlay = self.cfg.seat_overlay.clone().unwrap_or_default();
+        self.cfg
+            .late_system_for(&seat, &overlay, notes.late.as_deref())
+    }
+
+    fn late_with_live_notes(&self) -> String {
+        self.late_with_live_notes_measured(self.engine.vocab())
     }
 
     /// Record the prompt [`Self::reseat_candidate`] decided: its `stable_prefix` row, and
@@ -1718,8 +1743,9 @@ impl Harness {
     /// daemon's own byte-token `/completion` server), or a door with no probe builder.
     fn next_probe_body(&self) -> Option<String> {
         let provider = self.provider.as_deref()?;
+        let system = self.provider_system();
         let req = letibot_backend::TurnRequest {
-            system: &self.prefix.system,
+            system: &system,
             tools_json: &self.prefix.tools_json,
             items: &self.session.items,
             // The rows THIS turn opens with are not in it: the decision is made before they land.
@@ -1901,9 +1927,9 @@ impl Harness {
                 .map(|window| letibot_turn::SummaryAsk {
                     budget: letibot_turn::summary_budget(
                         window,
-                        self.session.ledger.prefix_len() as u64,
+                        self.session.prompt_prefix_len() as u64,
                         self.cfg.headroom(),
-                        self.session.ledger.len() as u64,
+                        self.session.prompt_len() as u64,
                     ),
                     carried: "",
                     // A re-seat that summarises is not a compaction: the `compact_` hook is not asked, so
@@ -2130,7 +2156,7 @@ impl Harness {
                     .unwrap_or(0)
             })
             .collect();
-        let prefix_tokens = self.session.ledger.prefix_len() as u64;
+        let prefix_tokens = self.session.prompt_prefix_len() as u64;
         let rows = self.plan_rows();
 
         // Ledger units, and the window of the model that RUNS the fold. After a switch the standing
@@ -2688,7 +2714,7 @@ impl Harness {
                 // built on: the decision above was made on the arithmetic, and this is what the
                 // arithmetic produced. One value, so the row and the wall cannot disagree.
                 fork.judged = Some(Judged {
-                    base: self.session.ledger.len() as u64,
+                    base: self.session.prompt_len() as u64,
                     ..judged
                 });
                 let (gained, lost) = self.adopt_reseat(reseat);
@@ -2869,6 +2895,8 @@ impl Harness {
         self.prefix_id = id;
         self.base_system = self.prefix.system.clone();
         self.cfg.system = self.prefix.system.clone();
+        let late = self.late_with_live_notes();
+        self.set_late_system(late);
     }
 
     /// Take on the prompt the fork just opened under, and only after the fork has landed: until then this
@@ -2937,7 +2965,7 @@ impl Harness {
         }
         let tail_split = tail.split;
         let old_id = self.transcript_id.clone();
-        let was_tokens = self.session.ledger.len();
+        let was_tokens = self.session.prompt_len();
         // Whether this fork carries the conversation verbatim - a re-ingest (`/reseat`):
         // no summary, no first item of its own, every row of the history in the tail. Then the
         // provider's last measurement still describes the conversation, and is kept (below).
@@ -3131,6 +3159,17 @@ impl Harness {
         }
         // The swap is the point of no return, after every store write that could fail: a harness that swapped and
         // then could not persist would be a session whose transcript row exists and whose body does not.
+        let mut next = next;
+        if !self.late_system.trim().is_empty() {
+            next.set_late(
+                &self.engine,
+                vec![TranscriptItem::System {
+                    text: self.late_system.clone(),
+                    origin: SystemOrigin::Update,
+                }],
+            )
+            .map_err(|e| HarnessError::Setup(format!("rendering the late prompt: {e}")))?;
+        }
         self.session = next;
         self.transcript_id = new_id.clone();
         self.persisted = 0;
@@ -3171,7 +3210,7 @@ impl Harness {
                 estimated: !verbatim || prefix_delta != 0,
             },
             None => letibot_sessionlog::event::ContextAfter {
-                tokens: self.wall_count(self.session.ledger.len() as u64),
+                tokens: self.wall_count(self.session.prompt_len() as u64),
                 estimated: self.provider.is_some() || self.engine.vocab().is_bytes(),
             },
         };
@@ -3228,7 +3267,7 @@ impl Harness {
             parent_id: old_id,
             forked_at,
             was_tokens,
-            base_tokens: self.session.ledger.len(),
+            base_tokens: self.session.prompt_len(),
             truncated: outcome.truncated,
             tail_items: tail_items.len(),
             // The reason, in the wire's own shape - and `None` when there is no reason to

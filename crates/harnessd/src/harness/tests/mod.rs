@@ -158,6 +158,7 @@ mod shadow_turn_end;
 // The shown-lines gate across a fold and a reopen (R529).
 mod shown_lines;
 mod spawn_model_words;
+mod stable_prefix_order;
 mod status_model;
 mod steer_door;
 mod store_writes;

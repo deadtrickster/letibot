@@ -36,6 +36,19 @@ pub mod pending;
 /// it, so its spelling lives here once.
 pub mod seam;
 
+/// The internal boundary between the shared prefix (tiers 1 and 2) and the session-volatile
+/// block (tier 3) when both travel in one request string. Never model-visible: every consumer
+/// splits on it and sends the two sides as separate system turns.
+pub const LATE_SYSTEM_MARK: &str = "\n\n\x1eletibot-late\x1e\n\n";
+
+/// Split a request system string into its shared prefix and optional late block.
+pub fn split_late_system(system: &str) -> (&str, Option<&str>) {
+    match system.split_once(LATE_SYSTEM_MARK) {
+        Some((shared, late)) => (shared, (!late.is_empty()).then_some(late)),
+        None => (system, None),
+    }
+}
+
 /// Who asked for a tool call. An enum rather than a `bool` because a second origin (a
 /// peer agent, a seat, a scheduled job) is a variant rather than another field on a
 /// struct that already has one.

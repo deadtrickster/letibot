@@ -2433,7 +2433,7 @@ impl Harness {
         RetryRequest {
             system: retry
                 .map(|r| r.system.clone())
-                .unwrap_or_else(|| self.prefix.system.clone()),
+                .unwrap_or_else(|| self.provider_system()),
             tools_json: retry
                 .map(|r| r.tools_json.clone())
                 .unwrap_or_else(|| self.prefix.tools_json.clone()),
@@ -2507,8 +2507,8 @@ impl Harness {
             && self.cfg.auto_compact
             && !self.cfg.wall.is_stuck()
         {
-            let resident = self.session.ledger.len() as u64;
-            let prefix = u64::from(self.session.ledger.prefix_len());
+            let resident = self.session.prompt_len() as u64;
+            let prefix = self.session.prompt_prefix_len() as u64;
             // The reserve is the ROUND's, not the turn's: the tool results already in hand plus what
             // this door may generate (see `Config::round_reserve`). A turn's sixteenth was measured
             // smaller than one round - 21,457 tokens against 16,384 - and the round after it
@@ -2542,7 +2542,7 @@ impl Harness {
                     // is the round's permission to run. Anything else - a fold that did not help, a
                     // refusal, a stood-down controller - falls through to the stop below.
                     let after = self.measure_resident();
-                    let resident = self.session.ledger.len() as u64;
+                    let resident = self.session.prompt_len() as u64;
                     if !self.compacting
                         && !self.cfg.wall.is_stuck()
                         && !wall_stops_this_round(
@@ -2957,9 +2957,9 @@ impl Harness {
                 let rows = self.session.ledger.rows();
                 let after = ok.items.len() + ok.steering_applied.len();
                 match rows.len().checked_sub(after) {
-                    Some(0) => u64::from(self.session.ledger.prefix_len()),
+                    Some(0) => self.session.prompt_prefix_len() as u64,
                     Some(n) => u64::from(rows[n - 1].end()),
-                    None => self.session.ledger.len() as u64,
+                    None => self.session.prompt_len() as u64,
                 }
             };
             // The pair rides the rows' own commit: a second fsync per round for one UPDATE was the larger half of the
@@ -3014,7 +3014,7 @@ impl Harness {
                 // estimate rolls from until the new model reports, so a switch is not a fold on bytes.
                 self.reported = Some(crate::config::ReportedUsage {
                     transcript: self.session.transcript_id.clone(),
-                    ledger: self.session.ledger.len() as u64,
+                    ledger: self.session.prompt_len() as u64,
                     tokens: ok.metrics.prompt_tokens + ok.metrics.predicted_tokens,
                 });
                 self.measure_resident();
@@ -3587,7 +3587,7 @@ impl Harness {
                     && let Some(refusal) = context_length_refusal(body)
                 {
                     let r = self.measure_resident().tokens;
-                    let resident = self.session.ledger.len() as u64;
+                    let resident = self.session.prompt_len() as u64;
                     let window = self
                         .cfg
                         .planning_window()
@@ -3893,9 +3893,10 @@ impl Harness {
                     // answer than a short one. A cheap wake's round is capped by design and its
                     // silence is the answer, so it is never asked twice.
                     self.engine.expect_an_answer = !self.cheap_turn;
+                    let provider_system = self.provider_system();
                     let system = retry
                         .map(|r| r.system.as_str())
-                        .unwrap_or(self.prefix.system.as_str());
+                        .unwrap_or(provider_system.as_str());
                     let tools_json = retry
                         .map(|r| r.tools_json.as_slice())
                         .unwrap_or(self.prefix.tools_json.as_slice());
@@ -4737,7 +4738,7 @@ impl Harness {
         let cold = !self.doors_sent.contains(&host);
         let tokens = self
             .measured_prompt()
-            .unwrap_or_else(|| self.wall_count(self.session.ledger.len() as u64));
+            .unwrap_or_else(|| self.wall_count(self.session.prompt_len() as u64));
         // The round's own bound, which `take_the_round` counts in and the head only draws: a
         // session that retries nothing says one, and a door with no first-byte knob (the local
         // one, whose silence is its own prefill) has no deadline to show.
@@ -5396,7 +5397,7 @@ impl Harness {
         // ledger's reasoning-heavy length.
         self.measure_resident();
         self.cfg.planning_window()?;
-        let resident = self.session.ledger.len() as u64;
+        let resident = self.session.prompt_len() as u64;
         Some(crate::context_claim::Fill {
             resident: self.wall_count(resident),
             // The window as it was GIVEN (`shown_wall`, the rule for a line), not

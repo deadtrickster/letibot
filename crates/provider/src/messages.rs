@@ -674,8 +674,22 @@ pub fn convert_with_tail(
     // fork's note is row 1 of the new transcript and is an `Update`, and taking it for the prompt
     // sent the harness's instructions out of every later request while moving the head onto
     // session-specific text — `mid_system::leads_with_the_prompt`, which is why it exists.
-    if !system.trim().is_empty() && !crate::mid_system::leads_with_the_prompt(items) {
-        out.push(json!({"role": "system", "content": system}));
+    let (shared, late) = letibot_transcript::split_late_system(system);
+    if !shared.trim().is_empty() && !crate::mid_system::leads_with_the_prompt(items) {
+        out.push(json!({"role": "system", "content": shared}));
+    }
+    if let Some(late) = late
+        && !late.trim().is_empty()
+        && !crate::mid_system::leads_with_the_prompt(items)
+    {
+        match mid_system {
+            crate::mid_system::MidSystem::Native => {
+                out.push(json!({"role": "system", "content": late}))
+            }
+            crate::mid_system::MidSystem::AsUser => {
+                out.push(json!({"role": "user", "content": late}))
+            }
+        }
     }
     // The open turn's reasoning, held for the assistant it belongs to and ACROSS intervening
     // items: a steering message can land in between, and dropping the reasoning there is exactly

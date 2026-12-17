@@ -543,6 +543,11 @@ pub struct Config {
     /// in it. Composed once, at session open ([`Config::compose_for_seat`]); only a fork
     /// re-reads the notes files, because a fork is already a cold prefill.
     pub system: String,
+    /// Tiers 1 and 2 only: the shared stable prefix, hashable and shareable across sessions.
+    pub system_shared: String,
+    /// Tier 3: session-volatile lines (scratch, workspace, notes listing, own paragraph, fabric),
+    /// delivered after the shared prefix and the tool schemas.
+    pub system_late: String,
     /// Compose [`Config::system`] at open, for the tools this session seats. `Some` for every
     /// session the daemon opens; `None` keeps `system` exactly as given, which is a test's fixture
     /// or the operator's `--system`.
@@ -975,10 +980,10 @@ pub const SECTION_NAMES: &[&str] = &[
     "find_and_read",
     "edit_files",
     "view",
-    "scratch",
     "notes",
     "working",
     "tone",
+    "scratch",
 ];
 
 /// What a session's base prompt is composed from - the facts of its seat that the prompt has
@@ -1442,9 +1447,12 @@ impl Prompts {
     /// say for `seat`, each replaced in place by the model's override, else the provider glob's, else
     /// `[base]`'s, then `system_extra` last. With no file it is `default_system` byte for byte.
     pub fn compose(&self, model_name: &str, seat: &SeatFacts) -> String {
-        // The exact block and the provider-glob block, if present: the exact name wins per
-        // section, the glob is the fallback. One lookup for the sections and the `system_extra`
-        // alike - two matchers for one rule is the drift this tree deletes.
+        self.compose_except(model_name, seat, &[])
+    }
+
+    /// [`Prompts::compose`] without the named sections - what a tier that moves those sections
+    /// elsewhere still takes from the operator's overrides.
+    pub fn compose_except(&self, model_name: &str, seat: &SeatFacts, skip: &[&str]) -> String {
         let exact = self.models.get(model_name);
         let glob = model_name
             .split_once('/')
@@ -1453,17 +1461,8 @@ impl Prompts {
 
         let sections: Vec<String> = SECTION_NAMES
             .iter()
-            .filter_map(|name| {
-                let default = default_section(name, seat)?;
-                Some(
-                    exact
-                        .and_then(|m| m.sections.get(*name))
-                        .or_else(|| glob.and_then(|m| m.sections.get(*name)))
-                        .or_else(|| self.base.get(*name))
-                        .cloned()
-                        .unwrap_or(default),
-                )
-            })
+            .filter(|name| !skip.contains(name))
+            .filter_map(|name| self.section(model_name, name, seat))
             .collect();
         let mut result = sections.join("\n\n");
 
@@ -1483,6 +1482,24 @@ impl Prompts {
         }
 
         result
+    }
+
+    /// One section as the operator's overrides leave it: the default when nothing replaces it.
+    pub fn section(&self, model_name: &str, name: &str, seat: &SeatFacts) -> Option<String> {
+        let default = default_section(name, seat)?;
+        let exact = self.models.get(model_name);
+        let glob = model_name
+            .split_once('/')
+            .map(|(provider, _)| format!("{provider}/*"))
+            .and_then(|g| self.models.get(&g));
+        Some(
+            exact
+                .and_then(|m| m.sections.get(name))
+                .or_else(|| glob.and_then(|m| m.sections.get(name)))
+                .or_else(|| self.base.get(name))
+                .cloned()
+                .unwrap_or(default),
+        )
     }
 }
 
@@ -2131,6 +2148,8 @@ impl Config {
             // A seat with no tools: nothing in it claims a tool. Every session the daemon
             // opens is composed for its seat at open instead (`seat_overlay`).
             system: default_system(&SeatFacts::default()),
+            system_shared: String::new(),
+            system_late: String::new(),
             seat_overlay: None,
             seat_facts: None,
             // No fallback until `run` reads `[fallback]`: an empty list is the old behaviour
@@ -2687,6 +2706,86 @@ impl Config {
             );
         }
         self.system = system;
+        let (shared, late) = self.tiered_system(seat, overlay, notes, None);
+        self.system_shared = shared;
+        self.system_late = late;
+    }
+
+    /// Compose the prompt in its stability tiers: tiers 1 and 2 in `system_shared` (role-static
+    /// instructions and tool schemas, then the project-stable instruction index) and the
+    /// session-volatile lines in `system_late`.
+    pub(crate) fn compose_for_seat_tiers(
+        &mut self,
+        seat: &SeatFacts,
+        overlay: &SeatOverlay,
+        shared_notes: Option<&str>,
+        late_notes: Option<&str>,
+    ) {
+        let (shared, late) = self.tiered_system(seat, overlay, shared_notes, late_notes);
+        self.system_shared = shared.clone();
+        self.system_late = late;
+        self.system = shared;
+    }
+
+    /// The session-volatile tier alone, for a base rebuild that re-reads the notes listing.
+    pub(crate) fn late_system_for(
+        &self,
+        seat: &SeatFacts,
+        overlay: &SeatOverlay,
+        late_notes: Option<&str>,
+    ) -> String {
+        self.tiered_system(seat, overlay, None, late_notes).1
+    }
+
+    /// The tiered composition: fixed instructions + role overlay (tier 1), standing instruction
+    /// index (tier 2), then scratch, workspace/session, notes listing, own paragraph and fabric
+    /// (tier 3).
+    fn tiered_system(
+        &self,
+        seat: &SeatFacts,
+        overlay: &SeatOverlay,
+        shared_notes: Option<&str>,
+        late_notes: Option<&str>,
+    ) -> (String, String) {
+        let name = self.prompt_model_name();
+        // view carries the session's boundary paths too (its `$TMPDIR` names the session id),
+        // so it belongs with the volatile tier rather than in the shared prefix.
+        let mut shared = self
+            .prompts
+            .compose_except(&name, seat, &["scratch", "view"]);
+        if let Some(profile) = &overlay.profile
+            && !profile.overlay.is_empty()
+        {
+            shared = format!("{}\n\n{}", shared.trim_end(), profile.overlay.trim());
+        }
+        if let Some(notes) = shared_notes {
+            shared = crate::standing_notes::replace(&shared, Some(notes));
+        }
+        let mut late_parts: Vec<String> = Vec::new();
+        if let Some(view) = self.prompts.section(&name, "view", seat) {
+            late_parts.push(view);
+        }
+        if let Some(scratch) = self.prompts.section(&name, "scratch", seat) {
+            late_parts.push(scratch);
+        }
+        if !self.workspace.as_os_str().is_empty() {
+            late_parts.push(format!(
+                "Session `{}` works in `{}`.",
+                self.session_id,
+                self.workspace.display()
+            ));
+        }
+        if let Some(notes) = late_notes.filter(|n| !n.trim().is_empty()) {
+            late_parts.push(notes.to_string());
+        }
+        if let Some(own) = &overlay.own {
+            late_parts.push(own.trim_start_matches('\n').to_string());
+        }
+        if let Some(fabric) = &overlay.fabric {
+            late_parts.push(fabric.render(seat.fabric_reach()));
+        }
+        let late = late_parts.join("\n\n");
+        (shared, late)
     }
 
     /// Every setting this session runs under, one row each, for the head's config pane (`/config`):

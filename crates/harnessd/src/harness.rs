@@ -281,6 +281,9 @@ pub struct Harness {
     /// session speaking" (the pinned bytes) without losing the question "what would this build
     /// compose now".
     base_system: String,
+    /// Tier 3 of the prompt in force: session-volatile lines placed after the shared prefix and
+    /// the tool schemas. Kept beside `prefix` rather than in it so the stable-prefix id is shared.
+    late_system: String,
     /// The store's content address for [`Harness::prefix`]. Empty when there is no
     /// store, and never read in that case - compaction is refused before the id
     /// would be used.
@@ -2053,6 +2056,45 @@ impl Harness {
         &self.base_system
     }
 
+    /// Tier 3 in force: the session-volatile lines the model reads after the shared prefix.
+    pub fn late_system(&self) -> &str {
+        &self.late_system
+    }
+
+    /// The system string a messages backend is sent: shared prefix, internal late boundary, and
+    /// the volatile block. The backend splits it into two system turns; the prefix stays shareable.
+    pub(crate) fn provider_system(&self) -> String {
+        if self.late_system.is_empty() {
+            self.prefix.system.clone()
+        } else {
+            format!(
+                "{}{}{}",
+                self.prefix.system,
+                letibot_transcript::LATE_SYSTEM_MARK,
+                self.late_system
+            )
+        }
+    }
+
+    /// Install the late block on both the harness and its session. Failure to tokenize leaves the
+    /// prompt as it stood - a late block is not worth refusing a session for.
+    pub(crate) fn set_late_system(&mut self, text: String) {
+        self.late_system = text.clone();
+        self.cfg.system_late = text.clone();
+        let items = if text.trim().is_empty() {
+            Vec::new()
+        } else {
+            vec![TranscriptItem::System {
+                text,
+                origin: SystemOrigin::Update,
+            }]
+        };
+        if self.session.set_late(&self.engine, items).is_err() {
+            self.late_system.clear();
+            self.cfg.system_late.clear();
+        }
+    }
+
     /// Move the instructions the next base rebuild composes from - what seating a tool or editing
     /// the prompt does. The bytes this session is sent do not move until that rebuild: message 0 is
     /// frozen, and rewriting it is a full cold re-prefill.
@@ -2147,13 +2189,13 @@ impl Harness {
     /// The ledger's whole token count - prefix and body together - which is the
     /// number a compaction is measured against.
     pub fn ledger_len(&self) -> usize {
-        self.session.ledger.len()
+        self.session.prompt_len()
     }
 
     /// The ledger's size in token units: the four-bytes-a-token estimate on a byte ledger,
     /// a measured conversion when one exists, and the exact count on a real tokenizer.
     pub fn shown_ledger_tokens(&self) -> u64 {
-        self.wall_count(self.session.ledger.len() as u64)
+        self.wall_count(self.session.prompt_len() as u64)
     }
 
     /// The stable prefix in the units the start banner prints: the same conversion as

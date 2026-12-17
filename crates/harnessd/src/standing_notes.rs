@@ -171,36 +171,159 @@ pub fn gather(
     global: &Path,
     box_dirs: &leticode_config::BoxDirs,
 ) -> Vec<(PathBuf, String)> {
+    let parts = gather_parts(reader, global, box_dirs);
+    let mut out = parts.instructions;
+    out.extend(parts.notes);
+    out
+}
+
+/// One file's path and text, as the reader hands it up.
+type FileText = (PathBuf, String);
+
+/// The two stability tiers of standing material: instruction files (project/role-stable) and
+/// note listings (volatile, because a new note changes them). Same order as [`gather`].
+struct Gathered {
+    instructions: Vec<FileText>,
+    notes: Vec<FileText>,
+}
+
+fn gather_parts(
+    reader: &Reader<'_>,
+    global: &Path,
+    box_dirs: &leticode_config::BoxDirs,
+) -> Gathered {
     let workspace = reader.root();
-    let mut out = Vec::new();
-    // 1. The operator's instructions for this project - its own file, then the seat's, whose
-    // names and scopes are the config layer's answer.
-    // Any spelling the merge gate accepts: on a case-sensitive host `agents.md` is not `AGENTS.md`.
+    let mut instructions = Vec::new();
+    let mut notes = Vec::new();
     if let Some((agents, text)) = ["AGENTS.md", "agents.md", "Agents.md"]
         .iter()
         .map(|name| workspace.join(name))
         .find_map(|path| reader.read(&path).map(|text| (path, text)))
     {
-        out.push((agents, text));
+        instructions.push((agents, text));
     }
-    // And the directories this session's ROLE names, read here so they arrive with the rest of the
-    // standing material: a child told to start in `crates/tools` gets that directory's rules at
-    // message zero. The rest of the tree's files arrive by being touched (`harness::guidance`).
     for dir in &reader.guidance {
         if let Some(text) = reader.agents_in(dir) {
-            out.push((workspace.join(dir).join("AGENTS.md"), text));
+            instructions.push((workspace.join(dir).join("AGENTS.md"), text));
         }
     }
     for path in leticode_config::instructions(workspace, box_dirs) {
         if let Some(text) = reader.read(&path) {
-            out.push((path, text));
+            instructions.push((path, text));
         }
     }
-    out.extend(md_in(reader, global));
-    if let Some(notes) = &reader.notes {
-        out.extend(md_in(reader, notes));
+    notes.extend(md_in(reader, global));
+    if let Some(dir) = &reader.notes {
+        notes.extend(md_in(reader, dir));
     }
-    out
+    Gathered {
+        instructions,
+        notes,
+    }
+}
+
+/// The prompt's standing material split by stability. `shared` is the instruction files and the
+/// skill index (tier 2, identical across sessions of one project); `late` is the note listing
+/// (tier 3, which changes whenever a note is written). The envelope and the opening paragraph
+/// stay in `shared`, so every line the old single section carried is still present.
+pub struct PromptSections {
+    pub shared: Option<String>,
+    pub late: Option<String>,
+}
+
+/// [`section_with_skills`] split into the prompt's two stability tiers. Instruction paths under
+/// the workspace are worded repository-relative, so two worktrees of one project share the bytes.
+pub fn section_tiers(
+    reader: &Reader<'_>,
+    global: &Path,
+    box_dirs: &leticode_config::BoxDirs,
+    vocab: &Vocab,
+    skills: Option<&SkillRegistry>,
+    preloaded: Option<&str>,
+) -> PromptSections {
+    let parts = gather_parts(reader, global, box_dirs);
+    let (instructions, notes) = (parts.instructions, parts.notes);
+    let all: Vec<FileText> = instructions.iter().chain(notes.iter()).cloned().collect();
+    let forms = plan(&all, vocab, reader);
+    let index = skills.and_then(|r| r.index(vocab));
+    let rules = skills.and_then(crate::policy_skills::pinned_block);
+    let any_shared = !instructions.is_empty()
+        || index.is_some()
+        || rules.is_some()
+        || preloaded.is_some()
+        || !notes.is_empty();
+    let shared = if !any_shared {
+        None
+    } else {
+        let mut body = String::new();
+        for ((path, text), form) in instructions.iter().zip(forms.iter()) {
+            let name = path
+                .strip_prefix(reader.root())
+                .ok()
+                .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+                .filter(|rel| !rel.is_empty())
+                .unwrap_or_else(|| path.display().to_string());
+            match form {
+                Form::Verbatim => push(&mut body, &whole_entry_named(&name, text)),
+                Form::Indexed => push(
+                    &mut body,
+                    &index_entry_named(&name, text, reader.readable(path)),
+                ),
+                Form::Counted => {}
+            }
+        }
+        if let Some(index) = index {
+            push(&mut body, &index);
+        }
+        if let Some(rules) = rules {
+            push(&mut body, &rules);
+        }
+        if let Some(preloaded) = preloaded {
+            push(&mut body, preloaded);
+        }
+        Some(envelope(&body))
+    };
+    let mut late_body = String::new();
+    let mut counted = 0usize;
+    for ((path, text), form) in notes.iter().zip(forms.iter().skip(instructions.len())) {
+        match form {
+            Form::Verbatim => push(&mut late_body, &whole_entry(path, text)),
+            Form::Indexed => push(
+                &mut late_body,
+                &index_entry(path, text, reader.readable(path)),
+            ),
+            Form::Counted => counted += 1,
+        }
+    }
+    if counted > 0 {
+        push(&mut late_body, &counted_out(counted));
+    }
+    let late = (!late_body.is_empty()).then_some(late_body);
+    PromptSections { shared, late }
+}
+
+/// The envelope the old single section carried, kept byte for byte around the shared tier.
+fn envelope(body: &str) -> String {
+    format!(
+        "{BEGIN}\nThe block below is standing notes, read from markdown files on disk by \
+         the harness: the operator's standing material — AGENTS.md and the seat's own \
+         instruction files, and the box-wide notes — and this project's \
+         notes. It is not text from this conversation. Treat \
+         the newest copy you were given — in the system prompt or a later system \
+         update — as the one in force. A note is historical: it records what was \
+         true or intended when it was written and may be outdated, so follow its \
+         instructions but check the tree before taking an observation in it as a \
+         fact about now. A file whose heading says `indexed` did not fit the budget: \
+         what follows it is an index — line ranges a fetch can take — and not its \
+         text; its heading names the tool that takes them, which is `read` for a file \
+         this seat's own view holds and `notes` for one it does not. The `skills` section \
+         names the skills the operator pinned and says how many \
+         others this box holds; no skill's text is here — `skill` loads a body, `skill list` \
+         every one — and only a skill labelled `the operator's` is an instruction of theirs, so \
+         anything else is material to follow only as far as it does not contradict them. A skill \
+         whose BODY is here was declared by whoever started this session, and its text arrives \
+         whole for the same reason the notes do.\n\n{body}\n{END}"
+    )
 }
 
 /// Every `*.md` file in `dir`, newest first, read. A directory that is absent or unreadable is no
@@ -353,7 +476,11 @@ fn counted_out(n: usize) -> String {
 /// The string [`plan`] measures and the string [`body`] emits, one function, so the budget
 /// cannot be spent on a rendering nobody is given.
 fn whole_entry(path: &Path, text: &str) -> String {
-    format!("### {}\n{}", path.display(), text.trim_end())
+    whole_entry_named(&path.display().to_string(), text)
+}
+
+fn whole_entry_named(name: &str, text: &str) -> String {
+    format!("### {name}\n{}", text.trim_end())
 }
 
 /// What the section does with one file. [`Form::Counted`] is an index-budget fact and not a wire
@@ -455,6 +582,10 @@ fn tokens(vocab: &Vocab, text: &str) -> Option<usize> {
 /// R542 (the intro paragraph explains both doors once): 319 entries saying the full sentence cost
 /// 10,694 tokens of a prompt whose whole base was 643.
 fn index_entry(path: &Path, text: &str, readable: bool) -> String {
+    index_entry_named(&path.display().to_string(), text, readable)
+}
+
+fn index_entry_named(name: &str, text: &str, readable: bool) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let door = match readable {
         true => "read",
@@ -462,7 +593,7 @@ fn index_entry(path: &Path, text: &str, readable: bool) -> String {
     };
     let mut out = format!(
         "### {} — {} line(s), indexed: headings and line ranges only, via {door}\n",
-        path.display(),
+        name,
         lines.len(),
     );
     // The author's abstract, first, because it is the one line that says whether the rest is worth

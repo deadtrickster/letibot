@@ -80,8 +80,9 @@ pub(super) struct Policy<'a> {
 /// turn, and `messages` gives it the shape every other `System` item gets here.
 pub(super) fn system(system: &str, items: &[TranscriptItem], cache: bool) -> Option<Value> {
     let mut blocks: Vec<Value> = Vec::new();
-    if !system.trim().is_empty() {
-        blocks.push(json!({"type": "text", "text": system}));
+    let (shared, late) = letibot_transcript::split_late_system(system);
+    if !shared.trim().is_empty() {
+        blocks.push(json!({"type": "text", "text": shared}));
     }
     if let Some(TranscriptItem::System { text, .. }) = items.first()
         && crate::mid_system::leads_with_the_prompt(items)
@@ -92,8 +93,14 @@ pub(super) fn system(system: &str, items: &[TranscriptItem], cache: bool) -> Opt
     if blocks.is_empty() {
         return None;
     }
+    // The breakpoint belongs on the shared part, never after the volatile block.
     if cache && let Some(last) = blocks.last_mut() {
         last["cache_control"] = json!({"type": "ephemeral"});
+    }
+    if let Some(late) = late
+        && !late.trim().is_empty()
+    {
+        blocks.push(json!({"type": "text", "text": late}));
     }
     Some(Value::Array(blocks))
 }

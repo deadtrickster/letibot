@@ -13,7 +13,9 @@ use letibot_dialect::{
     ControlRole, ControlToken, DialectSpec, RenderSpan, RenderState, StablePrefix,
 };
 use letibot_tokencore::Vocab;
-use letibot_transcript::{ReasoningField, ToolCall, ToolOutcome, TranscriptItem, UserPart};
+use letibot_transcript::{
+    ReasoningField, SystemOrigin, ToolCall, ToolOutcome, TranscriptItem, UserPart,
+};
 use letibot_turn::events::NullSink;
 use letibot_turn::{Endpoint, PromptRenderer, Session, TurnEngine};
 
@@ -86,6 +88,45 @@ fn the_fixtures_replay_counter_counts_a_replay() {
         3,
         "the replay went uncounted"
     );
+}
+
+/// The late (tier-3) block sits after the shared prefix and before the transcript in the prompt,
+/// but outside the ledger's prefix so the stable-prefix id stays shared.
+#[test]
+fn the_late_block_is_between_the_shared_prefix_and_the_items() {
+    let engine = engine(ChatMlRenderer::default());
+    let mut session = session(&engine);
+    let mut sink = NullSink;
+    let prefix = session.ledger.prefix_tokens().to_vec();
+    session
+        .set_late(
+            &engine,
+            vec![TranscriptItem::System {
+                text: "volatile session lines".into(),
+                origin: SystemOrigin::Update,
+            }],
+        )
+        .expect("the late block tokenizes");
+    let late = session.late_tokens().to_vec();
+    assert!(!late.is_empty(), "the late block has tokens");
+    assert_eq!(
+        session.ledger.prefix_tokens(),
+        prefix.as_slice(),
+        "the stable prefix tokens do not move"
+    );
+    session
+        .append_items(&engine, &[user("hello")], &mut sink)
+        .expect("the user row appends");
+    let item = session.ledger.tokens()[prefix.len()..].to_vec();
+    let prompt = session.prompt_tokens();
+    assert_eq!(&prompt[..prefix.len()], prefix.as_slice());
+    assert_eq!(
+        &prompt[prefix.len()..prefix.len() + late.len()],
+        late.as_slice()
+    );
+    assert_eq!(&prompt[prefix.len() + late.len()..], item.as_slice());
+    assert_eq!(session.prompt_len(), prefix.len() + late.len() + item.len());
+    assert_eq!(session.prompt_prefix_len(), prefix.len() + late.len());
 }
 
 /// The defect T10.4 names: one ledger row per item, each rendered against the history, is O(n²)

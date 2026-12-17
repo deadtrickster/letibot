@@ -137,7 +137,7 @@ impl Harness {
         );
         self.spawn_warm(Job::Provider(ProviderWarm {
             backend,
-            system: self.prefix.system.clone(),
+            system: self.provider_system(),
             tools_json: self.prefix.tools_json.clone(),
             items: self.session.items.clone(),
             thinking: self.engine.thinking,
@@ -148,7 +148,7 @@ impl Harness {
         if !warm_enabled(true) || self.engine.vocab().is_bytes() {
             return;
         }
-        let prompt = self.session.ledger.tokens().to_vec();
+        let prompt = self.session.prompt_tokens();
         if prompt.is_empty()
             || !letibot_transcript::media::media_in_order(&self.session.items).is_empty()
         {
