@@ -4722,6 +4722,10 @@ impl Harness {
         let providers_seen = Mutex::new(Some(crate::file_stamp::Stamp::of(
             &cfg.providers_file_path(),
         )));
+        let reseat_at_compaction = store
+            .as_ref()
+            .and_then(|s| s.reseat_at_compaction(&cfg.session_id).ok())
+            .unwrap_or(false);
         let mut h = Harness {
             mode_store: parts.mode_store.clone(),
             // The claim on this session's transcript, held for the harness's life - see
@@ -4796,6 +4800,7 @@ impl Harness {
             restart_read: None,
             prefix_warm_answer: None,
             cold_probed: None,
+            reseat_at_compaction,
             unsealed_fork: None,
             meter: Default::default(),
             intent,
@@ -4976,13 +4981,19 @@ impl Harness {
         // to reseat is not told; otherwise the update is the person's call.
         let stale_for_model =
             stale_for_model.filter(|_| self.cfg.on_stale() != crate::config::OnStale::Reseat);
+        if self.reseat_at_compaction {
+            self.session_registry
+                .set_reseat_at_compaction(&self.cfg.session_id, true);
+        }
         // A session that asks is not asked about a prompt its own server holds nothing of: the
         // next turn prefills the conversation anyway and re-seats with it (`auto_reseat_before_turn`).
-        let (stale, stale_for_model) = if stale.is_some() && self.cold_cache_reseats() {
-            (None, None)
-        } else {
-            (stale, stale_for_model)
-        };
+        // And a session whose operator chose to wait for the fold keeps that state, not the card.
+        let (stale, stale_for_model) =
+            if stale.is_some() && (self.cold_cache_reseats() || self.reseat_at_compaction) {
+                (None, None)
+            } else {
+                (stale, stale_for_model)
+            };
         // R485. And a child with nothing running is not a session anybody reseats INTO: the card's
         // answer (`/reseat` rebuilds the prompt) would be true and would run nothing, because the
         // thing it asks the model to carry on with is that child's own `[parent]` brief. So the card

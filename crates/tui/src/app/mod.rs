@@ -806,6 +806,8 @@ pub struct App {
     /// The reseat card, `Some` exactly while the daemon says this session's prompt is stale: open
     /// in the ask slot, or pinned above the composer after *not now*. See `app::reseat`.
     pub(crate) reseat: Option<reseat::ReseatCard>,
+    /// The operator chose to re-seat at the next compaction; shown on the status row until then.
+    pub(crate) reseat_at_compaction: bool,
     /// Which mode row the cursor is on. Seeded to the mode the session is
     /// already under, so Enter on an untouched list is a no-op rather than a
     /// surprise - the same rule the session picker's cursor follows.
@@ -1810,6 +1812,7 @@ impl App {
             quit_sel: 0,
             quit_armed: false,
             reseat: None,
+            reseat_at_compaction: false,
             mode_sel: 0,
             pick_unseeded: false,
             model_query: String::new(),

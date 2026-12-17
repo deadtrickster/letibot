@@ -47,6 +47,7 @@ impl App {
                 // `prefix_stale` right after this `Hello` while it is still true), so a seating forgets
                 // it: the daemon's word, not this head's memory, decides what is stale.
                 self.reseat = None;
+                self.reseat_at_compaction = false;
                 // A board this head read is not a board THIS attachment read (see [`App::asks_board`]):
                 // an attach, a re-attach and a return from a switch all land here, and the board may
                 // have moved while the head was away - so it is dropped and asked for again below.

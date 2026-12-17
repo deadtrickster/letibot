@@ -14,6 +14,9 @@ pub(crate) const RESEAT_SUMMARISE: &str =
     "Reseat with a summary — the conversation no longer fits onto the prompt verbatim";
 /// The card's second row: abstain, which pins the card rather than closing it.
 pub(crate) const NOT_NOW: &str = "Not now — continue on the old prompt (at my risk)";
+/// The card's third row: wait for the next compaction, which rebuilds the prompt anyway.
+pub(crate) const RESEAT_AT_COMPACTION: &str =
+    "Reseat at the next compaction — wait for the fold, no extra prefill";
 
 /// The reseat card's state - `App::reseat` is `Some` exactly while the daemon says this
 /// session's prompt is stale.
@@ -23,7 +26,7 @@ pub(crate) struct ReseatCard {
     pub(crate) said: String,
     /// Open in the ask slot (`true`) or pinned above the composer (`false`).
     pub(crate) open: bool,
-    /// The highlighted row: 0 reseat now, 1 not now.
+    /// The highlighted row: 0 reseat now, 1 not now, 2 reseat at next compaction.
     pub(crate) sel: usize,
     /// The whole sentence is shown rather than its short form.
     pub(crate) whole: bool,
@@ -39,6 +42,9 @@ impl App {
     /// takes the newer sentence: the daemon says it on every attach, so a second head attaching
     /// to the same session must not pop this head's pinned card open again.
     pub(crate) fn prefix_stale(&mut self, said: String) {
+        if self.reseat_at_compaction {
+            return;
+        }
         match self.reseat.as_mut() {
             Some(c) => c.said = said,
             None => {
@@ -128,7 +134,22 @@ impl App {
             c.open = false;
             c.asked = action.is_some();
         }
+        if action.is_some() {
+            self.reseat_at_compaction = false;
+        }
         action
+    }
+
+    /// Reseat at the next compaction - the choice closes the card and records that the stale
+    /// prompt waits for the fold, which rebuilds it anyway.
+    pub(crate) fn reseat_at_next_compaction(&mut self) -> Option<Action> {
+        if self.reseat.is_none() {
+            self.say("this session speaks the current prompt — there is nothing to reseat");
+            return None;
+        }
+        self.reseat = None;
+        self.reseat_at_compaction = true;
+        Some(Action::ReseatAtCompaction)
     }
 
     /// Not now - the card is pinned, never dismissed.
@@ -164,10 +185,10 @@ impl App {
             return ControlFlow::Continue(());
         }
         let typing = !self.editor.text().is_empty();
-        let choose = |a: &mut App, at: usize| {
-            if at == 0 {
-                ControlFlow::Break(a.reseat_now())
-            } else {
+        let choose = |a: &mut App, at: usize| match at {
+            0 => ControlFlow::Break(a.reseat_now()),
+            2 => ControlFlow::Break(a.reseat_at_next_compaction()),
+            _ => {
                 a.reseat_abstain();
                 ControlFlow::Break(None)
             }
@@ -175,7 +196,10 @@ impl App {
         match k {
             Key::Up | Key::Down if !typing => {
                 if let Some(c) = self.reseat.as_mut() {
-                    c.sel = 1 - c.sel.min(1);
+                    c.sel = match k {
+                        Key::Up => c.sel.saturating_sub(1),
+                        _ => (c.sel + 1).min(2),
+                    };
                 }
                 ControlFlow::Break(None)
             }
@@ -189,12 +213,12 @@ impl App {
                 let at = self.reseat.as_ref().map_or(1, |c| c.sel);
                 choose(self, at)
             }
-            _ if !typing && digit_row(k, 2).is_some() => {
+            _ if !typing && digit_row(k, 3).is_some() => {
                 // A row number MARKS the row and Enter answers it: a digit that chose at once sent
                 // `/reseat` from the first character of a typed line. One rule for every numbered
                 // card - a digit moves the mark, and the answer is the deliberate Enter.
                 if let Some(c) = self.reseat.as_mut() {
-                    c.sel = digit_row(k, 2).expect("just checked");
+                    c.sel = digit_row(k, 3).expect("just checked");
                 }
                 ControlFlow::Break(None)
             }

@@ -2571,13 +2571,15 @@ pub fn serve_conn_on(
                 client_request_id,
                 expected_seq,
                 summarise,
+                at_compaction,
             }) => {
-                let f = seat.hub.submit(
-                    &seat.head_id,
-                    client_request_id,
-                    expected_seq,
-                    CommandKind::Reseat { summarise },
-                );
+                let kind = match at_compaction {
+                    true => CommandKind::ReseatAtCompaction,
+                    false => CommandKind::Reseat { summarise },
+                };
+                let f = seat
+                    .hub
+                    .submit(&seat.head_id, client_request_id, expected_seq, kind);
                 writer.lock().unwrap().write(&f)?;
             }
             Ok(ClientFrame::Mode {
@@ -2838,6 +2840,12 @@ fn seat_in(
     // made when the harness opens, and this is the one moment to say it.
     if let Some(said) = registry.stale_prefix(&session_id) {
         hub.warn("prefix_stale", said);
+    }
+    if registry.reseat_at_compaction(&session_id) {
+        hub.warn(
+            crate::registry::RESEAT_AT_COMPACTION,
+            crate::registry::RESEAT_AT_COMPACTION_SAID,
+        );
     }
     // And that this daemon's binary is older than the store it is serving. The store's floor is
     // the other half of that, said at the door.

@@ -293,6 +293,8 @@ pub enum Action {
         /// Summarise as well, replacing the conversation. The default carries it.
         summarise: bool,
     },
+    /// Record that this stale prompt is re-seated at the next compaction, not now.
+    ReseatAtCompaction,
     /// Move this session's project to a named point, persisted by the daemon. `consented` is the
     /// operator's answer to the unconfined-`allow-all` confirmation: false for every other point,
     /// and the daemon treats a missing answer as no.

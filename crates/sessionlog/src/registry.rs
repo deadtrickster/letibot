@@ -797,6 +797,8 @@ struct Entry {
     /// The same finding in the model's own voice: the head's sentence names the session and its
     /// clock, which a model can act on neither of. Set and cleared with `stale_prefix`.
     stale_for_model: Option<String>,
+    /// The operator chose to wait for the next compaction to move the stale prompt.
+    reseat_at_compaction: bool,
     /// Who this session is for. Set by the door that knows: a head's `NewSession`, the daemon's
     /// queue, or a one-shot.
     origin: SessionOrigin,
@@ -1036,6 +1038,11 @@ pub type PaneBoundary =
 /// sentence is for the one that does not.
 pub const PREFIX_CURRENT: &str = "this session now speaks the prompt this daemon seats; the \
                                   stale-prompt notice no longer applies";
+
+/// The warning a head draws as the status line's pending state while the operator waits for the
+/// next compaction to re-seat a stale prompt.
+pub const RESEAT_AT_COMPACTION: &str = "reseat_at_compaction";
+pub const RESEAT_AT_COMPACTION_SAID: &str = "reseat at next compaction";
 
 /// Why a stop interrupts the turns it holds - the reason recorded on the turn it ends, named once
 /// because it lands in three reachable places and three copies would be three answers to *why did
@@ -1478,6 +1485,7 @@ impl Registry {
                     settings: Vec::new(),
                     stale_prefix: None,
                     stale_for_model: None,
+                    reseat_at_compaction: false,
                     origin: SessionOrigin::Operator,
                     role: String::new(),
                     shadow: None,
@@ -1573,6 +1581,7 @@ impl Registry {
                 settings: Vec::new(),
                 stale_prefix: None,
                 stale_for_model: None,
+                reseat_at_compaction: false,
                 origin: SessionOrigin::Operator,
                 role: String::new(),
                 shadow: None,
@@ -1634,6 +1643,7 @@ impl Registry {
                 settings: Vec::new(),
                 stale_prefix: None,
                 stale_for_model: None,
+                reseat_at_compaction: false,
                 origin: SessionOrigin::Operator,
                 role: String::new(),
                 shadow: None,
@@ -2447,6 +2457,30 @@ impl Registry {
     pub fn stale_for_model(&self, session_id: &str) -> Option<String> {
         let g = self.lock();
         g.entry(session_id).and_then(|e| e.stale_for_model.clone())
+    }
+
+    /// Record whether the operator chose to wait for the next compaction to re-seat, and tell
+    /// attached heads when the choice turns on. A fresh head is told in `server::seat_in`.
+    pub fn set_reseat_at_compaction(&self, session_id: &str, on: bool) {
+        let (hub, changed) = {
+            let mut g = self.lock();
+            match g.entry_mut(session_id) {
+                Some(e) => {
+                    let changed = std::mem::replace(&mut e.reseat_at_compaction, on) != on;
+                    (e.hub.clone(), changed)
+                }
+                None => return,
+            }
+        };
+        if changed && on && hub.attached_heads() > 0 {
+            hub.warn(RESEAT_AT_COMPACTION, RESEAT_AT_COMPACTION_SAID);
+        }
+    }
+
+    /// Whether this session's operator chose to re-seat at the next compaction.
+    pub fn reseat_at_compaction(&self, session_id: &str) -> bool {
+        let g = self.lock();
+        g.entry(session_id).is_some_and(|e| e.reseat_at_compaction)
     }
 
     /// Say that this daemon's binary is older than the store it serves: the sentence every head is

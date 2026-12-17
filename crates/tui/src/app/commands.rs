@@ -913,13 +913,15 @@ impl App {
             // The tool list is in the prompt and a prompt is fixed for a conversation, so this is the only way a
             // session that opened without a shell ever gets one: summarise, and continue under a prompt built from
             // what is seated now.
-            "reseat" | "reseat keep" | "reseat verbatim" | "reseat summarise"
+            "reseat" | "reseat now" | "reseat keep" | "reseat verbatim" | "reseat summarise"
             | "reseat summarize" => {
                 if self.session_id.is_empty() {
                     self.say("not attached to a session yet");
                     return None;
                 }
                 let summarise = cmd.ends_with("summarise") || cmd.ends_with("summarize");
+                // An immediate reseat clears the choice to wait for the fold.
+                self.reseat_at_compaction = false;
                 // The same mark, for the other fork.
                 self.mark_fork();
                 if summarise {

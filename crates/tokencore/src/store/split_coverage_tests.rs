@@ -302,6 +302,8 @@ const EXERCISED: &[&str] = &[
     "rename_unique",
     "set_title",
     "set_archived",
+    "reseat_at_compaction",
+    "set_reseat_at_compaction",
 ];
 
 #[test]
@@ -414,6 +416,10 @@ fn every_project_method_runs_on_a_split_set() {
     assert_eq!(s.stable_prefix_ids_of_len(4).unwrap(), vec![pid.clone()]);
 
     s.put_session(&session("s1", None)).unwrap();
+    assert!(!s.reseat_at_compaction("s1").unwrap());
+    s.set_reseat_at_compaction("s1", true).unwrap();
+    assert!(s.reseat_at_compaction("s1").unwrap());
+    s.set_reseat_at_compaction("s1", false).unwrap();
     s.put_transcript("t1", "s1", &pid).unwrap();
     assert_eq!(s.transcript_prefix_id("t1").unwrap(), Some(pid.clone()));
     s.set_transcript_prefix("t1", &pid).unwrap();

@@ -1,6 +1,7 @@
 //! The reseat card: a select that stays on the screen until the prompt is current. A stale prompt
-//! raises a card with two rows - reseat now, not now - whose first row is the bare `/reseat`;
-//! `not now`, Esc or typing pins it as a strip above the composer, and only a current prompt ends it.
+//! raises a card with three rows - reseat now, not now, reseat at the next compaction - whose first
+//! row is the bare `/reseat`; `not now`, Esc or typing pins it as a strip above the composer, and
+//! only a current prompt ends it.
 
 use super::*;
 
@@ -43,7 +44,7 @@ fn screen(a: &mut App) -> String {
 }
 
 #[test]
-fn a_stale_prompt_raises_a_card_with_exactly_the_two_choices() {
+fn a_stale_prompt_raises_a_card_with_exactly_the_three_choices() {
     let (mut a, _hub) = stale();
     assert!(a.reseat_card_up(), "the card is open in the slot");
     let s = screen(&mut a);
@@ -51,8 +52,12 @@ fn a_stale_prompt_raises_a_card_with_exactly_the_two_choices() {
     assert!(s.contains(&format!("▸  1  {}", reseat::RESEAT_NOW)), "{s}");
     assert!(s.contains(&format!("2  {}", reseat::NOT_NOW)), "{s}");
     assert!(
-        !s.contains("3  "),
-        "two rows and no third — the card is a choice between these two: {s}"
+        s.contains(&format!("3  {}", reseat::RESEAT_AT_COMPACTION)),
+        "{s}"
+    );
+    assert!(
+        !s.contains("4  "),
+        "three rows and no fourth — the card is a choice between these three: {s}"
     );
     // The short form: what changed and what was gained, not the paragraph on frozen prompts.
     // Read off the card itself - the `prefix_stale` note row in the conversation is the whole
@@ -74,6 +79,53 @@ fn a_stale_prompt_raises_a_card_with_exactly_the_two_choices() {
     assert!(card(&a).contains("full cold re-prefill"));
     assert_eq!(a.key(Key::Tab), None);
     assert!(!card(&a).contains("full cold re-prefill"));
+}
+
+#[test]
+fn choosing_reseat_at_next_compaction_closes_the_card_and_keeps_the_pending_state() {
+    let (mut a, hub) = stale();
+    assert_eq!(a.key(Key::Char('3')), None, "the digit marks");
+    assert_eq!(a.key(Key::Enter), Some(Action::ReseatAtCompaction));
+    assert!(a.reseat.is_none(), "the card closes");
+    assert!(a.reseat_at_compaction, "the choice is pending");
+    let row = a.status_row(120).0;
+    assert!(row.contains("reseat at next compaction"), "{row}");
+    // The daemon's confirmation keeps it, and a fresh stale sentence does not re-pose the card.
+    a.apply(warned(
+        &hub,
+        "reseat_at_compaction",
+        "reseat at next compaction",
+    ));
+    assert!(a.reseat.is_none(), "still closed");
+    a.apply(warned(&hub, "prefix_stale", SAID));
+    assert!(a.reseat.is_none(), "a pending choice hides the card");
+    let row = a.status_row(120).0;
+    assert!(row.contains("reseat at next compaction"), "{row}");
+}
+
+#[test]
+fn reseat_now_clears_the_pending_choice_to_wait_for_the_compaction() {
+    let (mut a, hub) = stale();
+    assert_eq!(a.key(Key::Char('3')), None);
+    assert_eq!(a.key(Key::Enter), Some(Action::ReseatAtCompaction));
+    assert!(a.reseat_at_compaction);
+    typed(&mut a, "/reseat now");
+    assert_eq!(a.key(Key::Enter), Some(Action::Reseat { summarise: false }));
+    assert!(
+        !a.reseat_at_compaction,
+        "/reseat now clears the pending choice"
+    );
+    let row = a.status_row(120).0;
+    assert!(!row.contains("reseat at next compaction"), "{row}");
+    // A fold that lands clears the pending state another head set too.
+    a.apply(warned(
+        &hub,
+        "reseat_at_compaction",
+        "reseat at next compaction",
+    ));
+    assert!(a.reseat_at_compaction);
+    a.apply(warned(&hub, "compacted", "compacted"));
+    assert!(!a.reseat_at_compaction);
 }
 
 #[test]

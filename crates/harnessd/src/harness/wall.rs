@@ -1067,6 +1067,8 @@ impl Harness {
             self.recall_map.clear();
         }
         if out.is_ok() {
+            // The fold the operator waited for has landed, so the pending choice is spent.
+            self.clear_reseat_at_compaction();
             // What reached the session while the fold ran, said into the base it landed: a room line,
             // a child's answer or a job's end is the NEWEST thing the conversation has, and the fork
             // has just replaced the conversation it arrived in. Said before the wall is measured, so
@@ -1551,6 +1553,10 @@ impl Harness {
         // opens — and for no other. Taken before any early return, so a turn that never reaches the
         // question does not leave a stale reading for the next one.
         let announced = self.restart_read.take();
+        // A pending choice waits for the fold, which rebuilds the prompt anyway.
+        if self.reseat_at_compaction {
+            return None;
+        }
         // A session that asks re-seats by itself only onto a cold cache of a server we run: the
         // turn prefills the whole conversation anyway, and keeping the old prompt saves nothing.
         let ask = self.cfg.on_stale() == crate::config::OnStale::Ask && self.cfg.own_server();
@@ -2927,6 +2933,49 @@ impl Harness {
         self.cfg.system = self.prefix.system.clone();
         let late = self.late_with_live_notes();
         self.set_late_system(late);
+        self.clear_reseat_at_compaction();
+    }
+
+    /// Whether the operator chose to wait for the next compaction to re-seat this session.
+    pub fn reseat_at_compaction(&self) -> bool {
+        self.reseat_at_compaction
+    }
+
+    /// Record or clear the operator's "reseat at the next compaction" choice on the session row
+    /// and the registry, hiding the stale card while it stands.
+    pub fn set_reseat_at_compaction(&mut self, on: bool) -> Result<(), HarnessError> {
+        if self.reseat_at_compaction == on {
+            return Ok(());
+        }
+        if let Some(store) = &self.store {
+            store
+                .set_reseat_at_compaction(&self.cfg.session_id, on)
+                .map_err(|e| HarnessError::Store(e.to_string()))?;
+        }
+        self.reseat_at_compaction = on;
+        if on {
+            // The prompt is still stale, but the operator chose the fold: hide the card.
+            self.session_registry
+                .set_stale_prefix(&self.cfg.session_id, None, None);
+            self.stale_told = None;
+        }
+        self.session_registry
+            .set_reseat_at_compaction(&self.cfg.session_id, on);
+        Ok(())
+    }
+
+    /// Spend the pending choice once the prompt moves (or a fold lands), without failing a fork
+    /// whose store write of the flag did not land.
+    fn clear_reseat_at_compaction(&mut self) {
+        if !self.reseat_at_compaction {
+            return;
+        }
+        if let Err(e) = self.set_reseat_at_compaction(false) {
+            eprintln!(
+                "  {}: the pending reseat-at-compaction choice was not cleared ({e})",
+                self.cfg.session_id
+            );
+        }
     }
 
     /// Take on the prompt the fork just opened under, and only after the fork has landed: until then this

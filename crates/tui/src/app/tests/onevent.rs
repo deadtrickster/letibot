@@ -179,6 +179,10 @@ const STATE_CODES: &[(&str, &str)] = &[
     ),
     ("prefix_current", "the reseat card, which it clears"),
     (
+        "reseat_at_compaction",
+        "the status row while the choice waits for the fold",
+    ),
+    (
         "model_switch_pending",
         "the status row until the switch lands",
     ),

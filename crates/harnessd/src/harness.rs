@@ -425,6 +425,8 @@ pub struct Harness {
     /// The stale target a session that asks last had its cache probed for, so the probe runs
     /// once per target and a warm answer leaves the card alone.
     pub(crate) cold_probed: Option<String>,
+    /// The operator chose to wait for the next compaction to re-seat a stale prompt.
+    reseat_at_compaction: bool,
     /// A fork whose rows are not all stored yet - sealed by [`Harness::seal_fork`]
     /// once they are.
     unsealed_fork: Option<UnsealedFork>,

@@ -149,6 +149,9 @@ pub enum CommandKind {
         /// across. See `ClientFrame::ReseatSession`.
         summarise: bool,
     },
+    /// Record the operator's choice to re-seat this session at its next compaction, instead of
+    /// running now. The stale prompt waits for the fold that rebuilds it anyway.
+    ReseatAtCompaction,
     Interrupt {
         reason: String,
         /// WHO asked for it, as the door that took the frame knew - see [`crate::stop::StopCause`].
@@ -381,6 +384,7 @@ impl CommandKind {
             CommandKind::Prompt { .. } => "prompt",
             CommandKind::Compact => "compact",
             CommandKind::Reseat { .. } => "reseat",
+            CommandKind::ReseatAtCompaction => "reseat-at-compaction",
             CommandKind::Interrupt { .. } => "interrupt",
             CommandKind::Message { .. } => "message",
             CommandKind::Answer { .. } => "answer",
@@ -2415,6 +2419,9 @@ impl Hub {
                     "re-seat queued — the conversation is carried across as it is"
                 }
                 .into(),
+                (CommandKind::ReseatAtCompaction, _) => {
+                    "re-seat at next compaction requested".into()
+                }
                 (CommandKind::Interrupt { .. }, _) => "interrupt requested".into(),
                 (CommandKind::Message { from, .. }, _) => {
                     format!("a message to this session from {from}")

@@ -1,7 +1,7 @@
 //! The reseat card and its pinned strip: what a stale prompt looks like on this head. The state and
 //! the keys are `app::reseat`'s; this is only the drawing.
 
-use crate::app::reseat::{NOT_NOW, RESEAT_NOW, RESEAT_SUMMARISE};
+use crate::app::reseat::{NOT_NOW, RESEAT_AT_COMPACTION, RESEAT_NOW, RESEAT_SUMMARISE};
 use crate::app::*;
 use crate::ui::render::row_strings;
 use rano::agent::text::{one, trim_to, wrap};
@@ -33,7 +33,7 @@ pub(crate) fn short_form(said: &str) -> String {
 
 impl App {
     /// The open card, split as a decision card is: the content (headline and sentence) may be
-    /// windowed by the fit ladder, the choices (the two rows and the keys) never are.
+    /// windowed by the fit ladder, the choices (the three rows and the keys) never are.
     pub(crate) fn reseat_card_lines(&self, w: usize) -> (Vec<String>, Vec<String>) {
         let Some(c) = self.reseat.as_ref() else {
             return (Vec::new(), Vec::new());
@@ -67,7 +67,7 @@ impl App {
         );
         let mut choices = Vec::new();
         for (i, rows) in self.reseat_choice_lines(w).into_iter().enumerate() {
-            let picked = i == c.sel.min(1);
+            let picked = i == c.sel.min(2);
             for l in rows {
                 choices.push(one(l, if picked { Role::Strong } else { Role::Plain }));
             }
@@ -89,12 +89,12 @@ impl App {
         )
     }
 
-    /// The card's two rows, wrapped rather than trimmed, because the summarise row is long enough
-    /// to lose its reason on an ordinary terminal. The continuation lines sit under the row's words,
+    /// The card's three rows, wrapped rather than trimmed, because the long rows otherwise lose
+    /// their reason on an ordinary terminal. The continuation lines sit under the row's words,
     /// and the screen's click stops read the same lines, so a wrapped row is one button.
-    pub(crate) fn reseat_choice_lines(&self, w: usize) -> [Vec<String>; 2] {
+    pub(crate) fn reseat_choice_lines(&self, w: usize) -> [Vec<String>; 3] {
         let Some(c) = self.reseat.as_ref() else {
-            return [Vec::new(), Vec::new()];
+            return [Vec::new(), Vec::new(), Vec::new()];
         };
         let first = if c.summarise {
             RESEAT_SUMMARISE
@@ -102,7 +102,7 @@ impl App {
             RESEAT_NOW
         };
         let row = |i: usize, name: &str| {
-            let picked = i == c.sel.min(1);
+            let picked = i == c.sel.min(2);
             let lead = format!("{} {:>2}  ", if picked { "▸" } else { " " }, i + 1);
             let mut out = Vec::new();
             for (k, l) in wrap(name, w.saturating_sub(6).max(1))
@@ -120,7 +120,7 @@ impl App {
             }
             out
         };
-        [row(0, first), row(1, NOT_NOW)]
+        [row(0, first), row(1, NOT_NOW), row(2, RESEAT_AT_COMPACTION)]
     }
 
     /// The pinned strip: the card, abstained from, still on the screen. Drawn while the prompt is

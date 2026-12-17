@@ -893,6 +893,9 @@ impl Link {
                     Action::Reseat { summarise } => {
                         self.client.reseat(app.seq, summarise)?;
                     }
+                    Action::ReseatAtCompaction => {
+                        self.client.reseat_at_compaction(app.seq)?;
+                    }
                     Action::Mode { name, consented } => {
                         self.client.set_mode(app.seq, &name, consented)?;
                     }

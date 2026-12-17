@@ -464,3 +464,163 @@ fn a_reseat_of_a_child_still_running_behaves_as_before() {
         "and its answer is in the transcript: {items:?}"
     );
 }
+
+/// The operator's choice to re-seat at the next compaction, on a local door: the choice is on
+/// the session row and hides the card, a turn before the fold keeps the old prompt, and the
+/// fold rebuilds message 0 and spends the choice.
+#[test]
+fn a_reseat_at_compaction_choice_waits_for_the_next_fold_on_a_local_door() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    let dir = TempDir::new("local-pending-store");
+    let ws = TempDir::new("local-pending-ws");
+    let store = dir.0.join("sessions.db");
+    let id = "s-local-pending";
+    let seated = config(&store, id, &ws.0);
+    let parts = Parts::load(&seated).expect("the vocabulary must load");
+    *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
+    seat_under_an_older_prompt(&parts, &seated, id);
+    let serv = canned::Canned::serve_replies(
+        vec![
+            a_plain_answer(&parts.vocab, "still running"),
+            a_plain_answer(&parts.vocab, "## Objective\n- the work so far"),
+        ],
+        2,
+    );
+    let mut now = seated.clone();
+    now.endpoint = serv.endpoint.clone();
+    let registry = Registry::new();
+    registry
+        .create(id, "a session", wiring(&now))
+        .expect("the session is created");
+    let mut sessions =
+        Sessions::open_first(&parts, now, registry.clone()).expect("the daemon opens");
+    assert!(registry.stale_prefix(id).is_some(), "the fixture is stale");
+    let hub = registry.get(id).expect("the hub");
+    let _head = hub.attach(
+        "tui",
+        "test-head",
+        letibot_sessionlog::protocol::Caps::default(),
+        0,
+    );
+    let before = sessions
+        .harness_of(id)
+        .expect("the session is open")
+        .config()
+        .system
+        .clone();
+    let out = sessions.dispatch(
+        id,
+        &QueuedCommand {
+            head_id: DAEMON_SUBMITTER.into(),
+            identity: "dead".into(),
+            client_request_id: "pending-1".into(),
+            at_seq: 0,
+            enqueued_ms: 0,
+            kind: CommandKind::ReseatAtCompaction,
+        },
+    );
+    assert!(matches!(out, Outcome::Ignored), "the choice is recorded");
+    assert!(
+        letibot_tokencore::store::Store::open(&store)
+            .unwrap()
+            .reseat_at_compaction(id)
+            .unwrap(),
+        "the choice is on the session row"
+    );
+    assert!(registry.reseat_at_compaction(id));
+    assert_eq!(registry.stale_prefix(id), None, "the card is hidden");
+    assert!(
+        said(&hub).iter().any(|c| c == "reseat_at_compaction"),
+        "the head is told the pending state: {:?}",
+        said(&hub)
+    );
+
+    sessions
+        .submit_operator(id, "carry on")
+        .expect("the turn runs");
+    let h = sessions.harness_of(id).expect("the session is open");
+    assert_eq!(
+        h.config().system,
+        before,
+        "a pending choice waits for the fold instead of reseating before the turn"
+    );
+
+    sessions.compact(id).expect("the fold lands");
+    let h = sessions.harness_of(id).expect("the session is open");
+    assert_ne!(h.config().system, before, "the fold moved the prompt");
+    assert!(!h.config().system.contains("several builds ago"));
+    assert!(
+        !letibot_tokencore::store::Store::open(&store)
+            .unwrap()
+            .reseat_at_compaction(id)
+            .unwrap(),
+        "the fold spent the choice"
+    );
+    assert!(!registry.reseat_at_compaction(id));
+}
+
+/// `/reseat now` runs immediately and clears the pending choice on the session row.
+#[test]
+fn a_reseat_now_clears_the_pending_choice_on_a_local_door() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    let dir = TempDir::new("local-clear-store");
+    let ws = TempDir::new("local-clear-ws");
+    let store = dir.0.join("sessions.db");
+    let id = "s-local-clear";
+    let seated = config(&store, id, &ws.0);
+    let parts = Parts::load(&seated).expect("the vocabulary must load");
+    *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
+    seat_under_an_older_prompt(&parts, &seated, id);
+    let serv =
+        canned::Canned::serve_replies(vec![a_plain_answer(&parts.vocab, "re-seat noted")], 1);
+    let mut now = seated.clone();
+    now.endpoint = serv.endpoint.clone();
+    let registry = Registry::new();
+    registry
+        .create(id, "a session", wiring(&now))
+        .expect("the session is created");
+    let mut sessions =
+        Sessions::open_first(&parts, now, registry.clone()).expect("the daemon opens");
+    sessions.dispatch(
+        id,
+        &QueuedCommand {
+            head_id: DAEMON_SUBMITTER.into(),
+            identity: "dead".into(),
+            client_request_id: "pending-1".into(),
+            at_seq: 0,
+            enqueued_ms: 0,
+            kind: CommandKind::ReseatAtCompaction,
+        },
+    );
+    assert!(
+        letibot_tokencore::store::Store::open(&store)
+            .unwrap()
+            .reseat_at_compaction(id)
+            .unwrap()
+    );
+    let out = sessions.dispatch(
+        id,
+        &QueuedCommand {
+            head_id: DAEMON_SUBMITTER.into(),
+            identity: "dead".into(),
+            client_request_id: "reseat-now".into(),
+            at_seq: 0,
+            enqueued_ms: 0,
+            kind: CommandKind::Reseat { summarise: false },
+        },
+    );
+    assert!(matches!(out, Outcome::Compacted(_)), "the re-seat lands");
+    assert!(
+        !letibot_tokencore::store::Store::open(&store)
+            .unwrap()
+            .reseat_at_compaction(id)
+            .unwrap(),
+        "/reseat now cleared the pending choice"
+    );
+    assert!(!registry.reseat_at_compaction(id));
+    assert_eq!(registry.stale_prefix(id), None);
+}

@@ -12,7 +12,12 @@ use crate::view::Snapshot;
 /// Bumped when a frame's meaning changes in a way the other side cannot parse: a new variant is a
 /// deserialisation fault in the middle of a turn. The daemon accepts a differing head and says so,
 /// translates for an older one (`compat::SINCE`), and refuses by name only below `OLDEST_HEAD`.
-pub const PROTOCOL_VERSION: u32 = 90;
+pub const PROTOCOL_VERSION: u32 = 91;
+
+/// The first version whose daemons read [`ClientFrame::ReseatSession`]'s `at_compaction`: a head
+/// choosing to re-seat at the next compaction rather than now. Additive and `serde(default)`, so
+/// an older daemon parses the frame as a re-seat now.
+pub const RESEAT_AT_COMPACTION_SINCE: u32 = 91;
 
 /// The first version whose heads read [`crate::event::SessionEvent::DoorQueue`]: the door said how
 /// many requests it is holding for a slot, which is the difference between a self-hosted model
@@ -920,6 +925,9 @@ pub enum ClientFrame {
         /// should not cost the conversation.
         #[serde(default)]
         summarise: bool,
+        /// Wait for the next compaction to rebuild the prompt instead of re-seating now.
+        #[serde(default)]
+        at_compaction: bool,
     },
     /// Move this session's project to a named point (`allow-all`, `writes-allowed`, an opencode
     /// name). The daemon persists it in the mode store, so it applies to the project from here on

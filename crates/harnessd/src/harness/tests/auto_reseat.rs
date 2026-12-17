@@ -649,3 +649,41 @@ fn a_batch_a_wake_has_taken_is_not_re_armed_by_the_fork_it_reseats_onto() {
     );
     assert_eq!(meanwhile_rows(&h).len(), 1, "one batch, once");
 }
+
+/// The operator's "reseat at the next compaction" choice is on the session row, hides the
+/// card, waits through a turn, and is spent by the next fold for a provider door.
+#[test]
+fn a_reseat_at_compaction_choice_is_spent_by_the_next_fold_for_a_provider_door() {
+    let dir = Scratch::new("reseat-at-compaction-provider");
+    let id = "s-provider-reseat-at-compaction";
+    let mut h = stale_session(&dir, id);
+    let old = h.prefix.clone();
+    h.set_reseat_at_compaction(true)
+        .expect("the choice is recorded");
+    assert!(h.reseat_at_compaction());
+    let store =
+        letibot_tokencore::store::Store::open(&dir.0.join("sessions.db")).expect("the store opens");
+    assert!(
+        store.reseat_at_compaction(id).unwrap(),
+        "the choice is on the session row"
+    );
+    assert!(h.session_registry.reseat_at_compaction(id));
+    assert!(
+        h.session_registry.stale_prefix(id).is_none(),
+        "the card is hidden while the choice stands"
+    );
+    h.base_system = format!("{}\nA rule read live.", h.base_system);
+    assert!(
+        h.auto_reseat_before_turn(false).is_none(),
+        "the pending choice waits for the fold"
+    );
+    h.compact().expect("the fold lands");
+    assert_ne!(h.prefix, old, "the fold moved the prompt");
+    assert!(
+        h.prefix.system.contains("A rule read live."),
+        "the new prefix is used after the fold"
+    );
+    assert!(!h.reseat_at_compaction(), "the fold spent the choice");
+    assert!(!store.reseat_at_compaction(id).unwrap());
+    assert!(!h.session_registry.reseat_at_compaction(id));
+}

@@ -546,6 +546,19 @@ impl HeadClient {
             client_request_id: client_request_id.clone(),
             expected_seq,
             summarise,
+            at_compaction: false,
+        })?;
+        Ok(client_request_id)
+    }
+
+    /// Ask the daemon to record a re-seat for the next compaction, instead of running one now.
+    pub fn reseat_at_compaction(&mut self, expected_seq: u64) -> Result<String, ClientError> {
+        let client_request_id = self.next_id();
+        self.writer.write(&ClientFrame::ReseatSession {
+            client_request_id: client_request_id.clone(),
+            expected_seq,
+            summarise: false,
+            at_compaction: true,
         })?;
         Ok(client_request_id)
     }

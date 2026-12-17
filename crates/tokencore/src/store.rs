@@ -260,7 +260,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 71;
+pub const SCHEMA_VERSION: i64 = 72;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -424,12 +424,15 @@ CREATE TABLE IF NOT EXISTS session (
                                      -- session is this fact and not its process's map, so a
                                      -- reconnected seat re-derives its holds here; see
                                      -- `Store::sessions_started_by`.
-    subagent_cap    INTEGER          -- v67; the cap on this session's RUNNING subagents that
+    subagent_cap    INTEGER,         -- v67; the cap on this session's RUNNING subagents that
                                      -- `/subagents N` set, over the tree's `[subagents] max_running`.
                                      -- NULL = no override, so the config's number is in force. A
                                      -- session's fact and not the box's, for the reason
                                      -- `subagent_model` has its own column: one session's number
                                      -- cannot live in a file every daemon shares.
+    reseat_at_compaction INTEGER NOT NULL DEFAULT 0
+                                     -- v72; the operator chose to re-seat at the next
+                                     -- compaction, so the stale prompt waits for the fold.
 );
 
 -- A seat's sessions, for the bridge that re-derives its holds (v65). Partial: the column is NULL
@@ -3308,6 +3311,20 @@ impl Store {
                 )?;
             }
         }
+        if from < 72 {
+            // v72: the operator chose to re-seat at the next compaction. Additive: a defaulted
+            // column an older reader never names, and every existing row reads as no choice.
+            let table = self
+                .probe("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session'")?;
+            let have = self.probe(
+                "SELECT 1 FROM pragma_table_info('session') WHERE name = 'reseat_at_compaction'",
+            )?;
+            if table && !have {
+                self.conn().execute_batch(
+                    "ALTER TABLE session ADD COLUMN reseat_at_compaction INTEGER NOT NULL DEFAULT 0",
+                )?;
+            }
+        }
         Ok(())
     }
 
@@ -4924,6 +4941,32 @@ impl Store {
         let n = self.exec(
             "UPDATE session SET subagent_cap = ?2 WHERE id = ?1",
             params![id, cap],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NotFound(format!("session {id}")));
+        }
+        Ok(())
+    }
+
+    /// Whether the operator chose to re-seat this session at its next compaction.
+    pub fn reseat_at_compaction(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT reseat_at_compaction FROM session WHERE id = ?1",
+                params![id],
+                |r| r.get::<_, Option<i64>>(0),
+            )
+            .optional()?
+            .flatten()
+            .is_some_and(|n| n != 0))
+    }
+
+    /// Record or clear the operator's choice to re-seat at the next compaction.
+    pub fn set_reseat_at_compaction(&self, id: &str, on: bool) -> Result<()> {
+        let n = self.exec(
+            "UPDATE session SET reseat_at_compaction = ?2 WHERE id = ?1",
+            params![id, if on { 1i64 } else { 0i64 }],
         )?;
         if n == 0 {
             return Err(StoreError::NotFound(format!("session {id}")));

@@ -168,8 +168,10 @@ fn every_frame_is_accounted_for_at_this_version() {
     let _ = event;
     let _ = server;
     assert_eq!(
-        PROTOCOL_VERSION, 90,
-        "the match above was last reconciled with the frame list at 90. 90 added \
+        PROTOCOL_VERSION, 91,
+        "the match above was last reconciled with the frame list at 91. 91 gave \
+             `ClientFrame::ReseatSession` an `at_compaction` field (additive and `serde(default)`): \
+             a head chooses to re-seat at the next compaction rather than now. 90 added \
              `SessionEvent::DoorQueue`: the door said how many requests it is holding for a slot, so a \
              round waiting behind others on a self-hosted model reads as a queue rather than as a hang \
              (sushi with one slot held a session for 132 s with nothing on the screen but \

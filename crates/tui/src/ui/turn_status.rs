@@ -140,6 +140,9 @@ impl App {
         if let Some(pending) = self.pending_line().or_else(|| self.pending_fallback()) {
             extra.push(pending);
         }
+        if self.reseat_at_compaction {
+            extra.push("reseat at next compaction".into());
+        }
         if let Some(held) = self.held_label() {
             extra.push(held);
         }
@@ -263,6 +266,13 @@ impl App {
                 text = pending;
             } else {
                 text = format!("{text} · {pending}");
+            }
+        }
+        if self.reseat_at_compaction {
+            if text.is_empty() {
+                text = "reseat at next compaction".into();
+            } else {
+                text = format!("{text} · reseat at next compaction");
             }
         }
         let mut line = Line::default();

@@ -181,6 +181,7 @@ impl App {
                 }
                 // `cleared` is the third fork's report (`/clear`), and the same resolution.
                 if code == "compacted" || code == "reseated" || code == "cleared" {
+                    self.reseat_at_compaction = false;
                     self.resolve_fork();
                     // The summary turn's spend: its endings never reached this head, so the meter
                     // adds it from the report, the way a turn's ending adds its own.
@@ -221,15 +222,25 @@ impl App {
                     self.prefix_stale(detail.clone());
                 }
                 if code == "reseated" {
+                    self.reseat_at_compaction = false;
                     self.prefix_current();
                 }
                 if code == "reseat_refused" {
+                    self.reseat_at_compaction = false;
                     self.reseat_refused(&detail);
+                }
+                // The choice to wait for the fold is live state: the status row says so, and
+                // the card comes down while the choice stands.
+                if code == "reseat_at_compaction" {
+                    self.reseat_at_compaction = true;
+                    self.reseat = None;
+                    return Disposition::Filtered;
                 }
                 // The clear is the card's signal and nothing else: the `reseated` row (or the
                 // `compacted` one) already says in the record what moved the session, so a
                 // second row saying the notice no longer applies is the same fact twice.
                 if code == "prefix_current" {
+                    self.reseat_at_compaction = false;
                     self.prefix_current();
                     return Disposition::Filtered;
                 }
@@ -263,6 +274,9 @@ impl App {
                 }
                 if code == "model_switch_applied" || code == "model_switch_not_applied" {
                     self.model_pending = None;
+                    if code == "model_switch_applied" {
+                        self.reseat_at_compaction = false;
+                    }
                     self.queued.push(Action::Settings);
                 }
                 // The model answering NOW, on the daemon's word rather than a request: the `model`

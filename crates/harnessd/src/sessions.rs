@@ -4804,6 +4804,12 @@ impl<'a> Sessions<'a> {
                 let summarise = *summarise;
                 let out = match self.harness(session_id) {
                     Ok(h) => {
+                        // An immediate re-seat clears the choice to wait for the fold.
+                        if let Err(e) = h.set_reseat_at_compaction(false) {
+                            eprintln!(
+                                "  {session_id}: the pending reseat choice was not cleared: {e}"
+                            );
+                        }
                         if summarise {
                             h.reseat()
                         } else {
@@ -4953,6 +4959,24 @@ impl<'a> Sessions<'a> {
                     }
                 }
             }
+            CommandKind::ReseatAtCompaction => match self.harness(session_id) {
+                Ok(h) => match h.set_reseat_at_compaction(true) {
+                    Ok(()) => Outcome::Ignored,
+                    Err(e) => {
+                        if let Some(hub) = &hub {
+                            hub.warn(
+                                "reseat_refused",
+                                format!(
+                                    "the choice to re-seat at the next compaction was not \
+                                     recorded: {e}"
+                                ),
+                            );
+                        }
+                        Outcome::Failed(e.to_string())
+                    }
+                },
+                Err(e) => Outcome::Failed(e.to_string()),
+            },
             CommandKind::Interrupt { reason, by } => {
                 // A stop delivered to a session the daemon does not hold belongs to the thread that owns
                 // it.

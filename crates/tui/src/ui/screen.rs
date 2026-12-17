@@ -572,15 +572,18 @@ impl App {
                         .collect()
                 }
                 Target::SettingCard => self.mode_hits.clone(),
-                // The two rows open the answer half, which the fit never trims - each as many
-                // lines as it wrapped to.
+                // The rows open the answer half, which the fit never trims - each as many lines
+                // as it wrapped to.
                 Target::ReseatCard => {
-                    let [one, two] = self.reseat_choice_lines(w).map(|r| r.len());
-                    let at = top + card_rows_len;
-                    (at..at + one)
-                        .map(|r| (r, 0))
-                        .chain((at + one..at + one + two).map(|r| (r, 1)))
-                        .collect()
+                    let mut at = top + card_rows_len;
+                    let mut stops = Vec::new();
+                    for (k, lines) in self.reseat_choice_lines(w).iter().enumerate() {
+                        for r in at..at + lines.len() {
+                            stops.push((r, k));
+                        }
+                        at += lines.len();
+                    }
+                    stops
                 }
                 _ => Vec::new(),
             };
