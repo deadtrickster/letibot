@@ -3981,6 +3981,7 @@ impl LeticodeConfig {
             web_fetch: match &file.web_fetch {
                 Some(v) => web_fetch_keys(v, path, text, level == Level::User)?,
                 None => WebFetchKeys::default(),
+            },
             web_search: match &file.web_search {
                 Some(v) => web_search_keys(v, path, text, level == Level::User)?,
                 None => WebSearchKeys::default(),
