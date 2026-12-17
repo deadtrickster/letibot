@@ -885,7 +885,8 @@ impl Link {
                     // read as the waiting-for-the-new-daemon, and the handover happens in the loop.
                     Action::RestartDaemon { workspace } => {
                         app.restart_asked();
-                        if let Err(why) = restart_daemon(&workspace) {
+                        let session = app.session_id().to_string();
+                        if let Err(why) = restart_daemon(&workspace, &session) {
                             app.restart_fell_back(&why);
                         }
                     }
@@ -1148,8 +1149,27 @@ fn open_url(url: &str) -> Result<(), String> {
 /// its host jobs survive and starts the new one. No head is started by the launcher
 /// (`LETIBOT_NO_HEAD`), and what it prints goes to a file beside the daemon's logs, since this
 /// head's screen is not its terminal. `Err` is this head owning that the restart never began.
-fn restart_daemon(workspace: &str) -> Result<(), String> {
+fn restart_launcher(
+    launcher: std::path::PathBuf,
+    workspace: &str,
+    session: &str,
+) -> std::process::Command {
     use std::os::unix::process::CommandExt;
+    let mut cmd = std::process::Command::new(launcher);
+    cmd.arg("--restart")
+        .current_dir(workspace)
+        .env("LETIBOT_NO_HEAD", "1")
+        // The restart carries the session and its folder explicitly: a retargeted open left the
+        // shell in another directory, and cwd must never decide what reopens.
+        .env("LETIBOT_WORKSPACE", workspace)
+        .env("LETIBOT_RESTART_SESSION", session)
+        .env("LETIBOT_RESTART_WORKSPACE", workspace)
+        .stdin(std::process::Stdio::null())
+        .process_group(0);
+    cmd
+}
+
+fn restart_daemon(workspace: &str, session: &str) -> Result<(), String> {
     let launcher = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("letibot")))
@@ -1157,12 +1177,7 @@ fn restart_daemon(workspace: &str) -> Result<(), String> {
         .unwrap_or_else(|| std::path::PathBuf::from("letibot"));
     let log = std::env::temp_dir().join("letibot-restart.log");
     let out = std::fs::File::create(&log).ok();
-    let mut cmd = std::process::Command::new(launcher);
-    cmd.arg("--restart")
-        .current_dir(workspace)
-        .env("LETIBOT_NO_HEAD", "1")
-        .stdin(std::process::Stdio::null())
-        .process_group(0);
+    let mut cmd = restart_launcher(launcher, workspace, session);
     match out.and_then(|f| f.try_clone().ok().map(|g| (f, g))) {
         Some((o, e)) => {
             cmd.stdout(o).stderr(e);
@@ -1467,5 +1482,28 @@ mod tests {
             std::io::ErrorKind::NotFound,
             "nothing was replaced, and the reason is the one the head says: {err}"
         );
+    }
+
+    /// The `/restart` launcher call carries the session and its folder explicitly, so a head
+    /// opened from another cwd (a retargeted open) cannot restart the wrong folder.
+    #[test]
+    fn a_restart_command_names_the_session_and_its_folder() {
+        let cmd = restart_launcher(std::path::PathBuf::from("/x/letibot"), "/work/b", "s-b");
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["--restart"]);
+        assert_eq!(
+            cmd.get_current_dir(),
+            Some(std::path::Path::new("/work/b")),
+            "the launched folder is the session's"
+        );
+        let env = |key: &str| {
+            cmd.get_envs()
+                .find(|(k, _)| *k == key)
+                .and_then(|(_, v)| v)
+                .map(|v| v.to_string_lossy().into_owned())
+        };
+        assert_eq!(env("LETIBOT_RESTART_SESSION").as_deref(), Some("s-b"));
+        assert_eq!(env("LETIBOT_RESTART_WORKSPACE").as_deref(), Some("/work/b"));
+        assert_eq!(env("LETIBOT_WORKSPACE").as_deref(), Some("/work/b"));
+        assert_eq!(env("LETIBOT_NO_HEAD").as_deref(), Some("1"));
     }
 }

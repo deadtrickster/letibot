@@ -792,7 +792,7 @@ EOF
 letibot --restart
   Restart this folder's daemon, to pick up a new build, without ending its background
   jobs: the stopping daemon leaves its host jobs running, and the new one takes them back
-  when it opens the session (`--continue` here; another session on its own reopening).
+  when it reopens the sessions it served, in the same folder (a retargeted session's own).
   A VM's jobs cannot outlive the VM and end, as with `--stop`.
 
   no arguments
@@ -958,7 +958,7 @@ flags_table() {
 --help -h help         |daily |       |this page; `--help all` for every other flag
 -c --continue          |daily |       |reopen the newest session in THIS workspace
 --stop                 |daily |N/DIR  |stop this folder's daemon; `--force` kills one that stays, `--all` every folder
---restart              |daily |       |restart this folder's daemon keeping its background jobs, then reopen the newest session
+--restart              |daily |       |restart this folder's daemon keeping its background jobs, then reopen the sessions it served
 --status               |daily |       |is it up, and on what
 --ls                   |daily |       |every folder's daemon and the live sessions inside it, numbered
 --no-bash              |daily |       |seat no shell (the shell is on by default)
@@ -2288,6 +2288,35 @@ project_of() { # project_of ID
   "${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --show-session "$1" 2>/dev/null |
     awk '$1 == "project" && $2 != "-" { print $2; exit }' || true
 }
+# session_workspace_of ID -- the folder the session's own row records, canonicalized. The shell's
+# cwd is never the answer after a retargeted open, so a restart asks the row instead.
+session_workspace_of() { # session_workspace_of ID
+  [ -n "$1" ] && [ -x "$BIN/harnessd" ] || return 0
+  local ws
+  ws="$("${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --show-session "$1" 2>/dev/null |
+    awk '$1 == "workspace" && $2 != "-" { print $2; exit }' || true)"
+  [ -n "$ws" ] || return 0
+  if [ -d "$ws" ]; then
+    (cd "$ws" 2>/dev/null && pwd -P) || printf '%s' "$ws"
+  else
+    printf '%s' "$ws"
+  fi
+}
+# restart_live_sessions -- the live non-helper sessions the daemon on $SOCKET serves, one per line.
+# Empty when the daemon (or a stub) does not answer the listing, which is the older path's fallback.
+restart_live_sessions() {
+  [ -S "$SOCKET" ] && [ -x "$BIN/letibot-tui" ] || return 0
+  local all id title live running heads rows model
+  all="$("$BIN/letibot-tui" --socket "$SOCKET" --list-sessions 2>/dev/null)" || return 0
+  while IFS=$'\t' read -r id title live running heads rows model; do
+    [ -n "$id" ] || continue
+    [ "$live" = true ] || continue
+    case "$id" in
+      s-gatekeeper-* | *-shadow) continue ;;
+    esac
+    printf '%s\n' "$id"
+  done <<<"$all"
+}
 # parent_seat_of ID -- the SEAT that started this session, from its own row (`--show-session`'s
 # `parent_seat`). Empty for a conversation a person started, and on a binary that predates the fact.
 # A package a seat started records its seat when the daemon opens it, and `--parent-seat` lives in
@@ -2991,12 +3020,59 @@ SESSIONS_EOF
     # beside the socket makes the daemon's stop leave them running; one still there after the
     # stop was never read, so the daemon predates this and ended them as a plain stop does.
     [ $# -eq 1 ] || die "--restart takes nothing after it"
+    # What asked for it, from the head that ran `/restart`: the exact session and its recorded
+    # folder, never the shell's cwd after a retargeted open. Unset so no child inherits them.
+    _restart_session="${LETIBOT_RESTART_SESSION:-}"
+    _restart_ws_hint="${LETIBOT_RESTART_WORKSPACE:-}"
+    unset LETIBOT_RESTART_SESSION LETIBOT_RESTART_WORKSPACE
+    _restart_ws=""
+    if [ -n "$_restart_session" ]; then
+      _restart_ws="$(session_workspace_of "$_restart_session")"
+      [ -n "$_restart_ws" ] || _restart_ws="$_restart_ws_hint"
+    else
+      _restart_ws="$_restart_ws_hint"
+    fi
+    if [ -n "$_restart_ws" ] && [ "$_restart_ws" != "$WORKSPACE" ]; then
+      retarget "$_restart_ws"
+    fi
     need_where
     # What the daemon was STARTED with, read before the stop removes its record: a restart opens
     # the daemon it stopped, so a model or a provider chosen at the start is not dropped.
     restart_args=()
     _restart_provider="$(json_str provider "$RECORD")"
     _restart_model="$(json_str model "$RECORD")"
+    # The sessions the stopping daemon serves, captured before the stop releases them: the
+    # requesting head's session first, then the daemon's other live sessions in the same folder.
+    _restart_sessions=()
+    _restart_add_session() {
+      local id="$1" ws have
+      [ -n "$id" ] || return 0
+      for have in ${_restart_sessions[@]+"${_restart_sessions[@]}"}; do
+        [ "$have" = "$id" ] && return 0
+      done
+      ws="$(session_workspace_of "$id")"
+      if [ -n "$ws" ] && ! same_dir "$ws" "$WORKSPACE"; then return 0; fi
+      _restart_sessions+=("$id")
+    }
+    _restart_live_ids=""
+    _restart_list=0
+    if [ -S "$SOCKET" ]; then
+      _restart_live_ids="$(restart_live_sessions || true)"
+      [ -n "$_restart_live_ids" ] && _restart_list=1
+    fi
+    if [ -n "$_restart_session" ]; then
+      # A head's session counts while the daemon serves it; a foreign or elsewhere-claimed id
+      # must not displace the sessions the daemon itself serves.
+      if [ "$_restart_list" = 0 ] || printf '%s\n' "$_restart_live_ids" | grep -qxF -- "$_restart_session"; then
+        _restart_add_session "$_restart_session"
+      fi
+    fi
+    while IFS= read -r _sid; do
+      [ -n "$_sid" ] || continue
+      _restart_add_session "$_sid"
+    done <<EOF
+$_restart_live_ids
+EOF
     # restart_ready -- every check a restart can make before it touches anything. A restart is all
     # or nothing: a turn spent on a daemon that is then never replaced is worse than a refusal, so
     # each refusal here says which check failed and that nothing was interrupted.
@@ -3059,7 +3135,7 @@ SESSIONS_EOF
       marker="$RESTART_SOCKET.restart"
       : >"$marker" || die "the restart marker could not be written at $marker
          Nothing was signalled and no turn was interrupted."
-      if ! LETIBOT_STOP_REASON="letibot --restart" LETIBOT_RESTART_STEPS=1 "$0" --stop; then
+      if ! LETIBOT_WORKSPACE="$WORKSPACE" LETIBOT_STOP_REASON="letibot --restart" LETIBOT_RESTART_STEPS=1 "$0" --stop; then
         # The marker STAYS. The signal is already sent and cannot be recalled, so a daemon that
         # takes it a moment later must still stop as a RESTART - keeping its host jobs for the
         # next one - and not as a plain stop that ends them. `--stop` has said why nothing was
@@ -3082,7 +3158,19 @@ SESSIONS_EOF
     fi
     if [ -n "$_restart_provider" ]; then restart_args+=(--provider "$_restart_provider"); fi
     if [ -n "$_restart_model" ]; then restart_args+=(--model "$_restart_model"); fi
-    LETIBOT_RESTART_STEPS=1 exec "$0" ${restart_args[@]+"${restart_args[@]}"} --continue
+    if [ "${#_restart_sessions[@]}" -gt 0 ]; then
+      _restart_primary="${_restart_sessions[0]}"
+      _restart_also=""
+      _restart_i=1
+      while [ "$_restart_i" -lt "${#_restart_sessions[@]}" ]; do
+        _sid="${_restart_sessions[$_restart_i]}"
+        _restart_also="${_restart_also:+$_restart_also }$_sid"
+        _restart_i=$((_restart_i + 1))
+      done
+      LETIBOT_WORKSPACE="$WORKSPACE" LETIBOT_RESTART_STEPS=1 LETIBOT_RESTART_ALSO="$_restart_also" \
+        exec "$0" ${restart_args[@]+"${restart_args[@]}"} --session "$_restart_primary"
+    fi
+    LETIBOT_WORKSPACE="$WORKSPACE" LETIBOT_RESTART_STEPS=1 exec "$0" ${restart_args[@]+"${restart_args[@]}"} --continue
     ;;
   --stop)
     # `--stop N` and `--stop DIR` reach another folder's daemon; `--stop` alone is this one's.
@@ -3485,6 +3573,15 @@ STARTED=0
 # words back as the order that works.
 REOPEN=0
 REOPEN_CMD=""
+# Extra sessions a --restart handed on: the stopping daemon's other live sessions, in the same
+# folder. Passed to the daemon as --also-session once the first session is resolved.
+ALSO_SESSIONS=()
+if [ -n "${LETIBOT_RESTART_ALSO:-}" ]; then
+  for _also in $LETIBOT_RESTART_ALSO; do
+    ALSO_SESSIONS+=("$_also")
+  done
+fi
+unset LETIBOT_RESTART_ALSO
 case "${1:-}" in
   --continue | -c)
     shift
@@ -3598,6 +3695,11 @@ if [ -n "$SESSION" ] && [ -n "$KEY" ] && { [ $# -gt 0 ] || ! live; }; then
   _parent_seat="$(parent_seat_of "$SESSION")"
   [ -z "$_parent_seat" ] || PARENT_SEAT_ARGS=(--parent-seat "$_parent_seat")
 fi
+ALSO_ARGS=()
+for _also in ${ALSO_SESSIONS[@]+"${ALSO_SESSIONS[@]}"}; do
+  [ "$_also" = "$SESSION" ] && continue
+  ALSO_ARGS+=(--also-session "$_also")
+done
 
 # A session on a host is attached through its forward (`docs/remote-hosts.md` RH4). A dropped
 # forward leaves its socket file, so the socket is probed, not the file, and the forward redone.
@@ -3953,7 +4055,7 @@ if ! live; then
     --role "$ROLE" ${ADJ:+--adjudicator "$ADJ"} ${MODE:+--mode "$MODE"} \
     ${SUPERVISE:+--supervise} ${ORACLE:+--oracle "$ORACLE"} ${ORACLE_BUDGET:+--oracle-budget-ms "$ORACLE_BUDGET"} \
     ${EXEC_ARGS[@]+"${EXEC_ARGS[@]}"} ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
-    ${PROJECT_ARGS[@]+"${PROJECT_ARGS[@]}"} ${PARENT_SEAT_ARGS[@]+"${PARENT_SEAT_ARGS[@]}"} ${SESSION:+--session "$SESSION"} ${NEW_TITLE:+--title "$NEW_TITLE"} \
+    ${PROJECT_ARGS[@]+"${PROJECT_ARGS[@]}"} ${PARENT_SEAT_ARGS[@]+"${PARENT_SEAT_ARGS[@]}"} ${SESSION:+--session "$SESSION"} ${ALSO_ARGS[@]+"${ALSO_ARGS[@]}"} ${NEW_TITLE:+--title "$NEW_TITLE"} \
     >>"$LOG" 2>&1 </dev/null &
   DPID=$!
   [ "$LOG" = "$SHARED_LOG" ] ||

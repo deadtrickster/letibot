@@ -872,6 +872,7 @@ impl<'a> Sessions<'a> {
         let cfg = sessions.with_fabric(cfg, cond.is_some());
         let mut harness =
             Harness::open_with_registry(parts, cfg, hub, None, tool, registry.clone())?;
+        registry.set_workspace(&id, &harness.config().workspace.to_string_lossy());
         // And who this daemon's own first session is for, written now that its row exists
         // (`Harness::open` writes the row and this is the first moment there is one to write on).
         // The daemon's own word, else the row's: see [`origin_at_open`].
@@ -2374,6 +2375,8 @@ impl<'a> Sessions<'a> {
                 // Read off the harness BEFORE the registry is touched: the profile was resolved at
                 // the session's open, and `h`'s borrow ends with this line.
                 let role = crate::profiles::role_name(h.config());
+                let ws = h.config().workspace.to_string_lossy().into_owned();
+                self.registry.set_workspace(session_id, &ws);
                 self.publish_title(session_id);
                 // And the role it is seated as, which the picker's row shows: a profile's name, or
                 // its seat's.
@@ -3160,6 +3163,11 @@ impl<'a> Sessions<'a> {
     /// A session this daemon has just RESTORED is put to work, not left to be woken.
     fn put_a_restored_session_to_work(&self, session_id: &str) {
         self.registry.bell().ring_wake(session_id);
+    }
+
+    /// The same wake for an extra session a restart reopened after the first.
+    pub fn wake_restored(&self, session_id: &str) {
+        self.put_a_restored_session_to_work(session_id);
     }
 
     /// When the next check comes due, for the worker's blocking wait - `None` when no session

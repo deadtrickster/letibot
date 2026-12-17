@@ -2597,6 +2597,180 @@ STUB
     "would not put a runtime bound on a scope"
 fi
 
+# ---------------------------------------------------------------------------
+# A RESTART REOPENS THE SESSIONS THE STOPPING DAEMON SERVED, IN THEIR OWN FOLDER. A parent
+# folder and a worktree under it are two daemons; `/restart` must not let a newer worktree row
+# stand in for the parent's session, and a retargeted (or symlinked) session's folder is where
+# the replacement daemon runs - never the cwd the head happened to be launched from.
+if command -v python3 > /dev/null 2>&1; then
+  mkdir -p "$T/r583/bin" "$T/r583/run"
+  cat > "$T/bin/harnessd" << 'STUB'
+#!/usr/bin/env python3
+import os, signal, socket, sys, time
+argv = sys.argv[1:]
+def arg(name):
+    return argv[argv.index(name) + 1] if name in argv else None
+def rows():
+    f = os.path.join(os.path.dirname(os.environ["STUB_ARGV"]), "r583", "r583-sessions")
+    out = []
+    try:
+        for line in open(f):
+            p = line.rstrip("\n").split("\t")
+            if len(p) >= 2:
+                out.append((p[0], p[1], p[2] if len(p) > 2 else "0"))
+    except FileNotFoundError:
+        pass
+    return out
+if "--show-session" in argv:
+    sid = arg("--show-session")
+    print("id        " + sid)
+    for i, w, p in rows():
+        if i == sid:
+            print("workspace " + w)
+            print("project   " + p)
+    print("provider  -")
+    sys.exit(0)
+if "--find-session" in argv:
+    name = arg("--find-session")
+    scope = arg("--scope") or os.getcwd()
+    found = None
+    for i, w, p in rows():
+        if i == name:
+            found = w
+    if found is not None:
+        if os.path.realpath(found) == os.path.realpath(scope):
+            print("here\t" + name)
+        else:
+            print("there\t" + name + "\ttitle\t" + found + "\t0m")
+        sys.exit(0)
+    sys.exit(1)
+if "--latest-session" in argv:
+    f = os.path.join(os.path.dirname(os.environ["STUB_ARGV"]), "r583", "r583-latest")
+    if os.path.isfile(f):
+        sys.stdout.write(open(f).read())
+        sys.exit(0)
+    sys.exit(1)
+if "--providers" in argv:
+    print("deepseek  OpenAI  https://example.invalid  $KEY  built-in")
+    sys.exit(0)
+with open(os.environ["STUB_ARGV"], "a") as log:
+    log.write("harnessd " + " ".join(argv) + "\n")
+if "--prompt" in argv:
+    sys.exit(0)
+sock = arg("--socket")
+def bye(_sig, _frm):
+    for p in (sock + ".restart", sock):
+        try:
+            os.unlink(p)
+        except FileNotFoundError:
+            pass
+    sys.exit(0)
+signal.signal(signal.SIGTERM, bye)
+try:
+    os.unlink(sock)
+except FileNotFoundError:
+    pass
+s = socket.socket(socket.AF_UNIX)
+s.bind(sock)
+s.listen(4)
+while True:
+    time.sleep(0.2)
+STUB
+  cat > "$T/bin/letibot-tui" << 'STUB'
+#!/usr/bin/env bash
+case " $* " in *" --probe "*) exit 0 ;; esac
+case " $* " in
+  *" --list-sessions "*)
+    if [ -n "${R583_LIVE:-}" ] && [ -f "${R583_LIVE:-}" ]; then cat "$R583_LIVE"; fi
+    exit 0
+    ;;
+esac
+if [ -n "${STUB_ARGV:-}" ]; then printf 'tui %s\n' "$*" >> "$STUB_ARGV"; fi
+echo "letibot-tui: THE HEAD RAN"
+STUB
+  chmod +x "$T/bin/harnessd" "$T/bin/letibot-tui"
+  r583_key() { printf '%s' "$(cd "$1" && pwd -P)" | key12; }
+  r583_pid() {
+    sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
+      "$T/run/letibot/$(r583_key "$1").json" 2> /dev/null | head -1
+  }
+  r583_kill() {
+    local p
+    p="$(r583_pid "$1")"
+    [ -n "$p" ] && kill "$p" 2> /dev/null || true
+    rm -f "$T/run/letibot/$(r583_key "$1").json"
+  }
+  r583_daemon_argv() { grep '^harnessd ' "$T/argv.log" 2> /dev/null | tail -1 || true; }
+  R583="$T/r583"
+  mkdir -p "$R583/a" "$R583/a2" "$R583/b" "$R583/symreal"
+  r583_a="$(cd "$R583/a" && pwd -P)"
+  r583_a2="$(cd "$R583/a2" && pwd -P)"
+  r583_b="$(cd "$R583/b" && pwd -P)"
+  r583_symreal="$(cd "$R583/symreal" && pwd -P)"
+  ln -sfn "$r583_symreal" "$R583/symlink"
+  r583_symlink="$R583/symlink"
+
+  # 1. Parent session and a newer worktree session under it: restarting the parent opens the
+  # parent's own session, never the worktree row a path-prefix `--continue` would pick.
+  mkdir -p "$r583_a/worktrees/wt"
+  r583_wt="$(cd "$r583_a/worktrees/wt" && pwd -P)"
+  printf 's-parent\t%s\t0790\ns-worktree\t%s\t8ac\n' "$r583_a" "$r583_wt" > "$R583/r583-sessions"
+  printf 's-worktree\n' > "$R583/r583-latest"
+  rm -f "$T/run/letibot"/*.json
+  p_key="$(r583_key "$r583_a")"
+  printf '{"pid": 4000000000, "workspace": "%s", "socket": "%s"}' \
+    "$r583_a" "$T/run/letibot/$p_key.sock" > "$T/run/letibot/$p_key.json"
+  : > "$T/argv.log"
+  out="$(RUN_WS="$r583_a" RUN_ENV="LETIBOT_NO_HEAD=1
+LETIBOT_RESTART_SESSION=s-parent
+LETIBOT_RESTART_WORKSPACE=$r583_a" run "$DEFAULT_ONLY" --restart)"
+  expect "a restart reopens the parent's own session, not a worktree row under it" \
+    "$(r583_daemon_argv)" "--workspace $r583_a .*--session s-parent( |\$)"
+  refuse "  ...and never the worktree session" "$(r583_daemon_argv)" "--session s-worktree"
+  r583_kill "$r583_a"
+
+  # 2. A retargeted open: launched in A, the session lives in B and the head answered Y. The
+  # daemon serves B; `/restart` from A's cwd still restarts B on that exact session.
+  printf 's-b\t%s\t0790\ns-a-newer\t%s\t0790\n' "$r583_b" "$r583_a" > "$R583/r583-sessions"
+  printf 's-a-newer\n' > "$R583/r583-latest"
+  rm -f "$T/run/letibot"/*.json
+  : > "$T/argv.log"
+  out="$(RUN_WS="$r583_a" run_tty y --session s-b)"
+  expect "a Y retarget opens the session's own folder" "$(r583_daemon_argv)" \
+    "--workspace $r583_b .*--session s-b( |\$)"
+  printf 's-b\tthe b session\ttrue\tfalse\t1\t10\t-\n' > "$R583/r583-live"
+  : > "$T/argv.log"
+  out="$(RUN_WS="$r583_a" RUN_ENV="LETIBOT_NO_HEAD=1
+LETIBOT_RESTART_SESSION=s-b
+LETIBOT_RESTART_WORKSPACE=$r583_b
+R583_LIVE=$R583/r583-live" run "$DEFAULT_ONLY" --restart)"
+  expect "a restart from A reopens B's daemon and its exact session" \
+    "$(r583_daemon_argv)" "--workspace $r583_b .*--session s-b( |\$)"
+  refuse "  ...and never the newer session in A" "$(r583_daemon_argv)" "--session s-a-newer"
+  r583_kill "$r583_b"
+
+  # 3. The same with the session recorded under a symlink spelling - the migrated-Mac case. The
+  # daemon and the restart are on the canonical folder, and the exact session id is resumed.
+  printf 's-sym\t%s\t0790\ns-a-newer\t%s\t0790\n' "$r583_symlink" "$r583_a2" > "$R583/r583-sessions"
+  printf 's-a-newer\n' > "$R583/r583-latest"
+  rm -f "$T/run/letibot"/*.json
+  : > "$T/argv.log"
+  out="$(RUN_WS="$r583_a2" run_tty y --session s-sym)"
+  expect "a symlinked session's open starts the daemon on the canonical folder" \
+    "$(r583_daemon_argv)" "--workspace $r583_symreal .*--session s-sym( |\$)"
+  printf 's-sym\tthe symlinked session\ttrue\tfalse\t1\t10\t-\n' > "$R583/r583-live"
+  : > "$T/argv.log"
+  out="$(RUN_WS="$r583_a2" RUN_ENV="LETIBOT_NO_HEAD=1
+LETIBOT_RESTART_SESSION=s-sym
+LETIBOT_RESTART_WORKSPACE=$r583_symreal
+R583_LIVE=$R583/r583-live" run "$DEFAULT_ONLY" --restart)"
+  expect "a restart of a symlinked session serves the canonical folder and the exact id" \
+    "$(r583_daemon_argv)" "--workspace $r583_symreal .*--session s-sym( |\$)"
+  refuse "  ...and never the other folder's newer session" "$(r583_daemon_argv)" "--session s-a-newer"
+  r583_kill "$r583_symreal"
+  rm -f "$T/run/letibot"/*.json "$R583/r583-sessions" "$R583/r583-latest" "$R583/r583-live"
+fi
+
 if [ "$fails" -ne 0 ]; then
   echo "launcher: $fails failed"
   exit 1

@@ -773,6 +773,9 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     let mut project_given = false;
 
     let mut query: Option<Query> = None;
+    // Sessions a restart served besides the first one: reopened here so their jobs and boards
+    // come back, not only when a head next asks for them.
+    let mut also_sessions: Vec<String> = Vec::new();
     let mut tsv = false;
     // `--all` asks the listing for every session there is, not just the conversations: the census,
     // grouped by what each one is, which is what a plain listing drew before it could tell them
@@ -962,6 +965,13 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                 // coordinator is `s-room-<host key>` and a tag's agent is that plus the tag, both derived
                 // from the machine so that `letibot --session host` (and `--session host:ram`) always
                 cfg.session_id = crate::room::session_named(&named).unwrap_or(named);
+            }
+            "--also-session" => {
+                let named = next()?;
+                let id = crate::room::session_named(&named).unwrap_or(named);
+                if !also_sessions.contains(&id) {
+                    also_sessions.push(id);
+                }
             }
             "--title" => cfg.title = next()?,
             "--model" => {
@@ -2124,6 +2134,43 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                 return Err(why);
             }
         };
+    // Reopen the other sessions the stopping daemon served: their kept jobs and boards come back
+    // with this daemon, and one that cannot open (claimed elsewhere) never costs the first one.
+    for extra in &also_sessions {
+        if extra == &session_id || registry.get(extra).is_some() {
+            continue;
+        }
+        if let Some(holder) = registry.holder_of(extra) {
+            eprintln!(
+                "  restart: session {extra} is held elsewhere (pid {} on {}), so it is not reopened here",
+                holder.pid, holder.host
+            );
+            continue;
+        }
+        let Some(brief) = registry.resumable(extra) else {
+            eprintln!("  restart: session {extra} is not in this store, so it is not reopened");
+            continue;
+        };
+        let items = brief.items;
+        let parent = registry.parent_for(extra, None, brief.parent_session_id.as_deref());
+        match registry.create_as(extra, &brief.title, brief.wiring, parent, brief.origin) {
+            Ok(hub) => {
+                if items > 0 {
+                    hub.publish(letibot_sessionlog::SessionEvent::Filling {
+                        what: letibot_sessionlog::RESTORING_ROWS.into(),
+                        unit: "rows".into(),
+                        done: 0,
+                        total: items as u64,
+                    });
+                }
+                match sessions.open(extra) {
+                    Ok(_) => sessions.wake_restored(extra),
+                    Err(e) => eprintln!("  restart: session {extra} could not be reopened: {e}"),
+                }
+            }
+            Err(e) => eprintln!("  restart: session {extra} could not be registered: {e}"),
+        }
+    }
     if let Some(seat) = &seat {
         seat.start();
         // The fabric's skills, through the same `skill` tool as the disk's. One
@@ -2981,16 +3028,24 @@ fn recorded_folder_project(
         return None;
     };
     let index = at.open_existing().ok()?;
-    index
-        .connection_of("session")
-        .query_row(
-            "SELECT project FROM session WHERE workspace_root = ?1 AND project IS NOT NULL \
-             AND project <> '' ORDER BY created_at DESC LIMIT 1",
-            [folder.to_string_lossy().as_ref()],
-            |r| r.get(0),
+    // Compare canonical folders so a migrated row's symlink spelling still names its project.
+    let want = canonical_workspace(folder);
+    let conn = index.connection_of("session");
+    let mut st = conn
+        .prepare(
+            "SELECT workspace_root, project FROM session WHERE project IS NOT NULL \
+             AND project <> '' ORDER BY created_at DESC",
         )
-        .ok()
-        .flatten()
+        .ok()?;
+    let rows = st
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .ok()?;
+    for row in rows.flatten() {
+        if canonical_workspace(std::path::Path::new(&row.0)) == want {
+            return Some(row.1);
+        }
+    }
+    None
 }
 
 /// The project file a resumed session opens: the key its index row records, not the hash of the
@@ -3671,9 +3726,12 @@ fn scoped_archived(
                 .into(),
         );
     }
+    // One folder has many spellings - a symlink, a migrated row's Mac path - so both sides
+    // are canonicalized before the prefix test; otherwise a symlinked workspace matches nothing.
+    let root = canonical_workspace(root);
     Ok(all
         .into_iter()
-        .filter(|s| std::path::Path::new(&s.workspace_root).starts_with(root))
+        .filter(|s| session_workspace_canon(s).starts_with(&root))
         .collect())
 }
 
@@ -3732,7 +3790,26 @@ enum Found {
 /// A name under `here` first; only when nothing there matches, the operator's own top-level
 /// sessions in every folder - never queue, package or subagent rows. "Here" is this folder or one
 /// of its worktrees, not any folder below it: from `~` that would be every session there is.
+fn canonical_workspace(path: &std::path::Path) -> std::path::PathBuf {
+    std::path::PathBuf::from(letibot_tokencore::store::canonical_folder(
+        &path.to_string_lossy(),
+    ))
+}
+
+/// The folder a stored session belongs to, canonicalized on read: a row migrated from another
+/// machine carries that machine's spelling of one folder.
+fn session_workspace_canon(s: &letibot_tokencore::store::StoredSession) -> std::path::PathBuf {
+    let raw = s
+        .workspace_canon
+        .as_deref()
+        .filter(|c| !c.is_empty())
+        .unwrap_or(&s.workspace_root);
+    canonical_workspace(std::path::Path::new(raw))
+}
+
 fn same_folder(ws: &std::path::Path, here: &std::path::Path) -> bool {
+    let ws = canonical_workspace(ws);
+    let here = canonical_workspace(here);
     ws == here
         || ws.starts_with(here.join("worktrees"))
         || ws.starts_with(here.join(".claude/worktrees"))
@@ -3753,11 +3830,7 @@ fn named_by_id(s: &letibot_tokencore::store::StoredSession) -> letibot_tokencore
     letibot_tokencore::store::Named {
         id: s.id.clone(),
         title,
-        folder: s
-            .workspace_canon
-            .clone()
-            .filter(|c| !c.is_empty())
-            .unwrap_or_else(|| letibot_tokencore::store::canonical_folder(&s.workspace_root)),
+        folder: session_workspace_canon(s).to_string_lossy().into_owned(),
         archived: s.archived_ms.is_some(),
         created_ms: s.created_ms,
         last_activity_ms: s.last_activity_ms,
@@ -3776,14 +3849,7 @@ fn find_session(
     let canon = letibot_tokencore::store::canonical_folder(&here.to_string_lossy());
     let here_path = std::path::Path::new(&canon);
     if let Some(s) = all.iter().find(|s| s.id == name) {
-        let ws = s
-            .workspace_canon
-            .as_deref()
-            .filter(|c| !c.is_empty())
-            .map(std::path::Path::new)
-            .unwrap_or_else(|| std::path::Path::new(&s.workspace_root));
-        if same_folder(ws, here_path) || same_folder(std::path::Path::new(&s.workspace_root), here)
-        {
+        if same_folder(&session_workspace_canon(s), here_path) {
             return Ok(Found::Here(s.id.clone()));
         }
         return Ok(Found::Offer {
@@ -3794,15 +3860,7 @@ fn find_session(
     let local: Vec<_> = all
         .iter()
         .filter(|s| is_conversation(s))
-        .filter(|s| {
-            let ws = s
-                .workspace_canon
-                .as_deref()
-                .filter(|c| !c.is_empty())
-                .map(std::path::Path::new)
-                .unwrap_or_else(|| std::path::Path::new(&s.workspace_root));
-            same_folder(ws, here_path) || same_folder(std::path::Path::new(&s.workspace_root), here)
-        })
+        .filter(|s| same_folder(&session_workspace_canon(s), here_path))
         .cloned()
         .collect();
     match letibot_tokencore::store::meaning_of(&local, name) {
@@ -4046,7 +4104,8 @@ fn latest_by(
     // continue should not hand back the conversation you were having in `~/Projects/rano`
     // while a `~` conversation exists
     if let Some(root) = scope {
-        all.sort_by_key(|s| std::path::Path::new(&s.workspace_root) != root);
+        let root = canonical_workspace(root);
+        all.sort_by_key(|s| session_workspace_canon(s) != root);
     }
     let in_scope = all.len();
     let mut hidden = 0usize;

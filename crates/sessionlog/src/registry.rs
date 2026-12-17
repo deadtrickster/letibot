@@ -2094,6 +2094,22 @@ impl Registry {
         g.roster_changes += 1;
     }
 
+    /// The folder this session is actually rooted in, after a resume moved it to the row's own
+    /// workspace. A head reads the wiring for `/restart`, which must follow the session.
+    pub fn set_workspace(&self, session_id: &str, workspace: &str) {
+        let mut g = self.lock();
+        let changed = match g.entry_mut(session_id) {
+            Some(e) if e.wiring.workspace != workspace => {
+                e.wiring.workspace = workspace.to_string();
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            g.roster_changes += 1;
+        }
+    }
+
     /// Record that a switch LANDED here: the model it landed on, the moment's word it was taken at,
     /// and now. Its own harness calls this where a queued switch is applied; a parent's `task_result`
     /// reads it back through [`Registry::model_taken`], which is the only way a fact taken inside one

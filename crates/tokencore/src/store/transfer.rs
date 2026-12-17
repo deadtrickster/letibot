@@ -461,10 +461,24 @@ fn settle(
     project: Option<&str>,
 ) -> Result<ImportReport> {
     let id = transfer.session_id.as_str();
-    tx.execute(
-        "UPDATE session SET workspace_root = ?2, lives_on = NULL, moved_ms = NULL WHERE id = ?1",
-        rusqlite::params![id, into.workspace],
-    )?;
+    // One folder has one canonical path on the box it lands on: a migrated Mac spelling that is
+    // a symlink here must not become a second workspace key.
+    let workspace = crate::store::canonical_folder(&into.workspace);
+    if table_columns(tx, "session")?
+        .iter()
+        .any(|c| c == "workspace_canon")
+    {
+        tx.execute(
+            "UPDATE session SET workspace_root = ?2, workspace_canon = ?2, lives_on = NULL, \
+             moved_ms = NULL WHERE id = ?1",
+            rusqlite::params![id, workspace],
+        )?;
+    } else {
+        tx.execute(
+            "UPDATE session SET workspace_root = ?2, lives_on = NULL, moved_ms = NULL WHERE id = ?1",
+            rusqlite::params![id, workspace],
+        )?;
+    }
     record_project(tx, id, project)?;
     let mut transcripts = 0usize;
     let mut items = 0usize;

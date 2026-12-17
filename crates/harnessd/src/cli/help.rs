@@ -77,6 +77,12 @@ pub(super) const FLAGS: &[Flag] = &[
         "the session to open; `host` is the box's own agent",
         None,
     ),
+    flag(
+        &["--also-session"],
+        Some("ID"),
+        "a second session to reopen at start (repeatable, e.g. a restart)",
+        None,
+    ),
     flag(&["--title"], Some("NAME"), "a new session's title", None),
     flag(
         &["--prompt"],

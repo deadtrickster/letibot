@@ -48,13 +48,24 @@ fn session_row(
     role: Option<&str>,
     parent: Option<&str>,
 ) {
+    session_row_in(store, id, title, role, parent, WS);
+}
+
+fn session_row_in(
+    store: &Store,
+    id: &str,
+    title: Option<&str>,
+    role: Option<&str>,
+    parent: Option<&str>,
+    workspace: &str,
+) {
     store
         .put_session(&SessionRecord {
             id: id.into(),
             title: title.map(str::to_string),
             model_id: "m".into(),
             dialect_sha: "d".into(),
-            workspace_root: WS.into(),
+            workspace_root: workspace.into(),
             owner: "dead".into(),
             approvers: vec![],
             role: role.map(str::to_string),
@@ -449,6 +460,65 @@ fn a_persons_continue_is_their_own_conversation_not_a_seats() {
         "the seat's root is still the folder's own: {stderr}"
     );
     assert_eq!(stdout, "s-seat-only\n", "{stderr}");
+}
+
+/// A workspace recorded under another spelling - a migrated Mac path or a symlink - is the same
+/// folder on this box. A scope on the canonical path must include it, and an exact match must
+/// beat a newer worktree underneath: otherwise `--continue` hands the parent's restart a child.
+#[cfg(unix)]
+#[test]
+fn a_symlinked_workspace_is_in_scope_and_beats_a_worktree_under_it() {
+    let scratch = Scratch::new("symlink-scope");
+    let path = scratch.store();
+    let store = Store::open(&path).expect("opening");
+    let real = scratch.0.join("project");
+    let alias = scratch.0.join("project-alias");
+    let worktree = real.join("worktrees/wt");
+    std::fs::create_dir_all(&worktree).expect("dirs");
+    std::os::unix::fs::symlink(&real, &alias).expect("symlink");
+
+    session_row_in(
+        &store,
+        "s-parent",
+        Some("the parent conversation"),
+        None,
+        None,
+        &alias.to_string_lossy(),
+    );
+    let after = rows_for(&store, "s-parent", 3, 0);
+    session_row_in(
+        &store,
+        "s-worktree",
+        Some("a worktree conversation"),
+        None,
+        None,
+        &worktree.to_string_lossy(),
+    );
+    rows_for(&store, "s-worktree", 5, after);
+
+    let out = letibot_testenv::command(env!("CARGO_BIN_EXE_harnessd"))
+        .arg("--store")
+        .arg(&path)
+        .arg("--latest-session")
+        .arg("--any-origin")
+        .arg("--scope")
+        .arg(&real)
+        .env("XDG_RUNTIME_DIR", runtime_beside(&path))
+        .env("XDG_DATA_HOME", data_beside(&path))
+        .output()
+        .expect("running harnessd");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "the parent's row is in scope through its canonical path: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "s-parent\n",
+        "the exact canonical workspace wins over the newer worktree below it: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// A folder holding only a one-shot's leftover is not a folder of children, and the sentence has

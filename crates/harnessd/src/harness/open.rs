@@ -653,9 +653,10 @@ impl Harness {
             }
             // Opening by id is the way back: an archived session is out of sight, not out of reach.
             unarchive_on_open(store.as_ref(), st, notes);
-            if !st.workspace_root.is_empty()
-                && std::path::Path::new(&st.workspace_root) != cfg.workspace
-            {
+            let stored_ws = letibot_tokencore::store::canonical_folder(&st.workspace_root);
+            let started_ws =
+                letibot_tokencore::store::canonical_folder(&cfg.workspace.to_string_lossy());
+            if !st.workspace_root.is_empty() && stored_ws != started_ws {
                 notes.push(format!(
                     "the workspace is {} — this session's own, from the store — not {}, \
                  which is where this daemon was started. A resumed session's tools \
@@ -663,7 +664,7 @@ impl Harness {
                     st.workspace_root,
                     cfg.workspace.display()
                 ));
-                cfg.workspace = PathBuf::from(&st.workspace_root);
+                cfg.workspace = PathBuf::from(stored_ws);
             }
             if let Some(t) = st.title.as_ref().filter(|t| !t.is_empty()) {
                 cfg.title = t.clone();
