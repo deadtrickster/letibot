@@ -70,6 +70,9 @@ pub mod kind {
     pub const QUEUE_MOVE: &str = "queue.move";
     /// The operator's mark. `name` = `good` / `bad` / `note`.
     pub const FEEDBACK: &str = "operator.feedback";
+    /// A `web_fetch` fallback call to DeepSeek's Fetch API: `name` = `deepseek`, `outcome` =
+    /// `ok` / `failed`; n1 = 1 per call; attrs `cost_micros_usd` on a successful fetch.
+    pub const WEB_FETCH_FALLBACK: &str = "web_fetch.fallback";
     /// The writer's own health: events dropped on a full channel since the last report.
     pub const DROPPED: &str = "metrics.dropped";
     /// A key the writer is holding back: one repeating event over its per-second budget.

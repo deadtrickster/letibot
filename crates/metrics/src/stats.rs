@@ -205,8 +205,9 @@ pub fn summary(c: &Connection, since: i64) -> Result<Table, String> {
     put(
         "cost (USD)",
         one(
+            // Model turns plus the priced web_fetch fallback; a failed fallback carries no cost.
             "SELECT printf('%.4f', COALESCE(SUM(attrs->>'cost_micros_usd'), 0) / 1e6) \
-             FROM event WHERE kind = 'turn.end' AND ts_ms >= ?1",
+             FROM event WHERE kind IN ('turn.end', 'web_fetch.fallback') AND ts_ms >= ?1",
         )?,
     );
     put("worker commands", waits.len().to_string());

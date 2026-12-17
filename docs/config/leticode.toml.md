@@ -200,6 +200,15 @@ A project's `.env` files: whether a command starts with them, and which machines
 | `port` | 1-65535 | 8790 | user only | where `letibot browser` listens; --port wins |
 | `extension_id` | 32 letters a-p | kbaoealgdkldcgaojgdehmdaaekkmffd | user only | the extension it answers |
 
+## `[web_fetch]`
+
+The fallback is a network call to DeepSeek's Fetch API under the same `web_fetch` gate. The DeepSeek key is the provider's own; without one only curl runs and the tool says so once.
+
+| key | type | default | level | meaning |
+|---|---|---|---|---|
+| `fallback` | "deepseek" \| "off" | deepseek when a DeepSeek key exists, else off | both, project wins | what `web_fetch` tries after curl fails: DeepSeek's Fetch API, or nothing |
+| `prefer` | "curl" \| "deepseek" | curl | both, project wins | which fetch path is tried first |
+
 ## `[github]`
 
 | key | type | default | level | meaning |

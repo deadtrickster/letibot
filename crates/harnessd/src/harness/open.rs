@@ -2563,12 +2563,19 @@ impl Harness {
             }
         }
         if cfg.web_fetch {
-            match letibot_webfetch::CurlFetcher::attach() {
-                Ok(f) => external.fetch = std::sync::Arc::new(f),
+            let curl = match letibot_webfetch::CurlFetcher::attach() {
+                Ok(f) => f,
                 // Refuse at open, not at the first fetch: a missing curl into a turn names
                 // neither the binary nor the flag that would have attached it.
                 Err(why) => return Err(HarnessError::Setup(format!("--web-fetch: {why}"))),
-            }
+            };
+            let wf = &cfg.leticode.web_fetch;
+            let policy = letibot_webfetch::WebFetchPolicy {
+                fallback: wf.fallback_enabled(),
+                prefer_deepseek: wf.prefers_deepseek(),
+            };
+            // The DeepSeek fallback runs inside this tool under the same gate and call.
+            external.fetch = letibot_webfetch::attach(curl, policy);
         }
         // MCP servers from the user file, and a checkout's `.mcp.json` only where the user file
         // trusts it; a project leticode.toml's `[mcp]` is named and not started.

@@ -364,6 +364,17 @@ pub enum FetchError {
         code: u16,
         url: String,
     },
+    /// A third-party fetch service answered with its own error body.
+    Api {
+        service: String,
+        code: u16,
+        message: String,
+    },
+    /// Both paths failed, each reason kept word for word.
+    Both {
+        first: String,
+        second: String,
+    },
     Transport(String),
 }
 
@@ -499,6 +510,24 @@ impl Tool for WebFetch {
                     "the request reached the server and it did not return a page ({code}). \
                      That is a fact about the server, not about the subject you were \
                      looking into."
+                ),
+            ),
+            Err(FetchError::Api {
+                service,
+                code,
+                message,
+            }) => Invocation::failed(
+                format!("{service} answered {code}: {message}"),
+                format!(
+                    "the fetch service did not return a page ({code}). That is a fact about \
+                     the service, not about the subject you were looking into."
+                ),
+            ),
+            Err(FetchError::Both { first, second }) => Invocation::failed(
+                format!("the fetch failed both ways: {first}; {second}"),
+                format!(
+                    "both fetch paths failed ({first}; {second}). No page was read; nothing \
+                     here is a finding."
                 ),
             ),
             Err(FetchError::Transport(e)) => Invocation::failed(

@@ -1920,7 +1920,12 @@ dependencies = [
  "dom_smoothie",
  "htmd",
  "html2text",
+ "letibot-metrics",
+ "letibot-provider",
  "letibot-tools",
+ "letibot-transcript",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]

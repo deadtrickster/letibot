@@ -237,6 +237,25 @@ pub fn resolve(
     flag_key: Option<&str>,
     file: Option<&Path>,
 ) -> Result<Credentials, KeyError> {
+    resolve_with(
+        preset,
+        flag_key,
+        |var| std::env::var(var).ok(),
+        opencode_key,
+        file,
+    )
+}
+
+/// [`resolve`] with the environment and opencode's store handed in rather than read: the one
+/// reader both the provider and a tool-side fallback use, and a test can pin with no ambient
+/// `DEEPSEEK_API_KEY` and no auth.json.
+pub fn resolve_with(
+    preset: &Preset,
+    flag_key: Option<&str>,
+    env: impl Fn(&str) -> Option<String>,
+    opencode: impl Fn(&str) -> Option<String>,
+    file: Option<&Path>,
+) -> Result<Credentials, KeyError> {
     let file = file.map(Path::to_path_buf).unwrap_or_else(config_file);
     let parsed = if file.is_file() {
         Some(parse_file(&file).map_err(|why| KeyError::Unreadable {
@@ -264,13 +283,13 @@ pub fn resolve(
             url,
         });
     }
-    for env in std::iter::once(preset.key_env).chain(preset.alt_envs.iter().copied()) {
-        if let Ok(k) = std::env::var(env) {
+    for name in std::iter::once(preset.key_env).chain(preset.alt_envs.iter().copied()) {
+        if let Some(k) = env(name) {
             let k = k.trim().to_string();
             if !k.is_empty() {
                 return Ok(Credentials {
                     key: k,
-                    from: format!("${env}"),
+                    from: format!("${name}"),
                     prices,
                     url,
                 });
@@ -311,7 +330,7 @@ pub fn resolve(
             url,
         });
     }
-    if let Some(k) = opencode_key(preset.name) {
+    if let Some(k) = opencode(preset.name) {
         return Ok(Credentials {
             key: k,
             from: format!("opencode's store, {}", opencode_auth_file().display()),

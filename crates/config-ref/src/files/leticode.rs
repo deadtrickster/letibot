@@ -224,6 +224,15 @@ pub const LETICODE: File = File {
             ],
         },
         Table {
+            path: "web_fetch",
+            note: "The fallback is a network call to DeepSeek's Fetch API under the same `web_fetch` gate. The DeepSeek key is the provider's own; without one only curl runs and the tool says so once.",
+            needs: "",
+            keys: &[
+                k("fallback", "\"deepseek\" | \"off\"", "deepseek when a DeepSeek key exists, else off", PW, "what `web_fetch` tries after curl fails: DeepSeek's Fetch API, or nothing", "\"off\""),
+                k("prefer", "\"curl\" | \"deepseek\"", "curl", PW, "which fetch path is tried first", "\"deepseek\""),
+            ],
+        },
+        Table {
             path: "github",
             note: "",
             needs: "",

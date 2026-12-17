@@ -473,6 +473,9 @@ pub struct LeticodeConfig {
     pub notes: NotesKeys,
     /// The `[browser]` table: the port and extension `letibot browser` serves.
     pub browser: BrowserKeys,
+    /// The `[web_fetch]` table: whether curl failures fall back to DeepSeek's Fetch API, and
+    /// which path is preferred. See [`WebFetchKeys`].
+    pub web_fetch: WebFetchKeys,
     /// The `[exec]` table: the foreground threshold and whether passing it backgrounds.
     pub exec: ExecKeys,
     /// The `[output]` table: the inline cap every tool result falls under. See [`output_cap`].
@@ -1956,6 +1959,121 @@ pub fn seat_default(
 /// dead. The number the operator's `[exec]` overrides, and the one every sentence about the dead
 /// check quotes when no file set another.
 pub const DEFAULT_JOB_DEAD_AFTER: Duration = Duration::from_secs(1800);
+
+/// `[web_fetch] fallback`: whether a curl failure may go to DeepSeek's Fetch API. `off` keeps
+/// only curl; `deepseek` asks for the fallback, which still needs a DeepSeek key to attach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebFetchFallback {
+    DeepSeek,
+    Off,
+}
+
+impl WebFetchFallback {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WebFetchFallback::DeepSeek => "deepseek",
+            WebFetchFallback::Off => "off",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<WebFetchFallback, String> {
+        match s.trim() {
+            "deepseek" => Ok(WebFetchFallback::DeepSeek),
+            "off" => Ok(WebFetchFallback::Off),
+            other => Err(format!(
+                "[web_fetch] fallback is \"deepseek\" (DeepSeek's Fetch API after curl fails) \
+                 or \"off\" (curl only), not \"{other}\""
+            )),
+        }
+    }
+}
+
+/// `[web_fetch] prefer`: which fetch path is tried first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebFetchPrefer {
+    Curl,
+    DeepSeek,
+}
+
+impl WebFetchPrefer {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WebFetchPrefer::Curl => "curl",
+            WebFetchPrefer::DeepSeek => "deepseek",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<WebFetchPrefer, String> {
+        match s.trim() {
+            "curl" => Ok(WebFetchPrefer::Curl),
+            "deepseek" => Ok(WebFetchPrefer::DeepSeek),
+            other => Err(format!(
+                "[web_fetch] prefer is \"curl\" or \"deepseek\", not \"{other}\""
+            )),
+        }
+    }
+}
+
+/// `[web_fetch]` in a `leticode.toml`: the fallback switch and the preferred path.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WebFetchKeys {
+    pub fallback: Option<WebFetchFallback>,
+    pub prefer: Option<WebFetchPrefer>,
+}
+
+impl WebFetchKeys {
+    /// Whether a curl failure may try DeepSeek: unset means yes when a key exists, `off` is never.
+    pub fn fallback_enabled(&self) -> bool {
+        !matches!(self.fallback, Some(WebFetchFallback::Off))
+    }
+
+    pub fn prefers_deepseek(&self) -> bool {
+        matches!(self.prefer, Some(WebFetchPrefer::DeepSeek))
+    }
+}
+
+fn web_fetch_keys(
+    value: &toml::Value,
+    path: &Path,
+    text: &str,
+    user: bool,
+) -> Result<WebFetchKeys, String> {
+    let keys = "the keys are `fallback` (\"deepseek\" or \"off\") and `prefer` (\"curl\" or \
+                \"deepseek\")";
+    let table = table_at(value, path, text, "web_fetch", keys)?;
+    let mut out = WebFetchKeys::default();
+    for (key, v) in table {
+        let from = at(path, text, key, user);
+        match key.as_str() {
+            "fallback" => {
+                let word = v.as_str().ok_or_else(|| {
+                    format!(
+                        "{from}: [web_fetch] fallback is \"deepseek\" or \"off\", not {}",
+                        kind_of(v)
+                    )
+                })?;
+                out.fallback =
+                    Some(WebFetchFallback::parse(word).map_err(|why| format!("{from}: {why}"))?);
+            }
+            "prefer" => {
+                let word = v.as_str().ok_or_else(|| {
+                    format!(
+                        "{from}: [web_fetch] prefer is \"curl\" or \"deepseek\", not {}",
+                        kind_of(v)
+                    )
+                })?;
+                out.prefer =
+                    Some(WebFetchPrefer::parse(word).map_err(|why| format!("{from}: {why}"))?);
+            }
+            other => {
+                return Err(format!(
+                    "{from}: [web_fetch] `{other}` is not a key; {keys}"
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
 
 /// `[notes]` in a `leticode.toml`: the git checkout notes are written into, outside every
 /// project tree, and the remote `letibot notes push` sends it to.
@@ -3751,6 +3869,10 @@ impl LeticodeConfig {
                 Some(v) => browser_keys(v).map_err(|why| format!("{}: {why}", path.display()))?,
                 None => BrowserKeys::default(),
             },
+            web_fetch: match &file.web_fetch {
+                Some(v) => web_fetch_keys(v, path, text, level == Level::User)?,
+                None => WebFetchKeys::default(),
+            },
             exec: match &file.exec {
                 Some(v) => exec_keys(v).map_err(|why| format!("{}: {why}", path.display()))?,
                 None => ExecKeys::default(),
@@ -4019,6 +4141,10 @@ impl LeticodeConfig {
                 self.browser.clone()
             } else {
                 BrowserKeys::default()
+            },
+            web_fetch: WebFetchKeys {
+                fallback: other.web_fetch.fallback.or(self.web_fetch.fallback),
+                prefer: other.web_fetch.prefer.or(self.web_fetch.prefer),
             },
             // The user's over the project's, the reverse of the models: see [`NotesKeys`].
             notes: NotesKeys {
@@ -4638,6 +4764,9 @@ struct LeticodeConfigFile {
     /// The `[browser]` table, see [`BrowserKeys`].
     #[serde(default)]
     browser: Option<toml::Value>,
+    /// The `[web_fetch]` table, see [`WebFetchKeys`].
+    #[serde(default)]
+    web_fetch: Option<toml::Value>,
     /// `[project] repository = false`, read by [`workspace`]; validated here so a wrong shape is
     /// refused with its line.
     #[serde(default)]

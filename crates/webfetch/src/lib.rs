@@ -11,6 +11,12 @@ use letibot_tools::builtins::external::web::{
     FetchError, FetchRequest, FetchedPage, Fetcher, PageFormat,
 };
 
+mod deepseek;
+pub use deepseek::{
+    DEEPSEEK_ENDPOINT, DeepSeekFetcher, FallbackFetcher, WebFetchPolicy, attach, attach_with,
+    compose, resolve_deepseek_key_from,
+};
+
 // ---------------------------------------------------------------------------
 // github.com: the page is chrome, the file is the page
 // ---------------------------------------------------------------------------

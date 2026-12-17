@@ -2870,3 +2870,62 @@ fn the_seat_default_is_read_at_both_levels_and_refused_by_name() {
     let why = LeticodeConfig::load(&bad).unwrap_err();
     assert!(why.contains("is not a key"), "{why}");
 }
+
+/// `[web_fetch]`: the fallback switch and the preferred path, at both levels, project wins, and a
+/// word outside the two refused by name.
+#[test]
+fn the_web_fetch_fallback_and_prefer_are_read_at_both_levels() {
+    let dir = project_dir("web_fetch");
+    let quiet = write_file(&dir, "");
+    let none = LeticodeConfig::load(&quiet).unwrap();
+    assert_eq!(none.web_fetch.fallback, None);
+    assert_eq!(none.web_fetch.prefer, None);
+    assert!(
+        none.web_fetch.fallback_enabled(),
+        "unset means deepseek when a key exists"
+    );
+    assert!(
+        !none.web_fetch.prefers_deepseek(),
+        "curl is preferred by default"
+    );
+
+    let set = write_file(
+        &dir,
+        "[web_fetch]\nfallback = \"off\"\nprefer = \"deepseek\"\n",
+    );
+    let project = LeticodeConfig::load(&set).unwrap();
+    assert_eq!(project.web_fetch.fallback, Some(WebFetchFallback::Off));
+    assert_eq!(project.web_fetch.prefer, Some(WebFetchPrefer::DeepSeek));
+    assert!(!project.web_fetch.fallback_enabled());
+    assert!(project.web_fetch.prefers_deepseek());
+
+    let mut user = LeticodeConfig::default();
+    user.web_fetch.fallback = Some(WebFetchFallback::DeepSeek);
+    user.web_fetch.prefer = Some(WebFetchPrefer::Curl);
+    assert_eq!(
+        user.overridden_by(&project).web_fetch.fallback,
+        Some(WebFetchFallback::Off),
+        "the project's word wins"
+    );
+    assert_eq!(
+        user.overridden_by(&none).web_fetch.fallback,
+        Some(WebFetchFallback::DeepSeek),
+        "a project that said nothing leaves the user's word"
+    );
+
+    let bad = write_file(&dir, "[web_fetch]\nfallback = \"brave\"\n");
+    let why = LeticodeConfig::load(&bad).unwrap_err();
+    assert!(
+        why.contains("fallback") && why.contains("deepseek") && why.contains("off"),
+        "{why}"
+    );
+    let bad = write_file(&dir, "[web_fetch]\nprefer = \"wget\"\n");
+    let why = LeticodeConfig::load(&bad).unwrap_err();
+    assert!(
+        why.contains("prefer") && why.contains("curl") && why.contains("deepseek"),
+        "{why}"
+    );
+    let bad = write_file(&dir, "[web_fetch]\nfallbak = \"off\"\n");
+    let why = LeticodeConfig::load(&bad).unwrap_err();
+    assert!(why.contains("is not a key"), "{why}");
+}
