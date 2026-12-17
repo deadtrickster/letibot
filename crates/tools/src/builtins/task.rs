@@ -1836,7 +1836,7 @@ impl TaskTool {
         self
     }
 
-    /// `task`'s own opening prose, before the configured roles and model doors.
+    /// `task`'s own opening prose: static, so it stays in the shared prefix.
     fn description_head() -> &'static str {
         "Start a subagent subtask. Give `prompt`; optionally `role` (permitted roles below), \
          `access` (narrow below your permissions: `read-only`, or comma-separated \
@@ -1845,7 +1845,7 @@ impl TaskTool {
          names refuse at spawn). Returns at once with a handle while the child runs. "
     }
 
-    /// `task`'s own closing prose, after the configured middle.
+    /// `task`'s own closing prose: static too.
     fn description_tail() -> String {
         format!(
             "{} `task_result` shows its state or re-reads its answer. When the work is in \
@@ -1860,8 +1860,8 @@ impl TaskTool {
         )
     }
 
-    /// The configured middle of `task`'s description: the roles this seat may start and the model
-    /// doors this box answers on. Both are operator data, which the clause-6 lint must not judge.
+    /// The configured tail: roles and the doors this box answers on go last so a box's doors
+    /// do not split the shared prose. Both are operator data the clause-6 lint must not judge.
     fn description_config(&self) -> String {
         // The roles are the seat's; listing them lets a model choose one instead of learning from
         // a refusal. A description is prompt bytes, so nothing is written with no daemon behind
@@ -1922,8 +1922,8 @@ impl Tool for TaskTool {
         let description = format!(
             "{}{}{}",
             Self::description_head(),
-            self.description_config(),
-            Self::description_tail()
+            Self::description_tail(),
+            self.description_config()
         );
         ToolSchema::new(
             "task",

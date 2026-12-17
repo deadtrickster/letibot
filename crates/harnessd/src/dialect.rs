@@ -141,6 +141,93 @@ pub struct Wiring {
     pub parser: Arc<dyn Parser>,
 }
 
+/// The tools seated on the ordinary seats, in the order the prompt lists them first: their
+/// descriptions are invariant, so optional tools follow without splitting the shared bytes.
+pub(crate) const CORE_TOOLS: &[&str] = &[
+    "read",
+    "write",
+    "edit",
+    "grep",
+    "glob",
+    "bash",
+    "notes",
+    "todo_write",
+    "todo_read",
+    "skill",
+    "lsp",
+    "job_list",
+    "job_output",
+    "job_wait",
+    "job_kill",
+    "job_extend",
+    "job_resume",
+    "monitor",
+    "pkill",
+    "ps",
+    "screen",
+    "fanout",
+    "scenario",
+    "room",
+    "harness",
+    "host_changelog",
+    "host_config",
+    "config",
+    "decisions",
+    "merge_gate",
+    "queue",
+    "plugin",
+    "plugin_hooks",
+    "ask_user_question",
+    "reseat_self",
+    "compact_self",
+    "nag_pause_self",
+];
+
+/// Capability-conditional tools, in a fixed order after the core; unknown tools sort by name
+/// between these and the box-specific pair.
+const OPTIONAL_TOOLS: &[&str] = &[
+    "task_result",
+    "task_message",
+    "task_model",
+    "task_resume",
+    "hosts",
+    "digest",
+    "flowy",
+    "transcript",
+    "host",
+    "web_search",
+    "web_fetch",
+    "ask_code",
+    "ask_corpus",
+    "read_spill",
+    "recall",
+    "outline",
+    "todo",
+    "goal",
+    "write_plan",
+    "say",
+    "exit_plan_mode",
+    "review_verdict",
+];
+
+/// `task`'s description carries the box's doors and `task_start`'s the seat's roles, so the
+/// box-specific pair goes last, after the shared core and the optional tools.
+const BOX_TOOLS: &[&str] = &["task_start", "task"];
+
+/// Core first, then optional, then unknown alphabetically, then the box-specific tail.
+fn tool_order(name: &str) -> (u8, usize, &str) {
+    if let Some(i) = CORE_TOOLS.iter().position(|n| *n == name) {
+        return (0, i, name);
+    }
+    if let Some(i) = OPTIONAL_TOOLS.iter().position(|n| *n == name) {
+        return (1, i, name);
+    }
+    if let Some(i) = BOX_TOOLS.iter().position(|n| *n == name) {
+        return (3, i, name);
+    }
+    (2, 0, name)
+}
+
 impl Wiring {
     pub fn spec(&self) -> &DialectSpec {
         self.renderer.spec()
@@ -150,8 +237,10 @@ impl Wiring {
     ///
     /// See the module header for why this is not `registry.tools_json`.
     pub fn tools_json(&self, schemas: &[letibot_tools::ToolSchema]) -> Vec<String> {
-        schemas
-            .iter()
+        let mut ordered: Vec<&letibot_tools::ToolSchema> = schemas.iter().collect();
+        ordered.sort_by(|a, b| tool_order(&a.name).cmp(&tool_order(&b.name)));
+        ordered
+            .into_iter()
             .map(|s| {
                 let v: Value = serde_json::from_str(&s.prompt_json())
                     .expect("a schema built from Values round-trips");

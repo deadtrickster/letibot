@@ -319,3 +319,269 @@ fn a_new_note_changes_nothing_before_tier_three() {
         "the second session sees the new note after the tier boundary"
     );
 }
+
+fn quiet_session(
+    workspace: &std::path::Path,
+    db: &std::path::Path,
+    id: &str,
+    scratch: &std::path::Path,
+    notes_home: &std::path::Path,
+    providers: &std::path::Path,
+) -> Harness {
+    let mut cfg = Config::for_this_box(workspace);
+    cfg.dialect = crate::dialect::Dialect::Qwen;
+    cfg.vocab_gguf = None;
+    cfg.http_retries = 0;
+    cfg.store = Some(db.to_path_buf());
+    cfg.session_id = id.into();
+    cfg.session_scratch = Some(scratch.to_path_buf());
+    cfg.notes_home = Some(notes_home.to_path_buf());
+    cfg.seat = crate::config::Seat::Leticode;
+    cfg.allow_bash = true;
+    cfg.web_search = None;
+    cfg.web_fetch = false;
+    cfg.providers_file = Some(providers.to_path_buf());
+    cfg.seat_overlay = Some(crate::config::SeatOverlay::default());
+    at_always_ask(&mut cfg);
+    let parts = Parts::load(&cfg).expect("the byte vocabulary loads");
+    *parts.mode_store.write().unwrap() = crate::modes::ModeStore::default();
+    let hub = Hub::new(id);
+    Harness::open(&parts, cfg, hub).expect("the session opens")
+}
+
+fn composed_prefix(
+    base: &Harness,
+    facts: &crate::config::SeatFacts,
+    schemas: &[letibot_tools::ToolSchema],
+) -> letibot_dialect::StablePrefix {
+    let mut cfg = base.cfg.clone();
+    let overlay = cfg.seat_overlay.clone().unwrap_or_default();
+    let notes = crate::standing_notes::carried(&base.prefix.system);
+    cfg.compose_for_seat_tiers(facts, &overlay, notes, None);
+    letibot_dialect::StablePrefix {
+        system: cfg.system_shared,
+        tools_json: crate::dialect::Dialect::Qwen
+            .wiring(None)
+            .tools_json(schemas),
+    }
+}
+
+fn rendered(prefix: &letibot_dialect::StablePrefix) -> String {
+    let wiring = crate::dialect::Dialect::Qwen.wiring(None);
+    let spans = wiring.renderer.render(prefix, &[]);
+    letibot_dialect::spans_to_string(&spans)
+}
+
+fn tool_name(json: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(json)
+        .ok()
+        .and_then(|v| {
+            v.pointer("/function/name")
+                .and_then(|n| n.as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_default()
+}
+
+fn measure_capability_pair(
+    label: &str,
+    a: &letibot_dialect::StablePrefix,
+    b: &letibot_dialect::StablePrefix,
+    core: &str,
+) -> (usize, usize, usize) {
+    let mut by_name = std::collections::BTreeMap::new();
+    for t in &a.tools_json {
+        by_name.insert(tool_name(t), t.clone());
+    }
+    let core_entries: Vec<String> = crate::dialect::CORE_TOOLS
+        .iter()
+        .map(|n| {
+            by_name
+                .get(*n)
+                .cloned()
+                .unwrap_or_else(|| panic!("{label}: core tool `{n}` is not seated"))
+        })
+        .collect();
+    let core_tools_bytes = core_entries.join("\n").len();
+    let sys_common = common_prefix_len(&a.system, &b.system);
+    let tools_common = common_prefix_len(&a.tools_json.join("\n"), &b.tools_json.join("\n"));
+    let ra = rendered(a);
+    let rb = rendered(b);
+    let rendered_common = common_prefix_len(&ra, &rb);
+    println!(
+        "{label}: invariant_core={} system_common={} core_tools={} tools_common={} rendered_common={}",
+        core.len(),
+        sys_common,
+        core_tools_bytes,
+        tools_common,
+        rendered_common
+    );
+    (sys_common, tools_common, rendered_common)
+}
+
+fn check_capability_pair(
+    label: &str,
+    a: &letibot_dialect::StablePrefix,
+    b: &letibot_dialect::StablePrefix,
+    core: &str,
+) {
+    let names_a: Vec<String> = a.tools_json.iter().map(|t| tool_name(t)).collect();
+    let names_b: Vec<String> = b.tools_json.iter().map(|t| tool_name(t)).collect();
+    let core_n = crate::dialect::CORE_TOOLS.len();
+    let mut by_name = std::collections::BTreeMap::new();
+    for t in &a.tools_json {
+        by_name.insert(tool_name(t), t.clone());
+    }
+    let core_entries: Vec<String> = crate::dialect::CORE_TOOLS
+        .iter()
+        .map(|n| {
+            by_name
+                .get(*n)
+                .cloned()
+                .unwrap_or_else(|| panic!("{label}: core tool `{n}` is not seated"))
+        })
+        .collect();
+    let core_tools_bytes = core_entries.join("\n").len();
+    let sys_common = common_prefix_len(&a.system, &b.system);
+    let tools_common = common_prefix_len(&a.tools_json.join("\n"), &b.tools_json.join("\n"));
+    let ra = rendered(a);
+    let rb = rendered(b);
+    let rendered_common = common_prefix_len(&ra, &rb);
+    assert!(
+        names_a.len() >= core_n && names_b.len() >= core_n,
+        "{label}: too few tools seated"
+    );
+    assert_eq!(
+        &names_a[..core_n],
+        crate::dialect::CORE_TOOLS,
+        "{label}: core tools are not first in the prompt"
+    );
+    assert_eq!(
+        &names_b[..core_n],
+        crate::dialect::CORE_TOOLS,
+        "{label}: core tools are not first in the prompt"
+    );
+    assert_eq!(
+        &a.tools_json[..core_n],
+        &b.tools_json[..core_n],
+        "{label}: core tool bytes differ"
+    );
+    assert!(
+        a.system.starts_with(core) && b.system.starts_with(core),
+        "{label}: the invariant core is not the opening"
+    );
+    assert!(
+        sys_common >= core.len(),
+        "{label}: system common prefix {sys_common} < invariant core {}",
+        core.len()
+    );
+    assert!(
+        tools_common >= core_tools_bytes,
+        "{label}: tools common prefix {tools_common} < core tools {core_tools_bytes}"
+    );
+    assert!(
+        rendered_common >= core_tools_bytes,
+        "{label}: rendered common prefix {rendered_common} < core tools {core_tools_bytes}"
+    );
+}
+
+/// Sessions that differ only in a capability (web tools, transcript) or in the box's doors list
+/// still share the whole invariant core and every core tool's bytes.
+#[test]
+fn capability_and_box_differences_keep_the_invariant_core_and_core_tools_shared() {
+    let ws = Dir::new("cap-ws");
+    let store = Dir::new("cap-store");
+    let notes = Dir::new("cap-notes");
+    let fixtures = Dir::new("cap-box");
+    let db = store.path().join("sessions.db");
+    let door_a = fixtures.path().join("providers-a.toml");
+    let door_b = fixtures.path().join("providers-b.toml");
+    let head = "[provider.doora]\nprotocol = \"chat-completions\"\n\
+                url = \"http://127.0.0.1:9/v1/chat/completions\"\nkey = \"k\"\n\
+                model = \"m-door-a\"\nhosting = \"self\"\n";
+    std::fs::write(&door_a, head).expect("providers a");
+    std::fs::write(
+        &door_b,
+        format!(
+            "{head}\n[provider.doorb]\nprotocol = \"chat-completions\"\n\
+             url = \"http://127.0.0.1:10/v1/chat/completions\"\nkey = \"k\"\n\
+             model = \"m-door-b\"\nhosting = \"self\"\n"
+        ),
+    )
+    .expect("providers b");
+    let base = quiet_session(
+        ws.path(),
+        &db,
+        "s-cap-a",
+        &ws.path().join("scratch-a"),
+        notes.path(),
+        &door_a,
+    );
+    let other_box = quiet_session(
+        ws.path(),
+        &db,
+        "s-cap-b",
+        &ws.path().join("scratch-b"),
+        notes.path(),
+        &door_b,
+    );
+    let facts = base.cfg.seat_facts.clone().expect("seat facts at open");
+    let schemas = base.runtime.registry.schemas();
+    let base_prefix = composed_prefix(&base, &facts, &schemas);
+    assert_eq!(
+        base_prefix, base.prefix,
+        "the fixture composes the prompt the harness opened with"
+    );
+
+    let core: String = crate::config::INVARIANT_SECTIONS
+        .iter()
+        .filter_map(|n| crate::config::default_section(n, &facts))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+
+    let mut web_facts = facts.clone();
+    web_facts.tools.insert("web_search".into());
+    web_facts.tools.insert("web_fetch".into());
+    let mut web_schemas = schemas.clone();
+    web_schemas.push(letibot_tools::Tool::schema(
+        &letibot_tools::builtins::external::web::WebSearch::new(Arc::new(
+            letibot_tools::builtins::external::web::UnavailableSearch,
+        )),
+    ));
+    web_schemas.push(letibot_tools::Tool::schema(
+        &letibot_tools::builtins::external::web::WebFetch::new(Arc::new(
+            letibot_tools::builtins::external::web::UnavailableFetcher,
+        )),
+    ));
+    let web_prefix = composed_prefix(&base, &web_facts, &web_schemas);
+
+    let mut no_transcript_facts = facts.clone();
+    no_transcript_facts.tools.remove("transcript");
+    let no_transcript_schemas: Vec<_> = schemas
+        .iter()
+        .filter(|s| s.name != "transcript")
+        .cloned()
+        .collect();
+    let no_transcript_prefix = composed_prefix(&base, &no_transcript_facts, &no_transcript_schemas);
+
+    assert_eq!(
+        base.prefix.system, other_box.prefix.system,
+        "only the box's task description differs"
+    );
+    let other_prefix = composed_prefix(&other_box, &facts, &other_box.runtime.registry.schemas());
+    assert_eq!(
+        other_prefix, other_box.prefix,
+        "the other box composes what it opened with"
+    );
+    let pairs = [
+        ("web tools vs none", &base_prefix, &web_prefix),
+        ("transcript vs none", &base_prefix, &no_transcript_prefix),
+        ("different doors list", &base_prefix, &other_prefix),
+    ];
+    for (label, a, b) in pairs {
+        measure_capability_pair(label, a, b, &core);
+    }
+    for (label, a, b) in pairs {
+        check_capability_pair(label, a, b, &core);
+    }
+}

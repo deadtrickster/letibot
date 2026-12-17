@@ -970,19 +970,25 @@ impl AdjudicatorChoice {
     }
 }
 
+/// The sections every session gets whatever capabilities it seats: the invariant core of the
+/// prompt, before any capability-conditional text.
+pub const INVARIANT_SECTIONS: &[&str] = &["identity", "language", "tone"];
+
 /// The base system prompt, composed per seat. Every sentence is true for the seat that
 /// reads it: a section is a function of [`SeatFacts`], and one with nothing true to say is left out.
 /// Nothing volatile beyond the scratch path - one added `<env>` line once cost a full re-prefill.
+/// Invariant core first, then the capability-conditional block in a fixed order, then the
+/// session-volatile sections the tier builder moves after the shared prefix.
 pub const SECTION_NAMES: &[&str] = &[
     "identity",
     "language",
-    "tree",
+    "tone",
     "find_and_read",
     "edit_files",
-    "view",
-    "notes",
     "working",
-    "tone",
+    "notes",
+    "tree",
+    "view",
     "scratch",
 ];
 
