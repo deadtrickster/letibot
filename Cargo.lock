@@ -1933,7 +1933,9 @@ name = "letibot-websearch"
 version = "0.7.2"
 dependencies = [
  "letibot-config-ref",
+ "letibot-metrics",
  "letibot-paths",
+ "letibot-provider",
  "letibot-tools",
  "serde",
  "serde_json",

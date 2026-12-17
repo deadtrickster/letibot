@@ -1,12 +1,55 @@
-//! Brave Search behind `web_search`, in its own crate so `letibot-tools` stays free of sockets and
-//! TLS. The key is `--brave-key`, `$BRAVE_API_KEY` or `[brave] key` in providers.toml; a missing one
-//! refuses at attach naming all three. No fetching, no caching, and only `web.results` is read.
+//! Brave and DeepSeek Search behind `web_search`, in their own crate so `letibot-tools` stays
+//! free of sockets and TLS. No fetching, no caching; each source's own answer is read.
 
-use std::time::Duration;
+mod blend;
+mod deepseek;
 
+pub use blend::{Mode, Router, SearchConfig, Source, any_key_available, assemble, attach};
+pub use deepseek::{DEEPSEEK_ENDPOINT, DeepSeek};
+
+use std::time::{Duration, Instant};
+
+use letibot_metrics::{Event, kind};
 use letibot_tools::builtins::external::web::{
-    SearchError, SearchHit, SearchProvider, SearchQuery, SearchResults,
+    SearchError, SearchHit, SearchProvider, SearchQuery, SearchRange, SearchResults,
 };
+
+/// Source labels on a merged hit.
+pub const SOURCE_BRAVE: &str = "brave";
+pub const SOURCE_DEEPSEEK: &str = "deepseek";
+pub const SOURCE_BOTH: &str = "both";
+
+/// DeepSeek bills $0.75 per 1,000 successful non-empty requests: 750 micro-USD per call.
+pub const DEEPSEEK_COST_MICROS_USD: u64 = 750;
+
+pub(crate) fn emit_search_call(
+    source: &str,
+    started: Instant,
+    result: &Result<SearchResults, SearchError>,
+    cost_micros: Option<u64>,
+) {
+    if !letibot_metrics::enabled() {
+        return;
+    }
+    let (outcome, hits, considered) = match result {
+        Ok(r) => (
+            if r.hits.is_empty() { "empty" } else { "ok" },
+            r.hits.len() as u64,
+            r.considered as u64,
+        ),
+        Err(SearchError::Refused(_)) => ("refused", 0, 0),
+        Err(SearchError::Transport(_)) => ("transport", 0, 0),
+        Err(SearchError::NotAttached(_)) => ("not_attached", 0, 0),
+    };
+    Event::new(kind::SEARCH_CALL)
+        .dur(started.elapsed().as_millis() as u64)
+        .name(source)
+        .outcome(outcome)
+        .n1(hits)
+        .n2(considered)
+        .attr_opt("cost_micros_usd", cost_micros)
+        .emit();
+}
 
 /// Brave's web-search endpoint.
 pub const ENDPOINT: &str = "https://api.search.brave.com/res/v1/web/search";
@@ -151,6 +194,31 @@ impl Brave {
 
 impl SearchProvider for Brave {
     fn search(&self, query: &SearchQuery) -> Result<SearchResults, SearchError> {
+        self.search_in(query, &SearchRange::default())
+    }
+
+    fn search_in(
+        &self,
+        query: &SearchQuery,
+        range: &SearchRange,
+    ) -> Result<SearchResults, SearchError> {
+        let started = Instant::now();
+        let result = self.fetch(query, range);
+        emit_search_call(SOURCE_BRAVE, started, &result, None);
+        result
+    }
+
+    fn describe(&self) -> String {
+        format!("Brave Search, key from {}", self.from)
+    }
+}
+
+impl Brave {
+    fn fetch(
+        &self,
+        query: &SearchQuery,
+        range: &SearchRange,
+    ) -> Result<SearchResults, SearchError> {
         // `site:` is Brave's own operator, and passing it through the query is what
         // the API documents. The tool has already clamped `max_results`.
         let q = match &query.site {
@@ -160,11 +228,37 @@ impl SearchProvider for Brave {
             _ => query.query.clone(),
         };
         let count = query.max_results.clamp(1, 20).to_string();
-        let resp = self
+        let since = range
+            .since
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let until = range
+            .until
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let freshness = match (since, until) {
+            (Some(s), Some(u)) => Some(format!("{s}to{u}")),
+            _ => None,
+        };
+        let mut notes = Vec::new();
+        if freshness.is_none() && (since.is_some() || until.is_some()) {
+            notes.push(
+                "Brave Search cannot apply an open-ended since/until bound; its freshness \
+                 filter was not set"
+                    .to_string(),
+            );
+        }
+        let mut req = self
             .agent
             .get(&self.endpoint)
             .query("q", &q)
-            .query("count", &count)
+            .query("count", &count);
+        if let Some(freshness) = &freshness {
+            req = req.query("freshness", freshness);
+        }
+        let resp = req
             .header("Accept", "application/json")
             .header("X-Subscription-Token", &self.key)
             .call();
@@ -218,6 +312,7 @@ impl SearchProvider for Brave {
                     title: text_of(r.get("title")),
                     url,
                     snippet: text_of(r.get("description")),
+                    source: SOURCE_BRAVE.into(),
                 })
             })
             .take(query.max_results)
@@ -237,17 +332,14 @@ impl SearchProvider for Brave {
             considered,
             provider: "Brave Search".into(),
             rewritten_query: rewritten,
+            notes,
         })
-    }
-
-    fn describe(&self) -> String {
-        format!("Brave Search, key from {}", self.from)
     }
 }
 
 /// Brave's snippets carry `<strong>` around the matched terms. They are prompt
 /// bytes in a tool result, not markup anybody renders, so they come out.
-fn text_of(v: Option<&serde_json::Value>) -> String {
+pub(crate) fn text_of(v: Option<&serde_json::Value>) -> String {
     let raw = v.and_then(|v| v.as_str()).unwrap_or("");
     let mut out = String::with_capacity(raw.len());
     let mut in_tag = false;

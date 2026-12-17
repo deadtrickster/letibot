@@ -101,6 +101,7 @@ not in `n1/n2/n3` is in `attrs`.
 | `warm` | model | `warm`, `cancelled`, `failed` | prompt / cached / output | door, cost_micros_usd |
 | `tool.call` | tool | the outcome's own tag: `ok`, `abstained`, `backgrounded`, … | inline bytes / full bytes / peak KiB | cap_kib, oom_kills, repairs, edit, spilled |
 | `web_fetch.fallback` | `deepseek` | `ok`, `failed` | 1 call / - / - | status, cost_micros_usd |
+| `search.call` | search source: `brave`, `deepseek` | `ok`, `empty`, `refused`, `transport` | hits / considered | cost_micros_usd (DeepSeek: $0.75 per 1,000 billable calls) |
 | `delivery` | `job`, `child`, `monitor` | `immediate`, `batched`, `starved`, `idle` | batch size / rounds run | rule, handle, mid_turn, door |
 | `wake` | first cause: `queue`, `monitor`, `result`, `due`, `held`, `none` | `ran`, `empty` | notices gathered | causes, each count |
 | `nag` | `plan-check` | `sent` | - | row, row_status, operator_row |

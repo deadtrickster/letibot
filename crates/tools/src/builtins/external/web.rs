@@ -30,6 +30,8 @@ pub struct SearchHit {
     pub title: String,
     pub url: String,
     pub snippet: String,
+    /// `brave`, `deepseek`, or `both` when two sources found the same page.
+    pub source: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +45,21 @@ pub struct SearchResults {
     pub provider: String,
     /// Set when the provider searched for something other than what was asked.
     pub rewritten_query: Option<String>,
+    /// One-line notes about the search itself, such as a source that failed.
+    pub notes: Vec<String>,
+}
+
+/// Optional publication-time bounds, each a `YYYY-MM-DD` date, inclusive.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SearchRange {
+    pub since: Option<String>,
+    pub until: Option<String>,
+}
+
+impl SearchRange {
+    pub fn is_empty(&self) -> bool {
+        self.since.is_none() && self.until.is_none()
+    }
 }
 
 #[derive(Debug)]
@@ -59,6 +76,23 @@ pub enum SearchError {
 /// The seam a search provider attaches through.
 pub trait SearchProvider: Send + Sync {
     fn search(&self, query: &SearchQuery) -> Result<SearchResults, SearchError>;
+
+    /// Search with optional publication-time bounds. A provider that cannot apply
+    /// a bound says so in `notes` rather than silently ignoring it.
+    fn search_in(
+        &self,
+        query: &SearchQuery,
+        range: &SearchRange,
+    ) -> Result<SearchResults, SearchError> {
+        let mut r = self.search(query)?;
+        if !range.is_empty() {
+            r.notes.push(format!(
+                "{} does not honour a since/until range; it was ignored",
+                self.describe()
+            ));
+        }
+        Ok(r)
+    }
 
     /// For `EXPLAIN` and the startup banner: what is behind this tool in this
     /// session. A string beginning `none` means nothing is, and
@@ -112,19 +146,23 @@ impl Tool for WebSearch {
     fn schema(&self) -> ToolSchema {
         ToolSchema::new(
             "web_search",
-            "Search the web and get back ranked results, each with the address it came \
-             from. Give `query` in the words you would type into a search box; \
-             optionally `max_results`, or `site` to restrict the search to one host. \
-             What comes back is snippets chosen by the search service, not pages — to \
-             read a page, pass its address to `web_fetch`. A search that matches \
-             nothing returns no result rather than an empty list, and a search with \
-             nothing attached behind it says so instead of answering.",
+            "Search the web and get back ranked results, each with title, URL, \
+             snippet and the engine(s) that found it. Give `query` in the words you \
+             would type; operators are sent verbatim. Both engines honour \"exact \
+             phrase\" (exact), site:host (one host), -term (exclude), lang:xx \
+             (language); Brave also filetype:ext (file type), intitle:word (title), \
+             inbody:word (body) and uppercase AND/OR/NOT; DeepSeek also -site:host \
+             (exclude host), after:DATE and before:DATE (recency). Narrow with \
+             `site`, `since` and `until` (YYYY-MM-DD); `max_results` caps hits. \
+             Snippets are not pages — use `web_fetch` on a URL to read one. A search \
+             that matches nothing abstains; an unattached search says so.",
             serde_json::json!({
                 "type": "object",
                 "properties": {
                     "query": {
                         "type": "string",
-                        "description": "What to search for, in the words you would type."
+                        "description": "What to search for, in the words you would type; \
+                                        search operators go here verbatim."
                     },
                     "max_results": {
                         "type": "integer",
@@ -136,6 +174,16 @@ impl Tool for WebSearch {
                         "type": "string",
                         "description": "A single host to restrict the search to. Omit to \
                                         search everywhere."
+                    },
+                    "since": {
+                        "type": "string",
+                        "description": "Only pages published on or after this date, \
+                                        YYYY-MM-DD."
+                    },
+                    "until": {
+                        "type": "string",
+                        "description": "Only pages published on or before this date, \
+                                        YYYY-MM-DD."
                     }
                 },
                 "required": ["query"]
@@ -195,9 +243,39 @@ impl Tool for WebSearch {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty()),
         };
+        let date_arg = |name: &str| -> Result<Option<String>, String> {
+            match args.get(name) {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(s)) if s.trim().is_empty() => Ok(None),
+                Some(Value::String(s)) if date_ok(s.trim()) => Ok(Some(s.trim().to_string())),
+                Some(Value::String(s)) => Err(format!("`{name}` is not a date: {s:?}")),
+                Some(_) => Err(format!("`{name}` is not a date string")),
+            }
+        };
+        let since = match date_arg("since") {
+            Ok(v) => v,
+            Err(why) => {
+                return Invocation::failed(why, "pass a `YYYY-MM-DD` date, or omit the argument.");
+            }
+        };
+        let until = match date_arg("until") {
+            Ok(v) => v,
+            Err(why) => {
+                return Invocation::failed(why, "pass a `YYYY-MM-DD` date, or omit the argument.");
+            }
+        };
+        if let (Some(s), Some(u)) = (&since, &until)
+            && s > u
+        {
+            return Invocation::failed(
+                format!("`since` {s} is after `until` {u}"),
+                "swap the dates, or omit one bound.",
+            );
+        }
+        let range = SearchRange { since, until };
         ctx.progress(format!("searching for {:?}", q.query));
 
-        match self.provider.search(&q) {
+        match self.provider.search_in(&q, &range) {
             Err(SearchError::NotAttached(na)) => {
                 let mut inv = na.invocation();
                 inv.notes = notes;
@@ -224,8 +302,28 @@ impl Tool for WebSearch {
     }
 }
 
+fn date_ok(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    let digits = b.iter().enumerate().all(|(i, c)| {
+        if i == 4 || i == 7 {
+            *c == b'-'
+        } else {
+            c.is_ascii_digit()
+        }
+    });
+    if !digits {
+        return false;
+    }
+    let month: u8 = s[5..7].parse().unwrap_or(0);
+    let day: u8 = s[8..10].parse().unwrap_or(0);
+    (1..=12).contains(&month) && (1..=31).contains(&day)
+}
+
 fn render_results(call_id: &str, q: &SearchQuery, r: SearchResults) -> Invocation {
-    let mut notes = Vec::new();
+    let mut notes = r.notes.clone();
     if let Some(rewritten) = &r.rewritten_query {
         // The same sentence `retrieval` prints for the same reason.
         notes.push(format!(
@@ -261,6 +359,9 @@ fn render_results(call_id: &str, q: &SearchQuery, r: SearchResults) -> Invocatio
     let mut listing = String::new();
     for (i, h) in r.hits.iter().enumerate() {
         listing.push_str(&format!("{}. {}\n   {}\n", i + 1, h.title.trim(), h.url));
+        if !h.source.trim().is_empty() {
+            listing.push_str(&format!("   source: {}\n", h.source.trim()));
+        }
         if !h.snippet.trim().is_empty() {
             listing.push_str(&format!("   {}\n", h.snippet.trim()));
         }

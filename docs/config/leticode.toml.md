@@ -124,6 +124,15 @@ A round's adjacent read-class calls (`read`, `grep`, `glob` and the rest whose s
 | `parallel` | bool | true | both, project wins | run a round's adjacent reads at once; false runs every call of the round one at a time |
 | `todo_write_partial` | bool | true | both, project wins | a `todo_write` with bad entries keeps the good rows and names the bad ones by index; false refuses the whole call |
 
+## `[web_search]`
+
+Which search sources `web_search` may query, in tiebreak-priority order. `mode = "blend"` asks every available source in parallel under one overall deadline and merges results (overlaps first, URL-normalised dedupe, each hit saying brave/deepseek/both; one source failing still returns the other with a note). `mode = "fallback"` asks the next source only when the first fails or returns nothing. Keys are the Brave key ($BRAVE_API_KEY / [brave]) and the DeepSeek provider key ($DEEPSEEK_API_KEY / [deepseek]); one key uses that source alone. Project over user, per key.
+
+| key | type | default | level | meaning |
+|---|---|---|---|---|
+| `sources` | list of brave \| deepseek | ["brave", "deepseek"] | both, project wins | search sources allowed, first is tiebreak priority |
+| `mode` | blend \| fallback | blend | both, project wins | query all available sources in parallel, or ask the next only when one fails or returns nothing |
+
 ## `[output]`
 
 Over either cap a tool result keeps its head and tail inline and one seam line naming the read_spill locator for the middle. The middle is kept on disk per project and survives a restart. A tool's own tighter cap still applies; --spill-inline wins over inline_bytes and --spill-lines over inline_lines, --spill-dir moves the store, `letibot holds` lists it there, and an older daemon's per-session spills under it are still read.

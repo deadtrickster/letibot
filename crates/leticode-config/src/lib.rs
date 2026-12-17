@@ -476,6 +476,8 @@ pub struct LeticodeConfig {
     /// The `[web_fetch]` table: whether curl failures fall back to DeepSeek's Fetch API, and
     /// which path is preferred. See [`WebFetchKeys`].
     pub web_fetch: WebFetchKeys,
+    /// The `[web_search]` table: sources in tiebreak order and blend or fallback mode.
+    pub web_search: WebSearchKeys,
     /// The `[exec]` table: the foreground threshold and whether passing it backgrounds.
     pub exec: ExecKeys,
     /// The `[output]` table: the inline cap every tool result falls under. See [`output_cap`].
@@ -2158,6 +2160,113 @@ fn browser_keys(value: &toml::Value) -> Result<BrowserKeys, String> {
         port: t.port,
         extension_id,
     })
+}
+
+/// `[web_search]` in a `leticode.toml`: which search sources `web_search` may query,
+/// in tiebreak-priority order, and whether both run in a blend or the second only on failure.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WebSearchKeys {
+    pub sources: Option<Vec<String>>,
+    pub mode: Option<WebSearchMode>,
+}
+
+impl WebSearchKeys {
+    fn overridden_by(&self, other: &WebSearchKeys) -> WebSearchKeys {
+        WebSearchKeys {
+            sources: other.sources.clone().or_else(|| self.sources.clone()),
+            mode: other.mode.or(self.mode),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebSearchMode {
+    Blend,
+    Fallback,
+}
+
+impl WebSearchMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            WebSearchMode::Blend => "blend",
+            WebSearchMode::Fallback => "fallback",
+        }
+    }
+}
+
+fn web_search_keys(
+    value: &toml::Value,
+    path: &Path,
+    text: &str,
+    user: bool,
+) -> Result<WebSearchKeys, String> {
+    let keys = "the keys are `sources` (a list of `brave` and `deepseek`, in tiebreak \
+                priority order) and `mode` (`blend` or `fallback`) ";
+    let table = table_at(value, path, text, "web_search", keys)?;
+    let mut out = WebSearchKeys::default();
+    for (key, v) in table {
+        let from = at(path, text, key, user);
+        match key.as_str() {
+            "sources" => {
+                let Some(items) = v.as_array() else {
+                    return Err(format!(
+                        "{from}: [web_search] sources is a list of `brave` and `deepseek`, not {}",
+                        kind_of(v)
+                    ));
+                };
+                if items.is_empty() {
+                    return Err(format!(
+                        "{from}: [web_search] sources is empty; name at least one of `brave` \
+                         and `deepseek`"
+                    ));
+                }
+                let mut sources: Vec<String> = Vec::new();
+                for item in items {
+                    let Some(s) = item.as_str() else {
+                        return Err(format!(
+                            "{from}: [web_search] sources holds {}, not a source name",
+                            kind_of(item)
+                        ));
+                    };
+                    let s = s.trim().to_ascii_lowercase();
+                    if !matches!(s.as_str(), "brave" | "deepseek") {
+                        return Err(format!(
+                            "{from}: [web_search] sources holds `{s}`; there are `brave` and \
+                             `deepseek`"
+                        ));
+                    }
+                    if sources.contains(&s) {
+                        return Err(format!("{from}: [web_search] sources names `{s}` twice"));
+                    }
+                    sources.push(s);
+                }
+                out.sources = Some(sources);
+            }
+            "mode" => {
+                let Some(s) = v.as_str() else {
+                    return Err(format!(
+                        "{from}: [web_search] mode is `blend` or `fallback`, not {}",
+                        kind_of(v)
+                    ));
+                };
+                out.mode = Some(match s.trim().to_ascii_lowercase().as_str() {
+                    "blend" => WebSearchMode::Blend,
+                    "fallback" => WebSearchMode::Fallback,
+                    other => {
+                        return Err(format!(
+                            "{from}: [web_search] mode `{other}` is not `blend` or `fallback`"
+                        ));
+                    }
+                });
+            }
+            other => {
+                return Err(format!(
+                    "{from}: [web_search] `{other}` is not a key; {keys}"
+                ));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// `[github]` in a `leticode.toml` - the two facts the reviewer seat needs before it may post.
@@ -3872,6 +3981,9 @@ impl LeticodeConfig {
             web_fetch: match &file.web_fetch {
                 Some(v) => web_fetch_keys(v, path, text, level == Level::User)?,
                 None => WebFetchKeys::default(),
+            web_search: match &file.web_search {
+                Some(v) => web_search_keys(v, path, text, level == Level::User)?,
+                None => WebSearchKeys::default(),
             },
             exec: match &file.exec {
                 Some(v) => exec_keys(v).map_err(|why| format!("{}: {why}", path.display()))?,
@@ -4146,6 +4258,7 @@ impl LeticodeConfig {
                 fallback: other.web_fetch.fallback.or(self.web_fetch.fallback),
                 prefer: other.web_fetch.prefer.or(self.web_fetch.prefer),
             },
+            web_search: self.web_search.overridden_by(&other.web_search),
             // The user's over the project's, the reverse of the models: see [`NotesKeys`].
             notes: NotesKeys {
                 repo: self.notes.repo.clone().or_else(|| other.notes.repo.clone()),
@@ -4767,6 +4880,9 @@ struct LeticodeConfigFile {
     /// The `[web_fetch]` table, see [`WebFetchKeys`].
     #[serde(default)]
     web_fetch: Option<toml::Value>,
+    /// The `[web_search]` table, see [`WebSearchKeys`].
+    #[serde(default)]
+    web_search: Option<toml::Value>,
     /// `[project] repository = false`, read by [`workspace`]; validated here so a wrong shape is
     /// refused with its line.
     #[serde(default)]

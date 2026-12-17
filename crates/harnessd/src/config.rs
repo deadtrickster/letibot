@@ -618,9 +618,8 @@ pub struct Config {
     /// The view grants kept in the store for this session and its review queue, read at open:
     /// `(path, writable, why)`, bound into the view before the first command runs.
     pub kept_views: Vec<(PathBuf, bool, String)>,
-    /// Which search provider is behind `web_search`, by name (`brave`), or `None` for the tool
-    /// that refuses. The key is deliberately not here: it is resolved at attach, so a secret
-    /// never rides in a struct that derives `Debug`.
+    /// Which search provider `web_search` gets, when the operator has not said. A configured
+    /// Brave or DeepSeek key is the opt-in, and `--web-search none` turns it off. No key is no tool.
     pub web_search: Option<String>,
     /// Whether `curl` egress is attached behind `web_fetch`. Off by default: a search provider is
     /// opted into by a key the operator placed in a file, while a page fetch reads whatever the
@@ -2021,9 +2020,11 @@ impl Config {
 /// Which search provider `web_search` gets, when the operator has not said. A configured key is
 /// the opt-in, and `--web-search none` turns it off. No key is no tool.
 fn default_web_search() -> Option<String> {
-    letibot_websearch::resolve_key(None)
-        .ok()
-        .map(|_| "brave".to_string())
+    if letibot_websearch::any_key_available() {
+        Some("auto".to_string())
+    } else {
+        None
+    }
 }
 
 /// The permission ruleset, last match wins: `~/.config/letibot/permission.json` (the seed until the
@@ -3272,7 +3273,7 @@ impl Config {
             } else {
                 "off".into()
             },
-            "$BRAVE_API_KEY / providers.toml",
+            "$BRAVE_API_KEY, $DEEPSEEK_API_KEY / providers.toml",
             "",
         ));
         out.push(row(

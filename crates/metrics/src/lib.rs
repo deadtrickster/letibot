@@ -29,6 +29,10 @@ pub mod kind {
     pub const WARM: &str = "warm";
     /// One tool call. `name` = tool; n = inline bytes / full bytes / memory peak KiB.
     pub const TOOL_CALL: &str = "tool.call";
+    /// One call to a search source behind `web_search`. `name` = source (`brave` or
+    /// `deepseek`); `outcome` = `ok` / `empty` / `refused` / `transport`; n1 = hits,
+    /// n2 = considered; `attrs.cost_micros_usd` where the source bills per call.
+    pub const SEARCH_CALL: &str = "search.call";
     /// A job's or a child's end reaching the model. `name` = what; `outcome` = how.
     pub const DELIVERY: &str = "delivery";
     /// A between-turns wake. `name` = the first cause; `outcome` = `ran` / `empty`.

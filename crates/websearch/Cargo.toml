@@ -8,6 +8,11 @@ repository.workspace = true
 
 [dependencies]
 letibot-paths.workspace = true
+# The one provider key reader for the DeepSeek account, so web search and the model
+# door resolve the same [deepseek] key rather than a second copy of that rule.
+letibot-provider.workspace = true
+# The event row that counts each source's calls and carries its cost.
+letibot-metrics.workspace = true
 # The `SearchProvider` seam this crate fills. The trait lives in `tools`; the
 # implementation lives here, so a TLS stack never enters the crate that is
 # otherwise a function of a call and a filesystem.

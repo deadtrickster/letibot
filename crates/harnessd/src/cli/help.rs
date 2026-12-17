@@ -284,9 +284,9 @@ pub(super) const FLAGS: &[Flag] = &[
     ),
     flag(
         &["--web-search"],
-        Some("NAME"),
-        "attach a provider behind `web_search` (`brave` is the one)",
-        None,
+        Some("auto|blend|fallback|brave|deepseek"),
+        "attach search behind `web_search` (`auto` uses the configured keys)",
+        Some("`[web_search]` in leticode.toml"),
     ),
     flag(
         &["--brave-key"],

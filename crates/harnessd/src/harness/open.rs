@@ -2546,19 +2546,52 @@ impl Harness {
         // operator attached it: a search provider is egress and a credential.
         let mut external = letibot_tools::ExternalBackends::unattached();
         if let Some(name) = cfg.web_search.as_deref() {
-            match name {
-                "brave" => match letibot_websearch::Brave::attach(None) {
-                    Ok(b) => external.search = std::sync::Arc::new(b),
-                    // Refuse at open, not at the first search: a 401 three seconds into a turn
-                    // names neither the key nor the file it is missing from.
-                    Err(why) => {
-                        return Err(HarnessError::Setup(format!("--web-search brave: {why}")));
-                    }
+            use letibot_websearch::{Mode, SearchConfig, Source};
+            let lect = &cfg.leticode.web_search;
+            let sources_for = |override_sources: Option<Vec<Source>>| -> Vec<Source> {
+                override_sources.unwrap_or_else(|| match &lect.sources {
+                    Some(v) => v.iter().filter_map(|s| Source::parse(s).ok()).collect(),
+                    None => SearchConfig::default().sources,
+                })
+            };
+            let lect_mode = match lect.mode {
+                Some(crate::leticode_config::WebSearchMode::Blend) => Some(Mode::Blend),
+                Some(crate::leticode_config::WebSearchMode::Fallback) => Some(Mode::Fallback),
+                None => None,
+            };
+            let config = match name {
+                "auto" => SearchConfig {
+                    sources: sources_for(None),
+                    mode: lect_mode.unwrap_or(Mode::Blend),
+                },
+                "blend" => SearchConfig {
+                    sources: sources_for(None),
+                    mode: Mode::Blend,
+                },
+                "fallback" => SearchConfig {
+                    sources: sources_for(None),
+                    mode: Mode::Fallback,
+                },
+                "brave" => SearchConfig {
+                    sources: vec![Source::Brave],
+                    mode: Mode::Blend,
+                },
+                "deepseek" => SearchConfig {
+                    sources: vec![Source::DeepSeek],
+                    mode: Mode::Blend,
                 },
                 other => {
                     return Err(HarnessError::Setup(format!(
-                        "--web-search {other}: this build has `brave`"
+                        "--web-search {other}: use auto, blend, fallback, brave or deepseek"
                     )));
+                }
+            };
+            match letibot_websearch::attach(&config) {
+                Ok(p) => external.search = p,
+                // Refuse at open, not at the first search: a 401 three seconds into a turn
+                // names neither the key nor the file it is missing from.
+                Err(why) => {
+                    return Err(HarnessError::Setup(format!("--web-search {name}: {why}")));
                 }
             }
         }
