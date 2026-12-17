@@ -652,7 +652,9 @@ impl Harness {
         let preset =
             letibot_provider::registry::lookup(&pc.name, self.cfg.providers_file.as_deref())
                 .map_err(HarnessError::Setup)?;
-        let file = letibot_provider::keys::config_file();
+        // The session's own file when it named one, so a key never lands in the box's file for a
+        // door that file does not carry.
+        let file = self.cfg.providers_file_path();
         if self.hub.deciding_heads().is_empty() {
             return Err(HarnessError::Setup(format!(
                 "no key for `{name}`, and no head is attached to ask for one. Set ${env}, or put \

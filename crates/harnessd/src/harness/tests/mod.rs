@@ -40,6 +40,84 @@ fn at_always_ask(cfg: &mut Config) {
     cfg.mode = letibot_tools::mode::Mode::ALWAYS_ASK;
 }
 
+/// A test's own box: its own HOME, XDG dirs, providers file and notes root, with the environment
+/// held under the one lock so a parallel test cannot move them. Every path the daemon resolves
+/// through `$HOME`, the XDG dirs or a live daemon's doors (providers, leticode, modes, roles, the
+/// store, the runtime scratch) is read from here, so the operator's box is out of reach.
+struct OwnBox {
+    _env: letibot_testenv::EnvGuard,
+    root: std::path::PathBuf,
+    providers: std::path::PathBuf,
+    notes: std::path::PathBuf,
+}
+
+impl OwnBox {
+    fn new(tag: &str, providers_body: &str) -> OwnBox {
+        let mut env = letibot_testenv::EnvGuard::lock();
+        let root = letibot_sessionlog::testing::scratch_root().join(format!(
+            "letibot-own-box-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let home = root.join("home");
+        let config = root.join("config");
+        let notes = root.join("notes");
+        for dir in [
+            home.clone(),
+            config.join("letibot"),
+            root.join("data"),
+            root.join("state"),
+            root.join("cache"),
+            root.join("runtime"),
+            notes.clone(),
+        ] {
+            std::fs::create_dir_all(&dir).expect("the fixture's own directory");
+        }
+        let providers = config.join("letibot").join("providers.toml");
+        std::fs::write(&providers, providers_body).expect("the fixture's providers");
+        // No door of a live daemon reaches into this test, and every path the config resolves is
+        // the fixture's own.
+        for door in letibot_testenv::doors() {
+            env.remove(&door);
+        }
+        env.set("HOME", &home);
+        env.set("XDG_CONFIG_HOME", &config);
+        env.set("XDG_DATA_HOME", root.join("data"));
+        env.set("XDG_STATE_HOME", root.join("state"));
+        env.set("XDG_CACHE_HOME", root.join("cache"));
+        env.set("XDG_RUNTIME_DIR", root.join("runtime"));
+        OwnBox {
+            _env: env,
+            root,
+            providers,
+            notes,
+        }
+    }
+
+    /// The workspace the session opens in, inside the fixture's own tree.
+    fn workspace(&self) -> &std::path::Path {
+        &self.root
+    }
+
+    fn providers(&self) -> &std::path::Path {
+        &self.providers
+    }
+
+    fn notes(&self) -> &std::path::Path {
+        &self.notes
+    }
+}
+
+impl Drop for OwnBox {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
 /// An ending the store has recorded and never marked delivered: the row a daemon that stopped
 /// leaves, the row a watcher's own settle writes, and the row a fork's re-arm reads.
 fn ended_in_the_store(h: &Harness, db: &std::path::Path, sid: &str, handle: &str, slug: &str) {

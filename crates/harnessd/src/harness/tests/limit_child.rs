@@ -3,42 +3,27 @@
 
 use super::*;
 
-struct Scratch(std::path::PathBuf);
-
-impl Scratch {
-    fn new(tag: &str) -> Self {
-        let p = letibot_sessionlog::testing::scratch_root().join(format!(
-            "{tag}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&p).unwrap();
-        Scratch(p)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+/// The fixture's own doors: two loopback stubs the test points at below, so no operator key or
+/// host is read and no dollar is spent. What the session opens with is this file, not the box's.
+const OWN_PROVIDERS: &str = "# The fixture's own providers.toml. Nothing here is the operator's file.\n\
+[glm]\nkey = \"sk-test\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nwindow = 131072\n\n\
+[deepseek]\nkey = \"sk-test\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nwindow = 131072\n";
 
 /// A child opened a second time comes back parked on the model whose limit it was waiting for,
 /// rather than unlimited and re-spending the refusal.
 #[test]
 fn a_childs_open_puts_back_the_park_and_the_model_its_row_holds() {
-    let dir = Scratch::new("child-park");
-    let path = dir.0.join("sessions.db");
+    let own = OwnBox::new("child-park", OWN_PROVIDERS);
+    let path = own.workspace().join("sessions.db");
     let open = |id: &str| {
-        let mut cfg = Config::for_this_box(&dir.0);
+        let mut cfg = Config::for_this_box(own.workspace());
         cfg.dialect = crate::Dialect::Qwen;
         cfg.store = Some(path.clone());
         cfg.session_id = id.into();
         cfg.parent_session_id = Some("s-parent".into());
         cfg.web_search = None;
+        cfg.notes_home = Some(own.notes().to_path_buf());
+        cfg.providers_file = Some(own.providers().to_path_buf());
         at_always_ask(&mut cfg);
         let parts = Parts::load(&cfg).expect("the tokeniser loads");
         Harness::open_with(
@@ -98,14 +83,16 @@ fn a_childs_open_puts_back_the_park_and_the_model_its_row_holds() {
 /// the operator's own switch is not "on X until then". A move the limit made still says so.
 #[test]
 fn only_a_move_a_limit_made_puts_the_old_model_on_the_row() {
-    let dir = Scratch::new("moved-row");
-    let path = dir.0.join("sessions.db");
-    let mut cfg = Config::for_this_box(&dir.0);
+    let own = OwnBox::new("moved-row", OWN_PROVIDERS);
+    let path = own.workspace().join("sessions.db");
+    let mut cfg = Config::for_this_box(own.workspace());
     cfg.dialect = crate::Dialect::Qwen;
-    cfg.store = Some(path.clone());
+    cfg.store = Some(path);
     cfg.session_id = "s-moved".into();
     cfg.parent_session_id = Some("s-parent".into());
     cfg.web_search = None;
+    cfg.notes_home = Some(own.notes().to_path_buf());
+    cfg.providers_file = Some(own.providers().to_path_buf());
     at_always_ask(&mut cfg);
     let parts = Parts::load(&cfg).expect("the tokeniser loads");
     let mut h = Harness::open_with(
@@ -208,7 +195,13 @@ fn loopback_stub(head: &str, body: &str) -> (u16, std::sync::Arc<std::sync::atom
 fn a_child_that_asks_for_limit_switch_follows_the_fallback_and_answers() {
     use letibot_tools::builtins::task::{Placement, TaskRunner as _, TaskSpec, TaskStatus};
     use std::sync::atomic::Ordering;
-    let dir = Scratch::new("child-switch");
+    // The gatekeeper seat is seated on a confined execution backend, which needs a cgroup tree.
+    let Some(_) = letibot_tokencore::apparatus::present(
+        "a process-lifetime tree (cgroup v2; process groups on macOS)",
+        letibot_tools::host_tree().is_ok(),
+    ) else {
+        return;
+    };
     let limit = "Weekly/Monthly Limit Exhausted. Your limit will reset at 2030-01-01 \
                  00:00:00. (1310)";
     let refuse = format!("{{\"error\":{{\"message\":\"{limit}\",\"code\":\"1310\"}}}}");
@@ -228,19 +221,18 @@ fn a_child_that_asks_for_limit_switch_follows_the_fallback_and_answers() {
         "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
         answer,
     );
-    let providers = dir.0.join("providers.toml");
-    std::fs::write(
-        &providers,
-        format!(
+    let own = OwnBox::new(
+        "child-switch",
+        &format!(
             "[glm]\nkey = \"sk-test\"\nurl = \"http://127.0.0.1:{glm_port}/v1/chat/completions\"\nwindow = 131072\n\n\
              [deepseek]\nkey = \"sk-test\"\nurl = \"http://127.0.0.1:{ds_port}/v1/chat/completions\"\nwindow = 131072\n"
         ),
-    )
-    .expect("the fixture's providers");
-    let mut base = Config::for_this_box(&dir.0);
+    );
+    let mut base = Config::for_this_box(own.workspace());
     at_always_ask(&mut base);
     base.session_id = "s-gatekeeper".into();
-    base.providers_file = Some(providers);
+    base.notes_home = Some(own.notes().to_path_buf());
+    base.providers_file = Some(own.providers().to_path_buf());
     base.on_limit = crate::leticode_config::OnLimit::Wait;
     base.wait_if_within = std::time::Duration::from_secs(45 * 60);
     base.fallback = vec!["deepseek/deepseek-flash".into()];

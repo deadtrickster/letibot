@@ -17,13 +17,13 @@ use crate::config::{Config, Seat};
 /// Read per open and per spawn, never cached, so a file edited between two children is in force
 /// for the second.
 pub fn table(cfg: &Config) -> Profiles {
-    Profiles::load(&cfg.workspace, config_dir().as_deref())
+    Profiles::load(&cfg.workspace, config_dir(cfg).as_deref())
 }
 
-/// `~/.config/letibot`, where the operator's own roles live beside `providers.toml`.
-fn config_dir() -> Option<PathBuf> {
-    let file = letibot_provider::keys::config_file();
-    file.parent().map(|p| p.to_path_buf())
+/// `~/.config/letibot`, where the operator's own roles live beside `providers.toml` - beside the
+/// session's own file when `providers_file` names one, so an explicit file moves its roles too.
+fn config_dir(cfg: &Config) -> Option<PathBuf> {
+    cfg.providers_file_path().parent().map(|p| p.to_path_buf())
 }
 
 /// The profile a name resolves to: a file this box has, or, for a seat's own name or alias (`m1`,
@@ -259,5 +259,38 @@ mod tests {
         assert_eq!(profile.name, "orchestrator");
         assert!(profile.overlay.is_empty());
         assert!(overlay(None, None).is_none());
+    }
+
+    /// The roles are read beside the session's own providers file when one is named: an explicit
+    /// file must not fall back to the box's `~/.config/letibot/roles`.
+    #[test]
+    fn roles_come_from_beside_the_sessions_own_providers_file() {
+        let dir = letibot_sessionlog::testing::scratch_root().join(format!(
+            "letibot-profiles-own-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let roles = dir.join("roles");
+        std::fs::create_dir_all(&roles).expect("a roles directory");
+        std::fs::write(
+            roles.join("reviewer.md"),
+            "---\nseat: coder\ndescription: the fixture's own reviewer\n---\nFIXTURE REVIEWER\n",
+        )
+        .expect("the fixture's role");
+        let providers = dir.join("providers.toml");
+        std::fs::write(&providers, "# the fixture's own file\n").expect("the fixture's providers");
+        let mut cfg = a_config();
+        cfg.providers_file = Some(providers);
+        let table = table(&cfg);
+        let row = resolve(&table, "reviewer").expect("the fixture's role resolves");
+        assert!(
+            row.overlay.contains("FIXTURE REVIEWER"),
+            "{:?}",
+            row.overlay
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

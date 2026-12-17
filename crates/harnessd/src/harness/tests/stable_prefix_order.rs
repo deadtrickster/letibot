@@ -108,6 +108,7 @@ fn open_capturing(
     id: &str,
     scratch: &std::path::Path,
     notes_home: &std::path::Path,
+    providers_file: &std::path::Path,
 ) -> (Harness, Captured) {
     let mut cfg = Config::for_this_box(workspace);
     cfg.dialect = crate::dialect::Dialect::Qwen;
@@ -117,6 +118,7 @@ fn open_capturing(
     cfg.session_id = id.into();
     cfg.session_scratch = Some(scratch.to_path_buf());
     cfg.notes_home = Some(notes_home.to_path_buf());
+    cfg.providers_file = Some(providers_file.to_path_buf());
     cfg.seat = crate::config::Seat::Coder;
     cfg.allow_bash = true;
     cfg.seat_overlay = Some(crate::config::SeatOverlay::default());
@@ -153,17 +155,26 @@ fn big_agents() -> String {
 /// notes lines appear only after it.
 #[test]
 fn two_worktrees_share_the_prefix_through_tier_two_and_differ_only_late() {
+    let Some(_) = letibot_tokencore::apparatus::present(
+        "a process-lifetime tree (cgroup v2; process groups on macOS)",
+        letibot_tools::host_tree().is_ok(),
+    ) else {
+        return;
+    };
+    let own = OwnBox::new(
+        "stable-order-two",
+        "# The fixture's own providers.toml. Nothing here is the operator's file.\n",
+    );
     let a = Dir::new("wt-a");
     let b = Dir::new("wt-b");
     let store = Dir::new("store");
-    let notes = Dir::new("notes");
     let db = store.path().join("sessions.db");
     for (dir, scratch, id) in [
         (a.path(), a.path().join("scratch"), "s-order-a"),
         (b.path(), b.path().join("scratch"), "s-order-b"),
     ] {
         std::fs::write(dir.join("AGENTS.md"), big_agents()).unwrap();
-        let pnotes = project_notes_for(dir, notes.path());
+        let pnotes = project_notes_for(dir, own.notes());
         std::fs::create_dir_all(&pnotes).unwrap();
         std::fs::write(
             pnotes.join("shared-note.md"),
@@ -178,14 +189,16 @@ fn two_worktrees_share_the_prefix_through_tier_two_and_differ_only_late() {
         &db,
         "s-order-a",
         &a.path().join("scratch"),
-        notes.path(),
+        own.notes(),
+        own.providers(),
     );
     let (hb, cb) = open_capturing(
         b.path(),
         &db,
         "s-order-b",
         &b.path().join("scratch"),
-        notes.path(),
+        own.notes(),
+        own.providers(),
     );
 
     assert_eq!(
@@ -264,12 +277,21 @@ fn two_worktrees_share_the_prefix_through_tier_two_and_differ_only_late() {
 /// stable_prefix id stay the same.
 #[test]
 fn a_new_note_changes_nothing_before_tier_three() {
+    let Some(_) = letibot_tokencore::apparatus::present(
+        "a process-lifetime tree (cgroup v2; process groups on macOS)",
+        letibot_tools::host_tree().is_ok(),
+    ) else {
+        return;
+    };
+    let own = OwnBox::new(
+        "stable-order-note",
+        "# The fixture's own providers.toml. Nothing here is the operator's file.\n",
+    );
     let ws = Dir::new("ws-note");
     let store = Dir::new("store-note");
-    let notes = Dir::new("notes-note");
     let db = store.path().join("sessions.db");
     std::fs::write(ws.path().join("AGENTS.md"), big_agents()).unwrap();
-    let pnotes = project_notes_for(ws.path(), notes.path());
+    let pnotes = project_notes_for(ws.path(), own.notes());
     std::fs::create_dir_all(&pnotes).unwrap();
     std::fs::write(pnotes.join("note-one.md"), "# One\n\nfirst note.\n").unwrap();
 
@@ -278,7 +300,8 @@ fn a_new_note_changes_nothing_before_tier_three() {
         &db,
         "s-note-one",
         &ws.path().join("scratch-1"),
-        notes.path(),
+        own.notes(),
+        own.providers(),
     );
     std::fs::write(pnotes.join("note-two.md"), "# Two\n\nsecond note.\n").unwrap();
     let (h2, c2) = open_capturing(
@@ -286,7 +309,8 @@ fn a_new_note_changes_nothing_before_tier_three() {
         &db,
         "s-note-two",
         &ws.path().join("scratch-2"),
-        notes.path(),
+        own.notes(),
+        own.providers(),
     );
 
     assert_eq!(
