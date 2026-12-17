@@ -136,6 +136,23 @@ impl Profile {
     }
 }
 
+/// The keys a role profile's frontmatter may hold, with what each says. It sits beside the
+/// parser so `config explain` answers a role key that is not a config key from the same list.
+pub const PROFILE_KEYS: &[(&str, &str)] = &[
+    (
+        "name",
+        "the file's stem, which the file may repeat but not change",
+    ),
+    ("description", "the one line the `task` tool lists"),
+    ("purpose", "alias of `description`"),
+    ("seat", "which seat this profile is seated on"),
+    ("tools", "a filter over the seat's own tool table"),
+    ("access", "a permission narrowing below the seat's"),
+    ("model", "the model this role runs on"),
+    ("subagents", "the profiles this role may start"),
+    ("guidance", "directories whose AGENTS.md the role is handed"),
+];
+
 /// One `roles/*.md`, parsed. `Err` is a file that cannot be a role, by name: a malformed profile is
 /// SAID where it is asked for, never loaded half-way and never silently dropped.
 pub fn from_text(name: &str, text: &str, source: ProfileSource) -> Result<Profile, String> {
@@ -178,7 +195,19 @@ pub fn from_text(name: &str, text: &str, source: ProfileSource) -> Result<Profil
             continue;
         };
         let value = value.trim();
-        match key.trim() {
+        let key = key.trim();
+        if !key.is_empty() && !PROFILE_KEYS.iter().any(|(k, _)| *k == key) {
+            let keys = PROFILE_KEYS
+                .iter()
+                .map(|(k, _)| *k)
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(format!(
+                "`{name}` has `{key}:`, which is not a profile key. The keys are {keys}, and then \
+                 the overlay body"
+            ));
+        }
+        match key {
             // The stem is the name, so a file that disagrees with itself is refused rather than
             // resolving under two names - the trap a rename leaves behind.
             "name" if !value.is_empty() && unquote(value) != name => {
@@ -217,15 +246,6 @@ pub fn from_text(name: &str, text: &str, source: ProfileSource) -> Result<Profil
                 } else {
                     profile.guidance = list;
                 }
-            }
-            // An unknown key is a typo in a policy, and a policy that half-lands is the failure
-            // this file exists to prevent.
-            other if !other.is_empty() => {
-                return Err(format!(
-                    "`{name}` has `{other}:`, which is not a profile key. The keys are name, \
-                     description, seat, tools, access, model, subagents, guidance, and then the \
-                     overlay body"
-                ));
             }
             _ => {}
         }

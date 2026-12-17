@@ -225,3 +225,41 @@ fn explain_reads_the_reference_and_not_a_file() {
         .expect_err("no such key");
     assert!(e.contains("no key of"), "{e}");
 }
+
+/// A dotted path whose section exists lists that section's real keys, and a leaf that lives in a
+/// skill's heading points at the skill's own file instead of a dead end.
+#[test]
+fn explain_skills_when_names_the_section_keys_and_the_skill_frontmatter() {
+    let dir = temp("skills-when");
+    let desk = SessionConfig::at(&dir);
+    let e = desk
+        .explain(None, Some("skills.when"))
+        .expect_err("skills.when is no config key");
+    for key in ["pin", "never_offer", "hide", "offer_children"] {
+        assert!(e.contains(key), "[skills] key {key} missing: {e}");
+    }
+    assert!(e.contains("SKILL.md"), "{e}");
+    assert!(e.contains("frontmatter"), "{e}");
+    assert!(e.contains("when_to_use"), "{e}");
+}
+
+/// A typo of a real key is answered with the nearest key, not with what to read next.
+#[test]
+fn explain_a_near_miss_suggests_the_real_key() {
+    let dir = temp("near-miss");
+    let desk = SessionConfig::at(&dir);
+    let e = desk
+        .explain(None, Some("queue.reviewer"))
+        .expect_err("no such key");
+    assert!(
+        e.contains("did you mean") && e.contains("`queue.reviewers`"),
+        "{e}"
+    );
+    let e = desk
+        .explain(None, Some("queue.gate_poll"))
+        .expect_err("a prefix is a near miss too");
+    assert!(
+        e.contains("did you mean") && e.contains("`queue.gate_poll_seconds`"),
+        "{e}"
+    );
+}

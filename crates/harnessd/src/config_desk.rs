@@ -191,11 +191,11 @@ impl ConfigDesk for SessionConfig {
             }
         }
         if hits.is_empty() {
-            return Err(format!(
-                "no key of {} is called `{word}`. `config explain` with no arguments lists the \
-                 files; `config explain` with a `file` lists every key that file has",
-                file.unwrap_or("any letibot config file")
-            ));
+            let only = match file {
+                Some(name) => Some(file_for(name)?),
+                None => None,
+            };
+            return Err(unknown_key_answer(file, word, only));
         }
         let mut out = String::new();
         for h in &hits {
@@ -319,6 +319,150 @@ impl ConfigDesk for SessionConfig {
             mode: Some(mode),
         })
     }
+}
+
+/// A key the reference does not have, answered with the section it names, a key that lives in a
+/// skill or role file instead, and the nearest real keys by prefix or edit distance.
+fn unknown_key_answer(file: Option<&str>, word: &str, only: Option<&'static cref::File>) -> String {
+    let mut out = format!(
+        "no key of {} is called `{word}`.",
+        file.unwrap_or("any letibot config file")
+    );
+    let sections = cref::lookup::sections(word, only);
+    for s in &sections {
+        if s.table.path.contains('<') {
+            continue;
+        }
+        let keys: Vec<&cref::Key> = s
+            .table
+            .keys
+            .iter()
+            .filter(|k| !k.key.starts_with('<'))
+            .collect();
+        if keys.is_empty() {
+            continue;
+        }
+        if keys.len() <= 8 {
+            out.push_str(&format!("\n`{}` [{}] has:", s.file.name, s.table.path));
+            for k in keys {
+                out.push_str(&format!("\n  {} — {}", k.key, short_meaning(k.meaning)));
+            }
+        } else {
+            let names = keys.iter().map(|k| k.key).collect::<Vec<_>>().join(", ");
+            out.push_str(&format!(
+                "\n`{}` [{}] has {} keys: {names}. `config explain` with file \"{}\" lists each with what it decides",
+                s.file.name,
+                s.table.path,
+                keys.len(),
+                s.file.name
+            ));
+        }
+    }
+    for s in &sections {
+        if !s.table.path.contains('<') {
+            continue;
+        }
+        let names = s
+            .table
+            .keys
+            .iter()
+            .map(|k| k.key)
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!(
+            "\n`{}` [{}] has: {names}",
+            s.file.name, s.table.path
+        ));
+    }
+    let hint = elsewhere(word);
+    if let Some(hint) = &hint {
+        out.push('\n');
+        out.push_str(hint);
+    }
+    let near: Vec<cref::lookup::Hit> = cref::lookup::near(word, only, 3)
+        .into_iter()
+        .filter(|h| {
+            !(h.table.path.contains('<')
+                && sections
+                    .iter()
+                    .any(|s| s.file.name == h.file.name && s.table.path == h.table.path))
+        })
+        .collect();
+    if !near.is_empty() {
+        let names = near
+            .iter()
+            .map(|h| {
+                let path = if h.table.path.is_empty() {
+                    h.key.key.to_string()
+                } else {
+                    format!("{}.{}", h.table.path, h.key.key)
+                };
+                format!("`{path}` ({} [{}])", h.file.name, h.table.path)
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push_str(&format!("\ndid you mean {names}?"));
+    }
+    if sections.is_empty() && near.is_empty() && hint.is_none() {
+        out.push_str(
+            " `config explain` with no arguments lists the files; `config explain` with a `file` \
+             lists every key that file has. ",
+        );
+    }
+    out.trim_end().to_string()
+}
+
+/// The first clause of a key's meaning, bounded so one long paragraph does not bury the list.
+fn short_meaning(meaning: &str) -> String {
+    let head = meaning.split(';').next().unwrap_or(meaning).trim();
+    let head = head.split_once(". ").map(|(s, _)| s).unwrap_or(head);
+    if head.chars().count() <= 88 {
+        head.to_string()
+    } else {
+        format!("{}…", head.chars().take(87).collect::<String>())
+    }
+}
+
+/// A key that lives in a skill, role or note file instead of a config file, and how to read it.
+fn elsewhere(word: &str) -> Option<String> {
+    let leaf = word.rsplit('.').next().unwrap_or(word);
+    let lc = leaf.to_ascii_lowercase();
+    let skill = letibot_tools::builtins::skill::FRONTMATTER_KEYS;
+    if let Some((_, what)) = skill.iter().find(|(k, _)| *k == lc.as_str()) {
+        return Some(format!(
+            "`{leaf}` is a SKILL.md frontmatter key ({what}), not a config key: read the skill's own \
+             SKILL.md; leticode.toml [skills] sets pin, never_offer, hide and offer_children, and \
+             [skills.when.<name>] overrides a skill's requires/unless/command."
+        ));
+    }
+    if lc.chars().count() >= 3
+        && let Some((key, what)) = skill.iter().find(|(k, _)| k.starts_with(lc.as_str()))
+    {
+        return Some(format!(
+            "`{leaf}` is a SKILL.md frontmatter key, not a config key: a skill's frontmatter uses \
+             `{key}` ({what}) with requires, unless and disable-model-invocation; read the skill's \
+             own SKILL.md; leticode.toml [skills.when.<name>] overrides those for one skill."
+        ));
+    }
+    if let Some((_, what)) = letibot_tools::profiles::PROFILE_KEYS
+        .iter()
+        .find(|(k, _)| *k == lc.as_str())
+    {
+        return Some(format!(
+            "`{leaf}` is a role profile frontmatter key ({what}), not a config key: read the \
+             role's own file under .letibot/roles/ or ~/.config/letibot/roles (docs/subagents.md)."
+        ));
+    }
+    let note_key = letibot_tools::builtins::notes::ABSTRACT_MARKER
+        .trim_start_matches("<!-- ")
+        .trim_end_matches(':');
+    if lc == note_key {
+        return Some(format!(
+            "`{leaf}` is a note header, not a config key: a note's .md file opens with \
+             `<!-- abstract: ... -->`, and `notes list` shows it."
+        ));
+    }
+    None
 }
 
 #[cfg(test)]

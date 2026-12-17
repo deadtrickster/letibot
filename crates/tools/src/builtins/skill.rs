@@ -1215,6 +1215,31 @@ fn sort_for_display(skills: &mut [Skill]) {
     });
 }
 
+/// The keys `from_text` (and `origin_of`) read in a `SKILL.md` frontmatter, with what each says.
+/// It lives beside the parser so `config explain` answers a key that lives here, not in a config file.
+pub const FRONTMATTER_KEYS: &[(&str, &str)] = &[
+    ("name", "the skill's name, which every door keys by"),
+    ("description", "the one line the listing shows"),
+    (
+        "when_to_use",
+        "the sentence a reader decides by and a ranker needs",
+    ),
+    ("keywords", "words a subject reaches the skill by"),
+    ("requires", "capabilities this seat must have"),
+    ("unless", "capabilities whose presence hides the skill"),
+    ("allowed-tools", "tool names that can narrow a session"),
+    ("tools", "tool names the skill declares"),
+    ("origin", "where an installed skill came from"),
+    (
+        "disable-model-invocation",
+        "true hides the skill from the model",
+    ),
+    (
+        "kind",
+        "`policy` makes the skill standing rules, never offered",
+    ),
+];
+
 /// One `SKILL.md`, parsed: the one reader both sources go through, so a skill compiled into this
 /// build and a skill on the operator's disk cannot mean different things by the same file.
 fn from_text(text: &str, source: SkillSource) -> Option<Skill> {
@@ -2672,5 +2697,31 @@ mod tests {
             assert!(!command_runs(not, "cargo"), "{not}");
         }
         assert!(!command_runs("cargo build", ""));
+    }
+
+    /// The list `config explain` points at is the parser's own literals, not a copy that can drift.
+    #[test]
+    fn the_frontmatter_key_list_is_the_parser_s_own() {
+        let src = include_str!("skill.rs");
+        let mut parsed = BTreeSet::new();
+        for (at, _) in src.match_indices("strip_prefix(\"") {
+            let after = &src[at + "strip_prefix(\"".len()..];
+            let Some(end) = after.find('"') else {
+                continue;
+            };
+            if let Some(key) = after[..end].strip_suffix(':')
+                && !key.is_empty()
+                && key
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c == '-' || c == '_')
+            {
+                parsed.insert(key.to_string());
+            }
+        }
+        let listed: BTreeSet<String> = FRONTMATTER_KEYS
+            .iter()
+            .map(|(k, _)| k.to_string())
+            .collect();
+        assert_eq!(parsed, listed);
     }
 }
