@@ -38,10 +38,10 @@ const KEEP: usize = 256;
 /// have; the price is the colour of a code token that is a file's extension, never a byte of text.
 const FILE_EXT: &[&str] = &[
     "rs", "py", "go", "js", "mjs", "cjs", "ts", "tsx", "jsx", "c", "h", "cc", "cpp", "hpp", "java",
-    "rb", "cs", "kt", "swift", "lua", "sh", "bash", "zsh", "fish", "sql", "proto", "toml", "yaml",
-    "yml", "json", "jsonl", "ini", "xml", "html", "css", "md", "txt", "lock", "wasm", "log", "out",
-    "db", "sqlite", "gguf", "csv", "tsv", "sock", "spill", "gz", "tar", "zip", "png", "jpg",
-    "jpeg", "gif", "webp", "pdf", "patch", "diff",
+    "rb", "cs", "kt", "swift", "lua", "sh", "bash", "zsh", "fish", "sql", "aql", "proto", "toml",
+    "yaml", "yml", "json", "jsonl", "ini", "xml", "html", "css", "md", "txt", "lock", "wasm",
+    "log", "out", "db", "sqlite", "gguf", "csv", "tsv", "sock", "spill", "gz", "tar", "zip", "png",
+    "jpg", "jpeg", "gif", "webp", "pdf", "patch", "diff",
 ];
 
 /// One role per character, one row per line, for `lines` read as one text — or `None`, which means
@@ -218,7 +218,7 @@ fn lang_of(sample: &str, named: Option<&str>) -> Option<Lang> {
 }
 
 /// The language a command names: the first word that is a file rano's table knows, by name
-/// (`Makefile`) or `name.ext`, then [`C_FAMILY`]. `detect` gets no sample, so it never reads
+/// (`Makefile`) or `name.ext`, then [`CPP_FAMILY`]. `detect` gets no sample, so it never reads
 /// contents; a command naming nothing (`cargo test`) leaves the answer to the shape probe.
 fn named_lang(named: &str) -> Option<Lang> {
     read_paths(named).into_iter().find_map(lang_of_name)
@@ -255,29 +255,28 @@ fn read_paths(command: &str) -> Vec<&str> {
         .collect()
 }
 
-/// The language one word of a command names: rano's table first, then the C family. **rano has no
-/// C++ grammar**, so `.cpp`, `.hpp` and their kin are drawn by C — the closest that exists — and
-/// the card's language is `c`, never a claim of `cpp`.
+/// The language one word of a command names: rano's table first, then [`CPP_FAMILY`]. A `.h` is
+/// C there — rano's own reading of the ambiguous header — and every C++ spelling is C++.
 fn lang_of_name(p: &str) -> Option<Lang> {
     let known = rano::syntax::detect(Some(std::path::Path::new(p)), None)
         .filter(|lang| *lang != Lang::Diff);
-    known.or_else(|| c_family(p))
+    known.or_else(|| cpp_family(p))
 }
 
-/// The extensions this tree draws with the C grammar though rano's table does not carry them: every
-/// spelling of a C++ source or header, and the `#include`d bodies that live in one (`inl`, `ipp`,
-/// `tpp`). A `.h` needs no entry — rano answers `C` for it.
-const C_FAMILY: &[&str] = &[
+/// Every spelling of a C++ source or header, and the `#include`d bodies that live in one (`inl`,
+/// `ipp`, `tpp`). rano's table carries some of these itself; the rest are here so every spelling is
+/// drawn by the C++ grammar. A `.h` needs no entry — rano answers `C` for it.
+const CPP_FAMILY: &[&str] = &[
     "cpp", "cxx", "cc", "c++", "cp", "hpp", "hxx", "hh", "h++", "inl", "ipp", "tpp", "ixx",
 ];
 
-/// `Some(C)` for a word whose extension is a C++ source's (see [`C_FAMILY`]).
-fn c_family(word: &str) -> Option<Lang> {
+/// `Some(Cpp)` for a word whose extension is a C++ source's (see [`CPP_FAMILY`]).
+fn cpp_family(word: &str) -> Option<Lang> {
     let ext = std::path::Path::new(word).extension()?.to_str()?;
-    C_FAMILY
+    CPP_FAMILY
         .iter()
         .any(|e| e.eq_ignore_ascii_case(ext))
-        .then_some(Lang::C)
+        .then_some(Lang::Cpp)
 }
 
 /// The file names one command line gives, in order. A word is a run of the head's own path
@@ -1511,6 +1510,9 @@ impl Pty {
     /// The command the `.cpp` card's row carries: the call's own target.
     const CPP_TARGET: &str = "src/llama-memory-hybrid-idx.cpp 40 337";
 
+    /// An AQL read: a clause keyword, a filter and a return — the vendored grammar rano carries.
+    const AQL_READ: &str = "FOR u IN users\n    FILTER u.active == true\n    RETURN u.name";
+
     /// The `.h` card's, and the `grep` that found the same file: both name a C++ extension.
     const HEADER_TARGET: &str = "src/llama-kv-cache.h 60 36";
     const HEADER_GREP: &str = "grep -n llama_kv_cache src/*.h src/*.hpp";
@@ -1545,10 +1547,10 @@ impl Pty {
         })
     }
 
-    /// **rano has no C++ grammar**: `detect` answers `None` for every C++ extension on this pin and
-    /// `Some(C)` for `.h`/`.c` alone. So a `.cpp` is drawn by the C grammar, and the card says `c`.
+    /// **rano has a C++ grammar**: `detect` answers `Some(Cpp)` for every C++ extension its table
+    /// carries and `Some(C)` for `.h`/`.c` alone. Every C++ spelling is drawn by `Lang::Cpp`.
     #[test]
-    fn a_cpp_payload_is_drawn_by_the_c_grammar_because_that_is_the_one_rano_has() {
+    fn a_cpp_payload_is_drawn_by_the_cpp_grammar_rano_has() {
         for ext in ["h", "c"] {
             let p = format!("src/x.{ext}");
             assert_eq!(
@@ -1557,24 +1559,27 @@ impl Pty {
                 "rano answers C for .{ext} itself"
             );
         }
-        for ext in [
-            "cpp", "hpp", "cc", "cxx", "c++", "hh", "hxx", "h++", "inl", "ipp",
-        ] {
+        for ext in ["cpp", "hpp", "cc", "cxx", "hh", "hxx"] {
             let p = format!("src/x.{ext}");
             assert_eq!(
                 rano::syntax::detect(Some(std::path::Path::new(&p)), None),
-                None,
-                "the premise: rano's table has no C++ — `Lang` carries C and no Cpp"
+                Some(Lang::Cpp),
+                "rano answers Cpp for .{ext} itself"
             );
+        }
+        for ext in [
+            "cpp", "hpp", "cc", "cxx", "c++", "cp", "hh", "hxx", "h++", "inl", "ipp", "tpp", "ixx",
+        ] {
+            let p = format!("src/x.{ext}");
             assert_eq!(
                 named_lang(&p),
-                Some(Lang::C),
-                "a .{ext} is drawn by the closest grammar that exists"
+                Some(Lang::Cpp),
+                "a .{ext} is drawn by the C++ grammar"
             );
             assert_eq!(
                 lang_of(CPP_READ, Some(&format!("src/x.{ext} 40 337"))),
-                Some(Lang::C),
-                "and the card's language is c, never a claim of cpp: .{ext}"
+                Some(Lang::Cpp),
+                "and the card's language is cpp: .{ext}"
             );
         }
         // A name neither table knows stays unknown, and a `.m` (Objective-C) is not a C++ spelling.
@@ -1582,62 +1587,73 @@ impl Pty {
         assert_eq!(named_lang("src/x.txt"), None);
         // A glob, the head's own `Read … offset count` spelling and the same target with
         // `display_target`'s sorted keys (the numbers first) all answer.
-        assert_eq!(named_lang(HEADER_GREP), Some(Lang::C));
-        assert_eq!(named_lang(CPP_TARGET), Some(Lang::C));
-        assert_eq!(named_lang("50 40 src/x.cpp"), Some(Lang::C));
+        assert_eq!(
+            named_lang(HEADER_GREP),
+            Some(Lang::C),
+            "the first `.h` is C"
+        );
+        assert_eq!(named_lang(CPP_TARGET), Some(Lang::Cpp));
+        assert_eq!(named_lang("50 40 src/x.cpp"), Some(Lang::Cpp));
         assert_eq!(
             named_lang("src/X.CPP"),
-            Some(Lang::C),
+            Some(Lang::Cpp),
             "case does not matter"
         );
-        assert_eq!(c_family("src/x.hpp"), Some(Lang::C));
-        assert_eq!(c_family("src/x.rust"), None, "an extension is not a prefix");
+        assert_eq!(cpp_family("src/x.hpp"), Some(Lang::Cpp));
+        assert_eq!(
+            cpp_family("src/x.rust"),
+            None,
+            "an extension is not a prefix"
+        );
+        // AQL: rano carries the grammar, `.aql` names it, and `aql` names the fence.
+        assert_eq!(named_lang("src/q.aql"), Some(Lang::Aql));
+        assert_eq!(lang_of(AQL_READ, Some("src/q.aql 1 3")), Some(Lang::Aql));
+        assert_eq!(Lang::from_token("aql"), Some(Lang::Aql));
     }
 
-    /// What C draws on the operator's `.cpp` window: keywords, types, functions, numbers and
-    /// strings. `void` is a `primitive_type` — a type role, which is C's answer and not C++'s.
+    /// What tree-sitter-cpp draws on the operator's `.cpp` window: the qualified declarator's
+    /// method, `auto`, and the grammar's own keywords — `try`/`catch`/`throw` among them.
     #[test]
-    fn the_cpp_window_is_drawn_in_c_s_roles() {
+    fn the_cpp_window_is_drawn_in_cpp_s_roles() {
         let drawn = drawn_named(CPP_READ, Some(CPP_TARGET));
         assert_eq!(drawn.len(), CPP_READ.lines().count(), "one row per line");
         for (n, l) in drawn.iter().enumerate() {
             assert_eq!(l.plain(), CPP_READ.lines().nth(n).unwrap(), "no byte moved");
         }
-        // The signature: `void` a type, the method a function name, `if`/`const`/`return` keywords.
-        assert_eq!(role_of(&drawn[0], "void"), Some(Role::TypeName));
+        // The signature's method is a function; `auto` is a type; `try`/`catch`/`throw` are the
+        // C++ grammar's keywords where the C grammar had none of them.
         assert_eq!(role_of(&drawn[0], "state_read_span"), Some(Role::FuncName));
-        assert_eq!(role_of(&drawn[2], "uint32_t"), Some(Role::TypeName));
-        assert_eq!(role_of(&drawn[4], "const"), Some(Role::Keyword));
-        assert_eq!(role_of(&drawn[5], "if"), Some(Role::Keyword));
-        assert_eq!(role_of(&drawn[6], "return"), Some(Role::Keyword));
-        // `GGML_ASSERT(idxs.size() == 1)`: the call and the method keep the function role, `1` is a
-        // number — the two colours the operator's `.h` card did have.
-        assert_eq!(role_of(&drawn[1], "GGML_ASSERT"), Some(Role::FuncName));
-        assert_eq!(role_of(&drawn[1], "size"), Some(Role::FuncName));
-        assert_eq!(role_of(&drawn[1], "1"), Some(Role::NumberLit));
-        // A string is a string — the constructor's own log line is one.
-        assert!(
-            roles(&drawn[11]).contains(&Role::StringLit),
-            "the log line's format is a string: {:?}",
-            drawn[11].spans
-        );
+        assert_eq!(role_of(&drawn[4], "auto"), Some(Role::TypeName));
+        assert_eq!(role_of(&drawn[3], "try"), Some(Role::Keyword));
+        assert_eq!(role_of(&drawn[8], "catch"), Some(Role::Keyword));
+        assert_eq!(role_of(&drawn[9], "throw"), Some(Role::Keyword));
+        // The grammar's query leaves these plain (no primitive-type, number or ordinary-string
+        // capture) — and the payload is still the evidence: not one byte moved.
+        for (n, word) in [(0, "void"), (2, "uint32_t"), (1, "1")] {
+            assert_eq!(
+                role_of(&drawn[n], word),
+                None,
+                "{word}: {:?}",
+                drawn[n].spans
+            );
+        }
     }
 
-    /// The operator's second card's gaps, pinned so nobody reads them as this change's regression:
-    /// the C grammar knows no `try`/`catch`/`throw`, and rano's `role_for_capture` has no arm for
-    /// the `@operator` a `&` is captured as. A C++ grammar would fix all four; rano has none.
+    /// The C++ grammar is C++'s and the C grammar stays C's: `try`/`catch`/`throw` are keywords
+    /// now, the C grammar does not pretend to know them, and rano's `role_for_capture` has no arm
+    /// for the `@operator` a `&` is captured as.
     #[test]
     fn the_c_grammar_is_not_cpp_and_nothing_pretends_it_is() {
         let drawn = drawn_named(CPP_READ, Some(CPP_TARGET));
         assert_eq!(
             lang_of(CPP_READ, Some(CPP_TARGET)),
-            Some(Lang::C),
-            "the card's language is c"
+            Some(Lang::Cpp),
+            "the card's language is cpp"
         );
         for (n, word, got) in [
-            (3, "try", Some(Role::TypeName)),
-            (8, "catch", Some(Role::TypeName)),
-            (9, "throw", None),
+            (3, "try", Some(Role::Keyword)),
+            (8, "catch", Some(Role::Keyword)),
+            (9, "throw", Some(Role::Keyword)),
         ] {
             assert_eq!(
                 role_of(&drawn[n], word),
@@ -1646,6 +1662,26 @@ impl Pty {
                 drawn[n].spans
             );
         }
+        // The C grammar on the same lines is not what drew this card, and a `.c` stays C.
+        let lines: Vec<&str> = CPP_READ.lines().collect();
+        let as_c = rano::highlight::role_grid(&lines, Some(Lang::C));
+        let at = lines[3].find("try").unwrap();
+        assert_ne!(
+            as_c.get(3).and_then(|r| r.get(at)).copied(),
+            Some(Role::Keyword),
+            "the C grammar does not know `try` as a keyword: {:?}",
+            as_c.get(3)
+        );
+        assert_eq!(
+            Lang::Cpp.name(),
+            "cpp",
+            "the card names the C++ grammar, never `c`"
+        );
+        assert_eq!(
+            lang_of(CPP_READ, Some("src/x.c 1 12")),
+            Some(Lang::C),
+            "a `.c` file is C, never C++"
+        );
         // The `&` of `llama_io_read_i & io`: rano's table maps no capture to `Role::Punctuation`.
         let amp = CPP_READ.lines().next().unwrap().find('&').unwrap();
         for span in covering(&drawn[0], amp, amp + 1) {
@@ -1809,8 +1845,9 @@ impl Pty {
                 None,
                 Lang::Json,
             ),
-            ("C++", CPP_READ, Some(CPP_TARGET), Lang::C),
+            ("C++", CPP_READ, Some(CPP_TARGET), Lang::Cpp),
             ("a C++ header", HEADER_READ, Some(HEADER_TARGET), Lang::C),
+            ("AQL", AQL_READ, Some("src/q.aql 1 3"), Lang::Aql),
         ] {
             assert!(!prose(text), "{what} is not a sentence");
             assert_eq!(lang_of(text, named), Some(want), "{what} still answers");
