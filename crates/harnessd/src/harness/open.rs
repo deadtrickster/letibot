@@ -921,8 +921,9 @@ impl Harness {
     }
 
     /// Whether this session's commands run with NO boundary at all: the point admits everything and
-    /// nothing else bounds them - not a guest (the guest IS the boundary), not a far host (that
-    /// host's own probe decides), and not a review-queue seat, whose clone IS its boundary.
+    /// nothing else bounds them - not a guest (the guest IS the boundary), and not a review-queue
+    /// seat, whose clone IS its boundary. A placed session on another host is the operator's machine
+    /// too: allow-all builds no view there either, and `SshBackend::place` is told `confine: Some(false)`.
     ///
     /// ONE computation, read twice: by the arm that chooses the substrate, and by the two stored-row
     /// disclosures in `resolve_the_point`, which run before any backend exists. The sentence a
@@ -932,7 +933,6 @@ impl Harness {
     fn commands_run_unbounded(cfg: &Config) -> bool {
         cfg.mode.admits_everything()
             && !cfg.in_a_guest()
-            && cfg.placement.host().is_none()
             && (!is_review_seat(cfg) || cfg.point_of.is_some())
     }
 
@@ -1575,8 +1575,8 @@ impl Harness {
             )
         } else if let Some(host) = &remote {
             // The ssh placement: the repository's HEAD goes over as a bundle, the session works in
-            // a checkout there, and its commits come back when it ends. No allow-all and no
-            // boundary: a remote host is the operator's machine, so it gets a host session's gate.
+            // a checkout there, and its commits come back when it ends. A non-allow-all placement
+            // probes that host for its own boundary; allow-all asks for none there as on this box.
             let spec = letibot_tools::remote::SshSpec {
                 host: host.clone(),
                 name: cfg.session_id.clone(),
@@ -1601,10 +1601,10 @@ impl Harness {
                     &cfg.mode,
                     &host.name,
                 ),
-                // Ask the host, which is what production always does. A placement probes once
-                // per host (cached), and a host that cannot answer runs unconfined with the reason
-                // on the session's own notes - see `SshBackend::place`.
-                confine: None,
+                // A non-allow-all placement probes the host once (cached), and a host that cannot
+                // answer runs unconfined with the reason on the session's notes. Allow-all builds
+                // no boundary at all, so the host is not probed for one.
+                confine: if unbounded { Some(false) } else { None },
                 // the same placement, with a VM booted on that host. `--host NAME
                 // --vm` places the tools in a firecode guest there; the probe and the boot are
                 // `SshBackend::place`'s, and a host that cannot boot one is refused by name.

@@ -4201,9 +4201,9 @@ pub struct SshSpec {
     /// constant, because the answer is a decision made above this file: a mode that admits
     /// `web_fetch` must not have its `curl` fail after the gate said yes, and the reverse holds too.
     pub egress: crate::exec::Egress,
-    /// Whether to ask this host whether it can confine. `None` is production and is the only value a
-    /// real caller passes; `Some(false)` is a fixture's door, because the probe runs on the machine
-    /// running the test and the same test would take two paths on two boxes.
+    /// Whether to ask this host whether it can confine. `None` builds the view the host can supply;
+    /// `Some(false)` skips the probe and runs a command on the machine itself, which an allow-all
+    /// session asks for and a fixture uses so its answer does not depend on the box running it.
     pub confine: Option<bool>,
     /// Boot a firecode VM on the host and run every command of this session inside it (`--host NAME
     /// --vm`). The guest is the boundary, so no `bwrap` is probed for.
@@ -4782,8 +4782,8 @@ impl SshBackend {
         };
         if let Some(why) = &unconfined {
             notes.push(format!(
-                "commands on {host} run UNCONFINED — {why} — so every one of them is a decision \
-                 and the tree there is your own home with your own files in it"
+                "commands on {host} run UNCONFINED — {why} — so the tree there is your own home \
+                 with your own files in it and the gate decides each command"
             ));
         } else if let Some(b) = &confine {
             notes.push(format!(
@@ -6539,7 +6539,7 @@ impl ExecBackend for SshBackend {
             ),
             (None, Some(why)) => format!(
                 "NOT CONFINED — {why}. So it is your machine with your files, the gate is this \
-                 box's own gate, and every command it runs is a decision rather than a bounded one."
+                 box's own gate, and it decides each command rather than a measured boundary."
             ),
             (None, None) => "NOT CONFINED: no boundary was measured for this host.".to_string(),
         };

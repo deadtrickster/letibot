@@ -180,3 +180,50 @@ fn a_spawn_widening_asks_nothing_at_a_point_that_admits_everything() {
         "a widening at a narrower point stopped being a card"
     );
 }
+
+/// `credential_use` is on the always-ask list, and allow-all admits that list including the box's
+/// own fleet ssh keys. The key path under `.config/letibot` is a secret store, so only the mode can
+/// decide it; a view ask for that path settles by the mode too rather than raising a credential card.
+#[test]
+fn allow_all_admits_credential_use_for_the_boxes_own_ssh_keys() {
+    use crate::runtime::Gate;
+    use crate::view::{ViewAccess, ViewGrants};
+    for mode in [
+        crate::mode::Mode::ALLOW_ALL,
+        crate::mode::Mode::ALLOW_ALL_HERE,
+    ] {
+        for command in [
+            "ssh -o BatchMode=yes lubuntu1 true",
+            "ssh -i ~/.config/letibot/keys/lubuntu1 lubuntu1 true",
+            "ssh -i /home/dead/.config/letibot/keys/lubuntu1 lubuntu1 true",
+            "ssh -o IdentityFile=~/.config/letibot/keys/lubuntu1 lubuntu1 true",
+            "ssh -o BatchMode=yes -o ConnectTimeout=1 192.0.2.1 true",
+            "rsync -e \"ssh -i ~/.config/letibot/keys/lubuntu1\" a lab2x1:/tmp/",
+        ] {
+            let asked = Counted::default();
+            let mut g = gate(mode, asked.clone());
+            let d = g.admit(&bash(&json!({ "command": command })));
+            assert_eq!(d, GateDecision::Admit, "`{command}` at `{}`", mode.name);
+            assert_eq!(
+                asked.0.load(Ordering::SeqCst),
+                0,
+                "`{command}` at `{}` raised a card",
+                mode.name
+            );
+            assert_eq!(last_by(&g), "gate:mode", "`{command}` at `{}`", mode.name);
+        }
+    }
+    let asked = Counted::default();
+    let mut g = gate(crate::mode::Mode::ALLOW_ALL_HERE, asked.clone())
+        .with_view_grants(Arc::new(ViewGrants::new()));
+    assert_eq!(
+        g.grant_view(
+            std::path::Path::new("/home/dead/.config/letibot/keys/lubuntu1"),
+            "bash",
+            ViewAccess::Read
+        ),
+        crate::runtime::ViewGrant::Granted { writable: false },
+        "the key path is bound by allow-all, not asked about"
+    );
+    assert_eq!(asked.0.load(Ordering::SeqCst), 0, "a view card was raised");
+}
