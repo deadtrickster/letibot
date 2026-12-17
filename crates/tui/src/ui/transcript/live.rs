@@ -140,7 +140,8 @@ pub(crate) fn push_turn_pane<'a>(
         // take. Every block that can end the pane pushes one: the reasoning block, the call cards,
         // and the streaming answer.
         if !text.is_empty() {
-            let (stable, tail) = text_cache.split(text, cfg, cfg.budget.body_lines);
+            let (stable, tail) =
+                text_cache.split(text, cfg, crate::ui::render::ASSISTANT_PROSE_LINES);
             segs.push(Seg::Borrowed(stable));
             segs.push(Seg::Borrowed(tail));
             // The same air the reasoning block and the call cards already carry. Without it the last

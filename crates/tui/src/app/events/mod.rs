@@ -2,7 +2,7 @@
 //! recorded, and the bookkeeping of forks and echoed prompts.
 
 use super::*;
-use crate::ui::render::BlockCache;
+use crate::ui::render::ProseCache;
 use crate::ui::settled_rows;
 use letibot_sessionlog::event::SessionEvent;
 use letibot_sessionlog::protocol::ServerFrame;
@@ -1265,7 +1265,7 @@ impl App {
             && (t.appended.iter().any(|a| a == item_id) || t.prose_taken_over(&self.items))
         {
             t.text = IncrementalMarkdown::new();
-            t.text_cache = BlockCache::new();
+            t.text_cache = ProseCache::new();
         }
         // And the thinking, by the same rule and at the same moment: the row's body is in `items` by now, so
         // the walk that spends what the round's rows hold can read it. That is what stops a landed thought

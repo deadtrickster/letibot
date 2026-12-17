@@ -775,7 +775,12 @@ impl App {
             let mine = match last {
                 Some((row, mine)) if row == sp.row => mine,
                 _ => {
-                    let mine = self.items.get(sp.row).is_some_and(|it| it.item_id == id);
+                    // The assistant block's card is a card window, not a tool payload: its
+                    // scrolling is the keys' and the wheel's, not a click-to-page offset.
+                    let mine = self.items.get(sp.row).is_some_and(|it| {
+                        it.item_id == id
+                            && !matches!(it.item.as_ref(), Some(TranscriptItem::Assistant { .. }))
+                    });
                     last = Some((sp.row, mine));
                     mine
                 }
@@ -836,6 +841,44 @@ impl App {
             .rev()
             .find(|it| crate::ui::folded_rest(it, budget) > 0)
             .map(|it| it.item_id.clone())
+    }
+
+    /// The newest drawn row with an elided block, tool output or assistant prose: what Enter and
+    /// `/t` open when the pointer names no row.
+    pub(crate) fn newest_elided_row(&self) -> Option<String> {
+        let budget = self.cfg.budget.body_lines;
+        self.items
+            .iter()
+            .rev()
+            .filter(|it| it.item.as_ref().is_some_and(|i| self.visibility.keeps(i)))
+            .find(|it| {
+                crate::ui::folded_rest(it, budget) > 0
+                    || crate::ui::transcript::assistant::row_is_folded(it, &self.cfg)
+            })
+            .map(|it| it.item_id.clone())
+    }
+
+    /// The newest assistant row whose prose past the fold threshold is elided.
+    pub(crate) fn newest_folded_assistant(&self) -> Option<String> {
+        self.items
+            .iter()
+            .rev()
+            .find(|it| crate::ui::transcript::assistant::row_is_folded(it, &self.cfg))
+            .map(|it| it.item_id.clone())
+    }
+
+    /// Does the open payload window belong to an assistant row?
+    pub(crate) fn payload_targets_assistant(&self) -> bool {
+        let Some(id) = self.payload_sel.as_deref() else {
+            return false;
+        };
+        self.items.iter().any(|it| {
+            it.item_id == id
+                && matches!(
+                    it.item.as_ref(),
+                    Some(letibot_transcript::TranscriptItem::Assistant { .. })
+                )
+        })
     }
 
     /// Scroll back by `by` lines, rendering whatever that needs: the fill happens before the scroll is

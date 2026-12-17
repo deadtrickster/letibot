@@ -2,7 +2,7 @@
 //! a call, and a compaction's progress.
 
 use super::*;
-use crate::ui::render::BlockCache;
+use crate::ui::render::{BlockCache, ProseCache};
 use letibot_sessionlog::activity::Waiting;
 use letibot_sessionlog::view::{CallState, SettledDecision, TurnState};
 use rano::markdown::IncrementalMarkdown;
@@ -44,7 +44,7 @@ pub(crate) struct TurnPane {
     /// with the same words, and [`TurnPane::hand_over_reasoning`] spends what the rows hold off the
     /// front of this buffer at the row's body, so what is left is what the pane draws and counts.
     pub(crate) reasoning: IncrementalMarkdown,
-    pub(crate) text_cache: BlockCache,
+    pub(crate) text_cache: ProseCache,
     pub(crate) reasoning_cache: BlockCache,
     pub(crate) calls: Vec<CallRow>,
     /// The raw `<function=...>` markup of this turn's tool calls, as it arrives on
@@ -220,7 +220,7 @@ impl TurnPane {
             return false;
         }
         self.text = rano::markdown::IncrementalMarkdown::new();
-        self.text_cache = BlockCache::new();
+        self.text_cache = ProseCache::new();
         true
     }
 }

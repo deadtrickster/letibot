@@ -717,60 +717,16 @@ impl App {
         content: &[String],
         room: usize,
     ) -> (Vec<String>, usize) {
-        self.dec_content_len = content.len();
+        let win = crate::ui::render::card_window_lines(content, room, self.dec_scroll, &self.cfg);
+        self.dec_content_len = win.len;
         if content.is_empty() || room == 0 {
             self.dec_content_room = 0;
             self.dec_scroll = 0;
             return (Vec::new(), 0);
         }
-        if content.len() <= room {
-            // `room` counts the content lines the viewport actually showed, seam excluded,
-            // so "nothing is out of view" is `len <= room` in both places that ask.
-            self.dec_content_room = content.len();
-            self.dec_scroll = 0;
-            return (content.to_vec(), 0);
-        }
-        // One row of the viewport is the seam, and it is spent even at `room == 1` - a
-        // viewport whose whole height is the sentence saying how much is missing is the
-        // honest shape of a screen with nowhere to put the content.
-        let shown = room - 1;
-        self.dec_content_room = shown;
-        let max = content.len() - shown;
-        let at = self.dec_scroll.min(max);
-        self.dec_scroll = at;
-        let above = at;
-        let below = content.len() - (at + shown);
-        let seam = if below == 0 {
-            row(
-                &rano::agent::pane::faint(format!(
-                    "  … {above} line(s) out of view · pgup scrolls"
-                )),
-                self.cfg.palette(),
-            )
-        } else if above == 0 {
-            row(
-                &rano::agent::pane::faint(format!(
-                    "  … {below} line(s) out of view · pgdn scrolls"
-                )),
-                self.cfg.palette(),
-            )
-        } else {
-            row(
-                &rano::agent::pane::faint(format!(
-                    "  … {above} above, {below} below · pgup/pgdn scrolls"
-                )),
-                self.cfg.palette(),
-            )
-        };
-        let mut out: Vec<String> = Vec::with_capacity(room);
-        if below == 0 {
-            out.push(seam.clone());
-        }
-        out.extend(content[at..at + shown].iter().cloned());
-        if below != 0 {
-            out.push(seam);
-        }
-        (out, at)
+        self.dec_content_room = win.shown;
+        self.dec_scroll = win.scroll;
+        (win.lines, win.scroll)
     }
 }
 

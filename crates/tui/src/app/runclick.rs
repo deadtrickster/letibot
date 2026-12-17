@@ -196,11 +196,23 @@ impl App {
             return header.then_some(id);
         }
         let budget = self.cfg.budget.body_lines;
-        self.items
-            .iter()
-            .find(|it| it.item_id == id)
-            .is_some_and(|it| crate::ui::folded_rest(it, budget) > 0)
-            .then_some(id)
+        let it = self.items.iter().find(|it| it.item_id == id)?;
+        if crate::ui::folded_rest(it, budget) > 0 {
+            return Some(id);
+        }
+        // An elided assistant block is opened by its title or its elision line, the same click.
+        if matches!(
+            it.item.as_ref(),
+            Some(letibot_transcript::TranscriptItem::Assistant { .. })
+        ) && let Some(line) = self.line_at(y)
+            && let Some(row) = self.hist_lines.get(line)
+        {
+            let cells = keyhints::cells(row);
+            if crate::ui::transcript::assistant::fold_control_line(&cells) {
+                return Some(id);
+            }
+        }
+        None
     }
 
     /// Is the screen row `y` inside the open run's rows, as the last frame drew them.

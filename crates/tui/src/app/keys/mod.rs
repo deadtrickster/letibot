@@ -108,6 +108,22 @@ impl App {
                 }
                 return None;
             }
+            // Enter opens the newest elided row - tool output or an assistant block - in the same
+            // bounded, scrollable card a click opens.
+            Key::Enter
+                if self.editor.text().trim().is_empty()
+                    && self.diff_popup.is_none()
+                    && !self.card_in_front()
+                    && self.prompt.is_none()
+                    && self.drawn() == Drawn::Conversation
+                    && self.payload_sel.is_none() =>
+            {
+                if let Some(id) = self.newest_elided_row() {
+                    self.open_payload_window(id);
+                    self.invalidate_history();
+                    return None;
+                }
+            }
             // A held view moves for the reader's own keys: the hold is against the STREAM moving the view, so a
             // key draws the held view once more and it is held again. A hold a selection took ends with the reader
             // acting elsewhere.

@@ -1431,6 +1431,7 @@ mod diagnostics;
 mod diffcard;
 mod draft;
 mod editor;
+mod elided;
 mod feedback;
 mod filter;
 mod find;

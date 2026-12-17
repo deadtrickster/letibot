@@ -262,11 +262,40 @@ pub fn md_options(cfg: &RenderConfig, limit: usize) -> RenderOptions {
     }
 }
 
+/// Assistant prose is the model's answer, not tool output: its fold threshold is generous so a
+/// normal table or answer is drawn whole. Past it a block folds keeping its head, never its tail.
+pub const ASSISTANT_PROSE_LINES: usize = 200;
+
+/// Rows a folded assistant block, and its expanded card, may hold: small enough that the title and
+/// seam stay on a short terminal, with the rest reachable by scrolling the expanded card.
+pub const ASSISTANT_FOLD_ROWS: usize = 16;
+
 /// rano's markdown lines as the head's rows: each one ANSI under the config's palette  -
 /// the plain text and nothing else, byte for byte, under [`Palette::None`], which is what
 /// `--replay`, a pipe and CI compare.
 pub fn rows(lines: &[Line], p: Palette) -> Vec<String> {
     lines.iter().map(|l| md_row(l, p)).collect()
+}
+
+/// Rano's markdown lines as this head's rows, dropping OSC 8 links where the terminal does not
+/// speak them - the same rule [`BlockCache`] applies.
+pub fn markdown_rows(lines: &[Line], cfg: &RenderConfig) -> Vec<String> {
+    let p = cfg.palette();
+    let links = cfg.links.is_some();
+    lines
+        .iter()
+        .map(|l| {
+            if !links && l.spans.iter().any(|s| s.style.link.is_some()) {
+                let mut l = l.clone();
+                for s in &mut l.spans {
+                    s.style.link = None;
+                }
+                md_row(&l, p)
+            } else {
+                md_row(l, p)
+            }
+        })
+        .collect()
 }
 
 /// One markdown row. A row in the reasoning register is opened and reset by the pane's own
@@ -298,6 +327,75 @@ pub fn render_block(b: &Block, cfg: &RenderConfig) -> Vec<String> {
         &rano::markdown::render_block(b, cfg.width, &md_options(cfg, usize::MAX)),
         cfg.palette(),
     )
+}
+
+/// A bounded window over already-rendered rows: the one scroll arithmetic the card slot and the
+/// transcript's elided prose blocks share. `room` rows, seam included; the seam says how many
+/// lines are out of view and which key moves toward them.
+pub(crate) struct TextWindow {
+    pub(crate) lines: Vec<String>,
+    pub(crate) scroll: usize,
+    pub(crate) shown: usize,
+    pub(crate) len: usize,
+}
+
+pub(crate) fn card_window_lines(
+    content: &[String],
+    room: usize,
+    scroll: usize,
+    cfg: &RenderConfig,
+) -> TextWindow {
+    let len = content.len();
+    if content.is_empty() || room == 0 {
+        return TextWindow {
+            lines: Vec::new(),
+            scroll: 0,
+            shown: 0,
+            len,
+        };
+    }
+    if len <= room {
+        return TextWindow {
+            lines: content.to_vec(),
+            scroll: 0,
+            shown: len,
+            len,
+        };
+    }
+    let shown = room - 1;
+    let at = scroll.min(len - shown);
+    let above = at;
+    let below = len - (at + shown);
+    let seam = |said: String| {
+        let line = rano::render::Line::new(vec![rano::render::Span::role(
+            said,
+            rano::style::Role::Faint,
+        )]);
+        row(&line, cfg.palette())
+    };
+    let seam_line = if below == 0 {
+        seam(format!("  … {above} line(s) out of view · pgup scrolls"))
+    } else if above == 0 {
+        seam(format!("  … {below} line(s) out of view · pgdn scrolls"))
+    } else {
+        seam(format!(
+            "  … {above} above, {below} below · pgup/pgdn scrolls"
+        ))
+    };
+    let mut lines = Vec::with_capacity(room);
+    if below == 0 {
+        lines.push(seam_line.clone());
+    }
+    lines.extend(content[at..at + shown].iter().cloned());
+    if below != 0 {
+        lines.push(seam_line);
+    }
+    TextWindow {
+        lines,
+        scroll: at,
+        shown,
+        len,
+    }
 }
 
 /// Render a block, summarising it if it exceeds `limit` lines: title, elision count, tail.
@@ -498,6 +596,142 @@ impl BlockCache {
     pub fn parses(&self) -> u64 {
         self.view.parses()
     }
+}
+
+/// Rendered rows for assistant prose: like [`BlockCache`], but folding keeps a block's HEAD
+/// instead of rano's tail, and the fold threshold is the generous [`ASSISTANT_PROSE_LINES`].
+#[derive(Debug, Default)]
+pub struct ProseCache {
+    key: Option<(usize, Palette, Option<Role>, bool, usize)>,
+    drawn: Option<(String, usize)>,
+    stable_blocks: usize,
+    stable_rows: Vec<String>,
+    tail_rows: Vec<String>,
+    tail_of: Option<(u64, usize)>,
+}
+
+impl ProseCache {
+    pub fn new() -> Self {
+        ProseCache::default()
+    }
+
+    fn clear(&mut self) {
+        self.drawn = None;
+        self.stable_blocks = 0;
+        self.stable_rows.clear();
+        self.tail_rows.clear();
+        self.tail_of = None;
+    }
+
+    /// Total rows for a one-shot document; see [`ProseCache::split`].
+    pub fn lines(
+        &mut self,
+        md: &IncrementalMarkdown,
+        cfg: &RenderConfig,
+        limit: usize,
+    ) -> Vec<String> {
+        let (stable, tail) = self.split(md, cfg, limit);
+        let mut out = stable.to_vec();
+        out.extend(tail.iter().cloned());
+        out
+    }
+
+    /// The frozen prefix by reference and the live tail.
+    pub fn split(
+        &mut self,
+        md: &IncrementalMarkdown,
+        cfg: &RenderConfig,
+        limit: usize,
+    ) -> (&[String], &[String]) {
+        let p = cfg.palette();
+        let links = cfg.links.is_some();
+        let key = Some((cfg.width, p, cfg.base, links, limit));
+        if self.key != key {
+            self.key = key;
+            self.clear();
+        }
+        let raw = md.raw();
+        let head = raw.get(..raw.len().min(DRAWN_HEAD)).unwrap_or("");
+        if !self
+            .drawn
+            .as_ref()
+            .is_some_and(|(h, n)| h == head && *n <= raw.len())
+        {
+            self.clear();
+        }
+        self.drawn = Some((head.to_string(), raw.len()));
+        let now = Some((md.lex_calls(), md.raw().len()));
+        if self.tail_of == now {
+            return self.in_view();
+        }
+        let stable = md.stable();
+        let done = self.stable_blocks.min(stable.len());
+        for b in &stable[done..] {
+            self.stable_rows.extend(prose_block_rows(b, cfg, limit));
+            self.stable_rows.push(String::new());
+        }
+        self.stable_blocks = stable.len();
+        let mut tail = Vec::new();
+        for b in md.tail() {
+            tail.extend(prose_block_rows(b, cfg, limit));
+            tail.push(String::new());
+        }
+        while tail.last().is_some_and(String::is_empty) {
+            tail.pop();
+        }
+        self.tail_rows = tail;
+        self.tail_of = now;
+        self.in_view()
+    }
+
+    fn in_view(&self) -> (&[String], &[String]) {
+        let mut kept = self.stable_rows.len();
+        while self.tail_rows.is_empty() && kept > 0 && self.stable_rows[kept - 1].is_empty() {
+            kept -= 1;
+        }
+        (&self.stable_rows[..kept], &self.tail_rows)
+    }
+}
+
+/// One block's rows for assistant prose; over `limit` it folds to a title, an elision count and
+/// the HEAD rows, so the start of the answer - never its tail - is what the reader sees.
+pub(crate) fn prose_block_rows(b: &Block, cfg: &RenderConfig, limit: usize) -> Vec<String> {
+    let full = markdown_rows(
+        &rano::markdown::render_block(b, cfg.width, &md_options(cfg, usize::MAX)),
+        cfg,
+    );
+    if full.len() <= limit || limit < 3 {
+        return full;
+    }
+    let keep = ASSISTANT_FOLD_ROWS
+        .saturating_sub(2)
+        .min(full.len())
+        .min(limit.saturating_sub(2));
+    let elided = full.len().saturating_sub(keep);
+    let faint = |text: String| {
+        let line = rano::render::Line::new(vec![rano::render::Span::role(
+            text,
+            rano::style::Role::Faint,
+        )]);
+        row(&rano::render::truncate(&line, cfg.width), cfg.palette())
+    };
+    let mut out = Vec::with_capacity(keep + 2);
+    out.push(faint(format!("▸ {}", b.title())));
+    out.push(faint(format!(
+        "  … {elided} lines elided · click, enter or /t unfolds it"
+    )));
+    out.extend(full[..keep].iter().cloned());
+    out
+}
+
+/// Does this assistant text have a block past the fold threshold? Read by the keys that expand
+/// the newest elided row (`Enter`, `/t`) without rendering a whole screen of prose.
+pub(crate) fn prose_folds(text: &str, cfg: &RenderConfig) -> bool {
+    let mut md = IncrementalMarkdown::with_max_unfrozen(text.len().saturating_add(1));
+    md.push(text);
+    let opts = md_options(cfg, usize::MAX);
+    md.blocks()
+        .any(|b| rano::markdown::render_block(b, cfg.width, &opts).len() > ASSISTANT_PROSE_LINES)
 }
 
 /// A byte count a person can read. `8192` is a number to decode; `8.0 KB` is not.

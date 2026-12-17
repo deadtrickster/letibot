@@ -656,7 +656,15 @@ impl App {
             "t" => {
                 // Through the one writer, so this verb, the config pane and a profile cannot end up
                 // saying two different things about the tool rows.
+                let opening = !self.tools.is_open();
                 self.set_fold(Show::Tools, self.tools.flip());
+                if opening && !self.payload_window_open() {
+                    if let Some(id) = self.newest_folded_assistant() {
+                        self.open_payload_window(id);
+                    }
+                } else if !opening && self.payload_targets_assistant() {
+                    self.close_payload_window();
+                }
                 self.refold();
                 None
             }

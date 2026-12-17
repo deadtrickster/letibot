@@ -2,7 +2,7 @@
 //! where it names them. Nothing here reads a message - it reads the entry a layer turned it into.
 
 use letibot_ui::text::without_control_lines;
-use rano::markdown::{lex, render_bounded};
+use rano::markdown::{lex, render_block};
 use rano::render::{Line, Span, Style, truncate};
 use rano::style::Role as Paint;
 
@@ -32,9 +32,9 @@ pub(super) fn lines(d: &Draw<'_>) -> Vec<Line> {
     for piece in pieces(&text, &d.e.pictures) {
         match piece {
             Piece::Text(t) => {
-                let opts = md_options(d.ctx.cfg, d.ctx.cfg.budget.body_lines);
+                let opts = md_options(d.ctx.cfg, usize::MAX);
                 for block in lex(&t) {
-                    let rows = render_bounded(&block, d.body_cols(), &opts);
+                    let rows = render_block(&block, d.body_cols(), &opts);
                     out.extend(rows.iter().map(|l| fitted(l, d)));
                 }
             }

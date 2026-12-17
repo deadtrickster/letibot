@@ -1,6 +1,9 @@
 //! A row the model wrote: its prose, and a line for each call it made that has no result.
 
-use crate::ui::render::{BlockCache, row};
+use crate::ui::render::{
+    ASSISTANT_FOLD_ROWS, ASSISTANT_PROSE_LINES, ProseCache, RenderConfig, card_window_lines,
+    prose_folds, row,
+};
 use crate::ui::*;
 use letibot_sessionlog::view::SnapshotItem;
 use letibot_transcript::TranscriptItem;
@@ -38,15 +41,24 @@ pub(crate) fn assistant_row_lines(
     let text = crate::ui::transcript::cite::fill(&text, &it.citations, workspace);
     // A `Cow`: the borrow avoids an allocation when the sanitiser had nothing to do.
     let text: &str = &text;
-    let mut md = IncrementalMarkdown::new();
+    // One-shot: keep the whole reply in the window so a huge table is one block, not a cut table
+    // and a tail paragraph.
+    let mut md = IncrementalMarkdown::with_max_unfrozen(text.len().saturating_add(1));
     md.push(text);
-    let mut cache = BlockCache::new();
+    let window_open = ctx
+        .payload_view
+        .filter(|(id, _)| *id == it.item_id.as_str());
+    let mut cache = ProseCache::new();
+    let limit = if window_open.is_some() {
+        usize::MAX
+    } else {
+        ASSISTANT_PROSE_LINES
+    };
     // The answer sits at the body's own column, with the question. It is
     // the one thing on the screen that is not subordinate to something
     // else, and that is what says so.
-    let prose = cache.lines(&md, cfg, cfg.budget.body_lines);
-    let spoke = !prose.iter().all(|l| l.trim().is_empty());
-    let mut out = prose;
+    let mut out = cache.lines(&md, cfg, limit);
+    let spoke = !out.iter().all(|l| l.trim().is_empty());
     // The pictures the reply's markdown named, drawn where the terminal can show them, and only for
     // what the upload pass has already read and sent. Each goes after the first line, past the
     // previous picture, that shows its reference; one with no reference goes at the end.
@@ -64,6 +76,14 @@ pub(crate) fn assistant_row_lines(
             from = at + picture.len();
             out.splice(at..at, picture);
         }
+    }
+    if let Some((_, page)) = window_open {
+        let room = ASSISTANT_FOLD_ROWS.min(ctx.window_rows).max(4);
+        let win = card_window_lines(&out, room, page, cfg);
+        if let Some(cell) = ctx.payload_max {
+            cell.set(win.len.saturating_sub(win.shown));
+        }
+        out = win.lines;
     }
     let mut acted = false;
     let p = cfg.palette();
@@ -122,4 +142,22 @@ pub(crate) fn assistant_row_lines(
         RowClass::Other
     };
     (class, out)
+}
+
+/// A row of a folded assistant block a click opens: the `▸` title line or the elision seam.
+pub(crate) fn fold_control_line(cells: &[char]) -> bool {
+    let text: String = cells.iter().filter(|c| **c != '\0').collect();
+    let t = text.trim_start();
+    t.starts_with("▸ ") || t.contains("lines elided")
+}
+
+/// Does this assistant row hold a block past the generous assistant threshold?
+pub(crate) fn row_is_folded(
+    it: &letibot_sessionlog::view::SnapshotItem,
+    cfg: &RenderConfig,
+) -> bool {
+    matches!(
+        it.item.as_ref(),
+        Some(TranscriptItem::Assistant { text, .. }) if prose_folds(text, cfg)
+    )
 }
