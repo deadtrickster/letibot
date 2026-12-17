@@ -877,6 +877,10 @@ pub struct SummaryAsk<'a> {
 pub enum Answerer<'a> {
     /// The daemon's own endpoint, for a session that runs there anyway.
     Local,
+    /// [`Answerer::Local`] with the live session's tier-3 late items, carried by a harness whose
+    /// fold runs in a scratch session: the scratch opens on the prefix alone and would otherwise
+    /// diverge from the cached turn right after the tool schemas.
+    LocalWithLate { late: Vec<TranscriptItem> },
     /// The session's provider, with the prefix's system prompt and its tools. The tools are part of
     /// the cached prefix, so dropping them would read the whole history cold. They do not provoke a
     /// `reasoning_content` demand. Sizing the span to fit is `plan_overrun`'s job.
@@ -899,7 +903,7 @@ impl Answerer<'_> {
         max_output_tokens: Option<u32>,
     ) -> Result<TurnOk, TurnFailure> {
         match self {
-            Answerer::Local => engine.run_turn(session, sink),
+            Answerer::Local | Answerer::LocalWithLate { .. } => engine.run_turn(session, sink),
             Answerer::Provider {
                 backend,
                 system,
@@ -2824,6 +2828,15 @@ fn summarise_one(
     let mut quiet = NullSink;
     let reduced = crate::evict::reduce(slice, rows, store);
     let mut scratch = engine.open(scratch_id, prefix).map_err(TurnFailure::from)?;
+    // The scratch opens on the shared prefix alone; install the live session's late tier too, so
+    // the fold's prompt matches the cached turn up to where the slice itself is cut.
+    if let Answerer::LocalWithLate { late } = answerer
+        && !late.is_empty()
+    {
+        scratch
+            .set_late(engine, late.clone())
+            .map_err(TurnFailure::from)?;
+    }
     // The record so far, BEFORE the slice: this is what makes the fold roll rather than start
     // again, and it is a message the harness sent, never the operator's words.
     if !carried.is_empty() {

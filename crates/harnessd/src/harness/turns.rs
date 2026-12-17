@@ -2094,12 +2094,18 @@ impl Harness {
     pub(crate) fn answerer<'p>(
         provider: &'p Option<Box<dyn letibot_backend::MessagesBackend>>,
         prefix: &'p StablePrefix,
+        // The system string a round would send: shared prefix, late boundary and late tier. The
+        // fold sends the same head or it re-prefills from the tool schemas' end.
+        system: &'p str,
+        late: &[TranscriptItem],
     ) -> letibot_turn::compaction::Answerer<'p> {
         match provider {
-            None => letibot_turn::compaction::Answerer::Local,
+            None => letibot_turn::compaction::Answerer::LocalWithLate {
+                late: late.to_vec(),
+            },
             Some(p) => letibot_turn::compaction::Answerer::Provider {
                 backend: p.as_ref(),
-                system: &prefix.system,
+                system,
                 // The prefix's own tools, so the summary goes under the SAME prefix as every other turn: not so
                 // it can call one, since nothing executes what it proposes, but so a cached prefix still matches
                 // and the largest call in the session is not a cold prefill.

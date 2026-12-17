@@ -1914,7 +1914,13 @@ impl Harness {
         self.compacting = true;
         let out = (|| -> Result<ReseatReport, HarnessError> {
             let mut sink = CapturingSink::new(self.hub.clone());
-            let answerer = Self::answerer(&self.provider, &self.prefix);
+            let system = self.provider_system();
+            let answerer = Self::answerer(
+                &self.provider,
+                &self.prefix,
+                &system,
+                self.session.late_items(),
+            );
             let mut ladder = letibot_http::retry::Ladder::new(letibot_http::retry::Policy::new(
                 self.cfg.http_retries,
             ));
@@ -2112,7 +2118,13 @@ impl Harness {
         let split = letibot_turn::whole_calls_from(items, split);
         let prefix = self.prefix.clone();
         let scratch = format!("{}#overrun", self.transcript_id);
-        let answerer = Self::answerer(&self.provider, &self.prefix);
+        let system = self.provider_system();
+        let answerer = Self::answerer(
+            &self.provider,
+            &self.prefix,
+            &system,
+            self.session.late_items(),
+        );
         let rows = self.plan_rows();
         // Where the evicted bodies go: the session's own spill store, which is the store `recall`
         // reads. Cloned out of `self` first, because the summary turn needs `self.engine` mutably.
@@ -2560,7 +2572,13 @@ impl Harness {
                 let witness = self.session.witness().cloned();
                 // Built here, not before the tail: the answerer holds the provider and the prompt,
                 // and a body cut before the summary turn needs the harness mutably.
-                let answerer = Self::answerer(&self.provider, &self.prefix);
+                let system = self.provider_system();
+                let answerer = Self::answerer(
+                    &self.provider,
+                    &self.prefix,
+                    &system,
+                    self.session.late_items(),
+                );
                 let ran = Self::run_summary_turn(
                     &mut self.engine,
                     &mut self.session,
@@ -2784,7 +2802,13 @@ impl Harness {
                         // No workable fold from the two-half plan: the history is longer than the
                         // two windows that plan can read, so it is rolled instead.
                         None => {
-                            let answerer = Self::answerer(&self.provider, &self.prefix);
+                            let system = self.provider_system();
+                            let answerer = Self::answerer(
+                                &self.provider,
+                                &self.prefix,
+                                &system,
+                                self.session.late_items(),
+                            );
                             let runtime = self.runtime.clone();
                             let rolling =
                                 rolling_plan(&items, per_item, prefix_tokens, window, |n| {
@@ -2827,7 +2851,13 @@ impl Harness {
                             rolling.n()
                         ),
                     );
-                    let answerer = Self::answerer(&self.provider, &self.prefix);
+                    let system = self.provider_system();
+                    let answerer = Self::answerer(
+                        &self.provider,
+                        &self.prefix,
+                        &system,
+                        self.session.late_items(),
+                    );
                     let runtime = self.runtime.clone();
                     let h = summarise_rolling(
                         &mut self.engine,
