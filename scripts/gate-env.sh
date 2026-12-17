@@ -81,7 +81,8 @@ export PATH
 # two facts that say what the run is compared against (`LETIBOT_GATE_BASE`, and the file of changed
 # paths `LETIBOT_GATE_CHANGED` names), and nothing else of LETIBOT_*. No keys, sockets,
 # XDG_CONFIG_HOME or XDG_CACHE_HOME.
-for n in PATH USER LOGNAME LANG LC_ALL TZ TMPDIR CARGO_TARGET_DIR CARGO_BUILD_JOBS LETIBOT_APPARATUS_REFUSALS \
+for n in PATH USER LOGNAME LANG LC_ALL TZ TMPDIR CARGO_TARGET_DIR CARGO_BUILD_JOBS \
+  NEXTEST_TEST_THREADS RUST_TEST_THREADS LETIBOT_APPARATUS_REFUSALS \
   LETIBOT_GATE_BASE LETIBOT_GATE_CHANGED; do
   eval "has=\${$n+x}"
   # shellcheck disable=SC2154 # assigned by the eval above

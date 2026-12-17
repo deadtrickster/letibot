@@ -25,10 +25,12 @@ pub use run::{Claim, Owner};
 /// here, and one that outlived the window would be read by the step's watchdog as a dead one.
 pub const POLL_BOUND: Duration = Duration::from_secs(10);
 
-/// The priority a gate step runs at: `nice` 10 and a fifth of systemd's default weight. A gate on a
-/// declared host once took a 32-core box to load 140 and every session there failed its cgroup join,
-/// so a step now uses idle cores and yields them the moment a session on that box wants one.
+/// The priority the launcher starts at: `nice` 10 and a fifth of systemd's default weight. A gate on
+/// a declared host once took a 32-core box to load 140 and every session there failed its cgroup
+/// join, so a step now uses idle cores and yields them the moment a session on that box wants one.
 pub const GATE_NICE: i32 = 10;
+/// The priority the step and cargo inside it are lowered to by the launcher script itself.
+pub const GATE_STEP_NICE: i32 = 19;
 pub const GATE_CPU_WEIGHT: u32 = 20;
 pub const GATE_IO_WEIGHT: u32 = 20;
 
@@ -1512,11 +1514,14 @@ pub fn launcher_script_for(
     let subject = subject.prelude(&format!("{out}.changed"));
     format!(
         "#!/bin/bash\n\
+         if [ -z \"${{LETIBOT_GATE_NICED:-}}\" ]; then exec env LETIBOT_GATE_NICED=1 nice -n {GATE_STEP_NICE} bash \"$0\" \"$@\"; fi\n\
          echo $$ > '{pid}'\n\
          ulimit -c 0\n\
          cd '{tree}' || exit 97\n\
          export CARGO_TARGET_DIR='{target}'\n\
          export CARGO_BUILD_JOBS=\"${{CARGO_BUILD_JOBS:-{GATE_DEFAULT_JOBS}}}\"\n\
+         export NEXTEST_TEST_THREADS=\"${{NEXTEST_TEST_THREADS:-{GATE_DEFAULT_JOBS}}}\"\n\
+         export RUST_TEST_THREADS=\"${{RUST_TEST_THREADS:-{GATE_DEFAULT_JOBS}}}\"\n\
          rm -f '{out}.refused'\n\
          export LETIBOT_APPARATUS_REFUSALS='{out}.refused'\n\
          {apparatus}\n\

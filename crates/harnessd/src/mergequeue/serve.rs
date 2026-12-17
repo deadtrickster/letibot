@@ -481,6 +481,12 @@ fn full_owed(h: &TargetHealth) -> bool {
     h.state == HealthState::Green && full_owed_base(&h.evidence).is_some()
 }
 
+/// Whether a person asked explicitly for this tip's gate (`/queue regate`), as opposed to the
+/// daemon starting one on its own.
+fn regate_pending(h: &TargetHealth) -> bool {
+    h.state == HealthState::Gating && h.evidence.starts_with("re-gate asked by ")
+}
+
 /// One landing between its rebase and its end - what `land` knew when it started the gate.
 struct Landing {
     row: MergeRow,
@@ -977,8 +983,23 @@ impl RepoQueue {
             .filter(|m| m.state.is_open() || m.state == MergeState::LandedLocal)
             .map(|m| m.target)
             .collect();
-        if let Some(t) = settings::target_for(&self.repo, &settings) {
+        // An enqueued branch makes its target the queue's business while it is in line; without
+        // one, a target is visited only when the project opted in, a landing left a full gate
+        // owed, or a person asked for `/queue regate`.
+        for r in self.store.review_rows(Some(&self.key))? {
+            if r.kind == ReviewKind::Branch && r.state.is_open() {
+                targets.push(r.target);
+            }
+        }
+        if settings.auto_gate
+            && let Some(t) = settings::target_for(&self.repo, &settings)
+        {
             targets.push(t);
+        }
+        for h in self.store.target_healths()? {
+            if h.repository == self.key && (full_owed(&h) || regate_pending(&h)) {
+                targets.push(h.target);
+            }
         }
         targets.sort();
         targets.dedup();

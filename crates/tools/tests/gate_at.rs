@@ -376,3 +376,22 @@ fn the_gates_caller_value_for_cargo_build_jobs_wins() {
     let jobs = std::fs::read_to_string(r.dir.join("jobs")).expect("the step wrote its jobs");
     assert_eq!(jobs, "3", "the caller's value is kept: {:?}", jobs);
 }
+
+/// A gate whose caller named no test threads defaults nextest and libtest to 8, and the step runs
+/// at nice 19.
+#[test]
+fn the_gate_defaults_test_threads_to_8_and_runs_at_nice_19() {
+    let r = gate(
+        "threads-default",
+        &[
+            "sh scripts/check-fmt.sh main",
+            "printf 'nextest=%s rust=%s nice=%s' \"$NEXTEST_TEST_THREADS\" \
+             \"$RUST_TEST_THREADS\" \"$(ps -o ni= -p $$ | tr -d ' ')\" > \"$TMPDIR/limits\"",
+        ],
+        "echo 'test result: ok. 1 passed; 0 failed'",
+    );
+    assert_eq!(r.code, Some(0), "{}", r.out);
+    assert!(r.out.contains("GREEN"), "{}", r.out);
+    let limits = std::fs::read_to_string(r.dir.join("limits")).expect("the step wrote its limits");
+    assert_eq!(limits, "nextest=8 rust=8 nice=19", "{limits:?}");
+}

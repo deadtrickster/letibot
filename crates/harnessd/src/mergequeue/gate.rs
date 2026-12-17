@@ -114,6 +114,20 @@ pub const GATE_BUILD_JOBS: &str = "CARGO_BUILD_JOBS";
 /// `scripts/gate-at.sh` writes, so cargo cannot raise it to the core count (32 on lab2x1).
 pub const GATE_DEFAULT_JOBS: usize = 8;
 
+/// nextest's and libtest's own bounds on test parallelism, kept at the gate's jobs cap so a gate
+/// does not run a whole suite at the core count.
+pub const GATE_NEXTEST_THREADS: &str = "NEXTEST_TEST_THREADS";
+pub const GATE_RUST_TEST_THREADS: &str = "RUST_TEST_THREADS";
+
+/// A gate step's low relative io weight in its own cgroup (the default is 100).
+pub const GATE_IO_WEIGHT: &str = "10";
+
+/// The hard io.max write budget a gate step gets on the disk it writes: the root disk a gate's
+/// target and its scratch live on must not be saturated by a compile, or the model server's log
+/// stalls with it.
+pub const GATE_IO_MAX_WBPS: u64 = 64 << 20;
+pub const GATE_IO_MAX_WIOPS: u64 = 1000;
+
 /// One rustc job per this much of the step's cap: a workspace build runs at roughly 0.7–0.8 GiB per
 /// job, and 2 GiB leaves room for the linker and the test run that follow in the same step.
 pub const GATE_JOB_MEMORY: u64 = 2 << 30;
@@ -614,6 +628,12 @@ impl StepEnv {
         if let Some(jobs) = self.jobs {
             cmd.env(GATE_BUILD_JOBS, jobs.to_string());
         }
+        let threads = self
+            .jobs
+            .unwrap_or(GATE_DEFAULT_JOBS)
+            .min(GATE_DEFAULT_JOBS);
+        cmd.env(GATE_NEXTEST_THREADS, threads.to_string());
+        cmd.env(GATE_RUST_TEST_THREADS, threads.to_string());
         cmd.env(GATE_BASE_ENV, &self.subject.base);
         match self.subject.changed_file(&self.tmp) {
             Ok(path) => {
@@ -1321,7 +1341,7 @@ fn run_steps(
         let started = now_ms();
         let refusals = scratch.path().join(format!("refused-{}", i + 1));
         let _ = std::fs::remove_file(&refusals);
-        let (end, mem, leftover) = run_step(
+        let (end, mem, leftover, io_note) = run_step(
             &bound,
             step,
             &(launch)(step),
@@ -1330,7 +1350,23 @@ fn run_steps(
         );
         let elapsed = now_ms().saturating_sub(started);
         let refused = std::fs::read_to_string(&refusals).unwrap_or_default();
-        let judged = judge(step, end, mem, leftover, ctl.budget, &refused);
+        let mut judged = judge(step, end, mem, leftover, ctl.budget, &refused);
+        if let Some(note) = io_note {
+            let room = EVIDENCE_BYTES.saturating_sub(note.len() + 1);
+            if judged.output.len() > room {
+                let mut at = room;
+                while at > 0 && !judged.output.is_char_boundary(at) {
+                    at -= 1;
+                }
+                judged.output.truncate(at);
+            }
+            if judged.output.is_empty() {
+                judged.output = note;
+            } else {
+                judged.output.push('\n');
+                judged.output.push_str(&note);
+            }
+        }
         let last = judged.verdict.is_some();
         done.push(Done {
             command: step.clone(),
@@ -1651,7 +1687,7 @@ fn run_step(
     command: &str,
     at: (usize, usize),
     refusals: &Path,
-) -> (StepEnd, StepMemory, usize) {
+) -> (StepEnd, StepMemory, usize, Option<String>) {
     use std::os::unix::process::CommandExt;
     let Bound {
         worktree,
@@ -1667,7 +1703,7 @@ fn run_step(
     let env = StepEnv::for_run(worktree, scratch, cap, subject, max_jobs);
     let log = match tempfile_in(worktree) {
         Ok(l) => l,
-        Err(e) => return (StepEnd::Infra(e), StepMemory::Unknown, 0),
+        Err(e) => return (StepEnd::Infra(e), StepMemory::Unknown, 0, None),
     };
     let (out, err) = match (
         std::fs::File::create(&log),
@@ -1679,6 +1715,7 @@ fn run_step(
                 StepEnd::Infra(format!("{}: {e}", log.display())),
                 StepMemory::Unknown,
                 0,
+                None,
             );
         }
     };
@@ -1695,6 +1732,22 @@ fn run_step(
             Err(why) => (None, Some(why)),
         },
         Placement::Unscoped(why) => (None, Some(why.clone())),
+    };
+    // A low io weight and a hard io.max on the disk the tree and scratch are on; when the cgroup
+    // does not have the controller, the row says plainly that no io budget was put on the step.
+    let io_note = match &scope {
+        Some(s) => configure_gate_io(s, worktree, scratch)
+            .err()
+            .map(|why| format!("[gate io: no io budget - {why}]")),
+        None => {
+            let why = match letibot_tools::exec::diskio::io_delegation() {
+                Err(why) => why,
+                Ok(()) => unscoped
+                    .clone()
+                    .unwrap_or_else(|| "this step has no cgroup of its own".into()),
+            };
+            Some(format!("[gate io: no io budget - {why}]"))
+        }
     };
     // The host-owned evidence that the join happened (`join_script`'s `$2`): a file the step's
     // own output cannot write.
@@ -1725,6 +1778,7 @@ fn run_step(
     env.apply(&mut cmd);
     cmd.env(letibot_tokencore::apparatus::REFUSALS_ENV, refusals);
     no_core_dumps(&mut cmd);
+    lower_priority(&mut cmd);
     // A deliberate `oom_score_adj`, in both arms: a step in a capped scope that inherited `-1000`
     // cannot be killed at that cap, so the cap turns into an OOM loop that writes the box's kernel
     // log until its disk is full (R433). A step left in the daemon's own cgroup gets the same
@@ -1745,6 +1799,7 @@ fn run_step(
                 StepEnd::Infra(format!("sh -c {step:?}: {e}")),
                 StepMemory::Unknown,
                 0,
+                io_note,
             );
         }
     };
@@ -1812,7 +1867,53 @@ fn run_step(
         ),
         None => (StepMemory::Uncapped(unscoped.unwrap_or_default()), 0),
     };
-    (end, memory, leftover)
+    (end, memory, leftover, io_note)
+}
+
+/// Give the step's cgroup a low relative io weight and a hard io.max write budget on every block
+/// device the tree and its scratch write to, or say why no io budget could be put on it.
+fn configure_gate_io(scope: &SiblingScope, worktree: &Path, scratch: &Path) -> Result<(), String> {
+    letibot_tools::exec::diskio::io_delegation()?;
+    let at = scope.path().join("io.weight");
+    if at.exists() {
+        std::fs::write(&at, GATE_IO_WEIGHT)
+            .map_err(|e| format!("writing `{}` failed: {e}", at.display()))?;
+    }
+    use letibot_tools::exec::diskio::Disks as _;
+    let mut devices: Vec<String> = Vec::new();
+    for p in [
+        worktree,
+        scratch,
+        Path::new("/var/tmp"),
+        std::env::temp_dir().as_path(),
+    ] {
+        for d in letibot_tools::exec::diskio::HostDisks.devices(p) {
+            if !devices.contains(&d) {
+                devices.push(d);
+            }
+        }
+    }
+    let res = letibot_tools::exec::diskio::write_io_max(
+        scope.path(),
+        &devices,
+        Some(GATE_IO_MAX_WBPS),
+        Some(GATE_IO_MAX_WIOPS),
+    );
+    res.map_err(|e| format!("io.max on the gate's disk: {e}"))
+}
+
+/// Put the step and everything it forks at nice 19: a gate runs below the box's own work.
+fn lower_priority(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: `setpriority` between fork and exec touches only this child's priority.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::setpriority(libc::PRIO_PROCESS, 0, 19) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
 }
 
 /// Every process a step starts inherits a core limit of zero. A gate step killed for writing a

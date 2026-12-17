@@ -350,6 +350,10 @@ impl World {
     fn worker(&self, gate: Arc<dyn GateRunner>, who: &str) -> RepoQueue {
         self.worker_with(gate, who, QueueSettings::default())
     }
+    /// A worker for a test that pins the project's automatic target gating: the opt-in is on.
+    fn auto_worker(&self, gate: Arc<dyn GateRunner>, who: &str) -> RepoQueue {
+        self.worker_with(gate, who, auto_gate())
+    }
     fn worker_with(
         &self,
         gate: Arc<dyn GateRunner>,
@@ -514,6 +518,14 @@ fn run(q: &RepoQueue, passes: usize) {
 fn at_start(w: &World, settings: &QueueSettings, now: u64) -> crate::mergequeue::verbs::AtStart {
     crate::mergequeue::verbs::regate_at_start(&w.store(), &w.key(), "test/a", settings, now)
         .unwrap()
+}
+
+/// The project settings for a test that pins the automatic target gate: the opt-in is on.
+fn auto_gate() -> QueueSettings {
+    QueueSettings {
+        auto_gate: true,
+        ..QueueSettings::default()
+    }
 }
 
 // ===== How many reviewers at once =====
@@ -1041,7 +1053,7 @@ fn a_queue_gate_waits_for_the_box_gate_lock() {
     let other = std::fs::File::create(&lock).unwrap();
     other.lock().unwrap();
     let gate = Arc::new(RecordsBudget::default());
-    let mut e = env(gate.clone(), w.door.clone(), "a");
+    let mut e = env_with(gate.clone(), w.door.clone(), "a", auto_gate());
     Arc::get_mut(&mut e).unwrap().gate_lock = Some(lock.clone());
     let store = w.store();
     store
@@ -1073,6 +1085,7 @@ fn the_gate_deadline_is_the_projects_setting() {
     let mut e = env(gate.clone(), w.door.clone(), "a");
     let settings = QueueSettings {
         gate_deadline: Some(Duration::from_secs(45 * 60)),
+        auto_gate: true,
         ..QueueSettings::default()
     };
     Arc::get_mut(&mut e).unwrap().settings = Arc::new(move |_| Ok(settings.clone()));
@@ -1092,7 +1105,7 @@ fn the_gate_deadline_is_the_projects_setting() {
 #[test]
 fn a_target_whose_landing_tree_cannot_be_made_is_said_once() {
     let w = World::new("nolanding");
-    let mut e = env(Arc::new(GreenGate), w.door.clone(), "a");
+    let mut e = env_with(Arc::new(GreenGate), w.door.clone(), "a", auto_gate());
     Arc::get_mut(&mut e).unwrap().landing_root = Arc::new(|_| Err("no room at the inn".into()));
     let store = w.store();
     store
@@ -1242,7 +1255,7 @@ fn the_target_is_gated_on_the_tip_a_hand_merge_left() {
     let w = World::new("byhand-gate");
     let (wt, base, head) = branch(&w.repo, "hg", "hg.txt");
     w.enqueue("hg", &wt, &base, &head);
-    let q = w.worker(Arc::new(LocalGate), "a");
+    let q = w.auto_worker(Arc::new(LocalGate), "a");
     run(&q, 1);
     let m = w.accept("hg", "test/a");
     commit(&w.repo, "moved.txt", "x\n", "main moves");
@@ -2098,7 +2111,7 @@ fn the_same_sha_red_again_after_green_is_said_and_a_restart_is_not() {
         &w.repo,
         &["commit", "-q", "-m", "a gate that reads the machine"],
     );
-    let q = w.worker(Arc::new(LocalGate), "a");
+    let q = w.auto_worker(Arc::new(LocalGate), "a");
     run(&q, 1);
     assert_eq!(w.door.warnings("target_red").len(), 1);
     assert_eq!(w.door.repositories.lock().unwrap().len(), 1);
@@ -2106,10 +2119,10 @@ fn the_same_sha_red_again_after_green_is_said_and_a_restart_is_not() {
     // A restarted daemon re-gates the red tip (`regate_at_start`) and finds it red again: nothing
     // is said or rung a second time.
     let q2 = {
-        let env = env(Arc::new(LocalGate), w.door.clone(), "a");
+        let env = env_with(Arc::new(LocalGate), w.door.clone(), "a", auto_gate());
         RepoQueue::new(w.store(), w.repo.clone(), env)
     };
-    at_start(&w, &QueueSettings::default(), gate::now_ms());
+    at_start(&w, &auto_gate(), gate::now_ms());
     run(&q2, 2);
     assert_eq!(
         w.door.warnings("target_red").len(),
@@ -2182,7 +2195,7 @@ fn a_red_target_in_one_repository_does_not_stop_another() {
     commit(&a.repo, "broken", "x\n", "red");
     let (wt, base, head) = branch(&b.repo, "ok", "ok.txt");
     b.enqueue("ok", &wt, &base, &head);
-    let qa = a.worker(Arc::new(LocalGate), "a");
+    let qa = a.auto_worker(Arc::new(LocalGate), "a");
     let qb = b.worker(Arc::new(LocalGate), "a");
     run(&qa, 1);
     run(&qb, 1);
@@ -2298,7 +2311,7 @@ fn a_red_tip(w: &World, sha: &str) -> TargetHealth {
 fn a_red_tip_is_re_gated_at_most_the_budget_then_waits_for_a_person() {
     let w = World::new("regate-budget");
     let sha = w.tip();
-    let settings = QueueSettings::default();
+    let settings = auto_gate();
     assert_eq!(settings.gate_regates, 2, "the default budget");
     let t0 = gate::now_ms();
 
@@ -2362,7 +2375,7 @@ fn a_red_tip_is_re_gated_at_most_the_budget_then_waits_for_a_person() {
 #[test]
 fn a_new_tip_and_a_persons_regate_each_start_the_budget_again() {
     let w = World::new("regate-budget-reset");
-    let settings = QueueSettings::default();
+    let settings = auto_gate();
     let sha = w.tip();
     let mut now = gate::now_ms();
     // Spend the budget on the first tip.
@@ -2446,7 +2459,7 @@ impl GateRunner for StuckGate {
 #[test]
 fn a_gate_past_its_deadline_is_ended_and_reported_timed_out_even_when_its_runner_ignores_it() {
     let w = World::new("deadline-across");
-    let mut e = env(Arc::new(StuckGate), w.door.clone(), "a");
+    let mut e = env_with(Arc::new(StuckGate), w.door.clone(), "a", auto_gate());
     Arc::get_mut(&mut e).unwrap().gate_deadline = Duration::from_millis(300);
     let store = w.store();
     store
@@ -2510,7 +2523,7 @@ fn a_target_gate_whose_tip_moved_is_stopped_and_the_new_head_is_gated() {
     // `origin` is this repository itself, so a commit to `main` IS another machine landing.
     let here = w.repo.display().to_string();
     sh(&w.repo, &["remote", "add", "origin", &here]);
-    let q = w.worker(Arc::new(StuckGate), "a");
+    let q = w.auto_worker(Arc::new(StuckGate), "a");
     let stop = AtomicBool::new(false);
     // The gate on the first tip starts and waits.
     assert_ne!(q.pass(&stop).unwrap(), Pass::LostLease);
@@ -2640,7 +2653,7 @@ fn a_gate_that_needs_an_ignored_input_is_told_its_name_and_passes_once_it_is_car
     std::fs::create_dir_all(w.repo.join("images")).unwrap();
     std::fs::write(w.repo.join("images/rootfs.ext4"), "rootfs\n").unwrap();
 
-    let q = w.worker(Arc::new(LocalGate), "a");
+    let q = w.auto_worker(Arc::new(LocalGate), "a");
     run(&q, 1);
     let h = w.store().target_health(&w.key(), "main").unwrap().unwrap();
     assert_eq!(h.state, HealthState::Red, "{h:?}");
@@ -2655,6 +2668,7 @@ fn a_gate_that_needs_an_ignored_input_is_told_its_name_and_passes_once_it_is_car
     // The project names it; the next tip is gated with it carried, and passes.
     let carrying = QueueSettings {
         gate_carry: vec!["images".into()],
+        auto_gate: true,
         ..Default::default()
     };
     let q = w.worker_with(Arc::new(LocalGate), "a", carrying);
@@ -2676,7 +2690,7 @@ fn a_gate_that_needs_an_ignored_input_is_told_its_name_and_passes_once_it_is_car
 fn an_amended_target_supersedes_the_review_of_its_old_red_tip_and_gates_the_new_one() {
     let w = World::new("amend");
     let red = commit(&w.repo, "broken", "x\n", "a commit that breaks the gate");
-    let q = w.worker(Arc::new(LocalGate), "a");
+    let q = w.auto_worker(Arc::new(LocalGate), "a");
     run(&q, 1);
     let rows = w.store().review_rows(Some(&w.key())).unwrap();
     let old = rows
@@ -2770,7 +2784,7 @@ fn a_judged_tip_is_gated_again_on_request_and_when_a_daemon_takes_the_queue() {
         &w.repo,
         &["commit", "-q", "-m", "a gate that reads the machine"],
     );
-    let q = w.worker(Arc::new(LocalGate), "a");
+    let q = w.auto_worker(Arc::new(LocalGate), "a");
     run(&q, 1);
     let health = || w.store().target_health(&w.key(), "main").unwrap().unwrap();
     assert_eq!(health().state, HealthState::Red);
@@ -2798,7 +2812,7 @@ fn a_judged_tip_is_gated_again_on_request_and_when_a_daemon_takes_the_queue() {
     // A daemon taking the queue re-gates a tip judged red (here: sick again), and leaves green.
     std::fs::write(&flag, "x").unwrap();
     assert!(
-        at_start(&w, &QueueSettings::default(), gate::now_ms())
+        at_start(&w, &auto_gate(), gate::now_ms())
             .regated
             .is_empty(),
         "a green tip is not in doubt"
@@ -2809,7 +2823,7 @@ fn a_judged_tip_is_gated_again_on_request_and_when_a_daemon_takes_the_queue() {
     assert_eq!(health().state, HealthState::Red);
     std::fs::remove_file(&flag).unwrap();
     assert_eq!(
-        at_start(&w, &QueueSettings::default(), gate::now_ms()).regated,
+        at_start(&w, &auto_gate(), gate::now_ms()).regated,
         vec!["main".to_string()]
     );
     run(&q, 1);
@@ -3271,7 +3285,7 @@ fn a_rejected_branch_that_moves_goes_back_to_review() {
 #[test]
 fn four_red_tips_leave_one_open_row_and_three_superseded_by_the_tip_that_replaced_them() {
     let w = World::new("reds-supersede");
-    let q = w.worker(Arc::new(LocalGate), "a");
+    let q = w.auto_worker(Arc::new(LocalGate), "a");
     let mut tips: Vec<String> = Vec::new();
     for n in 1..=4 {
         tips.push(commit(
@@ -3322,7 +3336,7 @@ fn four_red_tips_leave_one_open_row_and_three_superseded_by_the_tip_that_replace
 fn a_green_tip_withdraws_the_red_rows_review_and_leaves_nothing_open() {
     let w = World::new("green-supersedes");
     let red = commit(&w.repo, "broken", "x\n", "a tip that breaks the gate");
-    let q = w.worker(Arc::new(LocalGate), "a");
+    let q = w.auto_worker(Arc::new(LocalGate), "a");
     run(&q, 1);
     assert_eq!(
         w.store()
@@ -4485,7 +4499,7 @@ impl GateRunner for KilledAtCapGate {
 #[test]
 fn a_tip_killed_at_its_cap_backs_off_before_a_daemon_regates_it() {
     let w = World::new("killedbackoff");
-    let q = w.worker(Arc::new(KilledAtCapGate), "a");
+    let q = w.auto_worker(Arc::new(KilledAtCapGate), "a");
     run(&q, 1);
     assert_eq!(
         w.store()
@@ -4560,7 +4574,7 @@ fn a_landing_gate_killed_at_its_cap_says_so_and_names_restart() {
 #[test]
 fn a_target_whose_gate_was_killed_at_its_cap_is_unjudged_not_red() {
     let w = World::new("killedcap");
-    let q = w.worker(Arc::new(KilledAtCapGate), "a");
+    let q = w.auto_worker(Arc::new(KilledAtCapGate), "a");
     run(&q, 2);
     let h = w.store().target_health(&w.key(), "main").unwrap().unwrap();
     assert_eq!(h.state, HealthState::Blocked, "{h:?}");
@@ -4640,7 +4654,7 @@ impl GateRunner for CouldNotRunGate {
 fn a_gate_that_could_not_run_leaves_the_target_gating_and_tries_again_by_itself() {
     let w = World::new("unjudgedretry");
     let (gate, runs) = CouldNotRunGate::new();
-    let q = w.worker(Arc::new(gate), "a");
+    let q = w.auto_worker(Arc::new(gate), "a");
     run(&q, 2);
     let h = w.store().target_health(&w.key(), "main").unwrap().unwrap();
     assert_eq!(h.state, HealthState::Gating, "{h:?}");
@@ -4714,7 +4728,7 @@ impl GateRunner for NoApparatusGate {
 fn a_machine_without_the_apparatus_is_not_asked_again_at_the_same_tip() {
     let w = World::new("noapparatus");
     let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let q = w.worker(Arc::new(NoApparatusGate { runs: runs.clone() }), "a");
+    let q = w.auto_worker(Arc::new(NoApparatusGate { runs: runs.clone() }), "a");
     run(&q, 2);
     let h = w.store().target_health(&w.key(), "main").unwrap().unwrap();
     assert_eq!(h.state, HealthState::Gating, "{h:?}");
@@ -4754,6 +4768,7 @@ fn a_target_that_does_not_exist_is_said_once() {
     let w = World::new("missingtarget");
     let settings = QueueSettings {
         target: Some("release".into()),
+        auto_gate: true,
         ..QueueSettings::default()
     };
     let q = w.worker_with(Arc::new(GreenGate), "a", settings);
@@ -4789,6 +4804,7 @@ fn a_target_that_comes_back_and_goes_again_is_said_again() {
     let w = World::new("missingtargetagain");
     let settings = QueueSettings {
         target: Some("release".into()),
+        auto_gate: true,
         ..QueueSettings::default()
     };
     let q = w.worker_with(Arc::new(GreenGate), "a", settings.clone());
@@ -5171,7 +5187,8 @@ fn serve_until(
     let service = QueueService {
         store_path: db.to_path_buf(),
         workspace: workspace.to_path_buf(),
-        env: env(gate, door, who),
+        // These fixtures are about a served repository's auto-gated target, so the opt-in is on.
+        env: env_with(gate, door, who, auto_gate()),
         not_target_said: Default::default(),
     };
     let stop = Arc::new(AtomicBool::new(false));
@@ -5449,7 +5466,7 @@ fn pass_until(q: &RepoQueue, what: &str, done: impl Fn() -> bool) {
 fn a_running_gate_does_not_stop_claims_or_deadlines() {
     let w = World::new("gate-freeze");
     let held = Arc::new(Held::default());
-    let q = w.worker(held.clone(), "a");
+    let q = w.auto_worker(held.clone(), "a");
     let stop = AtomicBool::new(false);
 
     let started = std::time::Instant::now();
@@ -7522,7 +7539,7 @@ fn drive(w: &World, q: &RepoQueue, id: &str) -> MergeState {
 fn one_gate_section_is_the_landing_and_the_targets_health() {
     let w = World::new("one-tier");
     let gate = Arc::new(Recording::default());
-    let q = w.worker(gate.clone(), "a");
+    let q = w.auto_worker(gate.clone(), "a");
     // The queue judges a tip nobody has judged yet - that is the one run before any landing.
     run(&q, 1);
     assert_eq!(gate.of("test ! -f broken"), 1, "the pristine tip");
@@ -7562,7 +7579,7 @@ fn one_gate_section_is_the_landing_and_the_targets_health() {
 fn a_quick_gate_lands_and_the_full_gate_judges_the_tip_afterwards() {
     let w = World::with_agents("two-tier", TWO_TIER_MD);
     let gate = Arc::new(Recording::default());
-    let q = w.worker(gate.clone(), "a");
+    let q = w.auto_worker(gate.clone(), "a");
     run(&q, 1);
     // The pristine tip is the one full run before the landing.
     let before = gate.of("test ! -f full-broken");
@@ -7756,7 +7773,7 @@ fn a_red_full_gate_bisects_to_the_second_landing_and_reverts_it() {
 #[test]
 fn a_commit_no_landing_made_parks_main_with_no_revert() {
     let w = World::with_agents("two-tier-hand", TWO_TIER_MD);
-    let q = w.worker(Arc::new(Recording::default()), "a");
+    let q = w.auto_worker(Arc::new(Recording::default()), "a");
     run(&q, 1);
     let (wt, base, head) = branch(&w.repo, "one", "one.txt");
     w.enqueue("one", &wt, &base, &head);
@@ -7819,6 +7836,113 @@ fn a_removed_review_row_tells_its_live_owner_once() {
             .is_err()
     );
     assert_eq!(w.door.told.lock().unwrap().len(), 1);
+}
+
+// ===== The target gate is opt-in by default =====
+
+/// Opening a daemon on a repository with a free queue lease starts NO target gate when the project
+/// did not opt in and nothing is enqueued.
+#[test]
+fn a_daemon_that_opens_with_no_enqueued_work_gates_no_target_by_default() {
+    let w = World::new("no-auto-gate");
+    let gate = Arc::new(Recording::default());
+    let e = env(gate.clone(), w.door.clone(), "open");
+    let service = QueueService {
+        store_path: w.db.clone(),
+        workspace: w.repo.clone(),
+        env: e,
+        not_target_said: Default::default(),
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let h = std::thread::spawn({
+        let stop = stop.clone();
+        move || service.run(&stop)
+    });
+    let saw_lease = crate::testing::wait_until(Duration::from_secs(10), || {
+        !w.store().queue_leases().unwrap().is_empty()
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    h.join().unwrap();
+    assert!(saw_lease, "the daemon took the lease");
+    assert!(
+        w.store().target_health(&w.key(), "main").unwrap().is_none(),
+        "a daemon opening with no work must not gate the target"
+    );
+    assert!(
+        gate.runs().is_empty(),
+        "no target gate ran on open: {:?}",
+        gate.runs()
+    );
+}
+
+/// Taking the queue does not re-gate a judged tip unless the project opted in.
+#[test]
+fn taking_the_queue_does_not_regate_without_the_opt_in() {
+    let w = World::new("no-regate-start");
+    w.store()
+        .set_target_health(
+            &TargetHealth {
+                repository: w.key(),
+                target: "main".into(),
+                sha: w.tip(),
+                state: HealthState::Red,
+                checked_ms: gate::now_ms(),
+                evidence: "red".into(),
+                gate_steps: vec![],
+            },
+            "test",
+        )
+        .unwrap();
+    let off = at_start(&w, &QueueSettings::default(), gate::now_ms());
+    assert!(off.regated.is_empty(), "default off: {off:?}");
+    assert_eq!(
+        w.store()
+            .target_health(&w.key(), "main")
+            .unwrap()
+            .unwrap()
+            .state,
+        HealthState::Red
+    );
+    let on = at_start(
+        &w,
+        &QueueSettings {
+            auto_gate: true,
+            ..QueueSettings::default()
+        },
+        gate::now_ms(),
+    );
+    assert_eq!(on.regated, vec!["main".to_string()], "opt-in still regates");
+}
+
+/// An explicitly enqueued branch still makes its target the queue's business with auto-gate off.
+#[test]
+fn an_enqueued_branch_still_gates_the_target_with_auto_gate_off() {
+    let w = World::new("enqueue-gates");
+    commit(&w.repo, "broken", "x\n", "a tip that breaks the gate");
+    let (wt, base, head) = branch(&w.repo, "one", "one.txt");
+    w.enqueue("one", &wt, &base, &head);
+    let q = w.worker(Arc::new(LocalGate), "a");
+    run(&q, 1);
+    let h = w
+        .store()
+        .target_health(&w.key(), "main")
+        .unwrap()
+        .expect("the enqueued branch gated its target");
+    assert_eq!(h.state, HealthState::Red, "{h:?}");
+}
+
+/// An explicit `/queue regate` still gates the target with auto-gate off.
+#[test]
+fn an_explicit_regate_runs_with_auto_gate_off() {
+    let w = World::new("regates-explicitly");
+    let q = w.worker(Arc::new(LocalGate), "a");
+    crate::mergequeue::verbs::regate(&w.store(), &w.key(), "main", "operator:s-1", &|_| {})
+        .unwrap();
+    run(&q, 1);
+    let h = w.store().target_health(&w.key(), "main").unwrap().unwrap();
+    assert_eq!(h.state, HealthState::Green, "{h:?}");
+    assert_eq!(h.sha, w.tip());
 }
 
 /// The owner that put the row up is gone: the project's live main session is told instead, and

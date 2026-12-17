@@ -2282,3 +2282,60 @@ fn the_queues_gate_never_raises_the_build_jobs_above_the_default() {
     );
     let _ = std::fs::remove_dir_all(&wt);
 }
+
+/// Every queue gate step runs at nice 19, with jobs and test threads clamped to 8, its scratch
+/// under the gate's tmp root, and an io budget or a plain sentence when io is not delegated.
+#[test]
+fn a_gate_step_runs_at_nice_19_bounded_jobs_threads_and_io() {
+    let wt = std::env::temp_dir().join(format!("letibot-gate-limits-{}", std::process::id()));
+    std::fs::create_dir_all(&wt).unwrap();
+    let stop = AtomicBool::new(false);
+    let alive = || true;
+    let ctl = GateControl {
+        deadline: Instant::now() + Duration::from_secs(60),
+        budget: Duration::from_secs(60),
+        stop: &stop,
+        alive: &alive,
+    };
+    let step = r#"printf 'nice=%s jobs=%s nextest=%s rust=%s tmp=%s' \
+        "$(ps -o ni= -p $$ | tr -d ' ')" "$CARGO_BUILD_JOBS" \
+        "$NEXTEST_TEST_THREADS" "$RUST_TEST_THREADS" "$TMPDIR""#
+        .to_string();
+    let run = run_gate(None, &wt, std::slice::from_ref(&step), &ctl, Ask::Uncapped);
+    assert_eq!(run.verdict, GateVerdict::Passed, "{run:#?}");
+    let said = run.steps[0]
+        .output
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    let field = |name: &str| {
+        said.split_whitespace()
+            .find_map(|kv| kv.strip_prefix(&format!("{name}=")))
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert_eq!(field("nice"), "19", "{said}");
+    for key in ["jobs", "nextest", "rust"] {
+        let n: usize = field(key)
+            .parse()
+            .unwrap_or_else(|_| panic!("{key}: {said}"));
+        assert!((1..=GATE_DEFAULT_JOBS).contains(&n), "{key} = {n}: {said}");
+    }
+    let tmp = std::path::PathBuf::from(field("tmp"));
+    assert_eq!(
+        tmp.parent(),
+        Some(Path::new(GATE_TMP_ROOT)),
+        "TMPDIR {tmp:?} is not under the gate's scratch root {GATE_TMP_ROOT}"
+    );
+    if letibot_tools::exec::delegate_memory().is_err()
+        || letibot_tools::exec::diskio::io_delegation().is_err()
+    {
+        assert!(
+            run.steps[0].output.contains("[gate io: no io budget - "),
+            "a machine without io delegation says so plainly: {}",
+            run.steps[0].output
+        );
+    }
+    let _ = std::fs::remove_dir_all(&wt);
+}

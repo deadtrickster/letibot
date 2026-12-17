@@ -13,6 +13,15 @@ if [ -z "${CARGO_BUILD_JOBS:-}" ]; then
   CARGO_BUILD_JOBS=8
 fi
 export CARGO_BUILD_JOBS
+# And the test runner's own parallelism: nextest reads its profile (12 on this workspace) unless
+# this says otherwise, so a gate step is bounded to the same 8 threads.
+if [ -z "${NEXTEST_TEST_THREADS:-}" ]; then
+  NEXTEST_TEST_THREADS=8
+fi
+if [ -z "${RUST_TEST_THREADS:-}" ]; then
+  RUST_TEST_THREADS=8
+fi
+export NEXTEST_TEST_THREADS RUST_TEST_THREADS
 quick=${QUICK:-0}
 case ${4:-} in
   '' | --quick) ;;
@@ -102,6 +111,15 @@ exec 9>"$LOCK"
 echo "gate: waiting for $LOCK" >&2
 flock 9
 echo "gate: lock held" >&2
+# A step runs in a low-IOWeight cgroup when systemd-run can make one for this user; when it
+# cannot, say plainly that the hand gate has no io budget instead of claiming one.
+io_scope=0
+if command -v systemd-run >/dev/null 2>&1 &&
+  systemd-run --user --scope -p IOWeight=10 --quiet -- true >/dev/null 2>&1; then
+  io_scope=1
+else
+  echo "gate: io budget OFF — systemd-run --user --scope (IOWeight=10) is not available, so steps run without an io budget" >&2
+fi
 i=0
 while IFS= read -r step <&3; do
   i=$((i + 1))
@@ -120,9 +138,16 @@ while IFS= read -r step <&3; do
   echo "gate: step $i: $step"
   note "$i" "$step"
   # A skip is not a pass: a test whose apparatus is missing fails instead of skipping.
-  sh scripts/gate-env.sh "$G" XDG_RUNTIME_DIR="$R" CARGO_TARGET_DIR="$TD" LETIBOT_REQUIRE_APPARATUS=1 \
-    LETIBOT_APPARATUS_REFUSALS="$refused" LETIBOT_GATE_BASE="$BASE_SHA" \
-    LETIBOT_GATE_CHANGED="$CHANGED" nice -n 19 sh -c "$step" >"$log" 2>&1 </dev/null 9>&-
+  if [ "$io_scope" = 1 ]; then
+    sh scripts/gate-env.sh "$G" XDG_RUNTIME_DIR="$R" CARGO_TARGET_DIR="$TD" LETIBOT_REQUIRE_APPARATUS=1 \
+      LETIBOT_APPARATUS_REFUSALS="$refused" LETIBOT_GATE_BASE="$BASE_SHA" \
+      LETIBOT_GATE_CHANGED="$CHANGED" systemd-run --user --scope -p IOWeight=10 --quiet -- \
+      nice -n 19 sh -c "$step" >"$log" 2>&1 </dev/null 9>&-
+  else
+    sh scripts/gate-env.sh "$G" XDG_RUNTIME_DIR="$R" CARGO_TARGET_DIR="$TD" LETIBOT_REQUIRE_APPARATUS=1 \
+      LETIBOT_APPARATUS_REFUSALS="$refused" LETIBOT_GATE_BASE="$BASE_SHA" \
+      LETIBOT_GATE_CHANGED="$CHANGED" nice -n 19 sh -c "$step" >"$log" 2>&1 </dev/null 9>&-
+  fi
   rc=$?
   # What passed: libtest's line per test binary, or nextest's own one-line summary for the step.
   ok=$(grep -cE '^test result: ok\.' "$log")

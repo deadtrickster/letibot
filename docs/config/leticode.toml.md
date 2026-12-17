@@ -339,6 +339,7 @@ The merge queue reads the project file only, except the three census keys.
 | `gate_cache_days` | int >= 1 | 3 | project only | a gate's build cache nothing has written to for this many days is removed |
 | `gate_min_free` | size | 30G | project only | free space the filesystem holding a gate's target, and the landing root, must have before a gate starts |
 | `gate_regates` | int >= 0 | 2 | project only | times a daemon taking the queue gates a red tip again on its own, each after a growing wait; then the tip waits for a person |
+| `auto_gate` | bool | false | project only | a daemon taking the queue gates the target's tip and re-gates judged tips on its own |
 
 ## `[queue.claude]`
 

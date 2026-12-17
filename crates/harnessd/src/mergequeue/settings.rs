@@ -55,6 +55,9 @@
 //! gate_regates = 2                # how many times a daemon that takes the queue may gate a
 //!                                 #   RED tip again without a person: each after a growing wait,
 //!                                 #   then the tip is parked for a person. Default: 2
+//! auto_gate = true                # opt in: a daemon taking the queue gates `main`'s tip and
+//!                                 #   re-gates judged tips on its own. Default: false - a target
+//!                                 #   gates only for an enqueued branch or `/queue regate`.
 //! [queue.claude]                  # the reviewers are headless `claude -p` runs instead of
 //!                                 #   letibot children. The table absent is the letibot
 //!                                 #   reviewer.
@@ -213,6 +216,11 @@ pub struct QueueSettings {
     /// again on its own ([`super::verbs::regate_at_start`]). `0` never does, and every tip is a
     /// person's to re-gate.
     pub gate_regates: u32,
+    /// `[queue] auto_gate`: the opt-in for a daemon taking the queue to gate the target's tip on
+    /// its own and re-gate judged tips (`[queue] auto_gate`, or an `auto_gate = true` line in the
+    /// repository's AGENTS.md). Default `false`: a target gate runs only for an explicitly
+    /// enqueued branch, an explicit `/queue regate`, or this opt-in.
+    pub auto_gate: bool,
     /// `[queue] grant_ttl_hours`: how long a session answer on a relayed queue card covers the
     /// queue. It covers every later reviewer, so it is bounded in time rather than by one seat.
     pub grant_ttl_hours: u64,
@@ -254,6 +262,7 @@ impl Default for QueueSettings {
             reviewers_run_suites: false,
             gate_deadline: None,
             gate_regates: GATE_REGATES,
+            auto_gate: false,
             grant_ttl_hours: GRANT_TTL_HOURS,
             gate_min_free: GATE_MIN_FREE,
             gate_cache_root: None,
@@ -316,6 +325,8 @@ struct QueueTable {
     gate_min_free: Option<String>,
     #[serde(default)]
     gate_regates: Option<i64>,
+    #[serde(default)]
+    auto_gate: Option<bool>,
     /// `[queue.claude]`: present is *this project's reviewers are Claude Code runs*.
     #[serde(default)]
     claude: Option<ClaudeTable>,
@@ -375,9 +386,28 @@ pub const GATE_REGATES: u32 = 2;
 /// the defaults. A `[queue]` that does not parse or names an unknown key is an `Err`, never a default.
 pub fn for_repository(repo: &Path) -> Result<QueueSettings, String> {
     let Some(path) = LeticodeConfig::discover(repo) else {
-        return Ok(QueueSettings::default());
+        return Ok(QueueSettings {
+            auto_gate: agents_declares_auto_gate(repo),
+            ..QueueSettings::default()
+        });
     };
-    parse(&path)
+    let mut s = parse(&path)?;
+    if agents_declares_auto_gate(repo) {
+        s.auto_gate = true;
+    }
+    Ok(s)
+}
+
+/// Whether the repository's AGENTS.md opts into the daemon gating the target on its own: the
+/// line `auto_gate = true` (or `auto_gate: true`), the file next to `[queue] auto_gate = true`.
+pub fn agents_declares_auto_gate(repo: &Path) -> bool {
+    let Some(text) = std::fs::read_to_string(repo.join("AGENTS.md")).ok() else {
+        return false;
+    };
+    text.lines().any(|line| {
+        let l = line.trim().trim_start_matches('-').trim();
+        l.eq_ignore_ascii_case("auto_gate = true") || l.eq_ignore_ascii_case("auto_gate: true")
+    })
 }
 
 /// Parse one file's `[queue]` table.
@@ -590,6 +620,7 @@ pub fn parse(path: &Path) -> Result<QueueSettings, String> {
         reviewers_run_suites: q.reviewers_run_suites.unwrap_or(false),
         gate_deadline,
         gate_regates,
+        auto_gate: q.auto_gate.unwrap_or(false),
         grant_ttl_hours,
         gate_min_free,
         gate_cache_root,
@@ -1139,6 +1170,22 @@ mod tests {
             "the `[queue]` table is the queue's own reader's, and this one ignores what it does \
              not know"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Auto-gating is opt-in: off by default, on from `[queue] auto_gate = true` or from an
+    /// `auto_gate = true` line in the repository's AGENTS.md.
+    #[test]
+    fn auto_gate_is_off_by_default_and_opted_into_from_file_or_agents_md() {
+        let (dir, repo) = file("main_model = \"local\"\n");
+        assert!(!for_repository(&repo).unwrap().auto_gate);
+        std::fs::write(dir.join("leticode.toml"), "[queue]\nauto_gate = true\n").unwrap();
+        assert!(for_repository(&repo).unwrap().auto_gate);
+        std::fs::write(dir.join("leticode.toml"), "[queue]\nauto_gate = false\n").unwrap();
+        assert!(!for_repository(&repo).unwrap().auto_gate);
+        std::fs::write(dir.join("leticode.toml"), "[queue]\n").unwrap();
+        std::fs::write(repo.join("AGENTS.md"), "# agents\n\nauto_gate = true\n").unwrap();
+        assert!(for_repository(&repo).unwrap().auto_gate);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

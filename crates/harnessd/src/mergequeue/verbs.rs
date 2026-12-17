@@ -1175,6 +1175,11 @@ pub fn regate_at_start(
     now: u64,
 ) -> Result<AtStart, String> {
     let mut out = AtStart::default();
+    // Default-off: taking the queue is not a person asking for a gate. Only the project's opt-in
+    // lets a new lease holder spend a whole gate on a judged tip by itself.
+    if !settings.auto_gate {
+        return Ok(out);
+    }
     for h in store.target_healths().map_err(|e| e.to_string())? {
         if h.repository != repository
             || !matches!(
