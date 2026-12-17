@@ -1582,8 +1582,8 @@ impl Pty {
                 "and the card's language is cpp: .{ext}"
             );
         }
-        // A name neither table knows stays unknown, and a `.m` (Objective-C) is not a C++ spelling.
-        assert_eq!(named_lang("src/x.m"), None);
+        // A `.m` is Objective-C, rano's own grammar since ba749e9, and never a C++ spelling.
+        assert_eq!(named_lang("src/x.m"), Some(Lang::Objc));
         assert_eq!(named_lang("src/x.txt"), None);
         // A glob, the head's own `Read … offset count` spelling and the same target with
         // `display_target`'s sorted keys (the numbers first) all answer.
