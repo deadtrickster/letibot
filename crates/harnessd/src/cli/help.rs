@@ -284,8 +284,8 @@ pub(super) const FLAGS: &[Flag] = &[
     ),
     flag(
         &["--web-search"],
-        Some("auto|blend|fallback|brave|deepseek"),
-        "attach search behind `web_search` (`auto` uses the configured keys)",
+        Some("MODE"),
+        "web_search source: auto, blend, fallback, brave, deepseek",
         Some("`[web_search]` in leticode.toml"),
     ),
     flag(

@@ -61,14 +61,22 @@ impl TaskRunner for Recorder {
 /// The stub binary: a script that appends its arguments, one per line, to `argv.txt` in the tree it
 /// was started in - so two runs on one review are two records - and then does what its body says.
 fn stub(dir: &TempDir, name: &str, body: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let path = dir.0.join(name);
     let script =
         format!("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> argv.txt; done\n{body}\n");
-    std::fs::write(&path, script).expect("the stub is written");
-    let mut perms = std::fs::metadata(&path).expect("the stub").permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&path, perms).expect("the stub is executable");
+    // Written in this process and installed by another: a sibling test's fork can inherit an open
+    // write fd, and exec'ing a file still open for writing is ETXTBSY. `install`'s fd dies with it.
+    let draft = dir.0.join(format!(".{name}.draft"));
+    std::fs::write(&draft, script).expect("the stub is written");
+    let ok = std::process::Command::new("install")
+        .arg("-m")
+        .arg("755")
+        .arg(&draft)
+        .arg(&path)
+        .status()
+        .expect("install runs");
+    assert!(ok.success(), "the stub is installed");
+    let _ = std::fs::remove_file(&draft);
     path
 }
 
