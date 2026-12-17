@@ -436,9 +436,11 @@ fn a_claude_reviewer_is_not_re_seated_by_the_upkeep() {
         );
     }
     let key = repo.display().to_string();
+    // An hour, like the row's deadline: the lease only has to outlast this one pass, and a
+    // loaded box can hold this thread long enough to expire a minute before it runs.
     assert!(matches!(
         store
-            .acquire_queue_lease(&key, &e.me, crate::mergequeue::gate::now_ms(), 60_000)
+            .acquire_queue_lease(&key, &e.me, crate::mergequeue::gate::now_ms(), 3_600_000)
             .unwrap(),
         letibot_tokencore::store::LeaseOutcome::Held { .. }
     ));

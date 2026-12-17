@@ -1240,9 +1240,14 @@ fn a_switch_asked_for_mid_turn_takes_effect_at_the_moment_chosen() {
     let (rec, _hub) = drive(
         &parts,
         config(&scratch, &gguf, "fold-moment", "glm-coding-cn"),
-        move |client, rx, _hub, rec| {
+        move |client, rx, hub, rec| {
             client.prompt(0, PROMPT).expect("the prompt is accepted");
-            until("the first turn to answer", || e.count() >= 3);
+            // BETWEEN turns means the first turn has answered and ended - not that its last
+            // request reached the stub, which can still be mid-flight and would make the slash
+            // land in the turn or the next prompt a steer instead of a turn of its own.
+            until("the first turn to answer and end", || {
+                answered(hub) && !hub.turn_in_flight()
+            });
             client
                 .slash(0, &format!("models {THERE} on-compaction"))
                 .expect("the fold-bound line is accepted");

@@ -1616,18 +1616,20 @@ fn child_run_state(path: &Path, handle: &str) -> String {
         .state
 }
 
-/// Wait until the parent's hub's LAST word about `handle` is `state` - the row this head's count
-/// reads, at the moment the daemon has said it.
-fn wait_for_the_state(hub: &Hub, handle: &str, state: &str) {
+/// Wait until both halves have said `state`: the parent's hub's last word about `handle`, and the
+/// store's row for it. The two are written in one thread but not always in the same order, and a
+/// reader that polls one must wait for the other rather than assume it landed first.
+fn wait_for_the_state_in_the_store(hub: &Hub, path: &Path, handle: &str, state: &str) {
     let began = Instant::now();
     loop {
         let rows = child_states(hub, handle);
-        if rows.last().map(String::as_str) == Some(state) {
+        let stored = child_run_state(path, handle);
+        if rows.last().map(String::as_str) == Some(state) && stored == state {
             return;
         }
         assert!(
             began.elapsed() < PATIENCE,
-            "`{handle}` never said `{state}`: {rows:?}"
+            "`{handle}` never said `{state}` on both halves: hub {rows:?}, store `{stored}`"
         );
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -1666,7 +1668,7 @@ fn a_child_woken_between_turns_says_it_is_running() {
     // The task's own turn, answered as only the test can answer it: the stub holds every turn.
     stub.release(1);
     parent.wait_until_parked(&handle);
-    wait_for_the_state(&parent_hub, &handle, "done");
+    wait_for_the_state_in_the_store(&parent_hub, &path, &handle, "done");
     assert_eq!(
         child_states(&parent_hub, &handle),
         ["opening", "running", "done"],
@@ -1697,7 +1699,7 @@ fn a_child_woken_between_turns_says_it_is_running() {
         "and its store row says the same, or a restart reads it as finished"
     );
     stub.release(2);
-    wait_for_the_state(&parent_hub, &handle, "done");
+    wait_for_the_state_in_the_store(&parent_hub, &path, &handle, "done");
     assert_eq!(
         child_states(&parent_hub, &handle),
         ["opening", "running", "done", "running", "done"],
@@ -1724,7 +1726,7 @@ fn a_child_woken_between_turns_says_it_is_running() {
         child_states(&parent_hub, &handle)
     );
     stub.release(3);
-    wait_for_the_state(&parent_hub, &handle, "done");
+    wait_for_the_state_in_the_store(&parent_hub, &path, &handle, "done");
     assert_eq!(
         child_states(&parent_hub, &handle),
         [

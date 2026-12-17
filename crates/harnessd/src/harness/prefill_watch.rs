@@ -743,7 +743,7 @@ mod tests {
     #[test]
     fn a_busy_llama_slot_is_queued_before_the_first_byte() {
         let slots = booked_slots(1);
-        let (at, _asked) = serve_paths(move |p| (p == "/slots").then(|| slots.clone()));
+        let (at, asked) = serve_paths(move |p| (p == "/slots").then(|| slots.clone()));
         let streamed = Arc::new(AtomicBool::new(false));
         let (hub, w) = watch(
             at,
@@ -753,7 +753,22 @@ mod tests {
                 ..round(false, false)
             },
         );
-        std::thread::sleep(Duration::from_millis(120));
+        // The probe and enough of the polling loop after it that the depth has been published
+        // and read more than once at the same value: the wait is the loop's own requests, not
+        // a wall-clock sleep that a loaded box can outlast.
+        let polls = || {
+            asked
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .filter(|p| p.as_str() == "/slots")
+                .count()
+        };
+        assert!(
+            crate::testing::wait_until(crate::testing::PATIENCE, || polls() >= 5),
+            "the watch never polled /slots: {} poll(s)",
+            polls()
+        );
         let depths = queue(&hub);
         w.finish();
         assert_eq!(

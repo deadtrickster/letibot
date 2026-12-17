@@ -75,6 +75,9 @@ fn start(home: &Path) -> Daemon {
         .env("XDG_RUNTIME_DIR", home.join("run"))
         // One second a tick, so a switch shows in the log within the test's patience.
         .env("LETIBOT_MEMWATCH_SECS", "1")
+        // The metrics writer beside the store records one `mem.sample` every fifth memwatch tick:
+        // the test's proof that ticks happened while the level was quiet, without a sleep.
+        .env("LETIBOT_METRICS_DB", home.join("metrics.db"))
         .env_remove("DEEPSEEK_API_KEY")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -82,7 +85,7 @@ fn start(home: &Path) -> Daemon {
         .spawn()
         .expect("harnessd starts");
     let daemon = Daemon(child);
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + PATIENCE;
     while !socket.exists() {
         assert!(
             Instant::now() < deadline,
@@ -94,14 +97,32 @@ fn start(home: &Path) -> Daemon {
 }
 
 /// Attach as a head would (a bare attach, which lands on the daemon's own session) and hand back
-/// the pair that speaks the wire. The read timeout is the test's patience: a daemon that stops
-/// answering ends the test rather than hanging it.
+/// the pair that speaks the wire. The socket is bound before the session is opened, so a connect
+/// can be reset while the daemon is still starting: retry until it seats us, within the test's
+/// patience. The read timeout is the test's patience: a daemon that stops answering ends the
+/// test rather than hanging it.
 fn attach(socket: &Path) -> (FrameWriter<UnixStream>, FrameReader<UnixStream>) {
-    let stream = UnixStream::connect(socket).expect("the daemon is listening");
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        match attach_once(socket) {
+            Ok(pair) => return pair,
+            Err(why) => {
+                assert!(Instant::now() < deadline, "{why}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+}
+
+/// One attempt at the attach: the pair, or the error that says the daemon was not ready yet.
+fn attach_once(
+    socket: &Path,
+) -> Result<(FrameWriter<UnixStream>, FrameReader<UnixStream>), String> {
+    let stream = UnixStream::connect(socket).map_err(|e| e.to_string())?;
     stream
-        .set_read_timeout(Some(Duration::from_secs(30)))
-        .expect("a read timeout");
-    let mut reader = FrameReader::new(stream.try_clone().expect("a clone"));
+        .set_read_timeout(Some(PATIENCE))
+        .map_err(|e| e.to_string())?;
+    let mut reader = FrameReader::new(stream.try_clone().map_err(|e| e.to_string())?);
     let mut writer = FrameWriter::new(stream);
     writer
         .write(&ClientFrame::Attach {
@@ -113,14 +134,13 @@ fn attach(socket: &Path) -> (FrameWriter<UnixStream>, FrameReader<UnixStream>) {
             identity: "dead".into(),
             caps: Caps::default(),
         })
-        .expect("the attach is sent");
+        .map_err(|e| e.to_string())?;
     match reader.read::<ServerFrame>() {
-        Ok(ServerFrame::Hello { .. }) => {}
+        Ok(ServerFrame::Hello { .. }) => Ok((writer, reader)),
         Ok(ServerFrame::Bye { reason }) => panic!("the daemon would not seat this head: {reason}"),
         Ok(other) => panic!("the daemon answered the attach with {other:?}, not a Hello"),
-        Err(e) => panic!("the attach could not be read: {e}"),
+        Err(e) => Err(format!("the attach could not be read: {e}")),
     }
-    (writer, reader)
 }
 
 /// Send one `/log-level` line and the daemon's answer to it: the `SessionEvent::Warning` whose
@@ -139,7 +159,7 @@ fn slash(
         })
         .expect("the slash is sent");
     let echo = format!("/{}", line);
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + PATIENCE;
     loop {
         assert!(
             Instant::now() < deadline,
@@ -169,9 +189,50 @@ fn log_text(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// How many `memwatch: ` readings the log holds - the debug class this test watches.
+/// How many periodic `memwatch: rss ...` readings the log holds - the debug class this test
+/// watches. The alarm lines (`MEMORY CREEP`, `BOUND BROKEN`, `CENSUS`) print at every level and
+/// are a fact about the box, not the reading this switch silences.
 fn memwatch_lines(text: &str) -> usize {
-    text.lines().filter(|l| l.starts_with("memwatch: ")).count()
+    text.lines()
+        .filter(|l| l.starts_with("memwatch: rss "))
+        .count()
+}
+
+/// How many `mem.sample` rows the daemon's metrics writer has stored, or 0 before the file or
+/// table exists. A memwatch tick writes one every fifth tick regardless of the log level, so a
+/// rise is a tick that happened even while nothing printed.
+fn mem_samples(db: &Path) -> i64 {
+    let Ok(conn) = letibot_metrics::store::rusqlite::Connection::open_with_flags(
+        db,
+        letibot_metrics::store::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    ) else {
+        return 0;
+    };
+    let _ = conn.busy_timeout(Duration::from_millis(2000));
+    conn.query_row(
+        "SELECT COUNT(*) FROM event WHERE kind = 'mem.sample'",
+        [],
+        |row| row.get(0),
+    )
+    .unwrap_or(0)
+}
+
+/// How long a test waits for a fact that should arrive: a loaded box stretches a tick by seconds.
+const PATIENCE: Duration = Duration::from_secs(120);
+
+/// Wait until `cond` holds, failing by name at the deadline rather than spinning for ever.
+fn wait_for(what: &str, cond: impl Fn() -> bool) {
+    let started = Instant::now();
+    loop {
+        if cond() {
+            return;
+        }
+        assert!(
+            started.elapsed() < PATIENCE,
+            "waited {PATIENCE:?} for {what}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
@@ -189,10 +250,14 @@ fn a_running_daemon_moves_its_log_level_live_and_the_log_follows() {
     let log = home.join("daemon.log");
     let (mut writer, mut reader) = attach(&socket);
 
-    // The default is `warn`, and `warn` is quiet: a few ticks pass and memwatch's reading - the
-    // line that took a box's log to 20 MB - is not there. This is the baseline the switch is
-    // measured against, so a daemon that printed it at the default would fail here, not below.
-    std::thread::sleep(Duration::from_millis(2500));
+    // The default is `warn`, and `warn` is quiet: wait for a tick to be recorded (the metrics
+    // sample) and memwatch's reading - the line that took a box's log to 20 MB - is not there.
+    // This is the baseline the switch is measured against, so a daemon that printed it at the
+    // default would fail here, not below.
+    let metrics = home.join("metrics.db");
+    wait_for("memwatch's first tick at `warn`", || {
+        mem_samples(&metrics) >= 1
+    });
     assert_eq!(
         memwatch_lines(&log_text(&log)),
         0,
@@ -208,24 +273,33 @@ fn a_running_daemon_moves_its_log_level_live_and_the_log_follows() {
         "the daemon said the level moved from warn to debug: {answer}"
     );
 
-    // The next readings print: within a couple of one-second ticks, `debug` is on.
-    std::thread::sleep(Duration::from_millis(3000));
+    // The next readings print: wait for the log to gain one.
+    wait_for("memwatch's reading after switching to `debug`", || {
+        memwatch_lines(&log_text(&log)) > 0
+    });
     let after_debug = memwatch_lines(&log_text(&log));
     assert!(
         after_debug > 0,
-        "switching to `debug` made memwatch's reading print, and none appeared in 3s"
+        "switching to `debug` made memwatch's reading print, and none appeared"
     );
 
-    // Switch back to `warn`. Settle past one tick so a reading already in flight is written, then
-    // measure: three more ticks pass and no further reading appears.
+    // Switch back to `warn`. A reading already in flight is written before the next recorded
+    // sample; take the count there, then wait for another sample - five more ticks that must
+    // print nothing at all.
     let answer = slash(&mut reader, &mut writer, "log-level warn");
     assert!(
         answer.contains("log level is now `warn`") && answer.contains("(was `debug`)"),
         "the daemon said the level moved from debug back to warn: {answer}"
     );
-    std::thread::sleep(Duration::from_millis(2000));
+    let samples = mem_samples(&metrics);
+    wait_for("a memwatch sample after switching to `warn`", || {
+        mem_samples(&metrics) > samples
+    });
     let before = memwatch_lines(&log_text(&log));
-    std::thread::sleep(Duration::from_millis(3000));
+    let samples = mem_samples(&metrics);
+    wait_for("the next memwatch sample at `warn`", || {
+        mem_samples(&metrics) > samples
+    });
     let after = memwatch_lines(&log_text(&log));
     assert_eq!(
         after, before,

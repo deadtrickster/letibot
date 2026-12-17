@@ -475,23 +475,41 @@ fn a_new_trigger_replaces_the_one_waiting() {
 
 #[test]
 fn a_permission_check_past_its_deadline_is_ask() {
-    let judge = Stub::new(|_, _| {
-        std::thread::sleep(Duration::from_millis(800));
+    // The model is held on a gate only this test opens, so the deadline has something to be
+    // bounded against and no wall-clock measurement of the scheduling behind it: the wait must
+    // return while the model is still inside its call, however long the box takes to wake it.
+    let (gate_tx, gate_rx) = mpsc::channel::<()>();
+    let gate_rx = Mutex::new(gate_rx);
+    let (entered_tx, entered_rx) = mpsc::channel::<()>();
+    let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done = finished.clone();
+    let judge = Stub::new(move |_, _| {
+        let _ = entered_tx.send(());
+        let _ = gate_rx.lock().unwrap().recv();
+        done.store(true, Ordering::SeqCst);
         Ok(r#"{"verdict":"allow","rule":"bash cargo test*"}"#.into())
     });
     let rows = Arc::new(Rows::default());
     let (r, _pos, _rx) = runner(Job::Permission, judge, rows.clone(), fast());
-    let started = std::time::Instant::now();
     let got = r.ask(Request::new(0, shown("rule: bash cargo test*")));
     assert_eq!(got, Outcome::TimedOut);
     assert!(
-        started.elapsed() < Duration::from_millis(700),
-        "the wait is bounded by the deadline, not by the model"
+        entered_rx.recv_timeout(crate::testing::PATIENCE).is_ok(),
+        "the model call was never entered"
     );
     assert!(
-        rows.titles()
+        !finished.load(Ordering::SeqCst),
+        "the wait is bounded by the deadline, not by the model: the model was still inside its \
+         call when the wait returned"
+    );
+    let _ = gate_tx.send(());
+    assert!(
+        crate::testing::wait_until(crate::testing::PATIENCE, || rows
+            .titles()
             .iter()
-            .any(|t| t.starts_with("permission · timeout"))
+            .any(|t| t.starts_with("permission · timeout"))),
+        "the timeout row was never written: {:?}",
+        rows.titles()
     );
 }
 
