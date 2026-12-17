@@ -344,6 +344,9 @@ pub struct App {
     /// appended at the next step boundary, so until then the words were nowhere on the screen.
     /// Each renders at the tail as `queued` until its row lands ([`App::record_item`]).
     pub(crate) pending_prompts: Vec<String>,
+    /// The pending echo that opened the turn in flight when its own row has not landed yet: it
+    /// stands above the pane, because the live work is its answer and not the work before it.
+    pub(crate) turn_prompt_echo: Option<String>,
     /// The entries of `pending_prompts` sent on the queue lane (Tab mid-turn): drawn as waiting
     /// for the turn's end, and never merged with a steer typed after them.
     pub(crate) after_turn: Vec<String>,
@@ -1650,6 +1653,7 @@ impl App {
             shell_walks: 0,
             queued: Vec::new(),
             pending_prompts: Vec::new(),
+            turn_prompt_echo: None,
             after_turn: Vec::new(),
             skill_echoes: Vec::new(),
             operator_run: None,

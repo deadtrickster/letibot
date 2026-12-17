@@ -93,6 +93,10 @@ pub(crate) struct TurnPane {
     /// byte offset into [`TurnPane::reasoning`]: `IncrementalMarkdown` freezes its settled half, so a
     /// slice after byte N is a different document. One buffer, so the count and the fold cannot disagree.
     pub(crate) reasoned_rows: usize,
+    /// The transcript row count when this prompt's turn opened, when a new prompt closed the
+    /// previous block. Rows below it belong to this turn; runs ending at or before it never carry
+    /// this turn's live work.
+    pub(crate) live_from: Option<usize>,
     /// The `ts` of `TurnStarted` and of the last event seen for this turn. The difference is the elapsed
     /// time, taken from the log's own clock: a head reading a recorded session must show the same
     /// elapsed time as the one that watched it.

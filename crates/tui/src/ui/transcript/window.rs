@@ -129,6 +129,7 @@ impl App {
         // calls: the pane below draws them with a spinner and a clock, and both above and below would be a
         // duplicate and, while the call runs, false.
         let live = live_work(self.turn.as_ref(), &self.items, &self.cfg, superseded);
+        let boundary = self.run_boundary();
         // A change in the live counts puts them in a cached row, so it invalidates that row: the walk bakes the
         // marker into `hist_lines` and nothing in that cache moves when the counts move, since the counts are not
         // rows.
@@ -259,6 +260,7 @@ impl App {
             live,
             &in_flight,
             &turn_rows,
+            boundary,
         );
         // The budget `release_below` set is spent by the walk that used it, and no other frame's.
         self.walk_ahead = usize::MAX;
@@ -272,13 +274,14 @@ impl App {
             self.visibility,
             &self.bound_prompts,
             self.reasoning,
+            boundary,
         );
         let walk_carried_live = live.work() > 0
             && !self.drawn_after_rows
             && facts.run.is_some_and(|start| {
                 unseen_run_at(&runs, live, start).is_some_and(|(s0, e0)| {
                     s0 == start
-                        && run_carries_live(&self.items, &turn_rows, s0, e0)
+                        && run_carries_live(&self.items, &turn_rows, s0, e0, boundary)
                         && !self.fold_summary_run(s0, e0)
                 })
             });
@@ -325,8 +328,8 @@ impl App {
                 .filter(|(s0, e0)| *s0 == start && *e0 == self.items.len());
             match still {
                 Some((s0, e0)) => {
-                    let live_here =
-                        facts.run == Some(s0) && run_carries_live(&self.items, &turn_rows, s0, e0);
+                    let live_here = facts.run == Some(s0)
+                        && run_carries_live(&self.items, &turn_rows, s0, e0, boundary);
                     self.foot_marker = Some(
                         hidden_run_marker(
                             &self.items,
@@ -515,6 +518,14 @@ impl App {
         }
         // The prompts this head has sent that the transcript does not hold yet. See
         // `pending_prompts` for why this is the head's own queue and not the hub's.
+        if self
+            .turn_prompt_echo
+            .as_deref()
+            .is_some_and(|e| !self.pending_prompts.iter().any(|p| p == e))
+        {
+            self.turn_prompt_echo = None;
+        }
+        let turn_prompt = self.turn_prompt_echo.clone();
         if !parked && !self.pending_prompts.is_empty() {
             // The air goes after the echo and not before it, because that is where a landed row's air is: a row in
             // `hist_lines` has its blank below it, and an echo's blank in front put it one row higher than the row
@@ -570,7 +581,9 @@ impl App {
                 // drawing its head, so the rest of it belongs under that row; an entry nothing has
                 // taken waits at the tail until the daemon does.
                 let lines = queued_lines(&drawn, &cfg, &mark, open);
-                if claimed_by.is_some() {
+                let opens_turn =
+                    claimed_by.is_some() || turn_prompt.as_deref().is_some_and(|t| t == key);
+                if opens_turn {
                     taken.extend(lines);
                 } else {
                     tail_echo.extend(lines);
@@ -1009,6 +1022,7 @@ impl App {
         live: LiveWork,
         in_flight: &std::collections::HashSet<String>,
         turn_rows: &std::collections::HashSet<String>,
+        boundary: Option<usize>,
     ) {
         // The stack the transcript's cards are asked of: built only when a layer ON DISK answers
         // `card_`, because the head's own facts and readers draw what the built-in layer draws and a
@@ -1061,7 +1075,7 @@ impl App {
         let cards_host = cards_host.as_ref();
         // The runs and the ids, once per frame: the questions below are per row, and
         // re-deriving them from `items` per row makes a long hidden run quadratic.
-        let runs = RunIndex::of(items, *visibility, bound_prompts, think);
+        let runs = RunIndex::of(items, *visibility, bound_prompts, think, boundary);
         // The run `ctrl-v` opens, computed once per frame: the seam names the chord only on the run it acts on,
         // and asking per row would be a scan of the transcript for every row drawn.
         let newest_run = newest_unseen_run(&runs, live);
@@ -1290,7 +1304,7 @@ impl App {
                         // NEWEST row, which is the one the in-flight work continues.
                         let live_here = newest_run == Some(start)
                             && !self.drawn_after_rows
-                            && run_carries_live(items, turn_rows, start, end);
+                            && run_carries_live(items, turn_rows, start, end, boundary);
                         let marker = hidden_run_marker(
                             items,
                             start,

@@ -157,6 +157,21 @@ impl App {
                 } else {
                     Vec::new()
                 };
+                // A new prompt's turn closes the previous block: its row is either already in
+                // `items` or still the pending echo drawn above the pane.
+                let pending_echo = self.pending_prompts.first().cloned();
+                let prompt_row = self.items.last().is_some_and(|it| it.kind == "user");
+                let opened_by_prompt = !same_turn && (pending_echo.is_some() || prompt_row);
+                let live_from = if same_turn {
+                    previous.and_then(|t| t.live_from)
+                } else if opened_by_prompt {
+                    Some(self.items.len())
+                } else {
+                    None
+                };
+                if !same_turn {
+                    self.turn_prompt_echo = if opened_by_prompt { pending_echo } else { None };
+                }
                 self.turn = Some(TurnPane {
                     turn_id,
                     state: Some(TurnState::Running),
@@ -166,6 +181,7 @@ impl App {
                     round_ms: ts,
                     last_ms: started,
                     turn_rows,
+                    live_from,
                     ..TurnPane::default()
                 });
                 // The pane's half goes on EVERY boundary: a lift on `LIVE_RUN` belongs to the round

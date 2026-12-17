@@ -84,7 +84,14 @@ impl App {
             self.visibility,
             &self.bound_prompts,
             self.reasoning,
+            self.run_boundary(),
         )
+    }
+
+    /// The row a new prompt closed the previous block at: runs ending at or before it never
+    /// carry the live turn's work.
+    pub(crate) fn run_boundary(&self) -> Option<usize> {
+        self.turn.as_ref().and_then(|t| t.live_from)
     }
 
     /// The live marker's run, read again after the rows under it were renumbered: a page landing above
@@ -235,6 +242,7 @@ impl App {
             self.visibility,
             &self.bound_prompts,
             self.reasoning,
+            self.run_boundary(),
         );
         // The calls in force and the ids answered, carried down the walk rather than
         // rescanned per row: both hold until the walk crosses the row that changes them,
@@ -341,7 +349,7 @@ impl App {
                 // Does this run hold the turn's rows, or reach the live edge: the two clauses live in
                 // [`run_carries_live`] so the two walks and the pane's guard cannot disagree about them.
                 let live_here = newest_run == Some(start)
-                    && run_carries_live(&self.items, &turn_rows, start, end);
+                    && run_carries_live(&self.items, &turn_rows, start, end, self.run_boundary());
                 hidden_run_marker(
                     &self.items,
                     start,

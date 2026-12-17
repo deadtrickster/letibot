@@ -257,6 +257,7 @@ impl App {
             // The queue is the old session's: the hub drains it into that session's transcript, and an echo of
             // words from a conversation no longer on the screen is the same lie a carried model name is.
             self.pending_prompts.clear();
+            self.turn_prompt_echo = None;
             self.after_turn.clear();
             self.skill_echoes.clear();
             self.unconfirmed.clear();

@@ -621,7 +621,8 @@ impl App {
         // is the newest stretch, so the count and the lifted pane agree.
         let newest = crate::ui::transcript::markers::newest_unseen_run(&runs, live);
         crate::ui::transcript::markers::unseen_run_at(&runs, live, start).is_some_and(|(s0, e0)| {
-            newest == Some(s0) && crate::ui::run_carries_live(&self.items, &turn_rows, s0, e0)
+            newest == Some(s0)
+                && crate::ui::run_carries_live(&self.items, &turn_rows, s0, e0, self.run_boundary())
         })
     }
 }

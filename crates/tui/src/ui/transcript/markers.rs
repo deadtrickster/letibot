@@ -110,6 +110,21 @@ pub(crate) struct RunIndex<'a> {
 /// A row that is drawn, or past the end: it is in no stretch.
 const NO_STRETCH: u32 = u32::MAX;
 
+/// Close the stretch `open` at `at`, writing its index over the rows it covers.
+fn close_run(
+    open: &mut Option<(usize, bool)>,
+    stretches: &mut Vec<(usize, usize, bool)>,
+    of_row: &mut [u32],
+    at: usize,
+) {
+    let Some((start, hidden)) = open.take() else {
+        return;
+    };
+    let idx = stretches.len() as u32;
+    stretches.push((start, at, hidden));
+    of_row[start..at].fill(idx);
+}
+
 impl<'a> RunIndex<'a> {
     /// One pass over the rows with the per-row walks' predicates: a stretch is a maximal run of rows
     /// [`row_drawn_at`] refuses. `think` is the thinking fold, which hides a folded thought's row at
@@ -119,6 +134,7 @@ impl<'a> RunIndex<'a> {
         vis: Visibility,
         bound: &std::collections::HashMap<String, String>,
         think: Fold,
+        boundary: Option<usize>,
     ) -> RunIndex<'a> {
         let hides = vis.hides_the_working();
         let folded_thought = think == Fold::Folded;
@@ -128,6 +144,17 @@ impl<'a> RunIndex<'a> {
         let mut open: Option<(usize, bool)> = None;
         for (r, it) in items.iter().enumerate() {
             by_id.entry(it.item_id.as_str()).or_insert(r);
+            // A new prompt's start closes the previous turn's run even before its own row
+            // lands: live work and rows after it must not join a block above the prompt.
+            if boundary == Some(r) {
+                close_run(&mut open, &mut stretches, &mut of_row, r);
+            }
+            // A user row is a boundary whatever its body state: an unloaded prompt row still
+            // ends the block above it rather than folding two prompts' work into one.
+            if it.kind == "user" {
+                close_run(&mut open, &mut stretches, &mut of_row, r);
+                continue;
+            }
             let folded = folded_thought
                 && matches!(
                     it.item,
@@ -139,17 +166,11 @@ impl<'a> RunIndex<'a> {
                     Some((_, h)) => *h |= hidden,
                     None => open = Some((r, hidden)),
                 }
-            } else if let Some((start, hidden)) = open.take() {
-                let idx = stretches.len() as u32;
-                stretches.push((start, r, hidden));
-                of_row[start..r].fill(idx);
+            } else {
+                close_run(&mut open, &mut stretches, &mut of_row, r);
             }
         }
-        if let Some((start, hidden)) = open.take() {
-            let idx = stretches.len() as u32;
-            stretches.push((start, items.len(), hidden));
-            of_row[start..items.len()].fill(idx);
-        }
+        close_run(&mut open, &mut stretches, &mut of_row, items.len());
         RunIndex {
             of_row,
             stretches,
@@ -249,10 +270,15 @@ pub(crate) fn run_carries_live(
     turn_rows: &std::collections::HashSet<String>,
     start: usize,
     end: usize,
+    live_from: Option<usize>,
 ) -> bool {
-    end == items.len()
-        || ((start..end).any(|r| turn_rows.contains(items[r].item_id.as_str()))
-            && !(end..items.len()).any(|r| model_prose(&items[r])))
+    // A run that ends at or before the new prompt's boundary is the previous turn's,
+    // even when it is the last stretch in the transcript.
+    let past_boundary = live_from.is_none_or(|floor| end > floor);
+    past_boundary
+        && (end == items.len()
+            || ((start..end).any(|r| turn_rows.contains(items[r].item_id.as_str()))
+                && !(end..items.len()).any(|r| model_prose(&items[r]))))
 }
 
 /// A row that is the model's reply as the reader sees it: an assistant row with text.

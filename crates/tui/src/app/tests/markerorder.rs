@@ -276,3 +276,260 @@ fn the_live_marker_clicks_before_the_turn_is_sealed() {
     a.key(Key::Click { x, y: y as u16 });
     assert_eq!(a.lift, None);
 }
+
+// ── R574: a new prompt's thinking stays below that prompt ──
+
+fn row(a: &mut App, seq: u64, id: &str, kind: &str, item: TranscriptItem) {
+    a.apply(ServerFrame::Event(env(seq, testing::appended(id, kind))));
+    a.apply(ServerFrame::Event(env(
+        seq + 1,
+        SessionEvent::TranscriptContent {
+            item_id: id.into(),
+            item: Box::new(item),
+        },
+    )));
+}
+
+fn prompt_row(a: &mut App, seq: u64, id: &str, text: &str) {
+    a.apply(ServerFrame::Event(env(seq, testing::appended(id, "user"))));
+    a.apply(ServerFrame::Event(env(
+        seq + 1,
+        SessionEvent::TranscriptContent {
+            item_id: id.into(),
+            item: Box::new(TranscriptItem::User {
+                speaker: letibot_transcript::Speaker::Operator,
+                parts: vec![UserPart::Text { text: text.into() }],
+            }),
+        },
+    )));
+}
+
+fn thinking(a: &mut App, seq: u64, turn: &str, text: &str) {
+    a.apply(ServerFrame::Event(env(
+        seq,
+        SessionEvent::Delta {
+            turn_id: turn.into(),
+            target: DeltaTarget::Reasoning,
+            text: text.into(),
+        },
+    )));
+}
+
+fn next_turn(a: &mut App, seq: u64, turn: &str, began: u64) {
+    a.apply(ServerFrame::Event(env_at(
+        seq,
+        began,
+        SessionEvent::TurnStarted {
+            turn_id: turn.into(),
+            model: "qwen3-next-80b".into(),
+            ledger_head: "0000".into(),
+            began_ms: Some(began),
+        },
+    )));
+}
+
+/// A previous turn that ended on hidden reasoning and a tool call: `Looking: [1 tool call, 1 thinking line]`.
+fn a_previous_turn_with_hidden_work() -> App {
+    let mut a = conversation();
+    a.visibility = Visibility::of(Profile::CONVERSATION);
+    said(&mut a, 2, "s.0", "Looking:");
+    row(
+        &mut a,
+        4,
+        "s.1",
+        "reasoning",
+        TranscriptItem::Reasoning {
+            text: "one prior thought".into(),
+            field: letibot_transcript::ReasoningField::ReasoningContent,
+            truncated: false,
+        },
+    );
+    result(&mut a, 6, "s.2", "c1");
+    a.apply(ServerFrame::Event(env(
+        10,
+        testing::turn_finished_round("t1"),
+    )));
+    a.apply(ServerFrame::Event(env(11, testing::turn_ended("t1"))));
+    a
+}
+
+fn row_index(screen: &[String], needle: &str) -> usize {
+    screen
+        .iter()
+        .position(|l| l.contains(needle))
+        .unwrap_or_else(|| panic!("{needle:?} not on screen:\n{}", screen.join("\n")))
+}
+
+fn old_marker_row(screen: &[String], prompt: usize) -> String {
+    let rows: Vec<String> = screen[..prompt]
+        .iter()
+        .filter(|l| {
+            l.contains("tool call") || l.contains("thinking line") || l.contains("thinking lines")
+        })
+        .map(|l| {
+            let l = l.trim();
+            l.find('[')
+                .map_or_else(|| l.to_string(), |at| l[at..].to_string())
+        })
+        .collect();
+    assert_eq!(
+        rows.len(),
+        1,
+        "one old block above the prompt:\n{}",
+        screen.join("\n")
+    );
+    rows[0].clone()
+}
+
+fn assert_after_prompt(screen: &[String], prompt: usize, needle: &str, what: &str) {
+    let at = screen
+        .iter()
+        .enumerate()
+        .skip(prompt + 1)
+        .find(|(_, l)| l.contains(needle))
+        .map(|(i, _)| i)
+        .unwrap_or_else(|| {
+            panic!(
+                "{what}: no {needle:?} below the prompt:\n{}",
+                screen.join("\n")
+            )
+        });
+    assert!(at > prompt, "{what}:\n{}", screen.join("\n"));
+}
+
+#[test]
+fn a_new_turns_reasoning_stays_below_its_prompt_and_off_the_old_block() {
+    let mut a = a_previous_turn_with_hidden_work();
+    let before = a.screen(120, 30);
+    let old_before = row_index(&before, "[1 tool call, 1 thinking line]");
+    assert!(old_before > 0, "the premise");
+    typed(&mut a, "now the second question");
+    let _ = a.key(Key::Enter);
+    next_turn(&mut a, 20, "t2", 2_000);
+
+    let check = |screen: &[String]| {
+        let prompt = row_index(screen, "now the second question");
+        assert_eq!(
+            old_marker_row(screen, prompt),
+            "[1 tool call, 1 thinking line]",
+            "{}",
+            screen.join("\n")
+        );
+        prompt
+    };
+
+    // The prompt is still a pending echo; the turn has begun. Its thinking is counted
+    // below it, never on the block above it.
+    thinking(&mut a, 21, "t2", "one");
+    let screen = a.screen(120, 30);
+    let prompt = check(&screen);
+    assert_after_prompt(&screen, prompt, "[1 thinking line]", "first thought");
+
+    thinking(&mut a, 22, "t2", "\ntwo\nthree");
+    let screen = a.screen(120, 30);
+    let prompt = check(&screen);
+    assert_after_prompt(&screen, prompt, "[3 thinking lines]", "more thought");
+
+    // The first tool call arrives: the new block carries both counts, still below the prompt.
+    a.apply(ServerFrame::Event(env(
+        23,
+        testing::proposed_on("t2", "c2", "bash", "\"cargo test\""),
+    )));
+    let screen = a.screen(120, 30);
+    let prompt = check(&screen);
+    assert_after_prompt(
+        &screen,
+        prompt,
+        "[1 tool call, 3 thinking lines]",
+        "the first call",
+    );
+
+    // And when the prompt's own row lands the blocks stay where they were.
+    prompt_row(&mut a, 24, "u2", "now the second question");
+    let screen = a.screen(120, 30);
+    let prompt = check(&screen);
+    assert_after_prompt(
+        &screen,
+        prompt,
+        "[1 tool call, 3 thinking lines]",
+        "after the row lands",
+    );
+}
+
+#[test]
+fn a_new_turns_reasoning_then_plain_text_keeps_the_block_below_the_prompt() {
+    let mut a = a_previous_turn_with_hidden_work();
+    let before = a.screen(120, 30);
+    assert!(
+        before
+            .iter()
+            .any(|l| l.contains("[1 tool call, 1 thinking line]")),
+        "the premise:\n{}",
+        before.join("\n")
+    );
+    typed(&mut a, "answer this one");
+    let _ = a.key(Key::Enter);
+    next_turn(&mut a, 20, "t2", 2_000);
+
+    let check = |screen: &[String]| {
+        let prompt = row_index(screen, "answer this one");
+        assert_eq!(
+            old_marker_row(screen, prompt),
+            "[1 tool call, 1 thinking line]",
+            "{}",
+            screen.join("\n")
+        );
+        assert!(
+            !screen
+                .iter()
+                .skip(prompt + 1)
+                .any(|l| l.contains("tool call")),
+            "no tool call was made:\n{}",
+            screen.join("\n")
+        );
+        prompt
+    };
+
+    thinking(&mut a, 21, "t2", "one\ntwo");
+    a.apply(ServerFrame::Event(env(
+        22,
+        testing::delta("t2", "the answer is here"),
+    )));
+    let screen = a.screen(120, 30);
+    let prompt = check(&screen);
+    assert_after_prompt(&screen, prompt, "[2 thinking lines]", "reasoning then text");
+    assert_after_prompt(&screen, prompt, "the answer is here", "the answer");
+
+    // The round commits its thinking row and answer: still one block below the prompt.
+    prompt_row(&mut a, 23, "u2", "answer this one");
+    row(
+        &mut a,
+        25,
+        "r2",
+        "reasoning",
+        TranscriptItem::Reasoning {
+            text: "one\ntwo".into(),
+            field: letibot_transcript::ReasoningField::ReasoningContent,
+            truncated: false,
+        },
+    );
+    row(
+        &mut a,
+        27,
+        "a2",
+        "assistant",
+        TranscriptItem::Assistant {
+            text: "the answer is here".into(),
+            tool_calls: Vec::new(),
+            truncated: false,
+        },
+    );
+    let screen = a.screen(120, 30);
+    let prompt = check(&screen);
+    assert_after_prompt(
+        &screen,
+        prompt,
+        "[2 thinking lines]",
+        "the committed thought",
+    );
+}
