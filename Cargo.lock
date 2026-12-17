@@ -797,7 +797,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2468,7 +2468,7 @@ dependencies = [
 [[package]]
 name = "rano"
 version = "0.11.0"
-source = "git+https://github.com/deadtrickster/rano?rev=34f953867a39c193230e84ff46f0ae209b9004fb#34f953867a39c193230e84ff46f0ae209b9004fb"
+source = "git+https://github.com/deadtrickster/rano?rev=71eee3697a718eaf896e6e5f8e35d17543a6e616#71eee3697a718eaf896e6e5f8e35d17543a6e616"
 dependencies = [
  "cc",
  "flate2",
@@ -2679,7 +2679,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3958,7 +3958,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
