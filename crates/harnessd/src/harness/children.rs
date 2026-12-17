@@ -2936,7 +2936,7 @@ pub(crate) fn inherited_spawn_model_in(
 ) -> Result<SubagentModel, Vec<String>> {
     match parent {
         Some(pc) => provider_model(file, pc.clone()),
-        None => subagent_model("local", local_window),
+        None => subagent_model_in(file, "local", local_window),
     }
 }
 
@@ -3996,14 +3996,16 @@ impl HarnessTaskRunner {
         {
             return Err(why);
         }
-        let m = subagent_model(&want, None).map_err(|lines| {
-            let mut said = lines;
-            said.push(format!(
-                "Nothing was spawned. The doors this box can answer on: {}.",
-                letibot_provider::doors::seated_line(self.base.providers_file.as_deref())
-            ));
-            said.join("; ")
-        })?;
+        let m = subagent_model_in(self.base.providers_file.as_deref(), &want, None).map_err(
+            |lines| {
+                let mut said = lines;
+                said.push(format!(
+                    "Nothing was spawned. The doors this box can answer on: {}.",
+                    letibot_provider::doors::seated_line(self.base.providers_file.as_deref())
+                ));
+                said.join("; ")
+            },
+        )?;
         // The word resolved to a spelling that is not the one typed - a bare door, or a prefix of
         // one door's name. Said, so the pick is never hidden: the operator's report was a spawn
         // answer reading `as darwin/darwin` about something else entirely (R511).
@@ -4019,7 +4021,7 @@ impl HarnessTaskRunner {
         {
             return Ok(resolved);
         }
-        match the_same_model_where_it_can_pay(None, &want, m)? {
+        match the_same_model_where_it_can_pay(self.base.providers_file.as_deref(), &want, m)? {
             (_, None) => Ok(resolved),
             (moved, Some(said)) => Ok(Some((moved.label, said))),
         }
