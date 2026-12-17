@@ -85,6 +85,11 @@ impl MidSystem {
     /// raises for one is a door that must be sent [`MidSystem::AsUser`]. Two shapes are known -
     /// Qwen's own sentence, and a `raise_exception` whose guarding `{%- if %}` tests the role,
     /// which is the same rule written without that phrase.
+    ///
+    /// A door whose server reports a template answers [`MidSystem::AsUser`] whatever this says: a
+    /// template that takes a later system message still places the leading block and the tools
+    /// the server attaches to it, and the server pins its preamble checkpoint at that block's end.
+    /// See [`crate::openai::OpenAiProvider::mid_system`].
     pub fn for_a_template(template: &str) -> MidSystem {
         let t = template.to_ascii_lowercase();
         if t.contains("must be at the beginning") {

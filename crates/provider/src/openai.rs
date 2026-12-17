@@ -346,6 +346,12 @@ impl OpenAiProvider {
     /// in the order the facts arrive: a refusal that named the template rule (the server proved
     /// it), then the operator's `mid_system`, then this door's own `/props` chat template - read
     /// ONCE for the daemon's life, and only on a door the operator hosts.
+    ///
+    /// A door whose server reports a chat template is `as_user`: the template places the leading
+    /// system block and the tool definitions the server attaches to it, and the server pins its
+    /// preamble cache checkpoint at the end of that block. The harness's own lines - the
+    /// session-volatile late block, a summary's record, a /models update - travel in a user turn,
+    /// which every template renders after the tools, so the leading block is the shared prefix.
     pub fn mid_system(&self) -> crate::mid_system::MidSystem {
         use crate::mid_system::MidSystem;
         if crate::mid_system::flipped(self.preset.name) {
@@ -359,7 +365,7 @@ impl OpenAiProvider {
         }
         let probed = if self.self_hosted {
             match self.props_chat_template() {
-                Some(template) => MidSystem::for_a_template(&template),
+                Some(_template) => MidSystem::AsUser,
                 None => MidSystem::default_for(self.preset.protocol),
             }
         } else {

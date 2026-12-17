@@ -1350,3 +1350,42 @@ fn a_late_block_arrives_as_a_second_system_turn_without_the_marker() {
     );
     assert_eq!(msgs[2]["role"], "user");
 }
+
+/// And on a door that takes no later system message - a `hosting = "self"` server that renders its
+/// own chat template - the late tier is the harness's own words in a user turn, marked as such and
+/// after the head so the leading system block stays the shared prefix the server pins its cache
+/// checkpoint at.
+#[test]
+fn a_late_block_on_an_as_user_door_is_a_marked_user_turn() {
+    let combined = format!(
+        "shared prefix{}session volatile",
+        letibot_transcript::LATE_SYSTEM_MARK
+    );
+    let items = vec![TranscriptItem::User {
+        speaker: letibot_transcript::Speaker::Operator,
+        parts: vec![letibot_transcript::UserPart::Text { text: "go".into() }],
+    }];
+    let msgs = with_mid(
+        crate::mid_system::MidSystem::AsUser,
+        &combined,
+        &items,
+        false,
+        Senses::of(Eyes::Sees),
+        Withheld::nothing(),
+    );
+    assert_eq!(msgs[0]["role"], "system");
+    assert_eq!(msgs[0]["content"], "shared prefix");
+    assert_eq!(msgs[1]["role"], "user");
+    let content = msgs[1]["content"].as_str().expect("the late text");
+    assert!(
+        content.starts_with(LATE_CONTEXT_HEAD),
+        "the late block does not say it is the harness's: {content}"
+    );
+    assert!(content.contains("session volatile"), "{content}");
+    assert!(
+        msgs.iter()
+            .all(|m| !m["content"].as_str().unwrap_or("").contains("letibot-late")),
+        "the boundary marker is never sent to the model: {msgs:?}"
+    );
+    assert_eq!(msgs[2]["role"], "user");
+}

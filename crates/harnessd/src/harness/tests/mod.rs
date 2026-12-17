@@ -233,6 +233,8 @@ mod roles;
 mod seam_store;
 mod seat_inherits;
 mod seat_waits;
+// R588: a server-rendered chat template keeps the late tier after the tools.
+mod server_template_preamble;
 mod shadow_during;
 mod shadow_turn_end;
 // The shown-lines gate across a fold and a reopen (R529).

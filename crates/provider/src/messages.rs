@@ -616,6 +616,16 @@ pub(crate) fn wire_arguments_text(arguments: &str) -> String {
     }
 }
 
+/// The head of the session-volatile late block when the door takes it in a user turn rather than
+/// as a second `system` message: the harness's own lines, said as such so a model does not read
+/// them as the operator's.
+pub const LATE_CONTEXT_HEAD: &str = "[context — the harness's own lines, not the operator's]";
+
+/// [`LATE_CONTEXT_HEAD`] above the late block's own text, the whole thing one user turn.
+pub fn late_context(late: &str) -> String {
+    format!("{LATE_CONTEXT_HEAD}\n\n{}", late.trim_end())
+}
+
 /// The `messages` array. `system` is prepended when non-empty and no `System` item leads the
 /// transcript. `echo_reasoning` is this harness's own choice about how much to send: the caller
 /// computes it, because the caller knows whether `tools` is about to go. `mid_system` is the
@@ -686,9 +696,10 @@ pub fn convert_with_tail(
             crate::mid_system::MidSystem::Native => {
                 out.push(json!({"role": "system", "content": late}))
             }
-            crate::mid_system::MidSystem::AsUser => {
-                out.push(json!({"role": "user", "content": late}))
-            }
+            crate::mid_system::MidSystem::AsUser => out.push(json!({
+                "role": "user",
+                "content": crate::messages::late_context(late),
+            })),
         }
     }
     // The open turn's reasoning, held for the assistant it belongs to and ACROSS intervening
