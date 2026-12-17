@@ -461,17 +461,18 @@ fn settle(
     project: Option<&str>,
 ) -> Result<ImportReport> {
     let id = transfer.session_id.as_str();
-    // One folder has one canonical path on the box it lands on: a migrated Mac spelling that is
-    // a symlink here must not become a second workspace key.
-    let workspace = crate::store::canonical_folder(&into.workspace);
+    // Record the destination's spelling as given; only the name key is canonical, so a migrated
+    // row's symlink spelling stays its workspace and still shares the folder's names.
+    let workspace = into.workspace.as_str();
+    let canon = crate::store::canonical_folder(workspace);
     if table_columns(tx, "session")?
         .iter()
         .any(|c| c == "workspace_canon")
     {
         tx.execute(
-            "UPDATE session SET workspace_root = ?2, workspace_canon = ?2, lives_on = NULL, \
+            "UPDATE session SET workspace_root = ?2, workspace_canon = ?3, lives_on = NULL, \
              moved_ms = NULL WHERE id = ?1",
-            rusqlite::params![id, workspace],
+            rusqlite::params![id, workspace, canon],
         )?;
     } else {
         tx.execute(

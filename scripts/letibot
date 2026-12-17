@@ -2288,19 +2288,13 @@ project_of() { # project_of ID
   "${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --show-session "$1" 2>/dev/null |
     awk '$1 == "project" && $2 != "-" { print $2; exit }' || true
 }
-# session_workspace_of ID -- the folder the session's own row records, canonicalized. The shell's
-# cwd is never the answer after a retargeted open, so a restart asks the row instead.
+# session_workspace_of ID -- the folder the session's own row records, as recorded. The shell's
+# cwd is never the answer after a retargeted open, so a restart asks the row instead; callers
+# that COMPARE folders go through same_dir, which canonicalises both sides.
 session_workspace_of() { # session_workspace_of ID
   [ -n "$1" ] && [ -x "$BIN/harnessd" ] || return 0
-  local ws
-  ws="$("${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --show-session "$1" 2>/dev/null |
-    awk '$1 == "workspace" && $2 != "-" { print $2; exit }' || true)"
-  [ -n "$ws" ] || return 0
-  if [ -d "$ws" ]; then
-    (cd "$ws" 2>/dev/null && pwd -P) || printf '%s' "$ws"
-  else
-    printf '%s' "$ws"
-  fi
+  "${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --show-session "$1" 2>/dev/null |
+    awk '$1 == "workspace" && $2 != "-" { print $2; exit }' || true
 }
 # restart_live_sessions -- the live non-helper sessions the daemon on $SOCKET serves, one per line.
 # Empty when the daemon (or a stub) does not answer the listing, which is the older path's fallback.
@@ -3032,7 +3026,7 @@ SESSIONS_EOF
     else
       _restart_ws="$_restart_ws_hint"
     fi
-    if [ -n "$_restart_ws" ] && [ "$_restart_ws" != "$WORKSPACE" ]; then
+    if [ -n "$_restart_ws" ] && ! same_dir "$_restart_ws" "$WORKSPACE"; then
       retarget "$_restart_ws"
     fi
     need_where

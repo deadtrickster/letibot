@@ -664,7 +664,9 @@ impl Harness {
                     st.workspace_root,
                     cfg.workspace.display()
                 ));
-                cfg.workspace = PathBuf::from(stored_ws);
+                // Keep the row's own spelling: what is published and recorded is the
+                // operator's path, and only the comparison above resolves symlinks.
+                cfg.workspace = PathBuf::from(&st.workspace_root);
             }
             if let Some(t) = st.title.as_ref().filter(|t| !t.is_empty()) {
                 cfg.title = t.clone();
