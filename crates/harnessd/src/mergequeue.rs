@@ -2,7 +2,7 @@
 //! `settings` is a project's `[queue]` table; `lease` this daemon's claim on a repository's
 //! queues
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -720,10 +720,11 @@ impl RegistryDoor {
 }
 
 /// What the daemon's log says its queues will serve, read from the SAME list the
-/// supervisor's pass reads ([`repositories_of_workspace`]), so the line and the work cannot
+/// supervisor's pass reads ([`assigned_repositories`]), so the line and the work cannot
 /// disagree.
 pub fn serving_line(workspace: &Path) -> String {
-    let repos = repositories_of_workspace(workspace);
+    let settings = settings::for_repository(workspace).unwrap_or_default();
+    let repos = assigned_repositories(workspace, &settings);
     let names = |rs: &[String]| {
         rs.iter()
             .map(|r| {
@@ -735,20 +736,24 @@ pub fn serving_line(workspace: &Path) -> String {
             .collect::<Vec<_>>()
     };
     match repos.as_slice() {
-        [] => format!(
-            "  queues: serving nothing — {} is a session of no repository (a folder of unrelated \
-             checkouts is nobody's session; one project's folder of them is), so no lease is \
+        [] if git::repo_root(workspace).is_err() => format!(
+            "  queues: serves no queue (the folder is not a repository) — {} is assigned no \
+             repository; set `[queue] serve` in leticode.toml to assign one, so no lease is \
              claimed here",
+            workspace.display()
+        ),
+        [] => format!(
+            "  queues: serves no queue (no repository is assigned to this daemon) — set \
+             `[queue] serve` in leticode.toml to assign one at {}",
             workspace.display()
         ),
         [one] => {
             format!("  queues: serving the repository {one} when this daemon can take its lease")
         }
         many => format!(
-            "  queues: serving the {} repositories {} is a session of, when this daemon can take \
+            "  queues: serving the {} repositories assigned to this daemon, when it can take \
              each one's lease: {}",
             many.len(),
-            workspace.display(),
             names(many).join(", ")
         ),
     }
@@ -884,6 +889,45 @@ pub fn repositories_of_workspace(workspace: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Resolve a `[queue] serve` entry: absolute as written, `~` against home, else against
+/// the daemon's workspace.
+fn serve_path(workspace: &Path, p: &Path) -> PathBuf {
+    if p.is_absolute() {
+        return p.to_path_buf();
+    }
+    let raw = p.to_string_lossy();
+    if (raw == "~" || raw.starts_with("~/"))
+        && let Some(home) = crate::leticode_config::workspace::home_dir()
+    {
+        return home.join(raw.trim_start_matches('~').trim_start_matches('/'));
+    }
+    workspace.join(p)
+}
+
+/// The repositories a daemon at `workspace` is ASSIGNED to serve: every path of `[queue] serve`
+/// that is a checkout, plus every repository the workspace is a session of when
+/// `[queue] serve_subrepos` is set. Nothing is served without an assignment.
+pub fn assigned_repositories(workspace: &Path, settings: &settings::QueueSettings) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |key: String| {
+        if !out.contains(&key) {
+            out.push(key);
+        }
+    };
+    for p in &settings.serve {
+        let path = serve_path(workspace, p);
+        if let Some(key) = git::repo_of_worktree(&path).map(|r| r.display().to_string()) {
+            add(key);
+        }
+    }
+    if settings.serve_subrepos {
+        for key in repositories_of_workspace(workspace) {
+            add(key);
+        }
+    }
+    out
+}
+
 /// Whether `[queue] mute` names this repository: by its directory name or by its key.
 pub fn is_muted(key: &str, mute: &[String]) -> bool {
     let dir = Path::new(key).file_name().and_then(|n| n.to_str());
@@ -948,12 +992,12 @@ pub fn repositories_of_workspace_cached(workspace: &Path) -> Vec<String> {
     r
 }
 
-/// Whether a daemon seated at `workspace` is one of `repo`'s session daemons: its workspace is
-/// that repository, or under it, or one of its worktrees. An ancestor directory that merely
-/// contains the repository is NOT - it would take another repository's lease and report its red `main`.
+/// Whether the daemon at `workspace` is assigned `repo` by its `[queue]` settings. A daemon
+/// with no assignment serves no repository, wherever it is seated.
 pub fn serves(workspace: &Path, repo: &Path) -> bool {
     let key = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
-    repositories_of_workspace(workspace)
+    let settings = settings::for_repository(workspace).unwrap_or_default();
+    assigned_repositories(workspace, &settings)
         .iter()
         .any(|mine| Path::new(mine) == key)
 }

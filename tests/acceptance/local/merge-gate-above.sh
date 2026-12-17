@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
-# **A session above its repositories: the queue serves them, holds an entry for its gate, and the
-# project's agent is told on its own.**
+# **A session above its repositories: the assigned queue serves them, holds an entry for its
+# gate, and the project's agent is told on its own.**
 #
 # The operator, 2026-10-09: *"agent can be running inside repo or level above it"*, *"let main
 # project agent manage it"*. The session's root is a plain directory with a repository `app` in
-# it; an entry from `app` is reviewed (the scripted gatekeeper accepts), held because `app` has no
-# gate on main, and the session's model is woken with the notice and asks `merge_gate` about
-# `app` without being prompted. Then the gate lands on `app`'s main and the entry lands too.
+# it and `[queue] serve = ["app"]` assigning it; an entry from `app` is reviewed (the scripted
+# gatekeeper accepts), held because `app` has no gate on main, and the session's model is woken
+# with the notice and asks `merge_gate` about `app` without being prompted. Then the gate lands
+# on `app`'s main and the entry lands too.
 . "$(dirname -- "${BASH_SOURCE[0]}")/../lib.sh"
-[ -x "$ROOT/target/release/harnessd" ] || { echo "acceptance: cargo build --release first"; exit 2; }
+[ -x "$ROOT/target/release/harnessd" ] || {
+  echo "acceptance: cargo build --release first"
+  exit 2
+}
 gitq() { git -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
 
 fake_model
-# The session root: a directory that is NOT a repository, with one inside it.
+# The session root: a directory that is NOT a repository, with one inside it, assigned explicitly.
 mkdir -p "$WORK/ws/app"
+printf '[queue]\nserve = ["app"]\n' >"$WORK/ws/leticode.toml"
 (cd "$WORK/ws/app" && git init -q -b main && printf 'test:\n\techo ok\n' >Makefile &&
   git add -A && gitq commit -qm init)
 SESSION_UP=1

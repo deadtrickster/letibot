@@ -3,6 +3,9 @@
 //!
 //! ```toml
 //! [queue]
+//! serve = ["letibot/letibot"]    # repositories this daemon is assigned to serve, relative
+//!                                 #   to its workspace or absolute (default: none served)
+//! serve_subrepos = false          # opt in: every repository found under the workspace
 //! target = "feat/memory-engine"   # the branch this project lands on
 //! merge_via_session = false       # a review that cannot run is handed to the
 //!                                 #   project's main session to gate and merge (default: no -
@@ -238,6 +241,12 @@ pub struct QueueSettings {
     /// `[queue] gate_cache_days`: a gate placement's `target/` nothing has written to for this
     /// many days is removed. [`GATE_CACHE_DAYS`] unless the project says otherwise.
     pub gate_cache_days: u64,
+    /// `[queue] serve`: repositories this daemon is assigned to serve, as written - a relative
+    /// path is resolved against the daemon's workspace. Empty means no queue is served.
+    pub serve: Vec<PathBuf>,
+    /// `[queue] serve_subrepos`: assign every repository the workspace is a session of (the old
+    /// parent-folder discovery). Off by default; `serve` names one repository explicitly.
+    pub serve_subrepos: bool,
     /// The file they were read from, for the pane; `None` when there was none.
     pub path: Option<PathBuf>,
 }
@@ -268,6 +277,8 @@ impl Default for QueueSettings {
             gate_cache_root: None,
             gate_cache_days: GATE_CACHE_DAYS,
             claude: None,
+            serve: Vec::new(),
+            serve_subrepos: false,
             path: None,
         }
     }
@@ -327,6 +338,11 @@ struct QueueTable {
     gate_regates: Option<i64>,
     #[serde(default)]
     auto_gate: Option<bool>,
+    /// `[queue] serve`: relative paths resolve against the daemon's workspace.
+    #[serde(default)]
+    serve: Vec<String>,
+    #[serde(default)]
+    serve_subrepos: Option<bool>,
     /// `[queue.claude]`: present is *this project's reviewers are Claude Code runs*.
     #[serde(default)]
     claude: Option<ClaudeTable>,
@@ -606,7 +622,24 @@ pub fn parse(path: &Path) -> Result<QueueSettings, String> {
             )
         })?,
     };
+    let mut serve = Vec::new();
+    for entry in &q.serve {
+        let raw = entry.trim();
+        if raw.is_empty() {
+            return Err(format!(
+                "{}: [queue] serve has an empty entry - every entry is a path of a repository \
+                 this daemon is assigned to serve, relative to its workspace or absolute",
+                path.display()
+            ));
+        }
+        let p = PathBuf::from(raw);
+        if !serve.contains(&p) {
+            serve.push(p);
+        }
+    }
     Ok(QueueSettings {
+        serve,
+        serve_subrepos: q.serve_subrepos.unwrap_or(false),
         gate_carry,
         gate_in,
         reviewers,
@@ -1153,6 +1186,34 @@ mod tests {
             let e = for_repository(&repo).unwrap_err();
             assert!(e.contains(want), "{text}: {e}");
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `[queue] serve` assigns the repositories a daemon serves; `serve_subrepos` opts into the
+    /// old parent-folder discovery. An empty path is refused by name.
+    #[test]
+    fn serve_assigns_repositories_and_an_empty_entry_is_refused() {
+        let (dir, repo) =
+            file("[queue]\nserve = [\"letibot/letibot\", \"/srv/other\"]\nserve_subrepos = true\n");
+        let s = for_repository(&repo).unwrap();
+        assert_eq!(
+            s.serve,
+            vec![
+                PathBuf::from("letibot/letibot"),
+                PathBuf::from("/srv/other")
+            ]
+        );
+        assert!(s.serve_subrepos);
+        std::fs::write(dir.join("leticode.toml"), "[queue]\nserve = [\"  \"]\n").unwrap();
+        let e = for_repository(&repo).unwrap_err();
+        assert!(e.contains("[queue] serve"), "{e}");
+        assert!(e.contains("empty entry"), "{e}");
+        std::fs::write(dir.join("leticode.toml"), "[queue]\n").unwrap();
+        let s = for_repository(&repo).unwrap();
+        assert!(
+            s.serve.is_empty() && !s.serve_subrepos,
+            "nothing assigned by default"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

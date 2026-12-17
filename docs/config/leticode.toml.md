@@ -320,6 +320,8 @@ The merge queue reads the project file only, except the three census keys.
 | `stuck_after_seconds` | int >= 1 | 900 | both, project wins | a row stuck this long goes into the census |
 | `stuck_repeat_seconds` | int >= 1 | 7200 | both, project wins | how often the census repeats |
 | `mute` | list of repositories | [] | both, joined | repositories the session is not woken for |
+| `serve` | list of paths | [] | project only | repositories this daemon is assigned to serve; a relative path is resolved against the daemon's workspace |
+| `serve_subrepos` | bool | false | project only | assign every repository the workspace is a session of (the old parent-folder discovery) |
 | `target` | string | main, else master, else checked out | project only | branch this project lands on |
 | `merge_via_session` | bool | false | project only | a review that cannot run goes to the main session |
 | `red_target` | "fix" \| "raise" | fix | project only | what a red target triggers |

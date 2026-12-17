@@ -362,6 +362,8 @@ pub const LETICODE: File = File {
                 k("stuck_after_seconds", "int >= 1", "900", PW, "a row stuck this long goes into the census", "900"),
                 k("stuck_repeat_seconds", "int >= 1", "7200", PW, "how often the census repeats", "7200"),
                 k("mute", "list of repositories", "[]", UNION, "repositories the session is not woken for", "[\"letibot\"]"),
+                k("serve", "list of paths", "[]", P, "repositories this daemon is assigned to serve; a relative path is resolved against the daemon's workspace", "[\"letibot/letibot\"]"),
+                k("serve_subrepos", "bool", "false", P, "assign every repository the workspace is a session of (the old parent-folder discovery)", "true"),
                 k("target", "string", "main, else master, else checked out", P, "branch this project lands on", "\"main\""),
                 k("merge_via_session", "bool", "false", P, "a review that cannot run goes to the main session", "true"),
                 k("red_target", "\"fix\" | \"raise\"", "fix", P, "what a red target triggers", "\"fix\""),

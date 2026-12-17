@@ -4410,16 +4410,24 @@ fn the_service_serves_the_queues_and_stops() {
         )
         .unwrap();
     let door = w.door.clone();
-    let e = env(Arc::new(GreenGate), door.clone(), "svc");
+    // Serving is assigned, never discovered: `serve = ["."]` assigns the repository the
+    // workspace is in.
+    let e = env_with(
+        Arc::new(GreenGate),
+        door.clone(),
+        "svc",
+        QueueSettings {
+            serve: vec![PathBuf::from(".")],
+            ..Default::default()
+        },
+    );
     let me = e.me.owner.clone();
-    // A daemon seated IN the repository: the session daemon of it. (Seated at `w.dir`, which
-    // merely contains the repository and its worktrees, it serves nothing -
-    // `a_daemon_above_a_repository_neither_takes_its_lease_nor_shows_its_red`.)
     let service = QueueService {
         store_path: w.db.clone(),
         workspace: w.repo.clone(),
         env: e,
         not_target_said: Default::default(),
+        holder_said: Default::default(),
     };
     let stop = Arc::new(AtomicBool::new(false));
     let h = std::thread::spawn({
@@ -4950,37 +4958,57 @@ fn a_daemon_above_a_repository_neither_takes_its_lease_nor_shows_its_red() {
 
     assert_eq!(crate::mergequeue::repository_of_workspace(&home), None);
     assert!(!crate::mergequeue::serves(&home, &w.repo));
-    assert!(crate::mergequeue::serves(&w.repo, &w.repo));
     assert!(
-        crate::mergequeue::serves(&wt, &w.repo),
+        !crate::mergequeue::serves(&w.repo, &w.repo),
+        "nothing configured serves nothing"
+    );
+    let assigned = crate::mergequeue::settings::QueueSettings {
+        serve: vec![PathBuf::from(".")],
+        ..Default::default()
+    };
+    assert!(
+        crate::mergequeue::assigned_repositories(&w.repo, &assigned).contains(&w.key()),
+        "serve `.` assigns the repository the workspace is in"
+    );
+    assert!(
+        crate::mergequeue::assigned_repositories(&wt, &assigned).contains(&w.key()),
         "a worktree is its repository's"
     );
-    assert!(!crate::mergequeue::serves(&other, &w.repo));
+    assert!(
+        !crate::mergequeue::assigned_repositories(&other, &assigned).contains(&w.key()),
+        "another repository is not assigned by `.`"
+    );
+    assert!(
+        crate::mergequeue::assigned_repositories(&home, &assigned).is_empty(),
+        "a parent folder is in no repository, so `.` assigns none"
+    );
 
-    let serve_for = |workspace: PathBuf, who: &str, until: &dyn Fn(&Store) -> bool| {
-        let e = env(Arc::new(LocalGate), w.door.clone(), who);
-        let service = QueueService {
-            store_path: w.db.clone(),
-            workspace,
-            env: e,
-            not_target_said: Default::default(),
+    let serve_for =
+        |workspace: PathBuf, who: &str, settings: QueueSettings, until: &dyn Fn(&Store) -> bool| {
+            let e = env_with(Arc::new(LocalGate), w.door.clone(), who, settings);
+            let service = QueueService {
+                store_path: w.db.clone(),
+                workspace,
+                env: e,
+                not_target_said: Default::default(),
+                holder_said: Default::default(),
+            };
+            let stop = Arc::new(AtomicBool::new(false));
+            let h = std::thread::spawn({
+                let stop = stop.clone();
+                move || service.run(&stop)
+            });
+            let s = w.store();
+            // A CEILING, not a claim about the box: the gate this waits for runs a real shell and the
+            // whole library's tests run in parallel, so a red here at twenty seconds was the machine.
+            crate::testing::wait_until(Duration::from_secs(120), || until(&s));
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            h.join().unwrap();
         };
-        let stop = Arc::new(AtomicBool::new(false));
-        let h = std::thread::spawn({
-            let stop = stop.clone();
-            move || service.run(&stop)
-        });
-        let s = w.store();
-        // A CEILING, not a claim about the box: the gate this waits for runs a real shell and the
-        // whole library's tests run in parallel, so a red here at twenty seconds was the machine.
-        crate::testing::wait_until(Duration::from_secs(120), || until(&s));
-        stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        h.join().unwrap();
-    };
 
     // The ancestor: three supervisor passes' worth of time, and nothing.
     let started = std::time::Instant::now();
-    serve_for(home, "home", &|_| {
+    serve_for(home, "home", QueueSettings::default(), &|_| {
         started.elapsed() > Duration::from_millis(4500)
     });
     assert!(
@@ -5001,13 +5029,22 @@ fn a_daemon_above_a_repository_neither_takes_its_lease_nor_shows_its_red() {
         "the row waits for a daemon seated in its repository"
     );
 
-    // The repository's own daemon: the lease, the gate, and the red said for THIS repository.
-    serve_for(w.repo.clone(), "repo", &|s| {
-        s.target_health(&w.key(), "main")
-            .ok()
-            .flatten()
-            .is_some_and(|h| h.state == HealthState::Red)
-    });
+    // The repository's own daemon, assigned it: the lease, the gate, and the red said for THIS
+    // repository.
+    serve_for(
+        w.repo.clone(),
+        "repo",
+        QueueSettings {
+            serve: vec![PathBuf::from(".")],
+            ..Default::default()
+        },
+        &|s| {
+            s.target_health(&w.key(), "main")
+                .ok()
+                .flatten()
+                .is_some_and(|h| h.state == HealthState::Red)
+        },
+    );
     let h = w
         .store()
         .target_health(&w.key(), "main")
@@ -5018,6 +5055,168 @@ fn a_daemon_above_a_repository_neither_takes_its_lease_nor_shows_its_red() {
     assert!(
         scoped.contains(&(w.key(), "target_red".to_string())),
         "the red is published for the repository, not on every hub: {scoped:?}"
+    );
+}
+
+/// Nothing is discovered: a daemon in a parent folder or inside a repository with no
+/// assignment serves no queue, takes no lease, gates nothing and says nothing.
+#[test]
+fn a_daemon_with_no_assignment_takes_no_lease() {
+    let w = World::new("unassigned");
+    let (wt, base, head) = branch(&w.repo, "un", "un.txt");
+    w.enqueue("un", &wt, &base, &head);
+    for (label, workspace) in [
+        ("parent folder", w.dir.0.clone()),
+        ("inside the repo", w.repo.clone()),
+    ] {
+        let e = env_with(
+            Arc::new(GreenGate),
+            w.door.clone(),
+            label,
+            QueueSettings::default(),
+        );
+        let service = QueueService {
+            store_path: w.db.clone(),
+            workspace: workspace.clone(),
+            env: e,
+            not_target_said: Default::default(),
+            holder_said: Default::default(),
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let h = std::thread::spawn({
+            let stop = stop.clone();
+            move || service.run(&stop)
+        });
+        let started = std::time::Instant::now();
+        while started.elapsed() < Duration::from_millis(4500) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        h.join().unwrap();
+        assert!(
+            w.store().queue_leases().unwrap().is_empty(),
+            "{label}: no lease taken"
+        );
+        assert!(
+            w.store().target_health(&w.key(), "main").unwrap().is_none(),
+            "{label}: nothing gated"
+        );
+        assert_eq!(
+            w.store().review_row("un").unwrap().unwrap().state,
+            ReviewState::Waiting,
+            "{label}: the row waits for an assigned daemon"
+        );
+        let line = crate::mergequeue::serving_line(&workspace);
+        assert!(line.contains("serves no queue"), "{label}: {line}");
+    }
+    assert!(
+        w.door.events.lock().unwrap().is_empty(),
+        "nothing said on its hubs"
+    );
+}
+
+/// `[queue] serve` assigns the repositories named, relative to the workspace, and only those.
+#[test]
+fn an_explicit_serve_list_assigns_only_the_repository_named() {
+    let dir = TempDir::new("serve-list");
+    let one = repo_with_agents(&dir.0, "one", Some(GATE_MD));
+    let two = repo_with_agents(&dir.0, "two", Some(GATE_MD));
+    std::fs::write(dir.0.join("leticode.toml"), "[queue]\nserve = [\"one\"]\n").unwrap();
+    let one_key = one.display().to_string();
+    let two_key = two.display().to_string();
+    let db = dir.0.join("sessions.db");
+    let door = Arc::new(Door::default());
+    let (store, leases) = leases_seen_over(
+        &dir.0,
+        &db,
+        door,
+        "a",
+        "a health row for the assigned repository",
+        &|s| s.target_health(&one_key, "main").unwrap().is_some(),
+    );
+    assert_eq!(
+        leases,
+        vec![one_key.clone()],
+        "the assigned repository is served and the other is not"
+    );
+    assert!(
+        store.target_health(&two_key, "main").unwrap().is_none(),
+        "no health row for the repository not assigned"
+    );
+    let line = crate::mergequeue::serving_line(&dir.0);
+    assert!(
+        line.contains(&one_key) && !line.contains(&two_key),
+        "{line}"
+    );
+}
+
+/// Another daemon's live lease is refused, not stolen, and the refusal names the owner.
+#[test]
+fn a_second_daemon_refuses_a_repository_another_holds_and_names_it() {
+    let w = World::new("both-claim");
+    let first = me("first");
+    let now = gate::now_ms();
+    assert!(matches!(
+        w.store()
+            .acquire_queue_lease(&w.key(), &first, now, LEASE_TTL_MS)
+            .unwrap(),
+        LeaseOutcome::Held { .. }
+    ));
+    let held = match w
+        .store()
+        .acquire_queue_lease(&w.key(), &me("second"), now, LEASE_TTL_MS)
+        .unwrap()
+    {
+        LeaseOutcome::HeldBy(l) => l,
+        other => panic!("second claim should be refused: {other:?}"),
+    };
+    let line = already_held_line(&w.key(), &held);
+    assert!(
+        line.contains("first") && line.contains(&w.key()) && line.contains("one owner"),
+        "the refusal names the first owner: {line}"
+    );
+
+    let e = env_with(
+        Arc::new(GreenGate),
+        w.door.clone(),
+        "second",
+        QueueSettings {
+            serve: vec![PathBuf::from(".")],
+            ..Default::default()
+        },
+    );
+    let service = QueueService {
+        store_path: w.db.clone(),
+        workspace: w.repo.clone(),
+        env: e,
+        not_target_said: Default::default(),
+        holder_said: Default::default(),
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let h = std::thread::spawn({
+        let stop = stop.clone();
+        move || service.run(&stop)
+    });
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_millis(3000) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    h.join().unwrap();
+    let lease = w
+        .store()
+        .queue_leases()
+        .unwrap()
+        .into_iter()
+        .find(|l| l.repository == w.key())
+        .expect("the first holder's lease");
+    assert_eq!(
+        lease.owner, first.owner,
+        "the second daemon did not take over"
+    );
+    assert!(
+        w.store().target_health(&w.key(), "main").unwrap().is_none(),
+        "the second daemon ran no gate"
     );
 }
 
@@ -5062,8 +5261,14 @@ fn a_daemon_started_with_no_queue_on_a_worktree_never_takes_the_lease() {
         "nothing gated"
     );
 
-    // The same worktree and the same store without the flag: the lease IS taken - so the two
-    // assertions above are about the flag, not about a supervisor that could never claim here.
+    // The same worktree and the same store without the flag, assigned its repository: the
+    // lease IS taken - so the two assertions above are about the flag, not a daemon that could
+    // never claim here.
+    std::fs::write(
+        w.dir.0.join("leticode.toml"),
+        format!("[queue]\nserve = [\"{}\"]\n", w.repo.display()),
+    )
+    .unwrap();
     cfg.serve_queues = true;
     let stop = Arc::new(AtomicBool::new(false));
     let spawned = crate::mergequeue::spawn_for(
@@ -5184,12 +5389,22 @@ fn serve_until(
     what: &str,
     until: &dyn Fn(&Store) -> bool,
 ) -> Store {
+    let settings = crate::mergequeue::settings::for_repository(workspace).unwrap_or_default();
     let service = QueueService {
         store_path: db.to_path_buf(),
         workspace: workspace.to_path_buf(),
         // These fixtures are about a served repository's auto-gated target, so the opt-in is on.
-        env: env_with(gate, door, who, auto_gate()),
+        env: env_with(
+            gate,
+            door,
+            who,
+            QueueSettings {
+                auto_gate: true,
+                ..settings
+            },
+        ),
         not_target_said: Default::default(),
+        holder_said: Default::default(),
     };
     let stop = Arc::new(AtomicBool::new(false));
     let h = std::thread::spawn({
@@ -5249,10 +5464,17 @@ fn a_repository_with_no_merge_gate_is_not_a_queue_target() {
         "two",
         Some("# agents\n\nNothing about a gate here.\n"),
     );
+    // The operator's old parent-folder discovery is now an explicit opt-in.
+    std::fs::write(
+        dir.0.join("leticode.toml"),
+        "[queue]\nserve_subrepos = true\n",
+    )
+    .unwrap();
+    let settings = crate::mergequeue::settings::for_repository(&dir.0).unwrap();
     assert_eq!(
-        crate::mergequeue::repositories_of_workspace(&dir.0).len(),
+        crate::mergequeue::assigned_repositories(&dir.0, &settings).len(),
         2,
-        "one project of two repositories: both are found, and only one asked"
+        "one project of two repositories, opted in: both are found, and only one asked"
     );
     let queued_key = queued.display().to_string();
     let never_key = never.display().to_string();
@@ -6324,36 +6546,60 @@ fn the_leases_a_pass_gave_up_are_said_in_one_line() {
 }
 
 /// The startup line is the supervisor's own list, so it must not contradict what the
-/// supervisor examines.
+/// supervisor examines; nothing is served until `[queue] serve` assigns it.
 #[test]
 fn the_serving_line_names_what_the_supervisor_will_actually_examine() {
-    // One project of several - the operator's `~/Projects/stroppy-io`, in miniature.
+    // One project of several - the operator's `~/Projects/stroppy-io`, in miniature. With no
+    // assignment the parent folder serves nothing; `serve_subrepos` restores the old discovery.
     let dir = TempDir::new("serving-line");
     let _a = repo_with_agents(&dir.0, "stroppy", Some(GATE_MD));
     let _b = repo_with_agents(&dir.0, "stroppy-contrib", Some(GATE_MD));
+    let line = crate::mergequeue::serving_line(&dir.0);
+    assert!(
+        line.contains("serves no queue (the folder is not a repository)"),
+        "{line}"
+    );
+    assert!(
+        crate::mergequeue::assigned_repositories(
+            &dir.0,
+            &crate::mergequeue::settings::QueueSettings::default()
+        )
+        .is_empty(),
+        "nothing assigned by default"
+    );
+    std::fs::write(
+        dir.0.join("leticode.toml"),
+        "[queue]\nserve_subrepos = true\n",
+    )
+    .unwrap();
+    let settings = crate::mergequeue::settings::for_repository(&dir.0).unwrap();
     assert_eq!(
-        crate::mergequeue::repositories_of_workspace(&dir.0).len(),
+        crate::mergequeue::assigned_repositories(&dir.0, &settings).len(),
         2,
-        "the folder IS a session of both of them"
+        "the opt-in assigns both of the folder's repositories"
     );
     let line = crate::mergequeue::serving_line(&dir.0);
     assert_eq!(
         line,
-        format!(
-            "  queues: serving the 2 repositories {} is a session of, when this daemon can take \
-             each one's lease: stroppy, stroppy-contrib",
-            dir.0.display()
-        ),
-        "the line counts and names them — 'serving nothing' was a lie about fifteen"
+        "  queues: serving the 2 repositories assigned to this daemon, when it can take each \
+         one's lease: stroppy, stroppy-contrib"
+            .to_string(),
+        "the line counts and names them"
     );
     assert!(
-        line.contains("stroppy, stroppy-contrib") && !line.contains("serving nothing"),
-        "the line names them, and never says `nothing` about a folder it serves: {line}"
+        line.contains("stroppy, stroppy-contrib") && !line.contains("serves no queue"),
+        "the line names them: {line}"
     );
 
-    // One checkout - the singular form, unchanged for the case it was written for.
+    // One checkout with nothing configured serves no queue; `serve = ["."]` assigns it.
     let single = TempDir::new("serving-line-one");
     let repo = repo(&single.0);
+    let line = crate::mergequeue::serving_line(&repo);
+    assert!(
+        line.contains("serves no queue (no repository is assigned to this daemon)"),
+        "{line}"
+    );
+    std::fs::write(repo.join("leticode.toml"), "[queue]\nserve = [\".\"]\n").unwrap();
     assert_eq!(
         crate::mergequeue::serving_line(&repo),
         format!(
@@ -6362,8 +6608,7 @@ fn the_serving_line_names_what_the_supervisor_will_actually_examine() {
         )
     );
 
-    // A folder of unrelated checkouts is nobody's session - two repositories, no `origin`
-    // between them, which is the guard and not a queue.
+    // A folder of unrelated checkouts serves exactly the path its assignment names.
     let loose = TempDir::new("serving-line-loose");
     for name in ["x", "y"] {
         let r = loose.0.join(name);
@@ -6372,16 +6617,17 @@ fn the_serving_line_names_what_the_supervisor_will_actually_examine() {
     }
     let line = crate::mergequeue::serving_line(&loose.0);
     assert!(
-        line.starts_with(&format!(
-            "  queues: serving nothing — {} is a session of no repository",
-            loose.0.display()
-        )),
+        line.contains("serves no queue (the folder is not a repository)"),
         "{line}"
     );
+    std::fs::write(loose.0.join("leticode.toml"), "[queue]\nserve = [\"x\"]\n").unwrap();
+    let x = std::fs::canonicalize(loose.0.join("x")).unwrap();
     assert_eq!(
-        crate::mergequeue::repositories_of_workspace(&loose.0).len(),
-        0,
-        "and that is the same answer the supervisor's own list gives"
+        crate::mergequeue::serving_line(&loose.0),
+        format!(
+            "  queues: serving the repository {} when this daemon can take its lease",
+            x.display()
+        )
     );
 }
 

@@ -28,8 +28,15 @@ pub fn resolve(
     target: Option<&str>,
 ) -> Result<(String, String), String> {
     let repo = match named {
-        Some(p) => git::repo_of_worktree(Path::new(p))
-            .ok_or_else(|| format!("{p} is not a git repository"))?,
+        Some(p) => {
+            let path = Path::new(p);
+            let path = if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                workspace.join(path)
+            };
+            git::repo_of_worktree(&path).ok_or_else(|| format!("{p} is not a git repository"))?
+        }
         None => git::repo_of_workspace(workspace)
             .and_then(|r| git::repo_of_worktree(&r))
             .ok_or_else(|| {
@@ -1900,6 +1907,27 @@ mod tests {
         assert!(
             !said.contains("r-mine"),
             "detail is the other forms': {said}"
+        );
+    }
+
+    /// A head in a parent folder drives a child repository's queue by naming it, even though it
+    /// serves no queue itself.
+    #[test]
+    fn a_parent_folder_head_names_a_child_repository_for_a_queue_verb() {
+        let dir = TempDir::new("desk-parent-named");
+        let ws = dir.0.join("ws");
+        let child = a_repo(&ws, "child", None);
+        let db = dir.0.join("sessions.db");
+        let store = Store::open(&db).unwrap();
+        red_target(&store, &child, "red\n");
+        let desk = a_desk(&db, &ws);
+        let said = desk.regate(Some("child"), None).unwrap();
+        assert!(said.contains("`main`"), "{said}");
+        let h = store.target_health(&child, "main").unwrap().unwrap();
+        assert_eq!(h.state, HealthState::Gating);
+        assert!(
+            said.contains(&child),
+            "the verb names the repository it acted in: {said}"
         );
     }
 

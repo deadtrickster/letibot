@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use letibot_sessionlog::SessionEvent;
 use letibot_tokencore::store::{
-    HealthState, LeaseClaim, LeaseOutcome, MergeRow, MergeState, Move, NewReview, ReviewKind,
-    ReviewRow, ReviewState, Store, StoreError, TargetHealth,
+    HealthState, LeaseClaim, LeaseOutcome, MergeRow, MergeState, Move, NewReview, QueueLease,
+    ReviewKind, ReviewRow, ReviewState, Store, StoreError, TargetHealth,
 };
 
 use super::carry;
@@ -5158,6 +5158,9 @@ pub struct QueueService {
     /// The repositories last said not to be queue targets - the SET, sorted: the line
     /// the log carries is one sentence about the folder, written again only when the set has changed.
     not_target_said: std::sync::Mutex<Vec<String>>,
+    /// The holder last named for each repository another daemon owns, so the refusal is one
+    /// line per holder rather than one per two-second pass.
+    holder_said: std::sync::Mutex<HashMap<String, String>>,
 }
 
 impl QueueService {
@@ -5167,13 +5170,25 @@ impl QueueService {
             workspace: std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf()),
             env: Arc::new(env),
             not_target_said: Default::default(),
+            holder_said: Default::default(),
         }
     }
 
-    /// Whether this daemon is one of `repo`'s session daemons - its workspace is the checkout, under
-    /// it, or one of its worktrees ([`super::serves`]). A workspace that merely contains it is not.
+    /// The `[queue]` settings read at the workspace, whose `serve` list assigns the repositories
+    /// this daemon may serve.
+    fn settings_here(&self) -> QueueSettings {
+        (self.env.settings)(&self.workspace).unwrap_or_default()
+    }
+
+    /// The repositories this daemon is assigned to serve ([`super::assigned_repositories`]).
+    fn assigned(&self) -> Vec<String> {
+        super::assigned_repositories(&self.workspace, &self.settings_here())
+    }
+
+    /// Whether this daemon is assigned `repo` by the workspace's `[queue] serve` list.
     pub fn serves(&self, repo: &Path) -> bool {
-        super::serves(&self.workspace, repo)
+        let key = std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf());
+        self.assigned().iter().any(|mine| Path::new(mine) == key)
     }
 
     pub fn spawn(self, stop: Arc<AtomicBool>) -> std::io::Result<JoinHandle<()>> {
@@ -5245,6 +5260,10 @@ impl QueueService {
             }
             match store.acquire_queue_lease(&key, &self.env.me, gate::now_ms(), LEASE_TTL_MS)? {
                 LeaseOutcome::Held { previous } => {
+                    self.holder_said
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(&key);
                     let recovered = store.recover_queue(
                         &key,
                         &self.env.me.owner,
@@ -5317,7 +5336,13 @@ impl QueueService {
                         }
                     }
                 }
-                LeaseOutcome::HeldBy(_) => {}
+                LeaseOutcome::HeldBy(lease) => {
+                    let mut said = self.holder_said.lock().unwrap_or_else(|e| e.into_inner());
+                    if said.get(&key) != Some(&lease.owner) {
+                        said.insert(key.clone(), lease.owner.clone());
+                        eprintln!("{}", already_held_line(&key, &lease));
+                    }
+                }
                 LeaseOutcome::WrongSchema {
                     store: theirs,
                     mine,
@@ -5410,12 +5435,11 @@ impl QueueService {
         eprintln!("{line}");
     }
 
-    /// The repositories this daemon may serve - every one its workspace is a session of
-    /// ([`super::repositories_of_workspace`]): the checkout it is in, or each repository of a
-    /// one-project folder of them.
+    /// The repositories this daemon is assigned by `[queue] serve` or `serve_subrepos` - the
+    /// same list [`super::serving_line`] reads, so the line and the work cannot disagree.
     fn repositories(&self, _store: &Store) -> Result<Vec<PathBuf>, StoreError> {
-        // Every repository of the workspace - one, or each of a one-org project folder's.
-        Ok(super::repositories_of_workspace(&self.workspace)
+        Ok(self
+            .assigned()
             .into_iter()
             .map(PathBuf::from)
             .filter(|p| p.exists())
@@ -5518,6 +5542,17 @@ pub(crate) fn not_a_target_line(workspace: &Path, not_targets: &[(String, String
             names.join(", ")
         ),
     }
+}
+
+/// The one line a daemon logs when another already owns a repository's queue: the second
+/// claimant names the first and serves nothing there.
+pub(crate) fn already_held_line(key: &str, lease: &QueueLease) -> String {
+    format!(
+        "  merge queue: not serving {key}: its lease is already held by {} ({}; pid {} on {}) — \
+         one repository's queue has one owner; stop that daemon or remove the repository from \
+         this daemon's `[queue] serve`",
+        lease.owner, lease.build, lease.pid, lease.host
+    )
 }
 
 /// One line for the leases a pass gave up - the same fold as [`not_a_target_line`] and for the same
