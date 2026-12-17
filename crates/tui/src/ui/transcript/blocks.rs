@@ -91,7 +91,7 @@ fn prose_block(
     // Somebody else's bytes: the sanitiser runs before the lexer, so the lexer, the wrapper and the
     // width arithmetic below all work on one string.
     let text = clean(text);
-    let blocks = rano::markdown::lex(&text);
+    let blocks = crate::ui::render::finished_blocks(&text);
     // Unbounded on purpose: a prompt is read whole, which is what this row is for.
     let mut body = if blocks.is_empty() {
         Vec::new()

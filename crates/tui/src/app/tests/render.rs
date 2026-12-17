@@ -1143,3 +1143,27 @@ fn the_calls_command_reaches_its_result_rows_colours() {
          {unnamed:?}"
     );
 }
+
+/// A live reply whose fence is still open is still being written, and its block says so; only
+/// finished content treats an open fence as a cut.
+#[test]
+fn a_live_reply_inside_an_open_fence_still_says_it_is_writing() {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+    a.apply(ServerFrame::Event(env(
+        2,
+        SessionEvent::Delta {
+            turn_id: "t1".into(),
+            target: DeltaTarget::Text,
+            text: "Here:\n\n```bash\necho live\n".into(),
+        },
+    )));
+    let screen = a.screen(100, 30).join("\n");
+    assert!(screen.contains("echo live"), "{screen}");
+    assert!(screen.contains("still writing"), "{screen}");
+}

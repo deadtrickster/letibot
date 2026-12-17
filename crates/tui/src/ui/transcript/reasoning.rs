@@ -120,7 +120,7 @@ pub(crate) fn reasoning_row_lines(
     if think.is_open() {
         let rcfg = reasoning_cfg(cfg);
         let mut md = IncrementalMarkdown::new();
-        md.push(text);
+        md.push(&crate::ui::render::finished_text(text));
         let mut cache = BlockCache::decorated(reasoning_decor(cfg));
         out.extend(cache.lines(&md, &rcfg, cfg.budget.reasoning_lines));
     }

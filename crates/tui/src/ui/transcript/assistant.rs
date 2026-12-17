@@ -44,7 +44,7 @@ pub(crate) fn assistant_row_lines(
     // One-shot: keep the whole reply in the window so a huge table is one block, not a cut table
     // and a tail paragraph.
     let mut md = IncrementalMarkdown::with_max_unfrozen(text.len().saturating_add(1));
-    md.push(text);
+    md.push(&crate::ui::render::finished_text(text));
     let window_open = ctx
         .payload_view
         .filter(|(id, _)| *id == it.item_id.as_str());

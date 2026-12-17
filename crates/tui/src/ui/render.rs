@@ -270,6 +270,49 @@ pub const ASSISTANT_PROSE_LINES: usize = 200;
 /// seam stay on a short terminal, with the rest reachable by scrolling the expanded card.
 pub const ASSISTANT_FOLD_ROWS: usize = 16;
 
+/// Parse a finished document, closing every fence rano left open: an unclosed fence in
+/// finished content was cut, not still arriving. Rano has no complete flag; see R593.
+pub fn finished_blocks(text: &str) -> Vec<Block> {
+    rano::markdown::lex(text)
+        .into_iter()
+        .map(|b| match b {
+            Block::Code { lang, lines, .. } => Block::Code {
+                lang,
+                lines,
+                closed: true,
+            },
+            other => other,
+        })
+        .collect()
+}
+
+/// Finished text for a streaming parser (`IncrementalMarkdown`): when a fence is left open,
+/// append its closer so rano draws the end of the block instead of "(still writing…)".
+pub fn finished_text(text: &str) -> std::borrow::Cow<'_, str> {
+    use std::borrow::Cow;
+    if !leaves_a_fence_open(text) {
+        return Cow::Borrowed(text);
+    }
+    for closer in ["```", "~~~"] {
+        let mut fixed = String::with_capacity(text.len() + closer.len() + 1);
+        fixed.push_str(text);
+        if !fixed.ends_with('\n') {
+            fixed.push('\n');
+        }
+        fixed.push_str(closer);
+        if !leaves_a_fence_open(&fixed) {
+            return Cow::Owned(fixed);
+        }
+    }
+    Cow::Borrowed(text)
+}
+
+fn leaves_a_fence_open(text: &str) -> bool {
+    rano::markdown::lex(text)
+        .iter()
+        .any(|b| matches!(b, Block::Code { closed: false, .. }))
+}
+
 /// rano's markdown lines as the head's rows: each one ANSI under the config's palette  -
 /// the plain text and nothing else, byte for byte, under [`Palette::None`], which is what
 /// `--replay`, a pipe and CI compare.

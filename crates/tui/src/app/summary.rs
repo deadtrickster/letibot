@@ -277,7 +277,7 @@ impl App {
                     };
                     md.push_str(&format!("## {name}\n\n{body}\n\n"));
                 }
-                rows.extend(self.summary_markdown(&md, width));
+                rows.extend(self.summary_markdown(&md, width, true));
             }
             // The failure: why it stopped, then the last of what it had written - which is the
             // honest answer to *written where* when there is no record.
@@ -288,11 +288,15 @@ impl App {
                     "the last of what it had written when it stopped:",
                     Role::Pending,
                 ));
-                rows.extend(self.summary_markdown(view.map_or("", |v| v.text.as_str()), width));
+                rows.extend(self.summary_markdown(
+                    view.map_or("", |v| v.text.as_str()),
+                    width,
+                    true,
+                ));
             }
             // Running, or no frame yet: the record as far as it has been received.
             _ => match view.map(|v| v.text.as_str()).filter(|t| !t.is_empty()) {
-                Some(text) => rows.extend(self.summary_markdown(text, width)),
+                Some(text) => rows.extend(self.summary_markdown(text, width, false)),
                 None => push_tail(&mut rows, "", width),
             },
         }
@@ -311,11 +315,16 @@ impl App {
 impl App {
     /// The record as markdown, drawn the way a markdown preview is: its headings, lists and code
     /// are the model's structure, and raw `##` and backticks are not what a reader wants to scan.
-    fn summary_markdown(&self, text: &str, width: usize) -> Vec<Line> {
+    fn summary_markdown(&self, text: &str, width: usize, finished: bool) -> Vec<Line> {
         use letibot_ui::text::without_control_lines;
         let text = without_control_lines(text);
         let opts = crate::ui::render::md_options(&self.cfg, crate::app::diff_popup::PREVIEW_ROWS);
-        rano::markdown::lex(&text)
+        let blocks = if finished {
+            crate::ui::render::finished_blocks(&text)
+        } else {
+            rano::markdown::lex(&text)
+        };
+        blocks
             .iter()
             .flat_map(|block| rano::markdown::render_bounded(block, width, &opts))
             .collect()

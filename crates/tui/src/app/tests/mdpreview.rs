@@ -197,6 +197,30 @@ fn a_click_on_a_plain_text_payload_opens_nothing() {
     }
 }
 
+/// A read cut inside a fenced block is a finished payload, not a reply still arriving: the card
+/// draws the lines it has and closes the fence instead of saying it is still writing.
+#[test]
+fn a_read_payload_cut_inside_a_fence_draws_its_fenced_lines_and_no_still_writing() {
+    let mut body = String::from("# Skill\n\nintro\n\n```bash\n");
+    for i in 1..=20 {
+        body.push_str(&format!("echo {i}\n"));
+    }
+    body.push_str("```\n");
+    let mut a = read_row("SKILL.md", &body);
+    let screen = a.screen(100, 40);
+    let joined = screen.join("\n");
+    let at = card_header(&screen).unwrap_or_else(|| panic!("no card on the screen:\n{joined}"));
+    let card = screen[at..].join("\n");
+    assert!(
+        card.contains("│ echo 1"),
+        "the fence's own lines are drawn:\n{card}"
+    );
+    assert!(
+        !card.contains("still writing"),
+        "a finished read was drawn as still arriving:\n{card}"
+    );
+}
+
 /// A row that carries no markdown renders exactly the rows it rendered before there was a card: the
 /// golden strings below are the base's own, and the point of the test is that they did not move.
 #[test]

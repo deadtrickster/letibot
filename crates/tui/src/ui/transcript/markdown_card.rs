@@ -143,7 +143,7 @@ fn excerpt(body: &[String], w: usize, cfg: &RenderConfig) -> Vec<String> {
         .collect::<Vec<_>>()
         .join("\n");
     let mut out: Vec<String> = Vec::new();
-    for block in rano::markdown::lex(&text) {
+    for block in crate::ui::render::finished_blocks(&text) {
         let left = EXCERPT_ROWS.saturating_sub(out.len());
         if left == 0 {
             break;

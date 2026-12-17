@@ -1102,7 +1102,7 @@ pub(crate) fn content_with(
                     let opts =
                         crate::ui::render::md_options(draw.cfg(), draw.cfg().budget.body_lines);
                     let mut lines: Vec<Line> = Vec::new();
-                    for block in rano::markdown::lex(text) {
+                    for block in crate::ui::render::finished_blocks(text) {
                         for l in rano::markdown::render_bounded(&block, cols, &opts) {
                             lines.push(rano::render::truncate(&l, cols));
                         }

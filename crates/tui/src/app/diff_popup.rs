@@ -821,7 +821,7 @@ impl App {
         let opts = crate::ui::render::md_options(&self.cfg, PREVIEW_ROWS);
         let mut rows: Vec<Line> = Vec::new();
         let mut left = None;
-        for block in rano::markdown::lex(&text) {
+        for block in crate::ui::render::finished_blocks(&text) {
             if rows.len() >= PREVIEW_ROWS {
                 left = Some(0);
                 break;
