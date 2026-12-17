@@ -765,13 +765,35 @@ const SUBJECT_KEYS: [&str; 3] = ["path", "file_path", "file"];
 /// body under the cap is still a body.
 const BODY_KEYS: [&str; 3] = ["content", "old_string", "new_string"];
 
+/// Keys a best-effort salvage looks for in arguments cut before they parse as JSON.
+const SALVAGE_KEYS: [&str; 9] = [
+    "command",
+    "cmd",
+    "path",
+    "file_path",
+    "file",
+    "pattern",
+    "query",
+    "url",
+    "description",
+];
+
 /// The display target for a tool call: the one argument a person reads. Derived and not
 /// tool-supplied, because a tool that named its own label could hide what it acted on.
 pub fn display_target(arguments: &str) -> String {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(arguments) else {
+        let raw = arguments.trim();
+        if looks_like_json(raw) {
+            // Truncated or malformed JSON still carries escaped text; salvage what reads out
+            // of it the way the plugin pane does (R580).
+            if let Some(value) = salvaged(raw) {
+                return truncate_target(&quote_string(&value));
+            }
+            return truncate_target(&unescape_json(raw, false));
+        }
         // Not JSON at all. The model wrote it, so it is still the most
         // informative thing available; it is trimmed and shown as it is.
-        return truncate_target(arguments.trim());
+        return truncate_target(raw);
     };
     let serde_json::Value::Object(map) = v else {
         return truncate_target(&scalar(&v).unwrap_or_default());
@@ -818,16 +840,79 @@ pub fn display_target(arguments: &str) -> String {
 /// `grep "two words" src` cannot be misread as three arguments.
 fn scalar(v: &serde_json::Value) -> Option<String> {
     match v {
-        serde_json::Value::String(s) => Some(if s.chars().any(char::is_whitespace) {
-            format!("{s:?}")
-        } else {
-            s.clone()
-        }),
+        serde_json::Value::String(s) => Some(quote_string(s)),
         serde_json::Value::Number(n) => Some(n.to_string()),
         serde_json::Value::Bool(b) => Some(b.to_string()),
         serde_json::Value::Null => Some("null".into()),
         _ => None,
     }
+}
+
+/// A string argument as a label: quoted when it has whitespace, its own characters kept so a
+/// command reads as the shell saw it, never debug- or JSON-escaped.
+fn quote_string(s: &str) -> String {
+    if s.chars().any(char::is_whitespace) {
+        format!("\"{s}\"")
+    } else {
+        s.to_string()
+    }
+}
+
+fn looks_like_json(text: &str) -> bool {
+    matches!(text.trim_start().chars().next(), Some('{') | Some('['))
+}
+
+/// The first known string value in arguments that no longer parse as JSON, unescaped to its
+/// closing quote.
+fn salvaged(raw: &str) -> Option<String> {
+    for key in SALVAGE_KEYS {
+        let needle = format!("\"{key}\"");
+        let Some(at) = raw.find(&needle) else {
+            continue;
+        };
+        let rest = raw[at + needle.len()..].trim_start();
+        let Some(rest) = rest.strip_prefix(':') else {
+            continue;
+        };
+        let Some(rest) = rest.trim_start().strip_prefix('"') else {
+            continue;
+        };
+        return Some(unescape_json(rest, true));
+    }
+    None
+}
+
+/// Best-effort JSON string unescape: stops at an unescaped quote for a salvaged value, and
+/// reads the whole text when nothing was salvaged.
+fn unescape_json(text: &str, stop_at_quote: bool) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '"' && stop_at_quote {
+            break;
+        }
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') | Some('t') | Some('r') | Some('b') | Some('f') => out.push(' '),
+            Some('"') => out.push('"'),
+            Some('\\') => out.push('\\'),
+            Some('/') => out.push('/'),
+            Some('u') => {
+                let hex: String = chars.by_ref().take(4).collect();
+                if let Ok(code) = u32::from_str_radix(&hex, 16)
+                    && let Some(ch) = char::from_u32(code)
+                {
+                    out.push(ch);
+                }
+            }
+            Some(other) => out.push(other),
+            None => break,
+        }
+    }
+    out
 }
 
 /// Cut to the cap on a character boundary, and say that it was cut: a head shows the marker, so
@@ -2316,6 +2401,31 @@ mod tests {
         assert_eq!(
             display_target(r#"{"cmd":"cargo test --workspace"}"#),
             "\"cargo test --workspace\""
+        );
+    }
+
+    /// The row shows the command the shell runs, not the JSON string escaping around it.
+    #[test]
+    fn a_command_with_quotes_and_backslashes_is_shown_unescaped() {
+        let cmd = r#"grep -rn "command\b" crates/harnessd/src/skills_offer.rs"#;
+        let args = serde_json::json!({ "command": cmd }).to_string();
+        assert_eq!(display_target(&args), format!("\"{cmd}\""));
+    }
+
+    /// Arguments cut mid-string or otherwise unreadable as JSON still lose their escapes.
+    #[test]
+    fn truncated_json_arguments_fall_back_to_a_best_effort_unescape() {
+        let cmd = r#"grep -rn "command\b" crates/harnessd/src/skills_offer.rs"#;
+        let args = serde_json::json!({ "command": cmd }).to_string();
+        let cut = &args[..args.len() - 2];
+        let t = display_target(cut);
+        assert!(t.contains(cmd), "the command survived unescaped: {t}");
+        assert!(!t.contains(r#"\""#), "a JSON quote survived: {t}");
+        assert!(!t.contains(r#"\\"#), "a JSON backslash survived: {t}");
+        assert_eq!(
+            display_target("  path=src/main.rs  "),
+            "path=src/main.rs",
+            "plain non-JSON arguments are shown as written"
         );
     }
 

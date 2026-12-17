@@ -2048,3 +2048,24 @@ fn a_short_message_to_a_child_draws_no_clause_and_alt_t_says_so() {
         a.notice
     );
 }
+
+/// A bash row's title is the command the shell ran, not its JSON escaping.
+#[test]
+fn a_bash_call_whose_command_has_quotes_and_backslashes_is_titled_unescaped() {
+    let cmd = r#"grep -rn "command\b" crates/harnessd/src/skills_offer.rs"#;
+    let args = serde_json::json!({ "command": cmd }).to_string();
+    let mut a = with_call("bash", &args);
+    let glass = a.screen(160, 30).join("\n");
+    let title = glass
+        .lines()
+        .find(|l| l.contains(" Ran "))
+        .unwrap_or_else(|| panic!("no bash row:\n{glass}"));
+    assert!(
+        title.contains(cmd),
+        "the row title escaped the command: {title:?}"
+    );
+    assert!(
+        !title.contains(r#"\"command"#),
+        "the row title carries JSON escapes: {title:?}"
+    );
+}
