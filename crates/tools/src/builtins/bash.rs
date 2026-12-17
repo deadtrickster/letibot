@@ -350,11 +350,10 @@ const MAX_TIMEOUT_MS: u64 = 600_000;
 /// prefix.
 fn memory_arg(p: &MemoryPolicy) -> String {
     format!(
-        "The memory cap for this command: a size (`512M`, `4G`) or a fraction of what is free \
-         when it starts (`0.25`, `25%`). Omitted, the command runs under {} — {}. Up to {} \
-         is granted at once; more than that — or `uncapped` — is put to the operator as a \
-         question first, and the command does not start unless they agree. A result says so \
-         when the command was killed at its cap or came near it.",
+        "Memory cap: size (`512M`, `4G`) or fraction of free memory at start (`0.25`, `25%`). \
+         Omitted, the command runs under {} — {}. Up to {} is granted at once; more, or \
+         `uncapped`, asks the operator first and does not start unless they agree. The result \
+         says when killed at or near the cap.",
         p.default,
         p.default_from.describe(),
         p.ceiling
@@ -689,19 +688,16 @@ fn foreground_sentence(policy: &ForegroundPolicy) -> String {
 fn timeout_arg(policy: &ForegroundPolicy) -> String {
     let default = if policy.auto_background {
         format!(
-            "Without it there is no deadline: a run still going at {}s is moved to the \
-             background instead of killed.",
+            "Without it a run still going at {}s moves to the background.",
             policy.threshold.as_secs()
         )
     } else {
         format!("Defaults to {DEFAULT_TIMEOUT_MS} ms.")
     };
     format!(
-        "A deadline: past it the command is killed and the result says so. {default} Ignored \
-         when background is true, and a background job has no deadline of its own: \
-         `job_extend` gives it one. A command you expect to take over a minute belongs in the \
-         background (`background: true`, its completion is delivered to you) rather than behind \
-         a raised timeout_ms."
+        "Deadline in ms; past it the command is killed and the result says so. {default} \
+         Ignored with `background: true`; a background job has no deadline of its own \
+         (`job_extend` gives it one). Prefer `background: true` for work over a minute."
     )
 }
 
@@ -765,58 +761,44 @@ impl Tool for Bash {
         ToolSchema::new(
             "bash",
             "Run a shell command in the session's workspace and return its output. \
-             Give `command`; optionally `cwd` (relative to the workspace), \
-             `timeout_ms`, `slug` and `background: true` to start it and return \
-             immediately. "
+             Give `command`; optional `cwd` (relative to workspace), \
+             `timeout_ms`, `slug`, `background: true`, `wake`, `scope`, `memory`. "
                 .to_string()
                 + &foreground_sentence(&self.foreground)
-                + " Every run is a job \
-             with an id: output is capped inline and the rest is read with \
-             `job_output`. A background job's completion is not something you wait \
-             for: "
+                + " Every run is a job id: output is capped inline, rest via `job_output`. \
+             A background job's completion is not waited for: "
                 + super::DELIVERED
-                + " **Give `slug` when the job is one a person \
-             will want to recognise** (`release-build`, `fold-tests`): your own name \
-             for the work, which is what the transcript calls this job and what the jobs \
-             pane draws beside the id — and never a restatement of the command. Leave it \
-             out when you have no name and none is invented for you. **So do not build \
-             your own clock:** `sleep 200`, a `tail -f` of a log, a `until … ; do sleep \
-             5; done` — every one of them is the same mistake in a different spelling, \
-             and each spends the wait twice: it cannot end early when the work finishes \
-             in twenty seconds, and it cannot be ended cleanly when it fails. A job is \
-             stopped with `job_kill`. Every process lands in a cgroup owned by a scope, \
-             so a foreground command dies with the turn and a background one with the \
-             session unless you name a `scope`. Do not match processes by pattern in a \
-             command — a shell pkill, pgrep or a `while ... sleep` wait loop — those match the \
-             process running them: `job_kill` and `job_wait` take a job id, which no pattern can \
-             match. \
-             When this session has a boundary, the command runs in a filesystem view \
-             rooted at the workspace: a path outside that view is absent rather than \
-             denied, and a result that says a path is not in the view is a fact about \
-             the boundary, not about whether anything is there — asking again with a \
-             different spelling will not reach it. Every command runs under a memory \
-             cap and is killed alone if it reaches it; set `memory` for builds and tests \
-             (e.g. \"4G\"). **A password or token never goes through this call's text or its \
-             output.** `letibot-secret ask --for \"what uses it\"` raises a masked card at the \
-             operator and prints the value on stdout, which is how a secret gets into a \
-             command: `letibot-secret ask --for 'sudo on lubuntu1-3' | ssh lubuntu1 'sudo -S -p \"\" apt-get -y upgrade'`. \
-             A local `sudo`, an `ssh` password or passphrase and a `git` credential prompt ask \
-             that way by themselves. **`tmux` here is the SESSION's own server, not the \
-             operator's:** `TMUX_TMPDIR` names a directory of this session's, so `tmux ls` shows \
-             the panes this session started and `tmux kill-server` ends only those - the operator's \
-             server, and every window on it, is out of reach from a command here."
+                + " **Give `slug`** when a person should recognise the job \
+             (`release-build`): it labels the transcript and jobs pane and is accepted by \
+             `job_output`, `job_kill` and `job_wait`; never restate the command, and omit it \
+             for none. **Do not build your own clock:** no `sleep`, `tail -f` or `until …; do \
+             sleep …` wait loop — the completion arrives anyway, and a loop cannot end early \
+             or fail cleanly. Stop a job with `job_kill`. Every process is in a cgroup scope: \
+             foreground dies with the turn, background with the session unless you name a \
+             `scope`. Do not match processes by pattern in a command (shell pkill/pgrep/wait \
+             loop): they match themselves; `job_kill` and `job_wait` take a job id. In a \
+             bounded session commands run in a view rooted at the workspace: an outside path \
+             is absent rather than denied, and asking again another way will not reach it. \
+             Every command has a memory cap and is killed alone at it; set `memory` for \
+             builds/tests (e.g. \"4G\"). **A password or token never goes through this call's \
+             text or its output.** `letibot-secret ask --for \"what uses it\"` raises a masked \
+             operator card and prints the value, feeding a command; local `sudo`, ssh \
+             password/passphrase and git credential prompts ask the same way. **`tmux` here is \
+             the SESSION's own server, not the operator's:** `TMUX_TMPDIR` is this session's, \
+             `tmux ls` shows its panes, and `tmux kill-server` ends only those — the \
+             operator's server is out of reach."
                 + &default_sentence(&self.memory),
             serde_json::json!({
                 "type": "object",
                 "properties": {
                     "command": {"type": "string", "description": "The command line, run by /bin/sh in the workspace."},
-                    "cwd": {"type": "string", "description": "Directory to run in, relative to the workspace root. Defaults to the root."},
+                    "cwd": {"type": "string", "description": "Directory to run in, relative to workspace root; default root."},
                     "timeout_ms": {"type": "integer", "description": timeout_arg(&self.foreground)},
-                    "background": {"type": "boolean", "description": "Start the command and return its job id at once instead of waiting. **It has no deadline of its own**: it runs until it ends, until `job_kill`, or until the dead check ends it — no output and no CPU for `[exec] job_dead_after_seconds` (thirty minutes by default), which is how a wedged run is told from a silent build. A hard deadline can be given to it afterwards with `job_extend`, `job_output` reads what it has written, and its completion reaches you on its own. `letibot --restart` keeps it running, except in a VM. **A `nohup …` line inside a job does not outlive the job**: the end ends the job's process tree, and `nohup` only ignores SIGHUP. Measured: `setsid nohup …` — a session of its own — does survive it, which is the way to leave a daemon running from inside a job."},
-                    "wake": {"type": "string", "enum": ["now", "later"], "description": "With background: `later` says you do not need waking for it, so the result is shown at your next turn and a `wait` does not hold on it; use it for a server you leave running. `now`: the moment it ends, even mid-turn. Absent (the default): its end wakes you."},
-                    "slug": {"type": "string", "description": "A short name for this job, in your own words — `release-build`, `fold-tests`. It is what the transcript calls this job (and what the jobs pane reads beside the job id), and what `job_output`, `job_kill` and `job_wait` accept in place of the id. It is your stated intent for the work and never a restatement of the command; omit it when you have no name, and no name is derived from the command line."},
-                    "scope": {"type": "string", "description": "Which scope owns the process: `turn` (dies at the end of this turn), `session` (dies with the session), or `explicit` (survives the session; requires `scope_name`)."},
-                    "scope_name": {"type": "string", "description": "Names an `explicit` scope so it can be listed and ended later."},
+                    "background": {"type": "boolean", "description": "Start and return the job id at once instead of waiting. No deadline of its own: runs until it ends, `job_kill`, or the dead check (no output/CPU for `[exec] job_dead_after_seconds`, 30 min default). `job_extend` adds a deadline; `job_output` reads output; completion arrives on its own. `letibot --restart` keeps it running except in a VM. A `nohup …` line does not outlive the job; `setsid nohup …` does."},
+                    "wake": {"type": "string", "enum": ["now", "later"], "description": "With `background`: `later` shows the result at your next turn and `wait` does not hold on it (for a server left running); `now` wakes the moment it ends, even mid-turn. Absent: its end wakes you."},
+                    "slug": {"type": "string", "description": "Short job name (`release-build`): transcript/jobs-pane label, accepted by `job_output`, `job_kill` and `job_wait` instead of the id; never a restatement of the command. Omit for none."},
+                    "scope": {"type": "string", "description": "Scope that owns the process: `turn` (dies with turn), `session` (dies with session), or `explicit` (survives session; needs `scope_name`)."},
+                    "scope_name": {"type": "string", "description": "Name for an `explicit` scope, so it can be listed and ended later."},
                     "memory": {"type": "string", "description": memory_arg(&self.memory)}
                 },
                 "required": ["command"]

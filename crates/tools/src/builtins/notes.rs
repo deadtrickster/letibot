@@ -722,31 +722,26 @@ impl Tool for NotesTool {
         ToolSchema::new(
             "notes",
             "The standing notes the harness reads into the system prompt and re-reads after \
-             every compaction. `action`: `list` (every note, with path, size and when last \
-             written), `read` (one note's text — give `name` for a project note or `path` as \
-             `list` reported it), `search` (a `query`, answered with the paths, line numbers \
-             and matching lines of every note that holds it — local and case-insensitive, \
-             and the door to use when the index in the prompt is not enough to tell you \
-             which note you want), `add` (create one), `append` (add to one that exists), \
-             `replace` (rewrite one that exists, reporting what it replaced). Writes go to \
-             this project's notes only, by bare `name`. `AGENTS.md` and the \
-             box-wide notes are the operator's. A write that would land as a near-copy of a \
-             note that already exists is refused and names it: grow that note instead, or, when \
-             this really is a different thing — another run, another question — write it with \
-             `distinct_from` (the note it is near) and `distinct` (one line on what makes it \
-             different). Write down what is worth keeping: something interesting, remarkable or \
-             surprising you would not want to rediscover — not a summary of what happened.",
+             compaction. `action`: `list` (every note with path, size and last write), \
+             `read` (one note by `name`, or `path` from `list`), `search` (`query`: paths, \
+             line numbers and matching lines; case-insensitive), `add` (create), `append` \
+             (add to an existing note), `replace` (rewrite one, reporting what changed). \
+             Writes go to project notes only, by bare `name`; `AGENTS.md` and box-wide notes \
+             are the operator's. A near-copy write is refused and names the note: grow that \
+             note, or pass `distinct_from` and `distinct` (one line on what makes this \
+             different). Write what is worth keeping — interesting, remarkable or surprising, \
+             not a summary of what happened.",
             serde_json::json!({
                 "type": "object",
                 "properties": {
                     "action": {"type": "string", "enum": ["list", "read", "search", "add", "append", "replace"]},
-                    "name": {"type": "string", "description": "A note's name — the file stem, no path. For `add`/`append`/`replace` it is where the note lives; for `read` it resolves in the project notes first."},
-                    "path": {"type": "string", "description": "For `read`: a note's path exactly as `list` reported it, when what you have is a path rather than a name."},
-                    "query": {"type": "string", "description": "For `search`: what to look for, matched case-insensitively against every line of every note."},
-                    "abstract": {"type": "string", "description": "For `add`/`append`/`replace`: one line saying what the note is about, shown first in the index the harness builds for a note that is too long to inject whole. Written into the note above its text; newlines are flattened to spaces. Without it the harness derives the note's first sentence."},
-                    "text": {"type": "string", "description": "For `add`/`append`/`replace`: the note's text — for `replace`, the whole new text."},
-                    "distinct_from": {"type": "string", "description": "For a write the near-copy gate refused: the name of the note it says this one copies. With `distinct`, it is the claim that lets the note be written anyway."},
-                    "distinct": {"type": "string", "description": "For a write the near-copy gate refused: one line on what makes this note a different thing from the one in `distinct_from` — another run, another question, a decision that changed. Both halves are needed, and the claim is recorded in the notes commit beside the pair, so write the real reason."}
+                    "name": {"type": "string", "description": "Note name (file stem, no path); for writes, where it lives; for `read`, resolved in project notes first."},
+                    "path": {"type": "string", "description": "For `read`: path exactly as `list` reported it."},
+                    "query": {"type": "string", "description": "For `search`: text matched case-insensitively on every line of every note."},
+                    "abstract": {"type": "string", "description": "For writes: one line shown first in an over-long note's index; stored above the text. Without it, the first sentence is derived."},
+                    "text": {"type": "string", "description": "For writes: the note text; for `replace`, the whole new text."},
+                    "distinct_from": {"type": "string", "description": "For a near-copy refusal: the note this one copies; paired with `distinct` as the claim that allows the write."},
+                    "distinct": {"type": "string", "description": "For a near-copy refusal: why this differs from `distinct_from` (another run, question or changed decision). Both halves are needed and recorded in the notes commit."}
                 },
                 "required": ["action"]
             }),

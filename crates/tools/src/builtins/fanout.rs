@@ -121,32 +121,30 @@ impl Tool for Fanout {
     fn schema(&self) -> ToolSchema {
         ToolSchema::new(
             TOOL,
-            "Run one command on MANY hosts at once (map), and answer one row per host: its exit \
-             status, how long it took, the tail of its output — or why it never ran (no such host, \
-             a key that is not installed, a host that is down). `hosts` is a list of names from \
-             `hosts.toml` or an object mapping each host to its own command; `command` is the \
-             default when the list has none. `local` is this session's own box. The work is \
-             concurrent; a host that never answered is a row saying so, never a missing line. \
-             Every branch is a supervised job written to the process table. `deadline_s` kills a \
-             branch that outlives it, its row saying stopped: 600 s on a blocking call, none with \
-             `background: true`. \
-             `background: true` returns ONE handle at once; its settlement is the same per-host \
-             table, delivered on its own.",
+            "Run one command on MANY hosts at once (map), returning one row per host: exit status, \
+             duration, output tail — or why it never ran (no such host, missing key, host down). \
+             `hosts` is a list of names from `hosts.toml`, or an object of name → command; \
+             `command` is the default for list hosts. `local` is this box. Work runs concurrently; \
+             an unanswered host is a row saying so, never a missing line. Every branch is a \
+             supervised job in the process table. `deadline_s` kills an overrunning branch, its \
+             row saying stopped: default 600 s blocking, none with `background: true`. \
+             `background: true` returns one handle at once; its settlement is the same table, \
+             delivered on its own.",
             serde_json::json!({
                 "type": "object",
                 "properties": {
                     "hosts": {
-                        "description": "A list of host names, or an object of name → command (each host may run its own). Names come from the operator's `hosts.toml`; `local` is this session's own box.",
+                        "description": "Host names from `hosts.toml`, or an object mapping each name to its own command; `local` is this box.",
                         "anyOf": [
                             {"type": "array", "items": {"type": "string"}},
                             {"type": "object", "additionalProperties": {"type": "string"}}
                         ]
                     },
-                    "command": {"type": "string", "description": "The command both lists run; required when `hosts` is a list, ignored for hosts that name their own."},
-                    "deadline_s": {"type": "integer", "description": "Seconds each branch may run before it is killed and its row says stopped. A blocking call defaults to 600, at most 3600; with `background: true` there is no default at all, because the work a job is for (a fuzz campaign, a cold build) is longer than any wall clock worth guessing. Seconds rather than milliseconds because a fanout's deadline is minutes."},
-                    "background": {"type": "boolean", "description": "Start the branches and return one handle at once instead of waiting for the table. Its settlement — the same one-row-per-host table — reaches you on its own when the last branch ends; `job_output` reads the per-host progress meanwhile, and `job_kill` on the handle stops every branch on every host."},
-                    "cwd": {"type": "string", "description": "Where the commands run, on each host: absolute, or relative to the work directory this call made there (`<host root>/fanout-<call>`)."},
-                    "lease": {"description": "Give each branch a block of ports from this session's lease ON ITS OWN HOST, outside that host's ephemeral range: `true` is one port, a number is that many. The block travels to the command as `LETIBOT_LEASE_PORT_FIRST`, `…_PORT_LAST`, `…_PORTS` and `…_PREFIX` — name the containers and compose projects you start under that prefix, and the teardown removes exactly those. Every block is released when the fanout ends (with `background: true`, when its last branch does).", "type": ["boolean", "integer"]}
+                    "command": {"type": "string", "description": "Default command for a host list; ignored for hosts with their own."},
+                    "deadline_s": {"type": "integer", "description": "Seconds each branch may run before killed (row says stopped): default 600 blocking, max 3600; none with `background: true`."},
+                    "background": {"type": "boolean", "description": "Return one handle at once instead of waiting for the table; settlement reaches you on its own, `job_output` reads progress, `job_kill` stops every branch on every host."},
+                    "cwd": {"type": "string", "description": "Where commands run on each host: absolute, or relative to the call's work directory (`<host root>/fanout-<call>`)."},
+                    "lease": {"description": "Give each branch a block of ports from this session's lease on its host, outside the ephemeral range: `true` is one, a number that many. Exposed as `LETIBOT_LEASE_PORT_FIRST`, `LETIBOT_LEASE_PORT_LAST`, `LETIBOT_LEASE_PORTS` and `LETIBOT_LEASE_PREFIX`; name containers/compose projects under the prefix so teardown removes exactly those. Released when the fanout ends (or its last branch, with `background`).", "type": ["boolean", "integer"]}
                 },
                 "required": ["hosts"]
             }),

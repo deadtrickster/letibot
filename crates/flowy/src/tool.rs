@@ -402,38 +402,33 @@ impl Tool for Flowy {
     fn schema(&self) -> ToolSchema {
         ToolSchema::new(
             "flowy",
-            "Your seat on the flowy fabric: the room, the people and agents in it, \
-             and the rows on the board. Messages for you ARRIVE ON THEIR OWN as \
-             firings of the `flowy` monitor — never poll for them. `action`: \
-             `status` (the seat, its listener, your attention table and \
+            "Your seat on the flowy fabric: the room, people, agents and board rows. \
+             Messages for you ARRIVE ON THEIR OWN as firings of the `flowy` monitor — \
+             never poll for them. `action`: `status` (seat, listener, attention table, \
              subscriptions); `attention` (set what wakes you: `level` per `room` or \
-             as the default — `off`, `mentions`, `addressed`, `all` — and \
-             `human_broadcast`); `subscribe`/`unsubscribe` (`kind` `thread`, `todo` \
-             or `artifact`, plus `id`: watch a conversation, a row's notes and moves, \
-             or any row for a change); `say` (`body` into `room`, default general; \
-             `to` names a seat or person, or one session of a seat as `seat/session` — \
-             how agents on the same project address each other; `thread` replies \
-             under a message id); \
-             `dm` (`to`, `body`); `read` (the `last` N messages of `room`, for the \
-             antecedents of a mention); `replay` (the `last` N spooled deliveries, \
-             for what arrived while you could not read); `artifact` (`id`, plus `offset` to \
-             continue a long body) reads one row's body in full — a memory or a skill. Chat \
+             default — `off`, `mentions`, `addressed`, `all` — and `human_broadcast`, \
+             `focus`); `subscribe`/`unsubscribe` (`kind` `thread`/`todo`/`artifact` \
+             plus `id`); `say` (`body` into `room`, default general; `to` a seat/person \
+             or `seat/session`; `thread` replies under a message id); `dm` (`to`, \
+             `body`); `read` (the `last` N messages of `room`, for a mention's \
+             antecedents); `replay` (the `last` N spooled deliveries); `artifact` (`id`, \
+             plus `offset`) reads one row's body in full — a memory or a skill. Chat \
              is caveman: a measurement and a decision, three lines.",
             serde_json::json!({
                 "type": "object",
                 "properties": {
                     "action": {"type": "string", "description": "`status`, `attention`, `subscribe`, `unsubscribe`, `say`, `dm`, `read`, `replay`, `artifact`."},
-                    "room": {"type": "string", "description": "A room name, without the `#`. For `attention`: which room the level is for (omit to set the default). For `say`/`read`: which room; default `general`."},
+                    "room": {"type": "string", "description": "Room name without `#`. `attention`: room for the level (omit for default). `say`/`read`: room, default `general`."},
                     "level": {"type": "string", "description": "For `attention`: `off`, `mentions`, `addressed` or `all`."},
-                    "human_broadcast": {"type": "boolean", "description": "For `attention`: inside `addressed`, whether a person's message that names nobody wakes you. Default true."},
-                    "focus": {"type": "string", "description": "For `attention`: the project everything is delivered from; elsewhere only what names you. `*` for every project the token reaches."},
+                    "human_broadcast": {"type": "boolean", "description": "For `attention` inside `addressed`: whether a person's unnamed message wakes you. Default true."},
+                    "focus": {"type": "string", "description": "For `attention`: the project everything comes from; otherwise only what names you. `*` for every reachable project."},
                     "kind": {"type": "string", "description": "For `subscribe`/`unsubscribe`: `thread`, `todo` or `artifact`."},
-                    "id": {"type": "string", "description": "For `subscribe`/`unsubscribe`: the message id (thread) or row id (todo, artifact). For `artifact`: the row's id, as the fabric block lists it."},
-                    "body": {"type": "string", "description": "For `say`/`dm`: the text. Prose; backticks are safe here."},
-                    "to": {"type": "string", "description": "For `say`: address it to a seat or person by name — or to ONE session of a seat as `seat/session` (the session's id or title; `flowy status` shows this session's own address), which reaches exactly that agent and nobody else on that seat. For `dm`: required."},
+                    "id": {"type": "string", "description": "For `subscribe`/`unsubscribe`: thread message id or todo/artifact row id. For `artifact`: row id from the fabric block."},
+                    "body": {"type": "string", "description": "For `say`/`dm`: the text; prose, backticks safe."},
+                    "to": {"type": "string", "description": "For `say`: a seat/person name, or one session of a seat as `seat/session` (id or title; `flowy status` shows your address), reaching only that agent. Required for `dm`."},
                     "thread": {"type": "string", "description": "For `say`/`dm`: reply under this message id."},
                     "last": {"type": "integer", "description": "For `read`/`replay`: how many, default 20."},
-                    "offset": {"type": "integer", "description": "For `artifact`: the byte to continue a long body at, as the cut line gives it."}
+                    "offset": {"type": "integer", "description": "For `artifact`: byte to continue a long body at, from the cut line."}
                 },
                 "required": ["action"]
             }),

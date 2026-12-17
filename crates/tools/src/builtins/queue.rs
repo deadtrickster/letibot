@@ -155,20 +155,17 @@ impl Tool for QueueTool {
     fn schema(&self) -> ToolSchema {
         ToolSchema::new(
             TOOL,
-            "The merge queue of this project, SCOPED TO IT. `explain` says how entries, rows, \
-             leases and verdicts work and who moves each. `enqueue` puts a pushed `branch` up \
-             for review onto `target` (default: the project's), `why` naming the work. `status` \
-             prints this session's repository — its target, each entry with why it is where it \
-             is, the leases, and what happens next; `all: true` prints one line per repository \
-             on the box; `repository: \"<path, path's tail or directory name>\"` prints one \
-             repository in full. Every answer's first line says which scope it printed. Then the \
-             verbs: gate the target's tip again once the cause of a red or timed-out gate is gone \
-             (`regate`); put a parked review or landing of your own back in line (`restart`); \
-             take a stale row out (`withdraw`, history kept, the branch stays); stop the gate \
-             this repository is running (`stop`, needs `why` — its verdict is `stopped` and what it \
-             was for goes back in line); and propose the branch the project \
-             lands on (`propose_target`) — which is the operator's decision: it is put to them \
-             and no config is written.",
+            "The merge queue of this project, scoped to it. `explain` describes entries, rows, \
+             leases and verdicts. `enqueue` puts a pushed `branch` up for review onto `target` \
+             (default the project's), with `why` naming the work. `status` prints this \
+             session's repository (target, entries and why, leases, next step); `all: true` \
+             one line per repository; `repository: \"<path, tail or dir name>\"` one repository \
+             in full; the first line names the scope. Other verbs: `regate` re-gates the \
+             target's tip after a red or timed-out cause is gone; `restart` requeues your \
+             parked review or landing; `withdraw` removes a stale row (history kept, branch \
+             stays); `stop` stops this repo's gate (needs `why`; verdict `stopped`; its work \
+             goes back in line); `propose_target` proposes the landing branch — the operator \
+             decides, no config is written.",
             serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -177,14 +174,14 @@ impl Tool for QueueTool {
                         "enum": ["status", "explain", "enqueue", "regate", "restart", "stop", "withdraw", "propose_target"],
                         "description": "What to do."
                     },
-                    "id": {"type": "string", "description": "restart / withdraw: the row's id, as `status` shows it (a unique prefix will do)."},
-                    "branch": {"type": "string", "description": "enqueue: the pushed local branch to put up for review."},
-                    "target": {"type": "string", "description": "enqueue / regate: the target branch (default: the project's). propose_target: the branch the project should land on."},
-                    "repository": {"type": "string", "description": "status / stop: the repository — a path, a path's tail or its directory name (default: this session's). regate: the repository's path, when it is not this session's."},
-                    "why": {"type": "string", "description": "enqueue: the ask or work the branch is for. stop / withdraw / propose_target: your reason, in a sentence the operator reads."},
-                    "fixes_red": {"type": "boolean", "description": "enqueue: this branch fixes the target's red tip. A red target holds every other branch; this one is reviewed and landed first. Refused when the target is not red."},
-                    "todo": {"type": "string", "description": "enqueue: a row of your plan, by its exact words. It waits on the queue row, and the board closes it when the branch lands."},
-                    "all": {"type": "boolean", "description": "status: one line per repository on the box, instead of this session's repository in detail."}
+                    "id": {"type": "string", "description": "restart/withdraw: row id from `status` (a unique prefix works)."},
+                    "branch": {"type": "string", "description": "enqueue: pushed local branch to put up for review."},
+                    "target": {"type": "string", "description": "enqueue/regate: target branch (default project's). propose_target: proposed landing branch."},
+                    "repository": {"type": "string", "description": "status/stop: repository path, path tail or directory name (default this session's). regate: path when not this session's."},
+                    "why": {"type": "string", "description": "enqueue: what the branch is for. stop/withdraw/propose_target: one-line reason the operator reads."},
+                    "fixes_red": {"type": "boolean", "description": "enqueue: this branch fixes the target's red tip and is reviewed/landed first; refused when the target is not red."},
+                    "todo": {"type": "string", "description": "enqueue: plan row quote; waits on the queue row and closes when the branch lands."},
+                    "all": {"type": "boolean", "description": "status: one line per repository on the box instead of this repository in detail."}
                 },
                 "required": ["action"]
             }),

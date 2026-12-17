@@ -1198,7 +1198,7 @@ fn the_background_arguments_say_a_job_has_no_deadline_of_its_own() {
     };
     let background = arg("background");
     assert!(
-        background.contains("no deadline of its own"),
+        background.contains("No deadline of its own"),
         "{background}"
     );
     assert!(

@@ -145,54 +145,54 @@ impl Tool for Scenario {
     fn schema(&self) -> ToolSchema {
         ToolSchema::new(
             TOOL,
-            "Bring up several services on several hosts, run one client/test against them, then tear \
+            "Bring up services on several hosts, run one client/test against them, then tear \
              everything down. `roles` maps a name to `{host, command, ready?, after?, deadline_s?}`. \
-             `ready` is ONE of `{port: N}`, `{log: \"<regex>\"}` on the role's own output, or \
-             `{check: \"<cmd>\"}` exiting 0, polled on that role's host (default 30 s). `after: \
-             [names]` starts a role only once those are READY; a cycle is refused before anything \
-             starts. `run` is `{command, host?, deadline_s?}` — the client — and may use \
-             `${role.host}` and `${role.port}`, as may a role's command. Teardown is not optional: \
-             the run's end, a role that never comes up, or a refusal ends every started process on \
-             its host, each a supervised record. One row per role and one for the run.",
+             `ready` is ONE of `{port: N}`, `{log: \"<regex>\"}` on the role's output, or \
+             `{check: \"<cmd>\"}` exiting 0, polled on that host (default 30 s). `after: \
+             [names]` waits until those roles are READY; a cycle refuses before anything starts. \
+             `run` is the client `{command, host?, deadline_s?}`, and both it and role commands \
+             may use `${role.host}` and `${role.port}`. Teardown is not optional: the run's end, \
+             a failed start, or a refusal ends every started process on its host, each a \
+             supervised record. One row per role and one for the run.",
             serde_json::json!({
                 "type": "object",
                 "properties": {
                     "roles": {
                         "type": "object",
-                        "description": "Role name → {host, command, ready?, after?, deadline_s?, ready_deadline_s?, cwd?}. `host` is a `hosts.toml` name or `local`.",
+                        "description": "Role name → `{host, command, ready?, after?, deadline_s?, ready_deadline_s?, cwd?}`; `host` is a `hosts.toml` name or `local`.",
                         "additionalProperties": {
                             "type": "object",
                             "properties": {
-                                "host": {"type": "string", "description": "A `hosts.toml` name, or `local` for this session's own box."},
-                                "command": {"type": "string", "description": "What starts the service. May use `${other.host}` and `${other.port}`."},
+                                "host": {"type": "string", "description": "`hosts.toml` name or `local` (this box)."},
+                                "command": {"type": "string", "description": "Starts the service; may use `${other.host}` and `${other.port}`."},
                                 "ready": {
-                                    "description": "One check: `{port: N}`, `{log: \"<regex>\"}` on the role's own output, or `{check: \"<cmd>\"}`.",
+                                    "description": "One check: `{port: N}`, `{log: \"<regex>\"}`, or `{check: \"<cmd>\"}` exiting 0.",
                                     "type": "object"
                                 },
                                 "after": {
-                                    "description": "Role names that must be READY before this one starts.",
+                                    "description": "Roles that must be READY first; cycles refuse before start.",
                                     "type": "array",
                                     "items": {"type": "string"}
                                 },
-                                "deadline_s": {"type": "integer", "description": "Seconds this role may run before it is ended."},
-                                "ready_deadline_s": {"type": "integer", "description": "Seconds its readiness check may take. Default 30."},
-                                "cwd": {"type": "string", "description": "Where its command runs: absolute, or relative to this call's work directory on that host."}
+                                "deadline_s": {"type": "integer", "description": "Seconds this role may run."},
+                                "ready_deadline_s": {"type": "integer", "description": "Seconds readiness may take; default 30."},
+                                "cwd": {"type": "string", "description": "Absolute, or relative to this call's work dir on that host."}
                             },
                             "required": ["host", "command"]
                         }
                     },
                     "run": {
                         "type": "object",
-                        "description": "The client or the test: {command, host?, deadline_s?}. `host` defaults to `local`.",
+                        "description": "Client/test `{command, host?, deadline_s?}`; `host` defaults to `local`.",
                         "properties": {
-                            "command": {"type": "string", "description": "What runs once every role is ready. May use `${role.host}` and `${role.port}`."},
-                            "host": {"type": "string", "description": "A `hosts.toml` name, or `local` (the default)."},
-                            "deadline_s": {"type": "integer", "description": "Seconds the run may take before it is ended."},
+                            "command": {"type": "string", "description": "Runs once all roles are ready; may use `${role.host}` and `${role.port}`."},
+                            "host": {"type": "string", "description": "`hosts.toml` name or `local` (default)."},
+                            "deadline_s": {"type": "integer", "description": "Seconds the run may take."},
                             "cwd": {"type": "string", "description": "Where it runs."}
                         },
                         "required": ["command"]
                     },
-                    "deadline_s": {"type": "integer", "description": "Seconds the whole scenario may run. Default 300, at most 3600."}
+                    "deadline_s": {"type": "integer", "description": "Seconds the whole scenario may run; default 300, max 3600."}
                 },
                 "required": ["roles"]
             }),

@@ -17,30 +17,29 @@ impl Tool for Read {
     fn schema(&self) -> ToolSchema {
         ToolSchema::new(
             "read",
-            "Return a file's text, with line numbers — or an image (PNG, JPEG, \
-             GIF, WebP) or a PDF document itself, attached. Give `path`; optionally \
-             `offset` (the first line, 1-based) and `limit` (how many lines), or \
-             `ranges` for SEVERAL windows of one file in a single call. Without a \
-             limit, at most 200 lines and a few tens of KiB are returned per call, and \
+            "Return a file's text with line numbers — or an attached image (PNG, JPEG, \
+             GIF, WebP) or a PDF document. Give `path`; optionally \
+             `offset` (first line, 1-based) and `limit` (lines), or \
+             `ranges` for several windows in one call. Without `limit`, at most 200 lines and \
+             a few tens of KiB return per call, and \
              the result says which offset continues the file; very long lines are \
-             clipped. A path that does not exist comes back with the nearest \
-             directory's listing rather than an error, and a directory comes back as \
-             its listing, so a wrong guess does not need a second call. Prefer this to \
+             clipped. A missing path returns the nearest directory listing instead of an \
+             error, and a directory returns its listing, so a wrong guess needs no second \
+             call. Prefer this to \
              `sed -n 'A,Bp'`: the shell cites no line numbers, never says where the \
-             file continues, and a wrong range prints nothing — which reads like a \
-             right one.",
+             file continues, and a wrong range prints nothing.",
             serde_json::json!({
                 "type": "object",
                 "properties": {
                     "path": {"type": "string", "description": "File to read, relative to the session root."},
                     "offset": {"type": "integer", "description": "First line to return, 1-based."},
                     "limit": {"type": "integer", "description": "How many lines to return."},
-                    "column_offset": {"type": "integer", "description": "Zero-based character offset into line `offset`. With it (or `columns`) the call reads that one line, from this character on, so a line too long to show whole is read in pieces and each piece can be edited."},
-                    "columns": {"type": "integer", "description": "How many characters of line `offset` to return from `column_offset`; at most 32768, the default."},
-                    "pages": {"type": "string", "description": "For a PDF: the pages whose TEXT to return instead of the document, as `3` or `1-5` (1-based). Use it when the file is too big to send whole and only some of it matters."},
+                    "column_offset": {"type": "integer", "description": "Zero-based character offset into line `offset`; with `column_offset` or `columns`, reads that one line from there, so a long line is read and edited in pieces."},
+                    "columns": {"type": "integer", "description": "Characters of line `offset` from `column_offset`; max 32768, the default."},
+                    "pages": {"type": "string", "description": "For a PDF: pages whose text to return instead of the document, as `3` or `1-5` (1-based); use when the file is too big to send whole."},
                     "ranges": {
                         "type": "array",
-                        "description": "Several windows of THIS file in one call, instead of one `read` per window. Each is `offset` (1-based) and optional `limit`. Use it when you already know two or three places to look — it is one call and one gate decision instead of several. Overrides `offset`/`limit`.",
+                        "description": "Several windows of this file in one call instead of one `read` each; each `{offset, limit?}` (offset 1-based), overrides `offset`/`limit`.",
                         "items": {
                             "type": "object",
                             "properties": {

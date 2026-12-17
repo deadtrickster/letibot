@@ -217,15 +217,13 @@ impl Tool for HostChangelogTool {
     fn schema(&self) -> ToolSchema {
         ToolSchema::new(
             TOOL,
-            "The host's own changelog: what a setting on this machine was, what it is now, why \
-             it was changed, and on whose words. `record` one change, `list` the recent ones \
-             oldest first with their age and whether each was reverted, `revert` one by its \
-             number. The change itself is made where it always is — a `bash` call, `sudo` where \
-             there is a tty; this records it, so that a month later the reason is answerable. \
-             `why` and `words` are required and a record without either is refused: `why` is the \
-             problem the change solved, `words` is the operator's own sentence quoted, and 'the \
-             agent changed it' is not an answer a person can act on. `revert` applies nothing — \
-             it hands back the recorded `before` and marks the change, and the seat that made it \
+            "The host's own changelog: what a setting was, what it is now, why it changed, \
+             and on whose words. `record` a change, `list` recent changes oldest first with \
+             age and reverted flag, `revert` one by number. The change happens elsewhere \
+             (`bash`, `sudo` with a tty); this records it so the reason is answerable later. \
+             `why` and `words` are required — `why` is the problem solved and `words` quotes \
+             the operator — and a record without either is refused. `revert` applies nothing: \
+             it returns the recorded `before`, marks the change, and the seat that made it \
              undoes it.",
             json!({
                 "type": "object",
@@ -233,39 +231,39 @@ impl Tool for HostChangelogTool {
                     "verb": {
                         "type": "string",
                         "enum": ["record", "list", "revert"],
-                        "description": "`record` a change (needs `what`, `before`, `after`, `why`, `words`); `list` the recent ones (optional `limit`); `revert` one (needs `change`)."
+                        "description": "`record` a change (needs `what`, `before`, `after`, `why`, `words`); `list` recent changes (optional `limit`); `revert` one (needs `change`)."
                     },
                     "what": {
                         "type": "string",
-                        "description": "For `record`: the setting, in the words a person would search for — `cpu governor`, `vm.swappiness`, `the postgres unit's LimitNOFILE`, `the fstab entry's noatime`."
+                        "description": "For `record`: the setting as a person would search it, e.g. `cpu governor`, `vm.swappiness`."
                     },
                     "before": {
                         "type": "string",
-                        "description": "For `record`: what it was, exactly — the value, not a summary. `\"\"` when there was no such setting, which is a fact a revert needs."
+                        "description": "For `record`: exact prior value, not a summary; `\"\"` when the setting did not exist."
                     },
                     "after": {
                         "type": "string",
-                        "description": "For `record`: what it is now, exactly."
+                        "description": "For `record`: exact current value."
                     },
                     "why": {
                         "type": "string",
-                        "description": "For `record`: why it was changed — the problem it solved, in your own words. Required."
+                        "description": "For `record`: why it changed — the problem solved. Required."
                     },
                     "words": {
                         "type": "string",
-                        "description": "For `record`: whose words it rests on, quoted — the operator's own sentence. Required. For `revert`: theirs, if they gave any."
+                        "description": "For `record`: the operator's own sentence, quoted. Required; for `revert`, theirs if given."
                     },
                     "host": {
                         "type": "string",
-                        "description": "For `record`: which host the setting is on. Omitted, this box."
+                        "description": "For `record`: host the setting is on; default this box."
                     },
                     "change": {
                         "type": "integer",
-                        "description": "For `revert`: the change's number, as `list` printed it (`#3` is 3)."
+                        "description": "For `revert`: change number as `list` printed (`#3` is 3)."
                     },
                     "limit": {
                         "type": "integer",
-                        "description": "For `list`: how many of the most recent changes to show, oldest first. Default 20; 0 shows every change."
+                        "description": "For `list`: recent changes to show, oldest first; default 20, 0 shows all."
                     }
                 },
                 "required": ["verb"]

@@ -3546,33 +3546,28 @@ impl TodoWriteTool {
 fn wait_on_arguments() -> Value {
     json!({
         "type": "array",
-        "description": "Edges on rows: another row of this board (`row`), a `job` (handle), a \
-                        `child` (id), a `monitor` (name), the `operator`'s answer, another \
-                        session's (`ask`), outside this machine (`external`), a `pid`, a \
-                        merge-queue row (`queue`), another board's row (`todo`), or `detach: \
-                        true`. Send BESIDE `todos` or `update`: one call is one write, and a \
-                        wait that cannot resolve writes neither.",
+        "description": "Edges on rows: `row`, `job`, `child`, `monitor`, `operator`, \
+                        `ask`, `external`, `pid`, `queue`, `todo`, or `detach: true`. Send \
+                        BESIDE `todos`/`update`: one call is one write; an unresolvable \
+                        wait writes neither.",
         "items": {
             "type": "object",
             "properties": {
                 "content": {"type": "string", "description": "Your row, quoted exactly \
-                  as the list shows it."},
+                  as shown."},
                 "row": {"type": "string", "description": "Another row of THIS \
-                  board, by its exact `content`: a name matching no row is \
-                  refused, and a row that would wait its own way back is \
+                  board, by its exact `content`; unknown names and self-waits are \
                   refused."},
-                "job": {"type": "string", "description": "A job's handle (`j…`) or its name in \
-                 `job_list`; on a Claude Code seat, also one of its own \
-                 background task ids (`b…`, `k…`) — quiet until you report it \
-                 done with `task_done`."},
+                "job": {"type": "string", "description": "A job handle (`j…`) or its \
+                 `job_list` name; on a Claude Code seat, also its background \
+                 task id (`b…`, `k…`), quiet until `task_done`."},
                 "child": {"type": "string"},
-                "monitor": {"type": "string", "description": "A monitor, by the `name` it \
-                 was armed under: the row is quiet until it fires or ends."},
+                "monitor": {"type": "string", "description": "A monitor `name`; the \
+                 row is quiet until it fires or ends."},
                 "external": {"type": "string"},
                 "pid": {"type": "integer"},
-                "queue": {"type": "string", "description": "A merge-queue row, by the id \
-                 `queue` with `action: \"enqueue\"` answered (`m-…`): the row waits on that \
-                 branch landing."},
+                "queue": {"type": "string", "description": "A merge-queue row id \
+                 (`m-…`) from `queue enqueue`; waits on that branch landing."},
                 "todo": {
                     "type": "object",
                     "properties": {
@@ -3595,18 +3590,14 @@ fn wait_on_arguments() -> Value {
                 },
                 "ask": {
                     "type": "object",
-                    "description": "Ask a SESSION a question and wait on its \
-                                    answer. The room holds the ask and nags the \
-                                    peer's own board until it answers, so the row \
-                                    is released by `room`'s `answer` (or `decline`) \
-                                    and by nothing else - not by chat, not by a \
-                                    timeout: a peer that stopped is escalated to \
-                                    the operator, never settled. The same question \
-                                    asked twice is one ask.",
+                    "description": "Ask a SESSION and wait on its answer. Only `room` \
+                                    `answer`/`decline` releases the row — never chat \
+                                    or a timeout; a stopped peer escalates to the \
+                                    operator. A repeated question is one ask.",
                     "properties": {
-                        "session": {"type": "string", "description": "The peer: a top-level session's id or handle on this host. Not a subagent, the operator, or yourself."},
-                        "room": {"type": "string", "description": "Where to ask. Omit for the room `say` would use (your project's, or `host` with no project). The peer must be able to see it."},
-                        "question": {"type": "string", "description": "The question, in your own words. It is said as a message addressed to the peer, and the row keeps it."}
+                        "session": {"type": "string", "description": "The peer: a top-level session id or handle on this host. Not a subagent, operator, or yourself."},
+                        "room": {"type": "string", "description": "Where to ask; omit for the room `say` would use (project, or `host` with none). The peer must see it."},
+                        "question": {"type": "string", "description": "The question in your words, sent as a message to the peer; the row keeps it."}
                     },
                     "required": ["session", "question"]
                 },
@@ -3634,8 +3625,8 @@ impl Tool for TodoWriteTool {
         let waits = wait_on_arguments();
         let mut entry_waits = waits.clone();
         entry_waits["description"] = json!(
-            "What THIS row waits for, written on it — the same keys the top-level `wait_on` \
-             takes, and the preferred form: the wait travels with the row it is for."
+            "What THIS row waits for: the same keys as top-level `wait_on`; preferred, as \
+             the wait travels with its row."
         );
         if let Some(items) = entry_waits.get_mut("items").and_then(Value::as_object_mut) {
             // The entry IS its row, so it names no `content` of its own.
@@ -3645,31 +3636,29 @@ impl Tool for TodoWriteTool {
             "todo_write",
             "Write the session's todo list: one row per step, in order, the step being worked \
              on marked `in_progress` and finished ones `completed`. Send the WHOLE list every \
-             time — a row you leave out STAYS on the board, and only the operator can remove \
-             one: retire a row by marking it `completed`. A matching trimmed text moves that \
-             row and its edges; a new one adds a row. To \
-             move ONE row without re-sending the list, name it in `update`.\n\n\
-             A row the OPERATOR postponed comes back `[p]`: it is theirs, not work you are asked \
-             for, and `postponed` is not a status you may send.\n\n\
+             time — an omitted row STAYS on the board, and only the operator removes one: \
+             mark it `completed` to retire. A row with the same trimmed text moves in place \
+             with its edges; a new one adds a row; `update` changes one row without \
+             resending the list.\n\n\
+             Rows the OPERATOR wrote are theirs, not work you are asked for; a postponed row \
+             comes back `[p]`, and `postponed` is not a status you may send.\n\n\
              Length is never refused; a row over 4096 bytes, or a write past 256 open rows, is \
-             refused.\n\n\
-             A row that repeats an OPEN row already on the board is refused and names it: restate \
-             it with `update`, or attach its wait with `wait_on`.\n\n\
-             A row may WAIT — on another row, a child, a job, a monitor, a queue row, another \
-             board's row (`todo`) or the operator's answer (`needs`), each written INSIDE its \
-             own row as a `wait_on`. A top-level `wait_on` is for a row already on the board. An \
-             operator \
-             wait is a card on their screen: they pick an option, answer, or \
-             abstain — and an abstention is an answer, so proceed and state the assumption you \
-             proceed on. `wait_on`'s `ask` asks ANOTHER SESSION the same way, in a room.",
+             refused. A row repeating an OPEN row is refused and names it: restate it with \
+             `update` or attach its wait with `wait_on`.\n\n\
+             A row may WAIT inside its own `wait_on` on another row, a child, a job, a monitor, \
+             a queue row, another board's row (`todo`) or the operator's answer (`needs`); a \
+             top-level `wait_on` is for a row already on the board. An operator wait is a card: \
+             the person chooses, answers, or abstains — an abstention is an answer, so proceed \
+             and state the assumption you proceed on. `wait_on`'s `ask` asks another session \
+             the same way, in a room.",
             json!({
                 "type": "object",
                 "properties": {
                     "operator": {
                         "type": "array",
-                        "description": "Rows the OPERATOR wrote, whose STATE you change: \
-                                        quote `content` exactly as the reply shows it. It \
-                                        never adds a row and never removes one.",
+                        "description": "Rows the OPERATOR wrote: quote `content` exactly; \
+                                        `status` is the only state you change. Never \
+                                        adds or removes a row.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -3684,10 +3673,10 @@ impl Tool for TodoWriteTool {
                     },
                     "update": {
                         "type": "array",
-                        "description": "ONE OR MORE OF YOUR OWN ROWS, by exact quote \
-                                        of `content`. Status only: it never adds or \
-                                        removes a row, and an edge goes on with \
-                                        `wait_on` beside it, in the same call.",
+                        "description": "ONE OR MORE OF YOUR OWN ROWS, by exact `content`. \
+                                        Status only; never adds or removes a row. Put \
+                                        an edge on with `wait_on` beside it in the same \
+                                        call.",
                         "items": {
                             "type": "object",
                             "properties": {
@@ -3702,21 +3691,18 @@ impl Tool for TodoWriteTool {
                     },
                     "todos": {
                         "type": "array",
-                        "description": "Your plan, in the order to do them. An entry \
-                                        may carry its own `wait_on`. With `target`, an \
-                                        upsert of your rows on that child's board, \
-                                        never a replace.",
+                        "description": "Your plan, in order; an entry may carry its own \
+                                        `wait_on`. With `target`, upserts your rows on \
+                                        that child's board, never replaces.",
                         "items": {
                             "type": "object",
                             "properties": {
                                 "content": {
                                     "type": "string",
-                                    "description": "The step, as a TITLE: the pane cuts a \
-                                                    long one at its right edge, so the part \
-                                                    worth reading whole goes after ` — ` here \
-                                                    as the DETAIL it draws after the title. \
-                                                    Stored exactly as written, to 4096 \
-                                                    bytes."
+                                    "description": "The step as a TITLE; put text worth \
+                                                    reading whole after ` — ` as the detail \
+                                                    the pane draws after the title. Stored \
+                                                    exactly as written, to 4096 bytes."
                                 },
                                 "status": {
                                     "type": "string",
@@ -3744,19 +3730,15 @@ impl Tool for TodoWriteTool {
                                         }, "required": ["kind"]}
                                     ]},
                                     "description": "What this row waits for: a plain string \
-                                                    is another row's exact `content`; the tagged \
-                                                    form names a `child` (\"id\"), a \
-                                                    `job` (\"handle\"), a \
-                                                    `monitor` (\"name\"), the `operator` \
-                                                    (\"question\": …, \"options\": […], at \
-                                                    least two), `external` (\"what\": …), \
-                                                    `pid` (\"pid\": N), `queue` (\"id\") \
-                                                    — or `todo` (\"seat\": \"lab2x1/cc-…\", \
-                                                    \"content\": …) for another board's row. A \
-                                                    row naming nothing is ready at once; a name \
-                                                    matching no row, or two, blocks it and the \
-                                                    check says which. An `ask` is NOT spellable \
-                                                    here: only `wait_on` may ask."
+                                                    is another row's exact `content`; a tagged \
+                                                    object names `child` (`id`), `job` \
+                                                    (`handle`), `monitor` (`name`), `operator` \
+                                                    (`question`, `options` >=2), `external` \
+                                                    (`what`), `pid` (`pid`), `queue` (`id`), \
+                                                    or `todo` (`seat`, `content`). Naming \
+                                                    nothing is ready at once; unknown or \
+                                                    ambiguous names block and are reported. \
+                                                    `ask` is not spellable here."
                                 }
                             },
                             "required": ["content", "status"]
@@ -3765,19 +3747,18 @@ impl Tool for TodoWriteTool {
                     "wait_on": waits,
                     "target": {
                         "type": "string",
-                        "description": "A child of yours instead of your own board, by \
-                                        the id `task` handed back: an upsert of your rows \
-                                        there, never a replace — its own rows, the \
-                                        operator's and every other author's are \
-                                        untouched."
+                        "description": "A child's board instead of your own, by the \
+                                        `task` id: upserts your rows there, never \
+                                        replaces; its own rows, the operator's and \
+                                        others' stay untouched."
                     },
                     "task_done": {
                         "type": "array",
                         "items": {"type": "string"},
                         "description": "Background tasks of YOUR OWN that ended, by id (`b…`, \
-                                        `k…`) — a Claude Code seat's, which nothing here can \
-                                        see end. Their waits come off the rows, and those rows \
-                                        are asked about again. Rides with `update` in one write."
+                                        `k…`) from a Claude Code seat. Their waits come off the \
+                                        rows and those rows are re-asked; rides with `update` in \
+                                        one write."
                     }
                 },
                 "required": []

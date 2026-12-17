@@ -80,14 +80,13 @@ impl Tool for RoomTool {
         ToolSchema::new(
             TOOL,
             format!(
-                "The rooms. A TAG is a lock (RAM, a port): one live claim; `rule` is the \
-                 arbiter's. `say`: `to` a dm, `@name` a mention; both wake; an `fyi` wakes only \
-                 whom it names. Answer a dm in the dm. `ask` a `path`/`topic`; `answer`/`decline` \
-                 settle it. `own` a scope; edits renew; `hand` waits for `accept`. `status` is your \
-                 line; it expires. `rooms` lists them; `archive`/`unarchive` puts one away or \
-                 back. `roster` lists who is in a room, by the id a send carries. \
-                 `host` takes `@name` or `kind: announce`; a refusal is etiquette. {beat} \
-                 {STANDING_RULE}"
+                "The rooms. A TAG is a lock (RAM, port): one live claim; `rule` is the \
+                 arbiter's. `say`: `to` a dm, `@name` a mention (both wake); `fyi` wakes only \
+                 named. Answer a dm in the dm. `ask` `path`/`topic`; `answer`/`decline` settle \
+                 it. `own` a scope; edits renew; `hand` waits for `accept`. `status` is your \
+                 line; expires. `rooms` lists; `archive`/`unarchive` puts one away/back; \
+                 `roster` lists members by send id. `host` takes `@name` or \
+                 `kind: announce`; refusal is etiquette. {beat} {STANDING_RULE}"
             ),
             json!({
                 "type": "object",
@@ -101,7 +100,7 @@ impl Tool for RoomTool {
                             "own", "hand", "accept", "release", "status", "rooms", "roster",
                             "archive", "unarchive"
                         ],
-                        "description": "`post` tag+body; `claim`/`queue` tag; `item` reads a row; an item verb an item; `rule` question+decision; `say`/`ask` text; `answer`/`decline` ask+text; `own`/`hand`/`accept`/`release` scope."
+                        "description": "`post` tag+body; `claim`/`queue` tag; `item` reads; item verbs act; `rule` question+decision; `say`/`ask` text; `answer`/`decline` ask+text; `own`/`hand`/`accept`/`release` scope."
                     },
                     "tag": {
                         "type": "string",
@@ -113,7 +112,7 @@ impl Tool for RoomTool {
                     },
                     "item": {
                         "type": "integer",
-                        "description": "Its number."
+                        "description": "Row number."
                     },
                     "ask": {
                         "type": "integer",
@@ -141,7 +140,7 @@ impl Tool for RoomTool {
                     },
                     "to": {
                         "type": "string",
-                        "description": "`say`/`ask`: a seat's id (`lab2x1/cc-…`) or the name of exactly one seat. `rule`/`hand`: the holder."
+                        "description": "`say`/`ask`: a seat id (`lab2x1/cc-…`) or the name of one seat; `rule`/`hand`: the holder."
                     },
                     "path": {
                         "type": "string",
@@ -165,15 +164,15 @@ impl Tool for RoomTool {
                     },
                     "thread": {
                         "type": "integer",
-                        "description": "`say`/`own`: seq answered. `read`: that thread."
+                        "description": "`say`/`own`: seq answered; `read`: that thread."
                     },
                     "todo": {
                         "type": "string",
-                        "description": "`say`: a todo row."
+                        "description": "`say`: todo row id."
                     },
                     "queue": {
                         "type": "string",
-                        "description": "`say`: a queue row."
+                        "description": "`say`: queue row id."
                     },
                     "evidence": {
                         "type": "string",
@@ -185,7 +184,7 @@ impl Tool for RoomTool {
                     },
                     "session": {
                         "type": "string",
-                        "description": "A session's id (`s-…`)."
+                        "description": "A session id (`s-…`)."
                     },
                     "scope": {
                         "type": "string",
@@ -921,8 +920,7 @@ mod tests {
         let verbs = s.parameters["properties"]["verb"]["enum"].to_string();
         assert!(verbs.contains("\"roster\""), "{verbs}");
         assert!(
-            s.description
-                .contains("`roster` lists who is in a room, by the id a send carries"),
+            s.description.contains("`roster` lists members by send id"),
             "{}",
             s.description
         );

@@ -1838,34 +1838,24 @@ impl TaskTool {
 
     /// `task`'s own opening prose, before the configured roles and model doors.
     fn description_head() -> &'static str {
-        "Start a subtask in a subagent. Give `prompt` (the subtask); optionally \
-         `role` to pick the subagent's profile, `access` to \
-         narrow it BELOW your own permissions (`read-only` for a survey that must \
-         not write; or `no-write`, `no-exec`, `no-network`), `where` (`host`, \
-         the default, or `firecode` for a VM), and `model` to run the child on a \
-         different model than yours (`local`, or `PROVIDER/MODEL` — an unknown \
-         name or a missing key is refused at the spawn, naming the fix). A \
-         subagent inherits your \
-         permissions and can only be given less, never more. This returns as soon \
-         as the subagent has STARTED, with a handle — a subagent is minutes of \
-         work and this call does not wait for it, so the rest of your calls run \
-         while it does. "
+        "Start a subagent subtask. Give `prompt`; optionally `role` (permitted roles below), \
+         `access` (narrow below your permissions: `read-only`, or comma-separated \
+         `no-write`, `no-exec`, `no-network`; never widens), `where` (`host` default, \
+         `firecode` VM, or `host:NAME`), and `model` (`local` or `PROVIDER/MODEL`; unknown \
+         names refuse at spawn). Returns at once with a handle while the child runs. "
     }
 
     /// `task`'s own closing prose, after the configured middle.
     fn description_tail() -> String {
         format!(
             "{} `task_result` shows its state or re-reads its answer. When the work is in \
-              ANOTHER repository than the one this session is in, give `worktree`: the child then \
-              opens in that tree, its own project read-write with no card, instead of in yours, \
-              where every file of its work would be outside its view. **A child that \
-             writes code must be told, in its prompt, to END with \
-             the repository's own format check (`sh scripts/check-fmt.sh <the ref it was cut from>` in this tree)**: code a child has \
-             written, built and TESTED can still be unformatted, because `cargo fmt` \
-             is in no brief and CI's `Format (the files this change touches)` job is \
-             the only thing that reads it. The same one line goes for `cargo test \
-             --workspace --no-run` when the child changes a type's SHAPE — one change \
-             reaches callers in crates the child never ran.",
+              ANOTHER repository, give `worktree`: the child opens there as its own project, \
+              read-write with no card, and that repository's main checkout is readable; in \
+              yours every file of its work would be outside its view. **A child that writes \
+              code must be told to END with the repository's own format check (`sh \
+              scripts/check-fmt.sh <the ref it was cut from>` in this tree)**, and `cargo test \
+              --workspace --no-run` when it changes a type's SHAPE: a tested child can still \
+              be unformatted or break callers it never ran.",
             super::DELIVERED
         )
     }
@@ -1923,9 +1913,9 @@ impl TaskTool {
 
 /// The `wake` argument's description, the same for `task` and `task_start` (`task_start`
 /// had none, while its result promised a delivery `wake` decides).
-const WAKE_ARG: &str = "`later` says you do not need waking for it: the answer is shown at your \
-     next turn and a `wait` does not hold on it. `now`: the moment it finishes, even mid-turn. \
-     Absent (the default): its end wakes you.";
+const WAKE_ARG: &str = "`later`: no wake needed — answer shows at your next turn and `wait` does \
+     not hold on it. `now`: wake the moment it finishes, even mid-turn. Absent: its end wakes \
+     you.";
 
 impl Tool for TaskTool {
     fn schema(&self) -> ToolSchema {
@@ -1943,18 +1933,18 @@ impl Tool for TaskTool {
                 "properties": {
                     "prompt": {"type": "string", "description": "The subtask for the subagent."},
                     "role": {"type": "string", "description": role_arg(&self.roles)},
-                    "access": {"type": "string", "description": "Narrow the subagent below your own permissions: `read-only` (no write, exec or network), or any of `no-write`, `no-exec`, `no-network`, comma-separated. Omit to inherit yours unchanged. Cannot widen. **`read-only` removes `bash`, so a child asked to review a branch cannot run `git status` or `git diff` and judges from the files alone — for a reviewer pass `no-write` instead**, which keeps the shell and takes only the pen."},
-                    "where": {"type": "string", "description": "`host` (the default: your own boundary), `firecode` (a VM: a copy of this workspace, permission checks off inside, so a child there asks nobody), or `host:NAME` — a machine the operator declared for this box, where the child's tools (bash, read, write, jobs) run over ssh while its model connection stays here. Call `hosts` to see which machines are declared, and `hosts {probe: true}` to see which is least loaded. Placement never changes permissions."},
-                    "verify": {"type": "string", "description": "With `where: firecode`: a shell command firecode runs in the child's project AFTER the child finishes and before its VM stops - the e2e or test command that says whether the work is done. Its exit status is the verdict, reported in the child's answer with its log; the child is told nothing it can fake. Refused without `where: firecode`."},
-                    "repo": {"type": "string", "description": "With `where: firecode`: the repository the VM copies, relative to the session root or absolute. A VM holds one repository, so it is required when the session root holds several. Refused without `where: firecode`."},
-                    "worktree": {"type": "string", "description": "The tree the child works in, when the work is in ANOTHER repository than the one this session is in: a checkout that already exists (absolute, or relative to the session root), or a path that is not there yet, to be created as a worktree of `repository` on `branch`. The child opens there as its own project, read-write with no card, and that repository's main checkout is readable. Refused with a VM placement, which works on a copy."},
-                    "repository": {"type": "string", "description": "With `worktree`, when that path is to be CREATED: the repository to cut it from, relative to the session root or absolute. The runner creates the worktree before the child starts, and refuses a path that is already there."},
-                    "branch": {"type": "string", "description": "With `worktree` and `repository`: the branch the created worktree is cut on. Omit for `agent/<slug>`."},
-                    "model": {"type": "string", "description": "Run the child on a different model than yours (`local`, or `PROVIDER/MODEL` — an unknown name or a missing key is refused at the spawn, naming the fix)."},
-                    "slug": {"type": "string", "description": "A short name for the child (letters, digits, `-`), your word for the work — `task_result`, `task_message` and `job_kill` take it in place of the handle. Defaults to a derivation from the prompt; made unique among your subagents."},
+                    "access": {"type": "string", "description": "Narrow below your own permissions: `read-only` (no write, exec or network), or comma-separated `no-write`, `no-exec`, `no-network`. Omit to inherit; never widens. **`read-only` removes `bash`, so a reviewer cannot run `git status` or `git diff`; pass `no-write` instead** to keep the shell."},
+                    "where": {"type": "string", "description": "`host` (default: your own boundary), `firecode` (a VM copy of this workspace, permission checks off inside), or `host:NAME` (a declared machine: tools run over ssh, model stays here). Call `hosts` to list machines and `hosts {probe: true}` for load. Placement never changes permissions."},
+                    "verify": {"type": "string", "description": "With `where: firecode`: a shell command run in the child's project AFTER it finishes and before the VM stops; its exit status is the verdict, reported with its log. Refused otherwise."},
+                    "repo": {"type": "string", "description": "With `where: firecode`: the repository the VM copies (relative or absolute). Required when the session root holds several; refused otherwise."},
+                    "worktree": {"type": "string", "description": "For work in ANOTHER repository: an existing checkout (absolute or relative to the session root) or a path to create as a worktree of `repository` on `branch`. The child opens there as its own project, read-write with no card; the main checkout is readable. Refused with a VM placement."},
+                    "repository": {"type": "string", "description": "With `worktree` to CREATE: repository to cut from (relative or absolute); refuses a path that already exists."},
+                    "branch": {"type": "string", "description": "With `worktree` and `repository`: branch to cut on. Omit for `agent/<slug>`."},
+                    "model": {"type": "string", "description": "Run the child on another model: `local` or `PROVIDER/MODEL`; unknown names refuse at spawn."},
+                    "slug": {"type": "string", "description": "A short child name (letters, digits, `-`) accepted by `task_result`, `task_message` and `job_kill` in place of the handle; defaults to a unique derivation from the prompt."},
                     "wake": {"type": "string", "enum": ["now", "later"], "description": WAKE_ARG},
-                    "skills": {"type": "array", "items": {"type": "string"}, "description": "Skills this child is STARTED with: each body is preloaded into its prompt, on top of the index every session gets. A name that matches nothing is refused before the child starts."},
-                    "perimeter": {"type": "string", "description": "The `[perimeter.<name>]` table this child is started on, from `leticode.toml`. A child starts from YOUR perimeter and may only narrow it; anything wider than you hold is the operator's answer and not yours, so ask with `widen`."},
+                    "skills": {"type": "array", "items": {"type": "string"}, "description": "Skills preloaded into this child's prompt in addition to the index; an unknown name refuses before the child starts."},
+                    "perimeter": {"type": "string", "description": "`[perimeter.<name>]` from `leticode.toml`; the child starts from YOUR perimeter and may only narrow it. Wider access needs `widen` (a card for the operator)."},
                     "widen": widen_arg()
                 },
                 "required": ["prompt"]
@@ -2264,15 +2254,13 @@ fn queued_line(runner: &dyn TaskRunner, handle: &str) -> String {
 fn widen_arg() -> serde_json::Value {
     serde_json::json!({
         "type": "object",
-        "description": "What this child needs BEYOND your own perimeter, and why. A child starts \
-                        from your perimeter and may only narrow it, so anything here that you do \
-                        not already hold is put to the operator as a card - even at allow-all, \
-                        because widening a perimeter is not a mode's call. Granted, it lands on \
-                        that child only; its own children inherit at most it.",
+        "description": "What the child needs BEYOND your perimeter, and why; anything you do not \
+                         already hold goes to the operator as a card, even at allow-all. Applies \
+                         only to this child; its own children inherit at most it.",
         "properties": {
             "grants_ro": {"type": "array", "items": {"type": "string"}, "description": "Paths this child may read, `~/` or absolute."},
             "grants_rw": {"type": "array", "items": {"type": "string"}, "description": "Paths this child may write, `~/` or absolute."},
-            "secrets": {"type": "array", "items": {"type": "string"}, "description": "Named secrets it may carry. The names are `github`."},
+            "secrets": {"type": "array", "items": {"type": "string"}, "description": "Named secrets it may carry: `github`."},
             "because": {"type": "string", "description": "The reason, in your words: what the child cannot do without this."}
         },
         "required": ["because"]
@@ -2516,21 +2504,16 @@ impl Tool for TaskStartTool {
     fn schema(&self) -> ToolSchema {
         ToolSchema::new(
             "task_start",
-            "Arrange a subagent's placement BEFORE it spawns it: create a git worktree \
-             for the child, then start it in that worktree. Give `prompt` (the subtask); \
-             optionally `role`, `access`, `where` and `model` exactly as `task` takes \
-             them, plus `base` (the ref the branch is cut from, default the repo's \
-             current HEAD), `slug` (the worktree and branch name, default derived from \
-             the prompt), and `main_tree` (work in the main checkout instead of a fresh \
-             worktree — the exception, off by default). By default the child works in \
-             a fresh worktree named `agent-<slug>` — beside the repository in its \
-             project's `worktrees` folder when it lives in one (`~/Projects/x/x`, or an org \
-             folder of several), in `.claude/worktrees` otherwise — on branch \
-             `agent/<slug>`, sharing the main tree's cargo build cache; a path that \
-             already exists is refused by name and nothing is spawned. The branch is \
-             the deliverable and is NEVER pushed — it is to be landed by a merge queue. \
-             A child in the wrong PLACE is corrected with `task_message`, not killed: \
-             killing is for wrong work. "
+            "Arrange a subagent's placement BEFORE spawn: create a git worktree, then start it \
+             there. Give `prompt`; optionally `role`, `access`, `where`, `model` as for `task`, \
+             plus `base` (ref cut from, default HEAD), `slug` (worktree/branch name, derived \
+             from prompt), `main_tree` (use the main checkout; the exception), `worktree`, \
+             `branch` and `repo`. By default the child gets a fresh worktree `agent-<slug>` — \
+             under the project's `worktrees` folder when the repository lives in one, else \
+             `.claude/worktrees` — on branch `agent/<slug>`, sharing the main tree's cargo build \
+             cache; an existing path refuses by name and spawns nothing. The branch is NEVER \
+             pushed; a merge queue lands it. Correct a child in the wrong PLACE with \
+             `task_message`, not killing. "
                 .to_string()
                 + super::DELIVERED
                 + " `task_result` shows its state or re-reads its answer.",
@@ -2539,19 +2522,19 @@ impl Tool for TaskStartTool {
                 "properties": {
                     "prompt": {"type": "string", "description": "The subtask for the subagent."},
                     "role": {"type": "string", "description": role_arg(&self.roles)},
-                    "access": {"type": "string", "description": "Narrow the subagent below your own permissions: `read-only` (no write, exec or network), or any of `no-write`, `no-exec`, `no-network`, comma-separated. Omit to inherit yours unchanged. Cannot widen. **`read-only` removes `bash`, so a child asked to review a branch cannot run `git status` or `git diff` and judges from the files alone — for a reviewer pass `no-write` instead**, which keeps the shell and takes only the pen."},
-                    "where": {"type": "string", "description": "`host` (the default: your own boundary), `firecode` (a VM: a copy of this workspace, permission checks off inside, so a child there asks nobody), or `host:NAME` — a machine the operator declared for this box, where the child's tools (bash, read, write, jobs) run over ssh while its model connection stays here. Call `hosts` to see which machines are declared, and `hosts {probe: true}` to see which is least loaded. Placement never changes permissions."},
-                    "verify": {"type": "string", "description": "With `where: firecode`: a shell command firecode runs in the child's project AFTER the child finishes and before its VM stops - the e2e or test command that says whether the work is done. Its exit status is the verdict, reported in the child's answer with its log; the child is told nothing it can fake. Refused without `where: firecode`."},
-                    "model": {"type": "string", "description": "Run the child on a different model than yours (`local`, or `PROVIDER/MODEL` — an unknown name or a missing key is refused at the spawn, naming the fix)."},
-                    "base": {"type": "string", "description": "The ref the branch is cut from. Defaults to the repo's current HEAD."},
-                    "slug": {"type": "string", "description": "The slug the worktree and branch are named by. Defaults to a derivation from the prompt."},
+                    "access": {"type": "string", "description": "Narrow below your own permissions: `read-only` (no write, exec or network), or comma-separated `no-write`, `no-exec`, `no-network`. Omit to inherit; never widens. **`read-only` removes `bash`, so a reviewer cannot run `git status` or `git diff`; pass `no-write` instead** to keep the shell."},
+                    "where": {"type": "string", "description": "`host` (default: your own boundary), `firecode` (a VM copy of this workspace, permission checks off inside), or `host:NAME` (a declared machine: tools run over ssh, model stays here). Call `hosts` to list machines and `hosts {probe: true}` for load. Placement never changes permissions."},
+                    "verify": {"type": "string", "description": "With `where: firecode`: a shell command run in the child's project AFTER it finishes and before the VM stops; its exit status is the verdict, reported with its log. Refused otherwise."},
+                    "model": {"type": "string", "description": "Run the child on another model: `local` or `PROVIDER/MODEL`; unknown names refuse at spawn."},
+                    "base": {"type": "string", "description": "Ref the branch is cut from; default the repo's current HEAD."},
+                    "slug": {"type": "string", "description": "Slug naming the worktree and branch; default derived from the prompt."},
                     "main_tree": {"type": "boolean", "description": "Work in the main checkout instead of a fresh worktree. The exception; off by default."},
-                    "worktree": {"type": "string", "description": "Where to put the tree, when the default place is not wanted: an absolute path, or one relative to the session root. A path that is already there must be a checkout, and is used as it stands (its own branch and HEAD, nothing created); one that is not there is cut as a worktree of `repo` on `branch`."},
-                    "branch": {"type": "string", "description": "The branch the created worktree is cut on. Defaults to `agent/<slug>`."},
-                    "repo": {"type": "string", "description": "The repository to work in, when it is not the one the session root is in (a session above its repositories names one). Relative to the session root, or absolute."},
+                    "worktree": {"type": "string", "description": "Where to put the tree when the default place is not wanted: absolute or relative to the session root. An existing path must be a checkout and is used as it stands (own branch/HEAD, nothing created); a missing path is cut as a worktree of `repo` on `branch`."},
+                    "branch": {"type": "string", "description": "Branch the created worktree is cut on; default `agent/<slug>`."},
+                    "repo": {"type": "string", "description": "Repository to work in when it is not the one the session root is in (a session above its repositories names one); relative or absolute."},
                     "wake": {"type": "string", "enum": ["now", "later"], "description": WAKE_ARG},
-                    "skills": {"type": "array", "items": {"type": "string"}, "description": "Skills this child is STARTED with: each body is preloaded into its prompt, on top of the index every session gets. A name that matches nothing is refused before the child starts."},
-                    "perimeter": {"type": "string", "description": "The `[perimeter.<name>]` table this child is started on, from `leticode.toml`. A child starts from YOUR perimeter and may only narrow it; anything wider than you hold is the operator's answer and not yours, so ask with `widen`."},
+                    "skills": {"type": "array", "items": {"type": "string"}, "description": "Skills preloaded into this child's prompt in addition to the index; an unknown name refuses before the child starts."},
+                    "perimeter": {"type": "string", "description": "`[perimeter.<name>]` from `leticode.toml`; the child starts from YOUR perimeter and may only narrow it. Wider access needs `widen` (a card for the operator)."},
                     "widen": widen_arg()
                 },
                 "required": ["prompt"]

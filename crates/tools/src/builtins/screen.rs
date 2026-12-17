@@ -155,39 +155,38 @@ impl Tool for ScreenTool {
             "Run a program on a terminal screen in this seat, then look at it. The screen is \
              private to you: the operator does not see it, and a view they should keep is a \
              `plugin` pane. `start` {cmd, cols, rows, cwd} returns an id (no cmd starts a \
-             throwaway head). `keys` {id, keys}: text is literal, `<Enter> <Esc> <Tab> <Up> \
-             <C-c> <M-x>` are keys, `<<` is `<`. `mouse` {id, x, y, button, move, scroll}: cells \
-             from 0. `read` {id, idle_ms}: rows plus a style map. `shot` {id}: a PNG. `web` {url, \
-             width, height, full_page, wait_ms} renders a page in headless Chrome; `dom` {url} \
-             its text. `list`, `stop` {id}. `tab` {act} drives the operator's Chrome tab once they \
-             allow it: grants, shot, read, click {n|selector|x,y}, type {text, n|selector}, key \
-             {keys}, navigate {url}, scroll {dy}.",
+             throwaway head); `keys` {id, keys} sends literal text or `<Enter> <Esc> <Tab> <Up> \
+             <C-c> <M-x>` (`<<` is `<`); `mouse` {id, x, y, button, move, scroll} uses 0-based \
+             cells; `read` {id, idle_ms} returns rows + style map; `shot` {id} a PNG; `web` {url, \
+             width, height, full_page, wait_ms} renders in headless Chrome, `dom` {url} its text; \
+             `list`, `stop` {id}; `tab` {act} drives the operator's Chrome tab once allowed \
+             (grants, shot, read, click {n|selector|x,y}, type, key, navigate, scroll).",
             serde_json::json!({
                 "type": "object",
                 "properties": {
                     "action": {"type": "string", "description": "start, keys, mouse, read, shot, web, dom, list, stop or tab."},
                     "act": {"type": "string", "description": "tab: grants, shot, read, click, type, key, navigate or scroll."},
-                    "n": {"type": "integer", "description": "tab: an element number from read."},
-                    "selector": {"type": "string", "description": "tab: a CSS selector."},
-                    "text": {"type": "string", "description": "tab type: inserted at the focus, replacing the field."},
-                    "dy": {"type": "integer", "description": "tab scroll: CSS pixels, negative is up."},
-                    "id": {"type": "integer", "description": "The screen, from start."},
-                    "cmd": {"type": "string", "description": "start: a shell line."},
+                    "n": {"type": "integer", "description": "tab: element number from `read`."},
+                    "selector": {"type": "string", "description": "tab: CSS selector."},
+                    "text": {"type": "string", "description": "tab type: inserts at focus, replacing the field."},
+                    "dy": {"type": "integer", "description": "tab scroll: CSS px, negative up."},
+                    "id": {"type": "integer", "description": "Screen id from `start`."},
+                    "cmd": {"type": "string", "description": "start: shell line."},
                     "cols": {"type": "integer"},
                     "rows": {"type": "integer"},
                     "cwd": {"type": "string"},
                     "keys": {"type": "string", "description": "tab key: Enter, Tab, Escape, Backspace, arrows, Shift+Tab, Ctrl+a."},
-                    "x": {"type": "integer", "description": "mouse: a cell; tab click: CSS pixels as in shot."},
+                    "x": {"type": "integer", "description": "mouse: a cell; tab click: CSS px as in `shot`."},
                     "y": {"type": "integer"},
-                    "button": {"type": "string", "description": "left, middle or right; the program must enable mouse."},
+                    "button": {"type": "string", "description": "left, middle or right; program must enable mouse."},
                     "move": {"type": "boolean"},
                     "scroll": {"type": "string"},
-                    "url": {"type": "string", "description": "web, dom: http(s) or file URL; tab navigate: http(s)."},
+                    "url": {"type": "string", "description": "web/dom: http(s) or file URL; tab navigate: http(s)."},
                     "width": {"type": "integer"},
                     "height": {"type": "integer"},
                     "full_page": {"type": "boolean"},
                     "wait_ms": {"type": "integer"},
-                    "idle_ms": {"type": "integer", "description": "read, shot: quiet time that counts as settled (default 300)."}
+                    "idle_ms": {"type": "integer", "description": "read/shot: quiet ms to settle (default 300)."}
                 },
                 "required": ["action"]
             }),

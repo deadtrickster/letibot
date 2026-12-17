@@ -62,51 +62,40 @@ impl Tool for Monitor {
         ToolSchema::new(
             "monitor",
             "Watch one condition ACROSS turns and be told when it fires — unlike \
-             `job_wait`, which blocks inside this turn. Give `name` (yours, and only \
-             one monitor may hold a name at a time) and exactly one of: `job` (a job \
-             leaving the running state), `scope` (a cgroup emptying), `path` (a file \
-             or directory appearing, vanishing, or changing size or modification \
-             time), `port` (a loopback TCP port becoming listenable, or with \
-             `port_state: \"closed\"`, stopping), `timer_ms` (a timer), `command` (a \
-             command exiting — a health check, not a place to run work; with `until: true` \
-             it is re-run until it exits 0, every `every_s` seconds), `pid` (a \
-             process, by pid — resolved to its start time now, so a reused pid is not \
-             it) or `process` (every process of this user whose command line contains \
-             the string, found ONCE now — this daemon, its ancestors and its protected \
-             processes are removed before matching, so it cannot find itself — and \
-             then watched by pid and start time until all are gone; `pkill` lists the \
-             same set) or `github` (a pull request or issue, through the operator's `gh`: \
-             closed, merged, its checks finishing, a review, a new comment, or CodeRabbit's \
-             review). Optionally `owner` to say which scope reaps it (`turn`, \
-             `session` — the default — or a named scope that already exists), \
-             `ttl_ms`, which is capped, and `repeat`; `action: \"renew\"` extends it \
-             and `action: \"retire\"` ends it. On a placed session `pid` and `process` watch that machine's processes, resolved and polled there. Or `plugin` — a condition a layer answers \
-             (`{\"plugin\": \"coderabbit\", \"args\": {\"pr\": \"o/r#24\"}}`), whose look, \
-             interval and firing are the layer's. `job_list` shows every monitor, who \
-             declared it, how long it has left, and for the ones that ended, which of \
-             the four endings it was and why.",
+             `job_wait`, which blocks in this turn. Give `name` (one monitor per name) and \
+             exactly one of: `job` (a job leaving the running state), `scope` (cgroup \
+             empty), `path` (appear, vanish, or change size/mtime), `port` (loopback TCP \
+             listen, or with `port_state: \"closed\"`, stop), `timer_ms`, `command` (exits; \
+             a health check, not work; with `until: true` re-runs every `every_s` seconds), \
+             `pid` (by pid, pinned to start time), `process` (command-line match found once \
+             now, watched until gone; `pkill` lists the set), `github` (a PR or issue via \
+             `gh`), or `plugin` (a layer's condition with `args`). Optionally `owner` (which \
+             scope reaps it: `turn`, `session` default, or a named scope), `ttl_ms` (capped), \
+             and `repeat`; `action: \"renew\"` extends it, `action: \"retire\"` ends it. On a \
+             placed session `pid`/`process` watch that machine. `job_list` shows monitors, \
+             owners, time left, and outcomes.",
             serde_json::json!({
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "What to call this monitor. One monitor may hold a name at a time; a second under the same name is refused, not replaced."},
-                    "action": {"type": "string", "description": "`watch` (the default) declares it, `renew` extends its ttl, `retire` ends it."},
-                    "job": {"type": "string", "description": "Watch this job id leave the running state."},
-                    "scope": {"type": "string", "description": "Watch this scope's cgroup empty: `turn`, `session`, or a named scope."},
-                    "path": {"type": "string", "description": "Watch this path, relative to the workspace, appear, vanish, or change size or modification time."},
-                    "port": {"type": "integer", "description": "Watch this TCP port on the loopback interface. There is no host argument; it is always this machine."},
-                    "port_state": {"type": "string", "description": "`listening` (the default) fires when something starts listening; `closed` fires when nothing is."},
-                    "timer_ms": {"type": "integer", "description": "Watch a timer: fire after this many milliseconds. With repeat, it fires every interval."},
-                    "pid": {"type": "integer", "description": "Watch one process leave, by pid. Resolved to (pid, start time) now; this daemon and its ancestors are refused. On a placed session the pid is that machine's, resolved and polled there."},
-                    "process": {"type": "string", "description": "Watch every process of this user whose command line contains this string leave. Found once, now, never including this daemon or its ancestors; then watched by handle. Fires when all are gone. On a placed session the string matches that machine's processes, and the watch polls that machine."},
-                    "command": {"type": "string", "description": "Watch a command: it runs ONCE, and the news is that it exited — whatever the code, and nothing polls it again. A health check, not a place to run work. The line runs through a shell (`sh -c`), so loops, pipes and quotes work, with THIS session's PATH and environment, so a bare `ssh` is the binary your `bash` would run. This call probes it for two seconds: a line that could not run at all fails HERE with its exit code and stderr tail. A line that has already exited by then is over, so its exit is not news — for a condition that is not true YET (`ssh host 'test -f X'`, a lock, a file a job will write) give `until: true` instead."},
-                    "until": {"type": "boolean", "description": "`command` only. `true` re-runs the line until it exits 0 — every `every_s` seconds, for as long as this monitor's ttl holds — and fires on that exit 0. A non-zero exit is then \"not yet\", not a failure; a 126/127 (the program is not there) ends the watch as broken, because no later attempt changes that. Without it the line runs once."},
-                    "every_s": {"type": "integer", "description": "How often an `until: true` command is re-run, in seconds: 20 by default, no less than 5, because every attempt is a process (and a remote check a connection). Says nothing without `until`."},
-                    "github": {"type": "object", "description": "Watch a GitHub pull request or issue through the operator's `gh`: {\"url\": \"https://github.com/OWNER/REPO/pull/N\", \"until\": \"closed\"|\"merged\"|\"checks\"|\"review\"|\"comment\"|\"coderabbit\"} (or `repo` with `pr`/`issue` instead of `url`); `until` may be a list — ONE watch per pull request, one look, for all of them: a second watch on the same one is refused — optionally `every_s` (how often it looks, default 90, at least 30). A review, comment or CodeRabbit pass counts only after the watch is armed; a state already true (merged, checks done) fires at once. Lives a day by default, up to a week; with `repeat` it fires again for the next one (the next push's checks, the next review).", "properties": {"url": {"type": "string"}, "repo": {"type": "string"}, "pr": {"type": "integer"}, "issue": {"type": "integer"}, "until": {"anyOf": [{"type": "string", "enum": ["closed", "merged", "checks", "review", "comment", "coderabbit"]}, {"type": "array", "items": {"type": "string", "enum": ["closed", "merged", "checks", "review", "comment", "coderabbit"]}}]}, "every_s": {"type": "integer"}}},
-                    "plugin": {"type": "string", "description": "Watch a condition a plugin layer answers: the name after `condition_` in its export (a layer exporting `condition_coderabbit` is armed with `\"plugin\": \"coderabbit\"`). `args` is handed to its hook, and the layer decides what to look at, how often, and what a firing is — see the `plugin_hooks` tool for the contract."},
-                    "args": {"type": "object", "description": "plugin: the arguments the condition's hook is handed, in its own vocabulary, e.g. {\"pr\": \"o/r#24\"}."},
-                    "owner": {"type": "string", "description": "Which scope reaps this monitor: `turn`, `session` (the default), or the name of a scope that already exists."},
-                    "ttl_ms": {"type": "integer", "description": "How long it watches before it expires without firing. Capped; a larger value is refused rather than quietly reduced."},
-                    "repeat": {"type": "boolean", "description": "Continuous rather than one-shot: after it fires it re-arms and keeps watching for the next occurrence (a path changing again, a port flapping, a timer on an interval). A one-shot monitor settles the first time its condition is met."}
+                    "name": {"type": "string", "description": "Monitor name; one live monitor per name (a duplicate is refused, not replaced)."},
+                    "action": {"type": "string", "description": "`watch` (default) declares, `renew` extends ttl, `retire` ends."},
+                    "job": {"type": "string", "description": "Job id to watch leave the running state."},
+                    "scope": {"type": "string", "description": "Scope cgroup to watch empty: `turn`, `session`, or a named scope."},
+                    "path": {"type": "string", "description": "Workspace-relative path to watch appear, vanish, or change size/mtime."},
+                    "port": {"type": "integer", "description": "Loopback TCP port; always this machine."},
+                    "port_state": {"type": "string", "description": "`listening` (default) fires when listening starts; `closed` fires when nothing is."},
+                    "timer_ms": {"type": "integer", "description": "Timer fire delay in milliseconds; with `repeat` fires every interval."},
+                    "pid": {"type": "integer", "description": "Process pid to watch leave (resolved now to pid + start time; never this daemon or ancestors). On a placed session, that machine's pid."},
+                    "process": {"type": "string", "description": "Match every process of this user whose command line contains this string now (never this daemon/ancestors), then watch by handle until all are gone. On a placed session, matches there."},
+                    "command": {"type": "string", "description": "Command watched for exit: runs ONCE, whatever the code; nothing polls it again. Runs via `sh -c` with THIS session's PATH/env (a bare `ssh` uses your binary). Probed for two seconds: a line that cannot run fails HERE with exit code and stderr tail; one that already exited is over. For a condition not yet true, use `until: true`."},
+                    "until": {"type": "boolean", "description": "`command` only: `true` re-runs every `every_s` until exit 0, for this monitor's ttl; non-zero is \"not yet\"; 126/127 ends the watch as broken. Without it, runs once."},
+                    "every_s": {"type": "integer", "description": "Seconds between `until: true` runs: default 20, min 5 (each run is a process/connection). Ignored without `until`."},
+                    "github": {"type": "object", "description": "Watch a PR or issue via the operator's `gh`: `{url|repo+pr|repo+issue, until, every_s?}`. `until` is one or a list of `closed|merged|checks|review|comment|coderabbit`. ONE watch per PR; a duplicate is refused; `every_s` default 90, min 30. Events count only after arming; an already-true state fires at once. Default one day, max one week; `repeat` re-arms for the next event.", "properties": {"url": {"type": "string"}, "repo": {"type": "string"}, "pr": {"type": "integer"}, "issue": {"type": "integer"}, "until": {"anyOf": [{"type": "string", "enum": ["closed", "merged", "checks", "review", "comment", "coderabbit"]}, {"type": "array", "items": {"type": "string", "enum": ["closed", "merged", "checks", "review", "comment", "coderabbit"]}}]}, "every_s": {"type": "integer"}}},
+                    "plugin": {"type": "string", "description": "A plugin condition by its `condition_<name>`; `args` goes to its hook, which chooses the look, interval and firing (see `plugin_hooks`)."},
+                    "args": {"type": "object", "description": "`plugin` arguments in the hook's vocabulary, e.g. `{\"pr\": \"o/r#24\"}`."},
+                    "owner": {"type": "string", "description": "Scope that reaps this monitor: `turn`, `session` (default), or an existing named scope."},
+                    "ttl_ms": {"type": "integer", "description": "Watch lifetime in ms before expiry; capped (a larger value is refused)."},
+                    "repeat": {"type": "boolean", "description": "Re-arm after firing and watch again; default one-shot settles at the first condition."}
                 },
                 "required": ["name"]
             }),

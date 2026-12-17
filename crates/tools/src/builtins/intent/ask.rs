@@ -328,21 +328,19 @@ impl Tool for AskUserQuestion {
         ToolSchema::new(
             "ask_user_question",
             "Ask the person driving this session a question and wait for the answer. \
-             Give `question`; optionally `options` to choose between and `because`, one \
-             line on what you are stuck on. They answer with a choice, a choice with \
-             their note, words of their own, or an abstention — an abstention is an \
-             answer: they will not decide, so proceed and state the assumption you \
-             proceed on. If nobody is \
-             attached or nobody answers in time, it returns no result — never a default \
-             you did not give. Give `default` (one of `options`) and `timeout_s` \
-             (30..3600, 300 if omitted) and your default is taken at the deadline, said \
-             to be yours and logged for review; only for a choice safe without them. An \
-              `{label, verb}` option runs that operator `/` line when they choose it — their \
-              act, not yours.",
+             Give `question`; optionally `options`, `because`, `default` (one of `options`) \
+             and `timeout_s` (30..3600, default 300; only with `default`). They answer with \
+             a choice, a choice with their note, words of their own, or an abstention — an \
+             abstention is an answer: they will not decide, so proceed and state the \
+             assumption you proceed on. If nobody is attached or nobody answers in time, \
+             it returns no result — never a default you did not give. With `default`, that \
+             choice is taken at the deadline, attributed to you and logged for review; use \
+             it only for a choice safe without them. An `{label, verb}` option runs that \
+             operator `/` line when chosen — their act, not yours.",
             serde_json::json!({
                 "type": "object",
                 "properties": {
-                    "question": {"type": "string", "description": "The question, in words, answerable without reading the transcript."},
+                    "question": {"type": "string", "description": "The question, answerable without reading the transcript."},
                     "options": {
                         "type": "array",
                         "items": {
@@ -352,17 +350,17 @@ impl Tool for AskUserQuestion {
                                     "type": "object",
                                     "properties": {
                                         "label": {"type": "string", "description": "What the person reads and chooses."},
-                                        "verb": {"type": "string", "description": "Optional: the operator's own `/` line their choice of this option types and runs, as `queue approve ENTRY-ID`. You offer it; only they can cause it. Name a verb this daemon answers - a bare prompt is refused at ask time."}
+                                        "verb": {"type": "string", "description": "Optional operator `/` line this option runs, e.g. `queue approve ENTRY-ID`; only they can cause it; must name a daemon verb."}
                                     },
                                     "required": ["label"]
                                 }
                             ]
                         },
-                        "description": "Answers to choose between. Omit for an open question. Each is a string, or `{label, verb}` when choosing it should run an operator verb for them. An answer naming none of these is not accepted — a person may still answer in their own words, or abstain."
+                        "description": "Answers to choose between; omit for open. Strings or `{label, verb}` to run an operator `/` verb. A person may answer in their own words or abstain."
                     },
                     "because": {"type": "string", "description": "One line: what you are stuck on and why the answer changes what you do."},
-                    "default": {"type": "string", "description": "One of `options`, exactly: the one you would take if nobody answers in time. Omit to wait for a person, however long."},
-                    "timeout_s": {"type": "integer", "description": "Seconds to wait before `default` is taken (30..3600, default 300). Only with `default`."}
+                    "default": {"type": "string", "description": "One of `options` exactly; taken if nobody answers in time. Omit to wait indefinitely."},
+                    "timeout_s": {"type": "integer", "description": "Seconds before `default` is taken (30..3600, default 300); only with `default`."}
                 },
                 "required": ["question"]
             }),
