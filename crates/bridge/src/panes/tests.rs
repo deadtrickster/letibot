@@ -437,3 +437,294 @@ fn a_folder_names_its_board_by_a_rule_a_reader_needs_not_reproduce() {
         board_file_name(Path::new("/work/one")).replace(BOARD_SUFFIX, FOLLOW_SUFFIX)
     );
 }
+
+/// A bridge whose transcript rows are a fixed list, served from a cursor the way the daemon does.
+struct Scripted {
+    cwd: PathBuf,
+    held: Vec<Value>,
+    rows: Vec<Value>,
+}
+
+impl Scripted {
+    fn at(cwd: &str, rows: Vec<Value>) -> Scripted {
+        Scripted {
+            cwd: PathBuf::from(cwd),
+            held: vec![live("s-live")],
+            rows,
+        }
+    }
+}
+
+impl Read for Scripted {
+    fn cwd(&self) -> PathBuf {
+        self.cwd.clone()
+    }
+
+    fn held(&self) -> Vec<Value> {
+        self.held.clone()
+    }
+
+    fn status(&self, session: &str) -> Option<Value> {
+        self.held
+            .iter()
+            .any(|r| r["session"].as_str() == Some(session) && !is_closed(r))
+            .then(|| json!({"state": "running", "todos": [], "spent": {"cost_usd": 0.0}}))
+    }
+
+    fn transcript(&self, session: &str, since: u64, limit: u64) -> Option<Value> {
+        let open = self
+            .held
+            .iter()
+            .any(|r| r["session"].as_str() == Some(session) && !is_closed(r));
+        if !open {
+            return None;
+        }
+        let mut rows = Vec::new();
+        let mut at = since;
+        while rows.len() < limit as usize && (at as usize) < self.rows.len() {
+            let mut row = self.rows[at as usize].clone();
+            row["i"] = json!(at);
+            rows.push(row);
+            at += 1;
+        }
+        Some(json!({
+            "rows": rows,
+            "next": at,
+            "rows_total": self.rows.len() as u64,
+            "cap": 8000,
+            "reasoning": true,
+        }))
+    }
+
+    fn todos(&self) -> Value {
+        json!({"rows": []})
+    }
+}
+
+fn user_row(text: &str) -> Value {
+    json!({"kind": "user", "text": text})
+}
+
+fn assistant_row(text: &str, calls: Vec<Value>) -> Value {
+    json!({"kind": "assistant", "text": text, "calls": calls})
+}
+
+fn call_row(id: &str, name: &str, arguments: &str) -> Value {
+    json!({"id": id, "name": name, "arguments": arguments})
+}
+
+fn result_row(call: &str, name: &str, outcome: &str) -> Value {
+    json!({"kind": "tool_result", "call": call, "name": name, "outcome": outcome, "payload": ""})
+}
+
+fn reasoning_row(text: &str) -> Value {
+    json!({"kind": "reasoning", "text": text})
+}
+
+#[test]
+fn the_conversation_does_not_duplicate_across_two_refreshes() {
+    let tmp = TempDir::new("conv-dup");
+    let rows = vec![
+        user_row("please check"),
+        assistant_row("", vec![call_row("c1", "read", r#"{"path":"a.rs"}"#)]),
+        result_row("c1", "read", "ok"),
+    ];
+    let src = Scripted::at("/work/one", rows);
+    follow(&tmp.0, "/work/one", "s-live");
+    let polls = Polls::new();
+
+    let first = polls.publish(&src, &tmp.0, 1);
+    let second = polls.publish(&src, &tmp.0, 2);
+    let a = first["conversation"].clone();
+    let b = second["conversation"].clone();
+    assert_eq!(
+        a, b,
+        "a refresh that read no new rows re-emitted the conversation"
+    );
+    let entries = a.as_array().unwrap();
+    assert_eq!(entries.len(), 2, "{a}");
+    assert_eq!(entries[0]["kind"], "user");
+    assert_eq!(entries[1]["kind"], "tools");
+    assert_eq!(
+        entries.iter().filter(|e| e["kind"] == "user").count(),
+        1,
+        "a prompt was duplicated: {a}"
+    );
+}
+
+#[test]
+fn a_tool_run_folds_into_one_summary_with_commands_not_json() {
+    let tmp = TempDir::new("conv-fold");
+    // Longer than the transcript's 8000-character cut, so the row arrives as half a JSON object.
+    let long_command = format!(
+        r#"{{"command":"python3 - <<'PY'\np='propose.py'\n{}"#,
+        "x".repeat(9000)
+    );
+    let rows = vec![
+        user_row("check the files"),
+        assistant_row(
+            "",
+            vec![
+                call_row(
+                    "c1",
+                    "bash",
+                    r#"{"command":"sed -n '1,120p' crates/tools/src/builtins/mod.rs | tail -5"}"#,
+                ),
+                call_row("c2", "bash", &long_command),
+                call_row("c3", "bash", r#"{"command":"ls -la"}"#),
+                call_row("c4", "bash", r#"{"command":"git status"}"#),
+                call_row(
+                    "c5",
+                    "read",
+                    r#"{"path":"/home/dead/notes/room-tool-schema.md"}"#,
+                ),
+                call_row(
+                    "c6",
+                    "read",
+                    r#"{"path":"crates/tools/src/builtins/mod.rs"}"#,
+                ),
+            ],
+        ),
+        reasoning_row(&"thought line\n".repeat(12)),
+        result_row("c1", "bash", "ok"),
+        result_row("c2", "bash", "ok"),
+        result_row("c3", "bash", "ok"),
+        result_row("c4", "bash", "ok"),
+        result_row("c5", "read", "ok"),
+        result_row("c6", "read", "ok"),
+    ];
+    let src = Scripted::at("/work/one", rows);
+    follow(&tmp.0, "/work/one", "s-live");
+    let board = Polls::new().publish(&src, &tmp.0, 1);
+    let conv = board["conversation"].as_array().unwrap();
+    assert_eq!(conv.len(), 2, "{board}");
+    let run = &conv[1];
+    assert_eq!(run["kind"], "tools");
+    assert_eq!(run["calls"], 6);
+    assert_eq!(run["thinking"], 12);
+    let by = run["by"].as_array().unwrap();
+    assert_eq!(
+        by.iter().find(|x| x["name"] == "bash").unwrap()["n"],
+        4,
+        "{by:?}"
+    );
+    assert_eq!(
+        by.iter().find(|x| x["name"] == "read").unwrap()["n"],
+        2,
+        "{by:?}"
+    );
+    let items = run["items"].as_array().unwrap();
+    assert_eq!(items.len(), 6);
+    for item in items {
+        let arg = item["arg"].as_str().unwrap();
+        assert!(!arg.contains("{\"command\""), "raw JSON leaked: {arg}");
+        assert!(!arg.starts_with('{'), "raw JSON leaked: {arg}");
+    }
+    let bash: Vec<&str> = items
+        .iter()
+        .filter(|i| i["name"] == "bash")
+        .map(|i| i["arg"].as_str().unwrap())
+        .collect();
+    assert!(bash[0].starts_with("sed -n '1,120p'"), "{bash:?}");
+    assert!(bash[1].starts_with("python3 - <<'PY'"), "{bash:?}");
+    assert!(bash[2].contains("ls -la"), "{bash:?}");
+}
+
+#[test]
+fn user_and_assistant_rows_keep_their_order() {
+    let tmp = TempDir::new("conv-order");
+    let rows = vec![
+        user_row("  first  "),
+        assistant_row(
+            "  answer one  ",
+            vec![call_row("c1", "read", r#"{"path":"a.rs"}"#)],
+        ),
+        result_row("c1", "read", "ok"),
+        reasoning_row("thinking"),
+        assistant_row("answer two", vec![]),
+        user_row("second"),
+        assistant_row("done", vec![]),
+    ];
+    let src = Scripted::at("/work/one", rows);
+    follow(&tmp.0, "/work/one", "s-live");
+    let board = Polls::new().publish(&src, &tmp.0, 1);
+    let conv = board["conversation"].as_array().unwrap();
+    let shape: Vec<(&str, &str)> = conv
+        .iter()
+        .map(|e| {
+            (
+                e["kind"].as_str().unwrap(),
+                e["text"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        vec![
+            ("user", "first"),
+            ("assistant", "answer one"),
+            ("tools", ""),
+            ("assistant", "answer two"),
+            ("user", "second"),
+            ("assistant", "done"),
+        ]
+    );
+}
+
+#[test]
+fn only_the_newest_tool_run_is_live() {
+    let tmp = TempDir::new("conv-live");
+    let mut rows = vec![user_row("go")];
+    for i in 0..11 {
+        rows.push(assistant_row(
+            "",
+            vec![call_row(
+                &format!("c{i}"),
+                "bash",
+                r#"{"command":"echo hi"}"#,
+            )],
+        ));
+    }
+    rows.push(assistant_row("done", vec![]));
+    let src = Scripted::at("/work/one", rows);
+    follow(&tmp.0, "/work/one", "s-live");
+    let polls = Polls::new();
+
+    let first = polls.publish(&src, &tmp.0, 1);
+    let conv = first["conversation"].as_array().unwrap();
+    assert_eq!(conv.last().unwrap()["kind"], "tools");
+    assert_eq!(conv.last().unwrap()["live"], json!(true));
+
+    let second = polls.publish(&src, &tmp.0, 2);
+    let conv = second["conversation"].as_array().unwrap();
+    assert_eq!(conv.last().unwrap()["kind"], "assistant");
+    assert!(
+        conv.iter().all(|e| e.get("live").is_none()),
+        "an older tool run stayed live: {conv:?}"
+    );
+    assert_eq!(
+        conv.iter().find(|e| e["kind"] == "tools").unwrap()["calls"],
+        11
+    );
+}
+
+#[test]
+fn bash_arguments_show_the_command_never_the_json_wrapper() {
+    assert_eq!(
+        conversation::short_arg(r#"{"command":"sed -n '1,120p' src/main.rs"}"#),
+        "sed -n '1,120p' src/main.rs"
+    );
+    assert_eq!(
+        conversation::short_arg(r#"{"path":"/home/dead/notes/a.md"}"#),
+        "/home/dead/notes/a.md"
+    );
+    let cut = format!(
+        r#"{{"command":"python3 - <<'PY'\np='x'\n{}"#,
+        "z".repeat(9000)
+    );
+    let arg = conversation::short_arg(&cut);
+    assert!(arg.starts_with("python3 - <<'PY'"), "{arg}");
+    assert!(!arg.contains("{\"command\""), "{arg}");
+    assert_eq!(conversation::thinking_lines(&"line\n".repeat(12)), 12);
+    assert_eq!(conversation::thinking_lines(&"x".repeat(81)), 2);
+}

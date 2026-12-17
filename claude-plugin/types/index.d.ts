@@ -20,12 +20,34 @@ export type Pkg = {
 /** What the pane knows: the packages, when it last asked, and why the last ask failed. */
 export type Board = { pkgs: Pkg[]; at: number; error: string | null }
 
+/** One tool call inside a folded run, as the bridge's conversation carries it. */
+export type ToolItem = { name: string; arg: string; state?: string; why?: string }
+
+/** How many calls of one tool a folded run made. */
+export type ByCount = { name: string; n: number }
+
+/** One conversation row the bridge folded: a prompt, assistant prose, or a run of tool and reasoning rows. */
+export type ConversationRow =
+  | { kind: 'user'; text: string }
+  | { kind: 'assistant'; text: string }
+  | {
+      kind: 'tools'
+      calls: number
+      by: ByCount[]
+      thinking: number
+      failed?: number
+      live?: boolean
+      items?: ToolItem[]
+    }
+
+export type ToolsRow = Extract<ConversationRow, { kind: 'tools' }>
+
 /**
  * What the bridge folds into `<data dir>/panes/<folder>.board.json` (R400): the answers these panes
- * used to ask for over the seat's own MCP connection, published as a file instead. `todos` and
- * `transcript` are those tools' own answers, absent when nothing asked for them; `said` is why the
- * bridge could not answer, and `unfollowed` the session it stopped folding - said once, and the
- * follow request that asked for it is gone by then. See `crates/bridge/src/panes.rs`.
+ * used to ask for over the seat's own MCP connection, published as a file instead. `todos`,
+ * `transcript` and `conversation` are absent when nothing asked for them; `said` is why the bridge
+ * could not answer, and `unfollowed` the session it stopped folding - said once, and the follow
+ * request that asked for it is gone by then. See `crates/bridge/src/panes.rs`.
  */
 export type BoardFile = {
   cwd: string
@@ -33,6 +55,7 @@ export type BoardFile = {
   sessions?: any[]
   todos?: any
   transcript?: any
+  conversation?: ConversationRow[]
   said?: string
   unfollowed?: string
 }
@@ -68,8 +91,8 @@ declare module 'claude-code' {
   }
 }
 
-/** One entry of a session's progress ring (`leticode_events`), as the tail draws it. */
-export type TailEntry = { cursor: number; kind: string; state?: string; name?: string; text?: string }
+/** One entry of the followed session's conversation, as the tail draws it. */
+export type TailEntry = ConversationRow
 
 /** The session the transcript pane follows, and what it has read of it so far. */
 export type Tail = {

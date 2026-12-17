@@ -30,6 +30,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+pub mod conversation;
+
 /// How often the bridge republishes, while a client is attached. The panes' own cadence before
 /// R400; what changes is that a tick costs the seat nothing.
 pub const PUBLISH_MS: u64 = 5_000;
@@ -109,6 +111,9 @@ struct Inner {
     /// The follow already reported as ended. Cleared when the request goes away, so a later follow
     /// of the same id - a real one, by a person - is answered again.
     said_gone: Option<String>,
+    /// The conversation folded from the rows read so far, kept here so the pane never appends the
+    /// same board batch twice.
+    conversation: conversation::Conversation,
 }
 
 impl Polls {
@@ -154,6 +159,7 @@ impl Polls {
                     if inner.following.as_deref() != Some(want.as_str()) {
                         inner.following = Some(want.clone());
                         inner.cursor = None;
+                        inner.conversation.reset();
                     }
                     let open = held
                         .iter()
@@ -173,6 +179,10 @@ impl Polls {
                         match src.transcript(&want, since, BATCH_ROWS) {
                             Some(rows) => {
                                 inner.cursor = Some(rows["next"].as_u64().unwrap_or(since));
+                                if let Some(raw) = rows["rows"].as_array() {
+                                    inner.conversation.apply(raw);
+                                }
+                                board["conversation"] = inner.conversation.to_json();
                                 board["transcript"] = rows;
                             }
                             // Refused between the list and the read: the row stays as it was and the
@@ -190,12 +200,14 @@ impl Polls {
                         inner.said_gone = Some(want.clone());
                         inner.following = None;
                         inner.cursor = None;
+                        inner.conversation.reset();
                         board["unfollowed"] = json!(want);
                         true
                     } else {
                         // Already said, and the request is still there: poll nothing, say nothing.
                         inner.following = None;
                         inner.cursor = None;
+                        inner.conversation.reset();
                         false
                     }
                 }
@@ -205,6 +217,7 @@ impl Polls {
                     inner.following = None;
                     inner.cursor = None;
                     inner.said_gone = None;
+                    inner.conversation.reset();
                     false
                 }
             }
@@ -307,7 +320,8 @@ impl Read for crate::tools::Bridge {
     }
 
     fn transcript(&self, session: &str, since: u64, limit: u64) -> Option<Value> {
-        self.transcript(session, Some(since), Some(limit), false)
+        // Reasoning rides the pane's read so the conversation can count thinking lines.
+        self.transcript(session, Some(since), Some(limit), true)
             .ok()
     }
 

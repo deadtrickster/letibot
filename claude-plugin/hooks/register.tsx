@@ -1,7 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Board, BoardFile, Job, Pkg, Run, SeatTodo, Tail, TailEntry } from '../types'
+import type { Board, BoardFile, Job, Pkg, Run, SeatTodo, Tail } from '../types'
+import { tailAfter, tailRows } from './transcript'
 
 const PANE = 'letibot-packages'
 /** How often a pane re-reads the bridge's board. A FILE read, so a tick costs the seat nothing.
@@ -12,8 +13,6 @@ const PANE = 'letibot-packages'
 const POLL_MS = 5000
 const RUNS_PANE = 'letibot-runs'
 const TAIL_PANE = 'letibot-tail'
-/** How many ring entries the tail keeps; the ring itself holds 500. */
-const TAIL_KEEP = 400
 /** The bridge's two files for this folder: the board it writes, and the follow request it DELETES
  * the first time that session is not held (`crates/bridge/src/panes.rs`). The bridge names them; a
  * pane finds its own by matching the `cwd` field inside and swaps the suffix for the follow, so the
@@ -51,8 +50,9 @@ let here: string | null = null
 async function cwdOf($: any): Promise<string> {
   if (here) return here
   const { stdout } = await $.process.run(['sh', '-c', 'pwd -P'])
-  here = stdout.trim()
-  return here
+  const got = stdout.trim()
+  here = got
+  return got
 }
 
 let boardFile: string | null = null
@@ -208,70 +208,35 @@ async function applyBoard($: any, b: BoardFile): Promise<void> {
   await applyTail($, b)
 }
 
-/** Arguments of a tool call as one short line: the path or command when there is one. */
-function argLine(raw: string): string {
-  try {
-    const a = JSON.parse(raw)
-    const v = a.path ?? a.command ?? a.cmd ?? a.pattern ?? a.query ?? a.url
-    if (typeof v === 'string') return v
-  } catch {
-    // not JSON: show it as it came
-  }
-  return raw
-}
-
 /**
  * Put the transcript the bridge folded into the follow pane: the operator's prompts, the model's
- * answers in full, and each tool call and outcome folded to one line. Reasoning is left out. New
- * rows scroll the tail to its end, like `tail -f`. Nothing is asked for here — the ask went in the
- * follow file, and the bridge answered it in the board.
+ * answers in full, and each stretch of tool calls and reasoning as one summary row. The bridge is
+ * the one source; a refresh REPLACES the rows so reading the same board twice cannot double them.
  */
 async function applyTail($: any, b: BoardFile): Promise<void> {
   const t = await read($, tail)
   if (!t.session) return
   // The bridge stopped folding this session and said so once: stop following, and say it too.
   if (b.unfollowed === t.session) {
-    await update($, tail, cur => ({
-      ...cur,
-      error: 'the session has ended; the bridge no longer folds its transcript',
-    }))
+    if (t.error !== 'the session has ended; the bridge no longer folds its transcript') {
+      await update($, tail, cur => ({
+        ...cur,
+        error: 'the session has ended; the bridge no longer folds its transcript',
+      }))
+    }
     return
   }
-  const tr = b.transcript
-  if (!tr) {
-    // A board with no transcript of ours: say what the bridge said rather than show nothing.
-    if (b.said) await update($, tail, cur => ({ ...cur, error: String(b.said) }))
+  const next = tailAfter(t, b)
+  if (!next) return
+  if (next.error) {
+    if (next.error !== t.error) await update($, tail, cur => (cur.session === t.session ? next : cur))
     return
   }
-  const fresh: TailEntry[] = []
-  for (const r of tr.rows ?? []) {
-    if (r.kind === 'user') fresh.push({ cursor: r.i, kind: 'user', text: r.text ?? '' })
-    else if (r.kind === 'assistant') {
-      if (r.text) fresh.push({ cursor: r.i, kind: 'message', text: r.text })
-      for (const c of r.calls ?? [])
-        fresh.push({ cursor: r.i + 0.5, kind: 'tool', name: c.name, text: argLine(c.arguments ?? '') })
-    } else if (r.kind === 'tool_result' && r.outcome !== 'ok')
-      fresh.push({
-        cursor: r.i,
-        kind: 'result',
-        name: r.name,
-        state: r.outcome,
-        text: (r.payload ?? '').split('\n')[0],
-      })
-  }
-  if (fresh.length === 0) return
-  await update($, tail, cur =>
-    cur.session !== t.session
-      ? cur
-      : {
-          ...cur,
-          entries: [...cur.entries, ...fresh].slice(-TAIL_KEEP),
-          next: tr.next ?? cur.next,
-          error: null,
-        },
-  )
-  void $.ui.scroll({ in: TAIL_PANE, to: 'end' })
+  const changed = JSON.stringify(next.entries) !== JSON.stringify(t.entries)
+  await update($, tail, cur => (cur.session === t.session ? next : cur))
+  if (changed) void $.ui.scroll({ in: TAIL_PANE, to: 'end' })
 }
+
 
 /** Follow a package's session in the tail pane. The ask is a file; the bridge does the reading. */
 async function follow($: any, p: Pkg): Promise<void> {
@@ -462,26 +427,23 @@ export const register: Register = on => {
     const { Box, Text } = $.ui.resolve(e)
     const t = await read($, tail)
     const width = Math.max(30, (e.viewport?.columns ?? 80) - 2)
+    const rows = tailRows(t.entries)
     return (
       <Box flexDirection="column">
         {!t.session && <Text dimColor>Click a package's name in the packages pane to follow it here.</Text>}
         {t.error && <Text color="red">{line(`transcript: ${t.error}`, width)}</Text>}
-        {t.entries.map(x =>
-          x.kind === 'message' ? (
-            <Box key={String(x.cursor)} marginTop={1}>
-              <Text wrap="wrap">{x.text ?? ''}</Text>
+        {rows.map((r, i) =>
+          r.kind === 'assistant' ? (
+            <Box key={`a-${i}`} marginTop={1}>
+              <Text wrap="wrap">{r.text}</Text>
             </Box>
-          ) : x.kind === 'user' ? (
-            <Box key={String(x.cursor)} marginTop={1}>
-              <Text color="cyan" wrap="wrap">{`› ${line(x.text ?? '', 4 * width)}`}</Text>
+          ) : r.kind === 'user' ? (
+            <Box key={`u-${i}`} marginTop={1}>
+              <Text color="cyan" wrap="wrap">{r.text}</Text>
             </Box>
-          ) : x.kind === 'tool' ? (
-            <Text key={String(x.cursor)} dimColor>
-              {line(`▸ ${x.name ?? ''}  ${x.text ?? ''}`, width)}
-            </Text>
           ) : (
-            <Text key={String(x.cursor)} color="red">
-              {line(`✗ ${x.name ?? ''} ${x.state ?? ''}  ${x.text ?? ''}`, width)}
+            <Text key={`c-${i}`} color={r.failed ? 'red' : undefined} dimColor={r.kind === 'summary' || !r.failed}>
+              {line(r.kind === 'call' ? `  ${r.text}` : r.text, width)}
             </Text>
           ),
         )}

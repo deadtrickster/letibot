@@ -341,14 +341,19 @@ else
 fi
 
 # The engine parses the hooks module the way `claude plugin validate` does; a module that does
-# not parse loads no hook at all, and only a box running the plugin would say so.
+# not parse loads no hook at all, and only a box running the plugin would say so. Its own test kit
+# runs the pane renderer's tests under `claude plugin test`.
 if command -v claude >/dev/null 2>&1; then
   said="$(claude plugin validate "$PLUGIN" 2>&1)"
   st=$?
   [ "$st" -eq 0 ] && note "the plugin validates, its hooks module included" ||
     fail "the plugin validates, its hooks module included" "exit $st: $said"
+  said="$(claude plugin test "$PLUGIN" 2>&1)"
+  st=$?
+  [ "$st" -eq 0 ] && note "the plugin's pane tests pass" ||
+    fail "the plugin's pane tests pass" "exit $st: $said"
 else
-  note "no claude on PATH: the plugin's validation was not run"
+  note "no claude on PATH: the plugin's validation and pane tests were not run"
 fi
 
 # ---------------------------------------------------------------------------------------
