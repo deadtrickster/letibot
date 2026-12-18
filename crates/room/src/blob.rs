@@ -2,7 +2,7 @@
 //! store and named by the sha256 of what they hold. No database and no index beyond a sidecar of
 //! metadata per blob: the id is the content, so a re-upload of the same bytes is the same blob.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::chat::Attachment;
@@ -29,6 +29,9 @@ pub const MIMES: [&str; 5] = [
     "image/webp",
     "text/plain",
 ];
+/// How many bytes of partial peer-sent blobs one store holds before dropping them: four
+/// messages' worth of the largest message, so a peer cannot make this box hold more.
+const PEER_PENDING_MAX: u64 = 64 * 1024 * 1024;
 
 /// The bytes the store answers one `get_blob` with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +48,18 @@ pub struct Part {
 /// interrupted upload is a file the next collection removes rather than a blob half the id of its own.
 pub struct Blobs {
     dir: PathBuf,
+    /// Chunks a peer sent that have not made a whole blob yet, by the id they will hash to.
+    pending: BTreeMap<String, Pending>,
+    /// The bytes those chunks hold now, against [`PEER_PENDING_MAX`].
+    pending_bytes: u64,
+}
+
+/// One blob a peer is sending, as its chunks arrive in any order.
+struct Pending {
+    name: String,
+    mime: String,
+    bytes: u64,
+    chunks: BTreeMap<u64, Vec<u8>>,
 }
 
 impl Blobs {
@@ -53,6 +68,8 @@ impl Blobs {
     pub fn open(dir: &Path) -> Blobs {
         Blobs {
             dir: dir.to_path_buf(),
+            pending: BTreeMap::new(),
+            pending_bytes: 0,
         }
     }
 
@@ -141,6 +158,102 @@ impl Blobs {
         })?;
         let _ = std::fs::write(self.meta(&id), sidecar(&attachment, now));
         staged.remove(&self.dir);
+        Ok(Some(attachment))
+    }
+
+    /// One chunk of a blob a peer sent for the message that names it. Chunks may arrive in any
+    /// order and a repeat replaces itself; the store answers the attachment once the bytes named
+    /// are all here and hash to `id`, so the far box holds the blob under the same hash as the
+    /// sender. A chunk that cannot be kept is refused rather than stored under a wrong name.
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_chunk(
+        &mut self,
+        id: &str,
+        name: &str,
+        mime: &str,
+        bytes: u64,
+        offset: u64,
+        data: &[u8],
+        now: u64,
+    ) -> Result<Option<Attachment>, Refused> {
+        if !is_id(id) {
+            return Err(Refused::UnknownBlob { id: id.to_string() });
+        }
+        if !MIMES.contains(&mime) {
+            return Err(Refused::BadMime {
+                mime: mime.to_string(),
+            });
+        }
+        if bytes > MAX_BLOB as u64 {
+            return Err(Refused::BlobTooLarge {
+                max: MAX_BLOB as u64,
+                got: bytes,
+            });
+        }
+        if data.len() > MAX_PART || offset.saturating_add(data.len() as u64) > bytes {
+            return Err(Refused::UnknownBlob { id: id.to_string() });
+        }
+        if self.pending_bytes > PEER_PENDING_MAX {
+            self.pending.clear();
+            self.pending_bytes = 0;
+            eprintln!(
+                "room: a peer sent more partial blob bytes than one link may hold; dropped what was unfinished"
+            );
+        }
+        let entry = self
+            .pending
+            .entry(id.to_string())
+            .or_insert_with(|| Pending {
+                name: name.to_string(),
+                mime: mime.to_string(),
+                bytes,
+                chunks: BTreeMap::new(),
+            });
+        entry.name = name.to_string();
+        entry.mime = mime.to_string();
+        entry.bytes = bytes;
+        let old = entry.chunks.insert(offset, data.to_vec());
+        let old_len = old.as_ref().map_or(0, |b| b.len() as u64);
+        self.pending_bytes = self
+            .pending_bytes
+            .saturating_sub(old_len)
+            .saturating_add(data.len() as u64);
+        // A whole blob is every byte from 0 up, with no gap and nothing past the end.
+        let mut expected = 0u64;
+        let mut whole = true;
+        for (at, chunk) in &entry.chunks {
+            if *at != expected {
+                whole = false;
+                break;
+            }
+            expected += chunk.len() as u64;
+        }
+        if !whole || expected != entry.bytes {
+            return Ok(None);
+        }
+        let done = self.pending.remove(id).expect("just inserted");
+        let total: u64 = done.chunks.values().map(|b| b.len() as u64).sum();
+        self.pending_bytes = self.pending_bytes.saturating_sub(total);
+        let whole: Vec<u8> = done.chunks.into_values().flatten().collect();
+        let got = hex(&sha(&whole));
+        if got != id {
+            return Err(Refused::UnknownBlob { id: id.to_string() });
+        }
+        let (w, h) = dimensions(&done.mime, &whole);
+        let attachment = Attachment {
+            id: id.to_string(),
+            mime: done.mime,
+            name: done.name,
+            bytes: whole.len() as u64,
+            w,
+            h,
+        };
+        std::fs::create_dir_all(&self.dir).ok();
+        std::fs::write(self.blob(id), &whole).map_err(|e| {
+            eprintln!("room: blob store {} not written ({e})", self.dir.display());
+            Refused::UnknownBlob { id: id.to_string() }
+        })?;
+        let _ = std::fs::write(self.meta(id), sidecar(&attachment, now));
         Ok(Some(attachment))
     }
 

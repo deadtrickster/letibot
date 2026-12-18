@@ -21,10 +21,10 @@ pub mod profile;
 mod run;
 
 pub use cookie::{Cookie, CookieError};
-pub use frame::{ConsentRow, PEER_PROTOCOL, PeerFrame};
+pub use frame::{BLOB_CHUNK, BlobChunk, ConsentRow, PEER_PROTOCOL, PeerFrame};
 pub use mesh::{Link, Mesh, PeerEvent, Tick};
 pub use profile::{Introductions, ProjectProfile, RepoIdentity, SeatProfile};
-pub use run::{Peer, PeerConfig, STOPPING, SeatsSink};
+pub use run::{BlobSink, Peer, PeerConfig, STOPPING, SeatsSink};
 
 /// The default group, port and tick, for a caller that wants to say what it changed.
 pub use announce::{BEACON, GROUP, PORT as GROUP_PORT};

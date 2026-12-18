@@ -23,6 +23,10 @@ pub const OLDEST_PEER: u16 = 1;
 /// memory, not saying anything.
 pub const MAX_LINE: usize = 128 * 1024;
 
+/// The bytes one [`PeerFrame::Blob`] chunk carries: 64 KiB raw is under 88 KiB of base64, so a
+/// frame stays well inside [`MAX_LINE`], and an 8 MiB blob is 128 frames.
+pub const BLOB_CHUNK: usize = 64 * 1024;
+
 /// One frame of a link.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -56,6 +60,20 @@ pub enum PeerFrame {
     Profiles { seats: Vec<SeatProfile> },
     /// A chat message for a seat on the far side: the only thing a link carries for delivery.
     Message { message: Message },
+    /// One chunk of a file the message after it names: a picture travels as its bytes, in parts
+    /// under one line's cap, before the line that refers to it.
+    Blob {
+        /// The sha256 hex the chunks assemble to: the id both boxes store it under.
+        id: String,
+        name: String,
+        mime: String,
+        /// The size of the whole blob, so the far box knows when its parts make it.
+        bytes: u64,
+        /// Where this chunk starts.
+        offset: u64,
+        /// Base64 of at most [`BLOB_CHUNK`] bytes.
+        data: String,
+    },
     /// A chat message addressed to a ROOM rather than to a seat - an announcement, which names the
     /// room and not anybody - so it crosses as itself and each box files it in its own copy of the
     /// room. Not a protocol change: a box that does not know the word skips the line, and an
@@ -78,6 +96,17 @@ pub struct ConsentRow {
     pub on: bool,
 }
 
+/// One decoded [`PeerFrame::Blob`] chunk, as the reader hands it to the coordinator's blob store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobChunk {
+    pub id: String,
+    pub name: String,
+    pub mime: String,
+    pub bytes: u64,
+    pub offset: u64,
+    pub data: Vec<u8>,
+}
+
 impl PeerFrame {
     /// The frame's own word on the wire, for a log line and for [`PeerFrame::of`].
     pub fn word(&self) -> &'static str {
@@ -90,6 +119,7 @@ impl PeerFrame {
             PeerFrame::Ping { .. } => "ping",
             PeerFrame::Profiles { .. } => "profiles",
             PeerFrame::Message { .. } => "message",
+            PeerFrame::Blob { .. } => "blob",
             PeerFrame::Broadcast { .. } => "broadcast",
             PeerFrame::Consents { .. } => "consents",
             PeerFrame::Bye { .. } => "bye",
@@ -174,6 +204,14 @@ mod tests {
             PeerFrame::Profiles { seats: Vec::new() },
             PeerFrame::Message {
                 message: a_message(),
+            },
+            PeerFrame::Blob {
+                id: "ab".repeat(32),
+                name: "shot.png".to_string(),
+                mime: "image/png".to_string(),
+                bytes: 1024,
+                offset: 0,
+                data: "AA==".to_string(),
             },
             PeerFrame::Broadcast {
                 message: a_message(),

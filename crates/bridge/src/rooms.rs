@@ -954,14 +954,15 @@ pub fn line(m: &Value) -> String {
         })
         .unwrap_or_default();
     let text = m["text"].as_str().unwrap_or("").lines().collect::<Vec<_>>();
-    format!(
+    let body = format!(
         "#{} [{}] {}{to}: {}{refs}{}",
         m["seq"],
         m["room"].as_str().unwrap_or("?"),
         m["author"].as_str().unwrap_or("?"),
         text.join("\n> "),
         claim_flags(m)
-    )
+    );
+    format!("{body}{}", attachment_lines(m))
 }
 
 /// The MCP channel notification for one message. `meta` keys are identifiers, as the channel
@@ -1086,7 +1087,87 @@ pub fn delivered(m: &Value, names_you: bool) -> String {
         text.push_str(&format!(" [+{cut} bytes]"));
     }
     let quoted: Vec<String> = text.lines().map(|l| format!("> {l}")).collect();
-    format!("{head}\n{}", quoted.join("\n"))
+    format!("{head}\n{}{}", quoted.join("\n"), attachment_lines(m))
+}
+
+/// The attachment lines a rendered message carries: where this box saved each file so a seat
+/// can open it by path, or why it is not here. A blob id alone is a door Claude Code cannot open.
+fn attachment_lines(m: &Value) -> String {
+    let mut out = String::new();
+    for a in m["attachments"].as_array().into_iter().flatten() {
+        let name = a["name"].as_str().unwrap_or("attachment");
+        if let Some(path) = a["path"].as_str() {
+            out.push_str(&format!("\n[attachment {name}: {path}]"));
+        } else if let Some(id) = a["id"].as_str() {
+            out.push_str(&format!(
+                "\n[attachment {name} (blob {id}): this box does not hold its bytes]"
+            ));
+        }
+    }
+    out
+}
+
+/// Is this a blob id the store may hold: the sha256 hex of some bytes, and nothing path-like.
+fn is_blob_id(id: &str) -> bool {
+    id.len() == 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn safe_file_name(name: &str) -> String {
+    let base = name.rsplit('/').next().unwrap_or(name).trim();
+    let cleaned: String = base
+        .chars()
+        .filter(|c| *c != '/' && *c != '\\' && *c != '\0')
+        .collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        "attachment".to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// The coordinator's blob store beside this link's socket: one file per sha256 it holds.
+fn attachment_copy(blob_dir: &Path, id: &str, name: &str) -> Option<PathBuf> {
+    if !is_blob_id(id) {
+        return None;
+    }
+    let dir = data_dir().join("room-attachments").join(id);
+    let file = dir.join(safe_file_name(name));
+    if file.is_file() {
+        return Some(file);
+    }
+    let src = blob_dir.join(id);
+    if !src.is_file() {
+        return None;
+    }
+    std::fs::create_dir_all(&dir).ok()?;
+    if std::fs::hard_link(&src, &file).is_err() {
+        std::fs::copy(&src, &file).ok()?;
+    }
+    Some(file)
+}
+
+/// Give every attachment of a message its local path on this box, so the rendered line names a
+/// file the seat can Read instead of a blob id. The server's bytes stay as they came.
+fn localize_attachments(blob_dir: &Path, mut m: Value) -> Value {
+    let Some(rows) = m.get_mut("attachments").and_then(Value::as_array_mut) else {
+        return m;
+    };
+    for a in rows {
+        if a.get("path").is_some() {
+            continue;
+        }
+        let Some(id) = a["id"].as_str().map(str::to_string) else {
+            continue;
+        };
+        let name = a["name"].as_str().unwrap_or("attachment").to_string();
+        if let Some(path) = attachment_copy(blob_dir, &id, &name) {
+            a["path"] = json!(path.display().to_string());
+        }
+    }
+    m
 }
 
 /// What a DM from an agent carries when it wakes its reader; the daemon's seats use the same cap.
@@ -1337,6 +1418,11 @@ impl RoomLink {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .is_some()
+    }
+
+    /// The blob store beside this link's coordinator socket, where each file is kept by hash.
+    pub fn blob_store(&self) -> PathBuf {
+        self.inner.path.with_extension("blobs")
     }
 
     /// Hear pushed chat on the reader thread: the message and the coordinator's `names_you`.
@@ -1787,6 +1873,8 @@ impl RoomLink {
     /// `true` when this call handed `m` over and moved the mark. An `owed` message stays pending
     /// until the model shows it saw it.
     fn deliver_once(&self, m: &Value, names_you: bool, owed: bool, deliver: &Deliver) -> bool {
+        let enriched = localize_attachments(&self.blob_store(), m.clone());
+        let m = &enriched;
         // A join digest carries the next unused seq, not its own: marking it would drop that row.
         if is_digest(m) {
             return deliver(m, names_you);
@@ -1948,6 +2036,8 @@ impl RoomLink {
     /// A row the stream missed while it was down goes to the watchers too: an operator's verdict
     /// said during a redial is otherwise read by the model and never by the relay.
     fn replay(&self, m: &Value, deliver: &Deliver) {
+        let enriched = localize_attachments(&self.blob_store(), m.clone());
+        let m = &enriched;
         // An inbox row carries no `names_you`: the row is what this seat's cursor held, and whether
         // it names the seat is read off its own fields, as the sentence beside it reads them.
         if !self.deliver_once(m, names_you(m, &handle()), true, deliver) {
@@ -2434,6 +2524,11 @@ pub fn tool_list() -> Vec<Value> {
                     "to": { "type": "string" },
                     "text": { "type": "string" },
                     "thread": { "type": "integer" },
+                    "attachments": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Up to 4 paths in this working folder, 8 MiB each: png, jpeg, gif, webp or text."
+                    },
                     "kind": {
                         "type": "string",
                         "enum": ["post", "fyi", "ask", "decision"],
@@ -2620,7 +2715,12 @@ fn upload(
         let raw = p
             .as_str()
             .ok_or("`attachments` must be an array of file paths")?;
-        let full = root.join(raw);
+        let named = Path::new(raw);
+        let full = if named.is_absolute() {
+            named.to_path_buf()
+        } else {
+            root.join(named)
+        };
         let full = full.canonicalize().unwrap_or(full);
         if !full.starts_with(&root) {
             return Err(format!(
@@ -2695,7 +2795,18 @@ fn upload(
     Ok(out)
 }
 
-fn with_lines(mut reply: Value) -> Value {
+fn with_lines(link: &RoomLink, mut reply: Value) -> Value {
+    let blobs = link.blob_store();
+    if let Some(rows) = reply.get_mut("rows").and_then(Value::as_array_mut) {
+        for row in rows.iter_mut() {
+            let was = std::mem::take(row);
+            *row = localize_attachments(&blobs, was);
+        }
+    }
+    if let Some(message) = reply.get_mut("message").filter(|v| v.is_object()) {
+        let was = std::mem::take(message);
+        *message = localize_attachments(&blobs, was);
+    }
     // An ask is not a message, so it has its own line: the number, who it is with, the words and
     // what became of it - one line a model reads without holding two halves in its head.
     let ask_line = |a: &Value, mine: bool| {
@@ -2827,7 +2938,7 @@ fn dispatch(link: &RoomLink, name: &str, args: &Value, workspace: &Path) -> Resu
             if let Some(n) = arg_opt_u64(args, "thread")? {
                 f["thread"] = json!(n);
             }
-            link.request(&f).map(with_lines)
+            link.request(&f).map(|v| with_lines(link, v))
         }
         "room_say" => {
             let files = upload(link, args, workspace)?;
@@ -2896,11 +3007,14 @@ fn dispatch(link: &RoomLink, name: &str, args: &Value, workspace: &Path) -> Resu
                         .to_string(),
                 );
             }
-            link.request(&f).map(with_lines)
+            link.request(&f).map(|v| with_lines(link, v))
         }
         "room_dm" => {
             // A dm frame has no kind; one that carries a kind is a `say` with `to`, which the
-            // room stores in the same dm channel.
+            // room stores in the same dm channel. Files ride both the way a `say` carries them.
+            let files = upload(link, args, workspace)?;
+            let text =
+                letibot_tools::builtins::room::referenced(arg_str(args, "text")?.trim(), &files);
             let kind = arg_opt_str(args, "kind")?.unwrap_or_default();
             let mut f = match kind.trim() {
                 "" | "post" => json!({ "type": "dm" }),
@@ -2914,7 +3028,15 @@ fn dispatch(link: &RoomLink, name: &str, args: &Value, workspace: &Path) -> Resu
             };
             f["id"] = json!(link.id());
             f["to"] = json!(arg_str(args, "to")?);
-            f["text"] = json!(arg_str(args, "text")?);
+            f["text"] = json!(text);
+            if !files.is_empty() {
+                f["attachments"] = json!(
+                    files
+                        .iter()
+                        .map(|(id, _)| id.clone())
+                        .collect::<Vec<String>>()
+                );
+            }
             if let Some(n) = arg_opt_u64(args, "thread")? {
                 f["thread"] = json!(n);
             }
@@ -2970,11 +3092,13 @@ fn dispatch(link: &RoomLink, name: &str, args: &Value, workspace: &Path) -> Resu
                 }
                 None => {}
             }
-            link.request(&frame).map(with_lines)
+            link.request(&frame).map(|v| with_lines(link, v))
         }
         // An ask belongs to the connection that speaks for this handle: the room refuses a reply
         // from anybody but the target, so these three go over this seat's own connection.
-        "room_asks" => link.request(&json!({ "type": "asks" })).map(with_lines),
+        "room_asks" => link
+            .request(&json!({ "type": "asks" }))
+            .map(|v| with_lines(link, v)),
         "room_answer" => link
             .request(&json!({
                 "type": "reply",
@@ -2982,7 +3106,7 @@ fn dispatch(link: &RoomLink, name: &str, args: &Value, workspace: &Path) -> Resu
                 "ask": arg_opt_u64(args, "ask")?.ok_or("`ask` is required")?,
                 "text": arg_str(args, "text")?
             }))
-            .map(with_lines),
+            .map(|v| with_lines(link, v)),
         "room_decline" => link
             .request(&json!({
                 "type": "decline",
@@ -2990,7 +3114,7 @@ fn dispatch(link: &RoomLink, name: &str, args: &Value, workspace: &Path) -> Resu
                 "ask": arg_opt_u64(args, "ask")?.ok_or("`ask` is required")?,
                 "text": arg_str(args, "text")?
             }))
-            .map(with_lines),
+            .map(|v| with_lines(link, v)),
         "room_inbox" => {
             let attention = match arg_opt_str(args, "attention")? {
                 Some(a) => Attention::parse(&a)?,
@@ -3015,7 +3139,7 @@ fn dispatch(link: &RoomLink, name: &str, args: &Value, workspace: &Path) -> Resu
                     reply["acked"] = acked["cursor"].clone();
                 }
             }
-            Ok(with_lines(reply))
+            Ok(with_lines(link, reply))
         }
         other => Err(format!("`{other}` is not a room tool")),
     }
@@ -3071,9 +3195,11 @@ pub fn wait_marked(
         return (CHANNEL_DELIVERS, String::new());
     }
     let (tx, rx) = mpsc::channel::<Value>();
+    let blobs = link.blob_store();
     link.on_chat(Arc::new(move |m, names_you| {
-        if attention.passes(m, names_you) {
-            let _ = tx.send(m.clone());
+        let m = localize_attachments(&blobs, m.clone());
+        if attention.passes(&m, names_you) {
+            let _ = tx.send(m);
         }
     }));
     loop {

@@ -607,6 +607,14 @@ impl Server {
                 }
             }));
         }
+        {
+            let weak = Arc::downgrade(&self.inner);
+            peer.on_blob(Arc::new(move |chunk| {
+                if let Some(inner) = weak.upgrade() {
+                    Server { inner }.accept_peer_blob(chunk);
+                }
+            }));
+        }
         *self.inner.peer.lock().expect("the peer lock") = Some(peer);
         let server = self.clone();
         std::thread::spawn(move || {
@@ -770,6 +778,24 @@ impl Server {
             .peer_announced(host, seats, now_ms());
     }
 
+    /// One chunk of a file a peer sent: staged in this box's blob store, and complete when the
+    /// chunks hash to the id the message names.
+    fn accept_peer_blob(&self, chunk: crate::peer::BlobChunk) {
+        let now = now_ms();
+        let stored = self.inner.blobs.lock().expect("the blob lock").put_chunk(
+            &chunk.id,
+            &chunk.name,
+            &chunk.mime,
+            chunk.bytes,
+            chunk.offset,
+            &chunk.data,
+            now,
+        );
+        if let Err(why) = stored {
+            eprintln!("room: a blob chunk from a peer was refused ({why})");
+        }
+    }
+
     /// A peer seat whose repository is one of this box's lands in that project's room, once: the
     /// line says who it now shares the room with and what it is on, and neither side is asked.
     fn introduce(&self, seats: &[SeatProfile]) {
@@ -877,8 +903,9 @@ impl Server {
         }
         let request = format!("peer:{}:{}", message.author, message.seq);
         let now = now_ms();
-        // The attachments stay on the box that holds their bytes: a blob id means nothing here,
-        // and a message whose pictures are missing is better than one that cannot be read at all.
+        // The bytes came over the link ahead of the line; whatever this box holds of them goes on
+        // the message, and one it does not hold is named in the words rather than dropped.
+        let (attachments, text) = self.remote_attachments(&text, &message.attachments);
         let response = self.append_and_push(
             &request,
             &message.room,
@@ -887,7 +914,7 @@ impl Server {
             to_id.as_ref().map(|_| name),
             None,
             message.refs.clone(),
-            Vec::new(),
+            attachments,
             &text,
             now,
         );
@@ -937,8 +964,7 @@ impl Server {
     fn accept_broadcast(&self, message: chat::Message) {
         let request = format!("peer:{}:{}", message.author, message.seq);
         let (text, _) = self.localize_named_mentions(&message.text, &message.room);
-        // The attachments stay on the box that holds their bytes, for the reason
-        // [`Self::accept_remote`] gives.
+        let (attachments, text) = self.remote_attachments(&text, &message.attachments);
         let response = self.append_and_push(
             &request,
             &message.room,
@@ -947,7 +973,7 @@ impl Server {
             None,
             None,
             message.refs.clone(),
-            Vec::new(),
+            attachments,
             &text,
             now_ms(),
         );
@@ -998,15 +1024,19 @@ impl Server {
         if let Some(id) = message.to.as_deref().and_then(crate::SeatId::parse) {
             if id.host() != host {
                 let dest = id.host().to_string();
+                let Some(with) = self.ship_blobs(&peer, &dest, &shipped) else {
+                    self.hold_remote(&dest, shipped);
+                    return Vec::new();
+                };
                 if peer.ship(
                     &dest,
                     PeerFrame::Message {
-                        message: shipped.clone(),
+                        message: with.clone(),
                     },
                 ) {
                     return vec![id.to_string()];
                 }
-                self.hold_remote(&dest, shipped);
+                self.hold_remote(&dest, with);
             }
             return Vec::new();
         }
@@ -1027,18 +1057,147 @@ impl Server {
         }
         let mut woke = Vec::new();
         for (dest, ids) in hosts {
+            let Some(with) = self.ship_blobs(&peer, &dest, &shipped) else {
+                self.hold_remote(&dest, shipped.clone());
+                continue;
+            };
             if peer.ship(
                 &dest,
                 PeerFrame::Message {
-                    message: shipped.clone(),
+                    message: with.clone(),
                 },
             ) {
                 woke.extend(ids);
             } else {
-                self.hold_remote(&dest, shipped.clone());
+                self.hold_remote(&dest, with);
             }
         }
         woke
+    }
+
+    /// Carry the blobs one line names over `host`'s link before the line itself, answering the
+    /// message as that box can file it. An attachment whose bytes are not in this box's store is
+    /// left off and named in the words; a link that refuses a frame answers `None`, and the line
+    /// is held for a later try.
+    fn ship_blobs(
+        &self,
+        peer: &Peer,
+        host: &str,
+        message: &chat::Message,
+    ) -> Option<chat::Message> {
+        if message.attachments.is_empty() {
+            return Some(message.clone());
+        }
+        let mut with = message.clone();
+        let mut kept = Vec::new();
+        let mut lost: Vec<(String, String)> = Vec::new();
+        for a in &message.attachments {
+            let stored = { self.inner.blobs.lock().expect("the blob lock").get(&a.id) };
+            let Some(stored) = stored else {
+                lost.push((a.name.clone(), a.id.clone()));
+                continue;
+            };
+            let mut offset = 0u64;
+            let mut sent = false;
+            loop {
+                let part = {
+                    self.inner
+                        .blobs
+                        .lock()
+                        .expect("the blob lock")
+                        .read(&stored.id, offset)
+                };
+                let Ok(part) = part else { break };
+                // A store read is 512 KiB and a link frame is smaller: each piece is one frame.
+                let pieces: Vec<&[u8]> = if part.data.is_empty() {
+                    vec![&[]]
+                } else {
+                    part.data.chunks(crate::peer::BLOB_CHUNK).collect()
+                };
+                let mut at = part.offset;
+                for piece in pieces {
+                    let frame = PeerFrame::Blob {
+                        id: stored.id.clone(),
+                        name: stored.name.clone(),
+                        mime: stored.mime.clone(),
+                        bytes: stored.bytes,
+                        offset: at,
+                        data: crate::blob::encode_base64(piece),
+                    };
+                    if !peer.ship(host, frame) {
+                        return None;
+                    }
+                    at += piece.len() as u64;
+                }
+                if part.last {
+                    sent = true;
+                    break;
+                }
+                if at <= offset {
+                    break;
+                }
+                offset = at;
+            }
+            if sent {
+                kept.push(stored);
+            } else {
+                lost.push((stored.name, stored.id));
+            }
+        }
+        with.attachments = kept;
+        if !lost.is_empty() {
+            let note = lost
+                .iter()
+                .map(|(name, id)| {
+                    format!(
+                        "[attachment {name} (blob {id}) did not cross: this box does not hold its bytes]"
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            with.text = note_on_text(&with.text, &note);
+        }
+        Some(with)
+    }
+
+    /// The attachments a line that came over a link can keep here, from this box's own blob
+    /// store: one the store does not hold is left off and named in the text rather than the line
+    /// being read as if the picture were there.
+    fn remote_attachments(
+        &self,
+        text: &str,
+        offered: &[chat::Attachment],
+    ) -> (Vec<chat::Attachment>, String) {
+        if offered.is_empty() {
+            return (Vec::new(), text.to_string());
+        }
+        let blobs = self.inner.blobs.lock().expect("the blob lock");
+        let mut kept = Vec::new();
+        let mut lost = Vec::new();
+        for (nth, a) in offered.iter().enumerate() {
+            if nth >= chat::MAX_ATTACHMENTS {
+                lost.push(format!(
+                    "[attachment {} (blob {}) did not cross: a message carries at most {}]",
+                    a.name,
+                    a.id,
+                    chat::MAX_ATTACHMENTS
+                ));
+                continue;
+            }
+            match blobs.get(&a.id) {
+                Some(stored) => kept.push(stored),
+                None => lost.push(format!(
+                    "[attachment {} (blob {}) did not cross: this box does not hold its bytes]",
+                    a.name, a.id
+                )),
+            }
+        }
+        drop(blobs);
+        if lost.is_empty() {
+            return (kept, text.to_string());
+        }
+        let note = lost.join("\n");
+        (kept, note_on_text(text, &note))
     }
 
     /// Keep a line owed to an away box, in order, until its link comes back.
@@ -1080,12 +1239,14 @@ impl Server {
             shipped.author = author;
         }
         for host in peer.up() {
-            if !peer.ship(
-                &host,
-                PeerFrame::Broadcast {
-                    message: shipped.clone(),
-                },
-            ) {
+            let Some(with) = self.ship_blobs(&peer, &host, &shipped) else {
+                eprintln!(
+                    "room: {host}'s link is down, so the announcement did not cross to it - what \
+                     it shares is the room, and this box could not say so"
+                );
+                continue;
+            };
+            if !peer.ship(&host, PeerFrame::Broadcast { message: with }) {
                 eprintln!(
                     "room: {host}'s link is down, so the announcement did not cross to it - what \
                      it shares is the room, and this box could not say so"
@@ -5318,12 +5479,11 @@ impl Server {
         let mut went = 0;
         let mut short = 0;
         for message in &rows {
-            if !peer.ship(
-                host,
-                crate::peer::PeerFrame::Message {
-                    message: message.clone(),
-                },
-            ) {
+            let Some(with) = self.ship_blobs(&peer, host, message) else {
+                short = rows.len() - went;
+                break;
+            };
+            if !peer.ship(host, crate::peer::PeerFrame::Message { message: with }) {
                 short = rows.len() - went;
                 break;
             }
@@ -7784,6 +7944,22 @@ fn remote_names(seat: &SeatProfile) -> SeatNames {
         "",
         true,
     )
+}
+
+/// A line with a note about what did not cross appended, kept under the room's text cap by
+/// shortening the words, never the note: the reader has to be told what is missing.
+fn note_on_text(text: &str, note: &str) -> String {
+    let text = text.trim_end();
+    let joined = format!("{text}\n{note}");
+    if joined.len() <= chat::MAX_TEXT {
+        return joined;
+    }
+    let room = chat::MAX_TEXT.saturating_sub(note.len() + 1);
+    let mut cut = room.min(text.len());
+    while cut > 0 && !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}\n{note}", &text[..cut])
 }
 
 /// `text` with the whole-word `@from` mentions made `@to`.

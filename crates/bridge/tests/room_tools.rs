@@ -230,6 +230,39 @@ impl Fake {
         m
     }
 
+    /// A message with attachments as the coordinator stored them, pushed to every live connection.
+    fn push_with_attachments(
+        &self,
+        author: &str,
+        kind: &str,
+        room: &str,
+        to: Option<&str>,
+        text: &str,
+        attachments: Vec<Value>,
+    ) -> Value {
+        let m = {
+            let mut log = self.log.lock().unwrap();
+            let m = json!({"seq": log.len() as u64 + 1, "ts": 0, "room": room,
+                "author": author, "kind": kind, "to": to, "thread": null,
+                "refs": [], "text": text, "attachments": attachments});
+            log.push(m.clone());
+            m
+        };
+        let names = to == Some("claude-code") || text.contains("@claude-code");
+        let frame = json!({"type": "chat", "message": m, "names_you": names});
+        let conns: Vec<Arc<Conn>> = self.conns.lock().unwrap().clone();
+        let mut took = false;
+        for c in &conns {
+            took |= c.deliver(&frame);
+        }
+        if took {
+            let seq = m["seq"].as_u64().unwrap_or(0);
+            let mut seen = self.seen.lock().unwrap();
+            *seen = (*seen).max(seq);
+        }
+        m
+    }
+
     /// The coordinator hangs up, then logs a message a connected bridge would have been pushed. One
     /// step because every `inbox` answer waits on the log, so a redial cannot fall between them and
     /// miss the row.
@@ -660,6 +693,94 @@ fn room_say_uploads_a_picture_and_references_it() {
         before,
         "nothing was uploaded"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `room_dm` carries files exactly as `room_say` does: the frame names the uploaded blob and the
+/// words reference it, so a private message can carry a screenshot too.
+#[test]
+fn room_dm_uploads_a_picture_and_references_it() {
+    let fake = Fake::start("dm-attach");
+    let link = RoomLink::at(&fake.path);
+    let dir = letibot_sessionlog::testing::scratch_root().join(format!(
+        "room-dm-attach-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let seat = dir.join("seat");
+    std::fs::create_dir_all(seat.join("shots")).unwrap();
+    std::fs::write(seat.join("shots/shot.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+
+    let said = rooms::call_in(
+        &link,
+        "room_dm",
+        &json!({"to": "claude-code", "text": "look at this", "attachments": ["shots/shot.png"]}),
+        &seat,
+    )
+    .expect("the dm");
+    let puts = fake.frames("put_blob");
+    assert_eq!(puts.len(), 1, "one file, one upload: {puts:?}");
+    let id = said["message"]["attachments"][0]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the dm names its picture: {said}"))
+        .to_string();
+    let dm = fake.frames("dm");
+    assert_eq!(dm.len(), 1, "the dm frame: {dm:?}");
+    assert_eq!(dm[0]["attachments"], json!([id]), "the dm names the blob");
+    let text = said["message"]["text"].as_str().unwrap_or("");
+    assert!(text.contains(&format!("![shot.png](blob:{id})")), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A seat names a file it can read, relative to its working folder or by its full path: both
+/// resolve inside that folder, and a path outside it is refused either way.
+#[test]
+fn room_say_accepts_a_relative_or_absolute_path_inside_the_folder() {
+    let fake = Fake::start("attach-both");
+    let link = RoomLink::at(&fake.path);
+    let dir = letibot_sessionlog::testing::scratch_root().join(format!(
+        "room-attach-both-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let seat = dir.join("seat");
+    std::fs::create_dir_all(seat.join("shots")).unwrap();
+    let shot = seat.join("shots/shot.png");
+    std::fs::write(&shot, b"\x89PNG\r\n\x1a\n").unwrap();
+
+    rooms::call_in(
+        &link,
+        "room_say",
+        &json!({"text": "relative", "attachments": ["shots/shot.png"]}),
+        &seat,
+    )
+    .expect("a relative path in the folder");
+    rooms::call_in(
+        &link,
+        "room_say",
+        &json!({"text": "absolute", "attachments": [shot.to_string_lossy()]}),
+        &seat,
+    )
+    .expect("an absolute path in the folder");
+    assert_eq!(fake.frames("put_blob").len(), 2, "both uploaded the bytes");
+
+    let outside = dir.join("outside.png");
+    std::fs::write(&outside, b"x").unwrap();
+    let why = rooms::call_in(
+        &link,
+        "room_say",
+        &json!({"text": "sneaky", "attachments": [outside.to_string_lossy()]}),
+        &seat,
+    )
+    .expect_err("a path outside the folder is refused");
+    assert!(why.contains("outside"), "{why}");
+    assert_eq!(fake.frames("put_blob").len(), 2, "nothing was uploaded");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1512,4 +1633,52 @@ fn every_frame_the_bridge_sends_is_a_room_request() {
             decoded.err()
         );
     }
+}
+
+/// A message with an attachment shows the seat a local file path it can Read - in `room_read`, in
+/// `room_inbox` and in the channel event - with the very bytes the far box stored.
+#[test]
+fn an_attachment_renders_as_a_local_path_a_seat_can_read() {
+    let fake = Fake::start("attach-path");
+    let id = "a".repeat(64);
+    let bytes = b"\x89PNG\r\n\x1a\nattachment bytes";
+    let blob_dir = fake.path.with_extension("blobs");
+    std::fs::create_dir_all(&blob_dir).unwrap();
+    std::fs::write(blob_dir.join(&id), bytes).unwrap();
+    let bridge = Bridge::with_room_socket(&fake.path).streaming_rooms();
+    let (_, notes) = with_client(&bridge, |input, out| {
+        input.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+        wait_until(|| !fake.conns.lock().unwrap().is_empty());
+        fake.push_with_attachments(
+            "s-a",
+            "session",
+            "dm",
+            Some("claude-code"),
+            "look at this",
+            vec![json!({"id": id, "mime": "image/png", "name": "shot.png",
+                "bytes": bytes.len()})],
+        );
+        wait_until(|| out.notifications().len() == 1);
+        out.notifications()
+    });
+    let content = notes[0]["params"]["content"].as_str().unwrap();
+    let prefix = "[attachment shot.png: ";
+    let start = content
+        .find(prefix)
+        .unwrap_or_else(|| panic!("the channel event names no path: {content}"))
+        + prefix.len();
+    let end = content[start..].find(']').unwrap() + start;
+    let path = &content[start..end];
+    assert_eq!(
+        std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}")),
+        bytes,
+        "the seat can open the attachment by the path it was shown"
+    );
+
+    let read = rooms::call(bridge.rooms(), "room_read", &json!({"room": "dm"})).unwrap();
+    let line = read["lines"][0].as_str().unwrap();
+    assert!(line.contains(prefix), "room_read names the path: {line}");
+    let inbox = rooms::call(bridge.rooms(), "room_inbox", &json!({"attention": "to_me"})).unwrap();
+    let line = inbox["lines"][0].as_str().unwrap();
+    assert!(line.contains(prefix), "room_inbox names the path: {line}");
 }

@@ -1111,6 +1111,56 @@ fn a_box_that_comes_back_is_sent_the_lines_kept_for_it_in_order() {
     );
 }
 
+/// A line whose file this box no longer holds still crosses, and says in its own words what did
+/// not travel: a reader is never shown a message that silently lost its picture.
+#[test]
+fn a_blob_this_box_lost_is_named_in_the_line_rather_than_dropped_silently() {
+    let a = a_box_with_an_away_peer("away-lost-blob");
+    let sender = a.seat("s-a1");
+    let png = b"\x89PNG\r\n\x1a\nlost bytes";
+    let blob = match sender.call(Request::PutBlob {
+        upload: "lost".into(),
+        name: "shot.png".into(),
+        mime: "image/png".into(),
+        part: 0,
+        last: true,
+        data: letibot_room::blob::encode_base64(png),
+    }) {
+        Response::Blob {
+            attachment: Some(blob),
+        } => blob,
+        other => panic!("the upload did not finish: {other:?}"),
+    };
+    match sender.call(Request::Dm {
+        id: "lost-1".into(),
+        to: "lab2/s-b1".into(),
+        text: format!("look ![shot.png](blob:{})", blob.id),
+        thread: None,
+        attachments: vec![blob.id.clone()],
+    }) {
+        Response::Said { .. } => {}
+        other => panic!("the dm was refused: {other:?}"),
+    }
+    assert_eq!(a.server.held_away(), vec![("lab2".to_string(), 1)]);
+    // The store loses the bytes before the link comes back.
+    let stored = a
+        .dir
+        .join("room.sock")
+        .with_extension("blobs")
+        .join(&blob.id);
+    std::fs::remove_file(&stored).expect("the blob file to remove");
+
+    let mut back = FakeBox::up(a.peer.addr(), "lab2", &Cookie::of(COOKIE));
+    wait_until("the box that came back to link", || a.peer.alive("lab2"));
+    let line = back.next_message(10_000).expect("the held line");
+    assert!(line.attachments.is_empty(), "no bytes, no attachment");
+    assert!(
+        line.text.contains("shot.png") && line.text.contains("did not cross"),
+        "the line says the picture did not travel: {:?}",
+        line.text
+    );
+}
+
 /// The queue is bounded: past the bound the OLDEST goes, stated on the log, so a box that is away
 /// for a week does not grow this one's heap without end.
 #[test]
@@ -1819,6 +1869,105 @@ fn an_unknown_mention_is_named_in_the_result_with_the_nearest_roster_name() {
         ),
         other => panic!("a wrong box did not post: {other:?}"),
     }
+}
+
+/// A picture sent to a seat on the other box crosses the link as bytes: the far box stores
+/// them under the same content hash and files the message WITH its attachment, so a reader
+/// there opens the very bytes the sender had.
+#[test]
+fn a_picture_crosses_a_link_and_lands_in_the_far_blob_store() {
+    let identity = an_identity("6666cccc5555");
+    let (a, b) = two_boxes("picture-crosses", &identity, &identity, (true, true));
+    let sender = a.seat("s-a1");
+    let target = b.seat("s-b1");
+    b.publishes(
+        SeatProfile::new(
+            "lab2/s-b1",
+            &RepoIdentity::named(&identity),
+            "main",
+            "the gate",
+        )
+        .with_nick("arangodb-claude")
+        .with_handle("arangodb-claude"),
+    );
+    wait_until("the far seat to be announced", || {
+        a.peer.seat("lab2/s-b1").is_some()
+    });
+
+    // A real PNG header plus enough bytes to be a picture and to need several link chunks.
+    let mut png: Vec<u8> =
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x02\x00\x00\x00\x02\x08\x06\x00\x00\x00"
+            .to_vec();
+    png.extend((0..150_000u32).map(|n| (n % 251) as u8));
+    let blob = match sender.call(Request::PutBlob {
+        upload: "r605".into(),
+        name: "shot.png".into(),
+        mime: "image/png".into(),
+        part: 0,
+        last: true,
+        data: letibot_room::blob::encode_base64(&png),
+    }) {
+        Response::Blob {
+            attachment: Some(blob),
+        } => blob,
+        other => panic!("the upload did not finish: {other:?}"),
+    };
+    assert_eq!(blob.bytes, png.len() as u64);
+
+    match sender.call(Request::Say {
+        id: "pic1".into(),
+        room: HOST_ROOM.into(),
+        text: format!("look ![shot.png](blob:{})", blob.id),
+        to: Some("lab2/s-b1".into()),
+        thread: None,
+        refs: Vec::new(),
+        attachments: vec![blob.id.clone()],
+        kind: Default::default(),
+    }) {
+        Response::Said { message, .. } => assert_eq!(message.attachments, vec![blob.clone()]),
+        other => panic!("the say with a picture was refused: {other:?}"),
+    }
+
+    let pushed = target.pushed(5_000);
+    let arrived = pushed
+        .iter()
+        .find(|m| m.text.contains("look"))
+        .unwrap_or_else(|| panic!("the far seat was pushed nothing: {pushed:?}"));
+    assert_eq!(
+        arrived.attachments,
+        vec![blob.clone()],
+        "the far message keeps its attachment"
+    );
+    let stored = b
+        .dir
+        .join("room.sock")
+        .with_extension("blobs")
+        .join(&blob.id);
+    assert_eq!(
+        std::fs::read(&stored).unwrap_or_else(|e| panic!("{}: {e}", stored.display())),
+        png,
+        "the far box stored the very bytes under the same hash"
+    );
+    let read = target.call(Request::Read {
+        room: letibot_room::DM_ROOM.into(),
+        since: 0,
+        last: Some(10),
+        thread: None,
+        before: None,
+    });
+    let Response::History(history) = read else {
+        panic!("a read answered something else: {read:?}");
+    };
+    let row = history
+        .rows
+        .iter()
+        .find(|m| m.text.contains("look"))
+        .expect("the line is in the far box's history");
+    assert_eq!(
+        row.attachments,
+        vec![blob],
+        "a read on the far box names it"
+    );
 }
 
 /// `room_say room=host to=<far id>` reaches the far seat like a dm does, and never calls the id a

@@ -17,7 +17,7 @@ use std::time::Duration;
 use crate::peer::announce::{self, Beacon};
 use crate::peer::beacon::{Asked, BeaconSocket, Cadence, Sockets, Watch};
 use crate::peer::cookie::Cookie;
-use crate::peer::frame::{MAX_LINE, PEER_PROTOCOL, PeerFrame};
+use crate::peer::frame::{BlobChunk, MAX_LINE, PEER_PROTOCOL, PeerFrame};
 use crate::peer::handshake::{Answerer, Dialer, Outcome, nonce};
 use crate::peer::mesh::{Mesh, PeerEvent, Tick};
 use crate::peer::profile::{ProjectProfile, SeatProfile};
@@ -193,6 +193,8 @@ struct Inner {
     /// What keeps a peer's seat list: called with the frame's own list BEFORE the mesh answers that
     /// it holds them, so a coordinator stopped in between does not know a seat it had admitted.
     keep_seats: Mutex<Option<SeatsSink>>,
+    /// Where a peer's blob chunk goes as its frame arrives.
+    on_blob: Mutex<Option<BlobSink>>,
     /// The addresses an operator named, and how often one whose link is down is dialled again.
     named: Vec<SocketAddr>,
     named_every_ms: u64,
@@ -206,6 +208,10 @@ pub type SeatsSink = Arc<dyn Fn(&str, &[SeatProfile]) + Send + Sync>;
 struct Refused {
     boxes: BTreeMap<String, Option<u16>>,
 }
+
+/// Where a blob chunk a peer sent is handled, the moment it arrives: the coordinator stores it
+/// before the message frame after it is filed, so a redelivery of the line finds the bytes.
+pub type BlobSink = Arc<dyn Fn(BlobChunk) + Send + Sync>;
 
 impl Refused {
     /// Would a dial at `proto` be the refusal that is already recorded for `key`? Yes while the box
@@ -286,6 +292,18 @@ impl Inner {
             .clone();
         if let Some(sink) = sink {
             sink(host, seats);
+        }
+    }
+
+    /// Hand one chunk a peer sent to the sink that stores it, if this box has one.
+    fn keep_blob(&self, chunk: BlobChunk) {
+        let sink = self
+            .on_blob
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(sink) = sink {
+            sink(chunk);
         }
     }
 
@@ -465,6 +483,7 @@ impl Peer {
                 refusals: Mutex::new(Vec::new()),
                 refused: Mutex::new(Refused::default()),
                 keep_seats: Mutex::new(None),
+                on_blob: Mutex::new(None),
                 named: cfg.named,
                 named_every_ms: cfg.named_every_ms,
             }),
@@ -491,6 +510,12 @@ impl Peer {
             .keep_seats
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(sink);
+    }
+
+    /// What to do with a blob chunk as its frame arrives, before the message that names it: the
+    /// coordinator stores the bytes there, so the line it files can keep its attachment.
+    pub fn on_blob(&self, sink: BlobSink) {
+        *self.inner.on_blob.lock().unwrap_or_else(|e| e.into_inner()) = Some(sink);
     }
 
     /// The TCP port links arrive at: what a beacon carries, and what a peer must be told.
@@ -1196,6 +1221,23 @@ fn read_loop(inner: &Arc<Inner>, reader: &mut BufReader<TcpStream>, far: &str) -
             }
             PeerFrame::Message { message } => {
                 inner.announce_event(PeerEvent::Message(Box::new(message)));
+            }
+            PeerFrame::Blob {
+                id,
+                name,
+                mime,
+                bytes,
+                offset,
+                data,
+            } => {
+                inner.keep_blob(BlobChunk {
+                    id,
+                    name,
+                    mime,
+                    bytes,
+                    offset,
+                    data: crate::blob::decode_base64(&data),
+                });
             }
             PeerFrame::Broadcast { message } => {
                 inner.announce_event(PeerEvent::Broadcast(Box::new(message)));

@@ -2999,7 +2999,7 @@ pub fn call(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, String> 
             bridge.seat()?.jobs().kill(&job)
         }
         room if crate::rooms::TOOLS.contains(&room) => {
-            crate::rooms::call(bridge.rooms(), room, args)
+            crate::rooms::call_in(bridge.rooms(), room, args, &bridge.folder())
         }
         // A `tool_` layer of this folder's stack: listed after the native tools, and run
         // through the same hook the daemon's runtime calls.
