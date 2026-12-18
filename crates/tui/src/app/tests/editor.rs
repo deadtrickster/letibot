@@ -30,6 +30,9 @@ fn workspace(tag: &str) -> Workspace {
         .join(format!("letibot-editor-{tag}-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    // rano canonicalises the paths it opens, so the fixture's root must be the real one and not a
+    // link to it: a Mac's `/tmp` is `/private/tmp`, and a long `TMPDIR` is reached through one.
+    let dir = std::fs::canonicalize(&dir).unwrap();
     let text: String = (1..=30).map(|i| format!("line {i}\n")).collect();
     std::fs::write(dir.join(FILE), text).unwrap();
     Workspace(dir)
@@ -77,6 +80,11 @@ fn row(
 /// A head attached to a session whose transcript is the operator's question, a `read` and the
 /// `edit` of [`change`] - with the session's workspace being `ws`.
 fn edited(ws: &Workspace) -> App {
+    edited_in(&ws.0)
+}
+
+/// The same head with the session's workspace at `dir`, whichever way that place is spelled.
+fn edited_in(dir: &Path) -> App {
     let hub = Hub::new("s");
     hub.publish(testing::appended("s.1", "user"));
     hub.record_item(
@@ -98,7 +106,7 @@ fn edited(ws: &Workspace) -> App {
     let mut a = app();
     a.apply(hello("s", vec![brief("s", "one", false)], hub.snapshot()));
     a.tools = Fold::Open;
-    a.wiring.workspace = ws.0.display().to_string();
+    a.wiring.workspace = dir.display().to_string();
     // A `Hello` carries the session's wiring, and this fixture's has no workspace - but a row's
     // path is resolved against it, so the marks are derived once more now that it is set.
     a.marks_from_rows();
@@ -684,6 +692,45 @@ fn alt_s_lands_as_a_chip_and_inserts_no_text() {
             .any(|b| b.file == ws.0.join(FILE).display().to_string()),
         "the file open in the pane is named: {context:?}"
     );
+}
+
+/// A workspace the system resolves elsewhere - a Mac's `/tmp` is `/private/tmp` - is the same place
+/// under either spelling: the pane opens the real file, names it relative to the workspace the link
+/// spells, and sends its real path on.
+#[test]
+fn a_workspace_spelled_through_a_symlink_names_the_same_file_as_the_real_one() {
+    let (real, link) = symlinked_dir("editor");
+    let text: String = (1..=30).map(|i| format!("line {i}\n")).collect();
+    std::fs::write(real.join(FILE), text).unwrap();
+    let mut a = edited_in(&link);
+    a.open_in_editor(&FileRef::file(FILE));
+    settle(&mut a);
+    a.screen(100, 40);
+    let (path, line) = place(&a);
+    assert_eq!(path, real.join(FILE), "rano opened the file the link names");
+    assert_eq!(line, 1);
+
+    // The pane's name for a modified buffer is the file relative to the workspace, not the link.
+    assert!(route_text(&mut a, "zz").is_empty(), "rano took the keys");
+    assert_eq!(a.modified_buffers(), vec![FILE.to_string()]);
+
+    // What a send carries to the daemon is rano's real path, not the one the link spells.
+    a.take_actions();
+    let (keys, _) = a.route(vec![key(KeyCode::Char('s'), Mods::ALT)]);
+    assert!(keys.is_empty());
+    let context = a
+        .contexts_to_send()
+        .expect("the chip rides with the next message");
+    assert_eq!(
+        context.refs[0].file,
+        std::fs::canonicalize(link.join(FILE))
+            .unwrap()
+            .display()
+            .to_string(),
+        "the wire carries the real path"
+    );
+    let _ = std::fs::remove_file(&link);
+    let _ = std::fs::remove_dir_all(&real);
 }
 
 /// A selection is sent as its range and its text: the chip names the range, and the ref carries the

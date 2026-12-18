@@ -131,6 +131,22 @@ fn path_fixture() -> std::path::PathBuf {
     d
 }
 
+/// A directory and a symlink naming it, so a test on any box can spell one place two ways: a Mac's
+/// `/tmp` is `/private/tmp`, and `scratch_root` reaches a long `TMPDIR` through a link too.
+fn symlinked_dir(tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let root = letibot_sessionlog::testing::scratch_root();
+    let real = root.join(format!("lb-real-{tag}-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&real);
+    std::fs::create_dir_all(&real).unwrap();
+    let real = std::fs::canonicalize(&real).unwrap();
+    let link = root.join(format!("lb-link-{tag}-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    (real, link)
+}
+
 /// Type into the composer the way a person does, one key at a time: the composer is a state machine
 /// with undo batching and a paste ledger, so a test that reaches past it is not testing what runs.
 fn typed(a: &mut App, text: &str) {

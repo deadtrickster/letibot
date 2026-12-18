@@ -36,6 +36,9 @@ fn workspace(tag: &str) -> Workspace {
         .join(format!("letibot-ask-{tag}-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    // rano canonicalises the paths it opens, so the fixture's root must be the real one and not a
+    // link to it: a Mac's `/tmp` is `/private/tmp`, and a long `TMPDIR` is reached through one.
+    let dir = std::fs::canonicalize(&dir).unwrap();
     std::fs::write(
         dir.join(ARTICLE),
         format!("{FIRST}\n\nA gap in the record remains.\n\nNobody knows who cut it.\n"),
@@ -47,6 +50,12 @@ fn workspace(tag: &str) -> Workspace {
 /// A head in that workspace, with the file open and the cursor on its first line.
 fn asking(tag: &str) -> (Workspace, App) {
     let ws = workspace(tag);
+    let a = asking_in(&ws.0);
+    (ws, a)
+}
+
+/// The same head with the session's workspace at `dir`, whichever way that place is spelled.
+fn asking_in(dir: &std::path::Path) -> App {
     let hub = Hub::new("s");
     hub.publish(testing::appended("s.1", "user"));
     hub.record_item(
@@ -60,10 +69,10 @@ fn asking(tag: &str) -> (Workspace, App) {
     );
     let mut a = app();
     a.apply(hello("s", vec![brief("s", "one", false)], hub.snapshot()));
-    a.wiring.workspace = ws.0.display().to_string();
+    a.wiring.workspace = dir.display().to_string();
     a.open_in_editor(&FileRef::file(ARTICLE));
     settle(&mut a);
-    (ws, a)
+    a
 }
 
 /// rano's ticks until the buffer it opened has arrived: loading is rano's own thread.
@@ -158,6 +167,56 @@ fn alt_k_r_sends_the_preset_with_the_asked_range() {
         "the selection is the paragraph's own text, not a paste of it"
     );
     assert_eq!(a.input(), "", "no composer round trip");
+}
+
+/// A workspace the system resolves elsewhere - a Mac's `/tmp` is `/private/tmp` - is still the one the
+/// pane's buffer is open on: the tint an ask sets lands on that buffer, and the ask names the real
+/// file, whatever spelling the workspace was reached by.
+#[test]
+fn the_asked_range_is_tinted_when_the_workspace_is_spelled_through_a_symlink() {
+    let (real, link) = symlinked_dir("ask");
+    std::fs::write(
+        real.join(ARTICLE),
+        format!("{FIRST}\n\nA gap in the record remains.\n\nNobody knows who cut it.\n"),
+    )
+    .unwrap();
+    let mut a = asking_in(&link);
+    press(&mut a, vec![alt('k')]);
+    press(&mut a, vec![plain('r')]);
+
+    let (first, last, source) =
+        tinted(&a).unwrap_or_else(|| panic!("the asked range is not tinted"));
+    assert_eq!((first, last), (1, 2), "the tint covers what was asked");
+    assert!(
+        source.contains(ARTICLE),
+        "and it is filed under the file: {source}"
+    );
+    let sent = a.take_actions();
+    let prompt = sent
+        .iter()
+        .find_map(|x| match x {
+            Action::Prompt(p) => Some(p.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no prompt left the head: {sent:?}"));
+    let r = prompt
+        .context
+        .as_ref()
+        .expect("the ask carries a context")
+        .refs
+        .first()
+        .expect("the place rides the ask")
+        .clone();
+    assert_eq!(
+        r.file,
+        std::fs::canonicalize(link.join(ARTICLE))
+            .unwrap()
+            .display()
+            .to_string(),
+        "the ask names the real file"
+    );
+    let _ = std::fs::remove_file(&link);
+    let _ = std::fs::remove_dir_all(&real);
 }
 
 /// The asked range is tinted while the answer is on its way, and the turn that answered it takes the

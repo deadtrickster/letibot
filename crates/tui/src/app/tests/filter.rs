@@ -12,6 +12,14 @@ fn standing_head(name: &str) -> (App, std::path::PathBuf) {
         .join(format!("lb-filter-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
+    // rano canonicalises the paths it opens, so the fixture's root must be the real one and not a
+    // link to it: a Mac's `/tmp` is `/private/tmp`, and a long `TMPDIR` is reached through one.
+    let d = std::fs::canonicalize(&d).unwrap();
+    (standing_head_in(&d), d)
+}
+
+/// The same head over the three notes at `d`, whichever way that place is spelled.
+fn standing_head_in(d: &std::path::Path) -> App {
     let note = |file: &str, abstract_: &str| NoteEntry {
         path: d.join(file).display().to_string(),
         abstract_line: Some(abstract_.to_string()),
@@ -38,7 +46,7 @@ fn standing_head(name: &str) -> (App, std::path::PathBuf) {
         ],
         dir: Some(d.display().to_string()),
     });
-    (a, d)
+    a
 }
 
 /// The notes a frame names, which is what the pane drew.
@@ -224,6 +232,37 @@ fn enter_over_a_filter_takes_the_row_and_does_not_send_the_line() {
         "enter took the wrong row, or none"
     );
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A notes directory the system resolves elsewhere - a Mac's `/tmp` is `/private/tmp` - is still the
+/// same file: Enter opens the real one, whichever spelling the frame named.
+#[test]
+fn enter_opens_the_real_file_when_the_notes_dir_is_spelled_through_a_symlink() {
+    let (real, link) = symlinked_dir("filter");
+    let mut a = standing_head_in(&link);
+    a.key(Key::Char('/'));
+    typed(&mut a, "beta");
+    assert_eq!(a.key(Key::Enter), None);
+    let opened = a
+        .edit_pane
+        .as_ref()
+        .expect("the pane is open")
+        .ed
+        .send_event()
+        .path
+        .map(|p| p.display().to_string());
+    assert_eq!(
+        opened,
+        Some(
+            std::fs::canonicalize(link.join("beta.md"))
+                .unwrap()
+                .display()
+                .to_string()
+        ),
+        "enter opened the real file the link names"
+    );
+    let _ = std::fs::remove_file(&link);
+    let _ = std::fs::remove_dir_all(&real);
 }
 
 /// A pane that takes no filter keeps the letter: only the panes whose rows are narrowed bind `/`,

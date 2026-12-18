@@ -206,9 +206,12 @@ impl App {
         let Some(p) = self.edit_pane.as_mut() else {
             return;
         };
+        // rano keeps the name the head opened the buffer by, which a workspace reached through a
+        // symlink spells differently from the key marks are filed under: both sides canonicalise.
+        let shown = p.shown().map(|n| key(&n));
         let key = key(path);
         // Only a file rano has open has anything to replace: the rest wait for `mark_the_shown_file`.
-        if p.shown().as_deref() != Some(key.as_path()) {
+        if shown.as_deref() != Some(key.as_path()) {
             return;
         }
         for old in gone {
