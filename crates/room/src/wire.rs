@@ -770,6 +770,14 @@ pub enum Response {
         /// for a post the room has nothing to add to.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         note: String,
+        /// Who the message woke, as the roster names them. Empty when it woke nobody; the ok
+        /// result prints `woke: nobody` so a reach to nobody is visible.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        woke: Vec<String>,
+        /// Mentions that resolved to nobody, with the closest roster names/ids each one was
+        /// nearest to. The say itself still lands; a tool result reports these loudly.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        missed: Vec<MissedMention>,
     },
     History(crate::chat::History),
     /// The ask a frame made or settled, as the room holds it now - the answer to [`Request::Ask`],
@@ -853,6 +861,33 @@ pub enum Response {
     Bye {
         why: String,
     },
+}
+
+/// A written `@mention` that named nobody, and the few roster names/ids nearest to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MissedMention {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nearest: Vec<String>,
+}
+
+/// How missed mentions are said: `@arango reached nobody - nearest: x, y`, joined by `; `.
+pub fn missed_sentence(missed: &[MissedMention]) -> String {
+    missed
+        .iter()
+        .map(|m| {
+            if m.nearest.is_empty() {
+                format!("@{} reached nobody", m.name)
+            } else {
+                format!(
+                    "@{} reached nobody - nearest: {}",
+                    m.name,
+                    m.nearest.join(", ")
+                )
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// One frame's whole answer: the reply, and the events the verb produced. The reply is what the asking

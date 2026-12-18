@@ -64,6 +64,10 @@ impl letibot_tools::builtins::room::RoomLink for LateRoom {
         }
     }
 
+    fn take_note(&self) -> Option<String> {
+        self.get().and_then(|room| room.take_note())
+    }
+
     fn beats_on_my_behalf(&self) -> bool {
         self.get().is_some()
     }
@@ -120,6 +124,8 @@ pub struct SessionRoom {
     /// and no other, so the host room is refused by name and its lines are not even read. `None` on a
     /// session in its project's room on its own account.
     package: Arc<Mutex<Option<String>>>,
+    /// The warning the last `call` left for the tool row - missed mentions that reached nobody.
+    last_note: Mutex<Option<String>>,
 }
 
 /// Tell the room `session` has taken chat up to `seq`, which is its seen mark: the room retells
@@ -425,6 +431,7 @@ impl SessionRoom {
             seen: Mutex::new(letibot_room::room_started_ms(socket)),
             bell,
             package,
+            last_note: Mutex::new(None),
         });
         SessionRoom::reader(&room);
         links()
@@ -868,6 +875,7 @@ impl SessionRoom {
     /// `claim` acknowledges itself - silence reads as absence, and a model at work will not think
     /// about the queue's bookkeeping. It is `said` and not `waits_on`, which silences the reminder.
     pub fn call(&self, verb: &str, args: &serde_json::Value) -> Result<String, String> {
+        *self.last_note.lock().unwrap_or_else(|e| e.into_inner()) = None;
         if verb == "status" {
             let seat = self
                 .seat()
@@ -929,6 +937,12 @@ impl SessionRoom {
             .client
             .request(&request)
             .map_err(|e| format!("the room at {} did not answer: {e}", self.socket.display()))?;
+        if let Response::Said { missed, .. } = &response
+            && !missed.is_empty()
+        {
+            *self.last_note.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(letibot_room::missed_sentence(missed));
+        }
         let mut said = answer_sentence(&response, &self.session)?;
         // What the room wants the sender to know about a post it did not refuse: the owner an `ask`
         // could have reached, or why a scope ask went to the room instead.
@@ -957,6 +971,15 @@ impl SessionRoom {
                  you are doing with it"
             ),
         })
+    }
+
+    /// The warning the last call left for the tool row, taken once: a say that posted while one of
+    /// its `@mentions` reached nobody.
+    pub fn take_note(&self) -> Option<String> {
+        self.last_note
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
     }
 
     /// What the store says about each state claim a read returned. A session with no store says so
@@ -1237,6 +1260,10 @@ impl SessionRoom {
 impl letibot_tools::builtins::room::RoomLink for SessionRoom {
     fn call(&self, verb: &str, args: &serde_json::Value) -> Result<String, String> {
         SessionRoom::call(self, verb, args)
+    }
+
+    fn take_note(&self) -> Option<String> {
+        SessionRoom::take_note(self)
     }
 }
 
@@ -1633,6 +1660,24 @@ fn chat_room(named: &str) -> String {
     }
 }
 
+/// Who a message woke, or `nobody` when it woke no seat: a reach to nobody must read as one.
+fn woke_words(woke: &[String]) -> String {
+    match woke {
+        [] => "nobody".to_string(),
+        names => names.join(", "),
+    }
+}
+
+/// The missed-mention warning, prefixed for a sentence that already ended its woke clause.
+fn missed_clause(missed: &[letibot_room::MissedMention]) -> String {
+    let said = letibot_room::missed_sentence(missed);
+    if said.is_empty() {
+        String::new()
+    } else {
+        format!("; {said}")
+    }
+}
+
 /// What the model reads back. Every arm names the item and the state, because a reply a model
 /// cannot check is a reply it will ask about again.
 fn answer_sentence(response: &Response, me: &str) -> Result<String, String> {
@@ -1795,26 +1840,50 @@ fn answer_sentence(response: &Response, me: &str) -> Result<String, String> {
         Response::Event { event } => format!("the room said: {event:?}"),
         // A `to` is a private message, and the answer has to say so: a model that believed it had
         // spoken in the room would wait for an audience that never read a word of it.
-        Response::Said { message, .. } if message.room == letibot_room::chat::DM_ROOM => {
+        Response::Said {
+            message,
+            woke,
+            missed,
+            ..
+        } if message.room == letibot_room::chat::DM_ROOM => {
             let mut said = format!(
-                "said #{} in dm to `{}`: only the two of you read it.",
+                "said #{} in dm to `{}`, woke: {}{}: only the two of you read it.",
                 message.seq,
                 message.to.as_deref().unwrap_or("its addressee"),
+                woke_words(woke),
+                missed_clause(missed),
             );
             said.push_str(&over_dm_cap(message.text.len()));
             said
         }
         // A model that wrote "arango session: ..." is told it asked nobody.
-        Response::Said { message, .. }
-            if message.to.is_none() && letibot_room::chat::mentions(&message.text).is_empty() =>
-        {
+        Response::Said {
+            message,
+            woke,
+            missed,
+            ..
+        } if message.to.is_none() && letibot_room::chat::mentions(&message.text).is_empty() => {
             format!(
-                "said #{} in [{}] to all: nobody is asked to reply. `@name` asks one.",
-                message.seq, message.room
+                "said #{} in [{}] to all, woke: {}{}: nobody is asked to reply. `@name` asks one.",
+                message.seq,
+                message.room,
+                woke_words(woke),
+                missed_clause(missed),
             )
         }
-        Response::Said { message, .. } => {
-            format!("said #{} in [{}]", message.seq, message.room)
+        Response::Said {
+            message,
+            woke,
+            missed,
+            ..
+        } => {
+            format!(
+                "said #{} in [{}], woke: {}{}",
+                message.seq,
+                message.room,
+                woke_words(woke),
+                missed_clause(missed),
+            )
         }
         Response::History(h) => {
             if h.rows.is_empty() {

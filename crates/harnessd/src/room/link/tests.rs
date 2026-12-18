@@ -398,6 +398,8 @@ fn a_say_that_names_nobody_says_it_asked_nobody() {
             via: Vec::new(),
         },
         note: String::new(),
+        woke: Vec::new(),
+        missed: Vec::new(),
     };
     let plain = answer_sentence(&said(None, "arango session: two questions"), "s-a").unwrap();
     assert!(plain.contains("nobody is asked to reply"), "{plain}");
@@ -405,6 +407,74 @@ fn a_say_that_names_nobody_says_it_asked_nobody() {
         let named = answer_sentence(&said(to, text), "s-a").unwrap();
         assert!(!named.contains("nobody is asked"), "{named}");
     }
+}
+
+/// A said result names who was woken, and says `nobody` when it reached no seat.
+#[test]
+fn a_said_result_names_who_was_woken() {
+    let said = |woke: Vec<String>| Response::Said {
+        id: "c1".into(),
+        message: letibot_room::Message {
+            seq: 79,
+            ts: 0,
+            room: "host".into(),
+            author: "s-a".into(),
+            kind: letibot_room::Seat::Session,
+            to: None,
+            thread: None,
+            refs: Vec::new(),
+            attachments: Vec::new(),
+            text: "@s-b have a look".into(),
+            via: Vec::new(),
+        },
+        note: String::new(),
+        woke,
+        missed: Vec::new(),
+    };
+    assert_eq!(
+        answer_sentence(
+            &said(vec!["s-b".into(), "arangodb-claude@arangodb1".into()]),
+            "s-a"
+        )
+        .unwrap(),
+        "said #79 in [host], woke: s-b, arangodb-claude@arangodb1"
+    );
+    assert_eq!(
+        answer_sentence(&said(Vec::new()), "s-a").unwrap(),
+        "said #79 in [host], woke: nobody"
+    );
+}
+
+/// A say that posted while an `@mention` reached nobody says so loudly, with the nearest name.
+#[test]
+fn a_said_result_names_a_missed_mention_and_its_nearest() {
+    let said = Response::Said {
+        id: "c1".into(),
+        message: letibot_room::Message {
+            seq: 79,
+            ts: 0,
+            room: "host".into(),
+            author: "s-a".into(),
+            kind: letibot_room::Seat::Session,
+            to: None,
+            thread: None,
+            refs: Vec::new(),
+            attachments: Vec::new(),
+            text: "@s-b @arango look".into(),
+            via: Vec::new(),
+        },
+        note: String::new(),
+        woke: vec!["s-b".into()],
+        missed: vec![letibot_room::MissedMention {
+            name: "arango".into(),
+            nearest: vec!["rano-session".into(), "lab2x1/s-rano".into()],
+        }],
+    };
+    assert_eq!(
+        answer_sentence(&said, "s-a").unwrap(),
+        "said #79 in [host], woke: s-b; @arango reached nobody - nearest: rano-session, \
+         lab2x1/s-rano"
+    );
 }
 
 #[test]
@@ -1455,6 +1525,35 @@ fn a_say_with_an_attachment_uploads_it_and_references_it() {
         )
         .expect_err("a relative path is refused");
     assert!(why.contains("absolute"), "{why}");
+    server.stop();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A say with an `@mention` that named nobody still posts, says so in its sentence, and leaves
+/// a warning note for the tool row - taken once.
+#[test]
+fn a_missed_mention_is_in_the_sentence_and_the_note_once() {
+    let id = "s-a-missed-mention";
+    let dir = std::env::temp_dir().join(format!("letibot-room-missed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("room.sock");
+    let server =
+        letibot_room::Server::serve(&path, letibot_room::Room::new()).expect("a room to talk to");
+    let bell: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(|_: &str| {});
+    let link = SessionRoom::connect(id, &path, letibot_room::DEFAULT_PROJECT, None, bell, None)
+        .expect("a session link");
+
+    let said = link
+        .call(
+            "say",
+            &serde_json::json!({"room": "host", "text": "@ghost who are you?"}),
+        )
+        .expect("the say still posts");
+    assert!(said.contains("@ghost reached nobody - nearest:"), "{said}");
+    let note = link.take_note().expect("a note for the tool row");
+    assert!(note.contains("@ghost reached nobody - nearest:"), "{note}");
+    assert!(link.take_note().is_none(), "the note is taken once");
     server.stop();
     let _ = std::fs::remove_dir_all(&dir);
 }

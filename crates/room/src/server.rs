@@ -820,16 +820,24 @@ impl Server {
     /// room, so this box files it under the sender and its seq - a redelivery is the same message,
     /// never a second one - and addresses it to the seat here that holds the id.
     fn accept_remote(&self, message: chat::Message) {
-        let Some(id) = message.to.as_deref().and_then(crate::SeatId::parse) else {
-            eprintln!(
-                "room: `{}` sent a line addressed to `{}`, which is not a seat id - a peer carries \
-                 only what is addressed to a seat",
-                message.author,
-                message.to.unwrap_or_default()
-            );
-            return;
+        let host = self.seat_host();
+        let to_id = match message.to.as_deref() {
+            Some(to) => match crate::SeatId::parse(to) {
+                Some(id) => Some(id),
+                None => {
+                    eprintln!(
+                        "room: `{}` sent a line addressed to `{to}`, which is not a seat id - a \
+                         peer carries only what is addressed to a seat",
+                        message.author
+                    );
+                    return;
+                }
+            },
+            None => None,
         };
-        if id.host() != self.seat_host() {
+        if let Some(id) = &to_id
+            && id.host() != host
+        {
             eprintln!(
                 "room: `{}` sent a line for {id}, which is another box's seat - this box cannot \
                  deliver it and did not",
@@ -839,18 +847,32 @@ impl Server {
         }
         // An ask outlives the seat's connection, so one for a seat away now is held under its id,
         // which is the seat's principal once it is back.
-        let name = match self.name_of_id(&id.to_string()) {
-            Some(name) => name,
-            None if message.refs.iter().any(|r| r.kind == PEER_ASK) => id.to_string(),
-            None => {
-                eprintln!(
-                    "room: a line from `{}` arrived for {id} and no seat on this box answers to it",
-                    message.author
-                );
-                return;
-            }
+        let name = match &to_id {
+            Some(id) => match self.name_of_id(&id.to_string()) {
+                Some(name) => name,
+                None if message.refs.iter().any(|r| r.kind == PEER_ASK) => id.to_string(),
+                None => {
+                    eprintln!(
+                        "room: a line from `{}` arrived for {id} and no seat on this box answers \
+                         to it",
+                        message.author
+                    );
+                    return;
+                }
+            },
+            None => String::new(),
         };
-        if self.accept_remote_ask(&message, &name) {
+        if let Some(name) = (!name.is_empty()).then_some(name.as_str())
+            && self.accept_remote_ask(&message, name)
+        {
+            return;
+        }
+        let (text, local_names) = self.localize_named_mentions(&message.text, &message.room);
+        if to_id.is_none() && local_names.is_empty() {
+            eprintln!(
+                "room: `{}` sent a line naming no seat of this host - it was not filed",
+                message.author
+            );
             return;
         }
         let request = format!("peer:{}:{}", message.author, message.seq);
@@ -862,11 +884,11 @@ impl Server {
             &message.room,
             &message.author,
             message.kind,
-            Some(name),
+            to_id.as_ref().map(|_| name),
             None,
             message.refs.clone(),
             Vec::new(),
-            &message.text,
+            &text,
             now,
         );
         if let Response::Refused { why, .. } = response {
@@ -877,12 +899,44 @@ impl Server {
         }
     }
 
+    /// Replace every mention of a seat id of this box with the local name the seat answers to,
+    /// inviting it into `room` when it cannot see it. Only local ids are touched; a line naming
+    /// several boxes keeps the others as written for their own boxes.
+    fn localize_named_mentions(&self, text: &str, room: &str) -> (String, Vec<String>) {
+        let host = self.seat_host();
+        let mut out = text.to_string();
+        let mut names: Vec<String> = Vec::new();
+        for m in chat::mentions(text) {
+            let Some(id) = crate::SeatId::parse(&m) else {
+                continue;
+            };
+            if id.host() != host {
+                continue;
+            }
+            let Some(name) = self.name_of_id(&id.to_string()) else {
+                continue;
+            };
+            if name != m {
+                out = replace_mention(&out, &m, &name);
+            }
+            let (seat, project) = self.seat_and_project_of(&name);
+            if !self.may_see(&name, seat, &project, room) {
+                self.set_guest(room, &name, true);
+            }
+            names.push(name);
+        }
+        names.sort();
+        names.dedup();
+        (out, names)
+    }
+
     /// An announcement that came over a link: the far box said it in its own copy of the room and
     /// addressed it to the room and not to a seat here, so this box files it under the sender and
     /// its seq - a redelivery is the same message, never a second one - and pushes it to whoever may
     /// see that room. It is not held under an absent seat: there is no seat to hold it for.
     fn accept_broadcast(&self, message: chat::Message) {
         let request = format!("peer:{}:{}", message.author, message.seq);
+        let (text, _) = self.localize_named_mentions(&message.text, &message.room);
         // The attachments stay on the box that holds their bytes, for the reason
         // [`Self::accept_remote`] gives.
         let response = self.append_and_push(
@@ -894,7 +948,7 @@ impl Server {
             None,
             message.refs.clone(),
             Vec::new(),
-            &message.text,
+            &text,
             now_ms(),
         );
         if let Response::Refused { why, .. } = response {
@@ -912,30 +966,26 @@ impl Server {
             .is_some_and(|id| id.host() != self.seat_host())
     }
 
-    /// A line addressed to a seat on another box goes over that box's link. Called from the one
-    /// place a message is appended, so every door that can address an id is routed by it.
-    fn ship_remote(&self, message: &chat::Message) {
+    /// A line addressed to a seat on another box goes over that box's link; a public line that
+    /// names a far seat in an `@mention` goes to that seat's box too. Returns the far seats the
+    /// line actually went to, so the ok result can say who was woken.
+    fn ship_remote(&self, message: &chat::Message) -> Vec<String> {
         // An announcement addresses the room and not a seat, so there is no far id to route it by:
         // it goes over every link that is up, as itself, and each box files it in its own copy of
         // the room. Held lines are not for it: what a link is held for is a line owed to a seat of
         // that box, and an announcement is owed to nobody in particular.
         if message.to.is_none() && message.say_kind() == crate::SayKind::Announce {
             self.broadcast(message);
-            return;
+            return Vec::new();
         }
-        let Some(id) = message.to.as_deref().and_then(crate::SeatId::parse) else {
-            return;
-        };
-        if id.host() == self.seat_host() {
-            return;
-        }
+        let host = self.seat_host();
         // A message that came over a link is not sent back over one: only a seat on this box
         // speaks here, and a relayed line's author is the far side's.
-        if crate::SeatId::parse(&message.author).is_some_and(|a| a.host() != self.seat_host()) {
-            return;
+        if crate::SeatId::parse(&message.author).is_some_and(|a| a.host() != host) {
+            return Vec::new();
         }
         let Some(peer) = self.peer() else {
-            return;
+            return Vec::new();
         };
         // The far side reads the author by its ID: this box's name for the seat (`s-a1`) means
         // whatever that box's own `s-a1` is, and a line signed with it would name the wrong seat
@@ -945,34 +995,70 @@ impl Server {
         if !author.is_empty() {
             shipped.author = author;
         }
-        let host = id.host().to_string();
-        if !peer.ship(
-            &host,
-            PeerFrame::Message {
-                message: shipped.clone(),
-            },
-        ) {
-            // A box that is away is one this box still owes the line to: kept, in order, and
-            // shipped when the link comes back - the promise `pending` makes for a principal.
-            let bound = self.inner.held_bound.load(Ordering::SeqCst);
-            let dropped = self
-                .inner
-                .chat
-                .lock()
-                .expect("the chat lock")
-                .hold_for(&host, shipped, bound);
-            eprintln!(
-                "room: {id} is on {host} and its link is down - the line is kept for it and \
-                 goes over when the box is back"
-            );
-            if let Some(gone) = dropped {
-                eprintln!(
-                    "room: {host}'s queue holds {bound} already, so the oldest went unshipped: \
-                     #{} {}",
-                    gone.seq,
-                    gone.text.lines().next().unwrap_or_default()
-                );
+        if let Some(id) = message.to.as_deref().and_then(crate::SeatId::parse) {
+            if id.host() != host {
+                let dest = id.host().to_string();
+                if peer.ship(
+                    &dest,
+                    PeerFrame::Message {
+                        message: shipped.clone(),
+                    },
+                ) {
+                    return vec![id.to_string()];
+                }
+                self.hold_remote(&dest, shipped);
             }
+            return Vec::new();
+        }
+        if message.to.is_some() {
+            return Vec::new();
+        }
+        let mut hosts: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for m in chat::mentions(&message.text) {
+            if let Some(id) = crate::SeatId::parse(&m)
+                && !id.host().is_empty()
+                && id.host() != host
+            {
+                hosts
+                    .entry(id.host().to_string())
+                    .or_default()
+                    .push(id.to_string());
+            }
+        }
+        let mut woke = Vec::new();
+        for (dest, ids) in hosts {
+            if peer.ship(
+                &dest,
+                PeerFrame::Message {
+                    message: shipped.clone(),
+                },
+            ) {
+                woke.extend(ids);
+            } else {
+                self.hold_remote(&dest, shipped.clone());
+            }
+        }
+        woke
+    }
+
+    /// Keep a line owed to an away box, in order, until its link comes back.
+    fn hold_remote(&self, host: &str, shipped: chat::Message) {
+        let bound = self.inner.held_bound.load(Ordering::SeqCst);
+        let dropped = self
+            .inner
+            .chat
+            .lock()
+            .expect("the chat lock")
+            .hold_for(host, shipped, bound);
+        eprintln!(
+            "room: {host} is away - the line is kept for it and goes over when the box is back"
+        );
+        if let Some(gone) = dropped {
+            eprintln!(
+                "room: {host}'s queue holds {bound} already, so the oldest went unshipped: #{} {}",
+                gone.seq,
+                gone.text.lines().next().unwrap_or_default()
+            );
         }
     }
 
@@ -2315,6 +2401,125 @@ impl Server {
             .any(|c| c.family.as_deref() == Some(name))
     }
 
+    /// Every local seat with the names its roster row prints and `to`/`@` take - one builder,
+    /// [`seat_names`], for both, so the roster and resolution cannot drift.
+    fn local_named_seats(&self) -> Vec<NamedSeat> {
+        let host = self.seat_host();
+        let conns = self.conn_list();
+        let stored_nicks = self.inner.nicks.lock().expect("the nicks lock").clone();
+        let display = self.bridge_display();
+        let gatekeepers = self.gatekeeper_display();
+        let rooms_rows: Vec<(String, Vec<crate::tree::Member>)> = {
+            let rooms = self.inner.rooms.lock().expect("the rooms lock");
+            rooms
+                .iter()
+                .map(|(p, r)| (p.clone(), r.members().to_vec()))
+                .collect()
+        };
+        let guests: Vec<(String, Vec<String>)> = {
+            let g = self.inner.guests.lock().expect("the guests lock");
+            g.iter()
+                .map(|(room, set)| (room.clone(), set.iter().cloned().collect()))
+                .collect()
+        };
+        let mut out: Vec<NamedSeat> = Vec::new();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        for (project, members) in rooms_rows {
+            for m in members.into_iter().filter(|m| m.group == crate::Group::Top) {
+                let address = m.session.clone();
+                if !seen.insert(address.clone()) {
+                    continue;
+                }
+                let id = crate::SeatId::of_session(&host, &m.session).to_string();
+                let conn = conns.iter().find(|c| c.who.session == address);
+                let kind = conn.map(|c| c.seat).unwrap_or(Seat::Session);
+                let disp = if kind == Seat::External {
+                    display.get(&address).map(String::as_str).unwrap_or("")
+                } else {
+                    gatekeepers.get(&address).map(String::as_str).unwrap_or("")
+                };
+                let stored = stored_nicks.get(&id).map(String::as_str).unwrap_or("");
+                let conn_nick = conn.map(|c| c.nick.as_str()).unwrap_or("");
+                let nick = if !stored.is_empty() {
+                    stored
+                } else if !disp.is_empty() {
+                    ""
+                } else {
+                    conn_nick
+                };
+                let names = seat_names(&host, &address, &m.handle, &m.label, nick, disp, false);
+                let at = conn
+                    .map(|c| c.project.clone())
+                    .filter(|p| !p.is_empty())
+                    .unwrap_or_else(|| project.clone());
+                out.push(NamedSeat {
+                    address,
+                    seat_id: id,
+                    project: at,
+                    names,
+                });
+            }
+        }
+        for c in &conns {
+            let address = c.who.session.clone();
+            if !seen.insert(address.clone()) {
+                continue;
+            }
+            let id = c.seat(&host);
+            let kind = c.seat;
+            let disp = if kind == Seat::External {
+                display.get(&address).map(String::as_str).unwrap_or("")
+            } else {
+                gatekeepers.get(&address).map(String::as_str).unwrap_or("")
+            };
+            let stored = stored_nicks.get(&id).map(String::as_str).unwrap_or("");
+            let nick = if !stored.is_empty() {
+                stored
+            } else if !disp.is_empty() {
+                ""
+            } else {
+                c.nick.as_str()
+            };
+            let names = seat_names(&host, &address, "", "", nick, disp, false);
+            out.push(NamedSeat {
+                address,
+                seat_id: id,
+                project: c.project.clone(),
+                names,
+            });
+        }
+        for (room, names) in guests {
+            let project = chat::project_of_room(&room).unwrap_or("").to_string();
+            for g in names {
+                if !seen.insert(g.clone()) {
+                    continue;
+                }
+                let id = crate::SeatId::of_session(&host, &g).to_string();
+                let names = seat_names(&host, &g, "", "guest", "", "", false);
+                out.push(NamedSeat {
+                    address: g,
+                    seat_id: id,
+                    project: project.clone(),
+                    names,
+                });
+            }
+        }
+        for (id, shown) in gatekeepers {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            let project = queue_seat_project(&id).unwrap_or("").to_string();
+            let names = seat_names(&host, &id, "", "", "", &shown, false);
+            out.push(NamedSeat {
+                address: id.clone(),
+                seat_id: id,
+                project,
+                names,
+            });
+        }
+        out
+    }
+
     /// The seats a written word is the LABEL of, when it names a seat by something other than the
     /// name that seat speaks as - each with the project whose room holds it. Empty for an address.
     /// More than one is a name that fits several, which the room refuses as `Ambiguous`.
@@ -2325,7 +2530,7 @@ impl Server {
     /// THIS BOX's seats only: another box's are what that box announced, and they are
     /// [`Server::remote_behind_label`]'s. The two are added together in [`Server::resolve_name`],
     /// which is where a name both boxes answer to becomes one refusal naming both ids.
-    fn seats_behind_label(&self, project: &str, written: &str) -> Vec<(String, String)> {
+    fn seats_behind_label(&self, project: &str, written: &str) -> Vec<(String, String, String)> {
         let word = written.trim().trim_start_matches('@').trim();
         // `<box>/<name>` is a name written with the box a person expects it on: the half after the
         // slash is the name. A box that is not this one is the link's half, above.
@@ -2346,48 +2551,31 @@ impl Server {
         // name: the exact spelling decides first, the folded one after it.
         let key = name_key(word);
         let want = word.to_lowercase();
-        let host = self.seat_host();
-        let mut exact: Vec<(String, String)> = Vec::new();
-        let mut folded: Vec<(String, String)> = Vec::new();
-        {
-            let rooms = self.inner.rooms.lock().expect("the rooms lock");
-            for (seat_project, r) in rooms.iter() {
-                for m in r.members().iter() {
-                    if m.group != crate::Group::Top || m.session == word {
-                        continue;
-                    }
-                    let id = crate::SeatId::of_session(&host, &m.session).to_string();
-                    if !m.handle.is_empty() && m.handle == want {
-                        exact.push((id, seat_project.clone()));
-                    } else if (!m.handle.is_empty()
-                        && (!key.is_empty() && name_key(&m.handle) == key))
-                        || (!key.is_empty() && name_key(&m.label) == key)
-                    {
-                        folded.push((id, seat_project.clone()));
-                    }
-                }
-            }
-        }
-        // A bridge's label is the nick the ROOM holds for it, by seat id - a nick is taken with a
-        // `Nick` frame and kept there, so the connection's own field says nothing about it.
-        for (seat, (label, name)) in self.live_nicks() {
-            if label == name || crate::SeatId::parse(&seat).is_none() {
+        let mut exact: Vec<NamedSeat> = Vec::new();
+        let mut folded: Vec<NamedSeat> = Vec::new();
+        for seat in self.local_named_seats() {
+            // An address is not a label: `is_known`, an id or a bridge lookup resolves it as itself.
+            if word == seat.address || word == seat.seat_id {
                 continue;
             }
-            let at = self.seat_and_project_of(&name).1;
-            if label == want {
-                exact.push((seat, at));
-            } else if !key.is_empty() && name_key(&label) == key {
-                folded.push((seat, at));
+            if seat.names.matches_exact(&want) {
+                exact.push(seat);
+            } else if seat.names.matches_folded(&key) {
+                folded.push(seat);
             }
         }
         let mut rows = if exact.is_empty() { folded } else { exact };
         // One seat can be a member of two rooms - a guest in another project's - and it is one
         // seat: its own project's row sorts first, because that is the room a door keeping to its
         // own project may address it in.
-        rows.sort_by(|a, b| (a.0.as_str(), a.1 != project).cmp(&(b.0.as_str(), b.1 != project)));
-        rows.dedup_by(|later, kept| later.0 == kept.0);
-        rows
+        rows.sort_by(|a, b| {
+            (a.seat_id.as_str(), a.project != project)
+                .cmp(&(b.seat_id.as_str(), b.project != project))
+        });
+        rows.dedup_by(|later, kept| later.seat_id == kept.seat_id);
+        rows.into_iter()
+            .map(|s| (s.seat_id, s.project, s.address))
+            .collect()
     }
 
     /// What a name a sender wrote means among the seats that answer to it: the seat itself when
@@ -2399,7 +2587,7 @@ impl Server {
         let behind = self.seats_behind_label(project, written);
         match behind.as_slice() {
             [] => Ok(None),
-            [(id, seat_project)] => {
+            [(id, seat_project, address)] => {
                 if reach == Reach::OwnProject
                     && !project.is_empty()
                     && !seat_project.is_empty()
@@ -2410,10 +2598,10 @@ impl Server {
                         id: id.clone(),
                     });
                 }
-                self.name_of_id(id).map(Some).ok_or(Miss::Unknown)
+                Ok(Some(address.clone()))
             }
             ids => Err(Miss::Ambiguous(
-                ids.iter().map(|(id, _)| id.clone()).collect(),
+                ids.iter().map(|(id, _, _)| id.clone()).collect(),
             )),
         }
     }
@@ -2569,14 +2757,10 @@ impl Server {
                 .and_then(|p| p.project_of(seat.identity()))
                 .map(|p| p.key)
                 .unwrap_or_default();
-            let handle = seat.handle.trim();
-            let nick = seat.nick.trim();
-            if handle == want || nick == want {
+            let names = remote_names(&seat);
+            if names.matches_exact(&want) {
                 exact.push((seat.id.clone(), at));
-            } else if !key.is_empty()
-                && ((!handle.is_empty() && name_key(handle) == key)
-                    || (!nick.is_empty() && name_key(nick) == key))
-            {
+            } else if names.matches_folded(&key) {
                 folded.push((seat.id.clone(), at));
             }
         }
@@ -2640,6 +2824,10 @@ impl Server {
             if let Some(found) = self.name_of_id(name) {
                 return Ok(found);
             }
+            // A member or guest whose name IS an id-shaped string is still addressable by it.
+            if self.is_known(name) {
+                return Ok(name.to_string());
+            }
             // An id nobody here speaks, so it is a name carrying the box it is expected on:
             // `lab2x1/rano-session`. Another box's seat is minted there, so it is nobody's here.
             return match labels {
@@ -2686,6 +2874,12 @@ impl Server {
         // project: the handle, not the name, decided the addressee.
         if chat::bridge_parts(name).is_some() {
             return Err(Miss::Unknown);
+        }
+        // A well-formed local session id is an address even before the session connects.
+        if name.starts_with(crate::id::SESSION)
+            && crate::SeatId::new(self.seat_host(), name).valid()
+        {
+            return Ok(name.to_string());
         }
         if !chat::BRIDGE_ALIASES.contains(&name) {
             return self.resolve_handle(project, name, reach);
@@ -2885,26 +3079,35 @@ impl Server {
 
     /// `text` with each short bridge name and each member handle in an `@mention` made the full
     /// name or id, or the refusal for one that fits several.
-    fn resolve_mentions(&self, project: &str, text: &str) -> Result<String, crate::Refused> {
+    fn resolve_mentions(
+        &self,
+        project: &str,
+        text: &str,
+    ) -> Result<(String, Vec<crate::MissedMention>), crate::Refused> {
         let mut out = text.to_string();
+        let mut missed: Vec<crate::MissedMention> = Vec::new();
         for m in chat::mentions(text) {
             if let Some(Lookup::Group(folder, _)) = self.bridge_lookup(&m) {
                 out = replace_mention(&out, &m, &format!("cc@{folder}:*"));
                 continue;
             }
-            match self.resolve_name(project, &m, Reach::Host, Labels::Rewrite) {
+            match self.resolve_name(project, &m, Reach::Host, Labels::Refuse) {
                 Ok(full) if full != m => {
                     out = replace_mention(&out, &m, &full);
                 }
                 Ok(_) => {}
-                // A mention of nobody stays as it was written: the sentence is the sender's, and
-                // only a name that fits several is a refusal, because only that one is not. A label
-                // is rewritten above, so `Label` is a `Refuse`-only answer and cannot come back here.
-                Err(miss @ Miss::Ambiguous(_)) => return Err(miss.refused(&m, self)),
-                Err(Miss::Unknown | Miss::Elsewhere(_) | Miss::Label { .. }) => {}
+                Err(Miss::Unknown) => {
+                    if !missed.iter().any(|x| x.name == m) {
+                        missed.push(crate::MissedMention {
+                            nearest: self.closest(&m),
+                            name: m.clone(),
+                        });
+                    }
+                }
+                Err(miss) => return Err(miss.refused(&m, self)),
             }
         }
-        Ok(out)
+        Ok((out, missed))
     }
 
     fn conn_list(&self) -> Vec<Arc<Conn>> {
@@ -3390,13 +3593,13 @@ impl Server {
                     .connected = true;
             }
         }
+        let host = self.seat_host();
         let shown = self.gatekeeper_display();
         let now = now_ms();
         rows.into_values()
             .map(|mut r| {
-                if let Some(g) = shown.get(&r.id) {
-                    r.name = g.clone();
-                }
+                let disp = shown.get(&r.id).map(String::as_str).unwrap_or("");
+                r.name = seat_names(&host, &r.id, "", "", "", disp, false).shown;
                 r.seat = Some(self.seat_view(&r.id, r.connected, now));
                 r
             })
@@ -3692,6 +3895,17 @@ impl Server {
         {
             return true;
         }
+        // A guest the room has met answers to its name even while it is not connected.
+        if self
+            .inner
+            .guests
+            .lock()
+            .expect("the guests lock")
+            .values()
+            .any(|names| names.contains(name))
+        {
+            return true;
+        }
         // A seat a linked box holds answers to its id, and a message to it goes over that link; an
         // away box's seat answers too, and its line waits in this box's queue for the link.
         if crate::SeatId::parse(name).is_some_and(|id| self.peer_holds(&id)) {
@@ -3862,14 +4076,24 @@ impl Server {
                 );
             }
         }
+        let local = self.local_named_seats();
+        let announced = self.announced_seats();
         for row in rows.values_mut() {
-            // A label the seat was given is what it is drawn by, whatever its handle derives to:
-            // the room was told, and a reader addresses nothing with it.
-            if let Some(n) = nicks.get(&row.seat_id) {
-                row.name = n.clone();
+            if let Some(named) = local.iter().find(|n| n.address == row.id) {
+                row.name = named.names.shown.clone();
                 continue;
             }
-            if row.kind == Seat::External
+            if let Some(seat) = announced.iter().find(|s| s.id == row.id) {
+                row.name = remote_names(seat).shown;
+                continue;
+            }
+            if row.id == chat::OPERATOR {
+                row.name = chat::OPERATOR.to_string();
+                continue;
+            }
+            if let Some(n) = nicks.get(&row.seat_id) {
+                row.name = n.clone();
+            } else if row.kind == Seat::External
                 && let Some(d) = display.get(&row.id)
             {
                 row.name = d.clone();
@@ -4385,10 +4609,11 @@ impl Server {
                     Ok(t) => t,
                     Err(miss) => return refuse(Some(id), miss.refused(&to, self)),
                 };
-                let text = &match self.resolve_mentions(project, text) {
+                let (resolved, missed) = match self.resolve_mentions(project, text) {
                     Ok(t) => t,
                     Err(why) => return refuse(Some(id), why),
                 };
+                let text = &resolved;
                 if to.is_empty() || to == name || !self.is_known(&to) {
                     return refuse(
                         Some(id),
@@ -4442,17 +4667,20 @@ impl Server {
                 }
                 let text = &text;
                 let thread = &thread;
-                self.say_and_push(
-                    id,
-                    chat::DM_ROOM,
-                    name,
-                    seat,
-                    Some(to),
-                    *thread,
-                    refs,
-                    attachments,
-                    text,
-                    now,
+                Self::with_missed(
+                    self.say_and_push(
+                        id,
+                        chat::DM_ROOM,
+                        name,
+                        seat,
+                        Some(to),
+                        *thread,
+                        refs,
+                        attachments,
+                        text,
+                        now,
+                    ),
+                    missed,
                 )
             }
             Request::Notify {
@@ -5207,7 +5435,7 @@ impl Server {
             Ok(refs) => refs,
             Err(why) => return refuse(why),
         };
-        let text = match self.resolve_mentions(project, text) {
+        let (text, missed) = match self.resolve_mentions(project, text) {
             Ok(t) => t,
             Err(why) => return refuse(why),
         };
@@ -5266,17 +5494,20 @@ impl Server {
                 && root.room != chat::DM_ROOM
             {
                 let text = Self::linked_to(&root, &text);
-                return self.say_and_push(
-                    id,
-                    chat::DM_ROOM,
-                    name,
-                    seat,
-                    Some(to),
-                    None,
-                    refs.to_vec(),
-                    attachments,
-                    &text,
-                    now,
+                return Self::with_missed(
+                    self.say_and_push(
+                        id,
+                        chat::DM_ROOM,
+                        name,
+                        seat,
+                        Some(to),
+                        None,
+                        refs.to_vec(),
+                        attachments,
+                        &text,
+                        now,
+                    ),
+                    missed,
                 );
             }
             // A reply in a dm thread is still a dm: the other party is the root's addressee, or
@@ -5336,34 +5567,40 @@ impl Server {
             if room != chat::DM_ROOM {
                 self.invite_the_named(&room, project, &text);
             }
-            self.say_and_push(
-                id,
-                &room,
-                name,
-                seat,
-                other,
-                Some(root.seq),
-                refs,
-                attachments,
-                &text,
-                now,
+            Self::with_missed(
+                self.say_and_push(
+                    id,
+                    &room,
+                    name,
+                    seat,
+                    other,
+                    Some(root.seq),
+                    refs,
+                    attachments,
+                    &text,
+                    now,
+                ),
+                missed,
             )
         } else if let Some(thread) = thread {
             refuse(crate::Refused::UnknownThread { thread })
         } else if let Some(to) = to {
             // `to` is a private message: it goes to the dm channel between the two, and the room
             // the frame named is not written to at all.
-            self.say_and_push(
-                id,
-                chat::DM_ROOM,
-                name,
-                seat,
-                Some(to),
-                None,
-                refs.to_vec(),
-                attachments,
-                &text,
-                now,
+            Self::with_missed(
+                self.say_and_push(
+                    id,
+                    chat::DM_ROOM,
+                    name,
+                    seat,
+                    Some(to),
+                    None,
+                    refs.to_vec(),
+                    attachments,
+                    &text,
+                    now,
+                ),
+                missed,
             )
         } else if room.trim().is_empty()
             && answers_the_dm(kind)
@@ -5397,7 +5634,7 @@ impl Server {
             if let Response::Said { note: out, .. } = &mut said {
                 *out = note;
             }
-            said
+            Self::with_missed(said, missed)
         } else {
             let room = match room.trim() {
                 "" => Self::default_chat_room(seat, project),
@@ -5447,7 +5684,30 @@ impl Server {
             {
                 *note = nudge;
             }
-            said
+            Self::with_missed(said, missed)
+        }
+    }
+
+    /// Attach the missed mentions a say carried to its `Said` answer; the say itself lands.
+    fn with_missed(response: Response, missed: Vec<crate::MissedMention>) -> Response {
+        if missed.is_empty() {
+            return response;
+        }
+        match response {
+            Response::Said {
+                id,
+                message,
+                note,
+                woke,
+                ..
+            } => Response::Said {
+                id,
+                message,
+                note,
+                woke,
+                missed,
+            },
+            other => other,
         }
     }
 
@@ -5709,13 +5969,41 @@ impl Server {
         }
         // A line addressed to a seat on another box goes over that box's link. Here rather than in
         // each door, because a dm, a `say` with a `to` and a reply that answers one all arrive.
-        self.ship_remote(&message);
-        self.deliver(&message, now);
+        let remote_woke = self.ship_remote(&message);
+        let local_woke = self.deliver(&message, now);
+        let mut woke: Vec<String> = local_woke
+            .into_iter()
+            .chain(remote_woke)
+            .map(|who| self.wake_name(&who))
+            .collect();
+        woke.sort();
+        woke.dedup();
         Response::Said {
             id: id.to_string(),
             message: self.shown(message, &self.handles()),
             note: String::new(),
+            woke,
+            missed: Vec::new(),
         }
+    }
+
+    /// The name a reader sees for a seat a message woke: the roster's own `name`, else the
+    /// address it was reached by.
+    fn wake_name(&self, address: &str) -> String {
+        if address == chat::OPERATOR {
+            return chat::OPERATOR.to_string();
+        }
+        if let Some(named) = self
+            .local_named_seats()
+            .into_iter()
+            .find(|n| n.address == address || n.seat_id == address)
+        {
+            return named.names.shown;
+        }
+        if let Some(seat) = self.announced_seats().into_iter().find(|s| s.id == address) {
+            return remote_names(&seat).shown;
+        }
+        address.to_string()
     }
 
     fn note_null_post(&self, name: &str, seat: Seat) {
@@ -5811,7 +6099,8 @@ impl Server {
 
     /// Everything a message does once it is in the log: pushed to whoever may see it, kept for
     /// whoever may not and will be here later, and the blobs nothing names any more collected.
-    fn deliver(&self, message: &chat::Message, now: u64) {
+    fn deliver(&self, message: &chat::Message, now: u64) -> Vec<String> {
+        let mut woke: Vec<String> = Vec::new();
         self.note_message(message, now);
         self.note_dm(message);
         // Who DRIVES the author, from the one place the room was told it: the project's tree, where
@@ -5906,10 +6195,17 @@ impl Server {
             let (via, rings) = planned.get(&seat).cloned().unwrap_or_default();
             let mut pushed = message.clone();
             pushed.via = via;
+            let named = names_you || rings;
+            let woke_here = message.wakes(name, named, |room| {
+                self.may_see(name, c.seat, &c.project, room)
+            });
             let took = c.send(Response::Chat {
-                names_you: names_you || rings,
+                names_you: named,
                 message: self.shown(pushed, &handles),
             });
+            if took && woke_here {
+                woke.push(name.to_string());
+            }
             // A session's daemon marks what its model took, with `Ack`: a push it dropped, or held
             // across its own restart, was not seen, and the join digest must still tell it. An
             // external's reader is the channel the row went to, so the push IS the delivery - and
@@ -5928,6 +6224,7 @@ impl Server {
         // kept for it and delivered when it next connects, and its inbox cursor counts it unread.
         self.remember_for_absent(message, &here);
         self.gc_blobs(now);
+        woke
     }
 
     /// The session `session` hangs from, as the daemon described the project's tree: a session
@@ -6083,13 +6380,53 @@ impl Server {
     /// for the rest, so the list stays short enough to read.
     fn closest(&self, written: &str) -> Vec<String> {
         let want = name_key(written);
-        let mut known: Vec<(usize, String)> = self
-            .top_handles()
+        let mut seen: BTreeMap<String, bool> = BTreeMap::new();
+        let mut add = |name: &str, is_id: bool| {
+            let name = name.trim();
+            if name.is_empty() {
+                return;
+            }
+            seen.entry(name.to_string())
+                .and_modify(|id| *id &= is_id)
+                .or_insert(is_id);
+        };
+        for seat in self.local_named_seats() {
+            add(&seat.names.shown, false);
+            if !seat.address.is_empty() && seat.address != seat.names.shown {
+                add(&seat.address, true);
+            }
+            if !seat.seat_id.is_empty()
+                && seat.seat_id != seat.address
+                && seat.seat_id != seat.names.shown
+            {
+                add(&seat.seat_id, true);
+            }
+        }
+        for name in self.top_handles() {
+            add(&name, false);
+        }
+        for seat in self.announced_seats() {
+            let names = remote_names(&seat);
+            add(&names.shown, false);
+            if seat.id != names.shown {
+                add(&seat.id, true);
+            }
+        }
+        let mut known: Vec<(usize, bool, String)> = seen
             .into_iter()
-            .map(|n| (name_distance(&want, &name_key(&n)), n))
+            .map(|(n, is_id)| {
+                let key = name_key(&n);
+                // An id is scored whole: its short segments would otherwise look nearer than a name.
+                let distance = if is_id {
+                    edit_distance(&want, &key) + 1
+                } else {
+                    name_distance(&want, &key)
+                };
+                (distance, is_id, n)
+            })
             .collect();
-        known.sort();
-        known.into_iter().take(CLOSEST).map(|(_, n)| n).collect()
+        known.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
+        known.into_iter().take(CLOSEST).map(|(_, _, n)| n).collect()
     }
 
     /// A candidate as a reader picks it: `` `handle` (id, "title") `` for a session the tree names,
@@ -7322,6 +7659,121 @@ impl Server {
     }
 }
 
+/// One seat's written names: `shown` is what the roster prints, and `exact`/`folded` are the
+/// spellings `to` and `@` accept for the same seat. Roster rows and address resolution both
+/// build through [`seat_names`], so a name the roster prints cannot fail to resolve.
+#[derive(Clone, Debug)]
+struct SeatNames {
+    shown: String,
+    exact: Vec<String>,
+    folded: Vec<String>,
+}
+
+/// One seat this box can address, with the names its roster row and its `to`/`@` take.
+#[derive(Clone, Debug)]
+struct NamedSeat {
+    address: String,
+    seat_id: String,
+    project: String,
+    names: SeatNames,
+}
+
+impl SeatNames {
+    fn matches_exact(&self, want: &str) -> bool {
+        self.exact.iter().any(|n| n.to_lowercase() == want)
+    }
+
+    fn matches_folded(&self, key: &str) -> bool {
+        !key.is_empty() && self.folded.iter().any(|n| name_key(n) == key)
+    }
+}
+
+/// The one builder of a seat's roster name and its addressable spellings. `address` is the value
+/// `to` stores, `handle`/`label` come from the tree, `nick` is the effective label, `display` is a
+/// bridge or gatekeeper spelling, and `remote` asks for the `nick@host` form a peer row draws.
+fn seat_names(
+    host: &str,
+    address: &str,
+    handle: &str,
+    label: &str,
+    nick: &str,
+    display: &str,
+    remote: bool,
+) -> SeatNames {
+    let nick = nick.trim();
+    let handle = handle.trim();
+    let label = label.trim();
+    let display = display.trim();
+    let (host, shown) = if remote {
+        let parsed = crate::SeatId::parse(address);
+        let host = parsed
+            .as_ref()
+            .map(|id| id.host().to_string())
+            .unwrap_or_default();
+        let shown = chat::drawn(parsed, (!nick.is_empty()).then_some(nick), address);
+        (host, shown)
+    } else {
+        let shown = if !nick.is_empty() {
+            nick.to_string()
+        } else if !display.is_empty() {
+            display.to_string()
+        } else if !handle.is_empty() {
+            handle.to_string()
+        } else {
+            address.to_string()
+        };
+        (host.to_string(), shown)
+    };
+    let mut exact: Vec<String> = Vec::new();
+    let mut folded: Vec<String> = Vec::new();
+    let mut add = |form: &str, is_exact: bool| {
+        let form = form.trim();
+        if form.is_empty() {
+            return;
+        }
+        if is_exact && !exact.iter().any(|f| f == form) {
+            exact.push(form.to_string());
+        }
+        if !folded.iter().any(|f| f == form) {
+            folded.push(form.to_string());
+        }
+    };
+    for form in [shown.as_str(), handle, nick] {
+        add(form, true);
+    }
+    add(label, false);
+    for base in [handle, nick, shown.as_str(), label] {
+        if base.is_empty() || base.contains('/') || base.contains('@') {
+            continue;
+        }
+        if !host.is_empty() {
+            add(&format!("{host}/{base}"), true);
+            add(&format!("{base}@{host}"), true);
+        }
+    }
+    if remote {
+        add(address, true);
+    }
+    SeatNames {
+        shown,
+        exact,
+        folded,
+    }
+}
+
+/// A peer's seat as the roster draws it and as its written names resolve.
+fn remote_names(seat: &SeatProfile) -> SeatNames {
+    seat_names(
+        seat.host(),
+        &seat.id,
+        &seat.handle,
+        "",
+        &seat.nick,
+        "",
+        true,
+    )
+}
+
 /// `text` with the whole-word `@from` mentions made `@to`.
 fn replace_mention(text: &str, from: &str, to: &str) -> String {
     let lower = text.to_ascii_lowercase();
@@ -7337,7 +7789,7 @@ fn replace_mention(text: &str, from: &str, to: &str) -> String {
         let end = i + needle.len();
         let before_ok = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
         let after_ok = !bytes.get(end).is_some_and(|b| {
-            b.is_ascii_alphanumeric() || matches!(*b, b'-' | b'_' | b'@' | b':' | b'*')
+            b.is_ascii_alphanumeric() || matches!(*b, b'-' | b'_' | b'@' | b':' | b'*' | b'/')
         });
         out.push_str(&text[at..i]);
         if before_ok && after_ok {

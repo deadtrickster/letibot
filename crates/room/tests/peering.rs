@@ -1666,3 +1666,230 @@ fn a_name_a_linked_box_did_not_announce_is_refused() {
         a.server.held_away()
     );
 }
+
+/// Two boxes linked with one far seat under a nick: every roster form of that seat reaches it
+/// and wakes it, and the seat id works as `to` in a room as a dm does.
+#[test]
+fn every_roster_form_of_a_far_seat_reaches_and_wakes_it() {
+    let identity = an_identity("8888eeee9999");
+    let (a, b) = two_boxes("roster-forms", &identity, &identity, (true, true));
+    let sender = a.seat("s-a1");
+    let target = b.seat("s-b1");
+    b.publishes(
+        SeatProfile::new(
+            "lab2/s-b1",
+            &RepoIdentity::named(&identity),
+            "main",
+            "the gate",
+        )
+        .with_nick("arangodb-claude")
+        .with_handle("arangodb-claude"),
+    );
+    wait_until("the far seat's nick to be announced", || {
+        a.peer.seat("lab2/s-b1").map(|s| s.nick).as_deref() == Some("arangodb-claude")
+    });
+    let roster = a.server.roster_rows(HOST_ROOM);
+    let row = roster
+        .iter()
+        .find(|r| r.seat_id == "lab2/s-b1")
+        .unwrap_or_else(|| panic!("no far roster row: {roster:?}"));
+    assert_eq!(row.name, "arangodb-claude@lab2");
+    let wait_named = |needle: &str| -> bool {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            match target.heard.recv_timeout(left) {
+                Ok((m, names)) if m.text.contains(needle) => return names,
+                Ok(_) => continue,
+                Err(_) => break,
+            }
+        }
+        panic!("`{needle}` never reached the far seat");
+    };
+    for (i, to) in ["arangodb-claude@lab2", "lab2/arangodb-claude", "lab2/s-b1"]
+        .iter()
+        .enumerate()
+    {
+        let text = format!("to-form-{i}");
+        match sender.call(Request::Say {
+            id: format!("t{i}"),
+            room: HOST_ROOM.into(),
+            text: text.clone(),
+            to: Some((*to).into()),
+            thread: None,
+            refs: Vec::new(),
+            attachments: Vec::new(),
+            kind: Default::default(),
+        }) {
+            Response::Said { message, .. } => {
+                assert_eq!(message.to.as_deref(), Some("lab2/s-b1"), "`{to}`")
+            }
+            other => panic!("`{to}` was refused: {other:?}"),
+        }
+        assert!(wait_named(&text), "`{to}` did not wake the far seat");
+    }
+    for (i, form) in ["arangodb-claude@lab2", "lab2/s-b1", "lab2/arangodb-claude"]
+        .iter()
+        .enumerate()
+    {
+        let mark = format!("mention-form-{i}");
+        match sender.call(Request::Say {
+            id: format!("m{i}"),
+            room: HOST_ROOM.into(),
+            text: format!("@{form} {mark}"),
+            to: None,
+            thread: None,
+            refs: Vec::new(),
+            attachments: Vec::new(),
+            kind: Default::default(),
+        }) {
+            Response::Said { woke, .. } => assert!(
+                woke.iter().any(|w| w == "arangodb-claude@lab2"),
+                "`@{form}` woke nobody: {woke:?}"
+            ),
+            other => panic!("mention `@{form}` was refused: {other:?}"),
+        }
+        assert!(wait_named(&mark), "`@{form}` woke nobody");
+    }
+}
+
+/// An unknown `@mention` still posts, and the result names it with the closest roster name. A
+/// wrong box still offers the same nick on the right one.
+#[test]
+fn an_unknown_mention_is_named_in_the_result_with_the_nearest_roster_name() {
+    let identity = an_identity("7777dddd6666");
+    let (a, b) = two_boxes("unknown-mention", &identity, &identity, (true, true));
+    let sender = a.seat("s-a1");
+    let _target = b.seat("s-b1");
+    b.publishes(
+        SeatProfile::new(
+            "lab2/s-b1",
+            &RepoIdentity::named(&identity),
+            "main",
+            "the gate",
+        )
+        .with_nick("arangodb-claude")
+        .with_handle("arangodb-claude"),
+    );
+    wait_until("the far seat's nick to be announced", || {
+        a.peer.seat("lab2/s-b1").map(|s| s.nick).as_deref() == Some("arangodb-claude")
+    });
+    match sender.call(Request::Say {
+        id: "u1".into(),
+        room: HOST_ROOM.into(),
+        text: "@arangodb-claud@lab2 anyone?".into(),
+        to: None,
+        thread: None,
+        refs: Vec::new(),
+        attachments: Vec::new(),
+        kind: Default::default(),
+    }) {
+        Response::Said { missed, .. } => {
+            assert_eq!(missed.len(), 1, "{missed:?}");
+            assert_eq!(missed[0].name, "arangodb-claud@lab2");
+            assert!(
+                missed[0]
+                    .nearest
+                    .iter()
+                    .any(|k| k == "arangodb-claude@lab2"),
+                "the same nick on another box is suggested: {:?}",
+                missed[0].nearest
+            );
+            let sentence = letibot_room::missed_sentence(&missed);
+            assert!(sentence.contains("@arangodb-claud@lab2 reached nobody"));
+            assert!(!sentence.contains("typo"), "{sentence}");
+        }
+        other => panic!("an unknown mention did not post: {other:?}"),
+    }
+    match sender.call(Request::Say {
+        id: "u2".into(),
+        room: HOST_ROOM.into(),
+        text: "@arangodb-claude@lab9 anyone?".into(),
+        to: None,
+        thread: None,
+        refs: Vec::new(),
+        attachments: Vec::new(),
+        kind: Default::default(),
+    }) {
+        Response::Said { missed, .. } => assert!(
+            missed[0]
+                .nearest
+                .iter()
+                .any(|k| k == "arangodb-claude@lab2"),
+            "the same nick on another box is suggested: {missed:?}"
+        ),
+        other => panic!("a wrong box did not post: {other:?}"),
+    }
+}
+
+/// `room_say room=host to=<far id>` reaches the far seat like a dm does, and never calls the id a
+/// typo.
+#[test]
+fn a_host_room_say_to_a_far_seat_id_reaches_it() {
+    let identity = an_identity("6666cccc5555");
+    let (a, b) = two_boxes("host-to-far", &identity, &identity, (true, true));
+    let sender = a.seat("s-a1");
+    let target = b.seat("s-b1");
+    b.publishes(
+        SeatProfile::new(
+            "lab2/s-b1",
+            &RepoIdentity::named(&identity),
+            "main",
+            "the gate",
+        )
+        .with_nick("arangodb-claude")
+        .with_handle("arangodb-claude"),
+    );
+    wait_until("the far seat's nick to be announced", || {
+        a.peer.seat("lab2/s-b1").map(|s| s.nick).as_deref() == Some("arangodb-claude")
+    });
+    match sender.call(Request::Say {
+        id: "h1".into(),
+        room: HOST_ROOM.into(),
+        text: "host-say-to-remote".into(),
+        to: Some("lab2/s-b1".into()),
+        thread: None,
+        refs: Vec::new(),
+        attachments: Vec::new(),
+        kind: Default::default(),
+    }) {
+        Response::Said { message, .. } => {
+            assert_eq!(message.to.as_deref(), Some("lab2/s-b1"));
+        }
+        other => panic!("say room=host to a far seat id was refused: {other:?}"),
+    }
+    let pushed = target.pushed(5_000);
+    assert!(
+        pushed.iter().any(|m| m.text.contains("host-say-to-remote")),
+        "the far seat was pushed nothing: {pushed:?}"
+    );
+
+    // The same with a bridge's full seat id, as the roster prints it.
+    let cc_id = "lab2/cc-9cde12d7-41ec-4898-9e21-d116bdb14d95";
+    let bridge_target = bridge(&b.server, "arangodb-claude", cc_id, B);
+    b.publishes(
+        SeatProfile::new(cc_id, &RepoIdentity::named(&identity), "main", "the gate")
+            .with_nick("arangodb-claude")
+            .with_handle("arangodb-claude"),
+    );
+    wait_until("the far bridge seat to be announced", || {
+        a.peer.seat(cc_id).map(|s| s.nick).as_deref() == Some("arangodb-claude")
+    });
+    match sender.call(Request::Say {
+        id: "h2".into(),
+        room: HOST_ROOM.into(),
+        text: "host-say-to-cc".into(),
+        to: Some(cc_id.into()),
+        thread: None,
+        refs: Vec::new(),
+        attachments: Vec::new(),
+        kind: Default::default(),
+    }) {
+        Response::Said { message, .. } => assert_eq!(message.to.as_deref(), Some(cc_id)),
+        other => panic!("say room=host to a far bridge id was refused: {other:?}"),
+    }
+    let pushed = bridge_target.pushed(5_000);
+    assert!(
+        pushed.iter().any(|m| m.text.contains("host-say-to-cc")),
+        "the far bridge was pushed nothing: {pushed:?}"
+    );
+}

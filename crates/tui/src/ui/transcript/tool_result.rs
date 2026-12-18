@@ -611,6 +611,14 @@ fn drawn_text(l: &str) -> std::borrow::Cow<'_, str> {
 /// One payload line as drawn. A spill seam is the model's sentence, too long for a row and read as
 /// prose; it is drawn short and in its own role so the cut is visible where it is.
 fn payload_line(raw: &str, shown: &str, roles: Option<&[rano::style::Role]>) -> rano::render::Line {
+    // A note the harness put on a successful tool result is a warning: drawn in its own role so
+    // the collapsed row says something went wrong without unfolding.
+    if raw.starts_with("[note] ") {
+        return rano::render::Line::new(vec![rano::render::Span::role(
+            shown.to_string(),
+            rano::style::Role::Warning,
+        )]);
+    }
     match letibot_transcript::seam::Seam::parse(raw) {
         Some(seam) => seam_line(&seam),
         None => match roles {
@@ -764,6 +772,42 @@ mod tests {
                 .all(|s| s.style == rano::render::Style::of(rano::style::Role::Info))
         );
         assert_eq!(payload_lines(&["line 7"], true, None)[0].plain(), "line 7");
+    }
+
+    /// A harness note on an ok result is drawn in the warning role and sits on the collapsed row.
+    #[test]
+    fn a_note_line_is_warned_and_stays_on_the_collapsed_row() {
+        let row = ToolRow::new(
+            "room",
+            "c1",
+            rano::agent::outcome::Outcome::Ok,
+            payload_lines(
+                &[
+                    "[note] @arango reached nobody - nearest: rano-session",
+                    "said #1 in [host], woke: s-b",
+                ],
+                true,
+                None,
+            ),
+        );
+        let drawn = row.lines(120);
+        assert!(
+            drawn
+                .iter()
+                .any(|l| l.plain().contains("[note] @arango reached nobody")),
+            "the note is not on the collapsed row: {drawn:?}"
+        );
+        let note = drawn
+            .iter()
+            .find(|l| l.plain().contains("[note] @arango reached nobody"))
+            .expect("the note line");
+        assert!(
+            note.spans
+                .iter()
+                .filter(|s| s.content.contains("[note]"))
+                .all(|s| s.style.top() == rano::style::Role::Warning),
+            "the note is not drawn as a warning: {note:?}"
+        );
     }
 
     /// The card the operator photographed: `Ran "cd rano && sed -n ..."` over Rust, drawn as code.
