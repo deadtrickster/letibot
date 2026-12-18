@@ -483,7 +483,7 @@ impl Harness {
         // notes change rides it instead of asking for a re-seat of its own.
         let next = StablePrefix {
             system: self.system_with_live_notes_measured(engine.vocab()),
-            tools_json: wiring.tools_json(&self.runtime.registry.schemas()),
+            tools_json: crate::harness::open::head_tools_json(&wiring, &self.runtime.registry),
         };
         let measured = engine
             .open(&format!("{}#switch-probe", self.cfg.session_id), &next)
@@ -1738,7 +1738,7 @@ impl Harness {
         // message 0, so a notes change rides it rather than asking for a re-seat of its own.
         let next = StablePrefix {
             system: self.system_with_live_notes_measured(engine.vocab()),
-            tools_json: own.wiring.tools_json(&self.runtime.registry.schemas()),
+            tools_json: crate::harness::open::head_tools_json(&own.wiring, &self.runtime.registry),
         };
         let measured = engine
             .open(&format!("{}#return-probe", self.cfg.session_id), &next)

@@ -75,148 +75,168 @@ impl RoomTool {
     }
 }
 
+/// The beat sentence in a sentence a model reads about the tool.
+pub fn beat_sentence(beats: bool) -> &'static str {
+    if beats {
+        "Your daemon beats your claims while a turn runs."
+    } else {
+        "Nothing beats for you here: `beat` keeps a claim alive."
+    }
+}
+
+/// The session's room link state, for the late tier (R602): the fixed head schema names no beat.
+pub fn head_context(beats: bool) -> String {
+    format!("Room in this session: {}", beat_sentence(beats))
+}
+
+fn room_schema(beat: &str) -> ToolSchema {
+    ToolSchema::new(
+        TOOL,
+        format!(
+            "The rooms. A TAG is a lock (RAM, port): one live claim; `rule` is the \
+             arbiter's. `say`: `to` a dm, `@name` a mention (both wake); `fyi` wakes only \
+             named. Answer a dm in the dm. `ask` `path`/`topic`; `answer`/`decline` settle \
+             it. `own` a scope; edits renew; `hand` waits for `accept`. `status` is your \
+             line; expires. `rooms` lists; `archive`/`unarchive` puts one away/back; \
+             `roster` lists members by send id. `host` takes `@name` or \
+             `kind: announce`; refusal is etiquette. {beat} {STANDING_RULE}"
+        ),
+        json!({
+            "type": "object",
+            "properties": {
+                "verb": {
+                    "type": "string",
+                    "enum": [
+                        "post", "claim", "claim_item", "beat", "waiting", "done", "abandon",
+                        "dispute", "rule", "queue", "item", "holding", "reminders", "questions",
+                        "say", "ask", "read", "invite", "leave", "asks", "answer", "decline",
+                        "own", "hand", "accept", "release", "status", "rooms", "roster",
+                        "archive", "unarchive"
+                    ],
+                    "description": "`post` tag+body; `claim`/`queue` tag; `item` reads; item verbs act; `rule` question+decision; `say`/`ask` text; `answer`/`decline` ask+text; `own`/`hand`/`accept`/`release` scope."
+                },
+                "tag": {
+                    "type": "string",
+                    "description": "Lowercased."
+                },
+                "body": {
+                    "type": "string",
+                    "description": "Need: `8 GB, 10 min`."
+                },
+                "item": {
+                    "type": "integer",
+                    "description": "Row number."
+                },
+                "ask": {
+                    "type": "integer",
+                    "description": "From `asks`."
+                },
+                "text": {
+                    "type": "string",
+                    "description": "A message, your line or an answer."
+                },
+                "why": {
+                    "type": "string"
+                },
+                "says": {
+                    "type": "string",
+                    "description": "`dispute`: why."
+                },
+                "question": {
+                    "type": "integer",
+                    "description": "`rule`: the question."
+                },
+                "decision": {
+                    "type": "string",
+                    "enum": ["retry", "hand", "drop"],
+                    "description": "`hand`: to `to`."
+                },
+                "to": {
+                    "type": "string",
+                    "description": "`say`/`ask`: a seat id (`lab2x1/cc-…`) or the name of one seat; `rule`/`hand`: the holder."
+                },
+                "path": {
+                    "type": "string",
+                    "description": "`ask`: repo path."
+                },
+                "topic": {
+                    "type": "string",
+                    "description": "`ask`: a topic."
+                },
+                "room": {
+                    "type": "string",
+                    "description": "`project` (default), `host`, `dm`, `project/<key>`."
+                },
+                "since": {
+                    "type": "integer",
+                    "description": "`read`: after seq."
+                },
+                "last": {
+                    "type": "integer",
+                    "description": "`read`: newest N."
+                },
+                "thread": {
+                    "type": "integer",
+                    "description": "`say`/`own`: seq answered; `read`: that thread."
+                },
+                "todo": {
+                    "type": "string",
+                    "description": "`say`: todo row id."
+                },
+                "queue": {
+                    "type": "string",
+                    "description": "`say`: queue row id."
+                },
+                "evidence": {
+                    "type": "string",
+                    "description": "`say`: a sha backing a claim, else `unbacked`."
+                },
+                "check": {
+                    "type": "boolean",
+                    "description": "`read`: claims vs the queue."
+                },
+                "session": {
+                    "type": "string",
+                    "description": "A session id (`s-…`)."
+                },
+                "scope": {
+                    "type": "string",
+                    "description": "A glob or a topic."
+                },
+                "ttl": {
+                    "type": "integer",
+                    "description": "Minutes; `own` 60, `status` 30, max 240."
+                },
+                "attachments": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "`say`: up to 4 files, 8 MiB each."
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": ["post", "fyi", "ask", "blocker", "decision", "announce"],
+                    "description": "`say`: `ask` needs `to`, `blocker` flags operator, `decision` ranks"
+                }
+            },
+            "required": ["verb"]
+        }),
+        // It changes the host's shared state - who holds what - and nothing on the operator's
+        // disk, no process and no network. `Session` is the class for that, and it is
+        // unattended: a card per room verb would be a room nobody uses.
+        Access::Session,
+    )
+}
+
 impl Tool for RoomTool {
     fn schema(&self) -> ToolSchema {
         // The beat sentence comes from the link: a model told the wrong one loses its claim.
-        let beat = if self.link.beats_on_my_behalf() {
-            "Your daemon beats your claims while a turn runs."
-        } else {
-            "Nothing beats for you here: `beat` keeps a claim alive."
-        };
-        ToolSchema::new(
-            TOOL,
-            format!(
-                "The rooms. A TAG is a lock (RAM, port): one live claim; `rule` is the \
-                 arbiter's. `say`: `to` a dm, `@name` a mention (both wake); `fyi` wakes only \
-                 named. Answer a dm in the dm. `ask` `path`/`topic`; `answer`/`decline` settle \
-                 it. `own` a scope; edits renew; `hand` waits for `accept`. `status` is your \
-                 line; expires. `rooms` lists; `archive`/`unarchive` puts one away/back; \
-                 `roster` lists members by send id. `host` takes `@name` or \
-                 `kind: announce`; refusal is etiquette. {beat} {STANDING_RULE}"
-            ),
-            json!({
-                "type": "object",
-                "properties": {
-                    "verb": {
-                        "type": "string",
-                        "enum": [
-                            "post", "claim", "claim_item", "beat", "waiting", "done", "abandon",
-                            "dispute", "rule", "queue", "item", "holding", "reminders", "questions",
-                            "say", "ask", "read", "invite", "leave", "asks", "answer", "decline",
-                            "own", "hand", "accept", "release", "status", "rooms", "roster",
-                            "archive", "unarchive"
-                        ],
-                        "description": "`post` tag+body; `claim`/`queue` tag; `item` reads; item verbs act; `rule` question+decision; `say`/`ask` text; `answer`/`decline` ask+text; `own`/`hand`/`accept`/`release` scope."
-                    },
-                    "tag": {
-                        "type": "string",
-                        "description": "Lowercased."
-                    },
-                    "body": {
-                        "type": "string",
-                        "description": "Need: `8 GB, 10 min`."
-                    },
-                    "item": {
-                        "type": "integer",
-                        "description": "Row number."
-                    },
-                    "ask": {
-                        "type": "integer",
-                        "description": "From `asks`."
-                    },
-                    "text": {
-                        "type": "string",
-                        "description": "A message, your line or an answer."
-                    },
-                    "why": {
-                        "type": "string"
-                    },
-                    "says": {
-                        "type": "string",
-                        "description": "`dispute`: why."
-                    },
-                    "question": {
-                        "type": "integer",
-                        "description": "`rule`: the question."
-                    },
-                    "decision": {
-                        "type": "string",
-                        "enum": ["retry", "hand", "drop"],
-                        "description": "`hand`: to `to`."
-                    },
-                    "to": {
-                        "type": "string",
-                        "description": "`say`/`ask`: a seat id (`lab2x1/cc-…`) or the name of one seat; `rule`/`hand`: the holder."
-                    },
-                    "path": {
-                        "type": "string",
-                        "description": "`ask`: repo path."
-                    },
-                    "topic": {
-                        "type": "string",
-                        "description": "`ask`: a topic."
-                    },
-                    "room": {
-                        "type": "string",
-                        "description": "`project` (default), `host`, `dm`, `project/<key>`."
-                    },
-                    "since": {
-                        "type": "integer",
-                        "description": "`read`: after seq."
-                    },
-                    "last": {
-                        "type": "integer",
-                        "description": "`read`: newest N."
-                    },
-                    "thread": {
-                        "type": "integer",
-                        "description": "`say`/`own`: seq answered; `read`: that thread."
-                    },
-                    "todo": {
-                        "type": "string",
-                        "description": "`say`: todo row id."
-                    },
-                    "queue": {
-                        "type": "string",
-                        "description": "`say`: queue row id."
-                    },
-                    "evidence": {
-                        "type": "string",
-                        "description": "`say`: a sha backing a claim, else `unbacked`."
-                    },
-                    "check": {
-                        "type": "boolean",
-                        "description": "`read`: claims vs the queue."
-                    },
-                    "session": {
-                        "type": "string",
-                        "description": "A session id (`s-…`)."
-                    },
-                    "scope": {
-                        "type": "string",
-                        "description": "A glob or a topic."
-                    },
-                    "ttl": {
-                        "type": "integer",
-                        "description": "Minutes; `own` 60, `status` 30, max 240."
-                    },
-                    "attachments": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "`say`: up to 4 files, 8 MiB each."
-                    },
-                    "kind": {
-                        "type": "string",
-                        "enum": ["post", "fyi", "ask", "blocker", "decision", "announce"],
-                        "description": "`say`: `ask` needs `to`, `blocker` flags operator, `decision` ranks"
-                    }
-                },
-                "required": ["verb"]
-            }),
-            // It changes the host's shared state - who holds what - and nothing on the operator's
-            // disk, no process and no network. `Session` is the class for that, and it is
-            // unattended: a card per room verb would be a room nobody uses.
-            Access::Session,
+        room_schema(beat_sentence(self.link.beats_on_my_behalf()))
+    }
+
+    fn head_schema(&self) -> ToolSchema {
+        room_schema(
+            "`beat` keeps a claim alive; the context block says whether your daemon beats for \
+             you.",
         )
     }
 

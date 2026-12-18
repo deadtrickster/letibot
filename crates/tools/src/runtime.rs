@@ -884,6 +884,14 @@ pub enum Holds {
 pub trait Tool: Send + Sync {
     fn schema(&self) -> ToolSchema;
 
+    /// The schema the prompt HEAD carries for this tool: one fixed text per build, the same in
+    /// every session on every box (R602). Most tools have no box-dependent prose, so the default
+    /// is [`Tool::schema`]; a tool whose description embeds a session's policy, seats or box
+    /// returns the invariant text here and the facts ride in the late tier.
+    fn head_schema(&self) -> ToolSchema {
+        self.schema()
+    }
+
     /// The description text the clause-6 lint judges. The default is the whole description; a
     /// tool whose description interpolates operator config returns its prose without it, so a
     /// configured model name can never stop a daemon from starting.
@@ -1918,6 +1926,9 @@ pub struct Registry {
     /// Descriptions that failed the lint but were registered anyway, from
     /// [`Registry::register_foreign`]. Surfaced rather than swallowed.
     pub foreign_findings: Vec<(String, Vec<crate::schema::DescriptionFinding>)>,
+    /// The names registered by [`Registry::register_foreign`]: plugin layers and mounted MCP
+    /// tools, whose schemas are a project's own and so ride after the build's fixed head tools.
+    foreign: std::collections::BTreeSet<String>,
 }
 
 impl std::fmt::Debug for Registry {
@@ -1966,6 +1977,7 @@ impl Registry {
         if !findings.is_empty() {
             self.foreign_findings.push((schema.name.clone(), findings));
         }
+        self.foreign.insert(schema.name.clone());
         self.names.push(schema.name.clone());
         self.tools.push(tool);
         Ok(())
@@ -1996,6 +2008,8 @@ impl Registry {
                 self.tools.push(tool);
             }
         }
+        let live: std::collections::BTreeSet<String> = self.names.iter().cloned().collect();
+        self.foreign.retain(|n| live.contains(n));
         self
     }
 
@@ -2012,6 +2026,23 @@ impl Registry {
     /// map's iteration.
     pub fn schemas(&self) -> Vec<ToolSchema> {
         self.tools.iter().map(|t| t.schema()).collect()
+    }
+
+    /// The fixed head schemas of the tools this registry holds, in registration order: what a
+    /// session's prompt head carries for them (R602).
+    pub fn head_schemas(&self) -> Vec<ToolSchema> {
+        self.tools.iter().map(|t| t.head_schema()).collect()
+    }
+
+    /// The foreign tools' schemas - a project's plugin layers and mounted MCP tools - which ride
+    /// after the build's fixed head tools because their text is nobody's constant.
+    pub fn foreign_head_schemas(&self) -> Vec<ToolSchema> {
+        self.names
+            .iter()
+            .zip(self.tools.iter())
+            .filter(|(n, _)| self.foreign.contains(*n))
+            .map(|(_, t)| t.head_schema())
+            .collect()
     }
 
     /// `StablePrefix::tools_json`, ready for the dialect.
@@ -2982,6 +3013,17 @@ impl ToolRuntime {
             let mut payload = format!("this session has these tools: {}", names.join(", "));
             if let Some(n) = near {
                 payload.push_str(&format!("\nthe nearest to `{}` is `{n}`", call.name));
+            }
+            // A tool the build's fixed head announces on every seat, refused on THIS one: the
+            // schema is the same bytes everywhere (R602), so the call reaches a seat that does not
+            // hold it and is told that plainly rather than reading as the model's own mistake.
+            if crate::head::is_head_tool(&call.name) {
+                payload.push_str(&format!(
+                    "\n\n`{}` is in this session's prompt head - every seat gets the same tool \
+                     schemas - but this seat does not hold it: its role, a downgrade or a skill's \
+                     `allowed-tools` narrowed the list. Nothing ran.",
+                    call.name
+                ));
             }
             // A writing seat with no shell is the coder: it writes a test and has nothing here
             // to run it, so the miss says where the command goes instead of stopping at the list.

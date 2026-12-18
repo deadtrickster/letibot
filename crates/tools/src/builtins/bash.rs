@@ -701,6 +701,76 @@ fn timeout_arg(policy: &ForegroundPolicy) -> String {
     )
 }
 
+/// The fixed substitutes for the policy sentences in the head schema (R602); the real numbers
+/// are in [`head_context`], in the late tier.
+const HEAD_FOREGROUND: &str = "The foreground deadline, the auto-background threshold and the default `memory` cap in \
+     force for this session are stated in the context block after the prompt.";
+const HEAD_TIMEOUT_ARG: &str = "Deadline in ms; past it the command is killed (or moved to the background, per the \
+     session's policy, which is in the context block).";
+const HEAD_MEMORY_ARG: &str = "Memory cap: size (`512M`, `4G`) or fraction of free memory at start (`0.25`, `25%`). \
+     The default and ceiling in force are in the context block. Up to the ceiling is granted \
+     at once; more, or `uncapped`, asks the operator first and does not start unless they \
+     agree. The result says when killed at or near the cap.";
+
+/// The session's bash policy, for the late tier: the same sentences the schema used to carry.
+pub fn head_context(foreground: &ForegroundPolicy, memory: &MemoryPolicy) -> String {
+    format!(
+        "Bash in this session: {} {}\n- `timeout_ms`: {}\n- `memory`: {}",
+        foreground_sentence(foreground),
+        default_sentence(memory),
+        timeout_arg(foreground),
+        memory_arg(memory)
+    )
+}
+
+/// The one bash description, with the policy sentences passed in: the schema's own for a call,
+/// and the head's fixed text so every session on every box shares the bytes.
+fn description_with(foreground: &str, memory: &str) -> String {
+    format!(
+        "Run a shell command in the session's workspace and return its output. Give `command`; \
+         optional `cwd` (relative to workspace), `timeout_ms`, `slug`, `background: true`, \
+         `wake`, `scope`, `memory`. {foreground} Every run is a job id: output is capped \
+         inline, rest via `job_output`. A background job's completion is not waited for: \
+         {} **Give `slug`** when a person should recognise the job (`release-build`): it labels \
+         the transcript and jobs pane and is accepted by `job_output`, `job_kill` and \
+         `job_wait`; never restate the command, and omit it for none. **Do not build your own \
+         clock:** no `sleep`, `tail -f` or `until …; do sleep …` wait loop — the completion \
+         arrives anyway, and a loop cannot end early or fail cleanly. Stop a job with \
+         `job_kill`. Every process is in a cgroup scope: foreground dies with the turn, \
+         background with the session unless you name a `scope`. Do not match processes by \
+         pattern in a command (shell pkill/pgrep/wait loop): they match themselves; `job_kill` \
+         and `job_wait` take a job id. In a bounded session commands run in a view rooted at \
+         the workspace: an outside path is absent rather than denied, and asking again another \
+         way will not reach it. Every command has a memory cap and is killed alone at it; set \
+         `memory` for builds/tests (e.g. \"4G\"). **A password or token never goes through \
+         this call's text or its output.** `letibot-secret ask --for \"what uses it\"` raises a \
+         masked operator card and prints the value, feeding a command; local `sudo`, ssh \
+         password/passphrase and git credential prompts ask the same way. **`tmux` here is the \
+         SESSION's own server, not the operator's:** `TMUX_TMPDIR` is this session's, \
+         `tmux ls` shows its panes, and `tmux kill-server` ends only those — the operator's \
+         server is out of reach. {memory}",
+        super::DELIVERED
+    )
+}
+
+fn parameters_with(timeout: &str, memory: &str) -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "command": {"type": "string", "description": "The command line, run by /bin/sh in the workspace."},
+            "cwd": {"type": "string", "description": "Directory to run in, relative to workspace root; default root."},
+            "timeout_ms": {"type": "integer", "description": timeout},
+            "background": {"type": "boolean", "description": "Start and return the job id at once instead of waiting. No deadline of its own: runs until it ends, `job_kill`, or the dead check (no output/CPU for `[exec] job_dead_after_seconds`, 30 min default). `job_extend` adds a deadline; `job_output` reads output; completion arrives on its own. `letibot --restart` keeps it running except in a VM. A `nohup …` line does not outlive the job; `setsid nohup …` does."},
+            "wake": {"type": "string", "enum": ["now", "later"], "description": "With `background`: `later` shows the result at your next turn and `wait` does not hold on it (for a server left running); `now` wakes the moment it ends, even mid-turn. Absent: its end wakes you."},
+            "slug": {"type": "string", "description": "Short job name (`release-build`): transcript/jobs-pane label, accepted by `job_output`, `job_kill` and `job_wait` instead of the id; never a restatement of the command. Omit for none."},
+            "scope": {"type": "string", "description": "Scope that owns the process: `turn` (dies with turn), `session` (dies with session), or `explicit` (survives session; needs `scope_name`)."},
+            "scope_name": {"type": "string", "description": "Name for an `explicit` scope, so it can be listed and ended later."},
+            "memory": {"type": "string", "description": memory}
+        },
+        "required": ["command"]
+    })
+}
+
 /// The default foreground threshold: half of [`DEFAULT_TIMEOUT_MS`], so the move or the
 /// reminder comes while the call is still runnable.
 pub const SLOW_FOREGROUND: Duration = Duration::from_secs(60);
@@ -757,52 +827,26 @@ impl Tool for Bash {
         )
     }
 
+    fn head_schema(&self) -> ToolSchema {
+        // The policy in force is a session's config (R602): the head carries one fixed text and
+        // the numbers ride in the late context block, so two sessions on two boxes share the
+        // schema bytes and one server checkpoint.
+        ToolSchema::new(
+            "bash",
+            description_with(HEAD_FOREGROUND, ""),
+            parameters_with(HEAD_TIMEOUT_ARG, HEAD_MEMORY_ARG),
+            Access::Exec,
+        )
+    }
+
     fn schema(&self) -> ToolSchema {
         ToolSchema::new(
             "bash",
-            "Run a shell command in the session's workspace and return its output. \
-             Give `command`; optional `cwd` (relative to workspace), \
-             `timeout_ms`, `slug`, `background: true`, `wake`, `scope`, `memory`. "
-                .to_string()
-                + &foreground_sentence(&self.foreground)
-                + " Every run is a job id: output is capped inline, rest via `job_output`. \
-             A background job's completion is not waited for: "
-                + super::DELIVERED
-                + " **Give `slug`** when a person should recognise the job \
-             (`release-build`): it labels the transcript and jobs pane and is accepted by \
-             `job_output`, `job_kill` and `job_wait`; never restate the command, and omit it \
-             for none. **Do not build your own clock:** no `sleep`, `tail -f` or `until …; do \
-             sleep …` wait loop — the completion arrives anyway, and a loop cannot end early \
-             or fail cleanly. Stop a job with `job_kill`. Every process is in a cgroup scope: \
-             foreground dies with the turn, background with the session unless you name a \
-             `scope`. Do not match processes by pattern in a command (shell pkill/pgrep/wait \
-             loop): they match themselves; `job_kill` and `job_wait` take a job id. In a \
-             bounded session commands run in a view rooted at the workspace: an outside path \
-             is absent rather than denied, and asking again another way will not reach it. \
-             Every command has a memory cap and is killed alone at it; set `memory` for \
-             builds/tests (e.g. \"4G\"). **A password or token never goes through this call's \
-             text or its output.** `letibot-secret ask --for \"what uses it\"` raises a masked \
-             operator card and prints the value, feeding a command; local `sudo`, ssh \
-             password/passphrase and git credential prompts ask the same way. **`tmux` here is \
-             the SESSION's own server, not the operator's:** `TMUX_TMPDIR` is this session's, \
-             `tmux ls` shows its panes, and `tmux kill-server` ends only those — the \
-             operator's server is out of reach."
-                + &default_sentence(&self.memory),
-            serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "command": {"type": "string", "description": "The command line, run by /bin/sh in the workspace."},
-                    "cwd": {"type": "string", "description": "Directory to run in, relative to workspace root; default root."},
-                    "timeout_ms": {"type": "integer", "description": timeout_arg(&self.foreground)},
-                    "background": {"type": "boolean", "description": "Start and return the job id at once instead of waiting. No deadline of its own: runs until it ends, `job_kill`, or the dead check (no output/CPU for `[exec] job_dead_after_seconds`, 30 min default). `job_extend` adds a deadline; `job_output` reads output; completion arrives on its own. `letibot --restart` keeps it running except in a VM. A `nohup …` line does not outlive the job; `setsid nohup …` does."},
-                    "wake": {"type": "string", "enum": ["now", "later"], "description": "With `background`: `later` shows the result at your next turn and `wait` does not hold on it (for a server left running); `now` wakes the moment it ends, even mid-turn. Absent: its end wakes you."},
-                    "slug": {"type": "string", "description": "Short job name (`release-build`): transcript/jobs-pane label, accepted by `job_output`, `job_kill` and `job_wait` instead of the id; never a restatement of the command. Omit for none."},
-                    "scope": {"type": "string", "description": "Scope that owns the process: `turn` (dies with turn), `session` (dies with session), or `explicit` (survives session; needs `scope_name`)."},
-                    "scope_name": {"type": "string", "description": "Name for an `explicit` scope, so it can be listed and ended later."},
-                    "memory": {"type": "string", "description": memory_arg(&self.memory)}
-                },
-                "required": ["command"]
-            }),
+            description_with(
+                &foreground_sentence(&self.foreground),
+                &default_sentence(&self.memory),
+            ),
+            parameters_with(&timeout_arg(&self.foreground), &memory_arg(&self.memory)),
             // Declared as the widest thing it can do, per clause 4. Everything a
             // shell command might do is behind this one word, which is why the
             // gate is consulted on every call including the ones that only `ls`.

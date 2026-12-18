@@ -191,9 +191,11 @@ mod firings;
 mod fold_hold;
 // R585: a fold request keeps the late tier where the cached turn had it.
 mod fold_keeps_late_tier;
+// R602: one byte-stable prompt head per letibot version.
 mod fold_window;
 mod follow_providers;
 mod fork_carry;
+mod head_stable;
 mod import_rows;
 mod intent;
 mod item_pairing;

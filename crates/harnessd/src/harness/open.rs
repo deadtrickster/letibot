@@ -166,19 +166,15 @@ pub(crate) fn tool_names(tools_json: &[String]) -> std::collections::BTreeSet<St
     tool_schemas(tools_json).into_keys().collect()
 }
 
-/// The capabilities a skill's `requires`/`unless` is checked against: this session's tool names
+/// The capabilities a skill's `requires`/`unless` is checked against: this seat's tool names
 /// minus doors with nothing behind them. `flowy` is a door on every root session, but a skill
-/// needing `flowy` means the fabric seat, which only some sessions are given.
-pub(crate) fn skill_seat(
-    cfg: &Config,
-    tools_json: &[String],
-) -> std::collections::BTreeSet<String> {
+/// needing `flowy` means the fabric seat, which only some sessions are given. The names are the
+/// REGISTRY's (what this seat can call), not the head's fixed schema set (R602).
+pub(crate) fn skill_seat(cfg: &Config, names: &[String]) -> std::collections::BTreeSet<String> {
     // Lowercased, because a skill's names are: `mcp__Server__x` and `mcp__server__x` are one
     // capability, and a second spelling is a second answer.
-    let mut seat: std::collections::BTreeSet<String> = tool_names(tools_json)
-        .into_iter()
-        .map(|t| t.to_ascii_lowercase())
-        .collect();
+    let mut seat: std::collections::BTreeSet<String> =
+        names.iter().map(|t| t.to_ascii_lowercase()).collect();
     if cfg.fabric.is_none() {
         seat.remove("flowy");
     }
@@ -200,6 +196,24 @@ pub(crate) fn tool_schemas(tools_json: &[String]) -> std::collections::BTreeMap<
             Some((n.to_string(), j.clone()))
         })
         .collect()
+}
+
+/// The head's tools JSON (R602): the build's fixed built-in schema set plus the flowy door (its
+/// crate sits above `letibot-tools`), and then a project's own foreign tools (plugin layers and
+/// mounted MCP tools) after that stable cut, sorted by name. A seat's role and a box's flags narrow
+/// what can be CALLED, not what the head advertises; an unseated call refuses by name.
+pub(crate) fn head_tools_json(
+    wiring: &crate::dialect::Wiring,
+    registry: &letibot_tools::Registry,
+) -> Vec<String> {
+    let mut schemas = letibot_tools::head::schemas();
+    let (flowy, _slot) = letibot_flowy::Flowy::unattached();
+    schemas.push(letibot_tools::runtime::Tool::head_schema(&flowy));
+    let mut out = wiring.tools_json(&schemas);
+    let mut foreign = registry.foreign_head_schemas();
+    foreign.sort_by(|a, b| a.name.cmp(&b.name));
+    out.extend(wiring.tools_json(&foreign));
+    out
 }
 
 /// The instructions a prompt carries, as a stale check compares them: without the standing notes,
@@ -3103,6 +3117,18 @@ impl Harness {
             )))
             .map_err(|e| HarnessError::Setup(format!("registering the config tool: {e}")))?;
         let seat_cell = letibot_tools::builtins::skill::Seat::new();
+        // The per-session tool facts that used to sit in tool schemas (R602): the doors, the roles
+        // this seat may start and a reach restriction all ride in the late tier, so the head's tool
+        // schemas are one fixed text per build.
+        let task_doors = task_runner.doors();
+        let task_child_default = task_runner.children_default();
+        let reach = crate::profiles::reach(&cfg, &crate::profiles::table(&cfg));
+        let task_note = letibot_tools::builtins::task::config_context(
+            &reach.roles,
+            &task_doors,
+            task_child_default.as_deref(),
+        );
+        let reach_note = letibot_tools::builtins::task::reach_context(&reach).unwrap_or_default();
         registry = letibot_tools::with_session_tools(
             registry,
             todo_board.clone(),
@@ -3127,7 +3153,7 @@ impl Harness {
             // What this seat may reach through the `task` family: the roles its profile lets it
             // start - listed in `task`'s description and enforced at the spawn - and, for the
             // queue's own session, the reviewers it was handed and no other session.
-            crate::profiles::reach(&cfg, &crate::profiles::table(&cfg)),
+            reach,
             cfg.leticode.todo_write_partial(),
         )
         .map_err(|e| HarnessError::Setup(format!("registering the todo tool: {e}")))?;
@@ -3465,6 +3491,7 @@ impl Harness {
             );
         }
         let schemas = registry.schemas();
+        let head_tools = head_tools_json(&parts.wiring, &registry);
         let seated: Vec<String> = schemas.iter().map(|s| s.name.clone()).collect();
         // What the prompt is composed from: the tools actually seated, after the role and the
         // downgrade, and the scratch directory the backend actually reaches. Read here, where both
@@ -4491,12 +4518,36 @@ impl Harness {
         // shared prefix, tier 3 (view, scratch, workspace, notes listing, session-specific own
         // lines) late.
         match cfg.seat_overlay.clone() {
-            Some(overlay) => cfg.compose_for_seat_tiers(
-                &seat_facts,
-                &overlay,
-                standing.shared.as_deref(),
-                standing.late.as_deref(),
-            ),
+            Some(mut overlay) => {
+                let bash_note = letibot_tools::builtins::bash::head_context(
+                    &crate::leticode_config::foreground_policy(
+                        &cfg.leticode_user,
+                        &cfg.workspace,
+                        cfg.read_project_config,
+                    ),
+                    &crate::leticode_config::memory_policy(
+                        cfg.memory,
+                        &cfg.leticode_user,
+                        &cfg.workspace,
+                        cfg.read_project_config,
+                    ),
+                );
+                let room_beats =
+                    letibot_tools::builtins::room::RoomLink::beats_on_my_behalf(room_late.as_ref());
+                let room_note = letibot_tools::builtins::room::head_context(room_beats);
+                let tool_notes: Vec<String> = [bash_note, task_note, reach_note, room_note]
+                    .into_iter()
+                    .filter(|s| !s.trim().is_empty())
+                    .collect();
+                overlay.tool_notes = (!tool_notes.is_empty()).then(|| tool_notes.join("\n\n"));
+                cfg.seat_overlay = Some(overlay.clone());
+                cfg.compose_for_seat_tiers(
+                    &seat_facts,
+                    &overlay,
+                    standing.shared.as_deref(),
+                    standing.late.as_deref(),
+                );
+            }
             None => {
                 cfg.system =
                     crate::standing_notes::replace(&cfg.system, standing.shared.as_deref());
@@ -4508,11 +4559,12 @@ impl Harness {
         cfg.seat_facts = Some(seat_facts);
         let prefix = StablePrefix {
             system: cfg.system.clone(),
-            tools_json: parts.wiring.tools_json(&schemas),
+            tools_json: head_tools,
         };
         // This session's tools are final here, so `skill` can now tell a skill's `requires` from
         // the seat it is asked in - the same set the listing and the offer are filtered by.
-        seat_cell.set(skill_seat(&cfg, &prefix.tools_json));
+        let skill_names: Vec<String> = schemas.iter().map(|s| s.name.clone()).collect();
+        seat_cell.set(skill_seat(&cfg, &skill_names));
         let dialect_sha = hex32(&parts.wiring.spec().template_sha);
 
         let (

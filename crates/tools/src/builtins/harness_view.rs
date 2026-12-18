@@ -43,6 +43,28 @@ impl HarnessView {
     }
 }
 
+/// A view with nothing behind it, for the fixed head schema (R602): the schema does not read the
+/// facts, so one empty answer is enough to render the build's one text.
+pub struct NoFacts;
+
+impl HarnessFacts for NoFacts {
+    fn disclosures(&self) -> Vec<(String, String, String)> {
+        Vec::new()
+    }
+    fn warnings(&self) -> Vec<(String, String, u64)> {
+        Vec::new()
+    }
+    fn turn(&self) -> Option<(bool, usize, String)> {
+        None
+    }
+    fn heads(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+    fn screen(&self) -> Option<(usize, usize, Vec<String>)> {
+        None
+    }
+}
+
 const MAX_WARNINGS: usize = 20;
 
 /// The warnings whose detail is written for the operator and withheld from the model: one quotes

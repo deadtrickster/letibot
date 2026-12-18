@@ -1254,10 +1254,17 @@ impl Harness {
         let system = self.system_with_live_notes();
         let next = StablePrefix {
             system,
-            tools_json: self.render.tools_json(&self.runtime.registry.schemas()),
+            tools_json: crate::harness::open::head_tools_json(&self.render, &self.runtime.registry),
         };
         if next == self.prefix {
             self.cfg.system = next.system;
+            // R602: the head is one fixed text per build, so a base rebuild usually leaves it
+            // unchanged; the late tier is where a new note or project line lands, and refreshing
+            // it changes no prefix row and costs no re-prefill.
+            let late = self.late_with_live_notes();
+            if late != self.late_system {
+                self.set_late_system(late);
+            }
             return None;
         }
         // No store is not a refusal here - a compaction without one refuses later
@@ -1280,7 +1287,7 @@ impl Harness {
                 &self.base_system,
                 crate::standing_notes::carried(&self.prefix.system),
             ),
-            tools_json: self.render.tools_json(&self.runtime.registry.schemas()),
+            tools_json: crate::harness::open::head_tools_json(&self.render, &self.runtime.registry),
         };
         (next != self.prefix).then_some(next)
     }
@@ -1301,6 +1308,13 @@ impl Harness {
         &self,
         vocab: &letibot_tokencore::Vocab,
     ) -> String {
+        // R602: the head carries no standing-notes markers, so there is nothing to swap; the notes
+        // live in the late tier and `late_with_live_notes_measured` re-reads them there. A fixture's
+        // own composed prompt (`--system`, `cfg.seat_overlay` None) still carries the section and is
+        // refreshed in place as before.
+        if crate::standing_notes::carried(&self.base_system).is_none() {
+            return self.base_system.clone();
+        }
         let declared = crate::standing_notes::preloaded(self.skills.as_ref(), &self.cfg.skills);
         // The same sources the open read: instruction files through the session's backend, the
         // project's notes from the notes checkout.
@@ -1335,8 +1349,12 @@ impl Harness {
         );
         let seat = self.cfg.seat_facts.clone().unwrap_or_default();
         let overlay = self.cfg.seat_overlay.clone().unwrap_or_default();
-        self.cfg
-            .late_system_for(&seat, &overlay, notes.late.as_deref())
+        self.cfg.late_system_for(
+            &seat,
+            &overlay,
+            notes.shared.as_deref(),
+            notes.late.as_deref(),
+        )
     }
 
     fn late_with_live_notes(&self) -> String {

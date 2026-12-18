@@ -57,6 +57,8 @@ pub mod gatekeeper;
 pub mod git;
 pub mod grant;
 pub mod grant_ledger;
+/// The fixed prompt-head tool set (R602).
+pub mod head;
 pub mod head_run;
 pub mod heredoc;
 pub mod intent;

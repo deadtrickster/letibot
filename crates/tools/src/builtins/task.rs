@@ -1909,21 +1909,15 @@ impl TaskTool {
         };
         roles + &doors
     }
-}
 
-/// The `wake` argument's description, the same for `task` and `task_start` (`task_start`
-/// had none, while its result promised a delivery `wake` decides).
-const WAKE_ARG: &str = "`later`: no wake needed — answer shows at your next turn and `wait` does \
-     not hold on it. `now`: wake the moment it finishes, even mid-turn. Absent: its end wakes \
-     you.";
-
-impl Tool for TaskTool {
-    fn schema(&self) -> ToolSchema {
+    /// The schema with the two operator-data pieces passed in: the real ones for a call's own
+    /// `schema`, and the build's fixed substitutes for `head_schema` (R602).
+    fn schema_with(&self, role: String, config: String) -> ToolSchema {
         let description = format!(
             "{}{}{}",
             Self::description_head(),
             Self::description_tail(),
-            self.description_config()
+            config
         );
         ToolSchema::new(
             "task",
@@ -1932,7 +1926,7 @@ impl Tool for TaskTool {
                 "type": "object",
                 "properties": {
                     "prompt": {"type": "string", "description": "The subtask for the subagent."},
-                    "role": {"type": "string", "description": role_arg(&self.roles)},
+                    "role": {"type": "string", "description": role},
                     "access": {"type": "string", "description": "Narrow below your own permissions: `read-only` (no write, exec or network), or comma-separated `no-write`, `no-exec`, `no-network`. Omit to inherit; never widens. **`read-only` removes `bash`, so a reviewer cannot run `git status` or `git diff`; pass `no-write` instead** to keep the shell."},
                     "where": {"type": "string", "description": "`host` (default: your own boundary), `firecode` (a VM copy of this workspace, permission checks off inside), or `host:NAME` (a declared machine: tools run over ssh, model stays here). Call `hosts` to list machines and `hosts {probe: true}` for load. Placement never changes permissions."},
                     "verify": {"type": "string", "description": "With `where: firecode`: a shell command run in the child's project AFTER it finishes and before the VM stops; its exit status is the verdict, reported with its log. Refused otherwise."},
@@ -1954,6 +1948,22 @@ impl Tool for TaskTool {
             // asks, and a subagent that could not be spawned without a head would never run.
             Access::Session,
         )
+    }
+}
+
+/// The `wake` argument's description, the same for `task` and `task_start` (`task_start`
+/// had none, while its result promised a delivery `wake` decides).
+const WAKE_ARG: &str = "`later`: no wake needed — answer shows at your next turn and `wait` does \
+     not hold on it. `now`: wake the moment it finishes, even mid-turn. Absent: its end wakes \
+     you.";
+
+impl Tool for TaskTool {
+    fn head_schema(&self) -> ToolSchema {
+        self.schema_with(HEAD_ROLE_ARG.to_string(), String::new())
+    }
+
+    fn schema(&self) -> ToolSchema {
+        self.schema_with(role_arg(&self.roles), self.description_config())
     }
 
     /// The lint judges only `task`'s own prose: the roles and model doors it lists are operator
@@ -2498,10 +2508,8 @@ impl TaskStartTool {
         self.providers = Some(providers);
         self
     }
-}
 
-impl Tool for TaskStartTool {
-    fn schema(&self) -> ToolSchema {
+    fn schema_with(&self, role: String) -> ToolSchema {
         ToolSchema::new(
             "task_start",
             "Arrange a subagent's placement BEFORE spawn: create a git worktree, then start it \
@@ -2521,7 +2529,7 @@ impl Tool for TaskStartTool {
                 "type": "object",
                 "properties": {
                     "prompt": {"type": "string", "description": "The subtask for the subagent."},
-                    "role": {"type": "string", "description": role_arg(&self.roles)},
+                    "role": {"type": "string", "description": role},
                     "access": {"type": "string", "description": "Narrow below your own permissions: `read-only` (no write, exec or network), or comma-separated `no-write`, `no-exec`, `no-network`. Omit to inherit; never widens. **`read-only` removes `bash`, so a reviewer cannot run `git status` or `git diff`; pass `no-write` instead** to keep the shell."},
                     "where": {"type": "string", "description": "`host` (default: your own boundary), `firecode` (a VM copy of this workspace, permission checks off inside), or `host:NAME` (a declared machine: tools run over ssh, model stays here). Call `hosts` to list machines and `hosts {probe: true}` for load. Placement never changes permissions."},
                     "verify": {"type": "string", "description": "With `where: firecode`: a shell command run in the child's project AFTER it finishes and before the VM stops; its exit status is the verdict, reported with its log. Refused otherwise."},
@@ -2544,6 +2552,16 @@ impl Tool for TaskStartTool {
             // runner; this layer has no git and no exec.
             Access::Session,
         )
+    }
+}
+
+impl Tool for TaskStartTool {
+    fn head_schema(&self) -> ToolSchema {
+        self.schema_with(HEAD_ROLE_ARG.to_string())
+    }
+
+    fn schema(&self) -> ToolSchema {
+        self.schema_with(role_arg(&self.roles))
     }
 
     fn invoke(&self, ctx: &mut InvokeCtx<'_>, args: &serde_json::Value) -> Invocation {
@@ -3027,6 +3045,69 @@ fn role_arg(roles: &[RoleOffer]) -> String {
     )
 }
 
+/// The fixed `role` argument in the prompt head (R602): the roles list is a seat's, so it rides
+/// in the late context block.
+const HEAD_ROLE_ARG: &str = "The subagent's role: a name from the roles list in the context block. Defaults to `coder`; \
+     a name that is not one of these is refused with the list.";
+
+/// The roles and doors a seat's `task` may use, for the late tier (R602). The same sentences the
+/// schema used to carry; empty when the box has neither.
+pub fn config_context(
+    roles: &[RoleOffer],
+    doors: &[DoorOffer],
+    child_default: Option<&str>,
+) -> String {
+    let roles_said = if roles.is_empty() {
+        String::new()
+    } else {
+        let rows: Vec<String> = roles
+            .iter()
+            .map(|r| format!("{} — {}", r.name, r.purpose))
+            .collect();
+        format!(
+            "The roles this seat may start, and what each is for: {}. `role` defaults to `{}`.",
+            rows.join("; "),
+            roles
+                .iter()
+                .find(|r| r.name == "coder")
+                .map(|r| r.name.as_str())
+                .unwrap_or(roles[0].name.as_str())
+        )
+    };
+    let doors_said = if doors.is_empty() {
+        String::new()
+    } else {
+        let rows: Vec<String> = doors.iter().map(DoorOffer::spec).collect();
+        let default = child_default.unwrap_or("the model this session is on");
+        format!(
+            "The doors this box can answer on, each with the model a bare word for it sends: \
+             {}. Children default to `{default}`; `model` names one of those, and a name no door \
+             answers to is refused before a child starts.",
+            rows.join(", ")
+        )
+    };
+    match (roles_said.is_empty(), doors_said.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => roles_said,
+        (true, false) => doors_said,
+        (false, false) => format!("{roles_said} {doors_said}"),
+    }
+}
+
+/// What a `Reach::OwnChildren` seat's `task_result`/`task_message`/`task_model` refuse, for the
+/// late tier (R602): the fixed head schema names the wider reach.
+pub fn reach_context(reach: &TaskReach) -> Option<String> {
+    match reach.scope {
+        Reach::Anywhere => None,
+        Reach::OwnChildren => Some(
+            "Only the children this session started may be read, addressed or moved: it holds the \
+             reviewers it was handed and no other session, and any other handle is refused by \
+             name."
+                .into(),
+        ),
+    }
+}
+
 /// The refusal for a handle a [`Reach::OwnChildren`] seat may not address - the handle the
 /// caller named, after names and slugs have resolved, so the sentence quotes what it asked with.
 fn outside_its_children(
@@ -3072,19 +3153,8 @@ impl TaskResultTool {
         self.reach = reach;
         self
     }
-}
 
-impl Tool for TaskResultTool {
-    fn schema(&self) -> ToolSchema {
-        // A seat handed only its own children is told so: a description naming what the seat will
-        // refuse is the prompt contradicting the tool, which is what this pair was seated to end.
-        let only_its_own = match self.reach.scope {
-            Reach::Anywhere => "",
-            Reach::OwnChildren => {
-                " Only the children this session started may be read: it holds the reviewers it was \
-                 handed and no other session, and a handle that is not one is refused by name."
-            }
-        };
+    fn schema_with(&self, only_its_own: &str) -> ToolSchema {
         ToolSchema::new(
             "task_result",
             format!(
@@ -3113,6 +3183,25 @@ impl Tool for TaskResultTool {
             // own gate. Nothing here reaches the host.
             Access::Read,
         )
+    }
+}
+
+impl Tool for TaskResultTool {
+    fn head_schema(&self) -> ToolSchema {
+        self.schema_with("")
+    }
+
+    fn schema(&self) -> ToolSchema {
+        // A seat handed only its own children is told so: a description naming what the seat will
+        // refuse is the prompt contradicting the tool, which is what this pair was seated to end.
+        let only_its_own = match self.reach.scope {
+            Reach::Anywhere => "",
+            Reach::OwnChildren => {
+                " Only the children this session started may be read: it holds the reviewers it was \
+                 handed and no other session, and a handle that is not one is refused by name."
+            }
+        };
+        self.schema_with(only_its_own)
     }
 
     fn invoke(&self, ctx: &mut InvokeCtx<'_>, args: &serde_json::Value) -> Invocation {
@@ -3450,20 +3539,8 @@ impl TaskMessageTool {
         self.reach = reach;
         self
     }
-}
 
-impl Tool for TaskMessageTool {
-    fn schema(&self) -> ToolSchema {
-        // Same rule as `task_result`'s: the seat that may address only its own children says so in
-        // its own description, instead of promising a door onto every session and refusing it.
-        let (who, only_its_own) = match self.reach.scope {
-            Reach::Anywhere => ("the id of any live session", ""),
-            Reach::OwnChildren => (
-                "the handle of one of this session's children",
-                " Only the children this session started may be addressed: it holds the reviewers \
-                 it was handed and no other session, and any other handle is refused by name.",
-            ),
-        };
+    fn schema_with(&self, who: &str, only_its_own: &str) -> ToolSchema {
         ToolSchema::new(
             "task_message",
             format!(
@@ -3491,6 +3568,26 @@ impl Tool for TaskMessageTool {
             // with what it is told - a parent cannot use a message to launder a capability.
             Access::Session,
         )
+    }
+}
+
+impl Tool for TaskMessageTool {
+    fn head_schema(&self) -> ToolSchema {
+        self.schema_with("the id of any live session", "")
+    }
+
+    fn schema(&self) -> ToolSchema {
+        // Same rule as `task_result`'s: the seat that may address only its own children says so in
+        // its own description, instead of promising a door onto every session and refusing it.
+        let (who, only_its_own) = match self.reach.scope {
+            Reach::Anywhere => ("the id of any live session", ""),
+            Reach::OwnChildren => (
+                "the handle of one of this session's children",
+                " Only the children this session started may be addressed: it holds the reviewers \
+                 it was handed and no other session, and any other handle is refused by name.",
+            ),
+        };
+        self.schema_with(who, only_its_own)
     }
 
     fn invoke(&self, _ctx: &mut InvokeCtx<'_>, args: &serde_json::Value) -> Invocation {
@@ -3556,20 +3653,8 @@ impl TaskModelTool {
         self.reach = reach;
         self
     }
-}
 
-impl Tool for TaskModelTool {
-    fn schema(&self) -> ToolSchema {
-        // Same rule as `task_message`'s: the seat that may address only its own children says so in
-        // its own description rather than promising a door onto every session and refusing it.
-        let (who, only_its_own) = match self.reach.scope {
-            Reach::Anywhere => ("the id of any live session", ""),
-            Reach::OwnChildren => (
-                "the handle of one of this session's children",
-                " Only the children this session started may be moved: another session's model is \
-                 that session's answer, and any other handle is refused by name.",
-            ),
-        };
+    fn schema_with(&self, who: &str, only_its_own: &str) -> ToolSchema {
         ToolSchema::new(
             "task_model",
             format!(
@@ -3601,6 +3686,26 @@ impl Tool for TaskModelTool {
             // cannot buy a capability by choosing the model its child answers on.
             Access::Session,
         )
+    }
+}
+
+impl Tool for TaskModelTool {
+    fn head_schema(&self) -> ToolSchema {
+        self.schema_with("the id of any live session", "")
+    }
+
+    fn schema(&self) -> ToolSchema {
+        // Same rule as `task_message`'s: the seat that may address only its own children says so in
+        // its own description rather than promising a door onto every session and refusing it.
+        let (who, only_its_own) = match self.reach.scope {
+            Reach::Anywhere => ("the id of any live session", ""),
+            Reach::OwnChildren => (
+                "the handle of one of this session's children",
+                " Only the children this session started may be moved: another session's model is \
+                 that session's answer, and any other handle is refused by name.",
+            ),
+        };
+        self.schema_with(who, only_its_own)
     }
 
     fn invoke(&self, _ctx: &mut InvokeCtx<'_>, args: &serde_json::Value) -> Invocation {

@@ -1265,6 +1265,19 @@ pub fn default_system(f: &SeatFacts) -> String {
     Prompts::default().compose("", f)
 }
 
+/// The one fixed prompt head every session's first system message carries (R602): the build's own
+/// base prompt over every built-in tool this build ships, and nothing else. No session id, date,
+/// project, path, note, model name, door list or capability shapes it, so every session on every
+/// box shares its bytes and one server preamble checkpoint serves them all.
+pub fn head_system() -> String {
+    static HEAD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HEAD.get_or_init(|| {
+        let facts = SeatFacts::with_tools(letibot_tools::head::names().iter().cloned());
+        Prompts::default().compose("", &facts)
+    })
+    .clone()
+}
+
 /// What a session is given ON TOP of its seat, composed at open with the rest - see
 /// [`Config::seat_overlay`].
 #[derive(Debug, Clone, Default)]
@@ -1286,6 +1299,10 @@ pub struct SeatOverlay {
     /// The fabric block, for a root session holding a seat - rendered at open, when
     /// the session's tools are known, so it names only the doors it has.
     pub fabric: Option<FabricPart>,
+    /// Per-session tool facts that used to live inside tool schemas (R602): the bash policy, the
+    /// `task` roles and doors, a reach restriction, the room beat sentence. They ride in the late
+    /// tier so the head's tool schemas are one fixed text per build.
+    pub tool_notes: Option<String>,
 }
 
 /// The fabric as it was read for a session, before it is rendered for the session's tools.
@@ -1490,6 +1507,45 @@ impl Prompts {
         }
 
         result
+    }
+
+    /// The operator's prompt overrides as late-tier text (R602): `prompts.toml` is a box's file
+    /// and a model's sections, so they cannot shape the head every session shares. Empty when
+    /// the file overrides nothing.
+    pub fn overrides_text(&self, model_name: &str) -> Option<String> {
+        let exact = self.models.get(model_name);
+        let glob = model_name
+            .split_once('/')
+            .map(|(provider, _)| format!("{provider}/*"))
+            .and_then(|g| self.models.get(&g));
+        let mut parts: Vec<String> = Vec::new();
+        for name in SECTION_NAMES {
+            if let Some(value) = exact
+                .and_then(|m| m.sections.get(*name))
+                .or_else(|| glob.and_then(|m| m.sections.get(*name)))
+                .or_else(|| self.base.get(*name))
+            {
+                parts.push(format!("[{name}]\n{value}"));
+            }
+        }
+        if let Some(extra) = self.base_extra.as_deref() {
+            parts.push(extra.to_string());
+        }
+        let extra = exact
+            .and_then(|m| m.system_extra.as_deref())
+            .or_else(|| glob.and_then(|m| m.system_extra.as_deref()));
+        if let Some(extra) = extra {
+            parts.push(extra.to_string());
+        }
+        if parts.is_empty() {
+            None
+        } else {
+            Some(format!(
+                "Operator prompt overrides (`prompts.toml`) for this model, which supersede the \
+                 head's own words:\n\n{}",
+                parts.join("\n\n")
+            ))
+        }
     }
 
     /// One section as the operator's overrides leave it: the default when nothing replaces it.
@@ -2747,14 +2803,18 @@ impl Config {
         &self,
         seat: &SeatFacts,
         overlay: &SeatOverlay,
+        shared_notes: Option<&str>,
         late_notes: Option<&str>,
     ) -> String {
-        self.tiered_system(seat, overlay, None, late_notes).1
+        self.tiered_system(seat, overlay, shared_notes, late_notes)
+            .1
     }
 
-    /// The tiered composition: fixed instructions + role overlay, standing instruction index,
-    /// role's own paragraph and fabric (tiers 1-2), then view, scratch, workspace/session, notes
-    /// listing and session-specific own lines (tier 3).
+    /// The composition in its two stability tiers (R602): the head is the build's one fixed base
+    /// prompt, and every per-project, per-session, per-seat or per-box line - operator prompt
+    /// overrides, the role overlay, standing notes and skill index, the role's own paragraph, the
+    /// fabric block, view, scratch, workspace, notes listing and the tool policy facts - rides in
+    /// the late tier after the head's tool schemas.
     fn tiered_system(
         &self,
         seat: &SeatFacts,
@@ -2763,51 +2823,50 @@ impl Config {
         late_notes: Option<&str>,
     ) -> (String, String) {
         let name = self.prompt_model_name();
-        // view carries the session's boundary paths too (its `$TMPDIR` names the session id),
-        // so it belongs with the volatile tier rather than in the shared prefix.
-        let mut shared = self
-            .prompts
-            .compose_except(&name, seat, &["scratch", "view"]);
+        let head = head_system();
+        let mut late: Vec<String> = Vec::new();
+        if let Some(overrides) = self.prompts.overrides_text(&name) {
+            late.push(overrides);
+        }
         if let Some(profile) = &overlay.profile
             && !profile.overlay.is_empty()
         {
-            shared = format!("{}\n\n{}", shared.trim_end(), profile.overlay.trim());
+            late.push(profile.overlay.trim().to_string());
         }
-        if let Some(notes) = shared_notes {
-            shared = crate::standing_notes::replace(&shared, Some(notes));
+        if let Some(notes) = shared_notes.filter(|n| !n.trim().is_empty()) {
+            late.push(notes.to_string());
         }
         if let Some(own) = &overlay.own {
-            shared = format!("{}\n\n{}", shared.trim_end(), own.trim_start_matches('\n'));
+            late.push(own.trim_start_matches('\n').to_string());
         }
         if let Some(fabric) = &overlay.fabric {
-            shared = format!(
-                "{}\n\n{}",
-                shared.trim_end(),
-                fabric.render(seat.fabric_reach())
-            );
+            late.push(fabric.render(seat.fabric_reach()));
         }
-        let mut late_parts: Vec<String> = Vec::new();
         if let Some(view) = self.prompts.section(&name, "view", seat) {
-            late_parts.push(view);
+            late.push(view);
         }
         if let Some(scratch) = self.prompts.section(&name, "scratch", seat) {
-            late_parts.push(scratch);
+            late.push(scratch);
         }
         if !self.workspace.as_os_str().is_empty() {
-            late_parts.push(format!(
+            late.push(format!(
                 "Session `{}` works in `{}`.",
                 self.session_id,
                 self.workspace.display()
             ));
         }
         if let Some(notes) = late_notes.filter(|n| !n.trim().is_empty()) {
-            late_parts.push(notes.to_string());
+            late.push(notes.to_string());
         }
         if let Some(own_late) = &overlay.own_late {
-            late_parts.push(own_late.trim_start_matches('\n').to_string());
+            late.push(own_late.trim_start_matches('\n').to_string());
         }
-        let late = late_parts.join("\n\n");
-        (shared, late)
+        if let Some(tools) = &overlay.tool_notes
+            && !tools.trim().is_empty()
+        {
+            late.push(tools.trim().to_string());
+        }
+        (head, late.join("\n\n"))
     }
 
     /// Every setting this session runs under, one row each, for the head's config pane (`/config`):
