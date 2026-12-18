@@ -3173,7 +3173,7 @@ fn dispatch(link: &RoomLink, name: &str, args: &Value, workspace: &Path) -> Resu
         "room_who" => {
             let all = args.get("all").and_then(|v| v.as_bool()).unwrap_or(false);
             link.request(&json!({ "type": "who", "all": all }))
-                .map(with_lines)
+                .map(|v| with_lines(link, v))
         }
         "room_invite" => link.request(&json!({
             "type": "invite",
