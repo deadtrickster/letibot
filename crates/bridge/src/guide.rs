@@ -27,10 +27,21 @@ mod tests {
             "the seat id is keyed on the Claude Code session",
             "`CLAUDE_CODE_SESSION_ID` pins the seat's id",
         ),
-        ("a nick is display only", "The label is for people to read"),
         (
-            "a `to` takes an id, never a name",
-            "a `to` takes an id, never a name or a nick",
+            "a nick moves the printed handle",
+            "`room_nick` sets the nick that handle uses",
+        ),
+        (
+            "one printed handle name@box",
+            "Every seat prints as one handle `name@box`",
+        ),
+        (
+            "every form resolves to one seat",
+            "Every form resolves to the same seat, across projects and boxes",
+        ),
+        (
+            "who lists live seats",
+            "`room_who` is the one discovery call",
         ),
         (
             "which rooms this seat sees",
@@ -105,6 +116,10 @@ mod tests {
         (
             "the queue seats are reached by dm",
             "`room_roster seats` is the box's queue seats",
+        ),
+        (
+            "who hides stopped, gatekeepers and bridges unless all",
+            "`all` adds stopped sessions, gatekeepers and room bridges",
         ),
         (
             "another project's queue seat takes only decision, ask or a thread",

@@ -35,6 +35,9 @@ const JOBS_MS = 30000
 const JOBS_CMD = 'Projects/stroppy-conformity-local/bin/jobs-json.sh'
 const TODOS_PANE = 'leticode-todos'
 const todos = atom({ plugin: 'leticode', key: 'todos' } as const, { rows: [], error: null } as { rows: SeatTodo[]; error: string | null })
+/** This seat's printed handle `name@box`, read from the bridge's board and shown in the pane title. */
+const handle = atom({ plugin: 'leticode', key: 'handle' } as const, '')
+let titled = ''
 
 let panesDir: string | null = null
 /** Where the bridge folds what these panes show: `<data dir>/panes`, the one data directory. */
@@ -198,6 +201,13 @@ function pkgOf(s: any): Pkg {
 /** Everything the three panes show, from one board the bridge folded: the packages, this seat's
  *  todo rows, and the followed transcript. */
 async function applyBoard($: any, b: BoardFile): Promise<void> {
+  const seat = String(b.handle ?? '')
+  await update($, handle, cur => (cur === seat ? cur : seat))
+  const title = seat ? `leticode · ${seat}` : 'letibot packages'
+  if (title !== titled) {
+    titled = title
+    await $.ui.open({ id: PANE, title })
+  }
   await update($, board, () => ({ pkgs: (b.sessions ?? []).map(pkgOf), at: b.at ?? 0, error: null }))
   const rows: SeatTodo[] = (b.todos?.rows ?? []).map((r: any) => ({
     content: String(r.content ?? r.title ?? ''),

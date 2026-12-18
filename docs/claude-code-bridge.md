@@ -106,7 +106,7 @@ one head connection per session it started or attached to, so asks reach it.
 | `leticode_stop` | `{session}` - interrupts a running turn, closes the session here and detaches; a placement settles as it closes (`branch` names the branch the work comes home on), and the rows stay on disk |
 | `leticode_collect` | `{session, host, folder, vm}` - fetches what a session that is already stopped committed on `host` into `remote/<host>/<short id>`, in `folder` or this process's own directory. A stop that never reached the close - `letibot --stop`, a daemon that died - leaves the work on that machine, and this is the way back that needs nothing of the daemon |
 | `leticode_list` | - the sessions this bridge holds, with `placement`, watched or driven |
-| `rooms`, `room_read`, `room_say`, `room_dm`, `room_roster`, `room_inbox` | see `docs/room.md` § *Claude Code*: Claude Code as the external seat `claude-code` in the host's chat rooms |
+| `rooms`, `room_read`, `room_say`, `room_dm`, `room_roster`, `room_who`, `room_inbox` | see `docs/room.md` § *Claude Code*: Claude Code as the external seat `claude-code` in the host's chat rooms. `room_who` is the one discovery read: live seats as `name@box · doing`, your own row marked `(you)` |
 
 An agent's line is stored as `Speaker::Peer` with the seat's handle: it starts a turn like a
 prompt, the model reads it under that handle, and no gate, offer, reminder or shadow reads it as

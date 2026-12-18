@@ -52,6 +52,8 @@ export type ToolsRow = Extract<ConversationRow, { kind: 'tools' }>
 export type BoardFile = {
   cwd: string
   at: number
+  /** This seat's printed handle `name@box`, live as its label or title moves. */
+  handle?: string
   sessions?: any[]
   todos?: any
   transcript?: any
@@ -87,7 +89,14 @@ export type Run = {
 
 declare module 'claude-code' {
   interface PluginState {
-    leticode: { board: Board; runs: Run[]; tail: Tail; jobs: Job[]; todos: { rows: SeatTodo[]; error: string | null } }
+    leticode: {
+      board: Board
+      handle: string
+      runs: Run[]
+      tail: Tail
+      jobs: Job[]
+      todos: { rows: SeatTodo[]; error: string | null }
+    }
   }
 }
 

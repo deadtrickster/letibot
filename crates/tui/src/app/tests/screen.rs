@@ -47,6 +47,34 @@ fn the_window_title_names_the_session_and_follows_a_rename() {
     assert!(written.starts_with("evil]0;pwned"), "{written:?}");
 }
 
+/// The header line shows the session's own printed handle `name@box`, and `/rename` moves it live.
+#[test]
+fn the_header_shows_the_sessions_printed_handle_and_follows_a_rename() {
+    let mut a = app();
+    let id = "s-1791387240666068000";
+    a.apply(hello(
+        id,
+        vec![brief(id, "rano", false)],
+        Hub::new(id).snapshot(),
+    ));
+    let header = a.header_line(200);
+    assert!(
+        header.contains("rano@lab2x1"),
+        "the header shows the session's own handle: {header}"
+    );
+    a.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::SessionRenamed {
+            title: "port the parser".into(),
+        },
+    )));
+    let header = a.header_line(200);
+    assert!(
+        header.contains("port-the-parser@lab2x1"),
+        "a title rename updates the handle live: {header}"
+    );
+}
+
 /// The keymap line is centred, measured on the visible width of an already-painted bar, so the
 /// assertion is a BALANCE within one column - an odd remainder has to sit on one side and naming a
 /// side would be a rule nobody asked for. An over-long bar centres to itself and keeps its head.

@@ -266,7 +266,8 @@ fn an_ask_says_who_it_is_for_and_is_held_for_them() {
         .find(|m| m.seq == asked.seq)
         .unwrap_or_else(|| panic!("the question is not in the room: {rows:?}"));
     assert!(question.refs.iter().any(|r| r.kind == "ask"));
-    assert_eq!(question.to.as_deref(), Some("s-b"));
+    let want = format!("s-b@{}", server.seat_host());
+    assert_eq!(question.to.as_deref(), Some(want.as_str()));
 }
 
 /// An `fyi` asks nothing of the room it sits in - it is a note there - and everything of the room
@@ -290,7 +291,12 @@ fn an_fyi_wakes_only_the_reader_it_names_and_a_blocker_wakes_its_room_and_its_ta
     assert_eq!(fyi.reach(false), chat::Reach::Passing);
     // The same kind, naming a reader: that reader is addressed by it, and nobody else is.
     let named = said(a.say("f2", SayKind::Fyi, "@s-b the port moved to 5433", None));
-    assert!(named.names("s-b"));
+    let b_handle = format!("s-b@{}", server.seat_host());
+    assert!(
+        named.names(&b_handle),
+        "the printed handle names it: {}",
+        named.text
+    );
     assert_eq!(
         named.reach(true),
         chat::Reach::Addressed,
@@ -382,8 +388,9 @@ fn an_announcement_is_read_back_and_reaches_every_seat_of_the_room() {
         announce.delivered(false, 600)
     );
     // And the author is still not woken by its own line.
+    let author = announce.author.clone();
     assert!(
-        !announce.wakes("s-a", false, |_| false),
+        !announce.wakes(&author, false, |_| false),
         "a seat is woken by its own announcement"
     );
 }
@@ -417,7 +424,8 @@ fn a_dm_is_answered_in_the_dm() {
         other => panic!("{other:?}"),
     };
     assert_eq!(answer.room, chat::DM_ROOM, "the answer landed in a room");
-    assert_eq!(answer.to.as_deref(), Some("s-a"));
+    let want = format!("s-a@{}", server.seat_host());
+    assert_eq!(answer.to.as_deref(), Some(want.as_str()));
     assert_eq!(
         answer.thread,
         Some(dm.seq),

@@ -1867,6 +1867,7 @@ dependencies = [
  "letibot-plugin",
  "letibot-plugins",
  "letibot-plugins-rano",
+ "letibot-room",
  "letibot-sessionlog",
  "letibot-testenv",
  "letibot-tokencore",

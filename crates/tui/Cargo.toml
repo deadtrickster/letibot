@@ -9,6 +9,8 @@ repository.workspace = true
 [dependencies]
 letibot-sessionlog.workspace = true
 letibot-transcript.workspace = true
+# The one printed handle `name@box`: its host derivation and short id are the room's own rule.
+letibot-room.workspace = true
 # Rendering primitives: columns, wrapping, syntax colouring, the prefill bar, the
 # tool card, and the composer's model half. See `crates/ui/DESIGN.md` — this head
 # is the seam that crate was written against.

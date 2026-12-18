@@ -2603,8 +2603,6 @@ impl Server {
                 let conn_nick = conn.map(|c| c.nick.as_str()).unwrap_or("");
                 let nick = if !stored.is_empty() {
                     stored
-                } else if !disp.is_empty() {
-                    ""
                 } else {
                     conn_nick
                 };
@@ -2636,8 +2634,6 @@ impl Server {
             let stored = stored_nicks.get(&id).map(String::as_str).unwrap_or("");
             let nick = if !stored.is_empty() {
                 stored
-            } else if !disp.is_empty() {
-                ""
             } else {
                 c.nick.as_str()
             };
@@ -2678,6 +2674,23 @@ impl Server {
                 names,
             });
         }
+        // One printed handle per box: two seats whose names collide (two projects' identical
+        // titles, a bridge and a session) get a numbered tail on the later one, and the new
+        // handle is an exact alias as well as what a reader sees.
+        let mut seen_handles: BTreeMap<String, usize> = BTreeMap::new();
+        for seat in out.iter_mut() {
+            let shown = seat.names.shown.clone();
+            let n = seen_handles.entry(shown.clone()).or_insert(0);
+            *n += 1;
+            if *n > 1 {
+                let (name, host) = shown.rsplit_once('@').unwrap_or((shown.as_str(), ""));
+                let fresh = match host.is_empty() {
+                    true => format!("{name}-{n}"),
+                    false => format!("{name}-{n}@{host}"),
+                };
+                seat.names.set_shown(fresh);
+            }
+        }
         out
     }
 
@@ -2691,14 +2704,20 @@ impl Server {
     /// THIS BOX's seats only: another box's are what that box announced, and they are
     /// [`Server::remote_behind_label`]'s. The two are added together in [`Server::resolve_name`],
     /// which is where a name both boxes answer to becomes one refusal naming both ids.
-    fn seats_behind_label(&self, project: &str, written: &str) -> Vec<(String, String, String)> {
+    fn seats_behind_label(&self, written: &str) -> Vec<(String, String, String)> {
         let word = written.trim().trim_start_matches('@').trim();
+        let own = self.seat_host();
         // `<box>/<name>` is a name written with the box a person expects it on: the half after the
         // slash is the name. A box that is not this one is the link's half, above.
         let word = match word.split_once('/') {
-            Some((box_half, rest)) if box_half == self.seat_host() => rest.trim(),
+            Some((box_half, rest)) if box_half == own => rest.trim(),
             Some(_) => return Vec::new(),
             None => word,
+        };
+        // `name@box` is the printed handle; its name half is what the roster and to take.
+        let word = match word.rsplit_once('@') {
+            Some((name, box_half)) if box_half == own => name.trim(),
+            _ => word,
         };
         if word.is_empty()
             || crate::SeatId::parse(word).is_some()
@@ -2726,13 +2745,7 @@ impl Server {
             }
         }
         let mut rows = if exact.is_empty() { folded } else { exact };
-        // One seat can be a member of two rooms - a guest in another project's - and it is one
-        // seat: its own project's row sorts first, because that is the room a door keeping to its
-        // own project may address it in.
-        rows.sort_by(|a, b| {
-            (a.seat_id.as_str(), a.project != project)
-                .cmp(&(b.seat_id.as_str(), b.project != project))
-        });
+        rows.sort_by(|a, b| a.seat_id.cmp(&b.seat_id));
         rows.dedup_by(|later, kept| later.seat_id == kept.seat_id);
         rows.into_iter()
             .map(|s| (s.seat_id, s.project, s.address))
@@ -2744,23 +2757,11 @@ impl Server {
     /// word may be - and a refusal when several do. The one seat another project holds is refused
     /// with the id it would have meant, because a door that keeps to its own project may not reach
     /// it on a name.
-    fn by_name(&self, project: &str, written: &str, reach: Reach) -> Result<Option<String>, Miss> {
-        let behind = self.seats_behind_label(project, written);
+    fn by_name(&self, written: &str) -> Result<Option<String>, Miss> {
+        let behind = self.seats_behind_label(written);
         match behind.as_slice() {
             [] => Ok(None),
-            [(id, seat_project, address)] => {
-                if reach == Reach::OwnProject
-                    && !project.is_empty()
-                    && !seat_project.is_empty()
-                    && seat_project != project
-                {
-                    return Err(Miss::Label {
-                        name: written.trim().trim_start_matches('@').to_string(),
-                        id: id.clone(),
-                    });
-                }
-                Ok(Some(address.clone()))
-            }
+            [(_id, _project, address)] => Ok(Some(address.clone())),
             ids => Err(Miss::Ambiguous(
                 ids.iter().map(|(id, _, _)| id.clone()).collect(),
             )),
@@ -2824,14 +2825,8 @@ impl Server {
     /// ([`Server::remote_behind_label`]): one seat answering is that seat, two are two addresses and
     /// neither is guessed - a word this box's own seats already fit several of keeps its refusal and
     /// gains the far seat in it.
-    fn resolve_name(
-        &self,
-        project: &str,
-        name: &str,
-        reach: Reach,
-        labels: Labels,
-    ) -> Result<String, Miss> {
-        let here = self.resolve_name_here(project, name, reach, labels);
+    fn resolve_name(&self, project: &str, name: &str, labels: Labels) -> Result<String, Miss> {
+        let here = self.resolve_name_here(project, name, labels);
         // A mention and an invite are names the room DRAWS, not addresses it invents: `Rewrite`
         // leaves the sentence as it was written, so a far seat's id is not written into it.
         if labels != Labels::Refuse {
@@ -2869,9 +2864,6 @@ impl Server {
                 candidates.dedup();
                 Err(Miss::Ambiguous(candidates))
             }
-            // Another project's handle, and a label the room draws, are this box's own rules about
-            // its own seats: a far seat named the same changes neither.
-            Err(miss) => Err(miss),
         }
     }
 
@@ -2974,13 +2966,7 @@ impl Server {
 
     /// What a name means among THIS box's seats: the half of [`Server::resolve_name`] that reads no
     /// link, and the rule a far seat's name is added to.
-    fn resolve_name_here(
-        &self,
-        project: &str,
-        name: &str,
-        reach: Reach,
-        labels: Labels,
-    ) -> Result<String, Miss> {
+    fn resolve_name_here(&self, project: &str, name: &str, labels: Labels) -> Result<String, Miss> {
         if crate::SeatId::parse(name).is_some() {
             if let Some(found) = self.name_of_id(name) {
                 return Ok(found);
@@ -2993,11 +2979,13 @@ impl Server {
             // `lab2x1/rano-session`. Another box's seat is minted there, so it is nobody's here.
             return match labels {
                 Labels::Rewrite => Err(Miss::Unknown),
-                Labels::Refuse => self.by_name(project, name, reach)?.ok_or(Miss::Unknown),
+                Labels::Refuse => self.by_name(name)?.ok_or(Miss::Unknown),
             };
         }
+        let own = self.seat_host();
+        let name = local_bare(name, &own);
         if labels == Labels::Refuse
-            && let Some(found) = self.by_name(project, name, reach)?
+            && let Some(found) = self.by_name(name)?
         {
             return Ok(found);
         }
@@ -3043,7 +3031,7 @@ impl Server {
             return Ok(name.to_string());
         }
         if !chat::BRIDGE_ALIASES.contains(&name) {
-            return self.resolve_handle(project, name, reach);
+            return self.resolve_handle(name);
         }
         let mut found: Vec<String> = self
             .external_names()
@@ -3133,10 +3121,9 @@ impl Server {
             .collect()
     }
 
-    /// The session id a member handle means: the one in the sender's project if that is
-    /// unambiguous, else - for a seat with no project, or a door that may reach the host - the
-    /// only one that has it. `Miss` says which ids answer when it is not one name.
-    fn resolve_handle(&self, project: &str, name: &str, reach: Reach) -> Result<String, Miss> {
+    /// The session id a member handle means, whichever project holds it: a name that fits one seat
+    /// is that seat, and a name two seats answer to is refused with both ids. `Miss` says which.
+    fn resolve_handle(&self, name: &str) -> Result<String, Miss> {
         let want = name.to_lowercase();
         let key = name_key(name);
         let (by_handle, by_title) = {
@@ -3166,38 +3153,28 @@ impl Server {
         };
         found.sort();
         found.dedup();
-        let here: Vec<&(String, String)> = found.iter().filter(|(p, _)| p == project).collect();
         let mut ids: Vec<String> = found.iter().map(|(_, id)| id.clone()).collect();
         ids.sort();
         ids.dedup();
-        match (here.as_slice(), found.as_slice()) {
-            ([one], _) => Ok(one.1.clone()),
-            (_, []) => Err(Miss::Unknown),
-            (_, [_]) if project.is_empty() || reach == Reach::Host => Ok(found[0].1.clone()),
-            // A session's dm keeps to its own project's names: a handle that only another
-            // project answers to is that session's, and saying so is not the same as sending to
-            // it. An ask, an invite and a seat in no project may reach across.
-            _ if here.is_empty() && !project.is_empty() && reach == Reach::OwnProject => {
-                Err(Miss::Elsewhere(ids))
-            }
+        match ids.as_slice() {
+            [] => Err(Miss::Unknown),
+            [one] => Ok(one.clone()),
             _ => Err(Miss::Ambiguous(ids)),
         }
     }
 
-    /// Every named top-level member's handle, by session id.
+    /// Every seat's printed handle, by every name it answers to - one map for the headers and
+    /// tool results that draw a seat, so a reader sees `name@box` wherever a seat is named.
     fn handles(&self) -> BTreeMap<String, String> {
-        let mut out: BTreeMap<String, String> = {
-            let rooms = self.inner.rooms.lock().expect("the rooms lock");
-            rooms
-                .values()
-                .flat_map(|r| r.members().to_vec())
-                .filter(|m| m.group == crate::Group::Top && !m.handle.is_empty())
-                .map(|m| (m.session, m.handle))
-                .collect()
-        };
-        out.extend(self.bridge_display());
-        for (id, shown) in self.gatekeeper_display() {
-            out.entry(id).or_insert(shown);
+        let mut out: BTreeMap<String, String> = BTreeMap::new();
+        for named in self.local_named_seats() {
+            out.insert(named.address, named.names.shown.clone());
+            if !named.seat_id.is_empty() {
+                out.insert(named.seat_id, named.names.shown);
+            }
+        }
+        for seat in self.announced_seats() {
+            out.insert(seat.id.clone(), remote_names(&seat).shown);
         }
         out
     }
@@ -3252,7 +3229,7 @@ impl Server {
                 out = replace_mention(&out, &m, &format!("cc@{folder}:*"));
                 continue;
             }
-            match self.resolve_name(project, &m, Reach::Host, Labels::Refuse) {
+            match self.resolve_name(project, &m, Labels::Refuse) {
                 Ok(full) if full != m => {
                     out = replace_mention(&out, &m, &full);
                 }
@@ -3690,11 +3667,8 @@ impl Server {
         because: Option<u64>,
     ) -> Result<String, crate::Refused> {
         let to = to.trim().trim_start_matches('@');
-        let session = match self.resolve_name(project, to, Reach::OwnProject, Labels::Refuse) {
+        let session = match self.resolve_name(project, to, Labels::Refuse) {
             Ok(s) => s,
-            // A label is answered with the id it means, which is the only useful thing to say here:
-            // the session it names is one this prompt would reach.
-            Err(miss @ Miss::Label { .. }) => return Err(miss.refused(to, self)),
             Err(_) => to.to_string(),
         };
         if session.is_empty() || session == name {
@@ -3735,6 +3709,7 @@ impl Server {
             project: queue_seat_project(id).unwrap_or_default().to_string(),
             label: "queue seat".to_string(),
             seat: None,
+            doing: String::new(),
             watches: Vec::new(),
         };
         {
@@ -3992,12 +3967,17 @@ impl Server {
             .get(&mine)
             .cloned()
             .unwrap_or_default();
+        let host = crate::SeatId::parse(&mine)
+            .map(|s| s.host().to_string())
+            .unwrap_or_else(|| self.seat_host());
+        let handle = chat::handle_of(&nick, &host);
         if previous == nick {
             return Response::Nicked {
                 id: mine,
                 nick,
                 previous,
                 asked: written,
+                handle,
             };
         }
         self.inner
@@ -4034,6 +4014,7 @@ impl Server {
             nick,
             previous,
             asked: written,
+            handle,
         }
     }
 
@@ -4133,6 +4114,7 @@ impl Server {
                             project: project.clone(),
                             label: m.label.clone(),
                             seat: None,
+                            doing: String::new(),
                             watches: Vec::new(),
                         },
                     );
@@ -4157,6 +4139,7 @@ impl Server {
                 project: key.unwrap_or("").to_string(),
                 label: "guest".to_string(),
                 seat: None,
+                doing: String::new(),
                 watches: Vec::new(),
             });
         }
@@ -4183,6 +4166,7 @@ impl Server {
                 project: c.project.clone(),
                 label: String::new(),
                 seat: None,
+                doing: String::new(),
                 watches: Vec::new(),
             });
             row.connected = true;
@@ -4232,6 +4216,7 @@ impl Server {
                         project: here.unwrap_or_default(),
                         label: seat.line(),
                         seat: None,
+                        doing: String::new(),
                         watches: Vec::new(),
                     },
                 );
@@ -4287,14 +4272,97 @@ impl Server {
             by_seat
         };
         for row in rows.iter_mut() {
-            if row.kind == Seat::Session {
-                row.seat = Some(self.seat_view(&row.id, row.connected, now));
+            if matches!(row.kind, Seat::Session | Seat::External) {
+                let view = self.seat_view(&row.id, row.connected, now);
+                row.doing = match view.doing.is_empty() {
+                    true => view.says.clone(),
+                    false => view.doing.clone(),
+                };
+                row.seat = Some(view);
             }
             if let Some(lines) = watches.get(&self.principal_of(&row.id)) {
                 row.watches = lines.clone();
             }
         }
         rows
+    }
+
+    /// The one discovery read: live seats only by default, one row each printed as `name@box` with
+    /// what it is doing; `all` adds the stopped sessions, the gatekeepers and the room bridges. The
+    /// caller's own seat is always there, so a reader can mark its own row `you`.
+    fn who_rows(&self, all: bool, caller: &str, caller_seat: Seat) -> Vec<chat::Presence> {
+        let mine = self.seat_of(caller).unwrap_or_default();
+        let mut rows = self.roster_of(chat::HOST_ROOM);
+        if all {
+            for row in self.queue_seats() {
+                if !rows.iter().any(|r| r.id == row.id) {
+                    rows.push(row);
+                }
+            }
+        }
+        let announced = self.announced_seats();
+        let mut out: Vec<chat::Presence> = Vec::new();
+        for mut row in rows {
+            let local = crate::SeatId::parse(&row.id)
+                .map(|s| s.local().to_string())
+                .unwrap_or_else(|| row.id.clone());
+            let is_gatekeeper =
+                queue_seat_project(&row.id).is_some() || queue_seat_project(&local).is_some();
+            // A linked box's rows are all `External` kind, session and bridge alike: the local half
+            // of the id tells a Claude Code bridge (`cc-…`) from a session (`s-…`).
+            let is_bridge = row.kind == Seat::External
+                && (local.starts_with("cc-")
+                    || row.id.starts_with("cc@")
+                    || row.id.starts_with("cc-")
+                    || row.id == "claude-code"
+                    || row.id == "cc");
+            let is_self = row.id == caller || (!mine.is_empty() && row.seat_id == mine);
+            if !is_self {
+                if !all && !matches!(row.kind, Seat::Session | Seat::External) {
+                    continue;
+                }
+                if is_gatekeeper && !all {
+                    continue;
+                }
+                if is_bridge && !all && caller_seat != Seat::Operator {
+                    continue;
+                }
+                if !row.connected && !all {
+                    continue;
+                }
+            }
+            if row.kind == Seat::External
+                && row.doing.is_empty()
+                && let Some(seat) = announced.iter().find(|s| s.id == row.id)
+            {
+                let mut parts: Vec<String> = Vec::new();
+                if !seat.task.is_empty() {
+                    parts.push(seat.task.clone());
+                }
+                let place = match (seat.label.is_empty(), seat.branch.is_empty()) {
+                    (true, true) => String::new(),
+                    (false, true) => seat.label.clone(),
+                    (true, false) => seat.branch.clone(),
+                    (false, false) => format!("{}@{}", seat.label, seat.branch),
+                };
+                if !place.is_empty() {
+                    parts.push(place);
+                }
+                if !parts.is_empty() {
+                    row.doing = parts.join(" · ");
+                }
+            }
+            out.push(row);
+        }
+        out.sort_by(|a, b| {
+            let box_of = |p: &chat::Presence| {
+                crate::SeatId::parse(&p.seat_id)
+                    .map(|s| s.host().to_string())
+                    .unwrap_or_else(|| self.seat_host())
+            };
+            (box_of(a), a.name.as_str()).cmp(&(box_of(b), b.name.as_str()))
+        });
+        out
     }
 
     /// One session's derived presence: its daemon's facts joined with what only the room sees, the
@@ -4489,16 +4557,15 @@ impl Server {
                 }
                 let asked = to.trim().trim_start_matches('@');
                 // A claim is handed within the project, like a dm's `to`.
-                let target =
-                    match self.resolve_name(project, asked, Reach::OwnProject, Labels::Refuse) {
-                        Ok(t) => t,
-                        Err(miss) => {
-                            return Some(Response::Refused {
-                                id: Some(id.clone()),
-                                why: miss.refused(asked, self),
-                            });
-                        }
-                    };
+                let target = match self.resolve_name(project, asked, Labels::Refuse) {
+                    Ok(t) => t,
+                    Err(miss) => {
+                        return Some(Response::Refused {
+                            id: Some(id.clone()),
+                            why: miss.refused(asked, self),
+                        });
+                    }
+                };
                 let got =
                     self.with_claims(project, |c| match c.hand(name, scope, &target, note, now) {
                         Ok(claim) => (Ok(claim.clone()), vec![claim]),
@@ -4778,7 +4845,7 @@ impl Server {
                     return refuse(Some(id), crate::Refused::NullPost);
                 }
                 let to = to.trim().trim_start_matches('@').to_string();
-                let to = match self.resolve_name(project, &to, Reach::OwnProject, Labels::Refuse) {
+                let to = match self.resolve_name(project, &to, Labels::Refuse) {
                     Ok(t) => t,
                     Err(miss) => return refuse(Some(id), miss.refused(&to, self)),
                 };
@@ -5063,6 +5130,10 @@ impl Server {
                 rows: self.queue_seats(),
                 room: chat::SEATS.to_string(),
             },
+            Request::Who { all } => Response::Who {
+                rows: self.who_rows(*all, name, seat),
+                you: name.to_string(),
+            },
             Request::MayPrompt {
                 id,
                 to,
@@ -5128,7 +5199,7 @@ impl Server {
                     return refuse(None, Self::room_refusal(project, &room));
                 }
                 let asked = session.trim().trim_start_matches('@');
-                let who = match self.resolve_name(project, asked, Reach::Host, Labels::Refuse) {
+                let who = match self.resolve_name(project, asked, Labels::Refuse) {
                     Ok(who) => who,
                     Err(miss) => return refuse(None, miss.refused(asked, self)),
                 };
@@ -5156,7 +5227,7 @@ impl Server {
                 let who = match session.as_deref().map(|s| s.trim().trim_start_matches('@')) {
                     None | Some("") => name.to_string(),
                     Some(asked) => self
-                        .resolve_name(project, asked, Reach::Host, Labels::Refuse)
+                        .resolve_name(project, asked, Labels::Refuse)
                         .unwrap_or_else(|_| asked.to_string()),
                 };
                 // A guest leaves by itself; the room's members and the operator show one out.
@@ -5620,7 +5691,7 @@ impl Server {
             .filter(|t| !t.is_empty())
         {
             None => None,
-            Some(t) => match self.resolve_name(project, t, Reach::OwnProject, Labels::Refuse) {
+            Some(t) => match self.resolve_name(project, t, Labels::Refuse) {
                 Ok(full) => Some(full),
                 Err(miss) => return refuse(miss.refused(t, self)),
             },
@@ -5947,7 +6018,7 @@ impl Server {
     /// where it was said, and the one it names is brought in rather than left outside looking in.
     fn invite_the_named(&self, room: &str, project: &str, text: &str) {
         for m in chat::mentions(text) {
-            let Ok(who) = self.resolve_name(project, &m, Reach::Host, Labels::Rewrite) else {
+            let Ok(who) = self.resolve_name(project, &m, Labels::Rewrite) else {
                 continue;
             };
             if who == chat::OPERATOR || !self.is_known(&who) {
@@ -6601,25 +6672,6 @@ impl Server {
         known.into_iter().take(CLOSEST).map(|(_, _, n)| n).collect()
     }
 
-    /// A candidate as a reader picks it: `` `handle` (id, "title") `` for a session the tree names,
-    /// else the name itself. A candidate may be a SEAT id, whose local half is the session the tree
-    /// knows, so both spellings find the row.
-    fn who_is(&self, id: &str) -> String {
-        let local = crate::SeatId::parse(id)
-            .map(|s| s.local().to_string())
-            .unwrap_or_else(|| id.to_string());
-        let rooms = self.inner.rooms.lock().expect("the rooms lock");
-        let member = rooms
-            .values()
-            .flat_map(|r| r.members().iter())
-            .find(|m| m.session == local && m.group == crate::Group::Top);
-        match member {
-            Some(m) if !m.handle.is_empty() => format!("`{}` ({id}, \"{}\")", m.handle, m.label),
-            Some(m) if !m.label.is_empty() => format!("{id} (\"{}\")", m.label),
-            _ => id.to_string(),
-        }
-    }
-
     /// The top-level sessions this box has, as a reader names them - the list a refusal about an
     /// unknown handle hands back.
     fn top_handles(&self) -> Vec<String> {
@@ -6684,19 +6736,12 @@ impl Server {
             why,
         };
         let asked = to.trim().trim_start_matches('@');
-        let target = match self.resolve_name(project, asked, Reach::Host, Labels::Refuse) {
+        let target = match self.resolve_name(project, asked, Labels::Refuse) {
             Ok(t) => t,
             // A name nobody answers to is left to the block below, which tells another box's
             // `x@host` from a typo: both are the same question about the same name.
             Err(Miss::Unknown) => asked.to_string(),
             Err(miss @ Miss::Ambiguous(_)) => return refuse(miss.refused(asked, self)),
-            Err(Miss::Elsewhere(sessions)) => {
-                return refuse(crate::Refused::HandleInAnotherProject {
-                    name: asked.to_string(),
-                    sessions,
-                });
-            }
-            Err(miss @ Miss::Label { .. }) => return refuse(miss.refused(asked, self)),
         };
         if target == name {
             return refuse(crate::Refused::AskSelf);
@@ -7858,11 +7903,23 @@ impl SeatNames {
     fn matches_folded(&self, key: &str) -> bool {
         !key.is_empty() && self.folded.iter().any(|n| name_key(n) == key)
     }
+
+    /// Renumber a collided handle: the new printed form is an exact alias too.
+    fn set_shown(&mut self, shown: String) {
+        self.exact.push(shown.clone());
+        self.folded.push(shown.clone());
+        self.shown = shown;
+    }
 }
 
-/// The one builder of a seat's roster name and its addressable spellings. `address` is the value
-/// `to` stores, `handle`/`label` come from the tree, `nick` is the effective label, `display` is a
-/// bridge or gatekeeper spelling, and `remote` asks for the `nick@host` form a peer row draws.
+/// The one builder of a seat's printed handle and its addressable spellings. `address` is the
+/// value `to` stores, `handle`/`label` come from the tree, `nick` is the effective label, `display`
+/// is a bridge or gatekeeper spelling, and `remote` takes the box from the seat id a peer named.
+///
+/// The printed handle is one form for every seat: `name@box`, where the name is the nick, else the
+/// session title (its slug), else the short local id. Every form typed - the nick, the title, the
+/// ids, `box/id`, `box/nick`, `nick@box`, `box/name`, `cc@folder` - is an exact alias of the same
+/// seat, so one resolver serves every door.
 fn seat_names(
     host: &str,
     address: &str,
@@ -7876,26 +7933,42 @@ fn seat_names(
     let handle = handle.trim();
     let label = label.trim();
     let display = display.trim();
-    let (host, shown) = if remote {
-        let parsed = crate::SeatId::parse(address);
-        let host = parsed
-            .as_ref()
+    let host = if remote {
+        crate::SeatId::parse(address)
             .map(|id| id.host().to_string())
-            .unwrap_or_default();
-        let shown = chat::drawn(parsed, (!nick.is_empty()).then_some(nick), address);
-        (host, shown)
+            .unwrap_or_else(|| host.to_string())
     } else {
-        let shown = if !nick.is_empty() {
-            nick.to_string()
-        } else if !display.is_empty() {
-            display.to_string()
-        } else if !handle.is_empty() {
-            handle.to_string()
-        } else {
-            address.to_string()
-        };
-        (host.to_string(), shown)
+        host.to_string()
     };
+    let short = || {
+        let local = crate::SeatId::parse(address)
+            .map(|id| id.local().to_string())
+            .unwrap_or_else(|| address.to_string());
+        chat::short_id(&local)
+    };
+    // A display is a spelling with its own `@`: a gatekeeper's `gatekeeper@<project>` and a
+    // bridge's `cc@<folder>[:<name>]`. The printed handle has one `@`, the box's, so the name
+    // half is what stands before it; every display form stays an exact input alias.
+    let plain_display = if let Some(project) = display.strip_prefix("gatekeeper@") {
+        format!("gatekeeper-{project}")
+    } else if let Some(rest) = display.strip_prefix("cc@") {
+        rest.to_string()
+    } else {
+        display.to_string()
+    };
+    // A peer announces a bridge's spoken name (`cc@dead`) as its handle; its printed name is the
+    // part after `cc@`, the same half its own box prints.
+    let handle_name = handle.strip_prefix("cc@").unwrap_or(handle);
+    let name = if !nick.is_empty() {
+        nick.to_string()
+    } else if !handle.is_empty() {
+        handle_name.to_string()
+    } else if !plain_display.is_empty() {
+        plain_display.clone()
+    } else {
+        short()
+    };
+    let shown = chat::handle_of(&name, &host);
     let mut exact: Vec<String> = Vec::new();
     let mut folded: Vec<String> = Vec::new();
     let mut add = |form: &str, is_exact: bool| {
@@ -7910,12 +7983,27 @@ fn seat_names(
             folded.push(form.to_string());
         }
     };
-    for form in [shown.as_str(), handle, nick] {
+    for form in [
+        shown.as_str(),
+        name.as_str(),
+        handle,
+        handle_name,
+        nick,
+        plain_display.as_str(),
+        display,
+    ] {
         add(form, true);
     }
     add(label, false);
-    for base in [handle, nick, shown.as_str(), label] {
-        if base.is_empty() || base.contains('/') || base.contains('@') {
+    for base in [
+        name.as_str(),
+        handle_name,
+        handle,
+        nick,
+        plain_display.as_str(),
+        display,
+    ] {
+        if base.is_empty() || base.contains('/') {
             continue;
         }
         if !host.is_empty() {
@@ -8002,15 +8090,6 @@ enum Lookup {
     Many(Vec<String>),
 }
 
-/// How far a written name may reach. A dm is one session talking to one other, so it keeps to
-/// its own project's names; an ask, an invite and every seat outside a project may name one on the
-/// host.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Reach {
-    OwnProject,
-    Host,
-}
-
 /// What a word that turns out to be a seat's NAME means. A `to`, a dm and an ask are addresses, and
 /// a name that fits one seat IS that seat: what a person types is what the room draws. A name two
 /// seats answer to is refused with both ids, so no send ever picks one of two. A mention inside a
@@ -8024,6 +8103,24 @@ enum Labels {
 
 /// How many near names an unknown-name refusal lists.
 const CLOSEST: usize = 5;
+
+/// A name written with this box on it in either printed form - `box/name` or `name@box` - as the
+/// bare name. Another box's half and a name in another shape are left as written, for the link's
+/// own resolver. Applied after a full `<box>/<id>` seat id has been tried as an id.
+fn local_bare<'a>(name: &'a str, own: &str) -> &'a str {
+    let name = name.trim();
+    if let Some((box_half, rest)) = name.split_once('/')
+        && box_half.trim() == own
+    {
+        return rest.trim();
+    }
+    if let Some((rest, box_half)) = name.rsplit_once('@')
+        && box_half.trim() == own
+    {
+        return rest.trim();
+    }
+    name
+}
 
 /// A name as a person writes it, folded: lowercase, every run of other characters one `-`. A
 /// title `Rano Session` and the handle `rano-session` fold to the same key.
@@ -8077,10 +8174,6 @@ enum Miss {
     Ambiguous(Vec<String>),
     /// Nobody the sender may address answers to it.
     Unknown,
-    /// It is a handle, but another project's: these are the session ids that go by it.
-    Elsewhere(Vec<String>),
-    /// It is the LABEL of `id`: a name the room draws, which is not an address.
-    Label { name: String, id: String },
 }
 
 impl Miss {
@@ -8090,18 +8183,13 @@ impl Miss {
         match self {
             Miss::Ambiguous(candidates) => crate::Refused::Ambiguous {
                 name: written.to_string(),
-                shown: candidates.iter().map(|c| server.who_is(c)).collect(),
+                shown: candidates.iter().map(|c| server.wake_name(c)).collect(),
                 candidates,
             },
             Miss::Unknown => crate::Refused::UnknownAddressee {
                 name: written.to_string(),
                 known: server.closest(written),
             },
-            Miss::Elsewhere(sessions) => crate::Refused::HandleInAnotherProject {
-                name: written.to_string(),
-                sessions,
-            },
-            Miss::Label { name, id } => crate::Refused::NameIsLabel { name, id },
         }
     }
 }
@@ -8117,6 +8205,7 @@ fn is_chat_frame(frame: &Request) -> bool {
             | Request::Search { .. }
             | Request::Dms { .. }
             | Request::Roster { .. }
+            | Request::Who { .. }
             | Request::MayPrompt { .. }
             | Request::Inbox { .. }
             | Request::Ack { .. }
@@ -8674,8 +8763,8 @@ mod tests {
     /// spells the number rather than the constant, so a wire change that misses a pin is a quiet lie
     /// about what two binaries share.
     #[test]
-    fn the_room_speaks_protocol_sixteen() {
-        assert_eq!(ROOM_PROTOCOL_VERSION, 16);
+    fn the_room_speaks_protocol_seventeen() {
+        assert_eq!(ROOM_PROTOCOL_VERSION, 17);
         // And the refusal names which side is older, in both directions.
         assert_eq!(
             crate::wire::protocol_refusal(11),
@@ -8684,7 +8773,7 @@ mod tests {
         );
         let old = crate::wire::protocol_refusal(10).expect("10 is too old");
         assert!(old.contains("the client is the older"), "{old}");
-        let new = crate::wire::protocol_refusal(17).expect("17 is not 16");
+        let new = crate::wire::protocol_refusal(18).expect("18 is not 17");
         assert!(new.contains("this room is the older"), "{new}");
         assert_eq!(crate::wire::protocol_refusal(12), None, "12 is served too");
         assert!(

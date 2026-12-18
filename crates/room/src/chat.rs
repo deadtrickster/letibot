@@ -288,6 +288,52 @@ pub fn is_member_handle(slug: &str) -> bool {
 /// are `cc@<folder>`.
 pub const BRIDGE_ALIASES: [&str; 2] = ["cc", "claude-code"];
 
+/// The one printed handle a seat goes by everywhere: `name@box`. A name already carrying its box
+/// (or a line with no box: the operator, the harness) is left as it is. Every reader and tool
+/// prints this one form, and the resolver accepts it beside the nick, id and `cc@folder` forms.
+pub fn handle_of(name: &str, host: &str) -> String {
+    let name = name.trim();
+    if name.is_empty() {
+        return String::new();
+    }
+    let host = host.trim();
+    if host.is_empty() || name == OPERATOR || name == DIGEST_AUTHOR || name == "queue" {
+        return name.to_string();
+    }
+    if name.ends_with(&format!("@{host}")) {
+        return name.to_string();
+    }
+    format!("{name}@{host}")
+}
+
+/// The short form of a seat's local identity, for one with no nick and no title: the last eight
+/// characters with a leading ellipsis when the id is longer, as the head's own short id is spelled.
+pub fn short_id(id: &str) -> String {
+    let n = id.chars().count();
+    if n <= 10 {
+        return id.to_string();
+    }
+    let tail: String = id.chars().skip(n - 8).collect();
+    format!("…{tail}")
+}
+
+/// The slug of a session title: lowercase letters and digits, every run of anything else one `-`,
+/// no edge `-`. The same rule as `letibot_tokencore::store::slug_of`, which the tree uses.
+pub fn slug_of(title: &str) -> String {
+    let mut out = String::new();
+    for c in title.chars() {
+        if c.is_alphanumeric() {
+            out.extend(c.to_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    out
+}
+
 /// What kind of participant a connection is. It is fixed at the `Hello`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -773,16 +819,21 @@ impl Message {
     }
 }
 
-/// The name a seat is DRAWN by: `nick@host` when the who is an id and a label came with it, and the
-/// id itself when no label did. A nick is unique on the box that minted it and no further, so a
-/// remote seat's drawn name always carries its host; the id stays the address a send takes.
+/// The name a seat is DRAWN by: one printed handle `name@box` for every seat that has a seat id.
+/// `nick` is the name the seat goes by; without one its local id shortened is the name. The id
+/// stays the address a send takes, and a seat with no seat id (the operator, a system line) keeps
+/// the name it speaks as.
 pub fn drawn(id: Option<crate::SeatId>, nick: Option<&str>, who: &str) -> String {
-    let Some(id) = id else {
+    let nick = nick.map(str::trim).filter(|n| !n.is_empty());
+    if who == OPERATOR || who == DIGEST_AUTHOR || who == "queue" || who.is_empty() {
         return who.to_string();
-    };
-    match nick.map(str::trim).filter(|n| !n.is_empty()) {
-        Some(nick) => format!("{nick}@{}", id.host()),
-        None => id.to_string(),
+    }
+    match (id, nick) {
+        (Some(id), Some(nick)) => handle_of(nick, id.host()),
+        (Some(id), None) => handle_of(&short_id(id.local()), id.host()),
+        // A stored `nick` ref that already is a printed handle needs no id to carry it.
+        (None, Some(nick)) if nick.contains('@') => nick.to_string(),
+        (None, _) => who.to_string(),
     }
 }
 
@@ -1317,6 +1368,10 @@ pub struct Presence {
     /// A session's derived presence; `None` for the operator and externals.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seat: Option<crate::seat::SeatView>,
+    /// What the seat is doing, one line: its roster `doing`, else its state's words. Filled where a
+    /// reader asks `who`; empty in a plain roster row that carries `seat` instead.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub doing: String,
     /// The standing watches this seat keeps, one line each - so a person reading the roster can
     /// see who is listening for what.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -3531,11 +3586,12 @@ mod tests {
         );
         assert_eq!(
             super::drawn(Some(mac.clone()), None, "mac1/cc-2e4a9c1b"),
-            mac.to_string()
+            "…2e4a9c1b@mac1",
+            "a seat with no label is named by its short id and its box"
         );
         assert_eq!(
             super::drawn(Some(mac), Some("  "), "mac1/cc-2e4a9c1b"),
-            "mac1/cc-2e4a9c1b",
+            "…2e4a9c1b@mac1",
             "a blank label names nobody"
         );
         // A seat of this box is not an id: it is drawn by the name it speaks as.

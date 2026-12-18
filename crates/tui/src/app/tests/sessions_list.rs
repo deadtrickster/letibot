@@ -610,7 +610,7 @@ fn the_header_and_the_tree_lead_with_the_name_and_keep_the_id_in_details() {
         vec![named, bare],
         Hub::new("s-1793000000000000007").snapshot(),
     ));
-    assert_eq!(a.header_view().name, "stroppy-conformity");
+    assert_eq!(a.header_view().name, "stroppy-conformity@lab2x1");
     assert_eq!(
         a.session_label("s-1793000000000000008"),
         letibot_sessionlog::registry::short_id("s-1793000000000000008"),

@@ -58,7 +58,10 @@ fn a_nick_is_the_label_the_room_draws_and_the_seat_keeps_its_id() {
     let link = RoomLink::at(server.path());
     link.ensure().expect("the bridge connects");
     assert_eq!(rooms::handle(), "cc@stroppy-io");
-    assert_eq!(roster(&server, &asker), vec!["cc@stroppy-io".to_string()]);
+    assert_eq!(
+        roster(&server, &asker),
+        vec!["stroppy-io@lab2x1".to_string()]
+    );
     // The seat is the box's half and the folder's, and it is what the room files this bridge under.
     // The host half is the box that minted it - this one, pinned in the data dir - not the name a
     // test pinned on the coordinator: an id is minted where the seat is.
@@ -102,17 +105,40 @@ fn a_nick_is_the_label_the_room_draws_and_the_seat_keeps_its_id() {
     );
     // The room's own spelling of this seat - `cc@stroppy-io` - names the folder, not a label: it is
     // read as the folder's Claude seat and answered with the label that seat can take.
+    let seat_host = seat.split_once('/').map(|(h, _)| h).unwrap_or("");
     let mapped = rooms::call(&link, "room_nick", &json!({ "nick": "cc@stroppy-io" })).unwrap();
     assert_eq!(mapped["nick"], "stroppy-io-claude", "{mapped}");
     assert_eq!(mapped["asked"], "cc@stroppy-io", "{mapped}");
-    assert_eq!(rooms::handle(), "cc@stroppy-io", "the handle is kept");
+    assert_eq!(
+        mapped["handle"],
+        format!("stroppy-io-claude@{seat_host}"),
+        "{mapped}"
+    );
+    assert_eq!(
+        rooms::printed_handle(),
+        format!("stroppy-io-claude@{seat_host}")
+    );
+    assert_eq!(
+        rooms::handle(),
+        "cc@stroppy-io",
+        "the spoken handle is kept"
+    );
     drop(holder);
 
     let done = rooms::call(&link, "room_nick", &json!({ "nick": "conformity" })).unwrap();
     assert_eq!(done["nick"], "conformity");
     assert_eq!(done["seat"], seat, "the seat is unchanged by a rename");
-    assert_eq!(rooms::handle(), "cc@stroppy-io", "and so is the handle");
-    assert_eq!(roster(&server, &asker), vec!["conformity".to_string()]);
+    assert_eq!(
+        rooms::handle(),
+        "cc@stroppy-io",
+        "and so is the spoken handle"
+    );
+    assert_eq!(done["handle"], format!("conformity@{seat_host}"), "{done}");
+    assert_eq!(rooms::printed_handle(), format!("conformity@{seat_host}"));
+    assert_eq!(
+        roster(&server, &asker),
+        vec!["conformity@lab2x1".to_string()]
+    );
 
     // A restart of the bridge is the same seat under the same label: both are kept in the folder.
     drop(link);
@@ -128,6 +154,9 @@ fn a_nick_is_the_label_the_room_draws_and_the_seat_keeps_its_id() {
         "a label is not the handle"
     );
     assert_eq!(rooms::seat(), seat, "the same seat, from the folder's file");
-    assert_eq!(roster(&server, &asker), vec!["conformity".to_string()]);
+    assert_eq!(
+        roster(&server, &asker),
+        vec!["conformity@lab2x1".to_string()]
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

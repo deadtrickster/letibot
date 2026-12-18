@@ -275,6 +275,7 @@ fn roster_is_a_frame_and_its_sentence_names_every_member() {
         project: "aaaaaaaaaaaa".into(),
         label: label.into(),
         seat: None,
+        doing: String::new(),
         watches: Vec::new(),
     };
     let said = answer_sentence(
@@ -301,6 +302,7 @@ fn roster_is_a_frame_and_its_sentence_names_every_member() {
                     project: "aaaaaaaaaaaa".into(),
                     label: String::new(),
                     seat: None,
+                    doing: String::new(),
                     watches: Vec::new(),
                 },
             ],

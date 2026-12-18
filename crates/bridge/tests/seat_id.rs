@@ -74,7 +74,10 @@ fn the_seat_is_the_claude_code_session_id_and_the_room_files_the_bridge_under_it
         .find(|r| r.kind == Seat::External)
         .unwrap_or_else(|| panic!("the bridge is in the roster: {rows:?}"));
     assert_eq!(mine.seat_id, seat, "the roster carries the seat id");
-    assert_eq!(mine.name, "cc@stroppy-io", "and the handle it is drawn by");
+    assert_eq!(
+        mine.name, "stroppy-io@lab2x1",
+        "and the one printed handle it is drawn by"
+    );
 
     drop(link);
     server.stop();

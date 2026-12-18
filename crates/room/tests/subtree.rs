@@ -258,7 +258,7 @@ fn the_seat_is_taken_into_its_subtree_room_as_a_guest() {
     let said = a.say("r1", &room, "the build is green on my branch");
     assert!(matches!(said, Response::Said { .. }), "{said:?}");
     let (heard, _) = claude.next();
-    assert_eq!(heard.author, "s-a");
+    assert_eq!(heard.author, format!("s-a@{}", server.seat_host()));
     assert_eq!(heard.room, room);
 
     // And the seat is drawn in the room's roster, as a guest.

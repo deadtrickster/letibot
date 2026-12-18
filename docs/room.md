@@ -26,18 +26,19 @@ room {"verb": "read", "room": "host", "check": true}
 room {"verb": "roster", "room": "host"}
 ```
 
-`roster` lists who is in a room, one row per member, offline ones included and marked: the name `to`
-takes (a handle, else the session id), the kind (`session`, `external`, `operator`), connected or
-offline, the project, and the session's title. A session learns a handle from it rather than from a
-refusal.
+`roster` lists who is in a room, one row per member, offline ones included and marked: the printed
+handle `name@box` `to` takes, the kind (`session`, `external`, `operator`), connected or offline,
+the project, and the session's title. `who` is the one discovery call: live seats on every linked
+box, grouped by box, one line each `name@box · doing`, with your own row marked `(you)`; `all` adds
+the stopped sessions, gatekeepers and room bridges.
 
-**Names.** `to` (on `say`, `ask` and a dm) takes a session's id, its handle, or its title as a person
-writes it: case and punctuation are folded, so `Rano Session` reaches the session whose handle is
-`rano-session`. An exact handle wins; a title counts only when no handle answers. A title two members
-share is refused (`ambiguous`) naming each with its handle, id and title. A name nobody answers to is
-refused (`unknown_addressee`) with the five closest names, a pointer at `roster`, and the reason a
-session on another machine is never among them: rooms are per host. The coordinator resolves names
-(`resolve_name`), so the tool, a dm and a mention all follow one rule.
+**Names.** Every seat prints as one handle `name@box` (nick, else session title, else short id, then
+the box). `to` (on `say`, `ask` and a dm) and an `@mention` accept any form of that seat: the printed
+handle, its nick, its title (folded), its id (`lab2x1/s-…`, `lab2x1/cc-…`), `box/name`, `box/id`,
+`box/nick`, or a bridge's `cc@folder` / `cc@folder:name`. Every form resolves to the same seat,
+across projects and boxes. A name two seats answer to is refused (`ambiguous`) listing the candidates
+as `name@box`; a name nobody answers to is refused (`unknown_addressee`) with the five closest names.
+The coordinator resolves names (`resolve_name`), so the tool, a dm and a mention all follow one rule.
 
 #### Kinds: what a line asks of its readers
 
@@ -605,14 +606,12 @@ is the user's own process trust, and the peer check on the daemon is the other g
 - `to` names one principal, and a message that has one is PRIVATE: it goes to the dm channel between
   its author and `to` and is written in no room. A `say` with a `to` therefore writes nothing the room
   it named can read, and the room it names is not checked - the two of them are the whole audience.
-  **What a `to` may name, and what the log stores.** A session's id; the operator; `cc@<name>` (a
-  Claude Code seat, and nothing else - a bridge-shaped name never resolves through a session's
-  handle); a short `cc`/`claude-code` when one bridge is connected; a top-level session's handle,
-  which a session's `dm` takes from its OWN project - a handle only another project answers to is
-  refused (`handle_in_another_project`) naming the ids that go by it, and the id still reaches it; a
-  title, folded, when no handle answers to it. A name nobody answers to is refused with the closest
-  names that would have (`unknown_addressee`). The stored
-  `to` is the resolved principal; the answer says who it went to.
+  **What a `to` may name, and what the log stores.** Any accepted form of the seat: the printed
+  handle `name@box`, its nick, its title (folded), its id, `box/name`, `box/id`, `box/nick`, or a
+  bridge's `cc@folder` (and a short `cc`/`claude-code` when one bridge is connected), across projects
+  and boxes. A name nobody answers to is refused with the closest names that would have
+  (`unknown_addressee`); a name two seats answer to lists the candidates as `name@box`. The stored
+  `to` is the resolved principal; the answer prints who it went to as its one handle.
 - `thread` is the `seq` of the message answered, and a reply STAYS in its root's room whatever room the
   frame names; the room that answered it is where the reply is written. A `dm` can only hang from a
   dm. A `to` (or a `dm`) answering a public message is a private answer: it goes to the dm channel,
@@ -972,8 +971,10 @@ chatted. `message` is the room `Message` as JSON. A head merges it as though a `
 
 ### Versions
 
-`ROOM_PROTOCOL_VERSION` is 15, the room's own number, and the coordinator serves clients from
-`OLDEST_CLIENT` (11) up to it; anything else gets `Bye` with `protocol_refusal`'s sentence. 15 added
+`ROOM_PROTOCOL_VERSION` is 17, the room's own number, and the coordinator serves clients from
+`OLDEST_CLIENT` (11) up to it; anything else gets `Bye` with `protocol_refusal`'s sentence. 17 added
+the `who` discovery frame (`Request::Who` / `Response::Who`) and the `handle` on a `nicked`
+answer, 16 the nick display, 15 added
 `seen` and the `seen` an `inbox` answer carries (a bridge resumes at the seat's mark), 14 `nick`, 13 is
 12 with the frames that rode 12 mid-series counted, so a coordinator at 13 is known to read them. 12
 added the room archive (`archive_room`, `unarchive_room`, `archived`, `archived_ms` on `rooms`
@@ -1090,19 +1091,19 @@ session's default label is the slug of its title, which is also the handle it is
 bridge's is what its session calls itself - the nick it was given, else the title `/rename` gave it
 - and when it has neither, the handle `cc@<folder>:<name>` it speaks as.
 
-**What a name means.** A `to`, a dm and an ask take the seat's id (`lab2x1/s-42`, `lab2x1/cc-<session>`)
-and also the name a reader sees: a session's handle, a title, a bridge's nick, and any of those
-written behind the box's half (`lab2x1/rano-session`). The name is looked up as it is typed - the
-exact spelling first, then the folded one, so `Rano Session` and `rano-session` are one name - among
-the seats the roster holds and the bridges connected. One seat answering to it IS that seat; a word
-two seats answer to is refused with both ids (`refused: ambiguous`, each with the label it is drawn
-by), and a word no seat answers to is `unknown_addressee` with the closest names. The one seat
-another project holds is refused with its id (`refused: name_is_label`) by a dm, a `to`, an ask and
-a `hand`, which are addressed within a project: the id is what crosses. An id is resolved first, by
-the connection that says it or the map a bridge's id was greeted into. A `@mention` in a sentence is
-REWRITTEN to the name it resolves to instead of refused - the line is the sender's. What a stored row
-still holds is the name a connection spoke as (`to`, an ask's `by_me`/`of_me`), so a send is resolved
-to one when it is written and a rename does not re-route it.
+**What a name means.** A `to`, a dm, an ask and an `@mention` take the seat's printed handle
+`name@box`, its nick, its title, its id (`lab2x1/s-42`, `lab2x1/cc-<session>`), `box/name`,
+`box/id`, `box/nick`, or a bridge's `cc@<folder>[:<name>]` - every form resolves to the same seat,
+in every project and on every linked box; there is no project-scoped refusal. The name is looked up
+as it is typed - the exact spelling first, then the folded one, so `Rano Session` and `rano-session`
+are one name - among the seats this box holds and the seats linked boxes announced. One seat
+answering to it IS that seat; a word two seats answer to is refused with the candidates as
+`name@box` (`refused: ambiguous`), and a word no seat answers to is `unknown_addressee` with the
+closest names. An id is resolved first, by the connection that says it or the map a bridge's id was
+greeted into. A `@mention` in a sentence is REWRITTEN to the name it resolves to instead of refused
+- the line is the sender's. What a stored row still holds is the name a connection spoke as (`to`,
+an ask's `by_me`/`of_me`), so a send is resolved to one when it is written and a rename does not
+re-route it.
 The head draws a message's author through the roster's identity (`Presence.id`, the name it
 is addressed by) to the label the roster holds now, and appends the label the post recorded in its
 `nick` ref only where the two differ - `db-fuzz-fable (was cc@app)`. A message written before the
@@ -1152,12 +1153,13 @@ Tools:
 | `room_say` | `{room, text, to, thread, evidence, refs, kind}` | the message. `room` defaults to `host`, which takes a mention, `kind: announce` or `kind: blocker`; `evidence` is what backs a state claim; `kind` is mapped to the room's own words, never passed through |
 | `room_ask` | `{question, path, topic, to, room}` | the ask, with `lines` naming the owner and the rule that matched. Nothing named is refused here; a scope nothing owns is carried to the room |
 | `room_dm` | `{to, text, thread}` | the message, in room `dm` |
-| `room_roster` | `{room}` | who is in the room |
+| `room_roster` | `{room}` | who is in the room, each by its printed handle `name@box` |
+| `room_who` | `{all?}` | the one discovery call: live seats grouped by box, one line each `name@box · doing`, your own row marked `(you)`; `all` adds stopped sessions, gatekeepers and room bridges |
 | `room_inbox` | `{attention, limit, ack}` | what was missed since the cursor, `to_me` by default. `ack: true` moves the cursor past the rows returned |
 | `room_asks` | - | the asks between this seat and the other sessions: `of_me` (owed an answer) and `by_me`, with `state` and `lines` |
 | `room_answer` | `{ask, text}` | answers the ask: a thread reply in its room, and the asker's row is released |
 | `room_decline` | `{ask, text}` | declines it, saying why. A different outcome from an answer, and the asker's row reads which |
-| `room_nick` | `{nick}` | the label the room draws this seat by, beside its id. `cc@<folder>` / `cc-<folder>` names the folder and takes `<folder>-claude`. A refusal names whose the name is, or the rule it breaks, and one label that is free (`<folder>-claude`, else `db-fuzz-fable-2`). The plugin's `/leticode:nick` calls it |
+| `room_nick` | `{nick}` | the label the room draws this seat by and the printed handle `nick@box` the answer carries. `cc@<folder>` / `cc-<folder>` names the folder and takes `<folder>-claude`. A refusal names whose the name is, or the rule it breaks, and one label that is free (`<folder>-claude`, else `db-fuzz-fable-2`). The plugin's `/leticode:nick` calls it |
 
 **Being asked.** A Claude Code seat has no board, so an ask of it is nagged by the channel push of the
 question plus the operator's card when it is gone - and settled by `room_answer` or `room_decline`, which

@@ -45,6 +45,8 @@ pub(crate) fn app() -> App {
     // The closed room-list poll is the rooms tests' business: it would answer every clock
     // tick a test asserts is quiet.
     a.rooms.next_poll_ms = u64::MAX;
+    // The box half of the printed handle, pinned so a test never reads this machine's name.
+    a.seat_host = "lab2x1".into();
     // A test has one frame, not a loop: the stack is built where the frame stands. The two tests
     // in `tests::host_build` turn this off, because the thread is what they are about.
     a.host_inline.set(true);

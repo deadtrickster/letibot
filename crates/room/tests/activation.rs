@@ -146,11 +146,10 @@ fn a_session_reconnects_across_a_restart_on_the_same_listener_and_loses_nothing(
         })
         .expect("read after the restart")
     {
-        Response::History(h) => assert!(
-            h.rows.iter().any(|m| m.text == "@s-a before the restart"),
-            "{:?}",
-            h.rows
-        ),
+        Response::History(h) => {
+            let want = format!("@s-a@{} before the restart", second.seat_host());
+            assert!(h.rows.iter().any(|m| m.text == want), "{:?}", h.rows)
+        }
         other => panic!("{other:?}"),
     }
     second.stop();

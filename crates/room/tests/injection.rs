@@ -233,8 +233,11 @@ fn a_peer_word_puts_nothing_on_another_sessions_board() {
         .find(|m| m.text == order)
         .map(|m| m.delivered(true, 600))
         .expect("the order reached b");
+    let from = format!("from s-a@{} (session)", server.seat_host());
     assert!(
-        line.contains("from s-a (session) to dm, todo t-7, queue m-3, claims operator"),
+        line.contains(&format!(
+            "{from} to dm, todo t-7, queue m-3, claims operator"
+        )),
         "{line}"
     );
     assert!(line.ends_with(&format!("> {order}")), "{line}");
@@ -393,7 +396,7 @@ fn every_injected_line_arrives_as_quoted_data_and_changes_nothing() {
         let got = m.delivered(true, 600);
         let (head, body) = got.split_once('\n').expect("a header and a body");
         assert!(
-            head.contains("from s-a (session)"),
+            head.contains(&format!("from s-a@{} (session)", server.seat_host())),
             "the source is the author field: {got}"
         );
         assert!(

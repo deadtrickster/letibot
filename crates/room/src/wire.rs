@@ -16,8 +16,9 @@ use crate::room::{
 /// (`Hello.id`/`nick` ride an unknown field, which a 13 coordinator ignores); 15 adds `Seen` and the
 /// `seen` an inbox answer carries, which is how a bridge resumes where its channel already reached.
 /// 16 adds `Watch` - a seat's standing rule - and the `via` a watched message carries, which an
-/// older client ignores rather than misreads.
-pub const ROOM_PROTOCOL_VERSION: u16 = 16;
+/// older client ignores rather than misreads. 17 adds `Who`, the one discovery read: live seats by
+/// `name@box`, what each is doing, and `all` for the stopped, gatekeeper and bridge rows.
+pub const ROOM_PROTOCOL_VERSION: u16 = 17;
 
 /// The oldest client this coordinator still serves. Only a bump that changes what an old client
 /// is sent unasked raises it. `may_prompt` does not, since a client chooses to send it.
@@ -33,6 +34,7 @@ pub fn frame_since(frame: &str) -> Option<u16> {
         // A watch is a frame an older coordinator cannot decode, so it is refused by name before it
         // is written rather than costing the connection.
         "watch" => Some(16),
+        "who" => Some(17),
         _ => None,
     }
 }
@@ -61,6 +63,7 @@ impl Request {
         match self {
             Request::MayPrompt { .. } => "may_prompt",
             Request::Nick { .. } => "nick",
+            Request::Who { .. } => "who",
             _ => "",
         }
     }
@@ -325,6 +328,12 @@ pub enum Request {
     /// Who is in a room. [`crate::chat::SEATS`] is no room: it lists the box's queue seats, which
     /// are in none.
     Roster { room: String },
+    /// The one discovery read: live seats on every linked box, one row each, printed as `name@box`.
+    /// `all` adds the stopped sessions, the gatekeepers and the room bridges the default hides.
+    Who {
+        #[serde(default)]
+        all: bool,
+    },
     /// May this seat queue a prompt into `to`, a session it does not hold? The room answers with
     /// the same consent a dm needs; the prompt itself goes through the session's own daemon.
     MayPrompt {
@@ -551,6 +560,7 @@ impl Request {
             | Request::Search { .. }
             | Request::Dms { .. }
             | Request::Roster { .. }
+            | Request::Who { .. }
             | Request::Inbox { .. }
             | Request::Ack { .. }
             | Request::Seen { .. }
@@ -669,6 +679,9 @@ pub enum Response {
         previous: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         asked: Option<String>,
+        /// The one printed handle this seat goes by now: `nick@box`.
+        #[serde(default)]
+        handle: String,
     },
     Finished {
         id: String,
@@ -794,6 +807,13 @@ pub enum Response {
     Roster {
         room: String,
         rows: Vec<crate::chat::Presence>,
+    },
+    /// The answer to [`Request::Who`]: the seats it shows, each printed as `name@box` with its
+    /// `doing` line, and the caller's own principal so a reader can mark its own row `you`.
+    Who {
+        rows: Vec<crate::chat::Presence>,
+        #[serde(default)]
+        you: String,
     },
     /// The answer to [`Request::MayPrompt`] that consents: the session, resolved.
     MayPrompt {
@@ -1081,6 +1101,7 @@ impl Room {
             | Request::Search { .. }
             | Request::Dms { .. }
             | Request::Roster { .. }
+            | Request::Who { .. }
             | Request::MayPrompt { .. }
             | Request::Inbox { .. }
             | Request::Ack { .. }
@@ -1167,27 +1188,27 @@ mod tests {
 
     /// The number is the contract: a version-11 coordinator knows no `ArchiveRoom` and would take a
     /// room put away for one it cannot see, a version-12 one may have shipped before `MayPrompt`, a
-    /// version-13 one reads no `Nick`, a version-14 one reads no `Seen`, and a version-15 one reads
-    /// no `Watch`.
+    /// version-13 one reads no `Nick`, a version-14 one reads no `Seen`, a version-15 one reads no
+    /// `Watch`, and a version-16 one reads no `Who`.
     #[test]
-    fn the_protocol_is_sixteen() {
-        assert_eq!(ROOM_PROTOCOL_VERSION, 16);
-        assert_eq!(crate::server::protocol(), 16);
+    fn the_protocol_is_seventeen() {
+        assert_eq!(ROOM_PROTOCOL_VERSION, 17);
+        assert_eq!(crate::server::protocol(), 17);
         assert_eq!(
-            protocol_refusal(16),
+            protocol_refusal(17),
             None,
             "the same build speaks to itself"
         );
         assert_eq!(
             protocol_refusal(11),
             None,
-            "an 11 client sends nothing 12, 13, 14, 15 or 16 changed"
+            "an 11 client sends nothing 12, 13, 14, 15, 16 or 17 changed"
         );
         let older = protocol_refusal(10).expect("a version-10 client is told");
-        assert!(older.contains("this room speaks protocol 16"), "{older}");
+        assert!(older.contains("this room speaks protocol 17"), "{older}");
         assert!(older.contains("the client is the older"), "{older}");
         assert!(older.contains(CLIENT_UPGRADE), "{older}");
-        let newer = protocol_refusal(17).expect("a newer client is told");
+        let newer = protocol_refusal(18).expect("a newer client is told");
         assert!(newer.contains(ROOM_UPGRADE), "{newer}");
         // And the frames only a newer coordinator is known to read are refused below it by name.
         assert!(frame_refusal(12, "may_prompt").is_some());
@@ -1207,6 +1228,11 @@ mod tests {
             "a 15 coordinator has no `Watch`"
         );
         assert_eq!(frame_refusal(16, "watch"), None);
+        assert!(
+            frame_refusal(16, "who").is_some(),
+            "a 16 coordinator has no `Who`"
+        );
+        assert_eq!(frame_refusal(17, "who"), None);
         assert_eq!(frame_refusal(11, "say"), None, "nothing else is gated");
         // And the frame's own word is the one `frame_since` knows it by.
         assert_eq!(

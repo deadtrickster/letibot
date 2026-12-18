@@ -199,7 +199,11 @@ fn another_project_finds_the_seat_in_the_directory_and_its_decision_dm_is_delive
         .iter()
         .find(|r| r.id == GK)
         .unwrap_or_else(|| panic!("the queue seat is listed: {rows:?}"));
-    assert!(row.name.starts_with("gatekeeper@"), "{row:?}");
+    assert!(row.name.starts_with("gatekeeper-"), "{row:?}");
+    assert!(
+        row.name.ends_with(&format!("@{}", server.seat_host())),
+        "{row:?}"
+    );
     assert_eq!(row.project, A);
     assert!(row.connected && row.seat.is_some(), "{row:?}");
     assert!(rows.iter().all(|r| r.id != "s-other"), "{rows:?}");

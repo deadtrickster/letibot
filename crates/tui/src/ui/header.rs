@@ -77,7 +77,7 @@ impl App {
     /// valuable first, dropped from the end until the name fits; the name, the parent and the
     /// workspace in one quiet register; the repository's segments in their own colours).
     pub(crate) fn header_view(&self) -> Header {
-        let name = self.session_label(&self.session_id);
+        let name = self.own_handle();
         // Shown for one session too: otherwise the one case with no session identity anywhere else
         // is also the case with no position indicator, and "1/1" is a fact. Both halves count ROOTS
         // and the position is the current session's root - this is which conversation, not a tree.

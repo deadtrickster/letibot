@@ -201,7 +201,8 @@ fn a_scope_ask_lands_on_the_lease_holder_and_says_which_lease() {
     // The target is woken by the question, and the question names it.
     let question = a.next();
     assert_eq!(question.seq, ask.seq);
-    assert_eq!(question.to.as_deref(), Some("s-a"));
+    let want = format!("s-a@{}", server.seat_host());
+    assert_eq!(question.to.as_deref(), Some(want.as_str()));
     // And every later read of the ask carries the same reason.
     let (by_me, _) = match c.call(Request::Asks) {
         Response::Asks { by_me, of_me } => (by_me, of_me),
@@ -265,7 +266,8 @@ fn an_owners_line_names_the_target() {
     assert_eq!(ask.target, "s-b");
     assert!(ask.why.contains("OWNERS"), "{:?}", ask.why);
     assert_eq!(count(&server, "ask_by_owners"), 1);
-    assert_eq!(b.next().to.as_deref(), Some("s-b"));
+    let want = format!("s-b@{}", server.seat_host());
+    assert_eq!(b.next().to.as_deref(), Some(want.as_str()));
 }
 
 /// A file the project's folder says nothing about falls to the next rule, which is the room.
@@ -352,7 +354,8 @@ fn asking_a_session_by_name_still_works() {
     assert_eq!(ask.target, "s-b");
     assert_eq!(ask.why, "", "a named ask has nothing to explain");
     assert_eq!(count(&server, "ask_by_lease"), 0);
-    assert_eq!(b.next().to.as_deref(), Some("s-b"));
+    let want = format!("s-b@{}", server.seat_host());
+    assert_eq!(b.next().to.as_deref(), Some(want.as_str()));
 }
 
 /// A scope ask that names nothing, or names both a path and a topic, is refused before anything is

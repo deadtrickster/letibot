@@ -121,7 +121,8 @@ fn a_claim_is_refused_by_overlap_handed_over_closed_loop_and_kept_in_the_store()
         .unwrap();
     assert!(matches!(handed, Response::Owned { .. }), "{handed:?}");
     let told = heard(&b_heard, "hands you `crates/room/**`");
-    assert_eq!(told.to.as_deref(), Some("s-b"));
+    let want = format!("s-b@{}", server.seat_host());
+    assert_eq!(told.to.as_deref(), Some(want.as_str()));
     assert!(told.text.contains("the wire half is done"));
     assert!(refusal(own(&b, "5", "crates/room/**")).contains("owned by `s-a`"));
     let took = b

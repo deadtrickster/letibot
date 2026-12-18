@@ -179,8 +179,8 @@ fn two_projects_and_the_host_room_on_one_coordinator() {
     // A host message reaches both projects and the operator, but not its author. The host room
     // carries a mention, so this one names the session it is for.
     said(a1.say("3", HOST_ROOM, "@s-b1 to the host"));
-    assert_eq!(b1.next().0.text, "@s-b1 to the host");
-    assert_eq!(op.next().0.text, "@s-b1 to the host");
+    assert_eq!(b1.next().0.text, "@s-b1@lab2x1 to the host");
+    assert_eq!(op.next().0.text, "@s-b1@lab2x1 to the host");
     a1.silent();
 
     // The operator posts in all three rooms.
@@ -551,7 +551,7 @@ fn a_linked_client_redials_a_restarted_coordinator_and_hears_what_follows() {
     let b = seat(&second, "s-a2", A, Seat::Session);
     said(b.say("r1", "", "@s-a1 after the restart"));
     let (m, named) = a.next();
-    assert_eq!(m.text, "@s-a1 after the restart");
+    assert_eq!(m.text, "@s-a1@lab2x1 after the restart");
     assert!(named);
     // And a request on the redialled connection works.
     said(a.say("r2", "", "back"));
@@ -676,10 +676,10 @@ fn a_member_joining_a_busy_room_gets_a_digest_and_its_mention_verbatim() {
     let verbatim: Vec<&Message> = got.iter().filter(|m| m.kind != Seat::System).collect();
     let digests: Vec<&Message> = got.iter().filter(|m| m.kind == Seat::System).collect();
     assert_eq!(verbatim.len(), 1, "{got:?}");
-    assert_eq!(verbatim[0].text, "@s-new look at this");
+    assert_eq!(verbatim[0].text, "@s-new@lab2x1 look at this");
     assert_eq!(digests.len(), 1, "one digest for the room: {got:?}");
     let text = &digests[0].text;
-    assert!(text.contains("s-talker 31"), "{text}");
+    assert!(text.contains("s-talker@lab2x1 31"), "{text}");
     assert!(text.contains("unanswered: #31"), "{text}");
     assert!(text.contains("more: `room read"), "{text}");
     assert!(text.matches("\n  #").count() <= 3, "{text}");
@@ -771,8 +771,8 @@ fn a_short_bridge_name_is_the_one_connected_bridge_or_ambiguous() {
         attachments: Vec::new(),
         kind: Default::default(),
     }));
-    assert_eq!(m.to.as_deref(), Some("cc@app"));
-    assert_eq!(m.text, "@cc@app look");
+    assert_eq!(m.to.as_deref(), Some("app@lab2x1"));
+    assert_eq!(m.text, "@app@lab2x1 look");
     let (heard, named) = one.next();
     assert_eq!(heard.seq, m.seq);
     assert!(named, "the mention names the bridge");
@@ -846,13 +846,16 @@ fn a_short_bridge_name_resolves_when_unique_and_both_show_qualified_when_two_sha
 
     let m = said(a1.say("1", "host", "@cc@stroppy-conformity hi"));
     assert_eq!(
-        m.text, "@cc@stroppy-conformity hi",
-        "the short form is shown"
+        m.text, "@stroppy-conformity@lab2x1 hi",
+        "every mention prints the one handle"
     );
     let (heard, named) = one.next();
-    assert_eq!(heard.text, "@cc@stroppy-conformity hi");
+    assert_eq!(heard.text, "@stroppy-conformity@lab2x1 hi");
     assert!(named, "the short form reached the bridge");
-    assert_eq!(roster_names(&a1), vec!["cc@stroppy-conformity".to_string()]);
+    assert_eq!(
+        roster_names(&a1),
+        vec!["stroppy-conformity@lab2x1".to_string()]
+    );
 
     let two = seat(&server, "cc@other:stroppy-conformity", "", Seat::External);
     match refused(a1.say("2", "host", "@cc@stroppy-conformity hi")) {
@@ -870,12 +873,12 @@ fn a_short_bridge_name_resolves_when_unique_and_both_show_qualified_when_two_sha
     assert_eq!(
         shown,
         vec![
-            "cc@other:stroppy-conformity".to_string(),
-            "cc@stroppy-io:stroppy-conformity".to_string()
+            "other:stroppy-conformity@lab2x1".to_string(),
+            "stroppy-io:stroppy-conformity@lab2x1".to_string()
         ]
     );
     let q = said(a1.say("3", "host", "@cc@other:stroppy-conformity hi"));
-    assert_eq!(q.text, "@cc@other:stroppy-conformity hi");
+    assert_eq!(q.text, "@other:stroppy-conformity@lab2x1 hi");
     let (heard, named) = one.next();
     assert_eq!(heard.seq, q.seq);
     assert!(!named, "the other bridge's qualified name is not this one");
@@ -884,9 +887,12 @@ fn a_short_bridge_name_resolves_when_unique_and_both_show_qualified_when_two_sha
     wait_until("the second bridge to leave", || {
         roster_names(&a1).len() == 1
     });
-    assert_eq!(roster_names(&a1), vec!["cc@stroppy-conformity".to_string()]);
+    assert_eq!(
+        roster_names(&a1),
+        vec!["stroppy-conformity@lab2x1".to_string()]
+    );
     let again = said(a1.say("4", "host", "@cc@stroppy-conformity hi once more"));
-    assert_eq!(again.text, "@cc@stroppy-conformity hi once more");
+    assert_eq!(again.text, "@stroppy-conformity@lab2x1 hi once more");
 }
 
 #[test]
@@ -906,7 +912,7 @@ fn a_folder_mention_wakes_every_bridge_of_the_folder_and_an_exact_single_stays_s
 
     let solo = seat(&server, "cc@solo", "", Seat::External);
     let m = said(a1.say("2", "host", "@cc@solo hi"));
-    assert_eq!(m.text, "@cc@solo hi", "the exact handle stays single");
+    assert_eq!(m.text, "@solo@lab2x1 hi", "the exact handle stays single");
     assert!(solo.next().1);
     assert!(!g1.next().1);
     let _ = (g2.next(), g3.next());
@@ -921,8 +927,8 @@ fn a_folder_mention_wakes_every_bridge_of_the_folder_and_an_exact_single_stays_s
     assert!(sibling.next().1);
     let m = said(a1.say("4", "host", "@cc@solo:solo only"));
     assert_eq!(
-        m.text, "@cc@solo only",
-        "the qualified collapsed form is the handle"
+        m.text, "@solo@lab2x1 only",
+        "the qualified collapsed form prints the one handle"
     );
     assert!(solo.next_seq(m.seq).1);
     let (heard, named) = sibling.next_seq(m.seq);
@@ -1008,17 +1014,17 @@ fn a_name_in_a_to_reaches_the_one_seat_it_fits() {
 
     // The title as a person writes it, and the handle: one seat answers, so it is the address.
     let m = said(say_to(&me, "1", "Rano Session", "hi"));
-    assert_eq!(m.to.as_deref(), Some("rano-session"));
+    assert_eq!(m.to.as_deref(), Some("rano-session@lab2x1"));
     let (heard, names_you) = rano.next();
     assert!(names_you, "the seat the name fits hears it: {heard:?}");
 
     let m = said(say_to(&me, "2", "rano-session", "again"));
-    assert_eq!(m.to.as_deref(), Some("rano-session"));
+    assert_eq!(m.to.as_deref(), Some("rano-session@lab2x1"));
     assert!(rano.next().1, "the handle names the same seat");
 
     // `host/name`: the box half a person remembers, and the name the seat is drawn by.
     let m = said(say_to(&me, "3", "lab2x1/rano-session", "and again"));
-    assert_eq!(m.to.as_deref(), Some("rano-session"));
+    assert_eq!(m.to.as_deref(), Some("rano-session@lab2x1"));
     assert!(rano.next().1, "`host/name` names it too");
     // Another box's half names nothing here: a seat is minted where it lives.
     match refused(say_to(&me, "4", "lab9x9/rano-session", "elsewhere")) {
@@ -1028,7 +1034,7 @@ fn a_name_in_a_to_reaches_the_one_seat_it_fits() {
 
     // The full seat id is unchanged, and it is still the way to say one of two namesakes.
     let m = said(say_to(&me, "5", "lab2x1/s-rano", "by id"));
-    assert_eq!(m.to.as_deref(), Some("rano-session"));
+    assert_eq!(m.to.as_deref(), Some("rano-session@lab2x1"));
     assert!(rano.next().1, "the id resolves to the session");
 
     // Two members fold to one name: refused as ambiguous, naming both with their handles and ids.
@@ -1047,9 +1053,9 @@ fn a_name_in_a_to_reaches_the_one_seat_it_fits() {
     }
     let sentence = why.to_string();
     for want in [
-        "`fuzz-run` (lab2x1/s-f1",
-        "lab2x1/s-f2",
-        "`roster` lists everyone",
+        "fuzz-run@lab2x1",
+        "s-f2@lab2x1",
+        "`who` lists the live seats",
     ] {
         assert!(sentence.contains(want), "`{want}` missing: {sentence}");
     }
@@ -1060,7 +1066,7 @@ fn a_name_in_a_to_reaches_the_one_seat_it_fits() {
         Refused::UnknownAddressee { known, .. } => {
             assert_eq!(
                 known.first().map(String::as_str),
-                Some("rano-session"),
+                Some("rano-session@lab2x1"),
                 "{known:?}"
             );
             assert!(known.len() <= 5, "a few, not all: {known:?}");
@@ -1070,8 +1076,8 @@ fn a_name_in_a_to_reaches_the_one_seat_it_fits() {
     let sentence = why.to_string();
     for want in [
         "nobody on this host answers to `ranno`",
-        "`roster` lists everyone here",
-        "Rooms are per host: a session on another machine is not reachable from this one",
+        "`who` lists the live seats as name@box",
+        "`roster` lists everyone in one room",
     ] {
         assert!(sentence.contains(want), "`{want}` missing: {sentence}");
     }
@@ -1106,7 +1112,10 @@ fn a_roster_row_name_reaches_its_seat_as_to_and_as_a_mention() {
         .iter()
         .find(|r| r.seat_id == "lab2x1/s-b")
         .expect("b's roster row");
-    assert_eq!(row.name, "robert", "the roster prints the nick");
+    assert_eq!(
+        row.name, "robert@lab2x1",
+        "the roster prints the nick's handle"
+    );
     for (i, form) in [
         "robert",
         "bob",
@@ -1118,7 +1127,11 @@ fn a_roster_row_name_reaches_its_seat_as_to_and_as_a_mention() {
     .enumerate()
     {
         let m = said(say_to(&a, &format!("to{i}"), form, &format!("hello {i}")));
-        assert_eq!(m.to.as_deref(), Some("bob"), "`{form}` reaches the seat");
+        assert_eq!(
+            m.to.as_deref(),
+            Some("robert@lab2x1"),
+            "`{form}` reaches the seat"
+        );
         let (heard, names) = b.next_seq(m.seq);
         assert!(names, "`{form}` wakes the seat: {heard:?}");
     }
@@ -1153,9 +1166,17 @@ fn a_roster_id_shaped_like_another_boxs_seat_is_a_to() {
         Response::Roster { rows, .. } => rows,
         other => panic!("{other:?}"),
     };
+    let want = letibot_room::chat::handle_of(
+        &letibot_room::chat::short_id(
+            letibot_room::SeatId::parse(remote)
+                .expect("a seat id")
+                .local(),
+        ),
+        "lab2x1",
+    );
     assert!(
-        rows.iter().any(|r| r.id == remote && r.name == remote),
-        "the roster prints it: {rows:?}"
+        rows.iter().any(|r| r.id == remote && r.name == want),
+        "the roster prints its one handle: {rows:?}"
     );
     let m = said(a.call(Request::Say {
         id: "g1".into(),
@@ -1168,7 +1189,7 @@ fn a_roster_id_shaped_like_another_boxs_seat_is_a_to() {
         kind: Default::default(),
     }));
     assert_eq!(m.room, "dm");
-    assert_eq!(m.to.as_deref(), Some(remote));
+    assert_eq!(m.to.as_deref(), Some(want.as_str()));
 }
 
 /// A near-miss name is refused as a seat nobody is called, never as a typo, with the nearest
@@ -1183,7 +1204,10 @@ fn an_unknown_name_says_no_seat_is_called_that_and_lists_the_closest() {
     let why = refused(say_to(&me, "1", "ranno", "hi"));
     match &why {
         Refused::UnknownAddressee { known, .. } => {
-            assert!(known.iter().any(|k| k == "rano-session"), "{known:?}");
+            assert!(
+                known.iter().any(|k| k == "rano-session@lab2x1"),
+                "{known:?}"
+            );
         }
         other => panic!("{other:?}"),
     }
@@ -1208,21 +1232,21 @@ fn a_named_session_is_addressed_by_its_id_and_drawn_by_its_handle() {
 
     // The handle is a name, and the one seat it fits is where the line goes.
     let m = said(say_to(&plain, "1", "@stroppy-conformity", "hi"));
-    assert_eq!(m.to.as_deref(), Some("stroppy-conformity"));
+    assert_eq!(m.to.as_deref(), Some("stroppy-conformity@lab2x1"));
     assert!(named.next().1, "the handle reached the one seat it fits");
 
     // The id addresses it, and the line reads with the handle.
     let m = said(say_to(&plain, "2", "s-1", "hi @stroppy-conformity"));
-    assert_eq!(m.author, "s-2");
-    assert_eq!(m.to.as_deref(), Some("stroppy-conformity"));
+    assert_eq!(m.author, "s-2@lab2x1");
+    assert_eq!(m.to.as_deref(), Some("stroppy-conformity@lab2x1"));
     let (heard, names_you) = named.next();
     assert!(names_you, "the id resolved to the session: {heard:?}");
-    assert_eq!(heard.text, "hi @stroppy-conformity");
+    assert_eq!(heard.text, "hi @stroppy-conformity@lab2x1");
 
     // The named session speaks under its handle.
     said(named.say("3", "", "reply"));
     let (heard, _) = plain.next();
-    assert_eq!(heard.author, "stroppy-conformity");
+    assert_eq!(heard.author, "stroppy-conformity@lab2x1");
 
     // The roster names it by handle and keeps the id.
     match plain.call(Request::Roster {
@@ -1230,9 +1254,9 @@ fn a_named_session_is_addressed_by_its_id_and_drawn_by_its_handle() {
     }) {
         Response::Roster { rows, .. } => {
             let p = rows.iter().find(|p| p.id == "s-1").expect("the member");
-            assert_eq!(p.name, "stroppy-conformity");
+            assert_eq!(p.name, "stroppy-conformity@lab2x1");
             let q = rows.iter().find(|p| p.id == "s-2").expect("the other");
-            assert_eq!(q.name, "s-2", "unnamed keeps its id");
+            assert_eq!(q.name, "s-2@lab2x1", "unnamed keeps its short id and box");
         }
         other => panic!("{other:?}"),
     }
@@ -1248,7 +1272,7 @@ fn a_named_session_is_addressed_by_its_id_and_drawn_by_its_handle() {
     }) {
         Response::History(h) => {
             assert!(
-                h.rows.iter().any(|r| r.author == "renamed"),
+                h.rows.iter().any(|r| r.author == "renamed@lab2x1"),
                 "old lines read with the new name: {:?}",
                 h.rows
             );
@@ -1305,13 +1329,13 @@ fn roster_lists_sessions_and_externals_with_handles_kinds_and_titles() {
             row("s-rano").kind,
             row("s-rano").label.as_str()
         ),
-        ("rano", Seat::Session, "Rano")
+        ("rano@lab2x1", Seat::Session, "Rano")
     );
     assert!(row("s-rano").connected);
     assert_eq!(
         row("s-plain").name,
-        "s-plain",
-        "untitled is named by its id"
+        "s-plain@lab2x1",
+        "untitled is named by its short id and box"
     );
     assert_eq!(row("cc@mac").kind, Seat::External);
     assert!(row("cc@mac").connected);
@@ -1444,7 +1468,7 @@ fn a_review_queue_reads_and_answers_as_gatekeeper_at_its_project() {
 
     let m = said(gk.say("g1", "", "queue is green"));
     let (heard, _) = a1.next_seq(m.seq);
-    assert_eq!(heard.author, "gatekeeper@arangodb", "{heard:?}");
+    assert_eq!(heard.author, "gatekeeper-arangodb@lab2x1", "{heard:?}");
 
     for (i, to) in ["gatekeeper@arangodb", "gatekeeper"].iter().enumerate() {
         let m = said(say_to(
@@ -1461,7 +1485,7 @@ fn a_review_queue_reads_and_answers_as_gatekeeper_at_its_project() {
     }) {
         Response::Roster { rows, .. } => assert!(
             rows.iter()
-                .any(|r| r.id == gk_id && r.name == "gatekeeper@arangodb"),
+                .any(|r| r.id == gk_id && r.name == "gatekeeper-arangodb@lab2x1"),
             "{rows:?}"
         ),
         other => panic!("{other:?}"),
@@ -1491,7 +1515,7 @@ fn a_to_is_a_private_message_and_no_room_holds_a_copy() {
         kind: Default::default(),
     }));
     assert_eq!(m.room, "dm", "a `to` say is a dm, not a host line");
-    assert_eq!(m.to.as_deref(), Some("s-a2"));
+    assert_eq!(m.to.as_deref(), Some("s-a2@lab2x1"));
     let (heard, names) = a2.next_seq(m.seq);
     assert!(names, "the addressee is named: {heard:?}");
     assert_eq!(heard.text, "just us");
@@ -1665,7 +1689,7 @@ fn a_reply_stays_in_its_roots_room() {
         kind: Default::default(),
     }));
     assert_eq!(private.room, "dm");
-    assert_eq!(private.to.as_deref(), Some("s-a1"));
+    assert_eq!(private.to.as_deref(), Some("s-a1@lab2x1"));
     assert_eq!(
         private.thread, None,
         "a dm does not hang from a public root"
@@ -1708,7 +1732,7 @@ fn a_reply_stays_in_its_roots_room() {
         kind: Default::default(),
     }));
     assert_eq!(back.room, "dm");
-    assert_eq!(back.to.as_deref(), Some("s-a1"));
+    assert_eq!(back.to.as_deref(), Some("s-a1@lab2x1"));
     assert_eq!(a1.next_seq(back.seq).0.text, "and another");
     // The same from `dm`: a private answer to a public root names it and stays private.
     let via_dm = said(a2.call(Request::Dm {
@@ -1760,14 +1784,14 @@ fn a_gatekeeper_sits_in_its_project_room_and_not_in_host() {
     assert!(
         project
             .iter()
-            .any(|r| r.id == gk_id && r.name == "gatekeeper@serenedb"),
+            .any(|r| r.id == gk_id && r.name == "gatekeeper-serenedb@lab2x1"),
         "its own room does not: {project:?}"
     );
 
     // A `to` to the queue is a private message, and no host line carries it.
     let m = said(say_to(&a1, "1", "gatekeeper@serenedb", "review mine"));
     assert_eq!(m.room, "dm");
-    assert_eq!(m.to.as_deref(), Some("gatekeeper@serenedb"));
+    assert_eq!(m.to.as_deref(), Some("gatekeeper-serenedb@lab2x1"));
     assert!(gk.next_seq(m.seq).1, "the queue is named");
     match a1.call(Request::Read {
         room: HOST_ROOM.into(),
@@ -1824,8 +1848,8 @@ fn an_old_chat_store_replays() {
             assert_eq!(h.rows[0].text, "for you, in the room");
             assert_eq!(
                 h.rows[0].to.as_deref(),
-                Some("s-a1"),
-                "an old in-room `to` still reads as its author wrote it"
+                Some("s-a1@lab2x1"),
+                "an old in-room `to` reads as its seat's one handle"
             );
         }
         other => panic!("{other:?}"),

@@ -1607,6 +1607,9 @@ fn request_of(verb: &str, args: &serde_json::Value) -> Result<Request, String> {
         "roster" => Request::Roster {
             room: chat_room(&s("room")),
         },
+        "who" => Request::Who {
+            all: args.get("all").and_then(|v| v.as_bool()).unwrap_or(false),
+        },
         // A seat's standing rule. The expiry is read against the ROOM's own clock and the matcher
         // is compiled there, so a spec this build cannot read is refused by the room that keeps it.
         "watch" => Request::Watch {
@@ -1628,7 +1631,7 @@ fn request_of(verb: &str, args: &serde_json::Value) -> Result<Request, String> {
             return Err(format!(
                 "`{other}` is not a room verb — the verbs are post, claim, claim_item, beat, \
                  waiting, done, abandon, dispute, rule, queue, item, holding, reminders, \
-                 questions, say, ask, read, invite, leave, answer, decline, asks, rooms, roster, \
+                 questions, say, ask, read, invite, leave, answer, decline, asks, rooms, roster, who, \
                  watch, archive, unarchive and signals"
             ));
         }
@@ -1927,6 +1930,7 @@ fn answer_sentence(response: &Response, me: &str) -> Result<String, String> {
             None => format!("`{room}` is back in the room lists"),
         },
         Response::Roster { room, rows } => roster_sentence(room, rows),
+        Response::Who { rows, you } => who_sentence(rows, you),
         Response::MayPrompt { session, .. } => format!("a prompt to `{session}` is consented"),
         Response::Inbox { rows, skipped, .. } => {
             format!("{} message(s), {skipped} left out", rows.len())
@@ -1938,15 +1942,20 @@ fn answer_sentence(response: &Response, me: &str) -> Result<String, String> {
             nick,
             previous,
             asked,
+            handle,
         } => {
             let written = match asked {
                 Some(wrote) => format!(", written `{wrote}`"),
                 None => String::new(),
             };
+            let shown = match handle.is_empty() {
+                true => nick.clone(),
+                false => handle.clone(),
+            };
             if previous.is_empty() {
-                format!("`{nick}` is this seat's label now ({id}{written})")
+                format!("`{shown}` is this seat's label now ({id}{written})")
             } else {
-                format!("`{nick}` is this seat's label now ({id}, was `{previous}`{written})")
+                format!("`{shown}` is this seat's label now ({id}, was `{previous}`{written})")
             }
         }
         Response::Signals { card } => {
@@ -2034,7 +2043,46 @@ fn answer_sentence(response: &Response, me: &str) -> Result<String, String> {
     })
 }
 
-/// One row per member, offline ones included: the name in backticks is what `to` takes.
+/// The `who` answer: live seats grouped by box, one line each `name@box · doing`, the caller's
+/// own row marked `(you)`.
+fn who_sentence(rows: &[letibot_room::chat::Presence], you: &str) -> String {
+    if rows.is_empty() {
+        return "no live seats".to_string();
+    }
+    let mut boxes: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for p in rows {
+        let host = letibot_room::SeatId::parse(&p.seat_id)
+            .map(|id| id.host().to_string())
+            .unwrap_or_default();
+        let doing = p.doing.trim();
+        let line = match doing.is_empty() {
+            true => format!("  {}", p.name),
+            false => format!("  {} · {doing}", p.name),
+        };
+        let marked = match p.id == you || p.seat_id == you {
+            true => format!("{line} (you)"),
+            false => line,
+        };
+        boxes.entry(host).or_default().push(marked);
+    }
+    let mut s = format!("{} live seat(s):", rows.len());
+    for (host, lines) in boxes {
+        let head = match host.is_empty() {
+            true => "other".to_string(),
+            false => host,
+        };
+        s.push_str(&format!("\n{head}:"));
+        for l in lines {
+            s.push('\n');
+            s.push_str(&l);
+        }
+    }
+    s
+}
+
+/// One row per member, offline ones included: the printed handle in backticks is what `to`
+/// takes, and `seat` beside it is the id a wait or an ask is keyed on.
 fn roster_sentence(room: &str, rows: &[letibot_room::chat::Presence]) -> String {
     let mut s = format!(
         "in `{room}`, {} member(s); `to` takes the name in backticks, and `seat` beside it is the \

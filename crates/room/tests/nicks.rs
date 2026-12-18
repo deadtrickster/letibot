@@ -128,7 +128,7 @@ fn a_seat_keeps_its_id_and_takes_its_label() {
     );
     // Drawn by the name it speaks as, until it takes a label.
     assert!(
-        roster(&server, HOST_ROOM).contains(&"cc@app [lab2x1/cc-2e4a9c1b]".to_string()),
+        roster(&server, HOST_ROOM).contains(&"app@lab2x1 [lab2x1/cc-2e4a9c1b]".to_string()),
         "{:?}",
         roster(&server, HOST_ROOM)
     );
@@ -138,6 +138,7 @@ fn a_seat_keeps_its_id_and_takes_its_label() {
             nick,
             previous,
             asked,
+            ..
         } => {
             assert_eq!(id, "lab2x1/cc-2e4a9c1b", "the seat is the id, unchanged");
             assert_eq!(nick, "db-fuzz-fable");
@@ -147,7 +148,8 @@ fn a_seat_keeps_its_id_and_takes_its_label() {
         other => panic!("a free nick is granted: {other:?}"),
     }
     assert!(
-        roster(&server, HOST_ROOM).contains(&"db-fuzz-fable [lab2x1/cc-2e4a9c1b]".to_string()),
+        roster(&server, HOST_ROOM)
+            .contains(&"db-fuzz-fable@lab2x1 [lab2x1/cc-2e4a9c1b]".to_string()),
         "{:?}",
         roster(&server, HOST_ROOM)
     );
@@ -230,7 +232,10 @@ fn a_post_keeps_the_label_its_author_was_drawn_by() {
     assert!(before.refs.is_empty(), "{:?}", before.refs);
     assert_eq!(
         before.line(),
-        format!("#{} [host] cc@app: before the label @operator", before.seq)
+        format!(
+            "#{} [host] app@lab2x1: before the label @operator",
+            before.seq
+        )
     );
     match bridge.nick("db-fuzz-fable") {
         Response::Nicked { nick, .. } => assert_eq!(nick, "db-fuzz-fable"),
@@ -252,7 +257,10 @@ fn a_post_keeps_the_label_its_author_was_drawn_by() {
     assert_eq!(after.rows_refs().count(), 0, "{:?}", after.refs);
     assert_eq!(
         after.line(),
-        format!("#{} [host] cc@app: after the label @operator", after.seq)
+        format!(
+            "#{} [host] db-fuzz-fable@lab2x1: after the label @operator",
+            after.seq
+        )
     );
     // Renamed again: the older line keeps the label it was posted under, and the new one says the
     // label in force now - which is the whole of "draw the nick, with the then-name beside it".
@@ -393,6 +401,7 @@ fn a_claude_seats_own_spelling_names_its_folder_not_a_label() {
             nick,
             previous,
             asked,
+            ..
         } => {
             assert_eq!(id, "lab2x1/cc-1111", "the seat is the id, unchanged");
             assert_eq!(nick, "arangodb-claude");
@@ -528,12 +537,12 @@ fn a_hello_does_not_take_a_label_another_live_seat_answers_to() {
     );
     let rows = roster(&server, HOST_ROOM);
     assert!(
-        rows.contains(&"cc@other [lab2x1/cc-7777]".to_string()),
+        rows.contains(&"other@lab2x1 [lab2x1/cc-7777]".to_string()),
         "drawn by the name it speaks as: {rows:?}"
     );
     assert_eq!(
         rows.iter()
-            .filter(|r| r.starts_with("db-fuzz-fable "))
+            .filter(|r| r.starts_with("db-fuzz-fable@"))
             .count(),
         1,
         "one seat answers to the label: {rows:?}"
@@ -583,7 +592,8 @@ fn a_sessions_own_name_is_held_as_well() {
     // And the roster names the session's seat by the pinned host, not by `uname`.
     let rows = roster(&server, &project_room(A));
     assert!(
-        rows.iter().any(|r| r == "db-fuzz-fable [lab2x1/s-a]"),
+        rows.iter()
+            .any(|r| r == "db-fuzz-fable@lab2x1 [lab2x1/s-a]"),
         "{rows:?}"
     );
     server.stop();
@@ -675,8 +685,8 @@ fn a_nick_in_a_to_reaches_the_seat_it_names() {
     match dm("1", "db-fuzz-fable", "the cache key is warm") {
         Response::Said { message, .. } => assert_eq!(
             message.to.as_deref(),
-            Some("cc@app"),
-            "the seat behind the nick"
+            Some("db-fuzz-fable@lab2x1"),
+            "the seat behind the nick, printed by its one handle"
         ),
         other => panic!("a nick names the seat it is drawn on: {other:?}"),
     }
@@ -697,7 +707,7 @@ fn a_nick_in_a_to_reaches_the_seat_it_names() {
     assert!(
         roster(&server, HOST_ROOM)
             .iter()
-            .any(|r| r == "db-fuzz-fable [lab2x1/cc-897b5a90]"),
+            .any(|r| r == "db-fuzz-fable@lab2x1 [lab2x1/cc-897b5a90]"),
         "the view still draws the nick: {:?}",
         roster(&server, HOST_ROOM)
     );

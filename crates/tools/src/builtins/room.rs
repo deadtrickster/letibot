@@ -93,13 +93,14 @@ fn room_schema(beat: &str) -> ToolSchema {
     ToolSchema::new(
         TOOL,
         format!(
-            "The rooms. A TAG is a lock (RAM, port): one live claim; `rule` is the \
-             arbiter's. `say`: `to` a dm, `@name` a mention (both wake); `fyi` wakes only \
-             named. Answer a dm in the dm. `ask` `path`/`topic`; `answer`/`decline` settle \
-             it. `own` a scope; edits renew; `hand` waits for `accept`. `status` is your \
-             line; expires. `rooms` lists; `archive`/`unarchive` puts one away/back; \
-             `roster` lists members by send id. `host` takes `@name` or \
-             `kind: announce`; refusal is etiquette. {beat} {STANDING_RULE}"
+            "The rooms. TAG is a lock: one claim; `rule` the arbiter's. `say`: `to` dm, \
+             `@name` mention (wake); `fyi` only named. Answer a dm in it. `ask` path/topic; \
+             `answer`/`decline` settle. `own` scope; renew; `hand` waits `accept`. `status` \
+             line; expires. `rooms`; `archive`/`unarchive` hides/shows; `roster` lists a \
+             room; `who` lists live seats as `name@box · doing` (`all`: stopped, \
+             gatekeepers, bridges). Addressing: one handle `name@box`; nick, title, id, \
+             `box/name`, `cc@folder` all resolve. `host`: `@name` or `kind: announce`. \
+             {beat} {STANDING_RULE}"
         ),
         json!({
             "type": "object",
@@ -111,9 +112,9 @@ fn room_schema(beat: &str) -> ToolSchema {
                         "dispute", "rule", "queue", "item", "holding", "reminders", "questions",
                         "say", "ask", "read", "invite", "leave", "asks", "answer", "decline",
                         "own", "hand", "accept", "release", "status", "rooms", "roster",
-                        "archive", "unarchive"
+                        "who", "archive", "unarchive"
                     ],
-                    "description": "`post` tag+body; `claim`/`queue` tag; `item` reads; item verbs act; `rule` question+decision; `say`/`ask` text; `answer`/`decline` ask+text; `own`/`hand`/`accept`/`release` scope."
+                    "description": "`post` tag+body; `claim`/`queue` tag; `item` reads; item verbs act; `rule` q+decision; `say`/`ask` text; `answer`/`decline` ask+text; `own`/`hand`/`accept`/`release` scope."
                 },
                 "tag": {
                     "type": "string",
@@ -153,7 +154,11 @@ fn room_schema(beat: &str) -> ToolSchema {
                 },
                 "to": {
                     "type": "string",
-                    "description": "`say`/`ask`: a seat id (`lab2x1/cc-…`) or the name of one seat; `rule`/`hand`: the holder."
+                    "description": "`say`/`ask`: `name@box` or any form; `rule`/`hand`: the holder."
+                },
+                "all": {
+                    "type": "boolean",
+                    "description": "`who`: include stopped, gatekeepers, bridges."
                 },
                 "path": {
                     "type": "string",
@@ -189,7 +194,7 @@ fn room_schema(beat: &str) -> ToolSchema {
                 },
                 "evidence": {
                     "type": "string",
-                    "description": "`say`: a sha backing a claim, else `unbacked`."
+                    "description": "`say`: what backs a claim."
                 },
                 "check": {
                     "type": "boolean",
@@ -215,7 +220,7 @@ fn room_schema(beat: &str) -> ToolSchema {
                 "kind": {
                     "type": "string",
                     "enum": ["post", "fyi", "ask", "blocker", "decision", "announce"],
-                    "description": "`say`: `ask` needs `to`, `blocker` flags operator, `decision` ranks"
+                    "description": "`say`: `ask` needs `to`; `blocker` flags operator."
                 }
             },
             "required": ["verb"]
@@ -424,8 +429,8 @@ fn dispatch(
             // the payload continues it, because the model is shown both.
             return Err(Invocation::failed(
                 "an ask (`kind: ask`) needs `to` - the one who owes the answer",
-                "to post a line to the room, drop `kind`; `roster` lists who is here. Nothing was \
-                 sent to the room.",
+                "to post a line to the room, drop `kind`; `who` lists the live seats. Nothing \
+                 was sent to the room.",
             ));
         }
         "own" | "accept" | "release" | "hand" if !nonempty(args, "scope") => Some("scope"),
@@ -972,7 +977,13 @@ mod tests {
         let verbs = s.parameters["properties"]["verb"]["enum"].to_string();
         assert!(verbs.contains("\"roster\""), "{verbs}");
         assert!(
-            s.description.contains("`roster` lists members by send id"),
+            s.description.contains("`roster` lists a room"),
+            "{}",
+            s.description
+        );
+        assert!(
+            s.description
+                .contains("`who` lists live seats as `name@box · doing`"),
             "{}",
             s.description
         );
@@ -997,7 +1008,7 @@ mod tests {
         for want in [
             "an ask (`kind: ask`) needs `to` - the one who owes the answer",
             "to post a line to the room, drop `kind`",
-            "`roster` lists who is here",
+            "`who` lists the live seats",
         ] {
             assert!(text.contains(want), "`{want}` missing: {text}");
         }

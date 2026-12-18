@@ -556,8 +556,8 @@ fn a_dm_to_seat_on_another_box_goes_over_the_link_and_reaches_that_seat() {
     );
     match &said {
         Response::Said { message, .. } => {
-            assert_eq!(message.to.as_deref(), Some("lab2/s-b1"));
-            assert_eq!(message.author, "s-a1");
+            assert_eq!(message.to.as_deref(), Some("s-b1@lab2"));
+            assert_eq!(message.author, "s-a1@lab1");
         }
         other => panic!("a dm to another box's seat was refused: {other:?}"),
     }
@@ -569,12 +569,12 @@ fn a_dm_to_seat_on_another_box_goes_over_the_link_and_reaches_that_seat() {
         .unwrap_or_else(|| panic!("the far seat was pushed nothing: {pushed:?}"));
     assert_eq!(
         got.to.as_deref(),
-        Some("s-b1"),
-        "the addressee is this box's name"
+        Some("s-b1@lab2"),
+        "the addressee is printed by this box's handle"
     );
     assert_eq!(
-        got.author, "lab1/s-a1",
-        "the author is the id it was sent from"
+        got.author, "s-a1@lab1",
+        "the author is printed by its one handle"
     );
 }
 
@@ -618,8 +618,8 @@ fn an_announcement_crosses_the_link_and_reaches_the_other_boxes_seat() {
         got.line()
     );
     assert_eq!(
-        got.author, "lab1/s-a1",
-        "the author is the id it was said from"
+        got.author, "s-a1@lab1",
+        "the author is printed as its one handle"
     );
     assert_eq!(
         got.room, HOST_ROOM,
@@ -657,7 +657,7 @@ fn a_long_dm_carries_its_text_across_the_link_instead_of_a_record_reference() {
     let pushed = target.pushed(3_000);
     let got = pushed
         .iter()
-        .find(|m| m.author == "lab1/s-a1")
+        .find(|m| m.author == "s-a1@lab1")
         .unwrap_or_else(|| panic!("the far seat was pushed nothing: {pushed:?}"));
     assert_eq!(
         got.text, text,
@@ -1028,7 +1028,7 @@ fn a_dm_to_a_seat_on_an_away_box_is_taken_and_kept_for_it() {
     let said = sender.dm("away-1", "lab2/s-b1", "the stack is green, land it");
     match &said {
         Response::Said { message, .. } => {
-            assert_eq!(message.to.as_deref(), Some("lab2/s-b1"));
+            assert_eq!(message.to.as_deref(), Some("s-b1@lab2"));
         }
         other => panic!("a dm to an away box's seat was refused: {other:?}"),
     }
@@ -1294,7 +1294,7 @@ fn a_seat_announced_before_a_restart_is_still_held_with_its_box_away() {
     );
     let sender = seat(&second, "s-a1", A);
     match sender.dm("restart-1", "lab2/s-b1", "the queue is clear, land it") {
-        Response::Said { message, .. } => assert_eq!(message.to.as_deref(), Some("lab2/s-b1")),
+        Response::Said { message, .. } => assert_eq!(message.to.as_deref(), Some("s-b1@lab2")),
         other => panic!("a seat announced before the restart was refused: {other:?}"),
     }
     assert_eq!(
@@ -1483,7 +1483,7 @@ fn an_ask_of_another_boxs_seat_is_held_there_and_its_answer_settles_it_here() {
     let pushed = x.asker.pushed(1_000);
     assert!(
         pushed.iter().any(|m| m.thread == Some(x.mine.seq)
-            && m.author == "lab2/s-b1"
+            && m.author == "s-b1@lab2"
             && m.text.contains("5433")),
         "the asker was not told the answer: {pushed:?}"
     );
@@ -1618,8 +1618,8 @@ fn a_dm_to_a_linked_boxes_bridge_by_its_handle_reaches_it() {
     match sender.dm("name-1", "cc@dead", "the queue is clear, land it") {
         Response::Said { message, .. } => assert_eq!(
             message.to.as_deref(),
-            Some("lab2/cc-a2"),
-            "the name resolves to the id the far box minted"
+            Some("dead@lab2"),
+            "the name resolves to the far box's seat and prints its handle"
         ),
         other => panic!("a dm to a linked box's bridge was refused: {other:?}"),
     }
@@ -1630,8 +1630,8 @@ fn a_dm_to_a_linked_boxes_bridge_by_its_handle_reaches_it() {
         .unwrap_or_else(|| panic!("the far bridge was pushed nothing: {pushed:?}"));
     assert_eq!(
         got.to.as_deref(),
-        Some("cc@dead"),
-        "it is addressed here by the name it speaks as"
+        Some("dead@lab2"),
+        "it is addressed here by the one printed handle"
     );
     assert!(matches!(
         sender.dm("name-also", "lab2/cc@dead", "and once more, boxed"),
@@ -1645,7 +1645,7 @@ fn a_dm_to_a_linked_boxes_bridge_by_its_handle_reaches_it() {
 fn a_dm_to_a_linked_boxes_bridge_by_box_and_handle_reaches_it() {
     let (_a, _b, sender, target) = a_bridge_across_the_lan("name-boxed");
     match sender.dm("name-2", "lab2/cc@dead", "written with the box on it") {
-        Response::Said { message, .. } => assert_eq!(message.to.as_deref(), Some("lab2/cc-a2")),
+        Response::Said { message, .. } => assert_eq!(message.to.as_deref(), Some("dead@lab2")),
         other => panic!("`lab2/cc@dead` named nobody: {other:?}"),
     }
     let pushed = target.pushed(3_000);
@@ -1771,7 +1771,11 @@ fn every_roster_form_of_a_far_seat_reaches_and_wakes_it() {
             kind: Default::default(),
         }) {
             Response::Said { message, .. } => {
-                assert_eq!(message.to.as_deref(), Some("lab2/s-b1"), "`{to}`")
+                assert_eq!(
+                    message.to.as_deref(),
+                    Some("arangodb-claude@lab2"),
+                    "`{to}`"
+                )
             }
             other => panic!("`{to}` was refused: {other:?}"),
         }
@@ -1800,6 +1804,47 @@ fn every_roster_form_of_a_far_seat_reaches_and_wakes_it() {
         }
         assert!(wait_named(&mark), "`@{form}` woke nobody");
     }
+}
+
+/// `who` lists a live seat on a linked box by default, and hides a room bridge until `all`.
+#[test]
+fn who_lists_a_remote_session_and_hides_its_bridge_until_all() {
+    let identity = an_identity("1234abcd5678");
+    let (a, b) = two_boxes("who-remote", &identity, &identity, (true, true));
+    let sender = a.seat("s-a1");
+    let _target = b.seat("s-b1");
+    let _bridge = bridge(&b.server, "cc@other", "lab2/cc-a2", B);
+    b.peer.publish(vec![
+        SeatProfile::new(
+            "lab2/s-b1",
+            &RepoIdentity::named(&identity),
+            "main",
+            "provider fixes",
+        ),
+        SeatProfile::new(
+            "lab2/cc-a2",
+            &RepoIdentity::named(&identity),
+            "main",
+            "the bridge",
+        )
+        .with_handle("cc@dead"),
+    ]);
+    wait_until("the far seats to be announced", || {
+        a.peer.holds("lab2/cc-a2") && a.peer.holds("lab2/s-b1")
+    });
+    let live = match sender.call(Request::Who { all: false }) {
+        Response::Who { rows, .. } => rows,
+        other => panic!("who: {other:?}"),
+    };
+    let names: Vec<&str> = live.iter().map(|r| r.name.as_str()).collect();
+    assert!(names.contains(&"s-b1@lab2"), "{names:?}");
+    assert!(!names.iter().any(|n| n.contains("dead")), "{names:?}");
+    let all = match sender.call(Request::Who { all: true }) {
+        Response::Who { rows, .. } => rows,
+        other => panic!("who all: {other:?}"),
+    };
+    let all_names: Vec<&str> = all.iter().map(|r| r.name.as_str()).collect();
+    assert!(all_names.contains(&"dead@lab2"), "{all_names:?}");
 }
 
 /// An unknown `@mention` still posts, and the result names it with the closest roster name. A
@@ -2002,7 +2047,7 @@ fn a_host_room_say_to_a_far_seat_id_reaches_it() {
         kind: Default::default(),
     }) {
         Response::Said { message, .. } => {
-            assert_eq!(message.to.as_deref(), Some("lab2/s-b1"));
+            assert_eq!(message.to.as_deref(), Some("arangodb-claude@lab2"));
         }
         other => panic!("say room=host to a far seat id was refused: {other:?}"),
     }
@@ -2033,7 +2078,9 @@ fn a_host_room_say_to_a_far_seat_id_reaches_it() {
         attachments: Vec::new(),
         kind: Default::default(),
     }) {
-        Response::Said { message, .. } => assert_eq!(message.to.as_deref(), Some(cc_id)),
+        Response::Said { message, .. } => {
+            assert_eq!(message.to.as_deref(), Some("arangodb-claude@lab2"))
+        }
         other => panic!("say room=host to a far bridge id was refused: {other:?}"),
     }
     let pushed = bridge_target.pushed(5_000);

@@ -501,6 +501,54 @@ impl App {
             .unwrap_or_else(|| short_id(id))
     }
 
+    /// This box's seat host, for the printed handle: the field a test pins, else the data dir's
+    /// pinned `seat-host`, read once.
+    pub(crate) fn box_host(&self) -> String {
+        if !self.seat_host.is_empty() {
+            return self.seat_host.clone();
+        }
+        static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        HOST.get_or_init(|| {
+            let dir = letibot_plugins::paths::data_dir()
+                .unwrap_or_else(|| std::path::PathBuf::from(".").join("letibot"));
+            letibot_room::id::seat_host(&dir)
+        })
+        .clone()
+    }
+
+    /// This session's own printed handle `name@box`: the nick if the room has given one in its
+    /// settings row, else the title's slug (or a subagent's slug), else the short id - and then the
+    /// box. Live as `/rename` moves the title and as a nick row moves the label.
+    pub(crate) fn own_handle(&self) -> String {
+        if self.session_id.is_empty() {
+            return String::new();
+        }
+        let nick = self
+            .settings
+            .iter()
+            .find(|r| r.key == "handle_nick")
+            .map(|r| r.value.trim().to_string())
+            .filter(|v| !v.is_empty());
+        let name = if let Some(nick) = nick {
+            nick
+        } else {
+            let brief = self
+                .sessions
+                .iter()
+                .find(|s| s.session_id == self.session_id);
+            brief
+                .map(|b| b.slug.clone())
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    brief
+                        .map(|b| letibot_room::chat::slug_of(&b.title))
+                        .filter(|s| letibot_room::chat::is_member_handle(s))
+                })
+                .unwrap_or_else(|| letibot_room::chat::short_id(&self.session_id))
+        };
+        letibot_room::chat::handle_of(&name, &self.box_host())
+    }
+
     /// A child as a person reads it, from what this head knows of it: a short id, or its slug when
     /// it has one. See [`crate::app::child_name`].
     pub(crate) fn child_label(&self, id: &str) -> String {

@@ -144,6 +144,7 @@ impl Polls {
         let mut board = json!({
             "cwd": cwd.display().to_string(),
             "at": now_ms,
+            "handle": crate::rooms::printed_handle(),
             "sessions": sessions,
             "todos": src.todos(),
         });

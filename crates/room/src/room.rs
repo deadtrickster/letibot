@@ -302,20 +302,7 @@ pub enum Refused {
         #[serde(default)]
         known: Vec<String>,
     },
-    /// A handle another project's session goes by. A session's dm keeps to its own room's names,
-    /// and a name from elsewhere is refused rather than quietly handed to that session.
-    HandleInAnotherProject {
-        name: String,
-        sessions: Vec<String>,
-    },
-    /// A seat's NAME where a door that keeps to its own project may not reach on a name: `id` is the
-    /// seat the name means, and what the sender writes instead. A name that fits one seat is that
-    /// seat; this is said only when that seat is another project's, because a dm, a `to`, an ask and
-    /// a `hand` are addressed within a project and the id is what crosses.
-    NameIsLabel {
-        name: String,
-        id: String,
-    },
+
     UnknownThread {
         thread: u64,
     },
@@ -490,8 +477,9 @@ pub enum Refused {
 
 /// What a refused name is told after the closest names: where the full list is, and why a
 /// session on another machine is not among them.
-pub const NAMES_HINT: &str = "`roster` lists everyone here. Rooms are per host: a session on another \
-     machine is not reachable from this one. `room_dm` takes a seat id alone for a private line";
+pub const NAMES_HINT: &str = "`who` lists the live seats as name@box, and `roster` lists everyone in \
+     one room; any form of a seat's name - nick, title, box/name, name@box, its id, cc@folder - \
+     reaches the same seat";
 
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -659,18 +647,7 @@ impl fmt::Display for Refused {
                 }
                 write!(f, ". {NAMES_HINT}")
             }
-            Refused::HandleInAnotherProject { name, sessions } => write!(
-                f,
-                "`{name}` is not a name in this room's project - a session's dm keeps to its own \
-                 project's handles, so nothing was sent. It is {}'s: name that session id to reach \
-                 it",
-                sessions.join(", ")
-            ),
-            Refused::NameIsLabel { name, id } => write!(
-                f,
-                "`{name}` names `{id}`, and that seat is another project's - a dm, a `to`, an ask and \
-                 a `hand` keep to their own project, so address the id, which is what crosses"
-            ),
+
             Refused::UnknownThread { thread } => write!(
                 f,
                 "#{thread} is not in the history of any room you can see, so a reply cannot hang \
@@ -732,8 +709,8 @@ impl fmt::Display for Refused {
                 shown,
             } => write!(
                 f,
-                "`{name}` fits more than one member - name one of: {}. `roster` lists everyone \
-                 here",
+                "`{name}` fits more than one member - name one of: {}. `who` lists the live seats \
+                 as name@box",
                 if shown.is_empty() {
                     candidates.join(", ")
                 } else {

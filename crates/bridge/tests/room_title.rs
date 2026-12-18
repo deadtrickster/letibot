@@ -97,5 +97,11 @@ fn a_seat_is_named_after_the_title_its_session_gave_itself() {
     // the handle a reader addresses is still the name the seat settled as.
     assert_eq!(rooms::seat(), seat, "the seat is the address");
     assert_eq!(rooms::handle(), "cc@stroppy-conformity", "and the handle");
+    let seat_host = seat.split_once('/').map(|(h, _)| h).unwrap_or("");
+    assert_eq!(
+        rooms::printed_handle(),
+        format!("stroppy-rust@{seat_host}"),
+        "the printed handle followed the `/rename` live"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

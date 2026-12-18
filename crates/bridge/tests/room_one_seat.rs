@@ -102,13 +102,14 @@ fn the_waiter_and_the_bridge_of_one_folder_are_one_seat() {
     }
     let socket = root.join("room.sock");
     let server = Server::serve(&socket, Room::new()).expect("a coordinator");
+    let shown = format!("mac-findings@{}", server.seat_host());
 
     // The waiter connects first, as the plugin's monitor does, and names no seat.
     let mut first = waiter(&socket, &folder, &data, None, "60s");
     wait_until("the waiter is in the room", || {
         !external(&server).is_empty()
     });
-    assert_eq!(external(&server), vec![NAME.to_string()]);
+    assert_eq!(external(&server), vec![shown.clone()]);
 
     // The bridge of the same Claude Code session: a real id, and still one seat with the reader.
     let bridge = RoomLink::at(&socket);
@@ -117,7 +118,7 @@ fn the_waiter_and_the_bridge_of_one_folder_are_one_seat() {
     assert_eq!(rooms::handle(), NAME, "the bridge took no suffixed name");
     assert_eq!(
         external(&server),
-        vec![NAME.to_string()],
+        vec![shown.clone()],
         "one name, one seat in the roster"
     );
     assert_eq!(bridge.seat(), "lab2x1/cc-2e4a9c1b");
@@ -127,7 +128,7 @@ fn the_waiter_and_the_bridge_of_one_folder_are_one_seat() {
     let _ = second.wait();
     assert_eq!(
         external(&server),
-        vec![NAME.to_string()],
+        vec![shown.clone()],
         "a second process of one session is one seat"
     );
 

@@ -94,6 +94,10 @@ impl Seated {
         );
     }
 
+    fn drain(&self) {
+        while self.heard.recv_timeout(Duration::from_millis(100)).is_ok() {}
+    }
+
     fn next(&self) -> (letibot_room::Message, bool) {
         self.heard
             .recv_timeout(Duration::from_secs(5))
@@ -217,8 +221,8 @@ fn a_dm_to_a_bridge_handle_is_stored_as_the_handle_and_reaches_the_bridge() {
     assert_eq!(dm.room, letibot_room::chat::DM_ROOM);
     assert_eq!(
         dm.to.as_deref(),
-        Some("cc@serenedb"),
-        "the sender is told who it went to"
+        Some("serenedb-2@lab2x1"),
+        "the sender is told the one printed handle of the seat it went to"
     );
     assert_eq!(
         logged(&dir),
@@ -245,7 +249,7 @@ fn a_dm_to_a_bridge_that_is_away_is_refused_naming_the_ones_that_answer() {
         Refused::UnknownAddressee { name, known } => {
             assert_eq!(name, "cc@serenedb");
             assert!(known.contains(&"cc@letibot".to_string()), "{known:?}");
-            assert!(known.contains(&"peer".to_string()), "{known:?}");
+            assert!(known.contains(&"peer@lab2x1".to_string()), "{known:?}");
             let sentence = Refused::UnknownAddressee { name, known }.to_string();
             assert!(sentence.contains("cc@letibot"), "{sentence}");
         }
@@ -254,10 +258,11 @@ fn a_dm_to_a_bridge_that_is_away_is_refused_naming_the_ones_that_answer() {
     assert!(logged(&dir).is_empty(), "a refused dm writes nothing");
 }
 
-/// A session's dm to a Claude Code seat whose name is the handle of a session in another project
-/// is refused, naming the id the name means, and the id itself still reaches it.
+/// The project-scoped refusal is operator-overridden (R606): a name that fits a seat in another
+/// project is that seat, and a dm by the nick reaches it - cross-project consent is a separate
+/// rule, asked of the addressee, not a refusal of the name.
 #[test]
-fn the_1038_shape_a_handle_from_another_project_is_refused_and_not_re_addressed() {
+fn the_1038_shape_a_handle_from_another_project_reaches_the_seat() {
     let dir = Scratch::new();
     let server = coordinator(&dir);
     let me = seat(&server, "s-dbfuzz", A, Seat::Session);
@@ -265,41 +270,165 @@ fn the_1038_shape_a_handle_from_another_project_is_refused_and_not_re_addressed(
     tell(&me, vec![top("s-dbfuzz", "db-fuzz")]);
     tell(&arango, vec![top("s-arango", "serenedb")]);
 
-    // No bridge by that name is connected, and the bare name is the arango session's handle - one
-    // seat answers to it, but that seat is another project's, and a dm keeps to its own project, so
-    // the id behind the name is what it is refused with.
-    for (id, to) in [("1", "serenedb"), ("2", "cc@serenedb")] {
-        let why = refused(me.dm(id, to, "cc@serenedb: two questions"));
-        match (to, why) {
-            ("serenedb", Refused::NameIsLabel { name, id }) => {
-                assert_eq!(name, "serenedb");
-                assert_eq!(id, "lab2x1/s-arango");
-                let said = Refused::NameIsLabel { name, id }.to_string();
-                assert!(said.contains("another project's"), "{said}");
-            }
-            ("cc@serenedb", Refused::UnknownAddressee { name, .. }) => {
-                assert_eq!(name, "cc@serenedb")
-            }
-            (to, other) => panic!("`{to}` was answered {other:?}"),
+    // The bare name resolves to the other project's seat and asks consent; it is never a
+    // `name_is_label` refusal. A `cc@` name that is no bridge is still nobody.
+    match refused(me.dm("1", "serenedb", "two questions")) {
+        Refused::DmNeedsConsent { to, .. } => {
+            assert_eq!(
+                to, "s-arango",
+                "the name resolved to the seat, then asked consent"
+            )
         }
+        other => panic!("`serenedb` was answered {other:?}"),
     }
-    assert!(
-        logged(&dir).is_empty(),
-        "neither dm may be stored, and least of all against another session: {:?}",
-        logged(&dir)
-    );
-    arango.silent();
+    match refused(me.dm("2", "cc@serenedb", "two questions")) {
+        Refused::UnknownAddressee { name, .. } => assert_eq!(name, "cc@serenedb"),
+        other => panic!("`cc@serenedb` was answered {other:?}"),
+    }
+    // The consent ask reached the addressee; the dm itself did not.
+    arango.drain();
 
-    // The id is how a session reaches another project's session, and it is what the refusal said -
-    // with that seat's consent, which is the one thing the id does not stand in for.
+    // With consent, the same nick and the printed handle both reach it, and the id does too.
     consent_to(&me, &arango, "s-arango");
-    let before = logged(&dir).len();
-    said(me.dm("3", "s-arango", "cc@serenedb: two questions"));
-    assert_eq!(
-        logged(&dir).len(),
-        before + 1,
-        "naming the id, with consent, reaches it"
+    for (id, to, text) in [
+        ("3", "serenedb", "by nick"),
+        ("4", "serenedb@lab2x1", "by handle"),
+        ("5", "lab2x1/s-arango", "by id"),
+    ] {
+        let dm = said(me.dm(id, to, text));
+        assert_eq!(
+            dm.to.as_deref(),
+            Some("serenedb@lab2x1"),
+            "`{to}` reaches the seat and is printed by its one handle"
+        );
+        assert!(
+            logged(&dir)
+                .iter()
+                .any(|(_, _, t, _)| t.as_deref() == Some("s-arango"))
+        );
+    }
+}
+
+/// Every accepted form of a local seat resolves to that one seat through `to`, a dm and an
+/// `@mention`, and every message prints the one handle `name@box`.
+#[test]
+fn every_form_of_a_local_seat_reaches_it_and_prints_one_handle() {
+    let forms = [
+        "db-fuzz",
+        "rano",
+        "Rano",
+        "db-fuzz@lab2x1",
+        "rano@lab2x1",
+        "lab2x1/rano",
+        "lab2x1/s-rano",
+        "s-rano",
+    ];
+    // One fresh sender a form, because the room's budget is per sender and this checks three
+    // doors for each of eight spellings.
+    for form in forms {
+        let dir = Scratch::new();
+        let server = coordinator(&dir);
+        let me = seat(&server, "s-dbfuzz", A, Seat::Session);
+        let target = seat(&server, "s-rano", A, Seat::Session);
+        tell(&me, vec![top("s-dbfuzz", "db-fuzz")]);
+        tell(&target, vec![top("s-rano", "rano")]);
+        let nicked = target.call(Request::Nick {
+            id: String::new(),
+            nick: "db-fuzz".into(),
+        });
+        assert!(matches!(nicked, Response::Nicked { .. }), "{nicked:?}");
+        // The nick announcement goes to every room the seat is in; the forms below are what this
+        // test checks, so drop those two rows first.
+        me.drain();
+        target.drain();
+
+        let dm = said(me.dm("d1", form, "dm"));
+        assert_eq!(
+            dm.to.as_deref(),
+            Some("db-fuzz@lab2x1"),
+            "dm to `{form}` resolves to the seat and prints its handle"
+        );
+        let (heard, names_you) = target.next();
+        assert!(names_you, "dm to `{form}` woke the seat: {heard:?}");
+
+        let sent = said(me.say("s1", Some(form), "to", None));
+        assert_eq!(
+            sent.to.as_deref(),
+            Some("db-fuzz@lab2x1"),
+            "say to `{form}`"
+        );
+        let (_, names_you) = target.next();
+        assert!(names_you, "say to `{form}` woke the seat");
+
+        said(me.say("m1", None, &format!("@{form} ping"), None));
+        let (heard, names_you) = target.next();
+        assert!(names_you, "@mention `{form}` woke the seat: {heard:?}");
+    }
+}
+
+/// `who` lists live seats only, one handle each, grouped by box and with the caller's row; `all`
+/// adds the stopped, the gatekeepers and the room bridges.
+#[test]
+fn who_lists_live_seats_only_and_all_adds_the_hidden_ones() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let me = seat(&server, "s-dbfuzz", A, Seat::Session);
+    let rano = seat(&server, "s-rano", A, Seat::Session);
+    let b = seat(&server, "s-b1", B, Seat::Session);
+    let bridge = seat(&server, "cc@mac", "", Seat::External);
+    tell(
+        &me,
+        vec![
+            top("s-dbfuzz", "db-fuzz"),
+            top("s-rano", "rano"),
+            top("s-away", "away"),
+        ],
     );
+    tell(
+        &b,
+        vec![top("s-b1", "bee"), top("s-gatekeeper-bbbbbbbbbbbb", "")],
+    );
+    let _ = &rano;
+    let _ = bridge;
+    let live = match me.call(Request::Who { all: false }) {
+        Response::Who { rows, you } => {
+            assert_eq!(you, "s-dbfuzz");
+            rows
+        }
+        other => panic!("who: {other:?}"),
+    };
+    let names: Vec<&str> = live.iter().map(|r| r.name.as_str()).collect();
+    assert!(names.iter().all(|n| n.contains('@')), "{names:?}");
+    assert!(names.contains(&"db-fuzz@lab2x1"), "{names:?}");
+    assert!(names.contains(&"rano@lab2x1"), "{names:?}");
+    assert!(
+        !names.iter().any(|n| n.starts_with("away")),
+        "stopped: {names:?}"
+    );
+    assert!(
+        !names.iter().any(|n| n.starts_with("gatekeeper")),
+        "gatekeeper: {names:?}"
+    );
+    assert!(
+        !names.iter().any(|n| n.contains("mac")),
+        "room bridge: {names:?}"
+    );
+    assert!(
+        live.iter()
+            .any(|r| r.id == "s-dbfuzz" && !r.doing.is_empty()),
+        "the live row says what it is doing: {live:?}"
+    );
+    let all = match me.call(Request::Who { all: true }) {
+        Response::Who { rows, .. } => rows,
+        other => panic!("who all: {other:?}"),
+    };
+    let all_names: Vec<&str> = all.iter().map(|r| r.name.as_str()).collect();
+    assert!(all_names.contains(&"away@lab2x1"), "{all_names:?}");
+    assert!(
+        all_names.iter().any(|n| n.starts_with("gatekeeper-")),
+        "the gatekeeper row: {all_names:?}"
+    );
+    assert!(all_names.iter().any(|n| n.contains("mac")), "{all_names:?}");
 }
 
 /// A dm thread is between the two people in it. A `say` that names a third stays refused rather
@@ -329,7 +458,11 @@ fn a_say_that_names_somebody_else_does_not_ride_another_pairs_dm_thread() {
     // sender reads back the handle of who it went to.
     let before = logged(&dir).len();
     let back = said(me.say("3", Some("s-arango"), "the pin is fine", Some(root)));
-    assert_eq!(back.to.as_deref(), Some("arango"), "the sender is told");
+    assert_eq!(
+        back.to.as_deref(),
+        Some("arango@lab2x1"),
+        "the sender is told"
+    );
     assert_eq!(
         logged(&dir).len(),
         before + 1,
@@ -426,7 +559,7 @@ fn a_dm_to_a_name_reaches_every_bridge_of_it_and_one_ack_hides_nothing() {
     let mut second = raw_bridge(&server, "cc@letibot-8e0", "cc@letibot");
 
     let dm = said(me.dm("1", "cc@letibot", "is H6 gated?"));
-    assert_eq!(dm.to.as_deref(), Some("cc@letibot"));
+    assert_eq!(dm.to.as_deref(), Some("letibot@lab2x1"));
     let (heard, named) = first.next();
     assert!(heard.seq == dm.seq && named);
     let pushed = second
@@ -533,8 +666,8 @@ fn a_dm_across_projects_asks_the_addressee_and_needs_its_yes() {
     let dm = said(me.dm("2", "s-theirs", "a word in private"));
     assert_eq!(
         dm.to.as_deref(),
-        Some("theirs"),
-        "the sender is told the addressee by its handle"
+        Some("theirs@lab2x1"),
+        "the sender is told the addressee by its one handle"
     );
     let (heard, _) = them.next();
     assert_eq!(heard.text, "a word in private");
@@ -606,7 +739,7 @@ fn a_send_refused_after_the_consent_gate_does_not_spend_the_grant() {
     let first = said(me.dm("2", "s-theirs", "the gate is red"));
     assert_eq!(
         first.to.as_deref(),
-        Some("theirs"),
+        Some("theirs@lab2x1"),
         "the grant carried that one"
     );
 
@@ -624,7 +757,7 @@ fn a_send_refused_after_the_consent_gate_does_not_spend_the_grant() {
     let next = said(me.dm("5", "s-theirs", "the port moved to 5433"));
     assert_eq!(
         next.to.as_deref(),
-        Some("theirs"),
+        Some("theirs@lab2x1"),
         "a send the room refused spent the one-message grant it never delivered"
     );
 }
@@ -644,7 +777,7 @@ fn a_consent_survives_a_coordinator_restart() {
         consent_to(&me, &them, "s-theirs");
         // And it holds while this coordinator is up.
         let dm = said(me.dm("2", "s-theirs", "one"));
-        assert_eq!(dm.to.as_deref(), Some("theirs"));
+        assert_eq!(dm.to.as_deref(), Some("theirs@lab2x1"));
         server.stop();
         support::wait_socket_gone(&sock);
     }
@@ -658,7 +791,7 @@ fn a_consent_survives_a_coordinator_restart() {
     let dm = said(me.dm("3", "s-theirs", "two"));
     assert_eq!(
         dm.to.as_deref(),
-        Some("theirs"),
+        Some("theirs@lab2x1"),
         "the pair survived the restart"
     );
 }
@@ -676,7 +809,7 @@ fn a_session_consent_ends_with_the_session() {
     consent_to(&me, &them, "s-theirs");
     assert_eq!(
         said(me.dm("2", "s-theirs", "one")).to.as_deref(),
-        Some("theirs")
+        Some("theirs@lab2x1")
     );
 
     // The addressee's session is DELETED, which the daemon tells the room.

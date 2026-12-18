@@ -306,15 +306,17 @@ fn valid_nick(nick: &str) -> Result<(), String> {
     ))
 }
 
-/// Does `author` (a handle as the room shows it) name the bridge `me`?
+/// Does `author` (a handle as the room shows it) name the bridge `me`? The room prints the seat
+/// as one handle `name@box`; the spoken `cc@folder[:name]` forms stay accepted spellings too.
 fn is_me(author: &str, me: &str) -> bool {
+    if author == me || (me == handle() && author == printed_handle()) {
+        return true;
+    }
     match letibot_room_parts(me) {
         Some((folder, name)) => {
-            author == me
-                || author == format!("cc@{name}")
-                || author == format!("cc@{folder}:{name}")
+            author == format!("cc@{name}") || author == format!("cc@{folder}:{name}")
         }
-        None => author == me,
+        None => false,
     }
 }
 
@@ -598,6 +600,52 @@ pub fn handle() -> String {
 
 fn set_handle(name: String) {
     *name_cell().lock().unwrap_or_else(|e| e.into_inner()) = name;
+}
+
+/// The one printed handle this seat goes by: `name@box`. Filled from what the room answered (a
+/// `nick` frame's `handle`, a `who` row), or derived from the label and the seat's own box.
+fn printed_cell() -> &'static Mutex<String> {
+    static PRINTED: std::sync::OnceLock<Mutex<String>> = std::sync::OnceLock::new();
+    PRINTED.get_or_init(|| Mutex::new(String::new()))
+}
+
+fn remember_printed(handle: &str) {
+    let handle = handle.trim();
+    if !handle.is_empty() {
+        *printed_cell().lock().unwrap_or_else(|e| e.into_inner()) = handle.to_string();
+    }
+}
+
+/// The printed handle for this seat, live as its label moves: the cached answer the room gave, else
+/// `label@box` from the title or nick and the seat's own host.
+pub fn printed_handle() -> String {
+    let cached = printed_cell()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if !cached.is_empty() {
+        return cached;
+    }
+    let host = letibot_room::SeatId::parse(&seat())
+        .map(|s| s.host().to_string())
+        .unwrap_or_else(|| letibot_room::id::seat_host(&data_dir()));
+    let spoken = handle();
+    let name = label().or_else(told).unwrap_or_else(|| {
+        letibot_room_parts(&spoken)
+            .map(|(f, n)| {
+                if f == n {
+                    f.to_string()
+                } else {
+                    format!("{f}:{n}")
+                }
+            })
+            .unwrap_or(spoken)
+    });
+    let printed = letibot_room::chat::handle_of(&name, &host);
+    if !printed.is_empty() {
+        remember_printed(&printed);
+    }
+    printed
 }
 
 /// This bridge's seat: `<host>/cc-<Claude Code session id>`, minted once and kept in the working
@@ -1682,6 +1730,17 @@ impl RoomLink {
         if reply["type"] != "nicked" {
             return Err(format!("the room did not take the nick: {reply}"));
         }
+        let printed = match reply["handle"].as_str().filter(|h| !h.trim().is_empty()) {
+            Some(h) => h.trim().to_string(),
+            None => {
+                let host = letibot_room::SeatId::parse(&self.seat())
+                    .map(|s| s.host().to_string())
+                    .unwrap_or_else(|| letibot_room::id::seat_host(&data_dir()));
+                let taken = reply["nick"].as_str().unwrap_or(nick.as_str());
+                letibot_room::chat::handle_of(taken, &host)
+            }
+        };
+        remember_printed(&printed);
         // What the room holds, which is what was asked for unless it read the word as a folder: the
         // label that survives a restart is the one the room gave, not the one that was written.
         let taken = match reply["nick"].as_str() {
@@ -1701,7 +1760,8 @@ impl RoomLink {
             "asked": nick,
             "previous": reply["previous"],
             "seat": self.seat(),
-            "handle": first,
+            "handle": printed,
+            "spoken": first,
         }))
     }
 
@@ -1732,7 +1792,7 @@ impl RoomLink {
             return None;
         }
         match self.take_label(&named) {
-            Ok(()) => {
+            Ok(_) => {
                 take_refusal(None);
                 take_told(Some(named.clone()));
                 Some(named)
@@ -1747,18 +1807,24 @@ impl RoomLink {
     /// One `nick` frame, split from [`RoomLink::relabel`] so a test can drive the frame itself.
     /// `Err` is the room's own words, holder included - a taken nick is refused with the seat that
     /// has it and the next free one, so the log line says something a person can act on.
-    fn take_label(&self, label: &str) -> Result<(), String> {
-        self.request(&json!({ "type": "nick", "nick": label }))
-            .map(|_| ())
-            .inspect_err(|e| {
+    fn take_label(&self, label: &str) -> Result<String, String> {
+        match self.request(&json!({ "type": "nick", "nick": label })) {
+            Ok(reply) => {
+                let handle = reply["handle"].as_str().unwrap_or("").to_string();
+                remember_printed(&handle);
+                Ok(handle)
+            }
+            Err(e) => {
                 let note = self
                     .inner
                     .note
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .clone();
-                note(e);
-            })
+                note(&e);
+                Err(e)
+            }
+        }
     }
 
     /// A fresh request id, unique to this bridge process.
@@ -2416,13 +2482,14 @@ fn why(v: &Value) -> String {
 }
 
 /// The tool names this module serves.
-pub const TOOLS: [&str; 14] = [
+pub const TOOLS: [&str; 15] = [
     "rooms",
     "room_read",
     "room_say",
     "room_ask",
     "room_dm",
     "room_roster",
+    "room_who",
     "room_inbox",
     "room_watch",
     "room_nick",
@@ -2441,12 +2508,12 @@ pub fn tool_list() -> Vec<Value> {
     vec![
         tool(
             "rooms",
-            "The rooms this seat sees, with their members, last seq and unread count.",
+            "The rooms this seat sees: members, last seq, unread.",
             json!({ "type": "object", "properties": {} }),
         ),
         tool(
             "room_read",
-            "Read a room: since a seq, the newest N, or a thread and its replies.",
+            "Read a room: since a seq, newest N, or a thread.",
             json!({
                 "type": "object",
                 "properties": {
@@ -2460,13 +2527,13 @@ pub fn tool_list() -> Vec<Value> {
         ),
         tool(
             "room_say",
-            "Say something in a room, to a name in public or privately to a seat by its id.",
+            "Say in a room or privately to a seat; `to` takes `name@box` or any form.",
             json!({
                 "type": "object",
                 "properties": {
                     "room": { "type": "string", "description": "Empty is your own project's room (see `rooms`); `host` is the whole box." },
                     "text": { "type": "string" },
-                    "to": { "type": "string", "description": "A seat's id (`lab2x1/cc-…`), PRIVATE: the dm, no room." },
+                    "to": { "type": "string", "description": "A seat's printed handle `name@box` - any form (nick, title, id, `box/name`, `cc@folder`) reaches it; PRIVATE (a dm, no room)." },
                     "thread": { "type": "integer", "description": "The seq this answers." },
                     "refs": {
                         "type": "array",
@@ -2500,15 +2567,14 @@ pub fn tool_list() -> Vec<Value> {
         ),
         tool(
             "room_ask",
-            "Ask whoever owns a path or a topic, or a named seat, a question the room holds \
-             open until it is answered.",
+            "Ask an owner (path/topic) or a seat, held open until answered.",
             json!({
                 "type": "object",
                 "properties": {
                     "question": { "type": "string", "description": "What you want to know." },
                     "path": { "type": "string", "description": "Repo-relative: `crates/room/src/server.rs`." },
                     "topic": { "type": "string", "description": "A topic word, instead of a path." },
-                    "to": { "type": "string", "description": "A seat's id (`lab2x1/cc-…`), when you know which." },
+                    "to": { "type": "string", "description": "A seat's printed handle `name@box` - any form (nick, title, id, `box/name`, `cc@folder`) reaches it." },
                     "room": { "type": "string", "description": "Empty is your own project's room; `host` is the whole box." }
                 },
                 "required": ["question"]
@@ -2516,12 +2582,11 @@ pub fn tool_list() -> Vec<Value> {
         ),
         tool(
             "room_dm",
-            "Send a private message to one seat or the operator, which is also how a dm is \
-             answered.",
+            "Private message to a seat or the operator; `to` takes `name@box` or any form.",
             json!({
                 "type": "object",
                 "properties": {
-                    "to": { "type": "string" },
+                    "to": { "type": "string", "description": "`name@box` or any form of it (nick, title, id, `box/name`, `cc@folder`)." },
                     "text": { "type": "string" },
                     "thread": { "type": "integer" },
                     "attachments": {
@@ -2540,11 +2605,19 @@ pub fn tool_list() -> Vec<Value> {
         ),
         tool(
             "room_roster",
-            "Who is in a room, by the seat id a `to` takes.",
+            "Who is in one room, each by its printed handle `name@box`.",
             json!({
                 "type": "object",
                 "properties": { "room": { "type": "string", "description": "A room, or `seats`: the box's queue seats, in no room and reached by dm." } },
                 "required": ["room"]
+            }),
+        ),
+        tool(
+            "room_who",
+            "One discovery call: live seats as `name@box · doing`, grouped by box; `(you)` marks you; `all` adds the rest.",
+            json!({
+                "type": "object",
+                "properties": { "all": { "type": "boolean", "description": "Add stopped sessions, gatekeepers and room bridges." } }
             }),
         ),
         tool(
@@ -2580,7 +2653,7 @@ pub fn tool_list() -> Vec<Value> {
         tool(
             "room_watch",
             // One line, as every description is: the guide carries the rules (see `guide.md`).
-            "A rule this seat writes: what the ROOM wakes it for although nothing addressed it.",
+            "A rule this seat writes: what the ROOM wakes it for unaddressed.",
             json!({
                 "type": "object",
                 "properties": {
@@ -2604,7 +2677,7 @@ pub fn tool_list() -> Vec<Value> {
         ),
         tool(
             "room_nick",
-            "Set the label the room draws this seat by, beside its id.",
+            "Set the label this seat is drawn by; the answer is its handle `name@box`.",
             json!({
                 "type": "object",
                 "properties": {
@@ -2615,12 +2688,12 @@ pub fn tool_list() -> Vec<Value> {
         ),
         tool(
             "room_asks",
-            "The asks between this seat and sessions: what is owed to it and what it asked.",
+            "The asks between this seat and sessions: owed and asked.",
             json!({ "type": "object", "properties": {} }),
         ),
         tool(
             "room_answer",
-            "Answer an open ask, which releases its row on the asker's board.",
+            "Answer an open ask, releasing its row on the asker's board.",
             json!({
                 "type": "object",
                 "properties": {
@@ -2632,7 +2705,7 @@ pub fn tool_list() -> Vec<Value> {
         ),
         tool(
             "room_decline",
-            "Decline an open ask, saying why, which releases its asker's row.",
+            "Decline an open ask and say why, releasing its row.",
             json!({
                 "type": "object",
                 "properties": {
@@ -2870,6 +2943,11 @@ fn with_lines(link: &RoomLink, mut reply: Value) -> Value {
             }
             lines
         }
+        Some("who") => {
+            let you = reply["you"].as_str().unwrap_or("");
+            let rows = reply["rows"].as_array().cloned().unwrap_or_default();
+            who_lines(&rows, you)
+        }
         _ => reply["rows"]
             .as_array()
             .map(|rows| rows.iter().map(line).collect())
@@ -2877,11 +2955,58 @@ fn with_lines(link: &RoomLink, mut reply: Value) -> Value {
     };
     if matches!(
         reply["type"].as_str(),
-        Some("history" | "inbox" | "asked" | "asks" | "said" | "watches")
+        Some("history" | "inbox" | "asked" | "asks" | "said" | "watches" | "who")
     ) {
         reply["lines"] = json!(described);
     }
     reply
+}
+
+/// The `who` answer as lines: grouped by box, one line each `name@box · doing`, the caller's own
+/// row marked `(you)`.
+fn who_lines(rows: &[Value], you: &str) -> Vec<String> {
+    let mut order: Vec<String> = Vec::new();
+    let mut by_box: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for p in rows {
+        let name = p["name"].as_str().unwrap_or("?");
+        let seat_id = p["seat_id"].as_str().unwrap_or("");
+        let id = p["id"].as_str().unwrap_or("");
+        let host = letibot_room::SeatId::parse(seat_id)
+            .map(|s| s.host().to_string())
+            .unwrap_or_default();
+        let head = if host.is_empty() {
+            "other".to_string()
+        } else {
+            host
+        };
+        if !by_box.contains_key(&head) {
+            order.push(head.clone());
+        }
+        let doing = p["doing"].as_str().unwrap_or("").trim();
+        let line = if doing.is_empty() {
+            format!("  {name}")
+        } else {
+            format!("  {name} · {doing}")
+        };
+        let line = if (!you.is_empty() && (id == you || seat_id == you))
+            || (!printed_handle().is_empty() && name == printed_handle())
+        {
+            format!("{line} (you)")
+        } else {
+            line
+        };
+        by_box.entry(head).or_default().push(line);
+    }
+    if order.is_empty() {
+        return vec!["no live seats".to_string()];
+    }
+    let mut lines = vec![format!("{} live seat(s):", rows.len())];
+    for head in order {
+        lines.push(format!("{head}:"));
+        lines.extend(by_box.remove(&head).unwrap_or_default());
+    }
+    lines
 }
 
 /// An ask's state, as one clause for a line: `{"state":"answered","text":"5433"}` reads
@@ -3045,6 +3170,11 @@ fn dispatch(link: &RoomLink, name: &str, args: &Value, workspace: &Path) -> Resu
         }
         "room_nick" => link.nick(&arg_str(args, "nick")?),
         "room_roster" => link.request(&json!({ "type": "roster", "room": arg_str(args, "room")? })),
+        "room_who" => {
+            let all = args.get("all").and_then(|v| v.as_bool()).unwrap_or(false);
+            link.request(&json!({ "type": "who", "all": all }))
+                .map(with_lines)
+        }
         "room_invite" => link.request(&json!({
             "type": "invite",
             "room": arg_str(args, "room")?,
@@ -3316,6 +3446,28 @@ fn write_mark(path: &Path, instance: Option<u64>, seq: u64) {
 #[cfg(test)]
 mod tests {
 
+    /// `who` lines are grouped by box, one per live seat with its printed handle and what it is
+    /// doing, and the caller's own row is marked `(you)`.
+    #[test]
+    fn who_lines_group_by_box_and_mark_your_row() {
+        let rows = vec![
+            serde_json::json!({"name": "rano@lab2", "id": "lab2/s-b1", "seat_id": "lab2/s-b1", "doing": "the gate"}),
+            serde_json::json!({"name": "db-fuzz@lab1", "id": "s-a", "seat_id": "lab1/s-a", "doing": ""}),
+        ];
+        let lines = super::who_lines(&rows, "s-a");
+        assert_eq!(lines[0], "2 live seat(s):");
+        assert!(
+            lines.contains(&"  rano@lab2 · the gate".to_string()),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l == "  db-fuzz@lab1 (you)"),
+            "{lines:?}"
+        );
+        let none = super::who_lines(&[], "s-a");
+        assert_eq!(none, vec!["no live seats".to_string()]);
+    }
+
     /// A connection that has just been dialled owes its gap: until `replay_the_gap` has fetched it,
     /// an ack would move the cursor over rows the open push never handed over. A row the stream
     /// refused reopens it for the same reason.
@@ -3490,11 +3642,11 @@ mod tests {
             said.starts_with("#9 [host] from f36@mac1 (external) to all"),
             "{said}"
         );
-        // No label: the id, which already names the host.
+        // No label: the one printed handle, its short id and its box.
         let unlabelled = json!({"seq": 10, "room": "host", "author": "mac1/cc-2e4a9c1b",
             "kind": "external", "text": "no label", "refs": []});
         assert!(
-            delivered(&unlabelled, false).starts_with("#10 [host] from mac1/cc-2e4a9c1b ("),
+            delivered(&unlabelled, false).starts_with("#10 [host] from …2e4a9c1b@mac1 ("),
             "{}",
             delivered(&unlabelled, false)
         );

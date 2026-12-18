@@ -392,7 +392,8 @@ fn a_dm_across_projects_is_delivered() {
         attachments: Vec::new(),
     }));
     assert_eq!(dm.room, "dm");
-    assert_eq!(dm.to.as_deref(), Some("s-b1"));
+    let want = format!("s-b1@{}", server.seat_host());
+    assert_eq!(dm.to.as_deref(), Some(want.as_str()));
     let (heard, names) = b1.next_seq(dm.seq);
     assert!(names, "a dm names the one it is for");
     assert_eq!(heard.text, "about the pin in serenedb");

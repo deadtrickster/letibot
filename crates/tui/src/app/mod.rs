@@ -151,6 +151,9 @@ pub struct App {
     /// Which pane the held `!term close` named, if it named one (`!term close 2`).
     pub(crate) close_which: Option<u32>,
     pub(crate) session_id: String,
+    /// This box's half of a printed handle (`name@box`). Empty asks the pinned seat host once;
+    /// a test sets it.
+    pub(crate) seat_host: String,
     pub(crate) head_id: String,
     /// The head id the daemon just handed out, for the driver to give the client. A client
     /// keeping the old id would ack into the session it left, which the hub ignores silently,
@@ -1602,6 +1605,7 @@ impl App {
             close_pending: false,
             close_which: None,
             session_id: String::new(),
+            seat_host: String::new(),
             head_id: String::new(),
             seated: None,
             wiring: SessionWiring::default(),

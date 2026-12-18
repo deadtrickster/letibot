@@ -199,7 +199,7 @@ fn a_question_is_a_message_and_its_answer_settles_the_ask() {
     let question = b.next();
     assert_eq!(question.seq, ask.seq);
     assert_eq!(question.text, "which port?");
-    assert_eq!(question.to.as_deref(), Some("s-b"));
+    assert_eq!(question.to.as_deref(), Some("s-b@lab2x1"));
     assert_eq!(question.refs[0].kind, "ask");
 
     // B's side of the room is told the ask is owed, with nothing gone.
@@ -223,8 +223,8 @@ fn a_question_is_a_message_and_its_answer_settles_the_ask() {
     ));
     let answer = a.next_seq(ask.seq + 1);
     assert_eq!(answer.thread, Some(ask.seq));
-    assert_eq!(answer.to.as_deref(), Some("s-a"));
-    assert_eq!(answer.text, "`s-b` answered your ask #1: 5433");
+    assert_eq!(answer.to.as_deref(), Some("s-a@lab2x1"));
+    assert_eq!(answer.text, "`s-b@lab2x1` answered your ask #1: 5433");
     assert_eq!(answer.room, ask.room, "an answer stays in the ask's room");
 }
 
@@ -264,8 +264,8 @@ fn a_bridge_seat_asks_a_session_and_reads_the_answer_as_a_dm() {
         .into_iter()
         .find(|m| m.thread == Some(ask.seq))
         .unwrap_or_else(|| panic!("the answer is in the seat's inbox"));
-    assert_eq!(answer.to.as_deref(), Some("cc@etcd"));
-    assert_eq!(answer.text, "`s-b` answered your ask #1: 5433");
+    assert_eq!(answer.to.as_deref(), Some("etcd@lab2x1"));
+    assert_eq!(answer.text, "`s-b@lab2x1` answered your ask #1: 5433");
 }
 
 /// Only the session that was asked answers, and only while the ask is open. A stranger's answer is
@@ -281,7 +281,8 @@ fn only_the_session_that_was_asked_may_answer() {
 
     assert!(matches!(
         refused(c.reply("r1", ask.seq, "3306")),
-        Refused::AskNotTheTarget { ask: id, target, .. } if id == ask.seq && target == "s-b"
+        Refused::AskNotTheTarget { ask: id, target, .. }
+            if id == ask.seq && target == "s-b@lab2x1"
     ));
     let (by_me, _) = a.asks();
     assert!(by_me[0].open(), "a stranger's words settle nothing");
@@ -378,7 +379,7 @@ fn a_settle_says_so_to_the_asker_and_a_wrong_answerer_learns_the_asks_state() {
     assert_eq!(
         open,
         format!(
-            "ask #{} was put to `rano`; it is open, and only `rano` may answer or decline it",
+            "ask #{} was put to `rano@lab2x1`; it is open, and only `rano@lab2x1` may answer or decline it",
             one.seq
         )
     );
@@ -387,24 +388,31 @@ fn a_settle_says_so_to_the_asker_and_a_wrong_answerer_learns_the_asks_state() {
     let answer = a.next_seq(one.seq + 2);
     assert_eq!(
         answer.text,
-        format!("`rano` answered your ask #{}: 5433", one.seq)
+        format!("`rano@lab2x1` answered your ask #{}: 5433", one.seq)
     );
-    assert_eq!(answer.to.as_deref(), Some("mac"), "addressed to the asker");
+    assert_eq!(
+        answer.to.as_deref(),
+        Some("mac@lab2x1"),
+        "addressed to the asker"
+    );
     asked(b.decline("d1", two.seq, "not my area"));
     let declined = a.next_seq(answer.seq + 1);
     assert_eq!(
         declined.text,
-        format!("`rano` declined your ask #{}: not my area", two.seq)
+        format!("`rano@lab2x1` declined your ask #{}: not my area", two.seq)
     );
 
     assert_eq!(
         state_of(a.reply("r2", one.seq, "again")),
-        format!("ask #{} was put to `rano`; it was answered: 5433", one.seq)
+        format!(
+            "ask #{} was put to `rano@lab2x1`; it was answered: 5433",
+            one.seq
+        )
     );
     assert_eq!(
         state_of(a.decline("r3", two.seq, "again")),
         format!(
-            "ask #{} was put to `rano`; it was declined: not my area",
+            "ask #{} was put to `rano@lab2x1`; it was declined: not my area",
             two.seq
         )
     );
@@ -630,7 +638,7 @@ fn self_operator_subagent_and_ambiguous_targets_are_refused() {
     match refused(a.ask("q5", "nobody", "you?")) {
         Refused::AskUnknown { name, known } => {
             assert_eq!(name, "nobody");
-            assert!(known.contains(&"arango".to_string()), "{known:?}");
+            assert!(known.contains(&"arango@lab2x1".to_string()), "{known:?}");
         }
         other => panic!("{other:?}"),
     }
