@@ -12,7 +12,9 @@ use super::*;
 /// R613: `task_start`'s `base` now defaults to the repository's queue target, not HEAD.
 /// R614: the `working` section's seat-dependent rules moved to the late tier, so the head is one
 /// text for every seat, role, project and box.
-const HEAD_SHA256_PIN: &str = "ade22b12e0b39e2d5ef439bae12d3112ecda28761c07fc63ce18fe2a8dd54432";
+/// R616: `ask_user_question`'s description says the person can always reply freely, so the model
+/// offers only real options (the head's card always carries the `Reply…` row).
+const HEAD_SHA256_PIN: &str = "5ca19770d8abc5e576e9be55c712f22eeccbe9ebeef5405c72761fe3c3420dc1";
 
 struct Dir(std::path::PathBuf);
 

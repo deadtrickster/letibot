@@ -604,13 +604,27 @@ impl App {
             return None;
         }
         let d = self.open.first()?;
-        let n = decision_rows(d);
+        let n = card_rows(d);
         if n == 0 {
             return None;
         }
         let at = self.sel.min(n - 1);
         if d.kind == "question" {
             let req_id = d.req_id.clone();
+            // The last row is the head's `Reply…`: the words typed under it are the person's own
+            // and never one of the model's options.
+            if at >= d.choices.len() {
+                let words = self.editor.text();
+                let words = words.trim();
+                if words.is_empty() {
+                    self.say("type your reply — enter sends it");
+                    return None;
+                }
+                return Some(self.settle_question(
+                    req_id,
+                    letibot_sessionlog::question::QuestionAnswer::free(words),
+                ));
+            }
             return Some(self.settle_question(
                 req_id,
                 letibot_sessionlog::question::QuestionAnswer::choosing(at),
@@ -840,6 +854,22 @@ pub(crate) fn decision_rows(d: &OpenDecision) -> usize {
         d.choices.len()
     } else {
         d.options.len()
+    }
+}
+
+/// How many rows the card's arrows walk and Enter answers: [`decision_rows`] plus, on a question
+/// that offered any choices, the head's own last row `Reply…`. That row is the head's and never
+/// the model's, so it is there whatever options the model gave, and choosing it sends the typed
+/// words as the person's own reply rather than as a choice. A question with no choices is already
+/// a reply, and its card has no ladder (`no_ladder_hint`).
+///
+/// The word `Reply…` itself is `crate::ui::cards::decision::reply_row`.
+pub(crate) fn card_rows(d: &OpenDecision) -> usize {
+    let n = decision_rows(d);
+    if d.kind == "question" && n > 0 {
+        n + 1
+    } else {
+        n
     }
 }
 

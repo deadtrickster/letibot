@@ -462,7 +462,7 @@ impl App {
         // Not while a draft card is drawn in front of it: ↑↓ and the digits moved a
         // ladder the operator could not see.
         if !self.open.is_empty() && self.todo_draft.is_none() && self.key_ask.is_none() {
-            let n = decision_rows(&self.open[0]);
+            let n = card_rows(&self.open[0]);
             // A question's digits are the characters of its answer, so only a permission's rows
             // are answered by number; see the digit arm below.
             let numbered = self.open[0].kind != "question";

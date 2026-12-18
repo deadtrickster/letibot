@@ -152,9 +152,15 @@ impl App {
                 if typed.is_empty() {
                     return self.answer_marked();
                 }
-                return Some(
-                    self.settle_question(d.req_id.clone(), question_answer(&d.choices, typed)),
-                );
+                // The head's last row `Reply…` says the person is answering in their own words:
+                // those words are the answer, even when they spell one of the offered choices.
+                let on_reply = !d.choices.is_empty()
+                    && self.sel.min(card_rows(&d).saturating_sub(1)) >= d.choices.len();
+                let answer = match on_reply {
+                    true => letibot_sessionlog::question::QuestionAnswer::free(typed),
+                    false => question_answer(&d.choices, typed),
+                };
+                return Some(self.settle_question(d.req_id.clone(), answer));
             }
             // The same arming window the card's own Enter keeps: a card a frame opened sits under
             // the keystroke that sent this line.

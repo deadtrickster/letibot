@@ -154,7 +154,14 @@ impl App {
         if !draft.is_empty() {
             self.set_composer(&draft);
         }
-        self.sel = sel.min(ask.options.len().saturating_sub(1));
+        // The ladder is the row's options and, with any at all, the head's `Reply…` row last:
+        // a mark left on the reply row comes back on it.
+        let rows = if ask.options.is_empty() {
+            0
+        } else {
+            ask.options.len() + 1
+        };
+        self.sel = sel.min(rows.saturating_sub(1));
         self.sel_for = req_id.clone();
         // The card comes back as it was put away: the composer holds ITS words (the operator's own
         // line was just held aside), so the keys are the card's - see `App::card_focus`.
@@ -377,7 +384,7 @@ impl App {
             });
         }
         if let Some(d) = self.open.first() {
-            self.sel = self.sel.min(decision_rows(d).saturating_sub(1));
+            self.sel = self.sel.min(card_rows(d).saturating_sub(1));
         }
     }
 
@@ -631,7 +638,7 @@ impl App {
             if !a.draft.is_empty() {
                 self.set_composer(&a.draft);
             }
-            self.sel = a.sel.min(decision_rows(&a.decision).saturating_sub(1));
+            self.sel = a.sel.min(card_rows(&a.decision).saturating_sub(1));
             self.sel_for = a.decision.req_id.clone();
             // The line is held and the card's own words - if it had any - are in the composer, so
             // the keys are the card's, as they were when it was put away (`App::card_focus`).

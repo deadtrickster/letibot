@@ -329,14 +329,15 @@ impl Tool for AskUserQuestion {
             "ask_user_question",
             "Ask the person driving this session a question and wait for the answer. \
              Give `question`; optionally `options`, `because`, `default` (one of `options`) \
-             and `timeout_s` (30..3600, default 300; only with `default`). They answer with \
-             a choice, a choice with their note, words of their own, or an abstention — an \
-             abstention is an answer: they will not decide, so proceed and state the \
-             assumption you proceed on. If nobody is attached or nobody answers in time, \
-             it returns no result — never a default you did not give. With `default`, that \
-             choice is taken at the deadline, attributed to you and logged for review; use \
-             it only for a choice safe without them. An `{label, verb}` option runs that \
-             operator `/` line when chosen — their act, not yours.",
+             and `timeout_s` (30..3600, default 300; needs `default`). They can always reply \
+             freely; offer only real options. They answer with a choice, a choice with \
+             their note, words of their own, or an abstention — an abstention is an \
+             answer: they will not decide, so proceed and state the assumption you proceed \
+             on. If nobody is attached or nobody answers in time, it returns no result — \
+             never a default you did not give. With `default`, that choice is taken at the \
+             deadline, attributed to you and logged for review; use it only for a choice \
+             safe without them. An `{label, verb}` option runs that operator `/` line when \
+             chosen — their act, not yours.",
             serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -1265,6 +1266,23 @@ mod tests {
         // most often and must not read as a default.
         assert!(d.contains("If nobody is attached"), "{d}");
         assert!(d.contains("never a default"), "{d}");
+    }
+
+    /// The person can always answer in their own words, whatever options the model offers: the
+    /// card carries the head's own Reply… row, so the model is told to offer only real options and
+    /// never a fake "Other".
+    #[test]
+    fn the_description_says_a_person_can_always_reply_freely() {
+        let s = AskUserQuestion::new(Arc::new(Headless)).schema();
+        let d = &s.description;
+        assert!(
+            d.contains("always reply freely"),
+            "the model is not told a free reply is always offered: {d}"
+        );
+        assert!(
+            d.contains("offer only real options"),
+            "the model is not told to offer only real options: {d}"
+        );
     }
 
     /// The question as the questioner saw it, and the run it says the answer caused. The one

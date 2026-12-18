@@ -41,6 +41,12 @@ pub(crate) fn no_ladder_hint() -> &'static str {
     crate::i18n::t("card.no_ladder_hint")
 }
 
+/// The head's own last row of a question card that offered choices: the person's way to answer in
+/// their own words whatever the model offered. It is the head's row and never the model's.
+pub(crate) fn reply_row() -> &'static str {
+    crate::i18n::t("card.reply_row")
+}
+
 /// What a rung does with the words in the composer, typed alongside the mark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Words {
@@ -377,11 +383,43 @@ impl App {
         (rows, spans)
     }
 
-    /// Where the answer half's rungs were drawn, for the click record: rano's own rows for a
-    /// question, whose answers are the model's prose, and this head's for a permission's ladder.
+    /// A question's ladder: the model's choices as prose, and after them the head's own `Reply…`
+    /// row. Unnumbered like the choices, because a question's digits are the answer being typed.
+    /// The last row's span is the reply row: choosing it answers in the person's own words.
+    pub(crate) fn question_rows(
+        &self,
+        d: &OpenDecision,
+        w: usize,
+    ) -> (Vec<rano::render::Line>, Vec<std::ops::Range<usize>>) {
+        let mut rows = Vec::new();
+        let mut spans = Vec::new();
+        let n = card_rows(d);
+        let sel = self.sel.min(n.saturating_sub(1));
+        for i in 0..n {
+            let body = match d.choices.get(i) {
+                Some(c) => row_body(c),
+                None => reply_row().to_string(),
+            };
+            let first = rows.len();
+            let picked = i == sel;
+            let marker = if picked { "▸" } else { " " };
+            for l in rano::agent::text::wrap(&format!("  {marker} {body}"), w) {
+                rows.push(if picked {
+                    rano::agent::text::styled(l, rano::render::Style::new().reverse())
+                } else {
+                    rano::agent::text::one(l, rano::style::Role::Pending)
+                });
+            }
+            spans.push(first..rows.len());
+        }
+        (rows, spans)
+    }
+
+    /// Where the answer half's rungs were drawn, for the click record: this head's own rows for
+    /// both kinds now - a question's choices with the `Reply…` row last, a permission's ladder.
     pub(crate) fn choice_rows(&self, d: &OpenDecision, w: usize) -> Vec<std::ops::Range<usize>> {
         if d.kind == "question" {
-            self.decision_view(d).choice_rows(w)
+            self.question_rows(d, w).1
         } else {
             self.ladder_rows(d, w).1
         }
@@ -490,7 +528,7 @@ impl App {
     /// The answer half is wholly this head's, so rano's rungs take its words.
     pub(crate) fn decision_card(&self, d: &OpenDecision, w: usize) -> (Vec<String>, Vec<String>) {
         let view = self.decision_view(d);
-        let (mut content, rano) = view.split(w);
+        let (mut content, _) = view.split(w);
         let under = wrap_the_ask(&mut content, d, w);
         let p = self.cfg.palette();
         let question = d.kind == "question";
@@ -514,11 +552,11 @@ impl App {
                 content.drain(at..(at + n).min(content.len()));
             }
         }
-        // rano's rungs stay for a question, whose answers are the model's prose; a permission's are
-        // this head's, so a digit and a click cannot disagree about what row two is.
-        let cut = view.choice_rows(w).last().map_or(0, |r| r.end);
+        // Both kinds are this head's rows, so a digit, a click and the drawing cannot disagree
+        // about what row two is: a question's choices end in `Reply…`, a permission's ladder is
+        // its options.
         let rungs = if question {
-            rano[..cut].to_vec()
+            self.question_rows(d, w).0
         } else {
             self.ladder_rows(d, w).0
         };

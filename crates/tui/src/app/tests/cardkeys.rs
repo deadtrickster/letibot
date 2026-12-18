@@ -1463,3 +1463,100 @@ fn a_stale_live_tail_selection_does_not_take_the_arrows_from_a_permission_card()
         "the arrow moved the ladder, not a window nobody sees"
     );
 }
+
+// ──────────────── every question card with choices ends in a Reply… row ────────────────
+
+/// The model's options are never the whole card: the head adds its own last row `Reply…`, which
+/// answers in the person's own words instead of choosing an option. It is the head's row and not
+/// the model's, so it is there even when the model offered two fixed options - and the words typed
+/// under it go back as the person's own reply, never as one of the options.
+#[test]
+fn a_question_card_with_two_options_ends_with_the_heads_reply_row() {
+    let mut a = app();
+    ask(
+        &mut a,
+        1,
+        testing::asked("q1", "which branch?", &["main", "release"], ""),
+    );
+    let card = a.decision_lines(&a.open[0].clone(), 80).join("\n");
+    let at = |s: &str| {
+        card.find(s)
+            .unwrap_or_else(|| panic!("{s} missing:\n{card}"))
+    };
+    assert!(
+        at("main") < at("release") && at("release") < at("Reply…"),
+        "the reply row is the last option on the card:\n{card}"
+    );
+    assert_eq!(a.sel, 0, "the card still opens on the first choice");
+    a.key(Key::Down);
+    a.key(Key::Down);
+    assert_eq!(a.sel, 2, "the arrows walk onto the reply row");
+
+    // Choosing it with nothing typed asks for the reply rather than answering a choice.
+    assert_eq!(a.key(Key::Enter), None);
+    assert!(
+        a.notice
+            .as_deref()
+            .unwrap_or("")
+            .contains("type your reply"),
+        "{:?}",
+        a.notice
+    );
+
+    // And the words typed under it are the person's own: `free`, no option index.
+    typed(&mut a, "neither — base it on main");
+    assert_eq!(
+        a.key(Key::Enter),
+        Some(Action::AnswerQuestion {
+            req_id: "q1".into(),
+            answer: QuestionAnswer::free("neither — base it on main"),
+        })
+    );
+}
+
+/// A reply that happens to spell an offered choice is still the person's own words when it is
+/// typed under the `Reply…` row: the row says which answer the model gets back.
+#[test]
+fn the_reply_row_sends_the_words_as_the_persons_own_even_when_they_match_a_choice() {
+    let mut a = app();
+    ask(
+        &mut a,
+        1,
+        testing::asked("q1", "which branch?", &["main", "release"], ""),
+    );
+    a.key(Key::Down);
+    a.key(Key::Down);
+    assert_eq!(a.sel, 2, "the reply row is marked");
+    typed(&mut a, "release");
+    assert_eq!(
+        a.key(Key::Enter),
+        Some(Action::AnswerQuestion {
+            req_id: "q1".into(),
+            answer: QuestionAnswer::free("release"),
+        }),
+        "under the reply row the offered word is the person's reply, not option 1"
+    );
+}
+
+/// A board row's question card is the same card, so it gets the same last row and answers the row
+/// with the person's own words.
+#[test]
+fn a_todo_rows_question_card_ends_with_the_same_reply_row() {
+    let mut a = app();
+    waiting_board(&mut a);
+    a.key(Key::AltA);
+    assert_eq!(a.open[0].summary, "postgres or sqlite?");
+    let card = a.decision_lines(&a.open[0].clone(), 80).join("\n");
+    assert!(card.contains("Reply…"), "{card}");
+    a.key(Key::Down);
+    a.key(Key::Down);
+    typed(&mut a, "duckdb");
+    assert_eq!(
+        a.key(Key::Enter),
+        Some(Action::AnswerTodo {
+            content: "pick the db".into(),
+            question: "postgres or sqlite?".into(),
+            answer: QuestionAnswer::free("duckdb"),
+        })
+    );
+}

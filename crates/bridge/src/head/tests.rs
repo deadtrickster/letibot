@@ -410,6 +410,18 @@ fn a_question_is_answered_by_choice_number_words_or_abstention() {
         "{refused}"
     );
 }
+
+/// The bridge's `free:<words>` is the same answer the TUI's `Reply…` row sends: the person's own
+/// words in `free`, no option index, so the model reads one free reply whichever head carried it.
+#[test]
+fn a_free_reply_is_the_same_answer_from_the_bridge_as_from_the_cards_reply_row() {
+    let choices = vec!["Lift it".to_string(), "Stop".to_string()];
+    let bridge = question_answer("free:neither", None, &choices).expect("typed words");
+    let head = letibot_sessionlog::question::QuestionAnswer::free("neither");
+    assert_eq!(bridge, head);
+    assert_eq!(bridge.option, None, "not one of the options: {bridge:?}");
+    assert_eq!(bridge.free.as_deref(), Some("neither"));
+}
 use letibot_sessionlog::testing;
 use letibot_transcript::Backgrounding;
 

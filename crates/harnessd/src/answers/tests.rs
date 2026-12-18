@@ -593,6 +593,69 @@ fn an_abstention_is_an_answer_that_reaches_the_tool_as_one() {
     );
 }
 
+/// A free reply travels the whole way as the person's own words: the card's `Reply…` row and the
+/// bridge's `free:<words>` send the same frame, the questioner gets it as `free` with no option,
+/// and the log says what they said - never one of the options the model offered.
+#[test]
+fn a_free_reply_reaches_the_questioner_as_the_persons_own_words() {
+    let hub = Hub::new("s");
+    let answers = Arc::new(Answers::new());
+    hub.set_answer_sink(answers.clone());
+    let head = hub.attach("tui", "deadtrickster", Caps::default(), 0);
+    let budget = Duration::from_secs(10);
+    let q = a_question();
+    let asker = HeadQuestioner::new(hub.clone(), answers.clone()).with_budget(budget);
+
+    let hub2 = hub.clone();
+    let head_id = head.head_id.clone();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop2 = stop.clone();
+    let answerer = std::thread::spawn(move || {
+        while !stop2.load(std::sync::atomic::Ordering::SeqCst) {
+            let open = hub2.snapshot().open_decisions;
+            if let Some(d) = open.first() {
+                hub2.submit(
+                    &head_id,
+                    "c1",
+                    0,
+                    letibot_sessionlog::hub::CommandKind::Answer {
+                        req_id: d.req_id.clone(),
+                        reply: Reply::Question(letibot_sessionlog::question::QuestionAnswer::free(
+                            "neither — split it",
+                        )),
+                    },
+                );
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        false
+    });
+
+    let got = asker.ask(&q);
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(answerer.join().unwrap(), "the head never got the question");
+
+    let (a, by) = got.expect("words of their own are an answer");
+    assert_eq!(
+        a,
+        QuestionAnswer::free("neither — split it"),
+        "not one of the options: {a:?}"
+    );
+    assert_eq!(by, "deadtrickster");
+    let settled = hub
+        .snapshot()
+        .settled_decisions
+        .into_iter()
+        .next()
+        .expect("the reply is on the log");
+    assert!(
+        settled.basis.contains("and said: neither — split it"),
+        "the model reads the person's own words: {}",
+        settled.basis
+    );
+}
+
 /// No head, and it refuses by name rather than waiting out a deadline: the ask must not hang
 /// and must not invent an answer. Measured, because a refusal that took the budget would pass
 /// a test that only looked at the error.

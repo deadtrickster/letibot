@@ -419,7 +419,7 @@ impl App {
         // A snapshot can replace the open set wholesale; the highlight is reset only if the
         // front card changed (`App::sync_front`), and kept in range here when it did not.
         if let Some(d) = self.open.first() {
-            self.sel = self.sel.min(decision_rows(d).saturating_sub(1));
+            self.sel = self.sel.min(card_rows(d).saturating_sub(1));
         }
         // A permission settles on the call it gated, so it rides the call's card rather than the
         // note list; a question has no call to ride and stays a note. The live arm makes the same
