@@ -64,9 +64,23 @@ pub(crate) enum RowClass {
     Speech,
     /// The model working: reasoning, and tool calls.
     Activity,
+    /// A run's fold marker: the thinking row that stands for the rows a fold hides.
+    Marker,
     /// Anything else - a system row, a segment mark, an announcement with no
     /// body yet.
     Other,
+}
+
+/// Whether a blank row stands between a row of `prev` and a row of `next`: a fold marker (the
+/// thinking row) always takes one on each side, whatever touches it; otherwise air belongs where
+/// the kind changes, never between two activity rows.
+pub(crate) fn gap_before(prev: Option<RowClass>, next: RowClass) -> bool {
+    let Some(prev) = prev else {
+        return false;
+    };
+    prev == RowClass::Marker
+        || next == RowClass::Marker
+        || !(prev == RowClass::Activity && next == RowClass::Activity)
 }
 
 /// Rows an open payload window leaves for everything else on the screen: the header, the row's own

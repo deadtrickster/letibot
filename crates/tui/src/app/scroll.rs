@@ -2,13 +2,12 @@
 //! following the bottom, and filling backwards when the reader scrolls past what was drawn.
 
 use super::*;
-use crate::ui::render::{RenderConfig, visible_width};
+use crate::ui::render::RenderConfig;
 use letibot_sessionlog::view::{CallState, SnapshotItem, TurnState, Warned};
 use letibot_transcript::{TranscriptItem, UserPart};
 
-/// One row the backward walk built: its index, its class, its lines, the marker it introduced,
-/// and whether that marker joins the prose above rather than standing alone.
-type Built = (usize, RowClass, Vec<String>, Option<Marker>, bool);
+/// One row the backward walk built: its index, its class, and its lines.
+type Built = (usize, RowClass, Vec<String>);
 
 impl App {
     /// Throw the rendered history away; it is rebuilt from `items` and `notes` on the next frame.
@@ -227,9 +226,8 @@ impl App {
             .as_ref()
             .map(|t| t.turn_rows.iter().cloned().collect())
             .unwrap_or_default();
-        // `(row, class, lines, marker, joinable)`: the block is prepended to the history, so the
-        // records must be made here. `joinable` rides along because the assembly loop has only the
-        // row index and the class, and a marker that joins must not have the separator's blank.
+        // `(row, class, lines)`: the block is prepended to the history, so the records must be made
+        // here.
         let mut built: Vec<Built> = Vec::new();
         // Read once, before the loop: the walk needs it per row and recomputing it there
         // would be a scan of `items` for every row drawn.
@@ -256,10 +254,7 @@ impl App {
         let held = self.held_line().min(self.hist_lines.len());
         let covered = |built: &[Built]| {
             self.hist_lines.len().saturating_sub(held)
-                + built
-                    .iter()
-                    .map(|(_, _, l, _, _)| l.len() + 1)
-                    .sum::<usize>()
+                + built.iter().map(|(_, _, l)| l.len() + 1).sum::<usize>()
         };
         // The row condition is `Option`al on purpose: `k > stop_row` with 0 for "no row" is true for
         // every `k > 0`, so `None` is the lines-only walk. The work in flight is counted here too, since
@@ -280,15 +275,8 @@ impl App {
         // row and this walk renders the newest first. Continuing costs one predicate per row, and the rows
         // draw no lines.
         let mut carry = false;
-        // `need_speaker`: a marker with nothing drawn beside it yet. The join depends on where the line budget
-        // stopped, so the walk renders one more row rather than let the same transcript join or not depending
-        // on how far somebody had scrolled.
-        let mut need_speaker = false;
         loop {
-            let enough = covered(&built) >= want
-                && stop_row.is_none_or(|r| k <= r)
-                && !carry
-                && !need_speaker;
+            let enough = covered(&built) >= want && stop_row.is_none_or(|r| k <= r) && !carry;
             if k == 0 || enough {
                 break;
             }
@@ -339,7 +327,6 @@ impl App {
             // the toggle that closes it again. The two walks keep the same three states.
             let unseen = unseen_run_at(&runs, live, k);
             carry = unseen.is_some_and(|(start, _)| start < k);
-            let joinable = unseen.is_some_and(|(start, _)| run_continues_prose(&self.items, start));
             // A row of an OPEN run draws itself under that header, and a row the click's kind
             // skips draws nothing. A CLOSED run's rows are not lexed at all.
             let skipped = open_run && crate::app::runclick::run_skips(self.lift, &self.items[k]);
@@ -449,14 +436,7 @@ impl App {
                             .painted(&cfg),
                     ];
                     rows.extend(body);
-                    (
-                        if open_run {
-                            body_class
-                        } else {
-                            RowClass::Activity
-                        },
-                        rows,
-                    )
+                    (RowClass::Marker, rows)
                 }
                 // A row of an open run - its header was drawn at the run's first row - and a row
                 // of a closed one, which draws nothing.
@@ -464,11 +444,7 @@ impl App {
                 None => (body_class, body),
             };
             if !rows.iter().all(|l| l.trim().is_empty()) {
-                // A marker about to be the top of the block needs the row above it, or it cannot join. Only
-                // when the marker will be glued, since fetching a sentence for a lone marker puts a row on the
-                // screen the budget did not ask for.
-                need_speaker = marker.is_some() && joinable;
-                built.push((k, class, rows, marker, joinable));
+                built.push((k, class, rows));
             }
         }
         let rendered = self.hist_floor - k;
@@ -478,37 +454,8 @@ impl App {
             let mut block: Vec<String> = Vec::new();
             let mut fresh: Vec<Span> = Vec::new();
             let mut prev: Option<RowClass> = None;
-            for (row, class, rows, marker, joinable) in built.iter().rev() {
-                // The marker, glued into the sentence it continues: forward order exists only in this loop and
-                // `prev` is the row just above. A line that cannot hold the counts leaves the marker standing
-                // alone, which still hugs rather than starting a row.
-                if let Some(m) = marker
-                    && *joinable
-                    && prev == Some(RowClass::Speech)
-                    && let Some(at) = block.iter().rposition(|l| !l.trim().is_empty())
-                {
-                    let joined = format!("{} {}", block[at].trim_end(), m.painted(&cfg));
-                    if visible_width(&joined) <= cfg.width {
-                        block[at] = joined;
-                        // The rows the marker stands over still go in: the header went onto the sentence above,
-                        // so the row's own lines are the whole of what an open run shows under its marker.
-                        if rows.len() > 1 {
-                            fresh.push(Span {
-                                row: *row,
-                                at: block.len(),
-                                lines: rows.len() - 1,
-                                class: *class,
-                            });
-                            block.extend(rows[1..].iter().cloned());
-                            prev = Some(*class);
-                        }
-                        continue;
-                    }
-                }
-                let pack = prev == Some(RowClass::Activity) && *class == RowClass::Activity;
-                // A marker that stands alone keeps the air prose gets - which is what the
-                // operator asked for after their own message. Only a JOINED marker loses it.
-                if !block.is_empty() && !pack && (marker.is_none() || !*joinable) {
+            for (row, class, rows) in built.iter().rev() {
+                if gap_before(prev, *class) {
                     block.push(String::new());
                 }
                 // The span, before the lines go in. `block` is in forward row order
@@ -523,19 +470,12 @@ impl App {
                 prev = Some(*class);
             }
             // And one at the seam: the row this block now precedes is the old head.
-            if !self.hist_lines.is_empty() {
-                let pack = self.hist_first_class == Some(RowClass::Activity)
-                    && built.last().map(|(_, c, _, _, _)| *c) == Some(RowClass::Activity);
-                // The marker keeps its sentence across the seam too: a fill prepends older rows, and a marker
-                // at the top of the old buffer continues prose that is in the new block, so the blank goes.
-                let tight = built
-                    .last()
-                    .is_some_and(|(_, _, _, m, joinable)| m.is_some() && *joinable);
-                if !pack && !tight {
-                    block.push(String::new());
-                }
+            if !self.hist_lines.is_empty()
+                && gap_before(prev, self.hist_first_class.unwrap_or(RowClass::Other))
+            {
+                block.push(String::new());
             }
-            let first = built.last().map(|(_, c, _, _, _)| *c);
+            let first = built.last().map(|(_, c, _)| *c);
             // Every recorded line offset moves down by what was prepended, which is why the anchor is a row
             // and not a line number: a line index would creep on every fill.
             let shifted = block.len();

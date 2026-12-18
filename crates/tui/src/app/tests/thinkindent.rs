@@ -111,13 +111,115 @@ fn a_thought_between_two_cards_is_drawn_at_the_card_indent() {
         "the marker is not a card row: {line:?}\n{}",
         screen.join("\n")
     );
-    // And the group is not split: no blank line on either side of it.
+    // The thinking row takes one blank line on each side, whatever touches it.
     let at = screen.iter().position(|l| cells(l) == line).unwrap();
     assert!(
-        !cells(&screen[at - 1]).trim().is_empty() && !cells(&screen[at + 1]).trim().is_empty(),
-        "the marker broke the group:\n{}",
+        cells(&screen[at - 1]).trim().is_empty() && cells(&screen[at + 1]).trim().is_empty(),
+        "the thinking row has no gap on each side:\n{}",
         screen.join("\n")
     );
+}
+
+/// A notice row drawn as `session · notice · …`.
+fn a_notice_row() -> TranscriptItem {
+    TranscriptItem::Notice {
+        kind: letibot_transcript::NoticeKind::Monitor,
+        text: "A sentence no reader knows; it goes on.".into(),
+        facts: None,
+    }
+}
+
+/// A notice from another session, drawn as `session · agent …`.
+fn an_agent_row() -> TranscriptItem {
+    TranscriptItem::Notice {
+        kind: letibot_transcript::NoticeKind::Monitor,
+        text: "message from session `peer`: hello from another session".into(),
+        facts: None,
+    }
+}
+
+/// A hidden thought between `before` and `after`, so the marker stands in the conversation and
+/// the rows on either side can be checked.
+fn thought_between(
+    before: TranscriptItem,
+    before_kind: &str,
+    after: TranscriptItem,
+    after_kind: &str,
+) -> App {
+    let mut a = app();
+    session(&mut a);
+    shell_row(&mut a, 1, "s.0", before_kind, before);
+    shell_row(&mut a, 3, "s.1", "reasoning", thought());
+    shell_row(&mut a, 5, "s.2", after_kind, after);
+    a.visibility = Visibility::of(Profile::NORMAL);
+    a.invalidate_history();
+    a
+}
+
+/// A hidden thought between `before` and a visible sentence.
+fn thought_after(before: TranscriptItem, kind: &str) -> App {
+    thought_between(before, kind, said("after the thought.", &[]), "assistant")
+}
+
+/// The thinking row has ONE blank line before it and one after it, whichever kind of row
+/// precedes or follows it. The form is left to its own tests.
+fn assert_thinking_row_has_a_gap_front_and_back(a: &mut App, what: &str) {
+    let screen: Vec<String> = a.screen(100, 30).iter().map(|l| cells(l)).collect();
+    let at = screen
+        .iter()
+        .position(|l| l.contains("thinking line"))
+        .unwrap_or_else(|| panic!("{what}: no thinking row:\n{}", screen.join("\n")));
+    assert!(
+        at > 0 && screen[at - 1].trim().is_empty(),
+        "{what}: no blank line before the thinking row:\n{}",
+        screen.join("\n")
+    );
+    assert!(
+        at + 1 < screen.len() && screen[at + 1].trim().is_empty(),
+        "{what}: no blank line after the thinking row:\n{}",
+        screen.join("\n")
+    );
+}
+
+#[test]
+fn a_thinking_row_after_a_tool_row_has_a_gap_each_side() {
+    let mut a = thought_after(result("c0"), "tool_result");
+    assert_thinking_row_has_a_gap_front_and_back(&mut a, "after a tool row");
+}
+
+#[test]
+fn a_thinking_row_after_a_notice_has_a_gap_each_side() {
+    let mut a = thought_after(a_notice_row(), "notice");
+    assert_thinking_row_has_a_gap_front_and_back(&mut a, "after a notice row");
+}
+
+#[test]
+fn a_thinking_row_after_an_agent_row_has_a_gap_each_side() {
+    let mut a = thought_after(an_agent_row(), "notice");
+    assert_thinking_row_has_a_gap_front_and_back(&mut a, "after an agent row");
+}
+
+#[test]
+fn a_thinking_row_after_an_assistant_row_has_a_gap_each_side() {
+    let mut a = thought_after(said("Before the thought:", &[]), "assistant");
+    assert_thinking_row_has_a_gap_front_and_back(&mut a, "after an assistant row");
+}
+
+#[test]
+fn a_thinking_row_has_a_gap_each_side_whatever_follows_it() {
+    for (what, item, kind) in [
+        ("a tool row", result("c0"), "tool_result"),
+        ("a notice row", a_notice_row(), "notice"),
+        ("an agent row", an_agent_row(), "notice"),
+        (
+            "an assistant row",
+            said("After the thought.", &[]),
+            "assistant",
+        ),
+    ] {
+        let mut a = thought_between(said("Before the thought:", &[]), "assistant", item, kind);
+        assert_thinking_row_has_a_gap_front_and_back(&mut a, &format!("before {what}"));
+    }
 }
 
 #[test]

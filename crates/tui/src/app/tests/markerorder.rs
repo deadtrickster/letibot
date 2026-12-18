@@ -98,9 +98,17 @@ fn work_after_a_reply_is_drawn_below_it_and_not_folded_into_the_run_above() {
     let text = screen.join("\n");
     let reply = line_of(&screen, "here is what I found:");
     let above = line_of(&screen, "Looking:");
+    let marker = screen
+        .iter()
+        .position(|l| l.contains("[1 tool call]"))
+        .unwrap_or_else(|| panic!("the marker above is missing:\n{text}"));
     assert!(
-        screen[above].contains("[1 tool call]"),
-        "the marker above keeps its own one call:\n{text}"
+        marker > above && marker < reply,
+        "the marker above keeps its own one call on a row of its own:\n{text}"
+    );
+    assert!(
+        screen[marker - 1].trim().is_empty() && screen[marker + 1].trim().is_empty(),
+        "the marker above has no blank line each side:\n{text}"
     );
     let live = screen
         .iter()

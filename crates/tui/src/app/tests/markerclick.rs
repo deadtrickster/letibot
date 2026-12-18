@@ -349,11 +349,15 @@ fn a_click_that_opens_a_run_leaves_no_light_on_what_it_opened() {
     a.key(Key::Click { x: x + 1, y });
     let open = a.screen(200, 40);
     let (mx, marker) = find(&open, "thinking lines");
-    assert!(
-        !open[y as usize].contains("\x1b[22m"),
-        "the row the pointer was left on is lit, and nothing there is clickable: {:?}",
-        open[y as usize]
-    );
+    for (i, l) in open.iter().enumerate() {
+        if i == marker as usize {
+            continue;
+        }
+        assert!(
+            !l.contains("\x1b[22m"),
+            "row {i} is lit after the click, and nothing there is clickable: {l:?}"
+        );
+    }
     // The marker, drawn again as the header of the rows the click lifted: the one row a light may be.
     a.key(Key::Hover {
         x: mx + 1,

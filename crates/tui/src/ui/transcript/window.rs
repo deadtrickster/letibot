@@ -265,10 +265,9 @@ impl App {
         // The budget `release_below` set is spent by the walk that used it, and no other frame's.
         self.walk_ahead = usize::MAX;
 
-        // A marker with no row joins the model's prose above it, decided here because the pane pushes it while
-        // `hist_lines` is lent to the frame. `walk_carried_live`: the walk already folded the in-flight counts
-        // into this turn's run, so a marker here would be a second one. A run a compaction note stands for drew
-        // none, so the counts stay the pane's own.
+        // `walk_carried_live`: the walk already folded the in-flight counts into this turn's run, so a
+        // marker here would be a second one. A run a compaction note stands for drew none, so the counts
+        // stay the pane's own.
         let runs = RunIndex::of(
             &self.items,
             self.visibility,
@@ -1191,11 +1190,6 @@ impl App {
                 // The marker is drawn whether the run is open or not: an open run's marker is the header of the
                 // rows it lifted, its clauses are the toggle that puts it back, and the hint bar names the key.
                 let unseen = unseen_run_at(&runs, live, *hist_upto);
-                // No blank line in front of a marker: it continues the sentence above it, so the separator's
-                // blank, which says *a new kind of thing starts here*, is the opposite of what it means. See
-                // [`hidden_run_marker`].
-                let joinable = unseen.is_some_and(|(start, _)| run_continues_prose(items, start));
-                let tight = unseen.is_some() && joinable;
                 // A row of an OPEN run draws itself under that header, and a row the click's
                 // kind skips draws nothing (that is what `run_skips` is for). A CLOSED run's rows
                 // are not lexed at all, which is the whole point of the marker.
@@ -1316,12 +1310,9 @@ impl App {
                             live_here,
                             think,
                         );
-                        // Glued to the sentence it continues when there is one: the last drawn row is
-                        // [`RowClass::Speech`] and the joined line still fits the frame. Otherwise it stands alone,
-                        // which is the honest degradation. NEVER at the foot, where the frame keeps a row of
-                        // its own for the counts: a join puts them wherever that line ended - measured,
-                        // `[21 thinking lines]` at column 80 of a 160-column pane, floating mid-screen, and
-                        // on a picture's own row when the reply ended in one.
+                        // The marker is a row of its own with one blank line on each side, whatever
+                        // precedes or follows it. NEVER at the foot, where the frame keeps a row of its
+                        // own for the counts.
                         let painted = marker.painted(cfg);
                         // Is this run the conversation's FOOT - nothing drawn under it, at the rung that
                         // hides the working? Then its marker's row is the air the reply ends with, which
@@ -1341,76 +1332,19 @@ impl App {
                         if at_the_foot {
                             self.foot_run = Some(start);
                         }
-                        // The join is for a run inside the conversation: the counts continue the
-                        // sentence above them and the line they join keeps its place. At the foot the
-                        // frame keeps a ROW for them instead, so there is nothing to glue to.
                         // A row announced with no body yet counts nothing, and `[]` says nothing.
                         let says_nothing = marker.counts.clauses().is_empty();
-                        let joins = joinable
-                            && !at_the_foot
-                            && !says_nothing
-                            && *hist_class == Some(RowClass::Speech);
-                        let joined = if joins {
-                            hist_lines
-                                .iter()
-                                .rposition(|l| !l.trim().is_empty())
-                                // Idempotent: a line that already carries this marker is the one
-                                // this head joined on an earlier frame, and a second copy of it
-                                // would count the same run twice.
-                                .map(|at| {
-                                    let base = hist_lines[at].trim_end();
-                                    if base.ends_with(painted.as_str()) {
-                                        base.to_string()
-                                    } else {
-                                        format!("{base} {painted}")
-                                    }
-                                })
-                                .filter(|l| visible_width(l) <= cfg.width)
+                        if at_the_foot {
+                            (body_class, body)
+                        } else if says_nothing && !open_run {
+                            self.foot_run = None;
+                            (body_class, body)
                         } else {
-                            None
-                        };
-                        match joined {
-                            Some(line) => {
-                                // Glued to the sentence it continues, which is a line the row already
-                                // has: the foot owes nothing of its own for this run.
-                                self.foot_run = None;
-                                let at = hist_lines
-                                    .iter()
-                                    .rposition(|l| !l.trim().is_empty())
-                                    .expect("the joined line came from one");
-                                hist_lines[at] = line;
-                                // The header went onto the sentence above; the rows it
-                                // stands over still go in below it.
-                                (
-                                    if open_run {
-                                        body_class
-                                    } else {
-                                        RowClass::Other
-                                    },
-                                    body,
-                                )
-                            }
-                            None => {
-                                if at_the_foot {
-                                    (body_class, body)
-                                } else if says_nothing && !open_run {
-                                    self.foot_run = None;
-                                    (body_class, body)
-                                } else {
-                                    // A line of its own: it is not the foot's, so the foot stops owing it.
-                                    self.foot_run = None;
-                                    let mut rows = vec![painted];
-                                    rows.extend(body);
-                                    (
-                                        if open_run {
-                                            body_class
-                                        } else {
-                                            RowClass::Activity
-                                        },
-                                        rows,
-                                    )
-                                }
-                            }
+                            // A line of its own: it is not the foot's, so the foot stops owing it.
+                            self.foot_run = None;
+                            let mut rows = vec![painted];
+                            rows.extend(body);
+                            (RowClass::Marker, rows)
                         }
                     }
                     // A row of an open run - its header was drawn at the run's first row - and
@@ -1423,12 +1357,7 @@ impl App {
                 // no visible text and its calls are drawn by their own result rows, and paying two blanks for it
                 // puts a hole in the transcript.
                 if !rows.iter().all(|l| l.trim().is_empty()) {
-                    // Air where the kind changes and not between every pair of rows: two tool cards in a row read
-                    // as one block, and a blank between them spends a third of the vertical budget separating what
-                    // a glyph already separates.
-                    let pack =
-                        *hist_class == Some(RowClass::Activity) && class == RowClass::Activity;
-                    if !hist_lines.is_empty() && !pack && !tight {
+                    if !hist_lines.is_empty() && gap_before(*hist_class, class) {
                         hist_lines.push(String::new());
                     }
                     if hist_first_class.is_none() {

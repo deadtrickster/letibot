@@ -6945,7 +6945,7 @@ fn a_retired_compaction_note_gives_the_fold_summary_its_marker_back() {
 }
 
 #[test]
-fn the_marker_reads_as_one_paragraph() {
+fn the_marker_stands_in_its_own_row_with_air_each_side() {
     let mut a = app();
     a.apply(hello(
         "s",
@@ -7025,27 +7025,33 @@ fn the_marker_reads_as_one_paragraph() {
     };
     let prose = at("this has to give:");
     let report = at("and that is what it says.");
-    // The marker is on the sentence's own line, which is the exemplar: it is punctuation inside a sentence, so
-    // there is no second line to find and nothing that could be mistaken for a row.
-    assert!(
-        lines[prose]
-            .trim_end()
-            .ends_with("this has to give: [1 tool call]"),
-        "the counts are not the end of the sentence that points at the work: {:?}",
-        lines[prose]
-    );
-    // And the report is the paragraph after it, with the air prose gets - the marker
-    // is the model's own working and this is the model speaking again. That air is also
-    // the economy: the conclusion is a neighbour the marker never has to state.
+    let marker = at("[1 tool call]");
+    // The thinking row is a row of its own, one blank line under the prose and one above the
+    // report, whichever kind of row touches it: the counts keep their bracket form.
     assert_eq!(
-        report,
+        marker,
         prose + 2,
-        "the report is not the next paragraph:\n{}",
+        "the counts do not open their own row under the prose's air:\n{}",
         screen.join("\n")
     );
     assert!(
         lines[prose + 1].is_empty(),
         "paragraphs of prose are separated by a blank line: {lines:?}"
+    );
+    assert!(
+        lines[marker].trim_start().starts_with("[1 tool call]"),
+        "the counts are not the first thing on their own row: {:?}",
+        lines[marker]
+    );
+    assert_eq!(
+        report,
+        marker + 2,
+        "the report is not the paragraph after the marker's air:\n{}",
+        screen.join("\n")
+    );
+    assert!(
+        lines[marker + 1].is_empty(),
+        "there is no blank line after the thinking row: {lines:?}"
     );
 }
 

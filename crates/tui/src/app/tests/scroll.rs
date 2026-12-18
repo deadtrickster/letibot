@@ -2242,11 +2242,11 @@ fn the_claiming_walk_keeps_the_entries_the_rows_are_not_drawing() {
     );
 }
 
-/// The marker joins the prose even when the tail walk rendered it first: `fill_backward` renders the newest
-/// rows first and stops on a line budget, so it reached the marker, broke, and never built the narration
-/// above it - which was drawn as a row of its own with the colon dangling. Asserted through the tail path.
+/// The marker takes its own row with a blank line on each side even when the tail walk renders it
+/// first: `fill_backward` renders newest rows first, so the marker lands before the narration above
+/// it, and the two must not be glued.
 #[test]
-fn the_marker_joins_the_prose_the_tail_walk_rendered_before_it() {
+fn the_marker_takes_its_own_row_when_the_tail_walk_renders_it_first() {
     let mut a = app();
     a.apply(hello(
         "s",
@@ -2325,25 +2325,48 @@ fn the_marker_joins_the_prose_the_tail_walk_rendered_before_it() {
         )));
     }
     a.visibility = Visibility::of(Profile::CONVERSATION);
-    // The tail path, with the fill's budget already satisfied: `fill_backward(1)` is the fill made for a
+    // The tail path, with the fill's budget already satisfied: `walk_limit = 1` is the walk made for a
     // reader one line short, so the walk stops the moment it has a line, which is the marker's own.
     a.walk_limit = 1;
     let _ = a.screen(120, 24);
     // The reader-one-line-short state, set exactly: the floor is up at the end of the session, the buffer
-    // is empty, and the fill is asked for one line.
+    // is empty, and the fill is asked for enough to reach the narration above the marker too.
     a.hist_floor = a.items.len();
     a.hist_upto = a.items.len();
     a.hist_lines.clear();
     a.spans.clear();
-    a.fill_backward(1);
-    let screen = a.screen(120, 24).join("\n");
-    let line = screen
-        .lines()
-        .find(|l| l.contains("First the helpers:"))
-        .unwrap_or_else(|| panic!("the narration is not on the screen:\n{screen}"));
+    a.foot_run = None;
+    a.fill_backward(3);
+    let screen = a.screen(120, 24);
+    let lines: Vec<&str> = screen.iter().map(String::as_str).collect();
+    let narration = lines
+        .iter()
+        .position(|l| l.contains("First the helpers:"))
+        .unwrap_or_else(|| panic!("the narration is not on the screen:\n{}", screen.join("\n")));
+    let marker = lines
+        .iter()
+        .position(|l| l.contains("[8 tool calls]"))
+        .unwrap_or_else(|| panic!("the marker is not on the screen:\n{}", screen.join("\n")));
     assert!(
-        line.trim_end().ends_with("helpers: [8 tool calls]"),
-        "the marker did not join the sentence above it:\n{screen}"
+        !lines[narration].contains("[8 tool calls]"),
+        "the marker is glued to the sentence above it:\n{}",
+        screen.join("\n")
+    );
+    assert_eq!(
+        marker,
+        narration + 2,
+        "the marker is not on its own row under the narration's air:\n{}",
+        screen.join("\n")
+    );
+    assert!(
+        lines[narration + 1].trim().is_empty() && lines[marker - 1].trim().is_empty(),
+        "the marker has no blank line before it:\n{}",
+        screen.join("\n")
+    );
+    assert!(
+        lines[marker + 1].trim().is_empty(),
+        "the marker has no blank line after it:\n{}",
+        screen.join("\n")
     );
 }
 
