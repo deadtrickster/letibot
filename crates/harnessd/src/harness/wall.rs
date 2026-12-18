@@ -1347,8 +1347,12 @@ impl Harness {
             Some(self.skills.as_ref()),
             declared.as_deref(),
         );
+        // An operator's own prompt (`--system`, no seat overlay) carries every section inline at
+        // open, so its late tier is the notes listing alone (R602) - the same text `open` seats.
+        let Some(overlay) = self.cfg.seat_overlay.clone() else {
+            return notes.late.unwrap_or_default();
+        };
         let seat = self.cfg.seat_facts.clone().unwrap_or_default();
-        let overlay = self.cfg.seat_overlay.clone().unwrap_or_default();
         self.cfg.late_system_for(
             &seat,
             &overlay,
