@@ -2964,7 +2964,10 @@ impl Harness {
                 let after = ok.items.len() + ok.steering_applied.len();
                 match rows.len().checked_sub(after) {
                     Some(0) => self.session.prompt_prefix_len() as u64,
-                    Some(n) => u64::from(rows[n - 1].end()),
+                    // Row offsets are ledger-space; the anchor is prompt-space (R602/R614).
+                    Some(n) => {
+                        u64::from(rows[n - 1].end()) + self.session.late_tokens().len() as u64
+                    }
                     None => self.session.prompt_len() as u64,
                 }
             };
@@ -3008,6 +3011,7 @@ impl Harness {
                         &self.session.ledger,
                         &self.session.items,
                         rendered_at,
+                        self.session.late_tokens().len() as u64,
                         ok.metrics.prompt_tokens,
                         self.provider.is_some(),
                         echoed,

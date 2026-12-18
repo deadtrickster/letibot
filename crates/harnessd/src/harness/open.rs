@@ -4712,7 +4712,7 @@ impl Harness {
             && let Some(store) = &store
             && let Ok(Some(row)) = store.session(&cfg.session_id)
             && let Some((ledger, provider)) =
-                recovered_scale(row.context_tokens, row.context_ledger, session.ledger.len())
+                recovered_scale(row.context_tokens, row.context_ledger, session.prompt_len())
         {
             cfg.ledger_scale = Some((ledger, provider));
             wall_anchor = Some(WallAnchor {
@@ -4724,6 +4724,7 @@ impl Harness {
                     &session.ledger,
                     &session.items,
                     ledger,
+                    session.late_tokens().len() as u64,
                     provider,
                     true,
                     !tool_names(&prefix.tools_json).is_empty(),
@@ -4740,7 +4741,7 @@ impl Harness {
             && row.context_tokens.is_some()
         {
             let estimate =
-                crate::config::estimated_before_a_scale(None, session.ledger.len() as u64, true);
+                crate::config::estimated_before_a_scale(None, session.prompt_len() as u64, true);
             let _ = store.set_context(&cfg.session_id, Some(estimate), None, None);
         }
         // Fill the harness view's slot, now that there is something to disclose: the tool was registered before the

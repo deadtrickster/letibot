@@ -2124,11 +2124,14 @@ impl Harness {
     fn restate_footprint(&self) {
         self.footprint_gauges
             .set_ceiling(crate::footprint::ceiling_for(self.cfg.context_window));
+        // The late tier's tokens are part of the prompt (R602/R614) though not of the ledger's
+        // region, so the token count and the bytes both add them or the gauge and the ledger disagree.
+        let late = self.session.late_tokens();
         self.footprint_gauges.restate(
             self.session.items.len(),
             self.session.items.iter().map(|i| i.bytes()).sum(),
-            self.session.ledger.region().bytes(),
-            self.session.ledger.len(),
+            self.session.ledger.region().bytes() + std::mem::size_of_val(late),
+            self.session.prompt_len(),
         );
     }
 

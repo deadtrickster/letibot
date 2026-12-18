@@ -557,6 +557,7 @@ impl Harness {
             &self.session.transcript_id,
             &self.session.ledger,
             &self.session.items,
+            self.session.late_tokens().len() as u64,
             self.provider.is_some(),
             self.echoes_reasoning(),
         );
@@ -3144,7 +3145,7 @@ impl Harness {
             && outcome.summary.is_empty()
             && tail_split.is_none()
             && tail_items.len() == self.session.items.len();
-        let prefix_before = self.session.ledger.prefix_tokens().len() as i64;
+        let prefix_before = self.session.prompt_prefix_len() as i64;
         // The prefix the FORK opens under, which is the caller's choice and not always this session's: a
         // compaction keeps the one the conversation speaks under, and a re-seat exists to hand in a different one.
         // Cloned rather than borrowed, since `persist` needs `&mut self`.
@@ -3358,7 +3359,7 @@ impl Harness {
         self.reconcile(&mut sink, &body);
         // The stored context size describes the old conversation, which this fork replaced.
         // A verbatim fork keeps its count and moves its ledger anchor; any other fork has nothing measured on its new base. The ratio is not about the old conversation, so it rides the fork.
-        let prefix_delta = self.session.ledger.prefix_tokens().len() as i64 - prefix_before;
+        let prefix_delta = self.session.prompt_prefix_len() as i64 - prefix_before;
         let kept = self.store.as_ref().and_then(|store| {
             if verbatim {
                 store
@@ -3469,12 +3470,14 @@ impl Harness {
             return None;
         }
         let ledger = &self.session.ledger;
-        let prefix = u64::from(ledger.prefix_len());
+        let late = self.session.late_tokens().len() as u64;
+        let prefix = u64::from(ledger.prefix_len()) + late;
         let base = prefix
             + sent_since(
                 ledger,
                 &self.session.items,
                 prefix,
+                late,
                 self.provider.is_some(),
                 self.echoes_reasoning(),
             );
@@ -3974,31 +3977,35 @@ impl WallAnchor {
     }
 }
 
-/// The sent-sized ledger tokens between two row boundaries, `[from, to)` - see
+/// The sent-sized prompt tokens between two row boundaries, `[from, to)` - see
 /// [`sent_since`].
 fn sent_between(
     ledger: &letibot_tokencore::ledger::TokenLedger,
     items: &[TranscriptItem],
     from: u64,
     to: u64,
+    late: u64,
     metered: bool,
     echo_reasoning: bool,
 ) -> u64 {
-    sent_since(ledger, items, from, metered, echo_reasoning).saturating_sub(sent_since(
+    sent_since(ledger, items, from, late, metered, echo_reasoning).saturating_sub(sent_since(
         ledger,
         items,
         to,
+        late,
         metered,
         echo_reasoning,
     ))
 }
 
-/// The measured ratio for a prompt of `ledger_at` ledger tokens counted as `provider`
-/// - `None` on a local session, where the ledger is the prompt.
+/// The measured ratio for a prompt of `ledger_at` prompt tokens counted as `provider` - `None`
+/// on a local session, where the ledger is the prompt. `late` is the size of the late block
+/// seated between the prefix and the rows (R602/R614).
 pub(crate) fn sent_scale(
     ledger: &letibot_tokencore::ledger::TokenLedger,
     items: &[TranscriptItem],
     ledger_at: u64,
+    late: u64,
     provider: u64,
     metered: bool,
     echo_reasoning: bool,
@@ -4006,8 +4013,17 @@ pub(crate) fn sent_scale(
     if !metered || provider == 0 {
         return None;
     }
-    let prefix = u64::from(ledger.prefix_len());
-    let sent = prefix + sent_between(ledger, items, prefix, ledger_at, metered, echo_reasoning);
+    let prefix = u64::from(ledger.prefix_len()) + late;
+    let sent = prefix
+        + sent_between(
+            ledger,
+            items,
+            prefix,
+            ledger_at,
+            late,
+            metered,
+            echo_reasoning,
+        );
     (sent > 0).then_some((sent, provider))
 }
 
@@ -4040,16 +4056,18 @@ impl Resident {
     }
 }
 
-/// What the ledger holds after `from` that the next request carries, in ledger tokens: the provider-sized estimate of an append.
-/// On a metered session it drops what the request omits (segment mark, unechoed reasoning); on a local one the request is the ledger. A row starting before `from` is not counted.
+/// What the prompt holds after `from` that the next request carries, in prompt tokens: the provider-sized estimate of an append.
+/// On a metered session it drops what the request omits (segment mark, unechoed reasoning); on a local one the request is the prompt. A row starting before `from` is not counted.
+/// `from` and row offsets are prompt-space: the late block sits between the prefix and the rows, so it shifts every row by `late` (R602/R614).
 fn sent_since(
     ledger: &letibot_tokencore::ledger::TokenLedger,
     items: &[TranscriptItem],
     from: u64,
+    late: u64,
     metered: bool,
     echo_reasoning: bool,
 ) -> u64 {
-    let len = ledger.len() as u64;
+    let len = ledger.len() as u64 + late;
     if !metered {
         return len.saturating_sub(from);
     }
@@ -4057,7 +4075,7 @@ fn sent_since(
         .rows()
         .iter()
         .zip(items)
-        .filter(|(row, _)| u64::from(row.tok_offset) >= from)
+        .filter(|(row, _)| u64::from(row.tok_offset) + late >= from)
         .filter(|(_, item)| match item {
             TranscriptItem::Reasoning { .. } => echo_reasoning,
             TranscriptItem::SegmentMark { .. } => false,
@@ -4089,15 +4107,17 @@ pub(crate) fn roll_resident(
     transcript_now: &str,
     ledger: &letibot_tokencore::ledger::TokenLedger,
     items: &[TranscriptItem],
+    late: u64,
     metered: bool,
     echo_reasoning: bool,
 ) -> (WallAnchor, Resident) {
-    let len = ledger.len() as u64;
+    let len = ledger.len() as u64 + late;
     if anchor.transcript == transcript_now && anchor.ledger <= len {
         let since = anchor.convert(sent_since(
             ledger,
             items,
             anchor.ledger,
+            late,
             metered,
             echo_reasoning,
         ));
@@ -4110,9 +4130,9 @@ pub(crate) fn roll_resident(
             },
         );
     }
-    let prefix = u64::from(ledger.prefix_len());
+    let prefix = u64::from(ledger.prefix_len()) + late;
     let tokens =
-        anchor.convert(prefix + sent_since(ledger, items, prefix, metered, echo_reasoning));
+        anchor.convert(prefix + sent_since(ledger, items, prefix, late, metered, echo_reasoning));
     (
         WallAnchor {
             transcript: transcript_now.to_string(),

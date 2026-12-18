@@ -439,9 +439,9 @@ pub struct Footprint {
     pub items: usize,
     /// Bytes of TEXT those rows carry - [`letibot_transcript::TranscriptItem::bytes`].
     pub items_text_bytes: usize,
-    /// Bytes the ledger's token region is mapped at, capacity and not occupancy.
+    /// Bytes the prompt's tokens hold: the ledger region's mapped capacity and the late block's.
     pub ledger_region_bytes: usize,
-    /// Tokens appended to the ledger, the stable prefix included.
+    /// Tokens the prompt holds: the stable prefix, the late block and the item rows.
     pub ledger_tokens: usize,
     /// Bytes of text the authorisation trail holds.
     pub trail_bytes: usize,
