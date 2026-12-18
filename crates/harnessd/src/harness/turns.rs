@@ -5,6 +5,7 @@ use super::*;
 use crate::harness::error::Worktree;
 use letibot_plugin::notice::Facts;
 use letibot_tokencore::store::{Watch, WatchGuard, watch_busy_waits};
+use letibot_tools::events::{ToolEvent, ToolEventSink};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -3380,10 +3381,12 @@ impl Harness {
         ssh_calls_in(&self.hub.retained(), current)
     }
 
-    /// The round's calls, each as its appended row. Adjacent reads run in a pool and every other call alone;
-    /// rows keep call order, because GLM's template sorts results by it and any other order rewrites cached bytes.
-    /// Answers the rows and whether one gave the floor back to the operator. `pub(crate)` because the pooling
-    /// is a property of this loop and its tests are elsewhere in the crate.
+    /// The round's calls, each as its appended row. Independent calls run in one pool, whatever
+    /// their access class (R617); a barrier - a write, an exclusive tool, an unknown name - runs
+    /// alone with the batches on either side of it waiting. Rows keep call order, because GLM's
+    /// template sorts results by it and any other order rewrites cached bytes. Answers the rows
+    /// and whether one gave the floor back to the operator. `pub(crate)` because the pooling is a
+    /// property of this loop and its tests are elsewhere in the crate.
     pub(crate) fn run_the_rounds_calls(
         &mut self,
         calls: &[ToolCall],
@@ -3391,6 +3394,9 @@ impl Harness {
         progress: &mut crate::progress::ProgressDetector,
     ) -> (Vec<TranscriptItem>, bool) {
         self.sync_immediate_modes();
+        // The model proposed these calls at one moment, and a call a barrier held has spent that
+        // wait before it began: the clock a foreground budget counts from (R617).
+        let proposed = Instant::now();
         // R458 (mac1 #4227): the ssh calls this session has already made, each with its
         // transcript row, so a `pgrep -f` that matches a client one of them left behind says
         // WHICH call it was (a `nohup` launcher lingers, and its argv is that call's operand).
@@ -3401,12 +3407,26 @@ impl Harness {
         // `pair_tool_calls`' answering window, so a `User` row inserted before the result makes the model read
         // *no result was recorded* beside the real one.
         let mut asked: Vec<TranscriptItem> = Vec::new();
-        for batch in self.runtime.batches(calls) {
-            let batch = &calls[batch];
+        let batches = self.runtime.batches(calls);
+        for (at, range) in batches.iter().enumerate() {
+            // A call in the next batch is waiting for this one: its row says what it waits behind
+            // rather than sitting `proposed` with no reason (R617).
+            if let Some(ahead) = calls.get(range.end - 1)
+                && let Some(waiting) = batches.get(at + 1)
+            {
+                for call in &calls[waiting.clone()] {
+                    self.tool_sink.emit(ToolEvent::Progress {
+                        turn_id: turn_id.to_string(),
+                        call_id: call.id.clone(),
+                        note: format!("queued behind {}", ahead.name),
+                    });
+                }
+            }
+            let batch = &calls[range.clone()];
             // A parent that narrowed since the last batch governs this one.
             self.follow_its_parent();
             // The slot is emptied immediately before the batch runs, so nothing an earlier call left can be read
-            // as this one's answer. A pooled batch holds only reads, and none of them fills it.
+            // as this one's answer. A pooled batch holds no writes, and none of them fills it.
             self.asked.lock().unwrap_or_else(|e| e.into_inner()).take();
             let mark = self.hub.last_settled();
             // A command file's `allowed-tools` refuses a call before it reaches the tool.
@@ -3418,21 +3438,7 @@ impl Harness {
                         .and_then(|t| t.refusal(&c.name, &c.arguments))
                 })
                 .collect();
-            let ran = if batch.len() > 1 && refused.iter().all(Option::is_none) {
-                self.runtime
-                    .invoke_pooled(turn_id, batch, &mut self.tool_sink)
-            } else {
-                let mut ran = Vec::with_capacity(batch.len());
-                for (call, why) in batch.iter().zip(refused) {
-                    let started = Instant::now();
-                    let r = match why {
-                        Some(why) => self.runtime.refuse(turn_id, call, &mut self.tool_sink, why),
-                        None => self.runtime.invoke(turn_id, call, &mut self.tool_sink),
-                    };
-                    ran.push((r, started));
-                }
-                ran
-            };
+            let ran = self.run_this_batch(turn_id, batch, &refused, proposed);
             // Settled in call order whatever order the pool finished in.
             for (call, (r, started)) in batch.iter().zip(ran) {
                 let mut item = self.settle_call(call, &r, started, progress, &mut asked);
@@ -3452,6 +3458,152 @@ impl Harness {
         results.extend(asked);
         self.hand_over_guidance(calls);
         (results, backgrounded)
+    }
+
+    /// One batch's calls, each on a thread of its own, at most `POOL_WIDTH` at once, answered in
+    /// call order. A call still running at the session's threshold - counted from the proposal,
+    /// and never one whose tool keeps its own clock (`bash`) - is moved to the background: the
+    /// round answers it `Backgrounded` and the turn goes on, while the thread's own result reaches
+    /// the model as a message when it ends (R617).
+    fn run_this_batch(
+        &mut self,
+        turn_id: &str,
+        batch: &[ToolCall],
+        refused: &[Option<String>],
+        proposed: Instant,
+    ) -> Vec<(letibot_tools::result::ToolResult, Instant)> {
+        use letibot_tools::result::ToolResult;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let width = letibot_tools::runtime::POOL_WIDTH;
+        let mut out: Vec<Option<(ToolResult, Instant)>> = (0..batch.len()).map(|_| None).collect();
+        for (chunk_at, chunk) in batch.chunks(width).enumerate() {
+            let base = chunk_at * width;
+            if chunk_at > 0 {
+                // Past the pool's width a call has no thread yet: it says what holds its slot.
+                for (offset, call) in chunk.iter().enumerate() {
+                    let ahead = batch[base - width + offset].name.as_str();
+                    self.tool_sink.emit(ToolEvent::Progress {
+                        turn_id: turn_id.to_string(),
+                        call_id: call.id.clone(),
+                        note: format!("queued behind {ahead}"),
+                    });
+                }
+            }
+            struct Pending {
+                at: usize,
+                call: ToolCall,
+                late: Arc<AtomicBool>,
+                started: Instant,
+                deadline: Option<Instant>,
+            }
+            let started = Instant::now();
+            let (tx, rx) = std::sync::mpsc::channel::<(usize, ToolResult, Instant)>();
+            let mut pending: Vec<Pending> = Vec::new();
+            for (offset, call) in chunk.iter().enumerate() {
+                let i = base + offset;
+                if let Some(why) = refused.get(i).cloned().flatten() {
+                    let r = self.runtime.refuse(turn_id, call, &mut self.tool_sink, why);
+                    out[i] = Some((r, started));
+                    continue;
+                }
+                let detachable =
+                    self.background_after.is_some() && !self.runtime.owns_its_clock(&call.name);
+                let deadline = self
+                    .background_after
+                    .filter(|_| detachable)
+                    .map(|d| proposed + d);
+                let late = Arc::new(AtomicBool::new(false));
+                let rt = Arc::clone(&self.runtime);
+                let mut sink: Box<dyn ToolEventSink + Send> = Box::new(self.tool_sink.clone());
+                let call_owned = call.clone();
+                let turn = turn_id.to_string();
+                let late_thread = Arc::clone(&late);
+                let hub = Arc::clone(&self.hub);
+                let me = self.cfg.session_id.clone();
+                let tx = tx.clone();
+                let ran_at = Instant::now();
+                self.call_pool.spawn(move || {
+                    let r = rt.invoke_from(&turn, &call_owned, sink.as_mut(), proposed);
+                    let ran_for = ran_at.elapsed();
+                    if late_thread.load(Ordering::SeqCst) {
+                        // The round answered this call with a `Backgrounded` row already: its
+                        // result reaches the model as a message now that it has ended.
+                        deliver_a_late_result(&hub, &me, &call_owned, &r, ran_for);
+                    } else {
+                        let _ = tx.send((i, r, ran_at));
+                    }
+                });
+                pending.push(Pending {
+                    at: i,
+                    call: call.clone(),
+                    late,
+                    started: ran_at,
+                    deadline,
+                });
+            }
+            drop(tx);
+            loop {
+                if pending.is_empty() {
+                    break;
+                }
+                // Whatever is past its deadline now moves to the background.
+                let now = Instant::now();
+                let overdue: Vec<usize> = pending
+                    .iter()
+                    .filter(|p| p.deadline.is_some_and(|d| d <= now))
+                    .map(|p| p.at)
+                    .collect();
+                for at in overdue {
+                    if let Some(p) = pending.iter().find(|p| p.at == at) {
+                        p.late.store(true, Ordering::SeqCst);
+                        let ran_for = now.saturating_duration_since(proposed);
+                        let r = detached_result(&p.call, ran_for);
+                        self.hub
+                            .publish(letibot_sessionlog::from_tool_event(detached_event(
+                                turn_id, &r,
+                            )));
+                        out[at] = Some((r, p.started));
+                    }
+                    pending.retain(|p| p.at != at);
+                }
+                if pending.is_empty() {
+                    break;
+                }
+                let next_deadline = pending.iter().filter_map(|p| p.deadline).min();
+                let msg = match next_deadline {
+                    Some(at) => {
+                        match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                            Ok(m) => Ok(Some(m)),
+                            // The deadline passed: the sweep above takes it next turn.
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Ok(None),
+                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(()),
+                        }
+                    }
+                    None => match rx.recv() {
+                        Ok(m) => Ok(Some(m)),
+                        Err(_) => Err(()),
+                    },
+                };
+                match msg {
+                    Ok(Some((at, r, ran_for))) => {
+                        out[at] = Some((r, ran_for));
+                        pending.retain(|p| p.at != at);
+                    }
+                    Ok(None) => {}
+                    // A thread ended without an answer: answer its call rather than hang.
+                    Err(()) => {
+                        for p in pending.drain(..) {
+                            out[p.at] = Some((no_answer_result(&p.call), Instant::now()));
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        out.into_iter()
+            .zip(batch)
+            .map(|(slot, call)| slot.unwrap_or_else(|| (no_answer_result(call), Instant::now())))
+            .collect()
     }
 
     /// One finished call made into its row: metered, the person's half of a question set aside, the
@@ -8276,6 +8428,195 @@ fn ssh_calls_in(
         }
     }
     out
+}
+
+/// What a call the round moved to the background answers with (R617): still running, with no job
+/// handle to wait on, because its result is delivered as a message once it ends.
+fn detached_result(
+    call: &ToolCall,
+    ran_for: std::time::Duration,
+) -> letibot_tools::result::ToolResult {
+    let handle = format!("call-{}", call.id);
+    let payload = format!(
+        "`{}` was still running {:.0}s after the model proposed it, so the round moved it to the \
+         background and went on. Its result is delivered to you as a message when the call ends; \
+         nothing it read or changed is lost.",
+        call.name,
+        ran_for.as_secs_f32()
+    );
+    let next = format!(
+        "wait for the message: `{handle}` is not a job, so there is no verb to read or stop it"
+    );
+    letibot_tools::result::ToolResult::new(
+        call.id.clone(),
+        call.name.clone(),
+        letibot_transcript::ToolOutcome::Backgrounded {
+            handle,
+            ran_for_ms: ran_for.as_millis() as u64,
+            how: letibot_transcript::Backgrounding::Promoted,
+            next,
+        },
+    )
+    .with_payload(payload)
+}
+
+/// The [`ToolEvent::Finished`] of a detached call. Published to the hub directly rather than through
+/// the session's sink: `JobWatchSink` watches every `Backgrounded` handle as a job, and this one
+/// names a call.
+fn detached_event(turn_id: &str, r: &letibot_tools::result::ToolResult) -> ToolEvent {
+    let rendered = r.render();
+    ToolEvent::Finished {
+        turn_id: turn_id.to_string(),
+        call_id: r.call_id.clone(),
+        outcome: r.outcome.clone(),
+        payload_digest: letibot_tools::events::payload_digest(&rendered),
+        inline_bytes: rendered.len() as u64,
+        full_bytes: rendered.len() as u64,
+        spill: None,
+        repairs: 0,
+        edits: Vec::new(),
+    }
+}
+
+/// A call whose worker thread ended without answering: an answer rather than a silence.
+fn no_answer_result(call: &ToolCall) -> letibot_tools::result::ToolResult {
+    letibot_tools::result::ToolResult::new(
+        call.id.clone(),
+        call.name.clone(),
+        letibot_transcript::ToolOutcome::Failed {
+            reason: "the call's thread ended without an answer".into(),
+        },
+    )
+    .with_payload(
+        "this call's thread ended without an answer, so this call has no result. Nothing is known \
+         about whether it ran."
+            .to_string(),
+    )
+}
+
+/// A detached call's own result, delivered to the model as a prompt of its own once it ends: the
+/// turn it came from has gone on (R617).
+fn deliver_a_late_result(
+    hub: &Arc<Hub>,
+    me: &str,
+    call: &ToolCall,
+    r: &letibot_tools::result::ToolResult,
+    ran_for: std::time::Duration,
+) {
+    let rendered = r.render();
+    let text = format!(
+        "[background call] `{}` (call {}) ended after {:.1}s in the background - it outlived the \
+         foreground threshold, so the round moved it aside and went on. Its result:\n\n{rendered}",
+        call.name,
+        call.id,
+        ran_for.as_secs_f32()
+    );
+    hub.submit_daemon(
+        format!("agent:{me}"),
+        format!("background-call-{}", call.id),
+        letibot_sessionlog::hub::CommandKind::Prompt {
+            text,
+            attachments: Vec::new(),
+            context: None,
+            from: Some(me.to_string()),
+            delivery: letibot_sessionlog::protocol::PromptDelivery::Queue,
+        },
+    );
+}
+
+/// The threads a round's calls run on, reused for the life of one harness (R617).
+///
+/// Not a fresh thread per call: a sandboxed command's parent is the THREAD that forked it, and
+/// bwrap's `--die-with-parent` (`PR_SET_PDEATHSIG`) kills the command when that thread exits. A
+/// thread that ran one `bash` call and exited took the job the call had just backgrounded with it,
+/// as a SIGKILL no layer of this tree had sent. A worker lives until the harness is dropped, so the
+/// parent of a command outlives every call it runs.
+pub(super) struct CallPool {
+    shared: Arc<CallPoolShared>,
+}
+
+struct CallPoolShared {
+    queue: std::sync::Mutex<CallQueue>,
+    cv: std::sync::Condvar,
+}
+
+struct CallQueue {
+    jobs: std::collections::VecDeque<Box<dyn FnOnce() + Send>>,
+    idle: usize,
+    workers: usize,
+    closing: bool,
+}
+
+impl CallPool {
+    pub(super) fn new() -> CallPool {
+        CallPool {
+            shared: Arc::new(CallPoolShared {
+                queue: std::sync::Mutex::new(CallQueue {
+                    jobs: std::collections::VecDeque::new(),
+                    idle: 0,
+                    workers: 0,
+                    closing: false,
+                }),
+                cv: std::sync::Condvar::new(),
+            }),
+        }
+    }
+
+    /// Hand one call to a worker, starting one up to `POOL_WIDTH` when all are busy.
+    pub(super) fn spawn(&self, f: impl FnOnce() + Send + 'static) {
+        let start = {
+            let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+            q.jobs.push_back(Box::new(f));
+            let width = letibot_tools::runtime::POOL_WIDTH;
+            let start = q.idle == 0 && q.workers < width;
+            if start {
+                q.workers += 1;
+            }
+            start
+        };
+        if start {
+            let shared = Arc::clone(&self.shared);
+            let _ = std::thread::Builder::new()
+                .name("call-worker".into())
+                .spawn(move || call_worker(shared));
+        }
+        self.shared.cv.notify_one();
+    }
+}
+
+/// One worker: run jobs as they come, wait while the queue is empty, and leave when the harness
+/// that owns the pool has gone.
+fn call_worker(shared: Arc<CallPoolShared>) {
+    loop {
+        let job = {
+            let mut q = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+            while q.jobs.is_empty() && !q.closing {
+                q.idle += 1;
+                q = shared.cv.wait(q).unwrap_or_else(|e| e.into_inner());
+                q.idle -= 1;
+            }
+            match q.jobs.pop_front() {
+                Some(job) => job,
+                // Closing and nothing left: this thread's work is done.
+                None => {
+                    q.workers -= 1;
+                    return;
+                }
+            }
+        };
+        job();
+    }
+}
+
+impl Drop for CallPool {
+    fn drop(&mut self) {
+        self.shared
+            .queue
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .closing = true;
+        self.shared.cv.notify_all();
+    }
 }
 
 #[cfg(test)]

@@ -233,6 +233,13 @@ pub struct Harness {
     /// why that is not a clock in its own right. `system_update` reaches `run_rounds` outside any turn,
     /// and a clock started there would never be cleared.
     turn_open: bool,
+    /// The threads a round's calls run on, reused for this harness's life: a command's parent is a
+    /// THREAD, and one that exited after its call took a backgrounded job with it (R617).
+    call_pool: turns::CallPool,
+    /// When a call that does not keep its own foreground clock (`bash` does) is moved to the
+    /// background, counted from the model's proposal: `[exec] foreground_seconds` while
+    /// `auto_background` is on, `None` when it is off (R617).
+    background_after: Option<Duration>,
     /// The server thread answers the head's `Settings` from the registry, so
     /// what is running is what the pane shows.
     session_registry: Arc<letibot_sessionlog::registry::Registry>,

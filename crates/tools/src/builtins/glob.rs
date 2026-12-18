@@ -73,6 +73,11 @@ impl Tool for Glob {
             &[scope.as_str(), named.as_str()],
             ctx.backend.home_path().as_deref(),
         );
+        if ctx.cancelled() {
+            return Invocation::interrupted(format!(
+                "the operator stopped this turn while `glob` walked under `{scope}`"
+            ));
+        }
         ctx.progress(format!("walked {} entries under {scope}", entries.len()));
         let files: Vec<&DirEntry> = entries.iter().filter(|e| !e.is_dir).collect();
 

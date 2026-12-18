@@ -192,6 +192,11 @@ impl Tool for Grep {
         };
 
         for attempt in &ladder {
+            if ctx.cancelled() {
+                return Invocation::interrupted(format!(
+                    "the operator stopped this turn before `grep` searched for `{source}`"
+                ));
+            }
             let scan = search(
                 ctx,
                 &mut walked,
@@ -937,6 +942,9 @@ fn stopped(scan: &Scan, stop: &Stop, scope: &str, bound: std::time::Duration) ->
             "this call was cancelled at its wall-clock bound ({bound:?}) rather than left to hold \
              the turn; ask again on a narrower scope."
         )),
+        // The operator stopped the turn: the scan gave up between pages rather than hold a turn
+        // nobody is waiting on any more (R617).
+        Stop::Cancelled => Invocation::interrupted(body),
         Stop::Channel(why) => {
             Invocation::failed(format!("the search could not read its tree: {why}"), body)
         }
@@ -2067,6 +2075,48 @@ mod pushdown_tests {
                 "rg answered {} hit(s) for a pattern it cannot match",
                 found.len()
             ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod walk_guard_tests {
+    use std::time::{Duration, Instant};
+
+    use crate::testing::writable_harness;
+
+    /// R617: a small tree with the heavy directories and a symlink loop in it is searched promptly.
+    /// `target`, `node_modules` and `.git` are skipped, and a link back into the tree is listed
+    /// but never walked - following it is how one search of a small tree never returned.
+    #[test]
+    fn a_small_tree_with_heavy_dirs_and_a_symlink_loop_is_searched_promptly() {
+        let mut h = writable_harness();
+        h.write_file("found.md", "artifact one\n");
+        h.write_file("src/b.md", "artifact in a subdirectory\n");
+        h.write_file("target/a.md", "artifact two\n");
+        h.write_file("node_modules/a.md", "artifact three\n");
+        h.write_file(".git/a.md", "artifact four\n");
+        let root = h.root().to_path_buf();
+        std::os::unix::fs::symlink(&root, root.join("loop")).expect("a link to the root");
+        std::os::unix::fs::symlink("loop", root.join("loop2")).expect("a link to the link");
+        let t = Instant::now();
+        let r = h.call("grep", r#"{"pattern":"artifact","glob":"*.md"}"#);
+        let took = t.elapsed();
+        assert!(
+            took < Duration::from_secs(5),
+            "the walk did not return promptly: {took:?}"
+        );
+        assert!(
+            r.payload.contains("found.md"),
+            "the file to find is missing: {}",
+            r.payload
+        );
+        for skipped in ["target/a.md", "node_modules/a.md", ".git/a.md"] {
+            assert!(
+                !r.payload.contains(skipped),
+                "{skipped} was searched: {}",
+                r.payload
+            );
         }
     }
 }

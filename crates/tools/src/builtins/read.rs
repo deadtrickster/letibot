@@ -56,6 +56,11 @@ impl Tool for Read {
     }
 
     fn invoke(&self, ctx: &mut InvokeCtx<'_>, args: &Value) -> Invocation {
+        if ctx.cancelled() {
+            return Invocation::interrupted(
+                "the operator stopped this turn before `read` opened the file".to_string(),
+            );
+        }
         let Some(path) = args.get("path").and_then(|v| v.as_str()) else {
             return Invocation::failed(
                 "read needs a path",

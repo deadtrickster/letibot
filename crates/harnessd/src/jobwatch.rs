@@ -2098,6 +2098,16 @@ pub struct JobWatchSink<S> {
     seat: Option<Arc<crate::room::seat::SeatCell>>,
 }
 
+impl<S: Clone> Clone for JobWatchSink<S> {
+    fn clone(&self) -> Self {
+        JobWatchSink {
+            inner: self.inner.clone(),
+            watch: self.watch.clone(),
+            seat: self.seat.clone(),
+        }
+    }
+}
+
 impl<S> JobWatchSink<S> {
     /// `None` for `watch` when the session has no process host: nothing can be backgrounded, so
     /// there is nothing to watch.

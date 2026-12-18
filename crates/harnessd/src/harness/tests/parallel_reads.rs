@@ -150,6 +150,16 @@ impl Tool for Call {
 
 /// A session whose registry holds `tools`, opened with `[tools] parallel` as the file would say it.
 fn a_session(tag: &str, parallel: Option<bool>, tools: Vec<Box<dyn Tool>>) -> Harness {
+    a_session_with(tag, parallel, tools, |_| {})
+}
+
+/// [`a_session`] whose config `f` may adjust before the session opens.
+fn a_session_with(
+    tag: &str,
+    parallel: Option<bool>,
+    tools: Vec<Box<dyn Tool>>,
+    f: impl FnOnce(&mut Config),
+) -> Harness {
     let dir = letibot_sessionlog::testing::scratch_root()
         .join(format!("parallel-reads-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -160,6 +170,7 @@ fn a_session(tag: &str, parallel: Option<bool>, tools: Vec<Box<dyn Tool>>) -> Ha
     at_always_ask(&mut cfg);
     cfg.vocab_gguf = None;
     cfg.leticode.tools.parallel = parallel;
+    f(&mut cfg);
     let parts = Parts::load(&cfg).expect("the byte vocabulary loads");
     let mut h = Harness::open(&parts, cfg.clone(), Hub::new(&cfg.session_id)).expect("opens");
     let rt = Arc::get_mut(&mut h.runtime).expect("the runtime is this session's alone at open");
@@ -299,4 +310,227 @@ fn with_parallel_off_every_call_of_a_round_runs_alone() {
     let ids: Vec<&str> = rows.iter().map(|(id, _, _)| id.as_str()).collect();
     assert_eq!(ids, ["c1", "c2", "c3"]);
     assert!(rows.iter().all(|(_, _, ok)| *ok), "{rows:#?}");
+}
+
+/// A tool of any access class that sleeps `ms` and records when it ran, and the wait the runtime
+/// told it it had since the round's proposal (R617).
+/// When each of a round's calls ran, as the tools saw it.
+type Spans = Arc<Mutex<Vec<(String, Instant, Instant)>>>;
+
+struct Sleepy {
+    name: &'static str,
+    access: Access,
+    ms: u64,
+    exclusive: bool,
+    spans: Spans,
+    waits: Option<Arc<Mutex<Vec<u128>>>>,
+}
+
+impl Sleepy {
+    fn tool(name: &'static str, access: Access, ms: u64, spans: &Spans) -> Box<dyn Tool> {
+        Box::new(Sleepy {
+            name,
+            access,
+            ms,
+            exclusive: false,
+            spans: spans.clone(),
+            waits: None,
+        })
+    }
+
+    /// A read-class tool whose calls must not overlap another call of the round: a barrier with a
+    /// schema the always-ask gate admits without a card.
+    fn exclusive(name: &'static str, ms: u64, spans: &Spans) -> Box<dyn Tool> {
+        Box::new(Sleepy {
+            name,
+            access: Access::Read,
+            ms,
+            exclusive: true,
+            spans: spans.clone(),
+            waits: None,
+        })
+    }
+
+    fn reporting(
+        name: &'static str,
+        access: Access,
+        ms: u64,
+        spans: &Spans,
+        waits: &Arc<Mutex<Vec<u128>>>,
+    ) -> Box<dyn Tool> {
+        Box::new(Sleepy {
+            name,
+            access,
+            ms,
+            exclusive: false,
+            spans: spans.clone(),
+            waits: Some(waits.clone()),
+        })
+    }
+}
+
+impl Tool for Sleepy {
+    fn schema(&self) -> ToolSchema {
+        ToolSchema::new(
+            self.name,
+            "Sleep for a while and answer with the call's tag.",
+            serde_json::json!({"type": "object", "properties": {"tag": {"type": "string"}}}),
+            self.access,
+        )
+    }
+
+    fn exclusive(&self) -> bool {
+        self.exclusive
+    }
+
+    fn invoke(&self, ctx: &mut InvokeCtx<'_>, args: &Value) -> Invocation {
+        let start = Instant::now();
+        if let Some(waits) = &self.waits {
+            waits
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(ctx.queued().as_millis());
+        }
+        std::thread::sleep(Duration::from_millis(self.ms));
+        let tag = args.get("tag").and_then(Value::as_str).unwrap_or("");
+        self.spans.lock().unwrap_or_else(|e| e.into_inner()).push((
+            tag.to_string(),
+            start,
+            Instant::now(),
+        ));
+        Invocation::ok(tag.to_string())
+    }
+}
+
+/// R617: a round's calls of other access classes are independent. A slow session call (the
+/// `digest` of the report) no longer holds a read beside it: both start together.
+#[test]
+fn a_slow_session_call_does_not_hold_a_neighbour_of_the_same_round() {
+    let spans: Spans = Arc::default();
+    let mut h = a_session(
+        "r617-pooled",
+        None,
+        vec![
+            Sleepy::tool("digest_like", Access::Session, 250, &spans),
+            Sleepy::tool("read_like", Access::Read, 30, &spans),
+        ],
+    );
+    let calls = vec![call(1, "digest_like"), call(2, "read_like")];
+    assert_eq!(
+        h.runtime.batches(&calls),
+        vec![0..2],
+        "a session call and a read are no barrier to each other"
+    );
+    let (results, _) = h.run_the_rounds_calls(&calls, "t1", &mut progress());
+    let rows = rows(&results);
+    let ids: Vec<&str> = rows.iter().map(|(id, _, _)| id.as_str()).collect();
+    assert_eq!(ids, ["c1", "c2"], "the rows keep call order");
+    assert!(rows.iter().all(|(_, _, ok)| *ok), "{rows:#?}");
+    let spans = spans.lock().unwrap_or_else(|e| e.into_inner());
+    let span = |tag: &str| spans.iter().find(|s| s.0 == tag).cloned().unwrap();
+    let (_, _, digest_end) = span("c1");
+    let (_, read_start, read_end) = span("c2");
+    assert!(
+        read_start < digest_end,
+        "the read waited for the session call to end"
+    );
+    assert!(
+        read_end < digest_end,
+        "the fast call did not finish before the slow one ended"
+    );
+}
+
+/// R617: a call the round held behind a barrier says what it waits behind on its row, and the
+/// tool is told how long it waited since the model proposed it.
+#[test]
+fn a_held_call_says_what_it_waits_behind_and_knows_its_wait() {
+    let spans: Spans = Arc::default();
+    let waits: Arc<Mutex<Vec<u128>>> = Arc::default();
+    let mut h = a_session(
+        "r617-queued",
+        None,
+        vec![
+            Sleepy::exclusive("slow_barrier", 300, &spans),
+            Sleepy::reporting("fast_read", Access::Session, 10, &spans, &waits),
+        ],
+    );
+    let calls = vec![call(1, "slow_barrier"), call(2, "fast_read")];
+    assert_eq!(
+        h.runtime.batches(&calls),
+        vec![0..1, 1..2],
+        "an exclusive tool is a barrier, so the read waits behind it"
+    );
+    let (results, _) = h.run_the_rounds_calls(&calls, "t1", &mut progress());
+    assert_eq!(rows(&results).len(), 2);
+    let notes: Vec<(String, String)> = h
+        .hub
+        .retained()
+        .into_iter()
+        .filter_map(|e| match e.event {
+            SessionEvent::ToolProgress { call_id, note, .. } => Some((call_id, note)),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        notes
+            .iter()
+            .any(|(id, note)| id == "c2" && note == "queued behind slow_barrier"),
+        "the held call's row says what holds it: {notes:?}"
+    );
+    let waited = waits.lock().unwrap_or_else(|e| e.into_inner())[0];
+    assert!(
+        waited >= 250,
+        "the tool was told it waited {waited}ms of a 300ms hold"
+    );
+}
+
+/// R617: the auto-background threshold covers every tool, not only `bash`. A call still running at
+/// the threshold, counted from the proposal, is moved to the background: the round comes back
+/// with a `Backgrounded` row while the tool runs, and its result arrives as a message when it ends.
+#[test]
+fn a_non_bash_tool_past_the_threshold_moves_to_the_background() {
+    let spans: Spans = Arc::default();
+    let mut h = a_session_with(
+        "r617-bg",
+        None,
+        vec![Sleepy::tool("slow_session", Access::Session, 1_800, &spans)],
+        |cfg| cfg.leticode_user.exec.foreground_seconds = Some(1),
+    );
+    let calls = vec![call(1, "slow_session")];
+    let t = Instant::now();
+    let (results, _) = h.run_the_rounds_calls(&calls, "t1", &mut progress());
+    let took = t.elapsed();
+    assert!(
+        took < Duration::from_millis(1_700),
+        "the round waited for the slow tool instead of moving it: {took:?}"
+    );
+    match &results[0] {
+        TranscriptItem::ToolResult {
+            outcome: letibot_transcript::ToolOutcome::Backgrounded { how, .. },
+            ..
+        } => assert_eq!(*how, letibot_transcript::Backgrounding::Promoted),
+        other => panic!("expected a backgrounded row, got {other:?}"),
+    }
+    // The tool's own result reaches the model as a message once it ends.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut delivered = None;
+    while Instant::now() < deadline && delivered.is_none() {
+        delivered = h.hub.take_queued_prompts().into_iter().next();
+        if delivered.is_none() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    let prompt = delivered.expect("the backgrounded call's result arrives as a message");
+    let text = match &prompt.kind {
+        letibot_sessionlog::hub::CommandKind::Prompt { text, .. } => text.clone(),
+        other => panic!("expected a prompt, got {other:?}"),
+    };
+    assert!(
+        text.contains("background call") && text.contains("slow_session"),
+        "the message names the call: {text}"
+    );
+    assert!(
+        text.contains("c1"),
+        "the message carries the call's own result: {text}"
+    );
 }

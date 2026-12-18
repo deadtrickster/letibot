@@ -117,11 +117,11 @@ NAME is a seat a spawn uses, or `subagent`, the floor under every spawn. Window 
 
 ## `[tools]`
 
-A round's adjacent read-class calls (`read`, `grep`, `glob` and the rest whose schema declares read access) run at once, up to the pool's width; every other call - a write, an edit, a command, a job, a session verb, an unknown name - waits for all of them and they wait for it, so the order of effects is the order the model proposed. Results and their rows stay in that order either way.
+A round's independent calls (reads, commands, session verbs, network calls) run at once, up to the pool's width; a write-class call, a tool whose calls must not overlap and an unknown name is a barrier, and a call they hold says what it waits behind (`queued behind <call>`). Results and their rows stay in the order the model proposed either way.
 
 | key | type | default | level | meaning |
 |---|---|---|---|---|
-| `parallel` | bool | true | both, project wins | run a round's adjacent reads at once; false runs every call of the round one at a time |
+| `parallel` | bool | true | both, project wins | run a round's independent calls at once; false runs every call of the round one at a time |
 | `todo_write_partial` | bool | true | both, project wins | a `todo_write` with bad entries keeps the good rows and names the bad ones by index; false refuses the whole call |
 
 ## `[web_search]`

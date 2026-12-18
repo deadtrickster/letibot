@@ -3,8 +3,11 @@
 //! missing, not go green having measured nothing.
 
 use letibot_tools::exec::{Fired, JobId, ProcessHost, ScopeKind};
+use letibot_tools::runtime::{Invocation, InvokeCtx, Tool};
+use letibot_tools::schema::{Access, ToolSchema};
 use letibot_tools::testing::{runner_harness, wait_for, wait_until, wait_within};
-use letibot_transcript::{Backgrounding, ToolOutcome};
+use letibot_transcript::{Backgrounding, ToolCall, ToolOutcome};
+use serde_json::Value;
 
 macro_rules! runner {
     ($name:literal) => {
@@ -1056,6 +1059,68 @@ fn a_call_past_the_threshold_is_not_moved_when_auto_background_is_off() {
         &serde_json::json!({"command": "sleep 30", "timeout_ms": 1200}).to_string(),
     );
     assert_eq!(r.outcome, ToolOutcome::Timeout, "{}", r.render());
+}
+
+/// A sibling that holds its round past the foreground threshold: a write-class tool, which is the
+/// barrier that makes the call behind it wait.
+struct SlowSibling;
+
+impl Tool for SlowSibling {
+    fn schema(&self) -> ToolSchema {
+        ToolSchema::new(
+            "slow_write",
+            "Hold the round for longer than the foreground threshold.",
+            serde_json::json!({"type": "object", "properties": {}}),
+            Access::Write,
+        )
+    }
+    fn invoke(&self, _ctx: &mut InvokeCtx<'_>, _args: &Value) -> Invocation {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        Invocation::ok("held")
+    }
+}
+
+/// R617: the threshold counts from the PROPOSAL, so a call a sibling held past it opens in the
+/// background when it finally starts, instead of holding the turn again for another minute.
+#[test]
+fn a_call_held_past_the_threshold_by_a_sibling_opens_in_the_background() {
+    let Ok(mut h) = letibot_tools::testing::runner_harness_foreground(policy(true, 400)) else {
+        return letibot_tokencore::apparatus::absent("a cgroup v2 subtree this user may write");
+    };
+    h.rt.registry
+        .register(Box::new(SlowSibling))
+        .expect("registers");
+    let proposed = std::time::Instant::now();
+    let sibling = ToolCall {
+        id: "c1".into(),
+        name: "slow_write".into(),
+        arguments: "{}".into(),
+    };
+    h.rt.invoke_from("turn_1", &sibling, &mut h.sink, proposed);
+    let held = ToolCall {
+        id: "c2".into(),
+        name: "bash".into(),
+        arguments: serde_json::json!({"command": "echo hello"}).to_string(),
+    };
+    let r = h.rt.invoke_from("turn_1", &held, &mut h.sink, proposed);
+    match &r.outcome {
+        ToolOutcome::Backgrounded { how, .. } => assert_eq!(*how, Backgrounding::Promoted),
+        other => panic!("{other:?}: {}", r.render()),
+    }
+    assert!(
+        r.render().contains("held"),
+        "the result says why it opened in the background: {}",
+        r.render()
+    );
+    // And the same call with no wait behind it runs in the foreground, as it always did.
+    let unheld = ToolCall {
+        id: "c3".into(),
+        name: "bash".into(),
+        arguments: serde_json::json!({"command": "echo hello"}).to_string(),
+    };
+    let r =
+        h.rt.invoke_from("turn_1", &unheld, &mut h.sink, std::time::Instant::now());
+    assert_eq!(r.outcome, ToolOutcome::Ok, "{}", r.render());
 }
 
 // ------------------------------------------------------------------- the interrupt

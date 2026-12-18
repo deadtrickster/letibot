@@ -15,6 +15,9 @@ pub const FALLBACK_FAILED_READS: usize = 4;
 pub enum Stop {
     /// The call spent its wall clock: [`crate::runtime::Limits::call_timeout`].
     Time,
+    /// The operator stopped the turn while the scan was running: the call asked
+    /// [`InvokeCtx::cancelled`] between pages and gave up (R617).
+    Cancelled,
     /// The substrate stopped answering. The string is the last error it gave.
     Channel(String),
 }
@@ -26,6 +29,10 @@ impl Stop {
             Stop::Time => format!(
                 "this search gave up when its wall clock ran out: {opened} of {wanted} file(s) \
                  were opened and the rest were never read"
+            ),
+            Stop::Cancelled => format!(
+                "the operator stopped this turn, so this call was interrupted: {opened} of {wanted} \
+                 file(s) were opened and the rest were never read"
             ),
             Stop::Channel(why) => format!(
                 "the substrate stopped answering, so {opened} of {wanted} file(s) were opened and \
@@ -61,6 +68,9 @@ impl Reader {
         ctx: &InvokeCtx<'_>,
         paths: &[&str],
     ) -> Vec<Result<Vec<u8>, BackendError>> {
+        if self.stop.is_none() && ctx.cancelled() {
+            self.stop = Some(Stop::Cancelled);
+        }
         if self.stop.is_none() && ctx.out_of_time() {
             self.stop = Some(Stop::Time);
         }
@@ -72,6 +82,9 @@ impl Reader {
             _ => {
                 let mut out = Vec::with_capacity(paths.len());
                 for p in paths {
+                    if self.stop.is_none() && ctx.cancelled() {
+                        self.stop = Some(Stop::Cancelled);
+                    }
                     if self.stop.is_none() && ctx.out_of_time() {
                         self.stop = Some(Stop::Time);
                     }
@@ -105,6 +118,9 @@ impl Reader {
 fn not_read(stop: &Stop, path: &str) -> BackendError {
     BackendError::Io(match stop {
         Stop::Time => format!("`{path}` was not read: the search ran out of wall clock"),
+        Stop::Cancelled => {
+            format!("`{path}` was not read: the operator stopped this turn")
+        }
         Stop::Channel(why) => {
             format!("`{path}` was not read: the substrate stopped answering: {why}")
         }

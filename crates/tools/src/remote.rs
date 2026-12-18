@@ -6594,7 +6594,9 @@ walk() {
     [ -e "$f" ] || [ -L "$f" ] || continue
     if [ -d "$f" ]; then
       printf 'd\t0\t%s\n' "$f"
-      walk "$f"
+      # A symlinked directory is listed and never descended into (R617): a link back into an
+      # ancestor would recurse for ever.
+      [ -L "$f" ] || walk "$f"
     else
       printf 'f\t%s\t%s\n' "$(wc -c < "$f" 2>/dev/null | tr -d ' ')" "$f"
     fi

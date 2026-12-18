@@ -483,6 +483,16 @@ impl Tool for DigestTool {
         let mut move_refused: Option<String> = None;
         for (i, c) in chunks.iter().take(total).enumerate() {
             let n = i + 1;
+            if ctx.cancelled() {
+                return Invocation::interrupted(format!(
+                    "the operator stopped this turn while `digest` was reading its rows{}. \
+                     Nothing that was read was changed.",
+                    match n > 1 {
+                        true => format!(" ({} part(s) had been answered)", n - 1),
+                        false => String::new(),
+                    }
+                ));
+            }
             // The operator outranks the rest of the fold: a full fold is minutes and this call
             // is the only thing the session is doing, so a line typed now sits queued until it
             // ends. Stop, say where, and keep what the earlier parts established.

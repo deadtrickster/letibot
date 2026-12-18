@@ -1249,10 +1249,11 @@ fn exec_keys(value: &toml::Value) -> Result<ExecKeys, String> {
 /// parallel = false # a round's calls run one at a time, in the order the model proposed them
 /// ```
 ///
-/// `true` is a round of adjacent read-class calls running at once, up to the pool's width; every
-/// other call - a write, a command, a session verb, an unknown name - is a barrier whether this is
-/// on or off. Off is the escape hatch for a box where concurrent reads misbehave, and it costs the
-/// turn wall clock rather than correctness. The project's file wins over the user's.
+/// `true` is a round of independent calls - reads, commands, session verbs, network calls - running
+/// at once, up to the pool's width; a writing call (`write`, `edit`, a write-class tool), a tool
+/// that declares its calls exclusive, and an unknown name are barriers whether this is on or off,
+/// and a call they hold says what it waits behind (R617). Off puts every call of the round on its
+/// own, in the order the model proposed them. The project's file wins over the user's.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ToolKeys {
     pub parallel: Option<bool>,
@@ -4456,8 +4457,8 @@ impl LeticodeConfig {
         self.catalogue.refresh.unwrap_or(true)
     }
 
-    /// Whether a round's adjacent read-class calls run at once: `[tools] parallel`, on by default,
-    /// and `false` is when every call runs alone in the order the model proposed it.
+    /// Whether a round's independent calls run at once: `[tools] parallel`, on by default, and
+    /// `false` is when every call runs alone in the order the model proposed it.
     pub fn parallel_reads(&self) -> bool {
         self.tools.parallel.unwrap_or(true)
     }

@@ -395,6 +395,7 @@ fn stopped(stop: &Stop, body: &str, parsed: usize, files: usize, root: &str) -> 
         Stop::Time => Invocation::timed_out(payload).with_note(
             "this call was cancelled at its wall-clock bound rather than left to hold the turn.",
         ),
+        Stop::Cancelled => Invocation::interrupted(payload),
         Stop::Channel(why) => Invocation::failed(
             format!("the outline could not read its tree: {why}"),
             payload,

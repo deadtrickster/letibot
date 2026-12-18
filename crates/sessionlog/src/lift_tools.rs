@@ -69,7 +69,9 @@ pub fn from_tool_event(e: ToolEvent) -> SessionEvent {
     }
 }
 
-/// A [`ToolEventSink`] that appends to a [`Hub`] and fans out.
+/// A [`ToolEventSink`] that appends to a [`Hub`] and fans out. Cloneable so a call that runs on a
+/// thread of its own keeps its own way to the hub (R617).
+#[derive(Clone)]
 pub struct ToolLogSink {
     hub: std::sync::Arc<Hub>,
 }

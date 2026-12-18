@@ -750,6 +750,16 @@ pub struct IntentSink<S> {
     names: BTreeMap<String, String>,
 }
 
+impl<S: Clone> Clone for IntentSink<S> {
+    fn clone(&self) -> Self {
+        IntentSink {
+            ledger: std::sync::Arc::clone(&self.ledger),
+            inner: self.inner.clone(),
+            names: self.names.clone(),
+        }
+    }
+}
+
 impl<S: ToolEventSink> IntentSink<S> {
     pub fn new(ledger: std::sync::Arc<IntentLedger>, inner: S) -> Self {
         ledger.attach_encoder();

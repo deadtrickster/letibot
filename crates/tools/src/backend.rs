@@ -1233,6 +1233,50 @@ impl ExecBackend for HostBackend {
         Ok(out)
     }
 
+    /// The walk, with a symlinked directory listed but never descended into (R617). `list` reports
+    /// a link to a directory as one, so a link back into an ancestor - or a cycle of two links -
+    /// queued its target for ever: one search of a small tree never returned.
+    fn list_tree(
+        &self,
+        root: &str,
+        limit: usize,
+        skip: &dyn Fn(&DirEntry) -> bool,
+    ) -> Result<(Vec<DirEntry>, bool), BackendError> {
+        if let Some(why) = self.file_refusal(root) {
+            return Err(BackendError::Fenced(why));
+        }
+        let linked = |path: &str| -> bool {
+            self.resolve(path)
+                .ok()
+                .and_then(|p| std::fs::symlink_metadata(&p).ok())
+                .is_some_and(|m| m.file_type().is_symlink())
+        };
+        let mut out = Vec::new();
+        let mut queue = std::collections::VecDeque::from([root.to_string()]);
+        let mut truncated = false;
+        while let Some(dir) = queue.pop_front() {
+            let Ok(entries) = self.list(&dir) else {
+                continue;
+            };
+            for e in entries {
+                if skip(&e) {
+                    continue;
+                }
+                if out.len() >= limit {
+                    // Bounded, and the caller is told it was bounded. A silent cut is the
+                    // failure the truncation rule one layer up refuses.
+                    truncated = true;
+                    return Ok((out, truncated));
+                }
+                if e.is_dir && !linked(&e.path) {
+                    queue.push_back(e.path.clone());
+                }
+                out.push(e);
+            }
+        }
+        Ok((out, truncated))
+    }
+
     /// A fenced path is absent here as it is absent from the shell's view: `None` and not an
     /// error, because every caller of this asks whether a path exists.
     fn stat(&self, path: &str) -> Option<DirEntry> {

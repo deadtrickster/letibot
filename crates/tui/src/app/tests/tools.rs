@@ -2069,3 +2069,58 @@ fn a_bash_call_whose_command_has_quotes_and_backslashes_is_titled_unescaped() {
         "the row title carries JSON escapes: {title:?}"
     );
 }
+
+/// R617: a call the daemon has not started is not `Running`. A queued call says what holds it
+/// with the empty marker, and only a started one is Running.
+#[test]
+fn a_queued_call_is_not_titled_running() {
+    let mut a = app();
+    a.apply(ServerFrame::Event(env_at(
+        1,
+        1_000,
+        testing::turn_started("t1"),
+    )));
+    a.apply(ServerFrame::Event(env_at(
+        2,
+        1_000,
+        testing::proposed_on("t1", "c1", "bash", "\"ssh root@host\""),
+    )));
+    a.apply(ServerFrame::Event(env_at(
+        3,
+        1_000,
+        SessionEvent::ToolProgress {
+            turn_id: "t1".into(),
+            call_id: "c1".into(),
+            note: "queued behind digest".into(),
+        },
+    )));
+    let queued = a.screen(120, 24).join("\n");
+    assert!(
+        queued.contains("queued behind digest"),
+        "the card says what the call waits behind:\n{queued}"
+    );
+    assert!(
+        !queued.contains("Running"),
+        "a call that has not started is not running:\n{queued}"
+    );
+    assert!(
+        queued.contains('\u{25cb}'),
+        "the not-yet-started marker is the empty circle:\n{queued}"
+    );
+    a.apply(ServerFrame::Event(env_at(
+        4,
+        1_100,
+        SessionEvent::ToolStarted {
+            turn_id: "t1".into(),
+            call_id: "c1".into(),
+            name: "bash".into(),
+            access: Default::default(),
+            holds: None,
+        },
+    )));
+    let running = a.screen(120, 24).join("\n");
+    assert!(
+        running.contains("Running \"ssh root@host\""),
+        "the call is Running only once it started:\n{running}"
+    );
+}

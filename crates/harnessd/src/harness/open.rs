@@ -4294,7 +4294,7 @@ impl Harness {
             // this is the machine's own backend it runs it through. On a host seat the machine is
             // already the session's, and the tool says so rather than running it twice.
             .with_host_seat(Self::host_seat_backend(&cfg))
-            // `[tools] parallel`: a round's adjacent reads run at once unless a `leticode.toml`
+            // `[tools] parallel`: a round's independent calls run at once unless a `leticode.toml`
             // turned it off. Read here, at open, so the switch is a file rather than a build.
             .with_parallel_reads(cfg.leticode.parallel_reads())
             // What this session's own commands may see, so a spawn starts from it and the operator
@@ -4783,6 +4783,16 @@ impl Harness {
             .as_ref()
             .and_then(|s| s.reseat_at_compaction(&cfg.session_id).ok())
             .unwrap_or(false);
+        // Every call not run by `bash` is moved to the background at this mark, counted from the
+        // proposal (R617): the same `[exec]` policy that decides when a command is promoted.
+        let background_after = {
+            let fg = crate::leticode_config::foreground_policy(
+                &cfg.leticode_user,
+                &cfg.workspace,
+                cfg.read_project_config,
+            );
+            fg.auto_background.then_some(fg.threshold)
+        };
         let mut h = Harness {
             mode_store: parts.mode_store.clone(),
             // The claim on this session's transcript, held for the harness's life - see
@@ -4794,6 +4804,8 @@ impl Harness {
             turn_began_ms: None,
             prompt_in_flight: Arc::new(AtomicBool::new(false)),
             turn_open: false,
+            call_pool: turns::CallPool::new(),
+            background_after,
             session_registry: session_registry.clone(),
             tasks: parts.tasks.clone(),
             mode_source,

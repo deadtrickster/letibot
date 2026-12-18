@@ -156,6 +156,22 @@ impl Invocation {
         }
     }
 
+    /// The operator stopped the turn while this call was running: the tool's own loop asked
+    /// [`InvokeCtx::cancelled`] and gave up the work it had not done, so the call is answered
+    /// rather than left silent (R617).
+    pub fn interrupted(payload: impl Into<String>) -> Self {
+        Invocation {
+            outcome: ToolOutcome::Failed {
+                reason: "the operator stopped this turn, so this call was interrupted".into(),
+            },
+            payload: payload.into(),
+            notes: Vec::new(),
+            edits: Vec::new(),
+            needs_in_view: Vec::new(),
+            media: None,
+        }
+    }
+
     pub fn with_note(mut self, note: impl Into<String>) -> Self {
         self.notes.push(note.into());
         self
@@ -618,6 +634,10 @@ pub struct InvokeCtx<'a> {
     /// When this call started, so [`InvokeCtx::out_of_time`] can answer. Set by the runtime and
     /// never by a tool: a tool that could move its own start would have no bound at all.
     started: std::time::Instant,
+    /// How long the round held this call after the model proposed it, before the runtime began
+    /// it: zero unless a barrier or the pool's width made it wait (R617). A tool whose budget
+    /// counts from the proposal - `bash`'s foreground threshold - reads it here.
+    queued: std::time::Duration,
 }
 
 impl InvokeCtx<'_> {
@@ -636,11 +656,24 @@ impl InvokeCtx<'_> {
         self.started.elapsed()
     }
 
+    /// How long the call was held after the model proposed it, before it began: the clock of a
+    /// budget that starts at the proposal rather than at the spawn (R617).
+    pub fn queued(&self) -> std::time::Duration {
+        self.queued
+    }
+
     /// Has this call spent the wall clock one call may spend ([`Limits::call_timeout`])? The
     /// question a tool that walks or reads in a loop asks between iterations: past it the call
     /// stops and says what it got through, instead of holding the turn for hours (R194).
     pub fn out_of_time(&self) -> bool {
         self.elapsed() >= self.limits.call_timeout
+    }
+
+    /// Has the operator stopped this turn? The question every loop asks between iterations, so
+    /// the stop reaches a running built-in tool rather than waiting for it to finish on a turn
+    /// nobody is waiting on any more (R617). Answer [`Invocation::interrupted`] when it is true.
+    pub fn cancelled(&self) -> bool {
+        self.backend.interrupt_requested()
     }
 
     /// The bound this call is held to, for the sentence a timed-out result says.
@@ -911,6 +944,13 @@ pub trait Tool: Send + Sync {
     /// such rule.
     fn holds(&self, _args: &Value) -> Option<Holds> {
         None
+    }
+
+    /// Whether this tool's calls must not overlap another call of the same round (R617). A write
+    /// is one by its declared class already; a tool that shares state this round can race on says
+    /// so here, and its call then waits for the batch ahead of it, named as queued.
+    fn exclusive(&self) -> bool {
+        false
     }
 
     fn access_for(&self, _args: &Value) -> Option<crate::schema::Access> {
@@ -2131,7 +2171,7 @@ impl Registry {
     }
 }
 
-/// How many read-class calls of one round run at once. Ten, as dsh does: past that a round
+/// How many independent calls of one round run at once. Ten, as dsh does: past that a round
 /// is waiting on the disk or the network, not on the pool.
 pub const POOL_WIDTH: usize = 10;
 
@@ -2197,8 +2237,8 @@ pub struct ToolRuntime {
     /// The values this session holds as secrets, masked out of every result it stores. Empty in a
     /// runtime nobody told, and then a result is exactly what the tool produced.
     pub secret: crate::exec::seat::SecretEnv,
-    /// Whether a round's adjacent read-class calls run at once, from `[tools] parallel`. Off is
-    /// every call of the round alone, in the order the model proposed it, and nothing else changes:
+    /// Whether a round's independent calls run at once, from `[tools] parallel`. Off is every call
+    /// of the round alone, in the order the model proposed it, and nothing else changes:
     /// [`ToolRuntime::batches`] answers one call per batch.
     pub parallel_reads: bool,
     /// The `ssh` calls this session has made, each with the transcript row it is on (R458, mac1
@@ -2304,7 +2344,7 @@ impl ToolRuntime {
         self
     }
 
-    /// Whether a round's adjacent read-class calls run at once: `[tools] parallel`, on unless a
+    /// Whether a round's independent calls run at once: `[tools] parallel`, on unless a
     /// `leticode.toml` turned it off. The daemon installs it at open from the level it read, so
     /// turning it off is a config change rather than a rebuild.
     pub fn with_parallel_reads(mut self, yes: bool) -> Self {
@@ -2739,7 +2779,19 @@ impl ToolRuntime {
         call: &ToolCall,
         sink: &mut dyn ToolEventSink,
     ) -> ToolResult {
-        self.run(turn_id, call, sink, true, Actor::Session)
+        self.invoke_from(turn_id, call, sink, std::time::Instant::now())
+    }
+
+    /// Run one call the model proposed at `proposed`: the round's start, so a call a barrier
+    /// held knows how long it waited (R617).
+    pub fn invoke_from(
+        &self,
+        turn_id: &str,
+        call: &ToolCall,
+        sink: &mut dyn ToolEventSink,
+        proposed: std::time::Instant,
+    ) -> ToolResult {
+        self.run(turn_id, call, sink, true, Actor::Session, proposed)
     }
 
     /// Run one call the operator made, which the admission has already answered. The gate is not
@@ -2751,7 +2803,14 @@ impl ToolRuntime {
         call: &ToolCall,
         sink: &mut dyn ToolEventSink,
     ) -> ToolResult {
-        self.run(turn_id, call, sink, false, Actor::Unsaid)
+        self.run(
+            turn_id,
+            call,
+            sink,
+            false,
+            Actor::Unsaid,
+            std::time::Instant::now(),
+        )
     }
 
     /// Run one call a person made at their own console: ungated like [`Self::invoke_operator`], and
@@ -2763,7 +2822,14 @@ impl ToolRuntime {
         call: &ToolCall,
         sink: &mut dyn ToolEventSink,
     ) -> ToolResult {
-        self.run(turn_id, call, sink, false, Actor::Person)
+        self.run(
+            turn_id,
+            call,
+            sink,
+            false,
+            Actor::Person,
+            std::time::Instant::now(),
+        )
     }
 
     /// Bind a directory a `grant read` answer gave into this session's view, and the line the
@@ -2808,20 +2874,33 @@ impl ToolRuntime {
         }
     }
 
-    /// Whether a call may run beside its neighbours in the round. Declared `Read` only: a
-    /// narrowed class is read off salvaged arguments, and a guess before salvage could let a
-    /// write run concurrently. And never when `[tools] parallel` is off, which is the whole of
-    /// that switch: every batch is then one call.
+    /// Whether a call may run beside its neighbours in the round (R617).
+    ///
+    /// A call that WRITES is a barrier, and so is one whose tool declares itself `exclusive`, and
+    /// an unknown name: two writes to one file, a write and the read beside it, or a tool that
+    /// says its calls must not overlap cannot run at once. Everything else - reads, shell, session
+    /// and network calls - shares the round's pool, so a slow `digest` no longer holds a `bash`.
+    /// `[tools] parallel = false` is the whole off switch: every batch is then one call.
     pub fn runs_pooled(&self, call: &ToolCall) -> bool {
-        self.parallel_reads
-            && self
-                .registry
-                .get(&call.name)
-                .is_some_and(|t| t.schema().access == Access::Read)
+        if !self.parallel_reads {
+            return false;
+        }
+        match self.registry.get(&call.name) {
+            Some(tool) => !tool.exclusive() && tool.schema().access != Access::Write,
+            None => false,
+        }
+    }
+
+    /// Whether this tool keeps its own foreground clock (`bash`): its `holds` rule says when a
+    /// call is moved to the background, so the round's own threshold leaves it alone (R617).
+    pub fn owns_its_clock(&self, name: &str) -> bool {
+        self.registry
+            .get(name)
+            .is_some_and(|t| t.holds(&serde_json::Value::Null).is_some())
     }
 
     /// A round split into batches, in call order: each run of pooled calls is one batch, and
-    /// every other call is a batch of its own, so a write is a barrier on both sides.
+    /// every other call is a batch of its own, so a barrier is waited for on both sides.
     pub fn batches(&self, calls: &[ToolCall]) -> Vec<std::ops::Range<usize>> {
         let mut out: Vec<std::ops::Range<usize>> = Vec::new();
         let mut open: Option<usize> = None;
@@ -2855,14 +2934,36 @@ impl ToolRuntime {
         calls: &[ToolCall],
         sink: &mut dyn ToolEventSink,
     ) -> Vec<(ToolResult, std::time::Instant)> {
+        self.invoke_pooled_from(turn_id, calls, sink, std::time::Instant::now())
+    }
+
+    /// [`Self::invoke_pooled`] for a round that knows when the model proposed its calls: a call
+    /// the pool could not start at once reports the wait it had, and the tools whose budget
+    /// counts from the proposal read it (R617).
+    pub fn invoke_pooled_from(
+        &self,
+        turn_id: &str,
+        calls: &[ToolCall],
+        sink: &mut dyn ToolEventSink,
+        proposed: std::time::Instant,
+    ) -> Vec<(ToolResult, std::time::Instant)> {
         if calls.len() <= 1 {
             return calls
                 .iter()
                 .map(|c| {
                     let started = std::time::Instant::now();
-                    (self.invoke(turn_id, c, sink), started)
+                    (self.invoke_from(turn_id, c, sink, proposed), started)
                 })
                 .collect();
+        }
+        // Past the pool's width a call has no worker yet: it says what holds it before it waits.
+        for (i, call) in calls.iter().enumerate().skip(POOL_WIDTH) {
+            let ahead = calls[i % POOL_WIDTH].name.as_str();
+            sink.emit(ToolEvent::Progress {
+                turn_id: turn_id.to_string(),
+                call_id: call.id.clone(),
+                note: format!("queued behind {ahead}"),
+            });
         }
         enum Msg {
             Event(ToolEvent),
@@ -2893,7 +2994,7 @@ impl ToolRuntime {
                             fwd.emit(finished_event(turn_id, &r));
                             r
                         } else {
-                            self.invoke(turn_id, call, &mut fwd)
+                            self.invoke_from(turn_id, call, &mut fwd, proposed)
                         };
                         let _ = tx.send(Msg::Done(i, r, started));
                     }
@@ -2946,9 +3047,10 @@ impl ToolRuntime {
         sink: &mut dyn ToolEventSink,
         gated: bool,
         actor: Actor,
+        proposed: std::time::Instant,
     ) -> ToolResult {
         let answered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.run_inner(turn_id, call, sink, gated, actor)
+            self.run_inner(turn_id, call, sink, gated, actor, proposed)
         }));
         let r = match answered {
             Ok(r) => r,
@@ -3003,7 +3105,15 @@ impl ToolRuntime {
         sink: &mut dyn ToolEventSink,
         gated: bool,
         actor: Actor,
+        proposed: std::time::Instant,
     ) -> ToolResult {
+        // A stop that arrived before this call began: nothing of it runs. A pooled call has this
+        // check too; this is the single-call path and the one every door shares (R617).
+        if self.backend.interrupt_requested() {
+            let r = stopped_call(call);
+            sink.emit(finished_event(turn_id, &r));
+            return r;
+        }
         let Some(schema) = self.registry.get(&call.name).map(|t| t.schema()) else {
             // An unknown tool name is a miss, and clause 1 applies to it: the model
             // gets the list it can choose from and the nearest thing to what it
@@ -3177,6 +3287,16 @@ impl ToolRuntime {
                 scripts: &scripts,
                 preview: &preview,
             };
+            // A call behind a card another call raised says what holds it while it waits: the
+            // lock is held across that answer, so a second gated call would sit `proposed` with
+            // no reason on the row (R617).
+            if gated && self.gate.try_lock().is_err() {
+                sink.emit(ToolEvent::Progress {
+                    turn_id: turn_id.to_string(),
+                    call_id: call.id.clone(),
+                    note: "waiting for another call's approval decision".to_string(),
+                });
+            }
             // The lock is the gate's and is held across the decision on purpose: a `/mode` typed
             // while a card is up must not move the gate out from under it. The ungated path
             // never reaches this line. The grant the answer bought is taken under the same lock,
@@ -3270,6 +3390,7 @@ impl ToolRuntime {
                 perimeter: self.perimeter.as_deref(),
                 ssh_calls: &self.ssh_calls,
                 started: std::time::Instant::now(),
+                queued: proposed.elapsed(),
             };
             tool.invoke(&mut ctx, &args)
         };

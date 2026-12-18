@@ -993,11 +993,18 @@ impl Tool for Bash {
         // A tree walk is never a background job, asked for or not, and the model's own is cut at
         // the search limit. The operator's `!` run is theirs to wait on.
         let search = !ctx.tty && walks_a_tree(command);
-        let background = args
+        let asked = args
             .get("background")
             .and_then(|v| v.as_bool())
-            .unwrap_or(false)
-            && !search;
+            .unwrap_or(false);
+        // R617: the threshold counts from the PROPOSAL, not from the spawn. A call a sibling held
+        // past it opens in the background rather than spend another minute in the foreground.
+        let waited_past = !ctx.tty
+            && self.foreground.auto_background
+            && !search
+            && !asked
+            && ctx.queued() >= self.foreground.threshold;
+        let background = (asked || waited_past) && !search;
         // The tree the shell will write into: not simply the workspace, since `cd <other-checkout>`
         // writes a repository the workspace may only contain. A background job is swept from the
         // same snapshot but read at settlement, since only the daemon's watcher sees both ends.
@@ -1205,7 +1212,10 @@ impl Tool for Bash {
             let mut inv = Invocation::backgrounded(
                 id.0.clone(),
                 Duration::ZERO,
-                Backgrounding::Asked,
+                match asked {
+                    true => Backgrounding::Asked,
+                    false => Backgrounding::Promoted,
+                },
                 format!(
                     "{read_it}{}{held}",
                     crate::builtins::todo::attach_now(ctx, "job", &id.0)
@@ -1223,6 +1233,15 @@ impl Tool for Bash {
             );
             for n in notes {
                 inv = inv.with_note(n);
+            }
+            if waited_past {
+                inv = inv.with_note(format!(
+                    "this call was held {:.0}s after the model proposed it, before it began - past \
+                     the {}s foreground threshold - so it opened in the background instead of \
+                     holding the turn again.",
+                    ctx.queued().as_secs_f32(),
+                    self.foreground.threshold.as_secs()
+                ));
             }
             return inv;
         }

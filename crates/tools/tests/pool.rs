@@ -48,7 +48,12 @@ impl Tool for Nap {
 
 fn runtime(spans: &Spans) -> Harness {
     let mut h = writable_harness();
-    for (name, access) in [("nap_read", Access::Read), ("nap_write", Access::Write)] {
+    for (name, access) in [
+        ("nap_read", Access::Read),
+        ("nap_write", Access::Write),
+        ("nap_session", Access::Session),
+        ("nap_exec", Access::Exec),
+    ] {
         h.rt.registry
             .register(Box::new(Nap {
                 name,
@@ -308,4 +313,126 @@ impl Tool for Held {
         at.ran.lock().unwrap().push(tag.clone());
         Invocation::ok(tag)
     }
+}
+
+/// R617: a round's calls of other access classes are independent too. A slow session call (the
+/// `digest` of the report) must not hold a command beside it: both start together.
+#[test]
+fn a_slow_session_call_does_not_hold_a_command_beside_it() {
+    let spans = Spans::default();
+    let h = runtime(&spans);
+    let rt = &h.rt;
+    let calls = vec![
+        call(1, "nap_session", r#","ms":300"#),
+        call(2, "nap_exec", r#","ms":50"#),
+    ];
+    assert_eq!(
+        rt.batches(&calls),
+        vec![0..2],
+        "no barrier lies between a session call and a command"
+    );
+    let ids = run_round(rt, &calls);
+    assert_eq!(ids, ["c1", "c2"]);
+    let spans = spans.lock().unwrap();
+    let span = |tag: &str| spans.iter().find(|s| s.0 == tag).cloned().unwrap();
+    let (_, _, session_end) = span("c1");
+    let (_, command_start, command_end) = span("c2");
+    assert!(
+        command_start < session_end,
+        "the command did not start while the session call ran"
+    );
+    assert!(
+        command_end < session_end,
+        "the fast call did not finish before the slow one ended"
+    );
+}
+
+/// A tool that declares its calls exclusive is a barrier like a write: it waits for the batch
+/// ahead and the batch after waits for it (R617).
+struct Exclusive(Spans);
+
+impl Tool for Exclusive {
+    fn schema(&self) -> ToolSchema {
+        ToolSchema::new(
+            "nap_exclusive",
+            "A tool whose calls must not overlap another call of the round.",
+            serde_json::json!({"type": "object", "properties": {"tag": {"type": "string"}}}),
+            Access::Exec,
+        )
+    }
+    fn exclusive(&self) -> bool {
+        true
+    }
+    fn invoke(&self, _ctx: &mut InvokeCtx<'_>, args: &Value) -> Invocation {
+        let start = Instant::now();
+        std::thread::sleep(Duration::from_millis(100));
+        let tag = args.get("tag").and_then(Value::as_str).unwrap_or("");
+        self.0
+            .lock()
+            .unwrap()
+            .push((tag.to_string(), start, Instant::now()));
+        Invocation::ok(tag.to_string())
+    }
+}
+
+#[test]
+fn a_declared_exclusive_tool_is_a_barrier() {
+    let spans = Spans::default();
+    let mut h = runtime(&spans);
+    h.rt.registry
+        .register(Box::new(Exclusive(spans.clone())))
+        .unwrap();
+    let rt = &h.rt;
+    let calls = vec![
+        call(1, "nap_exec", r#","ms":100"#),
+        call(2, "nap_exclusive", ""),
+        call(3, "nap_exec", r#","ms":100"#),
+    ];
+    assert_eq!(rt.batches(&calls), vec![0..1, 1..2, 2..3]);
+    let ids = run_round(rt, &calls);
+    assert_eq!(ids, ["c1", "c2", "c3"]);
+    let spans = spans.lock().unwrap();
+    let span = |tag: &str| spans.iter().find(|s| s.0 == tag).cloned().unwrap();
+    let (_, xs, xe) = span("c2");
+    for tag in ["c1", "c3"] {
+        let (_, s, e) = span(tag);
+        assert!(e <= xs || s >= xe, "{tag} overlapped the exclusive call");
+    }
+}
+
+/// The wait a call had since the round's proposal reaches the tool (R617): `bash`'s foreground
+/// threshold and every other budget that counts from the proposal read it from here.
+struct Queued;
+
+impl Tool for Queued {
+    fn schema(&self) -> ToolSchema {
+        ToolSchema::new(
+            "nap_queued",
+            "Answer with how long the round held this call before it began.",
+            serde_json::json!({"type": "object", "properties": {"tag": {"type": "string"}}}),
+            Access::Read,
+        )
+    }
+    fn invoke(&self, ctx: &mut InvokeCtx<'_>, _args: &Value) -> Invocation {
+        Invocation::ok(ctx.queued().as_millis().to_string())
+    }
+}
+
+#[test]
+fn a_held_call_knows_how_long_it_waited_since_the_proposal() {
+    let mut h = writable_harness();
+    h.rt.registry.register(Box::new(Queued)).unwrap();
+    let mut sink = RecordingToolSink::default();
+    let proposed = Instant::now() - Duration::from_millis(300);
+    let r =
+        h.rt.invoke_from("t1", &call(1, "nap_queued", ""), &mut sink, proposed);
+    let waited: u128 = r
+        .payload
+        .trim()
+        .parse()
+        .unwrap_or_else(|e| panic!("{}: {e}", r.payload));
+    assert!(
+        waited >= 250,
+        "the tool was told it waited {waited}ms of a 300ms wait"
+    );
 }

@@ -4,7 +4,9 @@
 use crate::app::*;
 use crate::ui::render::{RenderConfig, row_strings};
 use letibot_sessionlog::view::CallState;
-use rano::agent::card::{CallState as Live, EditDiff, RawCall, ToolCall};
+use rano::agent::card::{
+    Budget, CallState as Live, CardConfig, DisplayMode, EditDiff, RawCall, ToolCall, Verb,
+};
 use rano::agent::decision::{Advice, SettledDecision, Verdict};
 use rano::agent::outcome::Outcome;
 use rano::agent::tool_row::ToolRow;
@@ -428,7 +430,25 @@ pub(crate) fn call_card(
         decision: c.decision.as_ref().map(settled_decision),
         fold: fold.into(),
     };
-    let mut out = row_strings(&call.lines(cfg.width), cfg.palette());
+    // R617: a call the daemon has not started is not running, and rano's `Proposed` phase still
+    // spells the verb in the running tense (`Running bash`). The header names the tool itself
+    // until the call starts, and the tail says what it waits behind.
+    let lines = if matches!(c.state, CallState::Proposed) {
+        let mut card = call.card(cfg.width);
+        card.verb = Verb::Other(name.to_string());
+        card.render(&CardConfig {
+            width: cfg.width,
+            mode: match call.fold {
+                rano::agent::Fold::Open => DisplayMode::Expanded,
+                rano::agent::Fold::Folded => DisplayMode::Truncated,
+            },
+            budget: Budget::for_verb(&card.verb),
+            show_id: false,
+        })
+    } else {
+        call.lines(cfg.width)
+    };
+    let mut out = row_strings(&lines, cfg.palette());
     // The same panel the settled row draws, for the same reason: a diff that appeared only
     // when the card settled would flicker one frame with the change and one without.
     if !edits.is_empty() {
