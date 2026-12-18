@@ -152,15 +152,16 @@ impl Tool for ScreenTool {
     fn schema(&self) -> ToolSchema {
         ToolSchema::new(
             "screen",
-            "Run a program on a terminal screen in this seat, then look at it. The screen is \
-             private to you: the operator does not see it, and a view they should keep is a \
-             `plugin` pane. `start` {cmd, cols, rows, cwd} returns an id (no cmd starts a \
-             throwaway head); `keys` {id, keys} sends literal text or `<Enter> <Esc> <Tab> <Up> \
-             <C-c> <M-x>` (`<<` is `<`); `mouse` {id, x, y, button, move, scroll} uses 0-based \
-             cells; `read` {id, idle_ms} returns rows + style map; `shot` {id} a PNG; `web` {url, \
-             width, height, full_page, wait_ms} renders in headless Chrome, `dom` {url} its text; \
-             `list`, `stop` {id}; `tab` {act} drives the operator's Chrome tab once allowed \
-             (grants, shot, read, click {n|selector|x,y}, type, key, navigate, scroll).",
+            "Run a program on a terminal screen in this seat and look at it. The screen is \
+             private to you: the operator does not see it, and a kept view is a `plugin` pane. \
+             `start` {cmd, cols, rows, cwd} returns an id (no cmd: throwaway head); `keys` {id, \
+             keys} sends literal text or `<Enter> <Esc> <Tab> <Up> <C-c> <M-x>` (`<<` is `<`); \
+             `mouse` {id, x, y, button, move, scroll} uses 0-based cells; `read` {id, idle_ms} \
+             returns rows + style map; `shot` {id} a PNG; `web` {url, width, height, full_page, \
+             wait_ms} returns a PNG plus the page's title, URL and visible text (live pages with \
+             open streams are fine), `dom` {url} its text; `list`, `stop` {id}; `tab` {act} \
+             drives the operator's Chrome tab once allowed (grants, shot, read, click, type, key, \
+             navigate, scroll).",
             serde_json::json!({
                 "type": "object",
                 "properties": {

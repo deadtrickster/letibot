@@ -1,6 +1,10 @@
 //! `screen web` and `screen dom`: a page rendered by headless Chrome or Chromium inside the seat,
 //! one process and throwaway profile per call. The PNG comes back as base64 on stdout, so no file
 //! crosses the boundary. Look-only: clicking would need a DevTools session.
+//!
+//! A page that keeps a connection open (SSE, websockets, a long poll) must not hold the capture:
+//! Chrome's `--virtual-time-budget` pauses virtual time while a fetch is pending, so the settled
+//! pass is wall-clock capped and a load-time pass follows it. Whatever was painted is returned.
 
 use std::time::Duration;
 
@@ -15,13 +19,18 @@ const MAX_W: u64 = 4096;
 const MAX_H: u64 = 16_000;
 /// The window `full_page` renders in: tall, then the page's own height is what shows.
 const FULL_PAGE_H: u64 = 6_000;
-const DEFAULT_WAIT_MS: u64 = 1_500;
+/// How long JS gets to settle (virtual time), and the default of the `wait_ms` argument.
+const DEFAULT_WAIT_MS: u64 = 2_000;
 const MAX_WAIT_MS: u64 = 20_000;
 const DEADLINE: Duration = Duration::from_secs(60);
 const DOM_BYTES: usize = 48 * 1024;
+/// How much of the page's visible text the model is given.
+const MAX_TEXT_CHARS: usize = 4_000;
 
 /// The browser search and the run, as one `sh` script reading its inputs from the environment so
-/// no value is ever quoted into it.
+/// no value is ever quoted into it. Two passes: the settled one (virtual time, capped on the
+/// wall clock because a pending stream pauses virtual time forever), then one that captures at
+/// load with Chrome's own load timeout, so a long-lived connection cannot block the picture.
 const SCRIPT: &str = r#"
 for c in "$SCREEN_CHROME" \
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
@@ -37,30 +46,128 @@ fi
 [ -n "$chrome" ] || { echo "---NOCHROME---"; echo "$unreadable"; exit 0; }
 d=$(mktemp -d "${TMPDIR:-/tmp}/screen-web.XXXXXX") || { echo "---NOTMP---"; exit 0; }
 trap 'rm -rf "$d"' EXIT
-set -- --headless=new --no-sandbox --disable-gpu --hide-scrollbars --no-first-run \
-  --no-default-browser-check --disable-crash-reporter --disable-breakpad --disable-extensions \
-  --use-mock-keychain --password-store=basic --disable-features=MediaRouter --disable-background-networking \
-  --user-data-dir="$d/profile" --window-size="$SCREEN_W,$SCREEN_H" \
-  --virtual-time-budget="$SCREEN_WAIT"
-if [ "$SCREEN_MODE" = dom ]; then
-  "$chrome" "$@" --dump-dom "$SCREEN_URL" >"$d/out.png" 2>"$d/log"
+
+run_capped() {
+  secs=$1
+  shift
+  if command -v timeout >/dev/null 2>&1; then
+    timeout -k 1 "$secs" "$@"
+    return $?
+  fi
+  "$@" &
+  p=$!
+  ( sleep "$secs"; kill -9 "$p" 2>/dev/null ) &
+  w=$!
+  wait "$p"
+  rc=$?
+  kill "$w" 2>/dev/null
+  wait "$w" 2>/dev/null
+  return $rc
+}
+
+attempt() {
+  dir=$1
+  vtb=$2
+  cap=$3
+  ad="$d/$dir"
+  mkdir -p "$ad"
+  set -- --headless=new --no-sandbox --disable-gpu --hide-scrollbars --no-first-run \
+    --no-default-browser-check --disable-crash-reporter --disable-breakpad --disable-extensions \
+    --use-mock-keychain --password-store=basic --disable-features=MediaRouter --disable-background-networking \
+    --user-data-dir="$d/profile-$dir" --window-size="$SCREEN_W,$SCREEN_H" \
+    --timeout="$SCREEN_TIMEOUT"
+  if [ "$vtb" = 1 ]; then
+    set -- "$@" --virtual-time-budget="$SCREEN_WAIT"
+  fi
+  if [ "$SCREEN_MODE" = dom ]; then
+    run_capped "$cap" "$chrome" "$@" --dump-dom "$SCREEN_URL" >"$ad/dom.html" 2>"$ad/log"
+  else
+    run_capped "$cap" "$chrome" "$@" --dump-dom --screenshot="$ad/out.png" "$SCREEN_URL" >"$ad/dom.html" 2>"$ad/log"
+  fi
+}
+
+has_dom() { [ -s "$d/$1/dom.html" ]; }
+has_png() { [ -s "$d/$1/out.png" ]; }
+ready() {
+  has_dom "$1" || return 1
+  [ "$SCREEN_MODE" = dom ] || has_png "$1" || return 1
+  return 0
+}
+
+note=""
+attempt one 1 "$SCREEN_CAP_SETTLE"
+if ready one; then
+  use=one
+  if grep -q "timed out" "$d/one/log" 2>/dev/null; then
+    note="the page did not finish loading; this is what had painted"
+  fi
 else
-  "$chrome" "$@" --screenshot="$d/out.png" "$SCREEN_URL" >"$d/log" 2>&1
+  attempt two 0 "$SCREEN_CAP_LOAD"
+  if ready two; then
+    use=two
+    note="the page was still loading or kept a connection open; this is what had painted when it was captured"
+  elif has_png one || has_dom one; then
+    use=one
+    note="the page did not finish; this is what had painted"
+  elif has_png two || has_dom two; then
+    use=two
+    note="the page did not finish; this is what had painted"
+  else
+    use=""
+  fi
 fi
-code=$?
-if [ -s "$d/out.png" ]; then
-  echo "---OK---"
-  if [ "$SCREEN_MODE" = dom ]; then head -c "$SCREEN_DOM_BYTES" "$d/out.png"; else base64 <"$d/out.png"; fi
-else
-  echo "---FAILED $code---"
-  tail -c 1500 "$d/log"
+if [ -z "$use" ]; then
+  echo "---FAILED---"
+  if [ -s "$d/two/log" ]; then tail -c 1500 "$d/two/log"; elif [ -s "$d/one/log" ]; then tail -c 1500 "$d/one/log"; fi
+  exit 0
+fi
+echo "---OK---"
+echo "$note"
+if [ "$SCREEN_MODE" != dom ] && has_png "$use"; then
+  echo "---PNG---"
+  base64 <"$d/$use/out.png"
+fi
+if has_dom "$use"; then
+  echo "---DOM---"
+  head -c "$SCREEN_DOM_BYTES" "$d/$use/dom.html"
 fi
 "#;
 
-/// Run Chrome on `url` in `mode` (`shot` or `dom`) and return what the script printed after its
-/// marker, or the sentence for why there is none. The failure is boxed: an `Invocation` is what the
-/// caller returns, and this `Result` carries it only on a cold path.
-fn run(ctx: &mut InvokeCtx<'_>, args: &Value, mode: &str) -> Result<String, Box<Invocation>> {
+struct Captured {
+    note: String,
+    png: Option<Vec<u8>>,
+    dom: Option<String>,
+}
+
+fn plain_b64(text: &str) -> String {
+    text.chars().filter(|c| !c.is_ascii_whitespace()).collect()
+}
+
+fn parse_ok(body: &str) -> Captured {
+    let (note, rest) = body.split_once('\n').unwrap_or((body, ""));
+    let (png_b64, dom) = match rest.split_once("---PNG---\n") {
+        Some((_, after)) => match after.split_once("---DOM---\n") {
+            Some((b64, dom)) => (Some(b64), Some(dom.to_string())),
+            None => (Some(after), None),
+        },
+        None => match rest.split_once("---DOM---\n") {
+            Some((_, dom)) => (None, Some(dom.to_string())),
+            None => (None, None),
+        },
+    };
+    Captured {
+        note: note.trim().to_string(),
+        png: png_b64
+            .map(plain_b64)
+            .filter(|s| !s.is_empty())
+            .map(|s| letibot_transcript::media::decode_base64(&s)),
+        dom,
+    }
+}
+
+/// Run Chrome on `url` in `mode` (`web` for picture + DOM, `dom` for DOM only) and return what it
+/// captured, or the sentence for why there is none.
+fn run(ctx: &mut InvokeCtx<'_>, args: &Value, mode: &str) -> Result<Captured, Box<Invocation>> {
     let Some(url) = args.get("url").and_then(|v| v.as_str()).map(str::trim) else {
         return Err(Box::new(Invocation::failed(
             "this action needs `url`",
@@ -92,6 +199,8 @@ fn run(ctx: &mut InvokeCtx<'_>, args: &Value, mode: &str) -> Result<String, Box<
         (None, false) => DEFAULT_H,
     };
     let wait = num("wait_ms").unwrap_or(DEFAULT_WAIT_MS).min(MAX_WAIT_MS);
+    let seconds = |ms: u64| format!("{:.3}", ms as f64 / 1000.0);
+    let timeout = wait + 500;
     let cwd = ctx
         .backend
         .workdir(".")
@@ -102,6 +211,9 @@ fn run(ctx: &mut InvokeCtx<'_>, args: &Value, mode: &str) -> Result<String, Box<
         ("SCREEN_W".to_string(), width.to_string()),
         ("SCREEN_H".to_string(), height.to_string()),
         ("SCREEN_WAIT".to_string(), wait.to_string()),
+        ("SCREEN_TIMEOUT".to_string(), timeout.to_string()),
+        ("SCREEN_CAP_SETTLE".to_string(), seconds(wait + 1500)),
+        ("SCREEN_CAP_LOAD".to_string(), seconds(timeout + 4000)),
         ("SCREEN_DOM_BYTES".to_string(), DOM_BYTES.to_string()),
     ];
     let id = host
@@ -146,11 +258,8 @@ fn run(ctx: &mut InvokeCtx<'_>, args: &Value, mode: &str) -> Result<String, Box<
         )));
     }
     let text = String::from_utf8_lossy(&out.bytes).into_owned();
-    let (_, rest) = text.split_once("---").unwrap_or(("", &text));
-    let (marker, body) = rest.split_once("---\n").unwrap_or((rest, ""));
-    match marker.trim() {
-        "OK" => Ok(body.to_string()),
-        "NOCHROME" => Err(Box::new(Invocation::failed(
+    if let Some((_, body)) = text.split_once("---NOCHROME---") {
+        return Err(Box::new(Invocation::failed(
             "no Chrome or Chromium in this seat",
             format!(
                 "looked for Google Chrome and Chromium under /Applications and for chromium and \
@@ -161,46 +270,98 @@ fn run(ctx: &mut InvokeCtx<'_>, args: &Value, mode: &str) -> Result<String, Box<
                     p => format!(" `{p}` exists but this seat's view cannot read it."),
                 }
             ),
-        ))),
-        m => {
-            let hint = if m.contains("134") {
-                "\nChrome aborted while starting. On macOS it needs the window server and \
-                 LaunchServices, which the seatbelt profile does not grant and this tool does not \
-                 ask for. Use a seat with Linux chromium."
-            } else {
-                ""
-            };
-            Err(Box::new(Invocation::failed(
-                "the browser produced nothing",
-                format!("{m}\n{}{hint}", body.trim()),
-            )))
-        }
+        )));
     }
+    if text.contains("---NOTMP---") {
+        return Err(Box::new(Invocation::failed(
+            "no temporary directory",
+            "TMPDIR is unusable where this seat runs",
+        )));
+    }
+    if let Some((_, body)) = text.split_once("---OK---\n") {
+        return Ok(parse_ok(body));
+    }
+    if let Some((_, body)) = text.split_once("---FAILED---") {
+        let hint = if body.contains("134") {
+            "\nChrome aborted while starting. On macOS it needs the window server and \
+             LaunchServices, which the seatbelt profile does not grant and this tool does not \
+             ask for. Use a seat with Linux chromium."
+        } else {
+            ""
+        };
+        return Err(Box::new(Invocation::failed(
+            "the browser produced nothing",
+            format!("{}{hint}", body.trim()),
+        )));
+    }
+    Err(Box::new(Invocation::failed(
+        "the browser produced nothing",
+        text.trim().to_string(),
+    )))
 }
 
 pub fn web(ctx: &mut InvokeCtx<'_>, args: &Value) -> Invocation {
-    let b64 = match run(ctx, args, "shot") {
-        Ok(b) => b,
+    let url = args
+        .get("url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let cap = match run(ctx, args, "web") {
+        Ok(c) => c,
         Err(e) => return *e,
     };
-    let bytes = letibot_transcript::media::decode_base64(&b64);
+    let Some(bytes) = cap.png else {
+        return Invocation::failed(
+            "no picture",
+            format!("the browser wrote no picture{}", cap.note_suffix()),
+        );
+    };
     let Some(media) = crate::media::Media::of("page.png", &bytes) else {
         return Invocation::failed("no picture", "the browser's PNG did not decode");
     };
-    let mut inv = Invocation::ok(format!(
-        "{}: {}\nThe picture is attached to this result. If it did not arrive, this model \
-         cannot see pictures: `dom` gives the page as text.",
-        args.get("url").and_then(|v| v.as_str()).unwrap_or(""),
-        media.summary()
+    let dom = cap.dom.as_deref().unwrap_or("");
+    let title = page_title(dom).unwrap_or_else(|| "(no title)".to_string());
+    let text = clip_chars(&visible_text(dom), MAX_TEXT_CHARS);
+    let mut inv = Invocation::ok("");
+    let mut payload = format!("url: {url}\ntitle: {title}\n{}", media.summary());
+    if !cap.note.is_empty() {
+        payload.push_str(&format!("\nnote: {}", cap.note));
+    }
+    payload.push_str(&format!(
+        "\n\nThe picture is attached to this result. Look at it and answer from what is in it; \
+         if it did not arrive, say so rather than guessing at the contents.{}",
+        if text.is_empty() {
+            String::new()
+        } else {
+            format!("\n\nvisible text:\n{text}")
+        }
     ));
+    inv.payload = payload;
     inv.media = Some(media);
     inv
 }
 
+impl Captured {
+    fn note_suffix(&self) -> String {
+        if self.note.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", self.note)
+        }
+    }
+}
+
 pub fn dom(ctx: &mut InvokeCtx<'_>, args: &Value) -> Invocation {
-    let html = match run(ctx, args, "dom") {
-        Ok(b) => b,
+    let cap = match run(ctx, args, "dom") {
+        Ok(c) => c,
         Err(e) => return *e,
+    };
+    let Some(html) = cap.dom else {
+        return Invocation::failed(
+            "no page",
+            format!("the browser wrote no document{}", cap.note_suffix()),
+        );
     };
     let body = if args.get("html").and_then(|v| v.as_bool()) == Some(true) {
         html
@@ -208,6 +369,36 @@ pub fn dom(ctx: &mut InvokeCtx<'_>, args: &Value) -> Invocation {
         visible_text(&html)
     };
     Invocation::ok(body)
+}
+
+/// The page's `<title>`, trimmed and with the common entities spelled out.
+fn page_title(html: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let start = lower.find("<title")?;
+    let open = lower[start..].find('>')? + start + 1;
+    let close = lower[open..].find("</title>")? + open;
+    let title = unescape(&html[open..close]);
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!title.is_empty()).then_some(title)
+}
+
+fn unescape(text: &str) -> String {
+    text.replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+}
+
+/// The first `max` characters of `text`, with a marker when it was cut.
+fn clip_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max).collect();
+    out.push_str("\n…");
+    out
 }
 
 /// The text a page shows: scripts and styles dropped, tags removed, blank runs collapsed.
@@ -240,11 +431,7 @@ fn visible_text(html: &str) -> String {
         out.push(ch);
         i += ch.len_utf8();
     }
-    let mut lines: Vec<String> = out
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
+    let mut lines: Vec<String> = unescape(&out)
         .lines()
         .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
         .collect();
@@ -254,7 +441,7 @@ fn visible_text(html: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{SCRIPT, visible_text};
+    use super::{MAX_TEXT_CHARS, SCRIPT, clip_chars, page_title, visible_text};
 
     /// Chrome on macOS asks the login keychain for its storage key, and a seat that denies it
     /// raises a dialog whose "Reset To Defaults" resets that keychain. Nothing here launches
@@ -280,5 +467,111 @@ mod tests {
         let html = "<html><head><style>p{}</style></head><body><h1>Title</h1><p>one  <b>two</b></p>\
                     <script>var x = '<p>no</p>';</script><div>three &amp; four</div></body></html>";
         assert_eq!(visible_text(html), "Title\none two\nthree & four");
+    }
+
+    #[test]
+    fn the_title_comes_out_of_the_head() {
+        let html = "<html><head><title> Page  &amp;  Co </title></head><body>x</body></html>";
+        assert_eq!(page_title(html).as_deref(), Some("Page & Co"));
+        assert_eq!(page_title("<html><body>none</body></html>"), None);
+    }
+
+    #[test]
+    fn the_visible_text_is_capped() {
+        let long = "x".repeat(MAX_TEXT_CHARS + 50);
+        let cut = clip_chars(&long, MAX_TEXT_CHARS);
+        assert!(cut.ends_with('…'), "{cut:?}");
+        assert_eq!(cut.chars().count(), MAX_TEXT_CHARS + 2);
+    }
+
+    /// The settled pass must be wall-clock capped and the load pass must not use virtual time:
+    /// virtual time waits on a pending fetch (an open SSE stream), which never ends.
+    #[test]
+    fn the_script_caps_the_settled_pass_and_has_a_load_pass() {
+        assert!(SCRIPT.contains("run_capped"));
+        assert!(SCRIPT.contains("SCREEN_CAP_SETTLE"));
+        assert!(SCRIPT.contains("SCREEN_CAP_LOAD"));
+        assert!(SCRIPT.contains("--timeout=\"$SCREEN_TIMEOUT\""));
+        assert_eq!(
+            SCRIPT.matches("--virtual-time-budget=").count(),
+            1,
+            "virtual time is only on the settled pass"
+        );
+    }
+
+    /// A fake chrome that hangs on virtual time for a `*sse*` URL, as Chrome's virtual clock waits
+    /// on a pending fetch, and answers the reload pass at once.
+    const FAKE_CHROME: &str = r#"#!/bin/sh
+shot=""
+dom=0
+vtb=0
+url=""
+for a in "$@"; do
+  case "$a" in
+    --screenshot=*) shot=${a#--screenshot=} ;;
+    --dump-dom) dom=1 ;;
+    --virtual-time-budget=*) vtb=1 ;;
+    http*) url=$a ;;
+  esac
+done
+case "$url" in
+  *sse*) if [ "$vtb" = 1 ]; then sleep 30; exit 0; fi ;;
+esac
+if [ "$dom" = 1 ]; then
+  printf '%s' '<html><head><title>Fake Page</title></head><body><p>fake body</p></body></html>'
+fi
+if [ -n "$shot" ]; then cp "$SCREEN_FAKE_PNG" "$shot"; fi
+exit 0
+"#;
+
+    #[test]
+    fn the_script_falls_back_when_a_page_holds_a_stream_open() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("screen-web-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("fake-chrome");
+        std::fs::write(&fake, FAKE_CHROME).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let png_path = dir.join("fake.png");
+        std::fs::write(&png_path, letibot_transcript::testing::png(32, 16)).unwrap();
+        let run = |url: &str| {
+            let out = std::process::Command::new("sh")
+                .arg("-c")
+                .arg(super::SCRIPT)
+                .env("SCREEN_CHROME", &fake)
+                .env("SCREEN_URL", url)
+                .env("SCREEN_MODE", "web")
+                .env("SCREEN_W", "320")
+                .env("SCREEN_H", "200")
+                .env("SCREEN_WAIT", "150")
+                .env("SCREEN_TIMEOUT", "500")
+                .env("SCREEN_CAP_SETTLE", "0.8")
+                .env("SCREEN_CAP_LOAD", "4")
+                .env("SCREEN_DOM_BYTES", "4096")
+                .env("SCREEN_FAKE_PNG", &png_path)
+                .env("TMPDIR", std::env::temp_dir())
+                .output()
+                .expect("sh");
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let started = std::time::Instant::now();
+        let text = run("http://127.0.0.1:1/sse.html");
+        let took = started.elapsed();
+        assert!(text.contains("---OK---"), "{text}");
+        assert!(took < std::time::Duration::from_secs(4), "took {took:?}");
+        let body = text.split_once("---OK---\n").unwrap().1;
+        let cap = super::parse_ok(body);
+        assert!(cap.png.is_some_and(|b| !b.is_empty()), "no png in {text}");
+        assert!(
+            cap.dom.as_deref().is_some_and(|d| d.contains("Fake Page")),
+            "{text}"
+        );
+        assert!(!cap.note.is_empty(), "the fallback was not noted: {text}");
+        // A page with no open stream is captured on the settled pass, with no note.
+        let text = run("http://127.0.0.1:1/plain.html");
+        let cap = super::parse_ok(text.split_once("---OK---\n").unwrap().1);
+        assert!(cap.png.is_some(), "{text}");
+        assert!(cap.note.is_empty(), "a settled page was noted: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

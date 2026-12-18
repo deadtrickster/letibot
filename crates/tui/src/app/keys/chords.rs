@@ -33,6 +33,10 @@ impl App {
                     // The switch goes with the panel, through the one door: a run this key opened
                     // cannot outlive the window that named it.
                     self.close_payload_window();
+                } else if let Some(r) = self.newest_summary_picture() {
+                    // A picture the transcript drew as a summary line has no placeholder row to
+                    // hit: the chord on the newest image result opens the picture itself.
+                    self.open_picture(&r);
                 } else if let Some(id) = self.newest_openable() {
                     // The window opens at its top through [`App::open_payload_window`], never
                     // inheriting an earlier offset, and the row is put on screen so the paging keys

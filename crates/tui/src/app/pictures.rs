@@ -120,15 +120,19 @@ impl App {
                 }
                 // A tool that read a picture draws it under its own card, at the box the upload
                 // pass placed it in and only where the terminal can fill the placeholders - the
-                // same three facts `tool_result_row_lines` draws from, read the same way.
-                TranscriptItem::ToolResult { media: Some(m), .. }
-                    if self.cfg.images && m.mime == "image/png" =>
-                {
-                    let (cols, rows) = rano::term::graphics::image_cells(
-                        m.width,
-                        m.height,
-                        rano::term::graphics::image_box(self.cfg.width),
-                    );
+                // same three facts `tool_result_row_lines` draws from, read the same way. Where it
+                // does not, the row is ONE summary line at the end of the card and that line is
+                // the door.
+                TranscriptItem::ToolResult { media: Some(m), .. } if m.mime == "image/png" => {
+                    let (cols, rows) = if self.cfg.tool_pictures {
+                        rano::term::graphics::image_cells(
+                            m.width,
+                            m.height,
+                            rano::term::graphics::image_box(self.cfg.width),
+                        )
+                    } else {
+                        (0, 1)
+                    };
                     // A row too short to have drawn the whole box did not draw the picture: the
                     // rows are the box's, not the card's header counting as one.
                     let (rows, back) = (rows as usize, sp.at + sp.lines);
@@ -193,8 +197,32 @@ impl App {
         });
         // After the popup is open, because opening one closes the last and closing gives back what
         // that view held - this picture's bytes are not the previous view's to free. The box is the
-        // one the conversation drew it in, so the terminal is already holding it at that size.
-        self.pictures.adopt(r.id, r.cells);
+        // one the conversation drew it in, so the terminal is already holding it at that size. A
+        // picture the transcript drew as a summary line was never uploaded: the viewer uploads it.
+        if self.images_sent.contains_key(&r.id) {
+            self.pictures.adopt(r.id, r.cells);
+        }
+    }
+
+    /// The newest openable row when it is an image tool result drawn as a summary line: ctrl-v
+    /// opens the picture whole where the transcript could not draw it.
+    pub(crate) fn newest_summary_picture(&self) -> Option<PictureRef> {
+        if self.cfg.tool_pictures {
+            return None;
+        }
+        let id = self.newest_openable()?;
+        let it = self.items.iter().find(|it| it.item_id == id)?;
+        let Some(TranscriptItem::ToolResult { media: Some(m), .. }) = it.item.as_ref() else {
+            return None;
+        };
+        (m.mime == "image/png").then(|| PictureRef {
+            item_id: it.item_id.clone(),
+            body: PictureBody::Media,
+            id: rano::term::graphics::image_id(&it.item_id),
+            cells: (0, 1),
+            px: (m.width, m.height),
+            bytes: m.bytes,
+        })
     }
 
     /// The newest picture the last frame drew, by the row it is on - `Enter`'s answer where a

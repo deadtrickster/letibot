@@ -306,3 +306,182 @@ fn a_page_served_by_a_session_job_renders() {
         h.call("job_kill", &serde_json::json!({"job": id}).to_string());
     }
 }
+/// A Chrome that is installed here, without the `LETIBOT_TEST_CHROME` gate: `screen web` passes
+/// `--headless=new`, so a laptop's browser raises no window.
+fn chrome_installed() -> bool {
+    [
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    ]
+    .iter()
+    .any(|p| std::path::Path::new(p).exists())
+        || [
+            "google-chrome",
+            "google-chrome-stable",
+            "chromium",
+            "chromium-browser",
+        ]
+        .iter()
+        .any(|n| {
+            std::process::Command::new("sh")
+                .args(["-c", &format!("command -v {n}")])
+                .output()
+                .is_ok_and(|o| o.status.success())
+        })
+}
+
+fn chrome_or_skip() -> bool {
+    letibot_tokencore::apparatus::present(
+        "a Chrome or Chromium to launch headless (screen web)",
+        chrome_installed(),
+    )
+    .is_some()
+}
+
+/// A one-off local HTTP server on loopback, no external network: an HTML page, a JS-rendered
+/// page, and an SSE endpoint that never closes until the test ends.
+struct LocalServer {
+    port: u16,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for LocalServer {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = std::net::TcpStream::connect(("127.0.0.1", self.port));
+    }
+}
+
+impl LocalServer {
+    fn start() -> LocalServer {
+        use std::io::{Read, Write};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        listener.set_nonblocking(true).expect("nonblocking");
+        let port = listener.local_addr().expect("addr").port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_for_thread = stop.clone();
+        std::thread::spawn(move || {
+            while !stop_for_thread.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let stop = stop_for_thread.clone();
+                        std::thread::spawn(move || {
+                            let mut buf = [0u8; 2048];
+                            let n = stream.read(&mut buf).unwrap_or(0);
+                            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                            let path = req
+                                .split_whitespace()
+                                .nth(1)
+                                .unwrap_or("/")
+                                .split('?')
+                                .next()
+                                .unwrap_or("/")
+                                .to_string();
+                            let html = |body: &str| {
+                                format!(
+                                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\
+                                     Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                    body.len(),
+                                    body
+                                )
+                            };
+                            let response = match path.as_str() {
+                                "/sse.html" => html(
+                                    "<html><head><title>Live Page</title></head><body>\
+                                     <h1>live page body</h1><div id=out>before</div>\
+                                     <script>document.getElementById('out').textContent=\
+                                     'rendered by js'; const es = new EventSource('/events');\
+                                     es.onmessage = function() {};</script></body></html>",
+                                ),
+                                "/js.html" => html(
+                                    "<html><head><title>JS Page</title></head><body>\
+                                     <div id=root>loading</div><script>\
+                                     setTimeout(function(){document.getElementById('root')\
+                                     .textContent='js rendered content';}, 50);</script>\
+                                     </body></html>",
+                                ),
+                                _ => html("<html><body>not found</body></html>"),
+                            };
+                            if path == "/events" {
+                                let _ = stream.write_all(
+                                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                                      Cache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n",
+                                );
+                                let _ = stream.flush();
+                                while !stop.load(Ordering::Relaxed) {
+                                    if stream.write_all(b"data: ping\n\n").is_err() {
+                                        break;
+                                    }
+                                    let _ = stream.flush();
+                                    std::thread::sleep(std::time::Duration::from_millis(100));
+                                }
+                            } else {
+                                let _ = stream.write_all(response.as_bytes());
+                                let _ = stream.flush();
+                            }
+                        });
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        LocalServer { port, stop }
+    }
+}
+
+#[test]
+fn web_captures_a_page_that_holds_an_sse_stream_open_within_the_settle_bound() {
+    if !chrome_or_skip() {
+        return;
+    }
+    let Some(mut h) = seat() else { return };
+    let server = LocalServer::start();
+    let url = format!("http://127.0.0.1:{}/sse.html", server.port);
+    let started = std::time::Instant::now();
+    let shot = call(
+        &mut h,
+        serde_json::json!({"action": "web", "url": url, "width": 320, "height": 200, "wait_ms": 800}),
+    );
+    let took = started.elapsed();
+    assert_eq!(shot.outcome, ToolOutcome::Ok, "{}", shot.payload);
+    assert_eq!(png_size(&shot.media.expect("a picture")), (320, 200));
+    assert!(shot.payload.contains("Live Page"), "{}", shot.payload);
+    assert!(
+        shot.payload.contains("live page body") || shot.payload.contains("rendered by js"),
+        "{}",
+        shot.payload
+    );
+    assert!(shot.payload.contains(&url), "{}", shot.payload);
+    assert!(
+        took < std::time::Duration::from_secs(15),
+        "the open stream held the capture for {took:?}"
+    );
+}
+
+#[test]
+fn web_gives_the_visible_text_of_a_js_rendered_page() {
+    if !chrome_or_skip() {
+        return;
+    }
+    let Some(mut h) = seat() else { return };
+    let server = LocalServer::start();
+    let url = format!("http://127.0.0.1:{}/js.html", server.port);
+    let shot = call(
+        &mut h,
+        serde_json::json!({"action": "web", "url": url, "width": 320, "height": 200, "wait_ms": 600}),
+    );
+    assert_eq!(shot.outcome, ToolOutcome::Ok, "{}", shot.payload);
+    assert!(shot.media.is_some(), "{}", shot.payload);
+    assert!(shot.payload.contains("JS Page"), "{}", shot.payload);
+    assert!(
+        shot.payload.contains("js rendered content"),
+        "the JS-rendered text is missing: {}",
+        shot.payload
+    );
+    assert!(shot.payload.contains(&url), "{}", shot.payload);
+}

@@ -477,3 +477,86 @@ fn a_picture_the_visibility_rung_hides_adds_nothing_to_a_copy() {
     assert!(!copied.contains(PLACEHOLDER), "{copied:?}");
     assert_eq!(placeholder_marks(&copied), 0, "{copied:?}");
 }
+/// A tool result with a picture, on a terminal whose protocol cannot be relied on end to end
+/// (tmux, kitty passthrough on or off): the picture is ONE summary line and no placeholder cells
+/// reach the transcript, and ctrl-v opens the picture itself.
+fn a_tool_result_with_a_picture() -> (App, String) {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    let media = letibot_transcript::media::Media::of("page.png", &png_header(320, 200))
+        .expect("a complete PNG is a picture");
+    let summary = format!(
+        "image/png 320×200 · {} KiB · ctrl-v opens it",
+        media.bytes / 1024
+    );
+    shell_row(
+        &mut a,
+        1,
+        "tool.page",
+        "tool_result",
+        TranscriptItem::ToolResult {
+            call_id: "c0".into(),
+            name: "screen".into(),
+            outcome: letibot_transcript::ToolOutcome::Ok,
+            payload: "url: http://127.0.0.1:8788/a/1\ntitle: A page\nimage/png 320×200".into(),
+            edits: Vec::new(),
+            origin: None,
+            media: Some(media),
+            ran_ms: None,
+            decision: None,
+        },
+    );
+    (a, summary)
+}
+
+#[test]
+fn an_image_tool_result_under_tmux_is_one_summary_line_and_ctrl_v_opens_it() {
+    let (mut a, summary) = a_tool_result_with_a_picture();
+    a.set_proto(rano::term::Proto::KittyPassthrough);
+    a.tmux = true;
+    let screen = a.screen(100, 30);
+    assert!(
+        picture_rows_on(&screen).is_empty(),
+        "placeholder cells in the transcript:\n{}",
+        screen.join("\n")
+    );
+    assert_eq!(
+        screen.iter().filter(|l| l.contains(&summary)).count(),
+        1,
+        "the picture is not one summary line:\n{}",
+        screen.join("\n")
+    );
+    a.key(Key::CtrlV);
+    assert!(
+        matches!(
+            a.diff_popup.as_ref().map(|p| &p.body),
+            Some(crate::app::diff_popup::PopupBody::Picture { .. })
+        ),
+        "ctrl-v did not open the picture"
+    );
+}
+
+/// `$TMUX` alone is enough to fall back: a direct kitty protocol name does not make tmux fill the
+/// placeholders.
+#[test]
+fn a_kitty_protocol_inside_tmux_still_draws_the_summary_line() {
+    let (mut a, summary) = a_tool_result_with_a_picture();
+    a.set_proto(rano::term::Proto::Kitty);
+    a.tmux = true;
+    let screen = a.screen(100, 30);
+    assert!(
+        picture_rows_on(&screen).is_empty(),
+        "placeholder cells under tmux:\n{}",
+        screen.join("\n")
+    );
+    assert_eq!(
+        screen.iter().filter(|l| l.contains(&summary)).count(),
+        1,
+        "the picture is not one summary line:\n{}",
+        screen.join("\n")
+    );
+}

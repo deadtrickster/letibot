@@ -173,6 +173,20 @@ fn row_asked(row: &serde_json::Value) -> Option<String> {
         })
 }
 
+/// The one line an image tool result is drawn as where the graphics protocol does not reach the
+/// terminal end to end (inside tmux, or with no protocol at all): the size and the key that opens
+/// the picture whole.
+pub(crate) fn picture_summary_line(m: &letibot_transcript::media::Media) -> String {
+    match (m.width, m.height) {
+        (Some(w), Some(h)) => format!(
+            "{} {w}×{h} · {} KiB · ctrl-v opens it",
+            m.mime,
+            m.bytes / 1024
+        ),
+        _ => format!("{} · {} KiB · ctrl-v opens it", m.mime, m.bytes / 1024),
+    }
+}
+
 pub(crate) fn tool_result_row_lines(
     it: &SnapshotItem,
     item: &TranscriptItem,
@@ -218,7 +232,7 @@ pub(crate) fn tool_result_row_lines(
     // rows of text the terminal fills with the image the head uploaded under this row's id. PNG only,
     // because the protocol takes it as it is; every other format keeps the line the payload says.
     let picture: Vec<rano::render::Line> = match media {
-        Some(m) if cfg.images && m.mime == "image/png" => {
+        Some(m) if m.mime == "image/png" && cfg.tool_pictures => {
             let (cols, rows) = rano::term::graphics::image_cells(
                 m.width,
                 m.height,
@@ -229,6 +243,11 @@ pub(crate) fn tool_result_row_lines(
                 cols,
                 rows,
             )
+        }
+        Some(m) if m.mime == "image/png" => {
+            vec![rano::render::Line::new(vec![rano::render::Span::raw(
+                picture_summary_line(m),
+            )])]
         }
         _ => Vec::new(),
     };
