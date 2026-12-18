@@ -3523,7 +3523,15 @@ impl Harness {
                 let tx = tx.clone();
                 let ran_at = Instant::now();
                 self.call_pool.spawn(move || {
-                    let r = rt.invoke_from(&turn, &call_owned, sink.as_mut(), proposed);
+                    // A call the round had queued when the operator stopped the turn is answered
+                    // rather than begun: a turn that ended starts no new work (R617). A call that
+                    // had already begun is the tool's to end - `bash` leaves a background or kept
+                    // job running and kills a turn-scoped one.
+                    let stopped = rt.not_started_if_stopped(&turn, &call_owned, sink.as_mut());
+                    let r = match stopped {
+                        Some(r) => r,
+                        None => rt.invoke_from(&turn, &call_owned, sink.as_mut(), proposed),
+                    };
                     let ran_for = ran_at.elapsed();
                     if late_thread.load(Ordering::SeqCst) {
                         // The round answered this call with a `Backgrounded` row already: its

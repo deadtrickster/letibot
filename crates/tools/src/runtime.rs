@@ -2989,12 +2989,10 @@ impl ToolRuntime {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some(call) = calls.get(i) else { break };
                         let started = std::time::Instant::now();
-                        let r = if self.backend.interrupt_requested() {
-                            let r = stopped_call(call);
-                            fwd.emit(finished_event(turn_id, &r));
-                            r
-                        } else {
-                            self.invoke_from(turn_id, call, &mut fwd, proposed)
+                        let stopped = self.not_started_if_stopped(turn_id, call, &mut fwd);
+                        let r = match stopped {
+                            Some(r) => r,
+                            None => self.invoke_from(turn_id, call, &mut fwd, proposed),
                         };
                         let _ = tx.send(Msg::Done(i, r, started));
                     }
@@ -3012,6 +3010,23 @@ impl ToolRuntime {
             .into_iter()
             .map(|s| s.expect("every pooled call answers before its worker exits"))
             .collect()
+    }
+
+    /// A call a round had queued when the operator stopped the turn: answered as not run, so a
+    /// turn that ended begins no new work and every call the model made still has its row (R617).
+    /// `None` while no stop is pending, and the caller runs its call.
+    pub fn not_started_if_stopped(
+        &self,
+        turn_id: &str,
+        call: &ToolCall,
+        sink: &mut dyn ToolEventSink,
+    ) -> Option<ToolResult> {
+        if !self.backend.interrupt_requested() {
+            return None;
+        }
+        let r = stopped_call(call);
+        sink.emit(finished_event(turn_id, &r));
+        Some(r)
     }
 
     /// A call the session refused before it reached the tool, answered as any early miss is: a
@@ -3107,13 +3122,10 @@ impl ToolRuntime {
         actor: Actor,
         proposed: std::time::Instant,
     ) -> ToolResult {
-        // A stop that arrived before this call began: nothing of it runs. A pooled call has this
-        // check too; this is the single-call path and the one every door shares (R617).
-        if self.backend.interrupt_requested() {
-            let r = stopped_call(call);
-            sink.emit(finished_event(turn_id, &r));
-            return r;
-        }
+        // No stop check here: the flag is read, not taken, so it may be an earlier turn's stop
+        // still in the queue. A call that is already under way lets its tool decide - `bash` ends
+        // a turn-scoped run and leaves a background or kept one - and the round's queue is where
+        // a call that never began is answered as not run (R617).
         let Some(schema) = self.registry.get(&call.name).map(|t| t.schema()) else {
             // An unknown tool name is a miss, and clause 1 applies to it: the model
             // gets the list it can choose from and the nearest thing to what it
