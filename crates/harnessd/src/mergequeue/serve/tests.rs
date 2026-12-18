@@ -8086,13 +8086,23 @@ fn a_removed_review_row_tells_its_live_owner_once() {
 
 // ===== The target gate is opt-in by default =====
 
-/// Opening a daemon on a repository with a free queue lease starts NO target gate when the project
-/// did not opt in and nothing is enqueued.
+/// Opening a daemon on an assigned repository with a free queue lease starts NO target gate when
+/// the project did not opt in and nothing is enqueued.
 #[test]
 fn a_daemon_that_opens_with_no_enqueued_work_gates_no_target_by_default() {
     let w = World::new("no-auto-gate");
     let gate = Arc::new(Recording::default());
-    let e = env(gate.clone(), w.door.clone(), "open");
+    // R591: a daemon serves only repositories `[queue] serve` assigns; `serve = ["."]` assigns
+    // this fixture's repository so the daemon takes its lease and the opt-out is what is measured.
+    let e = env_with(
+        gate.clone(),
+        w.door.clone(),
+        "open",
+        QueueSettings {
+            serve: vec![PathBuf::from(".")],
+            ..Default::default()
+        },
+    );
     let service = QueueService {
         store_path: w.db.clone(),
         workspace: w.repo.clone(),
