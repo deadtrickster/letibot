@@ -106,5 +106,7 @@ installed as `letibot` over the launcher script.
 **Check.** Doctor row `letibot is the launcher script` (FAIL on an ELF). By hand:
 `head -c2 "$(command -v letibot)"` prints `#!`.
 
-**Fix.** `ln -sfn ~/Projects/letibot/letibot/scripts/letibot ~/.local/bin/letibot`, then `hash -r`.
+**Fix.** Copy the main checkout's launcher (never symlink it: a checkout on a side branch would run
+that branch's script):
+`install -m755 ~/Projects/letibot/letibot/scripts/letibot ~/.local/bin/letibot.new && mv -f ~/.local/bin/letibot.new ~/.local/bin/letibot`, then `hash -r`.
 The multicall is `letibot-multi`; never install anything as `letibot`.

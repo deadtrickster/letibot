@@ -141,7 +141,7 @@ if [ -x "$dest/harnessd" ] && [ -x "$built/harnessd" ] &&
   exit 1
 fi
 installed=""
-skipped=""
+launchers_installed=""
 
 # **A rebuilt binary is a different app to the operating system, and on macOS that is the Local
 # Network permission.** A linker-signed Mach-O's designated requirement is a cdhash - the bytes -
@@ -200,18 +200,13 @@ sign_keeping_identity() {
 }
 
 for name in $bins; do
+  # A launcher is a repository script in the built tree, not a build product: it is copied from
+  # `$tree/scripts/$name` below, from the same commit the binaries were built from.
+  case " $launchers " in
+    *" $name "*) continue ;;
+  esac
   src=$built/$name
   if [ ! -x "$src" ]; then
-    # A launcher is not a build product. Said per name, so a `BINARIES=` entry missing from
-    # `LAUNCHERS` still fails below.
-    case " $launchers " in
-      *" $name "*)
-        echo "install-gate-build: $name is a repository script (install.sh's LAUNCHERS)," \
-          "not a build product — left to \`scripts/$name\`" >&2
-        skipped="$skipped $name"
-        continue
-        ;;
-    esac
     echo "install-gate-build: $src is not an executable file — the build step did not" >&2
     echo "  produce \`$name\` in $built." >&2
     exit 1
@@ -225,6 +220,28 @@ for name in $bins; do
   installed="$installed $name"
 done
 
+# The launchers are copied beside the binaries, from the tree the build ran in: never a symlink
+# into a working checkout (a side branch checked out there would launch the wrong script). An
+# existing symlink is replaced by the copy (`mv` replaces the link itself, not its target).
+for name in $launchers; do
+  src=$tree/scripts/$name
+  if [ ! -f "$src" ]; then
+    echo "install-gate-build: $src is missing — install.sh's LAUNCHERS names \`$name\`, and" >&2
+    echo "  the built tree has no script to copy beside the binaries." >&2
+    exit 1
+  fi
+  if ! head -c 2 "$src" | grep -q '^#!'; then
+    echo "install-gate-build: $src is not a script — a launcher is never a compiled binary." >&2
+    exit 1
+  fi
+  echo "install-gate-build: $name is a repository script (install.sh's LAUNCHERS), copied from $src"
+  cp -p "$src" "$dest/$name.new.$$"
+  chmod 755 "$dest/$name.new.$$"
+  mv -f "$dest/$name.new.$$" "$dest/$name"
+  installed="$installed $name"
+  launchers_installed="$launchers_installed $name"
+done
+
 # The role names of `letibot-multi` (install.sh's ROLE_LINKS) are made here, as an install makes
 # them: `harnessd` looks for `letibot-askpass` beside itself.
 roles=$(sed -n 's/^ROLE_LINKS="\(.*\)"$/\1/p' "$tree/install.sh" | head -1)
@@ -236,8 +253,8 @@ for name in $roles; do
 done
 
 echo "install-gate-build: proved    $built"
-if [ -n "$skipped" ]; then
-  echo "install-gate-build: launchers $skipped are scripts in the tree, not build products"
+if [ -n "$launchers_installed" ]; then
+  echo "install-gate-build: launchers$launchers_installed copied from $tree/scripts"
 fi
 echo "install-gate-build: built from $tree at $(git -C "$tree" rev-parse --short HEAD)"
 
@@ -270,6 +287,6 @@ if [ -d "$main/claude-plugin" ] && [ -f "$main/scripts/claude-plugin-sync.sh" ];
 fi
 
 echo "install-gate-build: installed$installed into $dest"
-echo "install-gate-build: the launcher (~/bin/letibot -> scripts/letibot) execs $dest/harnessd"
+echo "install-gate-build: the launcher $dest/letibot execs $dest/harnessd"
 echo "install-gate-build: and $dest/letibot-tui — a daemon ALREADY RUNNING keeps the old inode until"
 echo "install-gate-build: it is restarted ('letibot --status' says so; 'letibot --stop && letibot' picks this up)"

@@ -45,6 +45,10 @@ answers() { # answers FILE -- the build directory the installed binary names
 main=$T/main
 mkdir -p "$main/scripts"
 cp "$ROOT/scripts/install-gate-build.sh" "$main/scripts/"
+# The two launchers are repository scripts beside the binaries the step copies.
+printf '#!/bin/sh\necho "letibot from the checkout"\n' >"$main/scripts/letibot"
+printf '#!/bin/sh\necho "leticode from the checkout"\n' >"$main/scripts/leticode"
+chmod 755 "$main/scripts/letibot" "$main/scripts/leticode"
 # The three lists the script reads. `letibot` and `leticode` are launchers, not build products.
 cat >"$main/install.sh" <<'INSTALL'
 BINARIES="harnessd letibot-tui letibot-multi letibot letibot-mcp letibot-acp"
@@ -56,16 +60,25 @@ git -C "$main" add -A
 git -C "$main" commit -qm "the fixture"
 gate=$T/gate
 git -C "$main" worktree add -q "$gate" -b gate
+# What the gate worktree BUILT carries, distinct from the main checkout's copy: the step copies the
+# launcher from the tree the build ran in.
+printf '#!/bin/sh\necho "letibot from the built tree"\n' >"$gate/scripts/letibot"
+printf '#!/bin/sh\necho "leticode from the built tree"\n' >"$gate/scripts/leticode"
 
 build=$T/build/target-gnj
 built_all "$build/release"
+# The old box layout: letibot and leticode in the install directory are symlinks into a working
+# checkout. The install replaces each with a regular copy from the built tree.
+dest=$main/target/release
+mkdir -p "$dest"
+ln -sfn "$main/scripts/letibot" "$dest/letibot"
+ln -sfn "$main/scripts/leticode" "$dest/leticode"
 
 # ---------------------------------------------------------------------------------------
 # The build the step is told about is the one that lands.
 # ---------------------------------------------------------------------------------------
 st=0
 out="$(cd "$gate" && CARGO_TARGET_DIR="$build" sh scripts/install-gate-build.sh 2>&1)" || st=$?
-dest=$main/target/release
 if [ "$st" = 0 ] && answers "$dest/harnessd" "$build/release"; then
   note "the build CARGO_TARGET_DIR names is what lands in the main tree"
 else
@@ -80,6 +93,18 @@ if [ "$st" = 0 ] && printf '%s' "$out" | grep -q 'letibot is a repository script
   note "a launcher in BINARIES is said to be a script, not a missing build product"
 else
   fail "a launcher in BINARIES is said to be a script, not a missing build product" "$out"
+fi
+if [ ! -L "$dest/letibot" ] && [ -f "$dest/letibot" ] && cmp -s "$dest/letibot" "$gate/scripts/letibot"; then
+  note "letibot is a regular file copied from the built tree, replacing a symlink into a checkout"
+else
+  fail "letibot is a regular file copied from the built tree, replacing a symlink into a checkout" \
+    "$(ls -l "$dest/letibot" 2>&1); content: $(cat "$dest/letibot" 2>&1)"
+fi
+if [ ! -L "$dest/leticode" ] && [ -f "$dest/leticode" ] && cmp -s "$dest/leticode" "$gate/scripts/leticode"; then
+  note "leticode is a regular file copied from the built tree, replacing a symlink into a checkout"
+else
+  fail "leticode is a regular file copied from the built tree, replacing a symlink into a checkout" \
+    "$(ls -l "$dest/leticode" 2>&1); content: $(cat "$dest/leticode" 2>&1)"
 fi
 
 # ---------------------------------------------------------------------------------------

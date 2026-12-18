@@ -239,9 +239,10 @@ for b in $BINS; do
 done
 install -m755 target/release/letibot-multi ~/.local/bin/letibot-askpass.new &&
   mv -f ~/.local/bin/letibot-askpass.new ~/.local/bin/letibot-askpass
-ln -sfn "$PWD/scripts/letibot" ~/.local/bin/letibot
-ln -sfn "$PWD/scripts/leticode" ~/.local/bin/leticode
-hash -r; type letibot   # must be the symlink to scripts/letibot
+for l in letibot leticode; do
+  install -m755 "scripts/$l" ~/.local/bin/$l.new && mv -f ~/.local/bin/$l.new ~/.local/bin/$l
+done
+hash -r; type letibot   # must be the launcher script, copied (never a symlink into a checkout)
 ```
 
 The same list on macOS, where the loop is the same because the binaries are: `BINS` names every
@@ -281,8 +282,9 @@ cargo build --release --bin harnessd --bin letibot-tui --bin letibot-mcp --bin l
 for b in harnessd letibot-tui letibot-mcp letibot-multi letibot-acp; do
   install -m755 "target/release/$b" ~/.local/bin/$b
 done
-ln -sfn "$PWD/scripts/letibot" ~/.local/bin/letibot
-ln -sfn "$PWD/scripts/leticode" ~/.local/bin/leticode
+for l in letibot leticode; do
+  install -m755 "scripts/$l" ~/.local/bin/$l.new && mv -f ~/.local/bin/$l.new ~/.local/bin/$l
+done
 ln -f ~/.local/bin/letibot-multi ~/.local/bin/letibot-askpass 2>/dev/null ||
   cp ~/.local/bin/letibot-multi ~/.local/bin/letibot-askpass
 ```
