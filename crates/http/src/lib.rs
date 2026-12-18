@@ -128,10 +128,9 @@ pub struct Body {
     reader: BufReader<TcpStream>,
     framing: Framing,
     done: bool,
-    /// The chunk-size line, kept between chunks. `read_line` appends to a `String`, so a fresh
-    /// one per chunk was an allocation per chunk for a line of four hex digits. Cleared, not
-    /// replaced: the capacity survives, and a chunked body is one chunk per TCP read.
-    size_line: String,
+    /// The chunk-size line, kept between chunks as bytes and reused via `clear`: a fresh `Vec`
+    /// and `String` per chunk was an allocation per chunk for a line of four hex digits.
+    size_line: Vec<u8>,
     cancel: Option<Cancel>,
     read_timeout: Duration,
 }
@@ -149,8 +148,8 @@ fn cancelled() -> std::io::Error {
     )
 }
 
-fn check_cancel(cancel: &Option<Cancel>) -> std::io::Result<()> {
-    if cancel.as_ref().is_some_and(Cancel::is_cancelled) {
+fn check_cancel(cancel: Option<&Cancel>) -> std::io::Result<()> {
+    if cancel.is_some_and(Cancel::is_cancelled) {
         return Err(cancelled());
     }
     Ok(())
@@ -170,7 +169,7 @@ fn retryable(e: &std::io::Error) -> bool {
 fn read_some(
     reader: &mut BufReader<TcpStream>,
     buf: &mut [u8],
-    cancel: &Option<Cancel>,
+    cancel: Option<&Cancel>,
     timeout: Duration,
 ) -> std::io::Result<usize> {
     let end = Instant::now() + timeout;
@@ -192,7 +191,7 @@ fn read_some(
 fn read_exact_cancellable(
     reader: &mut BufReader<TcpStream>,
     mut buf: &mut [u8],
-    cancel: &Option<Cancel>,
+    cancel: Option<&Cancel>,
     timeout: Duration,
 ) -> std::io::Result<()> {
     while !buf.is_empty() {
@@ -210,7 +209,7 @@ fn read_until_cancellable(
     reader: &mut BufReader<TcpStream>,
     needle: u8,
     out: &mut Vec<u8>,
-    cancel: &Option<Cancel>,
+    cancel: Option<&Cancel>,
     timeout: Duration,
 ) -> std::io::Result<usize> {
     let end = Instant::now() + timeout;
@@ -253,7 +252,7 @@ fn fill(
     reader: &mut BufReader<TcpStream>,
     buf: &mut Vec<u8>,
     mut n: usize,
-    cancel: &Option<Cancel>,
+    cancel: Option<&Cancel>,
     timeout: Duration,
 ) -> std::io::Result<()> {
     let mut chunk = [0u8; 8192];
@@ -278,11 +277,18 @@ impl Body {
         if self.done {
             return Ok(false);
         }
-        let (cancel, timeout) = (self.cancel.clone(), self.read_timeout);
+        let cancel = self.cancel.as_ref();
+        let timeout = self.read_timeout;
         match self.framing {
             Framing::Chunked => {
-                let mut raw = Vec::new();
-                if read_until_cancellable(&mut self.reader, b'\n', &mut raw, &cancel, timeout)? == 0
+                self.size_line.clear();
+                if read_until_cancellable(
+                    &mut self.reader,
+                    b'\n',
+                    &mut self.size_line,
+                    cancel,
+                    timeout,
+                )? == 0
                 {
                     self.done = true;
                     return Err(HttpError::Malformed(
@@ -292,30 +298,28 @@ impl Body {
                             .into(),
                     ));
                 }
-                self.size_line = String::from_utf8_lossy(&raw).into_owned();
-                let size = usize::from_str_radix(
-                    self.size_line.trim().split(';').next().unwrap_or(""),
-                    16,
-                )
-                .map_err(|_| HttpError::Malformed(format!("chunk size {:?}", self.size_line)))?;
+                let size_line = String::from_utf8_lossy(&self.size_line);
+                let size =
+                    usize::from_str_radix(size_line.trim().split(';').next().unwrap_or(""), 16)
+                        .map_err(|_| HttpError::Malformed(format!("chunk size {:?}", size_line)))?;
                 if size == 0 {
                     self.done = true;
                     return Ok(false);
                 }
-                fill(&mut self.reader, buf, size, &cancel, timeout)?;
+                fill(&mut self.reader, buf, size, cancel, timeout)?;
                 let mut crlf = [0u8; 2];
-                read_exact_cancellable(&mut self.reader, &mut crlf, &cancel, timeout)?;
+                read_exact_cancellable(&mut self.reader, &mut crlf, cancel, timeout)?;
                 Ok(true)
             }
             Framing::Length(n) => {
-                fill(&mut self.reader, buf, n, &cancel, timeout)?;
+                fill(&mut self.reader, buf, n, cancel, timeout)?;
                 self.done = true;
                 Ok(true)
             }
             Framing::UntilClose => {
                 let mut chunk = [0u8; 8192];
                 loop {
-                    let n = read_some(&mut self.reader, &mut chunk, &cancel, timeout)?;
+                    let n = read_some(&mut self.reader, &mut chunk, cancel, timeout)?;
                     if n == 0 {
                         break;
                     }
@@ -571,7 +575,7 @@ fn now_ms_utc() -> u64 {
 }
 
 fn connect(endpoint: &Endpoint) -> Result<TcpStream, HttpError> {
-    check_cancel(&endpoint.cancel)?;
+    check_cancel(endpoint.cancel.as_ref())?;
     let addr = endpoint
         .authority()
         .parse()
@@ -589,16 +593,19 @@ fn connect(endpoint: &Endpoint) -> Result<TcpStream, HttpError> {
 
 fn read_response(reader: BufReader<TcpStream>, endpoint: &Endpoint) -> Result<Body, HttpError> {
     let (mut reader, cancel, timeout) = (reader, endpoint.cancel.clone(), endpoint.read_timeout);
+    let cancel_ref = cancel.as_ref();
     let mut raw = Vec::new();
-    if read_until_cancellable(&mut reader, b'\n', &mut raw, &cancel, timeout)? == 0 {
+    if read_until_cancellable(&mut reader, b'\n', &mut raw, cancel_ref, timeout)? == 0 {
         return Err(HttpError::Malformed("empty response".into()));
     }
-    let status_line = String::from_utf8_lossy(&raw).into_owned();
-    let code: u16 = status_line
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .ok_or_else(|| HttpError::Malformed(format!("status line {status_line:?}")))?;
+    let code: u16 = {
+        let status_line = String::from_utf8_lossy(&raw);
+        status_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse().ok())
+            .ok_or_else(|| HttpError::Malformed(format!("status line {status_line:?}")))?
+    };
 
     let mut chunked = false;
     let mut length: Option<usize> = None;
@@ -607,8 +614,8 @@ fn read_response(reader: BufReader<TcpStream>, endpoint: &Endpoint) -> Result<Bo
     // `reset::from_prose`'s, read where the failure is handled.
     let mut retry_after: Option<u64> = None;
     loop {
-        let mut raw = Vec::new();
-        if read_until_cancellable(&mut reader, b'\n', &mut raw, &cancel, timeout)? == 0 {
+        raw.clear();
+        if read_until_cancellable(&mut reader, b'\n', &mut raw, cancel_ref, timeout)? == 0 {
             return Err(HttpError::Malformed("headers truncated".into()));
         }
         let line = String::from_utf8_lossy(&raw);
@@ -640,7 +647,7 @@ fn read_response(reader: BufReader<TcpStream>, endpoint: &Endpoint) -> Result<Bo
         reader,
         framing,
         done: false,
-        size_line: String::new(),
+        size_line: Vec::new(),
         cancel,
         read_timeout: timeout,
     };
