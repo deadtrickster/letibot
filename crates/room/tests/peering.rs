@@ -1893,3 +1893,236 @@ fn a_host_room_say_to_a_far_seat_id_reaches_it() {
         "the far bridge was pushed nothing: {pushed:?}"
     );
 }
+
+/// A room that answers a verb must keep answering every other one: take the server's locks from
+/// several directions at once - a peer's message naming a local seat, a local say with an
+/// `@mention`, the rooms list, the roster, and `identity_at` - and fail on a deadline rather than
+/// hang if one path holds a lock across a call that takes another, or takes one twice.
+#[test]
+fn concurrent_mention_rooms_roster_and_identity_paths_do_not_deadlock() {
+    let identity = an_identity("dededededddd");
+    let a = Box::open("no-deadlock", "lab1", A);
+    a.project_identity(&identity, true);
+    let a1 = a.seat("s-a1");
+    let rooms = a.seat("s-rooms");
+    let roster = a.seat("s-roster");
+    let say = a.seat("s-say");
+    let mut far = FakeBox::up(a.peer.addr(), "lab2", &Cookie::of(COOKIE));
+    wait_until("the far box to link", || a.peer.alive("lab2"));
+    far.say(&letibot_room::peer::PeerFrame::Profiles {
+        seats: vec![
+            SeatProfile::new(
+                "lab2/s-b1",
+                &RepoIdentity::named(&identity),
+                "main",
+                "provider fixes",
+            )
+            .with_nick("far-seat"),
+        ],
+    });
+    wait_until("the far seat to arrive", || a.peer.holds("lab2/s-b1"));
+
+    type Done = (String, Result<(), String>);
+    let (tx, rx) = mpsc::channel::<Done>();
+    let head_before = a.server.chat_head();
+
+    // The peer's own thread: messages whose text names a seat of this box.
+    {
+        let tx = tx.clone();
+        let server = a.server.clone();
+        std::thread::spawn(move || {
+            for n in 0..4u64 {
+                let message = Message {
+                    seq: 7_000 + n,
+                    ts: 1_700_000_000_000 + n,
+                    room: HOST_ROOM.to_string(),
+                    author: "lab2/s-b1".to_string(),
+                    kind: Seat::Session,
+                    to: None,
+                    thread: None,
+                    refs: Vec::new(),
+                    attachments: Vec::new(),
+                    text: format!("@lab1/s-a1 peer line {n}"),
+                    via: Vec::new(),
+                };
+                far.say(&letibot_room::peer::PeerFrame::Message { message });
+            }
+            let deadline = Instant::now() + Duration::from_secs(15);
+            let mut out = Ok(());
+            while server.chat_head() < head_before + 4 {
+                if Instant::now() >= deadline {
+                    out = Err("the peer's lines never landed".to_string());
+                    break;
+                }
+                std::thread::sleep(TICK);
+            }
+            let _ = tx.send(("peer-messages".to_string(), out));
+        });
+    }
+
+    // The rooms list: this is the request that held the chat lock while reading the roster.
+    {
+        let tx = tx.clone();
+        let client = rooms.client.clone();
+        std::thread::spawn(move || {
+            let mut out = Ok(());
+            for _ in 0..20 {
+                match client.request(&Request::Rooms) {
+                    Ok(Response::Rooms { .. }) => {}
+                    Ok(other) => {
+                        out = Err(format!("rooms answered {other:?}"));
+                        break;
+                    }
+                    Err(e) => {
+                        out = Err(format!("rooms: {e}"));
+                        break;
+                    }
+                }
+            }
+            let _ = tx.send(("rooms".to_string(), out));
+        });
+    }
+
+    // The roster, which reads the announced seats and the chat store.
+    {
+        let tx = tx.clone();
+        let client = roster.client.clone();
+        std::thread::spawn(move || {
+            let mut out = Ok(());
+            for _ in 0..20 {
+                match client.request(&Request::Roster {
+                    room: HOST_ROOM.to_string(),
+                }) {
+                    Ok(Response::Roster { .. }) => {}
+                    Ok(other) => {
+                        out = Err(format!("roster answered {other:?}"));
+                        break;
+                    }
+                    Err(e) => {
+                        out = Err(format!("roster: {e}"));
+                        break;
+                    }
+                }
+            }
+            let _ = tx.send(("roster".to_string(), out));
+        });
+    }
+
+    // A local say mentioning the far seat.
+    {
+        let tx = tx.clone();
+        let client = say.client.clone();
+        std::thread::spawn(move || {
+            let mut out = Ok(());
+            for n in 0..4 {
+                match client.request(&Request::Say {
+                    id: format!("conc-{n}"),
+                    room: HOST_ROOM.to_string(),
+                    text: format!("@lab2/s-b1 check {n}"),
+                    to: None,
+                    thread: None,
+                    refs: Vec::new(),
+                    attachments: Vec::new(),
+                    kind: Default::default(),
+                }) {
+                    Ok(Response::Said { .. }) => {}
+                    Ok(other) => {
+                        out = Err(format!("say {n} answered {other:?}"));
+                        break;
+                    }
+                    Err(e) => {
+                        out = Err(format!("say {n}: {e}"));
+                        break;
+                    }
+                }
+            }
+            let _ = tx.send(("say".to_string(), out));
+        });
+    }
+
+    // `identity_at` from two threads: it reads items, chat, rooms and the name.
+    for n in 0..2 {
+        let tx = tx.clone();
+        let server = a.server.clone();
+        std::thread::spawn(move || {
+            let mut out = Ok(());
+            for i in 0..300u64 {
+                let text = server.identity_at(letibot_room::DEFAULT_PROJECT, 1_000_000 + i);
+                if text.is_empty() {
+                    out = Err("identity came back empty".to_string());
+                    break;
+                }
+            }
+            let _ = tx.send((format!("identity-{n}"), out));
+        });
+    }
+
+    let names = [
+        "peer-messages",
+        "rooms",
+        "roster",
+        "say",
+        "identity-0",
+        "identity-1",
+    ];
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut done: Vec<String> = Vec::new();
+    for _ in 0..names.len() {
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .unwrap_or_else(|| panic!("the room stopped answering; done: {done:?}"));
+        let (what, outcome) = rx
+            .recv_timeout(left)
+            .unwrap_or_else(|_| panic!("the room stopped answering; done: {done:?}"));
+        if let Err(why) = outcome {
+            panic!("`{what}` failed: {why}");
+        }
+        done.push(what);
+    }
+    let missing: Vec<&str> = names
+        .iter()
+        .filter(|n| !done.iter().any(|d| d == **n))
+        .copied()
+        .collect();
+    assert!(missing.is_empty(), "paths that never finished: {missing:?}");
+    drop(a1);
+}
+
+/// A public say that `@mentions` a seat on a box whose link is down is filed here and kept for
+/// that box; the say returns at once and never waits on the link that is gone.
+#[test]
+fn a_say_mentioning_a_seat_on_a_down_link_does_not_block() {
+    let a = a_box_with_an_away_peer("mention-away");
+    let sender = a.seat("s-a1");
+    let (tx, rx) = mpsc::channel::<Result<Message, String>>();
+    std::thread::spawn(move || {
+        let out = match sender.call(Request::Say {
+            id: "mention-away-1".into(),
+            room: HOST_ROOM.into(),
+            text: "doorbell @lab2/s-b1 are you there".into(),
+            to: None,
+            thread: None,
+            refs: Vec::new(),
+            attachments: Vec::new(),
+            kind: Default::default(),
+        }) {
+            Response::Said { message, .. } => Ok(message),
+            other => Err(format!("the say was not said: {other:?}")),
+        };
+        let _ = tx.send(out);
+    });
+    let message = rx
+        .recv_timeout(Duration::from_secs(15))
+        .unwrap_or_else(|_| panic!("the say blocked on a box whose link is down"))
+        .unwrap_or_else(|why| panic!("{why}"));
+    assert!(
+        message.text.contains("@lab2/s-b1"),
+        "the mention stayed as written: {}",
+        message.text
+    );
+    assert_eq!(
+        a.server.held_away(),
+        vec![("lab2".to_string(), 1)],
+        "the line is kept for the box that is away"
+    );
+}

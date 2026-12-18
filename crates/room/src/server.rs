@@ -4551,21 +4551,33 @@ impl Server {
                     }
                 }
                 let labels = self.project_label_map();
-                let chat = self.inner.chat.lock().expect("the chat lock");
-                let rows = ids
+                let principal = self.principal_of(name);
+                // `roster_rows` takes the room, connection and chat locks of its own: everything
+                // that needs them is read before the chat lock is held here, so no lock is held
+                // across a call that takes another - the chat mutex taken twice on one thread is
+                // a room that stops answering.
+                let prepared: Vec<(String, String, String, u64, String)> = ids
                     .into_iter()
                     .map(|id| {
                         let key = chat::project_of_room(&id).unwrap_or("").to_string();
-                        chat::RoomInfo {
-                            label: labels.get(&key).cloned().unwrap_or_default(),
-                            kind: if key.is_empty() { "host" } else { "project" }.into(),
-                            members: self.roster_rows(&id).len() as u64,
-                            last_seq: chat.last_in(&id),
-                            unread: chat.unread(&self.principal_of(name), name, &id, |_| true),
-                            archived_ms: chat.archived_ms(&id),
-                            project: key,
-                            id,
-                        }
+                        let label = labels.get(&key).cloned().unwrap_or_default();
+                        let kind = if key.is_empty() { "host" } else { "project" }.to_string();
+                        let members = self.roster_rows(&id).len() as u64;
+                        (id, key, kind, members, label)
+                    })
+                    .collect();
+                let chat = self.inner.chat.lock().expect("the chat lock");
+                let rows = prepared
+                    .into_iter()
+                    .map(|(id, key, kind, members, label)| chat::RoomInfo {
+                        label,
+                        kind,
+                        members,
+                        last_seq: chat.last_in(&id),
+                        unread: chat.unread(&principal, name, &id, |_| true),
+                        archived_ms: chat.archived_ms(&id),
+                        project: key,
+                        id,
                     })
                     .collect();
                 Response::Rooms { rows }
