@@ -104,9 +104,15 @@ impl letibot_backend::MessagesBackend for Recorded {
     }
 }
 
-fn a_config(dir: &std::path::Path, id: &str, scratch: &std::path::Path) -> Config {
+fn a_config(
+    dir: &std::path::Path,
+    id: &str,
+    scratch: &std::path::Path,
+    providers: &std::path::Path,
+) -> Config {
     let mut cfg = Config::for_this_box(dir);
     at_always_ask(&mut cfg);
+    cfg.providers_file = Some(providers.to_path_buf());
     cfg.dialect = crate::Dialect::Qwen;
     cfg.session_id = id.into();
     cfg.session_scratch = Some(scratch.to_path_buf());
@@ -129,8 +135,13 @@ fn a_config(dir: &std::path::Path, id: &str, scratch: &std::path::Path) -> Confi
     cfg
 }
 
-fn open_session(dir: &std::path::Path, id: &str, scratch: &std::path::Path) -> (Harness, Recorded) {
-    let cfg = a_config(dir, id, scratch);
+fn open_session(
+    dir: &std::path::Path,
+    id: &str,
+    scratch: &std::path::Path,
+    providers: &std::path::Path,
+) -> (Harness, Recorded) {
+    let cfg = a_config(dir, id, scratch, providers);
     let parts = Parts::load(&cfg).expect("the byte vocabulary loads");
     let hub = Hub::new(&cfg.session_id);
     let mut h = Harness::open(&parts, cfg, hub).expect("the session opens");
@@ -235,10 +246,24 @@ fn leading(messages: &[serde_json::Value]) -> &[serde_json::Value] {
 /// block and the tool definitions are byte-identical, and the late block is in a user turn.
 #[test]
 fn two_sessions_share_the_leading_block_and_their_late_tier_rides_in_a_user_turn() {
+    let own = OwnBox::new(
+        "r588-two",
+        "# The fixture's own providers.toml. Nothing here is the operator's file.\n",
+    );
     let dir = Scratch::new("r588-two");
     let origin = a_props_stub();
-    let (mut a, rec_a) = open_session(dir.path(), "s-r588-a", &dir.path().join("scratch-a"));
-    let (mut b, rec_b) = open_session(dir.path(), "s-r588-b", &dir.path().join("scratch-b"));
+    let (mut a, rec_a) = open_session(
+        dir.path(),
+        "s-r588-a",
+        &dir.path().join("scratch-a"),
+        own.providers(),
+    );
+    let (mut b, rec_b) = open_session(
+        dir.path(),
+        "s-r588-b",
+        &dir.path().join("scratch-b"),
+        own.providers(),
+    );
     a.submit_operator("hello").expect("the turn answers");
     b.submit_operator("hello").expect("the turn answers");
     let asked_a = rec_a.asked().remove(0);
@@ -292,9 +317,18 @@ fn two_sessions_share_the_leading_block_and_their_late_tier_rides_in_a_user_turn
 /// the summary's record goes as a user turn with the conversation.
 #[test]
 fn a_compaction_leaves_the_leading_block_and_the_tools_alone() {
+    let own = OwnBox::new(
+        "r588-fold",
+        "# The fixture's own providers.toml. Nothing here is the operator's file.\n",
+    );
     let dir = Scratch::new("r588-fold");
     let origin = a_props_stub();
-    let (mut h, rec) = open_session(dir.path(), "s-r588-fold", &dir.path().join("scratch"));
+    let (mut h, rec) = open_session(
+        dir.path(),
+        "s-r588-fold",
+        &dir.path().join("scratch"),
+        own.providers(),
+    );
     h.submit_operator("first").expect("the turn answers");
     let before = rec.asked().remove(0);
     h.compact().expect("the fold lands");
