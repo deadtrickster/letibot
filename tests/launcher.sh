@@ -2109,6 +2109,99 @@ STUB
   refuse "  ...and no daemon was started" "$out" "THE HEAD RAN"
   kill "$absent_pid" 2> /dev/null || true
   rm -f "$T/run/letibot/"*.json
+
+  # A RECORD NAMES THE DAEMON, NOT THE PROCESS THAT ACQUIRED THE FOLDER CLAIM. The flock is an
+  # open file description inherited across fork: a live parent holds it while the daemon rewrites
+  # the lock file with its own pid, so /proc/locks names the parent. `--new` must record the
+  # daemon's pid, and `--restart` must proceed on the old record that named the parent.
+  mkdir -p "$T/bin-lock" "$T/lockfold"
+  cp "$T/bin/letibot-multi.default" "$T/bin-lock/letibot-multi"
+  cp "$T/bin/where-json" "$T/bin-lock/where-json"
+  cat > "$T/bin-lock/letibot-tui" << 'STUB'
+#!/usr/bin/env bash
+case " $* " in *" --probe "*) exit 0 ;; esac
+printf 'tui %s\n' "$*" >> "$STUB_ARGV"
+echo "letibot-tui: THE HEAD RAN"
+STUB
+  cat > "$T/bin-lock/harnessd" << 'STUB'
+#!/usr/bin/env python3
+import fcntl, os, socket, sys, time
+if "--latest-session" in sys.argv:
+    print("s-latest")
+    sys.exit(0)
+if "--show-session" in sys.argv:
+    print("id        s-latest")
+    print("project   -")
+    print("provider  -")
+    sys.exit(0)
+if "--socket" not in sys.argv:
+    sys.exit(0)
+sock = sys.argv[sys.argv.index("--socket") + 1]
+lock = sock[:-5] + ".lock" if sock.endswith(".sock") else sock + ".lock"
+side = os.path.dirname(os.environ["STUB_ARGV"])
+# The launcher-side parent: opens and flocks the claim, then becomes a plain waiter whose argv
+# names neither harnessd nor the socket - /proc/locks lists it, pid_is_daemon rejects it.
+f = open(lock, "w")
+fcntl.flock(f, fcntl.LOCK_EX)
+f.write(str(os.getpid()))
+f.flush()
+open(os.path.join(side, "lockholder.pid"), "w").write(str(os.getpid()))
+child = os.fork()
+if child:
+    os.execv("/bin/sh", ["sh", "-c", "while kill -0 %d 2>/dev/null; do sleep 0.1; done" % child])
+# The daemon: writes its own pid into the lock file (FolderClaim::write_pid), logs argv, listens.
+g = open(lock, "r+")
+g.truncate(0)
+g.write(str(os.getpid()))
+g.flush()
+open(os.path.join(side, "daemon.pid"), "w").write(str(os.getpid()))
+with open(os.environ["STUB_ARGV"], "a") as log:
+    log.write("harnessd " + " ".join(sys.argv[1:]) + "\n")
+try:
+    os.unlink(sock)
+except FileNotFoundError:
+    pass
+s = socket.socket(socket.AF_UNIX)
+s.bind(sock)
+s.listen(4)
+def owner_alive():
+    o = os.environ.get("LBT_OWNER")
+    if not o:
+        return True
+    try:
+        os.kill(int(o), 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+while owner_alive():
+    time.sleep(0.2)
+STUB
+  chmod +x "$T/bin-lock/letibot-tui" "$T/bin-lock/harnessd"
+  : > "$T/argv.log"
+  out="$(RUN_WS="$T/lockfold" RUN_ENV="LETIBOT_BIN=$T/bin-lock" run "$DEFAULT_ONLY" --new "the lockfold")"
+  expect "a --new start records the daemon's own pid" "$(pid_of "$T/lockfold")" "^$(cat "$T/daemon.pid")$"
+  if [ "$(cat "$T/lockholder.pid")" != "$(cat "$T/daemon.pid")" ]; then
+    echo "ok   ...not the live process that acquired the folder lock"
+  else
+    echo "FAIL ...the lock holder was the daemon itself, so the case tests nothing"
+    fails=$((fails + 1))
+  fi
+  # The record an older launcher left names that live parent; the restart must act on the daemon
+  # listening on the socket, not refuse the record.
+  _lf_key="$(key_of "$T/lockfold")"
+  _lf_ws="$(cd "$T/lockfold" && pwd -P)"
+  printf '{"workspace": "%s", "socket": "%s", "pid": %s}' "$_lf_ws" \
+    "$T/run/letibot/$_lf_key.sock" "$(cat "$T/lockholder.pid")" > "$T/run/letibot/$_lf_key.json"
+  : > "$T/argv.log"
+  out="$(RUN_WS="$T/lockfold" RUN_ENV="LETIBOT_BIN=$T/bin-lock" run "$DEFAULT_ONLY" --restart)"
+  refuse "a record naming the daemon's parent launcher does not refuse a restart" "$out" \
+    "a live process that is not the daemon"
+  expect "  ...and the restart replaces the daemon and attaches" "$out" "THE HEAD RAN"
+  kill "$(cat "$T/daemon.pid" 2> /dev/null)" 2> /dev/null || true
+  kill "$(cat "$T/lockholder.pid" 2> /dev/null)" 2> /dev/null || true
+  rm -f "$T/run/letibot/"*.json "$T/run/letibot/"*.lock
 else
   echo "skip the stop and start-wait cases: no python3"
 fi

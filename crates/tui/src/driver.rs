@@ -1172,12 +1172,101 @@ fn restart_launcher(
     cmd
 }
 
+/// The shell launcher this head's `/restart` runs, or why there is none.
+///
+/// The launcher is the bash script (`scripts/letibot`), never the Rust multi-role binary: a head
+/// built into a checkout sits beside `target/release/letibot`, and that binary answers `--restart`
+/// with `no such role: --restart`. The candidate beside the path this head was INVOKED as wins
+/// over the one beside its canonical exe, because an install's `bin/letibot-tui` is a symlink into
+/// that build directory while `bin/letibot` beside the symlink is the script.
+fn find_launcher() -> Result<std::path::PathBuf, String> {
+    let invoked = std::env::args_os().next().map(std::path::PathBuf::from);
+    let from_env = std::env::var_os("LETIBOT_LAUNCHER")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from);
+    let path = std::env::var_os("PATH");
+    pick_launcher(
+        invoked.as_deref(),
+        from_env,
+        path.as_deref(),
+        &launcher_speaks_restart,
+    )
+}
+
+/// Does this candidate answer as the shell launcher: `--help` succeeds and names `--restart`?
+/// The multi-role binary's help has verbs called `restart`, never the flag, so this tells the two
+/// apart without reading the file's bytes, which a script installed through a wrapper need not
+/// look like.
+fn launcher_speaks_restart(path: &std::path::Path) -> bool {
+    use std::process::Stdio;
+    let Ok(out) = std::process::Command::new(path)
+        .arg("--help")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    out.status.success() && String::from_utf8_lossy(&out.stdout).contains("--restart")
+}
+
+/// The candidate order and the refusal, split from the environment so a test can hand a fake tree
+/// in without changing this process's `argv` or `PATH`.
+fn pick_launcher(
+    invoked_as: Option<&std::path::Path>,
+    from_env: Option<std::path::PathBuf>,
+    path_var: Option<&std::ffi::OsStr>,
+    is_launcher: &dyn Fn(&std::path::Path) -> bool,
+) -> Result<std::path::PathBuf, String> {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(p) = from_env {
+        candidates.push(p);
+    }
+    if let Some(dir) = invoked_as
+        .and_then(|p| p.parent())
+        .filter(|d| !d.as_os_str().is_empty())
+    {
+        candidates.push(dir.join("letibot"));
+    }
+    if let Some(path_var) = path_var {
+        for dir in std::env::split_paths(path_var) {
+            if !dir.as_os_str().is_empty() {
+                candidates.push(dir.join("letibot"));
+            }
+        }
+    }
+    let mut tried: Vec<std::path::PathBuf> = Vec::new();
+    for candidate in candidates {
+        if tried.contains(&candidate) {
+            continue;
+        }
+        tried.push(candidate.clone());
+        if is_launcher(&candidate) {
+            return Ok(candidate);
+        }
+    }
+    let looked = if tried.is_empty() {
+        "no candidate path".to_string()
+    } else {
+        format!(
+            "tried {}",
+            tried
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    Err(format!(
+        "no shell launcher `letibot` was found ({looked}): a `letibot` there is not the launcher \
+         script - the Rust multi-role binary answers `--restart` with `no such role: --restart`. \
+         Set $LETIBOT_LAUNCHER to the scripts/letibot script this head was started from"
+    ))
+}
+
 fn restart_daemon(workspace: &str, session: &str) -> Result<(), String> {
-    let launcher = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("letibot")))
-        .filter(|p| p.exists())
-        .unwrap_or_else(|| std::path::PathBuf::from("letibot"));
+    let launcher = find_launcher()?;
     let log = std::env::temp_dir().join("letibot-restart.log");
     let out = std::fs::File::create(&log).ok();
     let mut cmd = restart_launcher(launcher, workspace, session);
@@ -1508,5 +1597,128 @@ mod tests {
         assert_eq!(env("LETIBOT_RESTART_WORKSPACE").as_deref(), Some("/work/b"));
         assert_eq!(env("LETIBOT_WORKSPACE").as_deref(), Some("/work/b"));
         assert_eq!(env("LETIBOT_NO_HEAD").as_deref(), Some("1"));
+    }
+
+    /// The fake tree: `bin/letibot` is the launcher script, `bin/letibot-tui` a symlink into a
+    /// build directory whose own `letibot` is the Rust multi-role binary (it answers `--help`
+    /// without `--restart`). Returns `(root, bin_launcher, rust_binary, invoked)`, and the test
+    /// removes `root`. This is the install the operator had: `/proc/self/exe` is the build's
+    /// `letibot-tui`, so the old resolution ran the Rust binary beside it.
+    #[cfg(unix)]
+    fn launcher_tree(
+        tag: &str,
+    ) -> (
+        std::path::PathBuf,
+        std::path::PathBuf,
+        std::path::PathBuf,
+        std::path::PathBuf,
+    ) {
+        use std::os::unix::fs::PermissionsExt;
+        let root =
+            std::env::temp_dir().join(format!("letibot-launcher-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let bin = root.join("bin");
+        let target = root.join("target");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        let script = |path: &std::path::Path, body: &str| {
+            std::fs::write(path, body).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let launcher = bin.join("letibot");
+        script(
+            &launcher,
+            "#!/bin/sh\nif [ \"${1:-}\" = --help ]; then\n  echo '  letibot --restart           restart it on a new build'\n  exit 0\nfi\nexit 0\n",
+        );
+        let rust_bin = target.join("letibot");
+        script(
+            &rust_bin,
+            "#!/bin/sh\necho 'letibot 0.6.0 — one binary, several roles'\necho '  browser [VERB]  install, start, stop, restart'\nexit 0\n",
+        );
+        script(&target.join("letibot-tui"), "#!/bin/sh\nexit 0\n");
+        std::os::unix::fs::symlink(target.join("letibot-tui"), bin.join("letibot-tui")).unwrap();
+        (root, launcher, rust_bin, bin.join("letibot-tui"))
+    }
+
+    /// A head invoked as `bin/letibot-tui`, a symlink into `target/`, picks `bin/letibot` (the
+    /// launcher script) over `target/letibot` (the Rust binary beside the canonical exe), and the
+    /// verification is what tells them apart.
+    #[cfg(unix)]
+    #[test]
+    fn the_launcher_beside_the_invoked_path_beats_the_binary_beside_the_canonical_exe() {
+        let (root, launcher, rust_bin, invoked) = launcher_tree("symlink");
+        // The test's own premise: the exe resolves into the target directory, where `letibot` is
+        // the multi-role binary the old resolution ran.
+        assert_eq!(
+            std::fs::canonicalize(&invoked).unwrap(),
+            std::fs::canonicalize(root.join("target/letibot-tui")).unwrap()
+        );
+        assert!(
+            std::fs::canonicalize(&invoked)
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join("letibot")
+                == rust_bin
+        );
+        assert!(
+            launcher_speaks_restart(&launcher),
+            "the script answers --help with --restart"
+        );
+        assert!(
+            !launcher_speaks_restart(&rust_bin),
+            "the multi-role binary does not know --restart"
+        );
+        let path = std::env::join_paths([root.join("target")]).unwrap();
+        let got = pick_launcher(Some(&invoked), None, Some(&path), &launcher_speaks_restart)
+            .expect("the script beside the invoked path is the launcher");
+        assert_eq!(
+            got, launcher,
+            "not the Rust binary beside the canonical exe"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// `$LETIBOT_LAUNCHER` is the launcher's own answer (the script exports it before it execs
+    /// the head), and it wins over a candidate beside `argv[0]` or on PATH.
+    #[cfg(unix)]
+    #[test]
+    fn the_env_launcher_is_preferred_and_a_binary_is_never_it() {
+        let (root, launcher, rust_bin, invoked) = launcher_tree("env");
+        let path = std::env::join_paths([root.join("target")]).unwrap();
+        let got = pick_launcher(
+            Some(&rust_bin),
+            Some(launcher.clone()),
+            Some(&path),
+            &launcher_speaks_restart,
+        )
+        .expect("$LETIBOT_LAUNCHER is the launcher");
+        assert_eq!(got, launcher, "$LETIBOT_LAUNCHER wins");
+        // Without the env: the sibling of the invoked path is the Rust binary, so the PATH's
+        // script is the one that answers, not the binary.
+        let bin_path = std::env::join_paths([root.join("bin")]).unwrap();
+        let got = pick_launcher(
+            Some(&root.join("target/letibot-tui")),
+            None,
+            Some(&bin_path),
+            &launcher_speaks_restart,
+        )
+        .expect("the PATH's script");
+        assert_eq!(got, root.join("bin/letibot"), "the PATH's script");
+        // And with only the binary anywhere, there is no launcher: the head says exactly that
+        // rather than handing the Rust binary `--restart`.
+        let err = pick_launcher(Some(&invoked), None, Some(&path), &launcher_speaks_restart);
+        // This tree HAS `bin/letibot`, so it is found here; the refusal is the sibling-only tree.
+        assert_eq!(err.unwrap(), root.join("bin/letibot"));
+        let err = pick_launcher(
+            Some(&root.join("target/letibot-tui")),
+            None,
+            Some(&path),
+            &launcher_speaks_restart,
+        )
+        .expect_err("only the Rust binary is here");
+        assert!(err.contains("no shell launcher"), "{err}");
+        assert!(err.contains("LETIBOT_LAUNCHER"), "{err}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -84,6 +84,17 @@ raise_open_files() { # raise_open_files ASKED
 }
 raise_open_files "$OPEN_FILES_WANTED"
 
+# This launcher's own path, exported for the head it starts: `/restart` runs `letibot --restart`,
+# and the head's own exe is the binary it was exec'd as (`target/release/letibot-tui`) - a `letibot`
+# beside THAT can be the Rust multi-role binary, not this script. Resolved, so a head running in
+# the session's folder can still exec the script it was started from.
+_self="$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")"
+case "$_self" in
+  /*) ;;
+  *) _self="$(cd -- "$(dirname -- "$_self")" 2>/dev/null && pwd -P || dirname -- "$_self")/$(basename -- "$_self")" ;;
+esac
+export LETIBOT_LAUNCHER="$_self"
+
 # Binaries live beside the launcher as typed (the install layout), else beside the script it
 # resolves to, else that checkout's target/release. `LETIBOT_BIN` wins and a wrong value is
 # named. Exported, so the daemon and every bridge it starts run the same build.
@@ -91,7 +102,6 @@ if [ -n "${LETIBOT_BIN:-}" ]; then
   BIN="$LETIBOT_BIN"
 else
   _typed="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)" || _typed="$(dirname -- "${BASH_SOURCE[0]}")"
-  _self="$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")"
   _dir="$(cd -- "$(dirname -- "$_self")" 2>/dev/null && pwd -P)" || _dir="$(dirname -- "$_self")"
   BIN=""
   for _cand in "$_typed" "$_dir" "$_dir/../target/release"; do
@@ -1141,7 +1151,7 @@ VERBS
   attach, doctor, log-level
   `letibot <verb> --help` is that verb's own page; a verb with no page prints this list.
 
-Env overrides: LETIBOT_BIN LETIBOT_SOCKET LETIBOT_WORKSPACE LETIBOT_STORE
+Env overrides: LETIBOT_BIN LETIBOT_LAUNCHER LETIBOT_SOCKET LETIBOT_WORKSPACE LETIBOT_STORE
 LETIBOT_LOG LETIBOT_DIALECT LETIBOT_MODEL LETIBOT_VOCAB
 LETIBOT_ROLE LETIBOT_ADJUDICATOR LETIBOT_MODE LETIBOT_BASH LETIBOT_WEB_FETCH
 LETIBOT_GRANTS_RO LETIBOT_ORACLE LETIBOT_ORACLE_BUDGET_MS LETIBOT_ENDPOINT
@@ -1920,23 +1930,65 @@ fi
 # refusal text is kept in PROBE because a daemon on another protocol version is alive, and
 # starting a second one over it would unlink its socket and orphan its sessions.
 PROBE=""
+# pid_is_daemon PID SOCKET -- does this pid look like the daemon for that socket? harnessd's
+# argv names the socket it serves (`--socket PATH`), or the program itself. awk reads the whole
+# argv, so nothing here SIGPIPEs the reader under pipefail.
+pid_is_daemon() { # pid_is_daemon PID SOCKET
+  pid_argv "$1" | awk -v s="$2" 'index($0, "harnessd") { h = 1 } $0 == s { f = 1 } END { exit !(f || h) }'
+}
 # Is a daemon there, without running a head. No `| grep -q` under pipefail: an early grep exit
-# SIGPIPEs `ss` into 141. The claim is read from `/proc/locks` (a pure read, about the inode),
-# so a daemon on its way out is still seen. Line shape: `4: FLOCK ADVISORY WRITE <pid> <maj:min:inode> 0 EOF`.
+# SIGPIPEs `ss` into 141. The claim is read from the lock FILE first (harnessd wrote its own pid
+# into it, FolderClaim::write_pid) and `/proc/locks` second, so a daemon on its way out is still
+# seen. Line shape: `4: FLOCK ADVISORY WRITE <pid> <maj:min:inode> 0 EOF`.
 folder_lock_pid() { # prints the pid holding this folder's claim, or fails
   # Linux only, and failing is the macOS answer rather than an error: there is no
   # `/proc/locks` and no GNU `stat -c`, so this returns 1 and `daemon_pid` falls back to
   # the record, exactly as on a Linux box whose `/proc/locks` it cannot read.
   [ "$HOST_OS" = Darwin ] && return 1
-  local lock ino
+  local lock ino dev major minor want p holders
   lock="${SOCKET%.sock}.lock"
   [ -f "$lock" ] || return 1
+  # The daemon's own pid, written when it took the claim: it is the holder to name.
+  p="$(head -1 "$lock" 2>/dev/null | tr -dc '0-9' || true)"
+  if [ -n "$p" ] && pid_alive "$p" && pid_is_daemon "$p" "$SOCKET"; then
+    echo "$p"
+    return 0
+  fi
   ino="$(stat -c %i "$lock" 2>/dev/null)" || return 1
-  [ -n "$ino" ] || return 1
-  awk -v ino="$ino" '
-    $2 == "FLOCK" && $6 ~ (":" ino "$") { print $5; found = 1; exit }
-    END { exit !found }
-  ' /proc/locks 2>/dev/null
+  dev="$(stat -c %D "$lock" 2>/dev/null)" || return 1
+  [ -n "$ino" ] && [ -n "$dev" ] || return 1
+  # `/proc/locks` prints the device as `maj:min` in hex beside the inode; an inode alone collides
+  # across filesystems, and that read another lock's holder as this folder's daemon.
+  dev=$((16#$dev))
+  major=$(((dev >> 8) & 0xfff))
+  minor=$(((dev & 0xff) | ((dev >> 12) & 0xfff00)))
+  want="$(printf '%02x:%02x:%s' "$major" "$minor" "$ino")"
+  holders="$(awk -v want="$want" '$2 == "FLOCK" && $6 == want { print $5 }' /proc/locks 2>/dev/null || true)"
+  [ -n "$holders" ] || return 1
+  # The daemon among them: /proc/locks names the process that ACQUIRED the flock, which can be
+  # the live launcher that inherited the descriptor into harnessd and is not the daemon.
+  for p in $holders; do
+    if pid_is_daemon "$p" "$SOCKET"; then
+      echo "$p"
+      return 0
+    fi
+  done
+  return 1
+}
+# pid_ancestor ANCESTOR DESCENDANT -- 0 when ANCESTOR is DESCENDANT or one of its parents. The
+# launcher that spawned a daemon can inherit the folder claim's descriptor and stay alive running
+# the head; a record naming it names the daemon's own parent, not a stranger `--stop` would hit.
+pid_ancestor() { # pid_ancestor ANCESTOR DESCENDANT
+  local anc="$1" cur="$2" ppid i=0
+  [ -n "$anc" ] && [ -n "$cur" ] || return 1
+  while [ "$cur" != 0 ] && [ "$cur" != 1 ] && [ "$i" -lt 64 ]; do
+    [ "$cur" = "$anc" ] && return 0
+    ppid="$(ps -o ppid= -p "$cur" 2>/dev/null | tr -d '[:space:]' || true)"
+    case "$ppid" in '' | *[!0-9]*) return 1 ;; esac
+    cur="$ppid"
+    i=$((i + 1))
+  done
+  return 1
 }
 socket_is_listening() { # socket_is_listening PATH
   if [ "$HOST_OS" = Darwin ]; then
@@ -3114,9 +3166,14 @@ EOF
       # leftover, and `--stop` removes it.
       recorded="$(record_field pid)"
       if [ -n "$recorded" ] && [ "$recorded" != "$pid" ] && pid_alive "$recorded"; then
-        die "the record beside $SOCKET names pid $recorded, a live process that is not the daemon ($pid)
+        # The launcher that spawned harnessd can inherit the claim's descriptor and stay alive
+        # running the head; a record naming it names the daemon's OWN parent, which is not the
+        # stranger this check is for.
+        if ! pid_ancestor "$recorded" "$pid"; then
+          die "the record beside $SOCKET names pid $recorded, a live process that is not the daemon ($pid)
          A record naming another process cannot be stopped by pid without hitting the wrong one.
          Nothing was signalled and no turn was interrupted; \`letibot --status\` says what is up."
+        fi
       fi
       if [ ! -w "$(dirname "$RESTART_SOCKET")" ]; then
         die "the restart marker cannot be written beside $RESTART_SOCKET
@@ -3328,10 +3385,18 @@ EOF
         [ -f "$r" ] || continue
         pid="$(json_num pid "$r")"
         ws="$(json_str workspace "$r")"
-        if pid_alive "$pid" && pid_argv "$pid" | head -1 | grep -q harnessd; then
+        sock="$(json_str socket "$r")"
+        # A record can name a launcher that inherited the claim's descriptor: the daemon on that
+        # record's socket is the pid this stop acts on, not a stale note.
+        if [ -n "$sock" ] && socket_is_listening "$sock"; then
+          _listen="$(socket_pids "$sock" | sed -n 1p || true)"
+          if [ -n "$_listen" ] && pid_is_daemon "$_listen" "$sock"; then
+            pid="$_listen"
+          fi
+        fi
+        if pid_alive "$pid" && pid_is_daemon "$pid" "$sock"; then
           # The turns first, as for one daemon. Except the room's: its socket speaks another
           # protocol, and the refusal would read as turns that could not be interrupted.
-          sock="$(json_str socket "$r")"
           is_room="$(json_str role "$r")"
           if [ "$is_room" = room ]; then
             INTR_FAILED=""
@@ -4105,9 +4170,13 @@ if ! live; then
     tail -15 "$LOG" >&2
     exit 1
   }
-  # Record the pid the daemon claims (the lock), not the one this shell started: `--stop --all`
-  # reads these records directly. `$DPID` is the fallback where `/proc/locks` is unreadable.
-  record_write "$(folder_lock_pid || echo "$DPID")"
+  # Record the daemon's own pid (the lock file, or the socket's listener), not the one this shell
+  # started: `/proc/locks` can name a launcher that inherited the descriptor, and `--stop --all`
+  # reads these records directly. `$DPID` is the fallback where neither can name the daemon.
+  _rec_pid="$(folder_lock_pid || true)"
+  [ -n "$_rec_pid" ] || _rec_pid="$(socket_pids "$SOCKET" | sed -n 1p || true)"
+  [ -n "$_rec_pid" ] || _rec_pid="$DPID"
+  record_write "$_rec_pid"
   # This head attaches by being the head of this daemon, with no `--resume` and no
   # `--new-session`: the start already opened the session. Asking again would leave the daemon
   # holding two, and the next plain attach would land on the empty one.

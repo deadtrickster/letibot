@@ -278,6 +278,23 @@ fn a_question_settled_while_away_is_gone() {
     assert!(line(&a).is_empty(), "{}", line(&a));
 }
 
+/// `/restart` acts while an operator card is up: a card is the model's question and must not hold
+/// the operator's own command (R612, as R597 made `/restart` act during a compaction).
+#[test]
+fn a_restart_runs_while_a_question_card_is_up() {
+    let mut a = app();
+    board(&mut a, &[("pick the db", "postgres or sqlite?")]);
+    a.key(Key::AltA);
+    assert_eq!(a.open[0].summary, "postgres or sqlite?");
+    a.wiring.workspace = "/work/arangodb".into();
+    assert_eq!(
+        a.submit("/restart".into()),
+        Some(Action::RestartDaemon {
+            workspace: "/work/arangodb".into()
+        })
+    );
+}
+
 /// The Esc that puts the card away is not the first half of esc-esc. A busy turn (the model's
 /// call is waiting on the question) is interrupted by two presses of Esc; the press that stepped
 /// away from the card must not count, or a second Esc "to be sure" kills the turn.
