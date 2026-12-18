@@ -91,7 +91,13 @@ raise_open_files "$OPEN_FILES_WANTED"
 _self="$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")"
 case "$_self" in
   /*) ;;
-  *) _self="$(cd -- "$(dirname -- "$_self")" 2>/dev/null && pwd -P || dirname -- "$_self")/$(basename -- "$_self")" ;;
+  *)
+    if _dir="$(cd -- "$(dirname -- "$_self")" 2>/dev/null && pwd -P)"; then
+      _self="$_dir/$(basename -- "$_self")"
+    else
+      _self="$(dirname -- "$_self")/$(basename -- "$_self")"
+    fi
+    ;;
 esac
 export LETIBOT_LAUNCHER="$_self"
 
