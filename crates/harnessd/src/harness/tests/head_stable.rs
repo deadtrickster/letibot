@@ -9,7 +9,7 @@ use super::*;
 /// stray per-session string in the head cannot pass unnoticed.
 /// R603: the `working` section gained the ask-don't-dig rule for an unsettled operator referent.
 /// R606: the room tool's head schema now names the one printed handle (`room_who`, `name@box`).
-const HEAD_SHA256_PIN: &str = "912ef121f87ad71ce6c13297d9f15958553980b3f73a4049cf45261ae2a65ba8";
+const HEAD_SHA256_PIN: &str = "c5e554c350acad4261f21db31b688883f0cbad6efcf73dda781a9af5ce6da430";
 
 struct Dir(std::path::PathBuf);
 
