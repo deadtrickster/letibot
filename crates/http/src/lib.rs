@@ -8,7 +8,31 @@ pub mod zai;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// A caller's cancel flag. A request given one polls it on every short read slice, so a
+/// server that has sent nothing for minutes can still be abandoned promptly.
+#[derive(Debug, Clone, Default)]
+pub struct Cancel(Arc<AtomicBool>);
+
+impl Cancel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// How long a cancellable read waits before looking at the flag again.
+const CANCEL_SLICE: Duration = Duration::from_millis(100);
 
 #[derive(Debug)]
 pub enum HttpError {
@@ -54,6 +78,8 @@ pub struct Endpoint {
     /// this resets on every chunk where a total timeout would kill a healthy turn.
     pub read_timeout: Duration,
     pub connect_timeout: Duration,
+    /// A flag the turn's caller may set to abandon a request in flight.
+    pub cancel: Option<Cancel>,
 }
 
 impl Endpoint {
@@ -65,7 +91,14 @@ impl Endpoint {
             // can legitimately produce.
             read_timeout: Duration::from_secs(180),
             connect_timeout: Duration::from_secs(10),
+            cancel: None,
         }
+    }
+
+    /// The same endpoint with a cancel flag its reads poll.
+    pub fn with_cancel(mut self, cancel: Cancel) -> Self {
+        self.cancel = Some(cancel);
+        self
     }
 
     pub fn authority(&self) -> String {
@@ -99,6 +132,8 @@ pub struct Body {
     /// one per chunk was an allocation per chunk for a line of four hex digits. Cleared, not
     /// replaced: the capacity survives, and a chunked body is one chunk per TCP read.
     size_line: String,
+    cancel: Option<Cancel>,
+    read_timeout: Duration,
 }
 
 enum Framing {
@@ -107,13 +142,129 @@ enum Framing {
     UntilClose,
 }
 
+fn cancelled() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::Interrupted,
+        "the request was cancelled by its caller",
+    )
+}
+
+fn check_cancel(cancel: &Option<Cancel>) -> std::io::Result<()> {
+    if cancel.as_ref().is_some_and(Cancel::is_cancelled) {
+        return Err(cancelled());
+    }
+    Ok(())
+}
+
+fn retryable(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::WouldBlock
+            | std::io::ErrorKind::TimedOut
+            | std::io::ErrorKind::Interrupted
+    )
+}
+
+/// One read, retried across the short slices a cancellable socket uses until the real timeout
+/// or the flag says stop. The timeout resets on each chunk, as `Endpoint::read_timeout` promises.
+fn read_some(
+    reader: &mut BufReader<TcpStream>,
+    buf: &mut [u8],
+    cancel: &Option<Cancel>,
+    timeout: Duration,
+) -> std::io::Result<usize> {
+    let end = Instant::now() + timeout;
+    loop {
+        check_cancel(cancel)?;
+        match reader.read(buf) {
+            Ok(n) => return Ok(n),
+            Err(e) if retryable(&e) => {
+                check_cancel(cancel)?;
+                if Instant::now() >= end {
+                    return Err(e);
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn read_exact_cancellable(
+    reader: &mut BufReader<TcpStream>,
+    mut buf: &mut [u8],
+    cancel: &Option<Cancel>,
+    timeout: Duration,
+) -> std::io::Result<()> {
+    while !buf.is_empty() {
+        let n = read_some(reader, buf, cancel, timeout)?;
+        if n == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        buf = &mut buf[n..];
+    }
+    Ok(())
+}
+
+/// Read one line into `out`, stopping at `needle` and consuming no byte past it.
+fn read_until_cancellable(
+    reader: &mut BufReader<TcpStream>,
+    needle: u8,
+    out: &mut Vec<u8>,
+    cancel: &Option<Cancel>,
+    timeout: Duration,
+) -> std::io::Result<usize> {
+    let end = Instant::now() + timeout;
+    let mut total = 0;
+    loop {
+        check_cancel(cancel)?;
+        let (consume, done) = match reader.fill_buf() {
+            Ok([]) => return Ok(total),
+            Ok(b) => match b.iter().position(|&x| x == needle) {
+                Some(pos) => {
+                    out.extend_from_slice(&b[..=pos]);
+                    (pos + 1, true)
+                }
+                None => {
+                    out.extend_from_slice(b);
+                    (b.len(), false)
+                }
+            },
+            Err(e) if retryable(&e) => {
+                check_cancel(cancel)?;
+                if Instant::now() >= end {
+                    return Err(e);
+                }
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        reader.consume(consume);
+        total += consume;
+        if done {
+            return Ok(total);
+        }
+    }
+}
+
 /// Read exactly `n` bytes into `buf`. The buffer grows as bytes arrive, because `n` is the
 /// server's word and a size it cannot back must not be allocated up front. It keeps its capacity
 /// across chunks.
-fn fill(reader: &mut BufReader<TcpStream>, buf: &mut Vec<u8>, n: usize) -> std::io::Result<()> {
-    reader.take(n as u64).read_to_end(buf)?;
-    if buf.len() < n {
-        return Err(std::io::ErrorKind::UnexpectedEof.into());
+fn fill(
+    reader: &mut BufReader<TcpStream>,
+    buf: &mut Vec<u8>,
+    mut n: usize,
+    cancel: &Option<Cancel>,
+    timeout: Duration,
+) -> std::io::Result<()> {
+    let mut chunk = [0u8; 8192];
+    while n > 0 {
+        let want = n.min(chunk.len());
+        let got = read_some(reader, &mut chunk[..want], cancel, timeout)?;
+        if got == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        buf.extend_from_slice(&chunk[..got]);
+        n -= got;
     }
     Ok(())
 }
@@ -127,10 +278,12 @@ impl Body {
         if self.done {
             return Ok(false);
         }
+        let (cancel, timeout) = (self.cancel.clone(), self.read_timeout);
         match self.framing {
             Framing::Chunked => {
-                self.size_line.clear();
-                if self.reader.read_line(&mut self.size_line)? == 0 {
+                let mut raw = Vec::new();
+                if read_until_cancellable(&mut self.reader, b'\n', &mut raw, &cancel, timeout)? == 0
+                {
                     self.done = true;
                     return Err(HttpError::Malformed(
                         "connection closed mid-chunk: the server went away before the \
@@ -139,6 +292,7 @@ impl Body {
                             .into(),
                     ));
                 }
+                self.size_line = String::from_utf8_lossy(&raw).into_owned();
                 let size = usize::from_str_radix(
                     self.size_line.trim().split(';').next().unwrap_or(""),
                     16,
@@ -148,18 +302,25 @@ impl Body {
                     self.done = true;
                     return Ok(false);
                 }
-                fill(&mut self.reader, buf, size)?;
+                fill(&mut self.reader, buf, size, &cancel, timeout)?;
                 let mut crlf = [0u8; 2];
-                self.reader.read_exact(&mut crlf)?;
+                read_exact_cancellable(&mut self.reader, &mut crlf, &cancel, timeout)?;
                 Ok(true)
             }
             Framing::Length(n) => {
-                fill(&mut self.reader, buf, n)?;
+                fill(&mut self.reader, buf, n, &cancel, timeout)?;
                 self.done = true;
                 Ok(true)
             }
             Framing::UntilClose => {
-                self.reader.read_to_end(buf)?;
+                let mut chunk = [0u8; 8192];
+                loop {
+                    let n = read_some(&mut self.reader, &mut chunk, &cancel, timeout)?;
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
                 self.done = true;
                 Ok(true)
             }
@@ -354,7 +515,7 @@ pub fn send(endpoint: &Endpoint, req: Request<'_>) -> Result<Body, HttpError> {
         stream.write_all(body.as_bytes())?;
     }
     stream.flush()?;
-    read_response(BufReader::new(stream))
+    read_response(BufReader::new(stream), endpoint)
 }
 
 /// `POST` a JSON body and hand back the undecoded response body.
@@ -410,21 +571,29 @@ fn now_ms_utc() -> u64 {
 }
 
 fn connect(endpoint: &Endpoint) -> Result<TcpStream, HttpError> {
+    check_cancel(&endpoint.cancel)?;
     let addr = endpoint
         .authority()
         .parse()
         .map(|a| TcpStream::connect_timeout(&a, endpoint.connect_timeout))
         .unwrap_or_else(|_| TcpStream::connect(endpoint.authority()))?;
     addr.set_nodelay(true)?;
-    addr.set_read_timeout(Some(endpoint.read_timeout))?;
+    let slice = if endpoint.cancel.is_some() {
+        endpoint.read_timeout.min(CANCEL_SLICE)
+    } else {
+        endpoint.read_timeout
+    };
+    addr.set_read_timeout(Some(slice))?;
     Ok(addr)
 }
 
-fn read_response(mut reader: BufReader<TcpStream>) -> Result<Body, HttpError> {
-    let mut status_line = String::new();
-    if reader.read_line(&mut status_line)? == 0 {
+fn read_response(reader: BufReader<TcpStream>, endpoint: &Endpoint) -> Result<Body, HttpError> {
+    let (mut reader, cancel, timeout) = (reader, endpoint.cancel.clone(), endpoint.read_timeout);
+    let mut raw = Vec::new();
+    if read_until_cancellable(&mut reader, b'\n', &mut raw, &cancel, timeout)? == 0 {
         return Err(HttpError::Malformed("empty response".into()));
     }
+    let status_line = String::from_utf8_lossy(&raw).into_owned();
     let code: u16 = status_line
         .split_whitespace()
         .nth(1)
@@ -438,10 +607,11 @@ fn read_response(mut reader: BufReader<TcpStream>) -> Result<Body, HttpError> {
     // `reset::from_prose`'s, read where the failure is handled.
     let mut retry_after: Option<u64> = None;
     loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line)? == 0 {
+        let mut raw = Vec::new();
+        if read_until_cancellable(&mut reader, b'\n', &mut raw, &cancel, timeout)? == 0 {
             return Err(HttpError::Malformed("headers truncated".into()));
         }
+        let line = String::from_utf8_lossy(&raw);
         let line = line.trim_end();
         if line.is_empty() {
             break;
@@ -471,6 +641,8 @@ fn read_response(mut reader: BufReader<TcpStream>) -> Result<Body, HttpError> {
         framing,
         done: false,
         size_line: String::new(),
+        cancel,
+        read_timeout: timeout,
     };
 
     if !(200..300).contains(&code) {
@@ -522,5 +694,56 @@ mod tests {
         let read = body.read_to_writer(&mut out).expect("read");
         assert_eq!(read, 4);
         assert_eq!(out, vec![0x00, 0xff, 0x80, b'x']);
+    }
+
+    /// A held stream is abandoned promptly when the caller's flag is set, rather than waiting
+    /// out the endpoint's read timeout.
+    #[test]
+    fn a_cancelled_body_read_stops_promptly() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_in = stop.clone();
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            let _ = stream.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                  Connection: close\r\n\r\n",
+            );
+            let _ = stream.flush();
+            while !stop_in.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let cancel = Cancel::new();
+        let endpoint = Endpoint::new("127.0.0.1", port).with_cancel(cancel.clone());
+        let body = send(&endpoint, Request::get("/stream")).expect("headers arrive");
+        let after = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            after.cancel();
+        });
+        let started = std::time::Instant::now();
+        let err = body
+            .read_to_string()
+            .expect_err("the held body is cancelled");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "waited too long"
+        );
+        assert!(
+            matches!(&err, HttpError::Io(e) if e.kind() == std::io::ErrorKind::Interrupted),
+            "the error says cancelled: {err}"
+        );
+        stop.store(true, Ordering::SeqCst);
     }
 }

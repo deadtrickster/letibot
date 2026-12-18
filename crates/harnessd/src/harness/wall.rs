@@ -3,6 +3,13 @@
 //! when each is needed.
 use super::*;
 
+/// The watcher a compaction runs so a stop or `/restart` can abandon its summary promptly.
+struct CompactionCancel {
+    cancel: letibot_http::Cancel,
+    done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
 /// A fork registered in the store but not yet the session's conversation. See
 /// `Store::put_fork_unsealed`.
 pub(crate) struct UnsealedFork {
@@ -837,14 +844,20 @@ impl Harness {
                 // decides the turn's fate, so a compaction that did not run leaves no room, and this line is why the
                 // operator can see it was tried rather than infer it never was.
                 eprintln!("  {}: compaction FAILED: {e}", self.cfg.session_id);
-                self.hub.warn(
-                    "auto_compact_failed",
-                    format!(
-                        "the automatic compaction did not run: {e}. This session is over \
+                let detail =
+                    if matches!(&e, HarnessError::Turn(letibot_turn::TurnFailure::Cancelled)) {
+                        format!(
+                            "the automatic compaction was abandoned: {e}. The conversation is as \
+                         it was; `/compact` or the next turn runs it again."
+                        )
+                    } else {
+                        format!(
+                            "the automatic compaction did not run: {e}. This session is over \
                          its context budget and nothing made room, so the next turn will \
                          hit the context wall. `/compact` retries it."
-                    ),
-                );
+                        )
+                    };
+                self.hub.warn("auto_compact_failed", detail);
                 // And if this is the first request after a model switch, say how to go back: the compaction runs
                 // through this harness and not the turn tail, and it is the door the measured failure took.
                 if let Some(said) = self.switch_back_notice(&e) {
@@ -1057,7 +1070,9 @@ impl Harness {
         // A compaction forks, so the turn that follows begins on a record: the `steer_` input's
         // `after` says so, and a `compact_` layer's `wait` takes it back inside.
         self.folded = true;
+        let (watch, previous) = self.watch_compaction_cancel();
         let out = self.compact_inner(fold);
+        let _ = self.end_compaction_cancel(watch, previous);
         self.compacting = false;
         if out.is_err() {
             self.folded = false;
@@ -1097,6 +1112,57 @@ impl Harness {
             self.apply_a_switch_the_fold_brought();
         }
         out
+    }
+
+    /// Watch for a stop or `/restart` while a compaction runs, and hand back the flag the engine
+    /// and its HTTP reads poll. The returned previous flag is restored when the fold ends.
+    fn watch_compaction_cancel(&mut self) -> (CompactionCancel, Option<letibot_http::Cancel>) {
+        let cancel = letibot_http::Cancel::new();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let thread = {
+            let (cancel, done) = (cancel.clone(), done.clone());
+            let (hub, registry) = (self.hub.clone(), self.session_registry.clone());
+            std::thread::Builder::new()
+                .name("compaction-cancel".into())
+                .spawn(move || {
+                    while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                        if hub.has_queued_interrupt() || hub.is_closed() || registry.is_closing() {
+                            cancel.cancel();
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(25));
+                    }
+                })
+                .ok()
+        };
+        let previous = self.engine.cancel.replace(cancel.clone());
+        (
+            CompactionCancel {
+                cancel,
+                done,
+                thread,
+            },
+            previous,
+        )
+    }
+
+    /// End the watcher, restore the engine's cancel flag, and consume an interrupt that caused
+    /// the cancellation so the next door does not report an idle interrupt after the fold.
+    fn end_compaction_cancel(
+        &mut self,
+        watch: CompactionCancel,
+        previous: Option<letibot_http::Cancel>,
+    ) -> bool {
+        self.engine.cancel = previous;
+        watch.done.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(t) = watch.thread {
+            let _ = t.join();
+        }
+        let cancelled = watch.cancel.is_cancelled();
+        if cancelled && let Some((_reason, by)) = self.hub.take_queued_interrupt() {
+            self.stop_children(crate::stop_cause::into_stop_by(by));
+        }
+        cancelled
     }
 
     /// What arrived while the fold ran, said as the FIRST row the new base carries: the room's pen
@@ -1918,6 +1984,7 @@ impl Harness {
         let grew_how = grown_with_how(&self.prefix.tools_json, &next.tools_json);
 
         self.compacting = true;
+        let (watch, previous) = self.watch_compaction_cancel();
         let out = (|| -> Result<ReseatReport, HarnessError> {
             let mut sink = CapturingSink::new(self.hub.clone());
             let system = self.provider_system();
@@ -1971,6 +2038,11 @@ impl Harness {
                     outcome.tool_calls
                 )));
             }
+            if self.engine.cancel_requested() {
+                letibot_turn::undo_refused_summary(&mut self.session, mark, witness.clone());
+                self.restate_footprint();
+                return Err(HarnessError::Turn(letibot_turn::TurnFailure::Cancelled));
+            }
             let fork =
                 self.fork_to_summary(&outcome, Some(&next), Some(&next_id), ForkTail::NONE)?;
             // Only after the fork has landed: until then this harness is still
@@ -1990,6 +2062,7 @@ impl Harness {
                 riding: 0,
             })
         })();
+        let _ = self.end_compaction_cancel(watch, previous);
         self.compacting = false;
         out
     }
@@ -2420,6 +2493,9 @@ impl Harness {
                         fidelity: None,
                     };
                     let because = if tail.is_empty() { "" } else { "fold" };
+                    if self.engine.cancel_requested() {
+                        return Err(HarnessError::Turn(letibot_turn::TurnFailure::Cancelled));
+                    }
                     let fork = self.fork_to_summary(
                         &outcome,
                         reseat.as_ref().map(|(p, _)| p),
@@ -2722,6 +2798,11 @@ impl Harness {
                         .saturating_add(map_tokens(self.engine.vocab(), &self.recall_map));
                 }
                 let judged = Judged { base, target, cut };
+                if self.engine.cancel_requested() {
+                    letibot_turn::undo_refused_summary(&mut self.session, mark, witness.clone());
+                    self.restate_footprint();
+                    return Err(HarnessError::Turn(letibot_turn::TurnFailure::Cancelled));
+                }
                 // The fork's tail: the same plan the record was measured against - and after an overshoot, the
                 // one planned under the record's real size, by which the fidelity line may over-count.
                 let mut fork = self.fork_to_summary(
@@ -2898,6 +2979,9 @@ impl Harness {
                 // The overrun fold's own reason, not `plan_tail`'s: this tail was placed by arithmetic on the window,
                 // halfway BY TOKENS. Empty when there is no tail at all, since a local overrun summarises both halves.
                 let because = if tail.is_empty() { "" } else { "fold" };
+                if self.engine.cancel_requested() {
+                    return Err(HarnessError::Turn(letibot_turn::TurnFailure::Cancelled));
+                }
                 let fork = self.fork_to_summary(
                     &outcome,
                     reseat.as_ref().map(|(p, _)| p),

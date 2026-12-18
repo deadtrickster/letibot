@@ -183,6 +183,7 @@ mod children_announced;
 mod citations;
 mod clear;
 mod cloud_sampling;
+mod compaction_cancel;
 mod context;
 mod delivery;
 mod fallback;

@@ -890,8 +890,18 @@ impl App {
                     self.say("not attached to a daemon yet");
                     return None;
                 }
+                let folding = self.compacting.is_some() || self.compaction_pending.is_some();
+                if folding {
+                    // The daemon abandons the fold before it commits, so the line stops being true.
+                    self.fold_ends();
+                }
+                let dropped = if folding {
+                    "; the compaction was dropped and will rerun on the next turn"
+                } else {
+                    ""
+                };
                 self.say(&format!(
-                    "restarting the daemon for {workspace}, keeping its host jobs. When the new \
+                    "restarting the daemon for {workspace}, keeping its host jobs{dropped}. When the new \
                      one answers, this head becomes the head on disk and resumes this session \
                      (the launcher's output is in $TMPDIR/letibot-restart.log)"
                 ));

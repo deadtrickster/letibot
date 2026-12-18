@@ -941,6 +941,10 @@ pub fn run_compaction(
     let facts = ask.map(|_| Facts::of(&session.items));
     let mark = session.items.len();
     let out = compact_turn(engine, session, sink, answerer, ladder, ask, facts);
+    if engine.cancel_requested() {
+        undo_failed_fold(session, mark);
+        return Err(TurnFailure::Cancelled);
+    }
     if out.is_err() {
         undo_failed_fold(session, mark);
     }
@@ -1058,6 +1062,9 @@ fn compact_turn(
         |engine| -> Result<(TurnOk, Harvest, Option<Fidelity>), TurnFailure> {
             loop {
                 let run = answerer.run(engine, session, sink, Some(cap));
+                if engine.cancel_requested() {
+                    return Err(TurnFailure::Cancelled);
+                }
                 if let Some(cut) = length_finish(&run) {
                     let (generated, wrote) = match cut.generated + cut.wrote as u64 {
                         0 => spent.unwrap_or((0, 0)),
@@ -2823,6 +2830,9 @@ fn summarise_one(
     // [`rolling_output_tokens`] for a pass, whose room is held back against exactly this number.
     cap: u32,
 ) -> Result<Harvest, TurnFailure> {
+    if engine.cancel_requested() {
+        return Err(TurnFailure::Cancelled);
+    }
     // The rows go to a `NullSink` and stay there; see `CompactionSink` for why that is
     // the right answer for the slice and the wrong one for the progress.
     let mut quiet = NullSink;
@@ -2872,7 +2882,11 @@ fn summarise_one(
                 // A half is a scratch transcript, not this session's record: it gets the room
                 // the caller held back for it plus the thinking's allowance, and its own salvage
                 // loop below.
-                match answerer.run(engine, &mut scratch, progress, Some(cap)) {
+                let run = answerer.run(engine, &mut scratch, progress, Some(cap));
+                if engine.cancel_requested() {
+                    return Err(TurnFailure::Cancelled);
+                }
+                match run {
                     Ok(ok) => break Ok(ok),
                     Err(TurnFailure::UnfinishedReasoning { .. }) => {
                         append_salvage_notice(

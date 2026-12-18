@@ -775,3 +775,29 @@ fn restart_names_the_folder_whose_daemon_restarts() {
         })
     );
 }
+
+/// A `/restart` typed during a fold acts at once: the daemon abandons the fold before it
+/// commits, and the head says the dropped fold will rerun on the next turn.
+#[test]
+fn restart_during_a_compaction_acts_now_and_says_it_was_dropped() {
+    let mut a = app();
+    a.wiring.workspace = "/work/arangodb".into();
+    a.fold_begins("938065 of 999999 tokens resident — compacting now");
+    assert!(a.compacting.is_some(), "the premise: a fold is drawing");
+    assert_eq!(
+        a.command("restart"),
+        Some(Action::RestartDaemon {
+            workspace: "/work/arangodb".into()
+        }),
+        "/restart must not wait behind the compaction"
+    );
+    assert!(
+        a.compacting.is_none() && a.compacting_why.is_none(),
+        "the dropped fold stops drawing"
+    );
+    let said = a.notice.clone().unwrap_or_default();
+    assert!(
+        said.contains("the compaction was dropped and will rerun on the next turn"),
+        "the head says what happened to the fold: {said}"
+    );
+}

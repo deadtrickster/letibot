@@ -100,6 +100,8 @@ pub enum TurnFailure {
         turn_id: String,
         trip: Trip,
     },
+    /// The caller's cancel flag was set, so the turn was abandoned and nothing was committed.
+    Cancelled,
     Http(HttpError),
     Stream(StreamError),
     Engine(EngineError),
@@ -146,6 +148,11 @@ impl std::fmt::Display for TurnFailure {
                  Compact again with a larger window, or on a door that can turn thinking off."
             ),
             TurnFailure::Guard { trip, .. } => write!(f, "{}: {}", trip.code, trip.detail),
+            TurnFailure::Cancelled => write!(
+                f,
+                "the compaction was cancelled before it landed and nothing was committed; the \
+                 fold will run again on the next turn"
+            ),
             TurnFailure::Http(e) => write!(f, "{e}"),
             TurnFailure::Stream(e) => write!(f, "{e}"),
             TurnFailure::Engine(e) => write!(f, "{e}"),
@@ -325,6 +332,8 @@ pub struct TurnEngine {
     /// R568: the turn id a `/retry` round reuses for the failed turn it continues; taken by the
     /// first round and absent for every other turn.
     pub reuse_turn_id: Option<String>,
+    /// Set by a compaction's caller so a stop or `/restart` abandons the summary promptly.
+    pub cancel: Option<http::Cancel>,
 }
 
 impl TurnEngine {
@@ -357,6 +366,11 @@ impl TurnEngine {
     pub fn with_session(mut self, session: impl Into<String>) -> Self {
         self.session = session.into();
         self
+    }
+
+    /// Whether this turn's caller asked it to stop.
+    pub fn cancel_requested(&self) -> bool {
+        self.cancel.as_ref().is_some_and(http::Cancel::is_cancelled)
     }
 
     /// Take the next round's turn id, or the one a `/retry` kept for the turn it continues.
@@ -442,6 +456,7 @@ impl TurnEngine {
             // Nobody's session yet: see `with_session`, which every opener calls.
             session: String::new(),
             reuse_turn_id: None,
+            cancel: None,
         })
     }
 
@@ -766,6 +781,9 @@ impl TurnEngine {
             )));
         }
         let turn_id = self.next_turn_id(session);
+        if self.cancel_requested() {
+            return Err(TurnFailure::Cancelled);
+        }
         let started = Instant::now();
 
         sink.emit(TurnEvent::TurnStarted {
@@ -1464,6 +1482,9 @@ impl TurnEngine {
         use letibot_backend::{BackendError, Delta, Finish, StreamFlow, TurnRequest};
 
         let turn_id = self.next_turn_id(session);
+        if self.cancel_requested() {
+            return Err(TurnFailure::Cancelled);
+        }
         let started = Instant::now();
         let model = format!("{}/{}", backend.name(), backend.model());
         sink.emit(TurnEvent::TurnStarted {
@@ -1505,7 +1526,12 @@ impl TurnEngine {
         let mut reasoning_guard = TextRepeat::new("reasoning");
         let mut call_guard = TextRepeat::for_calls();
         let mut guard_trip: Option<Trip> = None;
+        let cancel = self.cancel.clone();
         let mut on_delta = |d: &Delta| -> StreamFlow {
+            if cancel.as_ref().is_some_and(http::Cancel::is_cancelled) {
+                urgent = Some("the compaction was cancelled".into());
+                return StreamFlow::Stop;
+            }
             // A silent beat: nothing to show, but the escape hatch is still checked, so an urgent
             // message stops a round whose server has said nothing yet.
             if matches!(d, Delta::Idle) {
@@ -2096,11 +2122,15 @@ impl TurnEngine {
         // The first-token clock: from the request, so a queue at the server is in it.
         let posted = Instant::now();
         let mut first_byte_ms: Option<u64> = None;
+        let endpoint = match &self.cancel {
+            Some(c) => self.endpoint.clone().with_cancel(c.clone()),
+            None => self.endpoint.clone(),
+        };
         let body = if self.session.is_empty() {
-            http::post_json(&self.endpoint, "/completion", &request.to_json())?
+            http::post_json(&endpoint, "/completion", &request.to_json())?
         } else {
             http::post_json_with(
-                &self.endpoint,
+                &endpoint,
                 "/completion",
                 &request.to_json(),
                 &[("X-Session-Id", self.session.as_str())],
@@ -2119,8 +2149,13 @@ impl TurnEngine {
         let mut final_chunk = None;
         let mut stream_err: Option<StreamError> = None;
         let mut capture = self.frame_capture.begin(turn_id);
+        let cancel = self.cancel.clone();
 
         let streamed = body.for_each_event(|payload| {
+            if cancel.as_ref().is_some_and(http::Cancel::is_cancelled) {
+                abort = Some(AbortCause::Steering("cancelled".into()));
+                return Ok(Flow::Stop);
+            }
             // Unconditional, and before anything classifies it: by the time a frame
             // is recognised as unaccountable, the frames that explain it have
             // already gone past.

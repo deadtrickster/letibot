@@ -4283,13 +4283,17 @@ impl<'a> Sessions<'a> {
                 Ok(r)
             }
             Err(e) => {
-                let turn_id = self
-                    .open
-                    .get(session_id)
-                    .map(|h| h.last_turn_id().to_string())
-                    .unwrap_or_default();
-                if let Some(hub) = &hub {
-                    publish_failure(hub, &turn_id, &e);
+                // A cancellation closed no turn of its own, so a ghost TurnFailed under the
+                // previous turn's id would be noise; the command door says compact_failed.
+                if !matches!(&e, HarnessError::Turn(letibot_turn::TurnFailure::Cancelled)) {
+                    let turn_id = self
+                        .open
+                        .get(session_id)
+                        .map(|h| h.last_turn_id().to_string())
+                        .unwrap_or_default();
+                    if let Some(hub) = &hub {
+                        publish_failure(hub, &turn_id, &e);
+                    }
                 }
                 Err(e)
             }
