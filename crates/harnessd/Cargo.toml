@@ -84,7 +84,7 @@ letibot-plugin.workspace = true
 # the price of running a plugin at all — see `crates/plugins-rano`, which the head and the bridge
 # now load their layers with too.
 letibot-plugins-rano.workspace = true
-rano = { git = "https://github.com/deadtrickster/rano", rev = "ba749e9dd33fcabb70a179f84a8c137a2354d75e" }
+rano = { git = "https://github.com/deadtrickster/rano", rev = "a67689a4d7003798fa2770c9b3c4ec99b737678c" }
 # The metrics writer thread and metrics.db (TODO R81): the daemon is the one that writes it.
 letibot-metrics = { workspace = true, features = ["store"] }
 serde.workspace = true

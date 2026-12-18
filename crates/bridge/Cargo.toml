@@ -67,7 +67,7 @@ letibot-builtins.workspace = true
 # every host uses now lives in `letibot-plugins-rano` - a copy per binary is what made this bridge
 # and the head compile all thirteen built-ins on every host build.
 letibot-plugins-rano.workspace = true
-rano = { git = "https://github.com/deadtrickster/rano", rev = "ba749e9dd33fcabb70a179f84a8c137a2354d75e" }
+rano = { git = "https://github.com/deadtrickster/rano", rev = "a67689a4d7003798fa2770c9b3c4ec99b737678c" }
 
 # `queue`: the merge queue's own enqueue and status, so an agent's enqueue is checked exactly
 # as a session's is.

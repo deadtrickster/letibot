@@ -49,7 +49,7 @@ repository.workspace = true
 # keeps deleting. Used through `crate::text`, which is the forward.
 
 [dependencies]
-rano = { git = "https://github.com/deadtrickster/rano", rev = "ba749e9dd33fcabb70a179f84a8c137a2354d75e" }
+rano = { git = "https://github.com/deadtrickster/rano", rev = "a67689a4d7003798fa2770c9b3c4ec99b737678c" }
 letibot-transcript.workspace = true
 # **The third edge, and it is the same argument as the first two.**
 #
