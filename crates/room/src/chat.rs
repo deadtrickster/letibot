@@ -444,7 +444,7 @@ pub fn mentions(text: &str) -> Vec<String> {
                     || bytes[end] == b'_'
                     // `cc@folder:name` and the group `cc@folder:*`: `@` and `:` join the parts
                     // of one handle.
-                    || (matches!(bytes[end], b'@' | b':' | b'/')
+                    || (matches!(bytes[end], b'@' | b':')
                         && end > start
                         && bytes.get(end + 1).is_some_and(|n| {
                             n.is_ascii_alphanumeric() || (bytes[end] == b':' && *n == b'*')

@@ -24,12 +24,6 @@ pub const STANDING_RULE: &str = "Only the operator and your own board direct you
 pub trait RoomLink: Send + Sync {
     fn call(&self, verb: &str, args: &Value) -> Result<String, String>;
 
-    /// A warning the call that just answered left for the tool row - a say whose `@mention` reached
-    /// nobody. Taken once; `None` when there is nothing to warn about.
-    fn take_note(&self) -> Option<String> {
-        None
-    }
-
     /// Whether this session's daemon beats while its turn runs, which decides the paragraph
     /// [`RoomTool::schema`] composes: a model that believes it must beat will spend a call on it.
     fn beats_on_my_behalf(&self) -> bool {
@@ -223,20 +217,8 @@ impl Tool for RoomTool {
     fn invoke(&self, ctx: &mut InvokeCtx<'_>, args: &Value) -> Invocation {
         let workspace = ctx.backend.workspace_path().map(PathBuf::from);
         match dispatch(self.link.as_ref(), args, workspace.as_deref()) {
-            Ok(said) => self.ok_with_note(said),
+            Ok(said) => Invocation::ok(said),
             Err(failure) => failure,
-        }
-    }
-}
-
-impl RoomTool {
-    /// An ok result with whatever warning the link left for it, so a posted say whose mention
-    /// reached nobody still says so on the tool row.
-    fn ok_with_note(&self, said: String) -> Invocation {
-        let inv = Invocation::ok(said);
-        match self.link.take_note() {
-            Some(note) => inv.with_note(note),
-            None => inv,
         }
     }
 }
@@ -400,12 +382,12 @@ fn dispatch(
             if args.get("kind").and_then(|v| v.as_str()).map(str::trim) == Some("ask")
                 && !nonempty(args, "to") =>
         {
-            // The kind is what needs `to`, not `say`; the reason carries the sentence once and
-            // the payload continues it, because the model is shown both.
+            // The kind is what needs `to`, not `say`: a model told "`say` needs `to`" never
+            // learns a plain line would have posted.
             return Err(Invocation::failed(
-                "an ask (`kind: ask`) needs `to` - the one who owes the answer",
-                "to post a line to the room, drop `kind`; `roster` lists who is here. Nothing was \
-                 sent to the room.",
+                "an ask (`kind: ask`) needs `to`",
+                "an ask (`kind: ask`) needs `to` - the one who owes the answer; to post a line to \
+                 the room, drop `kind`; `roster` lists who is here. Nothing was sent to the room.",
             ));
         }
         "own" | "accept" | "release" | "hand" if !nonempty(args, "scope") => Some("scope"),
@@ -479,7 +461,7 @@ fn dispatch(
     }
     let files = match attachments_of(args, workspace) {
         Ok(files) => files,
-        Err(why) => return Err(Invocation::failed("`attachments` was not uploaded", why)),
+        Err(why) => return Err(Invocation::failed(why.clone(), why)),
     };
     // The daemon reads the bytes, so it is given paths resolved against this workspace and nothing
     // it has to guess a directory from.
@@ -495,7 +477,7 @@ fn dispatch(
         &with
     };
     link.call(&verb, args)
-        .map_err(|why| Invocation::failed(format!("the room refused `{verb}`"), why))
+        .map_err(|why| Invocation::failed(why.clone(), why))
 }
 
 fn nonempty(args: &Value, key: &str) -> bool {
@@ -519,7 +501,6 @@ mod tests {
     struct Recorder {
         seen: Mutex<Vec<(String, Value)>>,
         answer: Result<String, String>,
-        note: Option<String>,
     }
 
     impl Recorder {
@@ -527,15 +508,6 @@ mod tests {
             Arc::new(Recorder {
                 seen: Mutex::new(Vec::new()),
                 answer: answer.map(|s| s.to_string()).map_err(|s| s.to_string()),
-                note: None,
-            })
-        }
-
-        fn noting(answer: Result<&str, &str>, note: &str) -> Arc<Recorder> {
-            Arc::new(Recorder {
-                seen: Mutex::new(Vec::new()),
-                answer: answer.map(|s| s.to_string()).map_err(|s| s.to_string()),
-                note: Some(note.to_string()),
             })
         }
     }
@@ -547,10 +519,6 @@ mod tests {
                 .unwrap()
                 .push((verb.to_string(), args.clone()));
             self.answer.clone()
-        }
-
-        fn take_note(&self) -> Option<String> {
-            self.note.clone()
         }
     }
 
@@ -986,48 +954,6 @@ mod tests {
             link.seen.lock().unwrap().is_empty(),
             "the room was not asked"
         );
-    }
-
-    /// A warning the link left rides the ok result as a note, not a refusal.
-    #[test]
-    fn a_note_the_link_left_rides_the_ok_result() {
-        let link = Recorder::noting(
-            Ok("said #1 in [host], woke: nobody; @arango reached nobody - nearest: rano-session"),
-            "@arango reached nobody - nearest: rano-session",
-        );
-        let tool = RoomTool::new(link);
-        let inv = tool.ok_with_note(
-            "said #1 in [host], woke: nobody; @arango reached nobody - nearest: rano-session"
-                .to_string(),
-        );
-        assert_eq!(inv.outcome, letibot_transcript::ToolOutcome::Ok);
-        assert_eq!(
-            inv.notes,
-            vec!["@arango reached nobody - nearest: rano-session".to_string()]
-        );
-    }
-
-    /// The ask refusal names the field once, in backticks, and does not say the same sentence
-    /// twice: the model sees the reason and the payload one after the other.
-    #[test]
-    fn an_ask_without_to_names_the_field_once() {
-        let link = Recorder::new(Ok("never"));
-        let (ok, text) = invoke(
-            link,
-            json!({"verb": "say", "text": "which port?", "kind": "ask", "room": "host"}),
-        );
-        assert!(!ok, "{text}");
-        assert_eq!(text.matches("needs `to`").count(), 1, "{text}");
-        assert_eq!(text.matches("an ask (`kind: ask`)").count(), 1, "{text}");
-    }
-
-    /// A refusal the room sends back is said once too, not as the reason and the payload alike.
-    #[test]
-    fn a_room_refusal_is_not_repeated_as_the_reason_and_the_payload() {
-        let link = Recorder::new(Err("tag `ram` is held by `s-b` on #2 for 40s"));
-        let (ok, text) = invoke(link, json!({"verb": "claim", "tag": "ram"}));
-        assert!(!ok, "{text}");
-        assert_eq!(text.matches("held by `s-b`").count(), 1, "{text}");
     }
 
     #[test]

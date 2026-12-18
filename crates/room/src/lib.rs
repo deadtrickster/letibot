@@ -54,6 +54,4 @@ pub use tree::{
     room_name, room_of_name, subtree_key, tree_order,
 };
 pub use watch::{Matcher, Meaning, Watch, Watches};
-pub use wire::{
-    Answer, MissedMention, ROOM_PROTOCOL_VERSION, Request, Response, SayKind, missed_sentence,
-};
+pub use wire::{Answer, ROOM_PROTOCOL_VERSION, Request, Response, SayKind};
