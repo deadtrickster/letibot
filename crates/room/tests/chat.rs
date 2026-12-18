@@ -1077,6 +1077,122 @@ fn a_name_in_a_to_reaches_the_one_seat_it_fits() {
     }
 }
 
+/// Every form the roster prints in `name` reaches the seat it names, as `to` and as an `@`
+/// mention; `<box>/<nick>` and `<nick>@<box>` are the same rule.
+#[test]
+fn a_roster_row_name_reaches_its_seat_as_to_and_as_a_mention() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let a = seat(&server, "s-a", A, Seat::Session);
+    let b = seat(&server, "s-b", A, Seat::Session);
+    tell(
+        &a,
+        vec![titled("s-a", "alice", "Alice"), titled("s-b", "bob", "Bob")],
+    );
+    match b.call(Request::Nick {
+        id: String::new(),
+        nick: "robert".into(),
+    }) {
+        Response::Nicked { .. } => {}
+        other => panic!("a free nick is granted: {other:?}"),
+    }
+    let rows = match a.call(Request::Roster {
+        room: HOST_ROOM.into(),
+    }) {
+        Response::Roster { rows, .. } => rows,
+        other => panic!("{other:?}"),
+    };
+    let row = rows
+        .iter()
+        .find(|r| r.seat_id == "lab2x1/s-b")
+        .expect("b's roster row");
+    assert_eq!(row.name, "robert", "the roster prints the nick");
+    for (i, form) in [
+        "robert",
+        "bob",
+        "robert@lab2x1",
+        "lab2x1/robert",
+        "lab2x1/bob",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let m = said(say_to(&a, &format!("to{i}"), form, &format!("hello {i}")));
+        assert_eq!(m.to.as_deref(), Some("bob"), "`{form}` reaches the seat");
+        let (heard, names) = b.next_seq(m.seq);
+        assert!(names, "`{form}` wakes the seat: {heard:?}");
+    }
+    for (i, mention) in [
+        "@robert",
+        "@bob",
+        "@robert@lab2x1",
+        "@lab2x1/robert",
+        "@lab2x1/bob",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let m = said(a.say(&format!("m{i}"), "", &format!("{mention} look {i}")));
+        let (heard, names) = b.next_seq(m.seq);
+        assert!(names, "mention `{mention}` wakes it: {heard:?}");
+    }
+}
+
+/// A roster row whose id is shaped like another box's seat id is still a `to` in a room,
+/// never "nobody answers".
+#[test]
+fn a_roster_id_shaped_like_another_boxs_seat_is_a_to() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let a = seat(&server, "s-a", A, Seat::Session);
+    let remote = "arangodb1/cc-9cde12d7-41ec-4898-9e21-d116bdb14d95";
+    tell(&a, vec![top("s-a", "alice"), top(remote, "")]);
+    let rows = match a.call(Request::Roster {
+        room: HOST_ROOM.into(),
+    }) {
+        Response::Roster { rows, .. } => rows,
+        other => panic!("{other:?}"),
+    };
+    assert!(
+        rows.iter().any(|r| r.id == remote && r.name == remote),
+        "the roster prints it: {rows:?}"
+    );
+    let m = said(a.call(Request::Say {
+        id: "g1".into(),
+        room: HOST_ROOM.into(),
+        text: "hello".into(),
+        to: Some(remote.into()),
+        thread: None,
+        refs: Vec::new(),
+        attachments: Vec::new(),
+        kind: Default::default(),
+    }));
+    assert_eq!(m.room, "dm");
+    assert_eq!(m.to.as_deref(), Some(remote));
+}
+
+/// A near-miss name is refused as a seat nobody is called, never as a typo, with the nearest
+/// roster name beside it.
+#[test]
+fn an_unknown_name_says_no_seat_is_called_that_and_lists_the_closest() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let me = seat(&server, "s-me", A, Seat::Session);
+    let _rano = seat(&server, "s-rano", A, Seat::Session);
+    tell(&me, vec![top("s-me", "me"), top("s-rano", "rano-session")]);
+    let why = refused(say_to(&me, "1", "ranno", "hi"));
+    match &why {
+        Refused::UnknownAddressee { known, .. } => {
+            assert!(known.iter().any(|k| k == "rano-session"), "{known:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let sentence = why.to_string();
+    assert!(!sentence.contains("typo"), "{sentence}");
+    assert!(sentence.contains("no seat is called that"), "{sentence}");
+    assert!(sentence.contains("rano-session"), "{sentence}");
+}
+
 /// A session is ADDRESSED by its id and DRAWN by its handle: the log keeps the id, so a rename
 /// changes how old lines read, and a `to` written as the handle reaches the one seat it names.
 #[test]

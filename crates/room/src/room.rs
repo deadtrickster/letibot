@@ -491,7 +491,7 @@ pub enum Refused {
 /// What a refused name is told after the closest names: where the full list is, and why a
 /// session on another machine is not among them.
 pub const NAMES_HINT: &str = "`roster` lists everyone here. Rooms are per host: a session on another \
-     machine is not reachable from this one";
+     machine is not reachable from this one. `room_dm` takes a seat id alone for a private line";
 
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -652,7 +652,7 @@ impl fmt::Display for Refused {
             Refused::UnknownAddressee { name, known } => {
                 write!(
                     f,
-                    "nobody on this host answers to `{name}` - a message to a typo tells no one"
+                    "nobody on this host answers to `{name}` - no seat is called that"
                 )?;
                 if !known.is_empty() {
                     write!(f, ". Closest: {}", known.join(", "))?;
@@ -820,8 +820,8 @@ impl fmt::Display for Refused {
             ),
             Refused::AskUnknown { name, known } => write!(
                 f,
-                "nobody on this host answers to `{name}`, so an ask of it would wait for ever. \
-                 Closest: {}. {NAMES_HINT}",
+                "nobody on this host answers to `{name}` - no seat is called that, so an ask of \
+                 it would wait for ever. Closest: {}. {NAMES_HINT}",
                 if known.is_empty() {
                     "(none - no daemon has reported a tree to the room yet)".to_string()
                 } else {
