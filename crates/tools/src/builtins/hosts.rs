@@ -187,7 +187,7 @@ impl HostsTool {
 
         if hosts.is_empty() && wanted.is_none() {
             return Invocation::ok(format!(
-                "**No hosts are declared.** {} does not exist, or has no `[host.…]` blocks. A \
+                "No hosts are declared. {} does not exist, or has no `[host.…]` blocks. A \
                  host is declared by the operator, in that file and never in a project:\n\n    \
                  [host.lab2x1]\n    hostname = \"lab2x1\"      # what ssh connects to\n    user     \
                  = \"dead\"\n    key      = \"~/.config/letibot/keys/lab2x1\"   # the default\n    \
@@ -216,7 +216,7 @@ impl HostsTool {
 /// why a placement would fail before anybody waits for a timeout.
 fn listing(file: &std::path::Path, hosts: &[Host], paths: &Paths) -> String {
     let mut out = format!(
-        "**{} host(s) declared** in {} — the operator's file, never a project's. No connection \
+        "{} host(s) declared in {} — the operator's file, never a project's. No connection \
          was made; `probe: true` asks each one for its load and its toolchain.\n",
         hosts.len(),
         file.display()
@@ -341,11 +341,19 @@ impl HostsTool {
                 Err(_) => break,
             }
         }
+        let elapsed = began.elapsed();
+        let reachable = hosts
+            .iter()
+            .filter(|h| matches!(answers.get(&h.name), Some(Ok(_))))
+            .count();
+        let not_reached = hosts
+            .iter()
+            .filter(|h| matches!(answers.get(&h.name), Some(Err(_))))
+            .count();
+        let timed_out = hosts.len().saturating_sub(reachable + not_reached);
         let mut out = format!(
-            "**Probed {} host(s)** from {} in {} ms. Nothing was written on any of them.\n",
-            hosts.len(),
-            file.display(),
-            began.elapsed().as_millis()
+            "{}\n",
+            probe_headline(hosts, &answers, reachable, not_reached, timed_out, elapsed)
         );
         for host in hosts {
             match answers.remove(&host.name) {
@@ -374,12 +382,59 @@ impl HostsTool {
             // per-host bound it was given.
             let _ = handle.join();
         }
-        out.push_str(
-            "\nPick the least loaded one with `git` and the disk for a build, and place work there \
-             with `task { where: \"host:NAME\", … }`.",
-        );
+        out.push_str(&format!(
+            "\nRead from {}. Nothing was written on any of them.\nPick the least loaded one with \
+             `git` and the disk for a build, and place work there with \
+             `task {{ where: \"host:NAME\", … }}`.",
+            file.display()
+        ));
         out
     }
+}
+
+/// The first result line: plain and short, so the row reads at a glance. One host says which it
+/// is, where ssh reached it and its cores; several say how many answered. No markdown emphasis,
+/// because a tool result is plain text.
+fn probe_headline(
+    hosts: &[Host],
+    answers: &BTreeMap<String, Result<Facts, String>>,
+    reachable: usize,
+    not_reached: usize,
+    timed_out: usize,
+    elapsed: Duration,
+) -> String {
+    let ms = elapsed.as_millis();
+    if let [host] = hosts {
+        return match answers.get(&host.name) {
+            Some(Ok(facts)) => {
+                let as_name = if facts.uname.is_empty() {
+                    host.destination()
+                } else {
+                    facts.uname.clone()
+                };
+                let cores = if facts.cores == 0 {
+                    String::new()
+                } else {
+                    format!(" · {} cores", facts.cores)
+                };
+                format!("{} reachable as {}{cores} · {ms}ms", host.name, as_name)
+            }
+            Some(Err(_)) => format!("{} not reached · {ms}ms", host.name),
+            None => format!("{} timed out · {ms}ms", host.name),
+        };
+    }
+    let mut said = format!("{} hosts probed", hosts.len());
+    if reachable > 0 {
+        said.push_str(&format!(" · {reachable} reachable"));
+    }
+    if not_reached > 0 {
+        said.push_str(&format!(" · {not_reached} not reached"));
+    }
+    if timed_out > 0 {
+        said.push_str(&format!(" · {timed_out} timed out"));
+    }
+    said.push_str(&format!(" · {ms}ms"));
+    said
 }
 
 /// One host's line, from what it answered. Absent facts say *the host did not answer that* rather
@@ -559,7 +614,8 @@ mod tests {
             .filter_map(|n| hosts.get(n).cloned())
             .collect();
         let said = listing(&file, &chosen, &paths);
-        assert!(said.contains("**2 host(s) declared**"), "{said}");
+        // R618: tool results are plain text, so no markdown emphasis on the header.
+        assert!(said.contains("2 host(s) declared"), "{said}");
         assert!(said.contains("`lab2x1`"), "{said}");
         assert!(said.contains("`lub1`"), "{said}");
         assert!(said.contains("dead@lab2x1.invalid"), "{said}");
@@ -668,7 +724,8 @@ mod tests {
             second.contains("`two`"),
             "the file is read at the call: {second}"
         );
-        assert!(second.contains("**2 host(s) declared**"), "{second}");
+        // R618: plain text, no markdown emphasis on the header.
+        assert!(second.contains("2 host(s) declared"), "{second}");
         let _ = std::fs::remove_dir_all(file.parent().expect("a directory"));
     }
 
@@ -724,6 +781,45 @@ mod tests {
         let said = tool.answer(&serde_json::json!({"names": ["lab2"]})).payload;
         assert!(said.contains("lab2x1"), "{said}");
         assert!(said.contains("Nothing was placed"), "{said}");
+        let _ = std::fs::remove_dir_all(file.parent().expect("a directory"));
+    }
+
+    /// R618: the first result line is plain and short - the host, where ssh reached it and its
+    /// cores - and no result text carries markdown emphasis.
+    #[test]
+    fn the_probe_first_line_is_plain_and_names_the_host() {
+        use std::os::unix::fs::PermissionsExt;
+        let (file, paths) = fixture(
+            "probe-first-line",
+            "[host.lubuntu3]\nhostname = \"lubuntu3.invalid\"\nuser = \"dead\"\nmise = false\n",
+            &["lubuntu3"],
+            &["lubuntu3"],
+        );
+        let fake = file.parent().expect("a directory").join("fake-ssh");
+        std::fs::write(
+            &fake,
+            "#!/bin/sh\nprintf 'uname=lubuntu3.h.khaprov.com\\ncores=32\\nload=0.10 0.20 0.30\\n\
+             mem_total_kb=65793512\\nmem_avail_kb=40265318\\ndisk_path=/home/dead\\n\
+             disk_free_kb=214748364\\ngit=/usr/bin/git\\n'\n",
+        )
+        .expect("the fake ssh");
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755))
+            .expect("an executable fake ssh");
+        let tool = HostsTool::new()
+            .with_file(&file)
+            .with_paths(paths)
+            .with_ssh(&fake)
+            .with_bounds(Duration::from_secs(10), Duration::from_secs(8));
+        let said = tool
+            .answer(&serde_json::json!({"probe": true, "names": ["lubuntu3"]}))
+            .payload;
+        let first = said.lines().next().unwrap_or("");
+        assert!(
+            first.starts_with("lubuntu3 reachable as lubuntu3.h.khaprov.com · 32 cores · "),
+            "{said}"
+        );
+        assert!(first.ends_with("ms"), "{said}");
+        assert!(!said.contains("**"), "tool results are plain text: {said}");
         let _ = std::fs::remove_dir_all(file.parent().expect("a directory"));
     }
 

@@ -798,6 +798,12 @@ pub fn display_target(arguments: &str) -> String {
     let serde_json::Value::Object(map) = v else {
         return truncate_target(&scalar(&v).unwrap_or_default());
     };
+    // The `hosts` call's shape, read from the keys only that tool has: `probe: true` is a bare
+    // bool the generic rule would print as `true`, and `names` is an array it would elide as
+    // `[…]`. The row should say what the call does and to which host: `probe lubuntu3`.
+    if let Some(label) = hosts_label(&map) {
+        return truncate_target(&label);
+    }
     let mut parts: Vec<String> = Vec::new();
     // The placeholders of the nested values the walk passed, kept apart so they can be dropped if
     // any scalar turns up. In written order, so the fallback reads like the model's arguments.
@@ -834,6 +840,41 @@ pub fn display_target(arguments: &str) -> String {
         );
     }
     truncate_target(parts.join(" ").trim())
+}
+
+/// The `hosts` tool's row label, from its own keys (`probe`, `names`, `timeout_s`): the action and
+/// the host or hosts it names. `None` for every argument object that is not that call's shape.
+fn hosts_label(map: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+    if map.is_empty()
+        || !map
+            .keys()
+            .all(|k| matches!(k.as_str(), "probe" | "names" | "timeout_s"))
+    {
+        return None;
+    }
+    let probe = map
+        .get("probe")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let names: Vec<&str> = map
+        .get("names")
+        .and_then(serde_json::Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let action = if probe { "probe" } else { "list" };
+    let target = match names.as_slice() {
+        [] if probe => "all hosts".to_string(),
+        [] => "hosts".to_string(),
+        [one] => (*one).to_string(),
+        many => format!("{} hosts", many.len()),
+    };
+    Some(format!("{action} {target}"))
 }
 
 /// One scalar argument as a label. A string containing whitespace is quoted, so
@@ -2459,6 +2500,27 @@ mod tests {
         // An argument object with nothing in it at all is the empty label, which is what
         // makes the head fall back to the call id instead of drawing a blank row.
         assert_eq!(display_target("{}"), "");
+    }
+
+    /// R618: the `hosts` call's row names the action and its target, instead of the bare `true`
+    /// its `probe` flag printed and the `[…]` its `names` array left.
+    #[test]
+    fn a_hosts_call_reads_as_its_action_and_its_target() {
+        assert_eq!(
+            display_target(r#"{"probe":true,"names":["lubuntu3"]}"#),
+            "probe lubuntu3"
+        );
+        assert_eq!(
+            display_target(r#"{"names":["lubuntu3"],"probe":true}"#),
+            "probe lubuntu3"
+        );
+        assert_eq!(
+            display_target(r#"{"probe":true,"names":["a","b","c"]}"#),
+            "probe 3 hosts"
+        );
+        assert_eq!(display_target(r#"{"probe":true}"#), "probe all hosts");
+        assert_eq!(display_target(r#"{"names":["lubuntu3"]}"#), "list lubuntu3");
+        assert_eq!(display_target(r#"{"names":["a","b"]}"#), "list 2 hosts");
     }
 
     #[test]

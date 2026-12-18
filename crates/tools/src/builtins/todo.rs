@@ -3827,7 +3827,7 @@ impl TodoWriteTool {
                 ) {
                     return Invocation::failed(
                         format!("`{key}` is not an argument of `todo_write`"),
-                        "**nothing was written.** The arguments are `todos` (the whole list), \
+                        "nothing was written. The arguments are `todos` (the whole list), \
                          `update` (one of YOUR rows, quoted), `operator` (one of the OPERATOR's \
                          rows, quoted), `target` (a child's board), `wait_on` (rows already on \
                          the board, quoted, that wait on another row, a `job`, a `child`, a \
@@ -3848,7 +3848,7 @@ impl TodoWriteTool {
         if args.get("wait_on").is_some() && args.get("target").is_some() {
             return Invocation::failed(
                 "`wait_on` and `target` do not mix".to_string(),
-                "**nothing was written.** `wait_on` puts an edge on a row of YOUR board, and \
+                "nothing was written. `wait_on` puts an edge on a row of YOUR board, and \
                  `target` writes your rows onto a CHILD's board — one call, one board. Send them \
                  separately."
                     .to_string(),
@@ -3860,7 +3860,7 @@ impl TodoWriteTool {
         if args.get("task_done").is_some() && args.get("target").is_some() {
             return Invocation::failed(
                 "`task_done` and `target` do not mix".to_string(),
-                "**nothing was written.** `task_done` reports a task of this seat's own and frees \
+                "nothing was written. `task_done` reports a task of this seat's own and frees \
                  the rows of THIS board that waited on it; `target` writes your rows onto a CHILD's \
                  board — one call, one board. Send them separately."
                     .to_string(),
@@ -3908,7 +3908,7 @@ impl TodoWriteTool {
         if !inner.is_empty() && args.get("target").is_some() {
             return Invocation::failed(
                 "`target` and an entry's `wait_on` do not mix".to_string(),
-                "**nothing was written.** `wait_on` puts an edge on a row of YOUR board, and \
+                "nothing was written. `wait_on` puts an edge on a row of YOUR board, and \
                  `target` writes your rows onto a CHILD's board — one call, one board. Send them \
                  separately."
                     .to_string(),
@@ -3921,7 +3921,7 @@ impl TodoWriteTool {
             let refused = |what: String, why: &str| {
                 Invocation::failed(
                     what,
-                    "**nothing was written — not on any board.** ".to_string() + why,
+                    "nothing was written — not on any board. ".to_string() + why,
                 )
             };
             let Some(target) = target.as_str() else {
@@ -4065,7 +4065,7 @@ impl TodoWriteTool {
             return Invocation::failed(
                 "this call names no rows — `todo_read` shows the board; to retire a row, mark it \
                  done",
-                "**nothing was written**: `todo_read` shows the board as it stands. `todos` is the \
+                "nothing was written: `todo_read` shows the board as it stands. `todos` is the \
                  whole list, `update` moves one of YOUR rows by quoting it, `operator` moves one of \
                  the operator's. Send one of the three — and to retire a row, mark it `completed` \
                  rather than leaving it out.",
@@ -4094,7 +4094,7 @@ impl TodoWriteTool {
             Err(why) => {
                 return Invocation::failed(
                     format!("nothing was written: {why}"),
-                    "**nothing was written** — not the operator's rows, not your own rows, not \
+                    "nothing was written — not the operator's rows, not your own rows, not \
                      your list and not a wait. Quote a row's `content` exactly as the list below \
                      shows it, or leave the field out.",
                 );
@@ -4243,8 +4243,8 @@ impl TodoWriteTool {
                 .collect();
             if !open.is_empty() && self.board.take_left_out_warning() {
                 out.push_str(&format!(
-                    "\n**{} of your open rows were left out of this `todos` call and are still on \
-                     the board**: {}. Nothing here removes a row — mark one `completed` when it is \
+                    "\n{} of your open rows were left out of this `todos` call and are still on \
+                     the board: {}. Nothing here removes a row — mark one `completed` when it is \
                      done, and say in your reply when you are dropping a line of work.\n",
                     open.len(),
                     some_rows(
@@ -4386,7 +4386,7 @@ impl TodoWriteTool {
         let refused = |what: String, why: String| {
             Err(Invocation::failed(
                 what,
-                format!("**nothing was written.** {why}"),
+                format!("nothing was written. {why}"),
             ))
         };
         let Some(list) = v.as_array() else {
@@ -4413,7 +4413,7 @@ impl TodoWriteTool {
         let refused = |what: String, why: String| {
             Err(Invocation::failed(
                 what,
-                format!("**nothing was written.** {why}"),
+                format!("nothing was written. {why}"),
             ))
         };
         let shape = Self::wait_shape;
@@ -5087,8 +5087,8 @@ impl TodoWriteTool {
                     ask.of
                 ),
                 format!(
-                    "**Your rows WERE written** — the list, the states and every wait that needed \
-                     no room — and **the ask was not**: {why}. `{row}` therefore waits on nothing, \
+                    "Your rows WERE written — the list, the states and every wait that needed \
+                     no room — and the ask was not: {why}. `{row}` therefore waits on nothing, \
                      and nothing of the question is standing in the room; send `wait_on` again if \
                      the wait still stands."
                 ),
@@ -5098,11 +5098,11 @@ impl TodoWriteTool {
             // written" is true only when nothing was taken either.
             (false, false) if made.is_empty() => (
                 format!("`{row}` was not written and neither was the ask: {why}"),
-                format!("**Nothing was written and the ask was not made.** {why}"),
+                format!("Nothing was written and the ask was not made. {why}"),
             ),
             (false, false) => (
                 format!("the ask of `{}` was not made: {why}", ask.of),
-                format!("**The ask of `{}` was not made**: {why}.", ask.of),
+                format!("The ask of `{}` was not made: {why}.", ask.of),
             ),
             (true, _) => (
                 format!(
@@ -5110,7 +5110,7 @@ impl TodoWriteTool {
                     ask.of
                 ),
                 format!(
-                    "**The question WAS posted to the room and the edge is not on the row** — {why}. \
+                    "The question WAS posted to the room and the edge is not on the row — {why}. \
                      The room holds a question `{row}` does not record, so the answer will not free \
                      anything: take the wait's question up from the room, or send `wait_on` again \
                      to put the edge on."
@@ -5426,7 +5426,7 @@ fn near_dup_refusal(
         return Some(Invocation::failed(
             "this row repeats an open row already on the board".to_string(),
             format!(
-                "**nothing was written — the board already holds this row.** A row that is nearly \
+                "nothing was written — the board already holds this row. A row that is nearly \
                  a copy of an open one waits on the same work twice, and the copy stays open for as \
                  long as the original:\n\n  \"{old}\"\n\n\
                  Restate the row that exists instead: `update` moves it by quoting its `content` \
@@ -5561,7 +5561,7 @@ fn dropped_said(dropped: &[Bad]) -> String {
         .collect::<Vec<_>>()
         .join("; ");
     format!(
-        "\n**{} of your `todos` entries were refused, and none of them was written**: {list}. \
+        "\n{} of your `todos` entries were refused, and none of them was written: {list}. \
          The rows that landed are above; fix these and send them again.",
         dropped.len()
     )
@@ -5578,8 +5578,8 @@ fn parse_entry(t: &Value, i: usize) -> Result<Entry, Bad> {
                 return Err(if key == "operator" || key == "update" {
                     bad(
                         format!("entry {} has an unknown field `{key}`", i + 1),
-                        "**`operator` and `update` are TOP-LEVEL arguments, not fields of a \
-                         `todos` entry**: send one BESIDE `todos`, as {\"todos\": […], \
+                        "`operator` and `update` are TOP-LEVEL arguments, not fields of a \
+                         `todos` entry: send one BESIDE `todos`, as {\"todos\": […], \
                          \"update\": [{\"content\": \"<one of YOUR rows, quoted exactly>\", \
                          \"status\": \"completed\"}]}. Left inside an entry it is ignored, \
                          and being ignored is what makes it look like the row changed when \
@@ -5590,15 +5590,15 @@ fn parse_entry(t: &Value, i: usize) -> Result<Entry, Bad> {
                     // reads it believes it is gone rather than misplaced.
                     bad(
                         format!("entry {} has an unknown field `{key}`", i + 1),
-                        "**`target` is a TOP-LEVEL argument, not a field of a `todos` \
-                         entry**: send it BESIDE `todos`, as {\"target\": \"<the child's \
+                        "`target` is a TOP-LEVEL argument, not a field of a `todos` \
+                         entry: send it BESIDE `todos`, as {\"target\": \"<the child's \
                          id>\", \"todos\": […]}. It writes your rows onto a CHILD's board, \
                          and one row is written on one board.",
                     )
                 } else if key == "by" {
                     bad(
                         format!("entry {} has an unknown field `{key}`", i + 1),
-                        "**`by` is not yours to send**: the author of a row is decided by the \
+                        "`by` is not yours to send: the author of a row is decided by the \
                          daemon from the session making the call — yours on your own board, \
                          `Parent <your session id>` on a child's. Send only `content` and \
                          `status`.",
@@ -5684,7 +5684,7 @@ fn normalize_inner_wait(at: usize, row: &str, given: &Value) -> Result<Vec<Inner
         Err(Bad::of(
             what,
             &format!(
-                "**nothing was written.** an entry's `wait_on` is the wait its OWN row carries, \
+                "nothing was written. an entry's `wait_on` is the wait its OWN row carries, \
                  and its `content` is that row: {{\"content\": \"{row}\", \"status\": \"…\", \
                  \"wait_on\": {{\"job\": \"<handle>\"}}}}. One door per wait — two waits are two \
                  entries, each with its own `wait_on`."
@@ -6006,7 +6006,7 @@ fn parse_task_done(v: &Value, jobs: Option<&dyn JobTable>) -> Result<Vec<String>
         Invocation::failed(
             what,
             format!(
-                "**nothing was written.** `task_done` is a list of the background task ids that \
+                "nothing was written. `task_done` is a list of the background task ids that \
                  ended, as your own task tools handed them back: {{\"task_done\": \
                  [\"b7c1d2e3a\"]}}. A task id is {TASK_ID_SHAPE}."
             ),
@@ -6046,7 +6046,7 @@ fn parse_task_done(v: &Value, jobs: Option<&dyn JobTable>) -> Result<Vec<String>
     if !jobs.is_some_and(|t| t.holds_seat_tasks()) {
         return Err(Invocation::failed(
             "`task_done` is a Claude Code seat's argument".to_string(),
-            "**nothing was written.** `task_done` reports one of a SEAT's own background tasks \
+            "nothing was written. `task_done` reports one of a SEAT's own background tasks \
              (`b…`, `k…`) done, because nothing else can see it end. This session's jobs end by \
              themselves - a row that waits on one is released when the settlement reaches you - so \
              there is nothing to report here."

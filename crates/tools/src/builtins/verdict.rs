@@ -237,7 +237,7 @@ fn list(args: &Value, field: &str) -> Result<Vec<String>, Invocation> {
                     return Err(Invocation::failed(
                         format!("`{field}` is a list of strings, and one item is not a string"),
                         format!(
-                            "**nothing was handed in.** Send `{field}` as a list of strings — \
+                            "nothing was handed in. Send `{field}` as a list of strings — \
                              each item one reason, one path or one command — or leave it out."
                         ),
                     ));
@@ -249,7 +249,7 @@ fn list(args: &Value, field: &str) -> Result<Vec<String>, Invocation> {
         _ => Err(Invocation::failed(
             format!("`{field}` is neither a list of strings nor a string"),
             format!(
-                "**nothing was handed in.** Send `{field}` as a list of strings, or as a single \
+                "nothing was handed in. Send `{field}` as a list of strings, or as a single \
                  string when there is one — or leave it out."
             ),
         )),
@@ -273,7 +273,7 @@ fn test_verdicts(args: &Value) -> Result<Vec<TestVerdict>, Invocation> {
         _ => {
             return Err(Invocation::failed(
                 "`test_changes` is neither an object nor a list of objects",
-                "**nothing was handed in.** Send `test_changes` as a list of \
+                "nothing was handed in. Send `test_changes` as a list of \
                  `{\"test\": \"path#name\", \"verdict\": \"keep_change\"}` objects."
                     .to_string(),
             ));
@@ -284,7 +284,7 @@ fn test_verdicts(args: &Value) -> Result<Vec<TestVerdict>, Invocation> {
         let Some(obj) = item.as_object() else {
             return Err(Invocation::failed(
                 "one `test_changes` item is not an object",
-                "**nothing was handed in.** Each item is \
+                "nothing was handed in. Each item is \
                  `{\"test\": \"path#name\", \"verdict\": \"keep_change\" | \"restore\", \"why\": \"...\"}`."
                     .to_string(),
             ));
@@ -297,7 +297,7 @@ fn test_verdicts(args: &Value) -> Result<Vec<TestVerdict>, Invocation> {
         else {
             return Err(Invocation::failed(
                 "one `test_changes` item names no `test`",
-                "**nothing was handed in.** `test` is the flagged test, keyed `path#name` exactly \
+                "nothing was handed in. `test` is the flagged test, keyed `path#name` exactly \
                  as the brief showed it."
                     .to_string(),
             ));
@@ -305,7 +305,7 @@ fn test_verdicts(args: &Value) -> Result<Vec<TestVerdict>, Invocation> {
         let Some(word) = obj.get("verdict").and_then(Value::as_str) else {
             return Err(Invocation::failed(
                 format!("the answer for `{test}` names no `verdict`"),
-                "**nothing was handed in.** Each answer's `verdict` is `keep_change` or `restore`."
+                "nothing was handed in. Each answer's `verdict` is `keep_change` or `restore`."
                     .to_string(),
             ));
         };
@@ -315,7 +315,7 @@ fn test_verdicts(args: &Value) -> Result<Vec<TestVerdict>, Invocation> {
             return Err(Invocation::failed(
                 format!("`{word}` is not an answer about `{test}`"),
                 format!(
-                    "**nothing was handed in.** A test's verdict is one of: {} — the words are \
+                    "nothing was handed in. A test's verdict is one of: {} — the words are \
                      exact.",
                     TestAnswer::ALL
                         .iter()
@@ -406,7 +406,7 @@ impl Tool for ReviewVerdictTool {
                     return Invocation::failed(
                         format!("`{key}` is not an argument of `{TOOL}`"),
                         format!(
-                            "**nothing was handed in.** The arguments are `verdict` (one of \
+                            "nothing was handed in. The arguments are `verdict` (one of \
                              {}), `reasons`, `files`, `commands` and `test_changes`.",
                             Decision::ALL
                                 .iter()
@@ -422,7 +422,7 @@ impl Tool for ReviewVerdictTool {
             return Invocation::failed(
                 "this call names no verdict",
                 format!(
-                    "**nothing was handed in.** `verdict` is the one required argument, and it \
+                    "nothing was handed in. `verdict` is the one required argument, and it \
                      is one of: {}.",
                     Decision::ALL
                         .iter()
@@ -438,7 +438,7 @@ impl Tool for ReviewVerdictTool {
             return Invocation::failed(
                 format!("`{word}` is not a verdict"),
                 format!(
-                    "**nothing was handed in.** A verdict is one of: {} — the words are exact.",
+                    "nothing was handed in. A verdict is one of: {} — the words are exact.",
                     Decision::ALL
                         .iter()
                         .map(|d| d.as_str())
@@ -480,7 +480,7 @@ impl Tool for ReviewVerdictTool {
             Err(why) => Invocation::failed(
                 why,
                 format!(
-                    "**nothing was handed in**, and no entry's row was touched. `{TOOL}` is the \
+                    "nothing was handed in, and no entry's row was touched. `{TOOL}` is the \
                      reviewer's own door: it is open to a gatekeeper child that the review \
                      queue's session started for an entry waiting for a verdict, and to nobody \
                      else."

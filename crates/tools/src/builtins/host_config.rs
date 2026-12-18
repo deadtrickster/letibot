@@ -1346,14 +1346,14 @@ fn set(
 
     let took = if after == UNREAD {
         format!(
-            "**the box did not answer a read after the change, so the record says `{UNREAD}`** — \
+            "the box did not answer a read after the change, so the record says `{UNREAD}` — \
              the command ran and nothing measured whether the setting moved"
         )
     } else if after.trim() == value.trim() {
         format!("the box now reads back `{after}`")
     } else {
         format!(
-            "**the box still reads back `{after}`, not `{value}`** — the command exited 0 and the \
+            "the box still reads back `{after}`, not `{value}` — the command exited 0 and the \
              setting did not move, so the record says what the machine says"
         )
     };
