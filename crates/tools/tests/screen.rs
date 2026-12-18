@@ -200,7 +200,8 @@ fn the_skill_is_built_in_and_offered_to_every_seat() {
 }
 
 /// Launching a browser can raise windows on the operator's screen, so these tests run only when
-/// asked: `LETIBOT_TEST_CHROME=1`.
+/// asked: `LETIBOT_TEST_CHROME=1`, or under `LETIBOT_REQUIRE_APPARATUS=1` where the gate demands
+/// the apparatus rather than letting its absence skip the test.
 fn has_chrome() -> bool {
     let installed = [
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -221,7 +222,9 @@ fn has_chrome() -> bool {
                 .output()
                 .is_ok_and(|o| o.status.success())
         });
-    let here = std::env::var_os("LETIBOT_TEST_CHROME").is_some() && installed;
+    let here = installed
+        && (std::env::var_os("LETIBOT_TEST_CHROME").is_some()
+            || letibot_tokencore::apparatus::required());
     letibot_tokencore::apparatus::present(
         "a Chrome or Chromium to launch headless (set LETIBOT_TEST_CHROME=1 to allow it)",
         here,

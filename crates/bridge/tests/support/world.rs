@@ -213,13 +213,20 @@ impl World {
         std::fs::create_dir_all(root.join("config/letibot")).expect("config dir");
         // SAFETY: one test per binary, set before the daemon, the bridge or any config reader.
         unsafe {
+            std::env::set_var("HOME", &root);
             std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
+            std::env::set_var("XDG_CACHE_HOME", root.join("cache"));
             std::env::set_var("XDG_DATA_HOME", root.join("data"));
             std::env::set_var("LETIBOT_STORE", root.join("sessions.db"));
             std::env::remove_var("DEEPSEEK_API_KEY");
             std::env::remove_var("GLM_API_KEY");
             std::env::remove_var("LETIBOT_MODE");
+            std::env::remove_var("LETIBOT_MODELS_JSON");
         }
+        // The box's catalogue cache must not decide the door's model: an empty one says nothing
+        // here is priced, and the door's model is pinned in providers.toml below.
+        std::fs::create_dir_all(root.join("cache/letibot")).expect("cache dir");
+        std::fs::write(root.join("cache/letibot/models.json"), "{}").expect("models.json");
         let worktree = root.join("worktree");
         std::fs::create_dir_all(&worktree).expect("worktree");
         let fake = Fake::serve_held(hold);
@@ -227,7 +234,7 @@ impl World {
             root.join("config/letibot/providers.toml"),
             format!(
                 "# Written by crates/bridge/tests/support/world.rs: a fake on loopback.\n\
-                 [glm]\nkey = \"sk-test\"\nurl = \"{url}\"\n",
+                 [glm]\nkey = \"sk-test\"\nurl = \"{url}\"\nmodel = \"glm-5.4\"\n",
                 url = fake.url
             ),
         )

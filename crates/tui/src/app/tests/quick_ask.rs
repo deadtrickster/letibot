@@ -36,6 +36,9 @@ fn workspace(tag: &str) -> Workspace {
         .join(format!("letibot-ask-{tag}-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    // rano canonicalises the paths it opens, so the fixture's root must be the real one and not
+    // the `/tmp/lbt-<pid>` symlink scratch_root hands back when TMPDIR is long.
+    let dir = std::fs::canonicalize(&dir).unwrap();
     std::fs::write(
         dir.join(ARTICLE),
         format!("{FIRST}\n\nA gap in the record remains.\n\nNobody knows who cut it.\n"),

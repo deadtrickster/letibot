@@ -12,6 +12,9 @@ fn standing_head(name: &str) -> (App, std::path::PathBuf) {
         .join(format!("lb-filter-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
+    // rano canonicalises the paths it opens, so the fixture's root must be the real one and not
+    // the `/tmp/lbt-<pid>` symlink scratch_root hands back when TMPDIR is long.
+    let d = std::fs::canonicalize(&d).unwrap();
     let note = |file: &str, abstract_: &str| NoteEntry {
         path: d.join(file).display().to_string(),
         abstract_line: Some(abstract_.to_string()),

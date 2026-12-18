@@ -970,6 +970,7 @@ impl App {
         };
         if let Some(root) = root {
             let root = std::fs::canonicalize(&root).unwrap_or(root);
+            let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
             if let Ok(rest) = p.strip_prefix(&root) {
                 return rest.display().to_string();
             }
