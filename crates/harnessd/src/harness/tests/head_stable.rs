@@ -10,7 +10,9 @@ use super::*;
 /// R603: the `working` section gained the ask-don't-dig rule for an unsettled operator referent.
 /// R606: the room tool's head schema now names the one printed handle (`room_who`, `name@box`).
 /// R613: `task_start`'s `base` now defaults to the repository's queue target, not HEAD.
-const HEAD_SHA256_PIN: &str = "dfc0f6fc1a73518e0f658dc3f60e423b91bfe1b68355ab22eebc25fd126b433b";
+/// R614: the `working` section's seat-dependent rules moved to the late tier, so the head is one
+/// text for every seat, role, project and box.
+const HEAD_SHA256_PIN: &str = "ade22b12e0b39e2d5ef439bae12d3112ecda28761c07fc63ce18fe2a8dd54432";
 
 struct Dir(std::path::PathBuf);
 
@@ -169,6 +171,85 @@ fn sha256_head(system: &str, tools: &[String]) -> String {
         h.update([0]);
     }
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// R614: one fixture for every real open path the test below walks - its own workspace, store,
+/// scratch, notes checkout and AGENTS.md, and the seat overlay the path would set.
+#[allow(clippy::too_many_arguments)]
+fn r614_fixture(
+    ws: &std::path::Path,
+    scratch: &std::path::Path,
+    notes: &std::path::Path,
+    providers: &std::path::Path,
+    id: &str,
+    seat: crate::config::Seat,
+    allow_bash: bool,
+    subagent: bool,
+    worktree: bool,
+    overlay: Option<crate::config::SeatOverlay>,
+) -> Config {
+    std::fs::create_dir_all(ws).expect("a workspace");
+    std::fs::create_dir_all(scratch.join("run")).expect("a scratch dir");
+    if worktree {
+        std::fs::write(ws.join(".git"), "gitdir: /nowhere\n").expect("a worktree marker");
+    }
+    std::fs::write(
+        ws.join("AGENTS.md"),
+        format!("# Rules for {id}\n\nproject {id} own words\n"),
+    )
+    .expect("an AGENTS file");
+    std::fs::create_dir_all(notes).expect("a notes dir");
+    let mut cfg = Config::for_this_box(ws);
+    at_always_ask(&mut cfg);
+    cfg.dialect = crate::dialect::Dialect::Qwen;
+    cfg.vocab_gguf = None;
+    cfg.http_retries = 0;
+    cfg.store = Some(scratch.join("sessions.db"));
+    cfg.session_id = id.into();
+    cfg.session_scratch = Some(scratch.join("run"));
+    cfg.notes_home = Some(notes.to_path_buf());
+    cfg.providers_file = Some(providers.to_path_buf());
+    cfg.seat = seat;
+    cfg.allow_bash = allow_bash;
+    cfg.web_search = None;
+    cfg.unconfined = true;
+    cfg.seat_overlay = overlay;
+    let pnotes = cfg.project_notes();
+    std::fs::create_dir_all(&pnotes).expect("the project's notes dir");
+    std::fs::write(
+        pnotes.join(format!("note-{id}.md")),
+        format!("# Note {id}\n\nproject note for {id}\n"),
+    )
+    .expect("a note");
+    if subagent {
+        cfg.parent_session_id = Some("s-r614-parent".into());
+    }
+    cfg
+}
+
+/// The R614 real paths: the daemon's `open_first_with_seat`, and `open_with_registry` as the
+/// package, child and no-overlay paths open.
+fn r614_open(cfg: Config) -> (StablePrefix, String) {
+    let id = cfg.session_id.clone();
+    let parts = Parts::load(&cfg).expect("the byte vocabulary loads");
+    let hub = Hub::new(&id);
+    let registry = letibot_sessionlog::registry::Registry::of(hub.clone());
+    let h = Harness::open_with_registry(&parts, cfg, hub, None, None, registry)
+        .expect("the session opens");
+    (h.prefix.clone(), h.late_system().to_string())
+}
+
+fn r614_open_first(cfg: Config) -> (StablePrefix, String) {
+    let id = cfg.session_id.clone();
+    let parts = Parts::load(&cfg).expect("the byte vocabulary loads");
+    let hub = Hub::new(&id);
+    let registry = letibot_sessionlog::registry::Registry::of(hub);
+    let mut sessions = crate::sessions::Sessions::open_first_with_seat(&parts, cfg, registry, None)
+        .expect("the daemon's first session opens");
+    let h = sessions
+        .held(&id)
+        .expect("the daemon holds its first session");
+    (h.prefix.clone(), h.late_system().to_string())
 }
 
 #[test]
@@ -385,5 +466,241 @@ fn the_head_says_to_ask_about_an_unresolved_referent() {
     assert!(
         head.contains("Never search transcripts, rooms, screens or the filesystem for it."),
         "the head's unresolved-referent rule does not forbid the dig:\n{head}"
+    );
+}
+
+/// R614: the head is one text per build on every real open path - the operator head session
+/// (leticode role), the coder package session, the child task session, a session with no seat
+/// overlay, and two projects on two boxes with their own AGENTS.md and notes. Every seat-specific
+/// sentence and every note rides in the late tier.
+#[test]
+fn the_head_is_one_text_on_every_open_path() {
+    let a = Dir::new("r614-project-a");
+    let b = Dir::new("r614-project-b");
+    let scratch = Dir::new("r614-scratch");
+    std::fs::create_dir_all(scratch.path()).unwrap();
+    let coder = crate::profiles::resolve(&letibot_tools::Profiles::builtins(), "coder")
+        .expect("the built-in coder profile");
+    let parent_tools = letibot_tools::roles::leticode().tools;
+    let coder_overlay =
+        || crate::profiles::overlay(Some(coder.clone()), Some(parent_tools.clone()));
+    let mut heads: Vec<(String, String, Vec<String>, String)> = Vec::new();
+    let own_a = OwnBox::new(
+        "r614-head-a",
+        "[provider.doora]\nprotocol = \"chat-completions\"\n\
+         url = \"http://127.0.0.1:9/v1/chat/completions\"\nkey = \"k\"\n\
+         model = \"m-door-a\"\nhosting = \"self\"\n",
+    );
+
+    // (1) The operator's own head session, through the daemon's real `Sessions::open_first_with_seat`.
+    let cfg = r614_fixture(
+        a.path(),
+        &scratch.path().join("operator"),
+        &a.path().join("notes"),
+        own_a.providers(),
+        "s-r614-operator-a",
+        crate::config::Seat::Leticode,
+        true,
+        false,
+        false,
+        None,
+    );
+    let (prefix, late) = r614_open_first(cfg);
+    heads.push((
+        "operator head session (leticode role), project a".into(),
+        prefix.system,
+        prefix.tools_json,
+        late,
+    ));
+
+    // (2) A coder package session in its own worktree.
+    let cfg = r614_fixture(
+        &a.path().join("pkg-wt"),
+        &scratch.path().join("package"),
+        &a.path().join("notes"),
+        own_a.providers(),
+        "s-r614-package-a",
+        crate::config::Seat::Coder,
+        true,
+        false,
+        true,
+        coder_overlay(),
+    );
+    let (prefix, late) = r614_open(cfg);
+    heads.push((
+        "coder package session, project a".into(),
+        prefix.system,
+        prefix.tools_json,
+        late,
+    ));
+
+    // (3) A child task session.
+    let cfg = r614_fixture(
+        &a.path().join("child"),
+        &scratch.path().join("child"),
+        &a.path().join("notes"),
+        own_a.providers(),
+        "s-r614-child-a",
+        crate::config::Seat::Coder,
+        true,
+        true,
+        false,
+        coder_overlay(),
+    );
+    let (prefix, late) = r614_open(cfg);
+    heads.push((
+        "child task session, project a".into(),
+        prefix.system,
+        prefix.tools_json,
+        late,
+    ));
+
+    // (4) A session opened with no seat overlay.
+    let cfg = r614_fixture(
+        &a.path().join("no-overlay"),
+        &scratch.path().join("no-overlay"),
+        &a.path().join("notes"),
+        own_a.providers(),
+        "s-r614-no-overlay-a",
+        crate::config::Seat::Coder,
+        true,
+        false,
+        false,
+        None,
+    );
+    let (prefix, late) = r614_open(cfg);
+    heads.push((
+        "no seat overlay, project a".into(),
+        prefix.system,
+        prefix.tools_json,
+        late,
+    ));
+    drop(own_a);
+
+    // (5) A different project on a different box: different AGENTS.md, different notes, different doors.
+    let own_b = OwnBox::new(
+        "r614-head-b",
+        "[provider.doorb]\nprotocol = \"chat-completions\"\n\
+         url = \"http://127.0.0.1:10/v1/chat/completions\"\nkey = \"k\"\n\
+         model = \"m-door-b\"\nhosting = \"self\"\n",
+    );
+    let cfg = r614_fixture(
+        b.path(),
+        &scratch.path().join("operator-b"),
+        &b.path().join("notes"),
+        own_b.providers(),
+        "s-r614-operator-b",
+        crate::config::Seat::Leticode,
+        true,
+        false,
+        false,
+        None,
+    );
+    let (prefix, late) = r614_open_first(cfg);
+    heads.push((
+        "operator head session (leticode role), project b, box b".into(),
+        prefix.system,
+        prefix.tools_json,
+        late,
+    ));
+    drop(own_b);
+
+    let head = crate::config::head_system();
+    let mut want_tools: std::collections::BTreeSet<String> =
+        letibot_tools::head::names().iter().cloned().collect();
+    want_tools.insert("flowy".into());
+    let (first_label, first_system, first_tools, _) = &heads[0];
+    for (label, system, tools, late) in &heads {
+        assert_eq!(
+            system, first_system,
+            "{label} differs from {first_label} in the head"
+        );
+        assert_eq!(tools, first_tools, "{label} differs in the tools JSON");
+        assert_eq!(system, &head, "{label}: the head is the build's one head");
+        assert_eq!(
+            crate::harness::open::tool_schemas(tools)
+                .into_keys()
+                .collect::<std::collections::BTreeSet<_>>(),
+            want_tools,
+            "{label}: the tools JSON is the build's fixed head::schemas set plus flowy"
+        );
+        for volatile in [
+            "You work on a worktree branch",
+            "A worktree branch is landed",
+            "You are a subagent",
+            "### AGENTS.md",
+            "[standing-notes-begin]",
+            "Rules for s-r614",
+            "note-s-r614",
+        ] {
+            assert!(
+                !system.contains(volatile),
+                "{label}: the head carries {volatile:?}:\n{system}"
+            );
+        }
+        assert!(
+            late.contains("### AGENTS.md"),
+            "{label}: the project's AGENTS index is in the late tier: {late:?}"
+        );
+    }
+    let late = |name: &str| {
+        heads
+            .iter()
+            .find(|(label, _, _, _)| label == name)
+            .map(|(_, _, _, late)| late.as_str())
+            .expect("a recorded session")
+    };
+    for (label, id) in [
+        (
+            "operator head session (leticode role), project a",
+            "s-r614-operator-a",
+        ),
+        ("coder package session, project a", "s-r614-package-a"),
+        ("child task session, project a", "s-r614-child-a"),
+        ("no seat overlay, project a", "s-r614-no-overlay-a"),
+        (
+            "operator head session (leticode role), project b, box b",
+            "s-r614-operator-b",
+        ),
+    ] {
+        assert!(
+            late(label).contains(&format!("note-{id}.md")),
+            "{label}: its project note is in the late tier: {:?}",
+            late(label)
+        );
+    }
+    assert!(
+        late("operator head session (leticode role), project a").contains(
+            "A worktree branch is landed by the merge queue; never push or merge one yourself."
+        ),
+        "the operator's seat rules are in its late tier: {:?}",
+        late("operator head session (leticode role), project a")
+    );
+    assert!(
+        late("coder package session, project a")
+            .contains("You work on a worktree branch: commit your work there."),
+        "the worktree sentence is in the package session's late tier: {:?}",
+        late("coder package session, project a")
+    );
+    assert!(
+        late("child task session, project a").contains("You are a subagent"),
+        "the child sentence is in the child's late tier: {:?}",
+        late("child task session, project a")
+    );
+    assert!(
+        late("no seat overlay, project a").contains("note-s-r614-no-overlay-a.md")
+            && late("no seat overlay, project a").contains("### AGENTS.md"),
+        "a no-overlay session's notes are in its late tier: {:?}",
+        late("no seat overlay, project a")
+    );
+    let a_late = late("operator head session (leticode role), project a");
+    let b_late = late("operator head session (leticode role), project b, box b");
+    assert!(
+        a_late.contains("s-r614-operator-a") && !a_late.contains("s-r614-operator-b"),
+        "project a's late tier names project a only: {a_late:?}"
+    );
+    assert!(
+        b_late.contains("s-r614-operator-b") && !b_late.contains("s-r614-operator-a"),
+        "project b's late tier names project b only: {b_late:?}"
     );
 }

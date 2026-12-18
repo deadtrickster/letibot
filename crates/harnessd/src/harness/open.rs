@@ -4549,10 +4549,15 @@ impl Harness {
                 );
             }
             None => {
-                cfg.system =
-                    crate::standing_notes::replace(&cfg.system, standing.shared.as_deref());
+                // R614: no seat overlay still gets a fixed head (the build's head, or an explicit
+                // `--system`), and every standing note - the instruction index and the notes
+                // listing alike - rides in the late tier, never in the head.
                 cfg.system_shared = cfg.system.clone();
-                cfg.system_late = standing.late.clone().unwrap_or_default();
+                cfg.system_late = cfg.late_for_no_overlay(
+                    &seat_facts,
+                    standing.shared.as_deref(),
+                    standing.late.as_deref(),
+                );
             }
         }
         let late_system = cfg.system_late.clone();
@@ -4588,10 +4593,9 @@ impl Harness {
             &mut notes,
         )?;
         // The prompt this session SPEAKS is `prefix`, and `cfg.system` is made to say the same thing:
-        // on a resume that is the STORED bytes, not this build's fresh composition with the notes as
-        // they are on disk now. A base rebuild re-reads the notes from here (`system_with_live_notes`),
-        // so nothing outside a re-seat or a compaction can move what this session is sent. The
-        // composition itself is kept: it is what the next stale check compares against.
+        // on a resume that is the STORED head bytes. R614: the notes are re-read in the late tier
+        // (`late_with_live_notes`), so no note moves message 0; the composition itself is kept: it
+        // is what the next stale check compares against.
         let base_system = cfg.system.clone();
         cfg.system = prefix.system.clone();
         if !late_system.trim().is_empty() {

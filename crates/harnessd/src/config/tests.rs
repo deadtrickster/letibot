@@ -1321,6 +1321,7 @@ system_extra = "One short tool call beats a long plan."
 /// `Config::compose_for_seat` composes from the file and the session's model, and
 /// `prompt_model_name` names the model the way the operator sees it - the composition runs on the
 /// session's config, using the name the operator would write in `prompts.toml`.
+/// R614: the head is the build's fixed head and the model's overrides ride in the late tier.
 #[test]
 fn compose_for_seat_uses_the_session_model_name() {
     // A local session: the model name is the bare alias.
@@ -1328,7 +1329,7 @@ fn compose_for_seat_uses_the_session_model_name() {
     cfg.model = "qwen-3.8-flash-next".into();
     assert_eq!(cfg.prompt_model_name(), "qwen-3.8-flash-next");
     cfg.compose_for_seat(&seat(), &SeatOverlay::default(), None);
-    assert_eq!(cfg.system, default_system(&seat()));
+    assert_eq!(cfg.system, head_system());
 
     // A metered session: the model name is `provider/model`.
     let mut cfg = Config::for_this_box("/tmp");
@@ -1351,9 +1352,11 @@ fn compose_for_seat_uses_the_session_model_name() {
         ..Prompts::default()
     };
     cfg.compose_for_seat(&seat(), &SeatOverlay::default(), None);
-    assert_eq!(
-        cfg.system,
-        format!("{}\n\nfor flash", default_system(&seat()))
+    assert_eq!(cfg.system, head_system());
+    assert!(
+        cfg.system_late.contains("for flash"),
+        "the model override rides in the late tier: {}",
+        cfg.system_late
     );
 }
 
@@ -1406,9 +1409,8 @@ fn the_model_row_names_the_provider_when_one_is_configured() {
     assert_eq!(row.source, "", "{}", row.source);
 }
 
-/// `compose_for_seat` puts the standing notes after `system_extra`, and the session's own paragraph
-/// and fabric block after the notes. Asserted by position, and the section is read back with
-/// `carried` - the same extraction a base rebuild uses - so what is appended is what is swapped later.
+/// R614: `compose_for_seat` keeps the head fixed and puts the standing notes after `system_extra`
+/// and the session's own paragraph and fabric block after the notes, all in the late tier.
 #[test]
 fn compose_for_seat_puts_the_notes_after_system_extra_and_before_the_own_paragraph() {
     let mut cfg = Config::for_this_box("/tmp");
@@ -1423,10 +1425,12 @@ fn compose_for_seat_puts_the_notes_after_system_extra_and_before_the_own_paragra
         ..SeatOverlay::default()
     };
     cfg.compose_for_seat(&seat(), &prompt, Some(notes));
+    assert_eq!(cfg.system, head_system(), "the head carries no notes");
+    assert!(!cfg.system.contains("nonce-notes-order"));
     let at = |what: &str| {
-        cfg.system
+        cfg.system_late
             .find(what)
-            .unwrap_or_else(|| panic!("{what}: {}", cfg.system))
+            .unwrap_or_else(|| panic!("{what}: {}", cfg.system_late))
     };
     assert!(at("extra goes before the notes") < at("nonce-notes-order"));
     assert!(at("nonce-notes-order") < at("OWN PARAGRAPH"));

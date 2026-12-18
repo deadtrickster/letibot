@@ -83,7 +83,8 @@ fn a_pinned_skill_is_in_the_prompt_and_an_unpinned_one_is_not() {
     )
     .expect("the project's file");
     let (h, _hub) = opened(ws.path(), &store.path().join("sessions.db"), "s-pin");
-    let system = &h.config().system;
+    // R614: the pins ride the late tier, never the fixed head.
+    let system = &h.late_system();
     assert!(
         !system.contains("names no skill"),
         "the pin answers to a skill, so nothing is said about it: {system}"
@@ -173,9 +174,9 @@ fn the_projects_pin_and_the_operators_pin_both_apply() {
     *parts.mode_store.write().unwrap() = letibot_harnessd::modes::ModeStore::default();
     let hub = Hub::new("s-pin-both");
     let h = Harness::open(&parts, cfg, hub).expect("the session opens");
-    let system = &h.config().system;
+    let system = &h.late_system();
     assert!(
         system.contains("- house-style") && system.contains("- release"),
-        "both levels' pins are listed: {system}"
+        "both levels' pins are listed in the late tier: {system}"
     );
 }

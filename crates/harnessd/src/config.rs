@@ -539,9 +539,8 @@ pub struct Config {
     /// you, and a picker whose rows rename themselves is a picker you cannot learn.
     pub title: String,
     pub owner: String,
-    /// The bootstrap system prompt - message 0 of the stable prefix, and nothing volatile belongs
-    /// in it. Composed once, at session open ([`Config::compose_for_seat`]); only a fork
-    /// re-reads the notes files, because a fork is already a cold prefill.
+    /// The bootstrap system prompt - message 0 of the stable prefix. R614: the build's one fixed
+    /// head, except an explicit `--system`; every note, role and seat fact lives in `system_late`.
     pub system: String,
     /// Tiers 1 and 2 only: the shared stable prefix, hashable and shareable across sessions.
     pub system_shared: String,
@@ -1161,7 +1160,26 @@ pub fn default_section(name: &str, f: &SeatFacts) -> Option<String> {
 }
 
 /// The `working` section: how results arrive, asking, context, stopping, the queue.
+///
+/// R614: the head carries only the rules that are true of every seat (`working_head_rules`); the
+/// rules that depend on the seat's own facts - jobs and children, asking, child vs root, worktree -
+/// are `working_seat_rules` and ride in the late tier, so the head is one text per build.
 fn working(f: &SeatFacts) -> String {
+    let mut rules = working_before_head(f);
+    rules.extend(working_head_rules(f));
+    rules.extend(working_after_head(f));
+    format_working(rules)
+}
+
+/// The `working` rules that depend on the seat's own facts (R614), in the two halves the default
+/// prompt keeps around the head rules.
+fn working_seat_rules(f: &SeatFacts) -> Vec<String> {
+    let mut rules = working_before_head(f);
+    rules.extend(working_after_head(f));
+    rules
+}
+
+fn working_before_head(f: &SeatFacts) -> Vec<String> {
     let mut rules: Vec<String> = Vec::new();
     // A background job is a thing the seat can follow only with the job verbs AND a shell: the
     // verbs alone are a reader's (a no-`--bash` seat keeps them - `wired.rs` holds that), and a
@@ -1204,20 +1222,13 @@ fn working(f: &SeatFacts) -> String {
         ),
         (false, false) => {}
     }
-    if f.has("ask_user_question") {
-        rules.push(
-            "An operator line whose referent (\"here\", \"this\", \"that one\", \"it\") is not \
-             settled by the last few rows: take at most ONE cheap lookup, then ask with \
-             `ask_user_question`, offering the likely meanings as options. Never search \
-             transcripts, rooms, screens or the filesystem for it."
-                .into(),
-        );
-    }
-    rules.push(
-        "The harness manages your context and compacts it when it must. Do not size, split or \
-         stop work by how much context you think is left."
-            .into(),
-    );
+    rules
+}
+
+fn working_after_head(f: &SeatFacts) -> Vec<String> {
+    let mut rules: Vec<String> = Vec::new();
+    let jobs = f.has("bash") && f.has("job_output");
+    let children = f.has("task") || f.has("task_start");
     if f.subagent {
         rules.push(
             "You are a subagent: your last reply is the answer the session that started you \
@@ -1260,12 +1271,44 @@ fn working(f: &SeatFacts) -> String {
                 .into(),
         );
     }
+    rules
+}
+
+/// The `working` rules that are the head's own (R614): the ask-don't-dig rule (R603) and the
+/// context rule. Neither says anything a seat's own facts change.
+fn working_head_rules(f: &SeatFacts) -> Vec<String> {
+    let mut rules: Vec<String> = Vec::new();
+    if f.has("ask_user_question") {
+        rules.push(
+            "An operator line whose referent (\"here\", \"this\", \"that one\", \"it\") is not \
+             settled by the last few rows: take at most ONE cheap lookup, then ask with \
+             `ask_user_question`, offering the likely meanings as options. Never search \
+             transcripts, rooms, screens or the filesystem for it."
+                .into(),
+        );
+    }
+    rules.push(
+        "The harness manages your context and compacts it when it must. Do not size, split or \
+         stop work by how much context you think is left."
+            .into(),
+    );
+    rules
+}
+
+fn format_working(rules: Vec<String>) -> String {
     let mut s = String::from("How work runs here:");
     for r in rules {
         s.push_str("\n- ");
         s.push_str(&r);
     }
     s
+}
+
+/// The seat-specific `working` lines for the late tier (R614): the rules that would have made the
+/// head differ by seat. `None` when this seat has no such line.
+pub fn seat_working(f: &SeatFacts) -> Option<String> {
+    let rules = working_seat_rules(f);
+    (!rules.is_empty()).then(|| format_working(rules))
 }
 
 /// The built-in prompt for one seat, with no `prompts.toml`. What
@@ -1282,7 +1325,19 @@ pub fn head_system() -> String {
     static HEAD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     HEAD.get_or_init(|| {
         let facts = SeatFacts::with_tools(letibot_tools::head::names().iter().cloned());
-        Prompts::default().compose("", &facts)
+        // R614: the head is the build's fixed sections with the fixed `working` rules only; a
+        // seat's own `working` lines ride in the late tier (`seat_working`).
+        let mut sections: Vec<String> = Vec::new();
+        for name in SECTION_NAMES {
+            let part = match *name {
+                "working" => Some(format_working(working_head_rules(&facts))),
+                _ => default_section(name, &facts),
+            };
+            if let Some(part) = part {
+                sections.push(part);
+            }
+        }
+        sections.join("\n\n")
     })
     .clone()
 }
@@ -2218,9 +2273,9 @@ impl Config {
             unconfined: false,
             title: String::new(),
             owner: std::env::var("USER").unwrap_or_else(|_| "operator".into()),
-            // A seat with no tools: nothing in it claims a tool. Every session the daemon
-            // opens is composed for its seat at open instead (`seat_overlay`).
-            system: default_system(&SeatFacts::default()),
+            // R614: the fixed head, so a session opened with no seat overlay (a fixture, `--system`
+            // aside, m1) has the same bytes as every other seat's head.
+            system: head_system(),
             system_shared: String::new(),
             system_late: String::new(),
             seat_overlay: None,
@@ -2749,44 +2804,19 @@ impl Config {
         }
     }
 
-    /// Compose `system` for this session's seat, once, at open: `prompts.toml`'s sections, the
-    /// standing notes, the role's overlay, the session's own paragraph and its fabric block. It is
-    /// message 0 for the session's whole life; `/reseat` is the remedy.
+    /// Compose the two tiers for this session's seat, once, at open: the fixed head in `system`
+    /// and `prompts.toml`'s overrides, the seat's working rules, the standing notes, the role's
+    /// overlay, the session's own paragraph and its fabric block in `system_late`.
     pub fn compose_for_seat(
         &mut self,
         seat: &SeatFacts,
         overlay: &SeatOverlay,
         notes: Option<&str>,
     ) {
-        let name = self.prompt_model_name();
-        let mut system = crate::standing_notes::replace(&self.prompts.compose(&name, seat), notes);
-        // The role's own words, after the operator's standing material and before the paragraph
-        // only this session gets: a role says what the WORK is, and a session's paragraph says
-        // what THIS one was asked for.
-        if let Some(profile) = &overlay.profile
-            && !profile.overlay.is_empty()
-        {
-            system = format!("{}\n\n{}", system.trim_end(), profile.overlay.trim());
-        }
-        if let Some(own) = &overlay.own {
-            system.push_str(own);
-        }
-        if let Some(own_late) = &overlay.own_late {
-            system = format!(
-                "{}\n\n{}",
-                system.trim_end(),
-                own_late.trim_start_matches('\n')
-            );
-        }
-        if let Some(fabric) = &overlay.fabric {
-            system = format!(
-                "{}\n\n{}",
-                system.trim_end(),
-                fabric.render(seat.fabric_reach())
-            );
-        }
-        self.system = system;
+        // R614: the head is fixed and every seat-specific line - the role overlay, the seat's
+        // working rules and the standing notes - rides in the late tier.
         let (shared, late) = self.tiered_system(seat, overlay, notes, None);
+        self.system = shared.clone();
         self.system_shared = shared;
         self.system_late = late;
     }
@@ -2819,6 +2849,27 @@ impl Config {
             .1
     }
 
+    /// The late tier for a session opened with no seat overlay (R614): the seat's own `working`
+    /// rules, the standing instruction index and the notes listing - never the head.
+    pub(crate) fn late_for_no_overlay(
+        &self,
+        seat: &SeatFacts,
+        shared_notes: Option<&str>,
+        late_notes: Option<&str>,
+    ) -> String {
+        let mut late: Vec<String> = Vec::new();
+        if let Some(seat) = seat_working(seat) {
+            late.push(seat);
+        }
+        if let Some(notes) = shared_notes.filter(|n| !n.trim().is_empty()) {
+            late.push(notes.to_string());
+        }
+        if let Some(notes) = late_notes.filter(|n| !n.trim().is_empty()) {
+            late.push(notes.to_string());
+        }
+        late.join("\n\n")
+    }
+
     /// The composition in its two stability tiers (R602): the head is the build's one fixed base
     /// prompt, and every per-project, per-session, per-seat or per-box line - operator prompt
     /// overrides, the role overlay, standing notes and skill index, the role's own paragraph, the
@@ -2841,6 +2892,9 @@ impl Config {
             && !profile.overlay.is_empty()
         {
             late.push(profile.overlay.trim().to_string());
+        }
+        if let Some(seat) = seat_working(seat) {
+            late.push(seat);
         }
         if let Some(notes) = shared_notes.filter(|n| !n.trim().is_empty()) {
             late.push(notes.to_string());

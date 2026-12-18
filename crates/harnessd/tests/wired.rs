@@ -1230,19 +1230,17 @@ fn reingest_writes_no_summary_and_says_so_in_the_note() {
 }
 
 // ---------------------------------------------------------------------------
-// The base prompt is composed for the tools the seat actually holds
+// The base prompt is one fixed head; the seat's own facts and tools ride late
 // ---------------------------------------------------------------------------
 
-/// The facts the prompt is composed from are the seated registry's, and the prompt
-/// names no tool outside them - for each seat, with and without `--bash`. The unit half
-/// over the roles' own lists, is `config::tests::the_prompt_names_no_tool_the_seat_lacks`.
+/// R614: the facts the prompt is composed from are the seated registry's, and the head is the
+/// build's one fixed text over the fixed tool union - for each seat, with and without `--bash`.
+/// The seat's own policy is in the late tier.
 #[test]
 fn seat_facts_are_the_seated_tools() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
-    // Every name any seat can hold, to tell a tool name from an ordinary backticked word.
-    let mut every: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for seat in [
         Seat::Leticode,
         Seat::Coder,
@@ -1261,21 +1259,21 @@ fn seat_facts_are_the_seated_tools() {
                 .unwrap_or_else(|e| panic!("{} opens: {e}", seat.as_str()));
             let facts = h.config().seat_facts.clone().expect("set at open");
             assert!(facts.has("read"), "{facts:?}");
-            every.extend(facts.tools.iter().cloned());
-            // The standing notes are the operator's material, not the prompt's claims.
-            let system = letibot_harnessd::standing_notes::replace(&h.config().system, None);
-            let lacks: Vec<&str> = system
-                .split('`')
-                .skip(1)
-                .step_by(2)
-                .filter(|w| every.contains(*w) && !facts.has(w))
-                .collect();
-            assert!(
-                lacks.is_empty(),
-                "{} (bash {bash}) is told about {lacks:?}:\n{system}",
+            let seated: std::collections::BTreeSet<String> =
+                h.wiring().seated.iter().cloned().collect();
+            assert_eq!(
+                facts.tools,
+                seated,
+                "{} (bash {bash}): the facts are the seated registry's",
                 seat.as_str()
             );
-            assert!(!system.contains("read-only tools"), "{system}");
+            assert_eq!(
+                h.config().system,
+                letibot_harnessd::config::head_system(),
+                "{} (bash {bash}): the head is the build's fixed head",
+                seat.as_str()
+            );
+            assert!(!h.config().system.contains("read-only tools"));
         }
     }
 }

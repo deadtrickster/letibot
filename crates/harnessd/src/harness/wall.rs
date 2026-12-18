@@ -1238,9 +1238,9 @@ impl Harness {
     /// is already the prompt being spoken. `/reseat` and every compaction fork want the same two values, and the
     /// probe render is what makes the row honest. Public so the re-seat half is testable offline.
     pub fn reseat_target(&mut self) -> Result<Option<(StablePrefix, String)>, HarnessError> {
-        // The standing notes are re-read HERE, on every base rebuild, because every fork computes its next
-        // prefix through here: `/compact`, the wall, `/reseat`, `/reingest`. The section is swapped by marker, so
-        // overrides and an appended fabric block are carried through. Unchanged files make it a no-op.
+        // Every base rebuild computes its next prefix through here: `/compact`, the wall, `/reseat`,
+        // `/reingest`. R614: the head is fixed, so a note refreshes the late tier in place and no
+        // prefix row moves; unchanged files make it a no-op.
         match self.reseat_candidate() {
             None => Ok(None),
             Some(next) => self.seat_target(next).map(Some),
@@ -1306,30 +1306,12 @@ impl Harness {
     /// TO, which is what every later base rebuild will measure it with.
     pub(super) fn system_with_live_notes_measured(
         &self,
-        vocab: &letibot_tokencore::Vocab,
+        _vocab: &letibot_tokencore::Vocab,
     ) -> String {
-        // R602: the head carries no standing-notes markers, so there is nothing to swap; the notes
-        // live in the late tier and `late_with_live_notes_measured` re-reads them there. A fixture's
-        // own composed prompt (`--system`, `cfg.seat_overlay` None) still carries the section and is
-        // refreshed in place as before.
-        if crate::standing_notes::carried(&self.base_system).is_none() {
-            return self.base_system.clone();
-        }
-        let declared = crate::standing_notes::preloaded(self.skills.as_ref(), &self.cfg.skills);
-        // The same sources the open read: instruction files through the session's backend, the
-        // project's notes from the notes checkout.
-        let files = crate::standing_notes::Reader::new(&*self.runtime.backend, &self.cfg.workspace)
-            .with_notes(self.cfg.project_notes())
-            .with_guidance(open::role_guidance(&self.cfg));
-        let notes = crate::standing_notes::section_tiers(
-            &files,
-            &self.cfg.global_notes(),
-            &self.cfg.box_dirs,
-            vocab,
-            Some(self.skills.as_ref()),
-            declared.as_deref(),
-        );
-        crate::standing_notes::replace(&self.base_system, notes.shared.as_deref())
+        // R602/R614: the head carries no standing notes and no standing-notes markers on any path;
+        // every note is re-read in the late tier by `late_with_live_notes_measured`, so the head
+        // this build composes is fixed for the session's whole life.
+        self.base_system.clone()
     }
 
     /// Tier 3 as this build would compose it now, with the notes listing re-read and the same
@@ -1347,12 +1329,16 @@ impl Harness {
             Some(self.skills.as_ref()),
             declared.as_deref(),
         );
-        // An operator's own prompt (`--system`, no seat overlay) carries every section inline at
-        // open, so its late tier is the notes listing alone (R602) - the same text `open` seats.
-        let Some(overlay) = self.cfg.seat_overlay.clone() else {
-            return notes.late.unwrap_or_default();
-        };
+        // R614: a session with no seat overlay seats the same late tier `open` did - its seat's
+        // own working rules, the standing instruction index and the notes listing.
         let seat = self.cfg.seat_facts.clone().unwrap_or_default();
+        let Some(overlay) = self.cfg.seat_overlay.clone() else {
+            return self.cfg.late_for_no_overlay(
+                &seat,
+                notes.shared.as_deref(),
+                notes.late.as_deref(),
+            );
+        };
         self.cfg.late_system_for(
             &seat,
             &overlay,

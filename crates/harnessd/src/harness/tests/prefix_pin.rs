@@ -217,23 +217,21 @@ fn notes_updates(h: &Harness) -> Vec<String> {
         .collect()
 }
 
-/// A note written while the daemon was down is NOT in the prompt the resumed session speaks, and it
-/// is not announced as a prompt change on its first turn: the notes index is refreshed where a
-/// rebuild happens (a compaction, a re-seat), and until then message 0 is the bytes it was seated
-/// with. The defect this pins: `cfg.system` was recomposed with the LIVE notes at every open, so a
-/// session came back claiming a prompt it did not send, and said "the standing notes moved" about a
-/// section the model had never been given.
+/// R614: notes live in the late tier on every path, never in the head. A note written while the
+/// daemon was down refreshes the late tier at the next open; the head stays the build's one fixed
+/// text, and the change is not a stale prefix because neither the head nor the tools moved.
 #[test]
-fn a_resumed_session_speaks_the_prompt_it_was_seated_with() {
+fn a_resumed_session_keeps_the_fixed_head_and_refreshes_notes_late() {
     let dir = Scratch::new("pin-notes");
     std::fs::write(dir.0.join("AGENTS.md"), "note-one: the first generation\n").unwrap();
 
     let sent = Sent::default();
     {
         let (mut h, _) = opened(&dir, QUEUE);
+        assert_eq!(h.config().system, crate::config::head_system());
         assert!(
-            h.config().system.contains("note-one"),
-            "the fixture must carry the note it wrote at open"
+            h.late_system().contains("note-one"),
+            "the fixture must carry the note it wrote in its late tier"
         );
         turn(&mut h, &sent, "first");
     }
@@ -250,22 +248,41 @@ fn a_resumed_session_speaks_the_prompt_it_was_seated_with() {
         h.prefix.system,
         "the prompt the harness CLAIMS is the one it sends: message 0 is frozen"
     );
+    assert_eq!(
+        h.prefix.system,
+        crate::config::head_system(),
+        "a resume speaks the one fixed head"
+    );
     assert!(
-        !h.config().system.contains("note-two"),
-        "a note written while the session was down is folded in at the next rebuild, not at open"
+        !h.config().system.contains("note-one") && !h.config().system.contains("note-two"),
+        "no note is in the head: {}",
+        h.config().system
+    );
+    assert!(
+        h.late_system().contains("note-two"),
+        "the note written while down is in the late tier: {}",
+        h.late_system()
     );
     assert_eq!(
         registry.stale_prefix(QUEUE),
         None,
-        "a note is not a stale prefix"
+        "a note is not a stale prefix: the head and tools did not move"
     );
 
     turn(&mut h, &sent, "second");
     let now = sent.rounds();
     assert_eq!(now.len(), 2, "{now:?}");
-    assert_eq!(
-        now[0], now[1],
-        "the round after the restart is sent the SAME system bytes and tool text"
+    assert_eq!(now[0].1, now[1].1, "the tool text is unchanged");
+    let (head0, late0) = letibot_transcript::split_late_system(&now[0].0);
+    let (head1, late1) = letibot_transcript::split_late_system(&now[1].0);
+    assert_eq!(head0, head1, "the head bytes are the same on both rounds");
+    assert!(
+        late0.unwrap_or("").contains("note-one") && !late0.unwrap_or("").contains("note-two"),
+        "the first round's late tier carried note-one"
+    );
+    assert!(
+        late1.unwrap_or("").contains("note-two"),
+        "the resumed round's late tier carries note-two"
     );
     assert_eq!(
         notes_updates(&h),
@@ -274,17 +291,12 @@ fn a_resumed_session_speaks_the_prompt_it_was_seated_with() {
         notes_updates(&h)
     );
 
-    // And the rebuild is where it lands: a re-seat reads both off disk.
-    h.reingest().expect("the re-seat must land");
-    turn(&mut h, &sent, "third");
-    let after = sent.rounds();
-    let third = after.last().expect("a round after the re-seat");
+    // The head never moved for a note, so there is nothing to re-seat.
     assert!(
-        third.0.contains("note-two"),
-        "a re-seat refreshes the notes index: {}",
-        third.0
+        h.reseat_target().expect("probing").is_none(),
+        "a note is not a reason to re-seat"
     );
-    assert_ne!(third, &now[1], "and the prompt it speaks is a new one");
+    assert!(h.late_system().contains("note-two"));
 }
 
 /// A deploy that changes the fixed head tool list - here an earlier build seated a tool this one

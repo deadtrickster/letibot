@@ -334,21 +334,26 @@ fn a_refused_reseat_runs_on_the_old_prompt_and_is_said_once() {
     assert_eq!(warned(&h, "auto_reseat_failed").len(), 1);
 }
 
-/// One turn with no pin, then reopened with `[skills] pin` naming one: the pin rides the
-/// standing-notes section, which a resume does not re-compose. Message 0 is the copy the session was
-/// seated with, so the pin is composed nowhere the model can see it yet.
+/// R614: the skill pins ride the late tier with the standing notes, so a reopened session keeps
+/// the fixed head and its late tier carries the pin the box now names.
 fn repinned(dir: &Scratch, id: &str) -> Harness {
     let mut h = open(dir, id, None);
     h.submit_operator("first").expect("the first turn runs");
     drop(h);
     let h = open_pinned(dir, id, None, &["ghost-skill"]);
+    assert_eq!(h.prefix.system, crate::config::head_system());
     assert!(
         !h.config().system.contains("`ghost-skill`"),
-        "a resume speaks the prompt it was seated with, not this build's composition"
+        "the head carries no pin"
     );
     assert!(
         !h.prefix.system.contains("`ghost-skill`"),
-        "and the pin is not in the bytes either"
+        "and the pin is not in the head bytes either"
+    );
+    assert!(
+        h.late_system().contains("`ghost-skill`"),
+        "the pin is in the late tier: {}",
+        h.late_system()
     );
     h
 }
@@ -370,23 +375,30 @@ fn a_changed_skill_pin_is_not_sent_until_the_rebuild() {
     assert_eq!(h.prefix_id, id, "and no new prefix row was written");
     assert!(
         notes_rows(&h).is_empty(),
-        "and nothing was announced: the pin was never in the prompt: {:#?}",
+        "and nothing was announced: the pin was never in the head: {:#?}",
         h.items()
     );
     h.submit_operator("again").expect("the next turn runs");
     assert!(notes_rows(&h).is_empty(), "{:#?}", h.items());
-    // And the change reaches the prompt where the prompt is rebuilt anyway.
-    h.reingest().expect("a re-seat that happens anyway");
-    assert!(h.prefix.system.contains("`ghost-skill`"));
+    // A pin lives in the late tier, so the head never moves for it: no re-seat exists to take.
+    assert!(
+        h.reseat_target().expect("probing").is_none(),
+        "a pin change moves nothing in the head"
+    );
+    assert!(!h.prefix.system.contains("`ghost-skill`"));
+    assert!(h.late_system().contains("`ghost-skill`"));
 }
 
 #[test]
-fn a_changed_skill_pin_gives_an_operator_session_the_card() {
+fn a_changed_skill_pin_gives_an_operator_session_no_card() {
     let dir = Scratch::new("auto-reseat-pin-operator");
     let id = "s-operator-pin";
     let mut h = repinned(&dir, id);
-    let card = h.session_registry.stale_prefix(id).expect("the card");
-    assert!(card.contains("the skill pins"), "{card}");
+    assert_eq!(
+        h.session_registry.stale_prefix(id),
+        None,
+        "a pin is in the late tier and the head is frozen, so there is no stale prompt"
+    );
     let old = h.prefix.clone();
     h.submit_operator("carry on").expect("the turn runs");
     assert!(reseat_rows(&h).is_empty(), "{:#?}", h.items());
@@ -497,12 +509,15 @@ fn the_next_base_rebuild_folds_the_note_in() {
     h.submit_operator("next").expect("the turn runs");
     assert!(!h.prefix.system.contains("note-two"));
 
-    // A compaction is the ordinary rebuild, and it forks onto `reseat_target`.
+    // R614: a note lives in the late tier; the compaction refreshes it there and the head stays.
+    assert!(!h.late_system().contains("note-two"));
     h.compact().expect("the compaction runs");
     assert!(
-        h.prefix.system.contains("note-two"),
-        "the note is in the prefix now"
+        h.late_system().contains("note-two"),
+        "the note is in the late tier now: {}",
+        h.late_system()
     );
+    assert_eq!(h.prefix.system, crate::config::head_system());
     assert!(reseat_rows(&h).is_empty(), "and no re-seat row was written");
     // A second turn has nothing further to say, and no row was ever written: the prompt carries it.
     h.submit_operator("after").expect("the turn runs");
@@ -527,15 +542,15 @@ fn a_change_outside_the_notes_still_reseats_and_carries_them_in() {
     let said = warned(&h, "reseated");
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(
-        said[0].starts_with(
-            "reseated: the system instructions changed; the standing notes or skill pins changed."
-        ),
-        "{said:?}"
+        said[0].starts_with("reseated: the system instructions changed."),
+        "only the instructions moved; the note is late: {said:?}"
     );
     assert!(h.prefix.system.contains("A rule read live."));
+    assert!(!h.prefix.system.contains("note-two"));
     assert!(
-        h.prefix.system.contains("note-two"),
-        "the note rode the fork it was not the reason for"
+        h.late_system().contains("note-two"),
+        "the note rode the fork in the late tier: {}",
+        h.late_system()
     );
 }
 

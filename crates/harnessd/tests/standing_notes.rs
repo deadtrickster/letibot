@@ -114,7 +114,8 @@ fn the_box_a_session_reads_is_the_one_its_config_names() {
 
     // The built-in skills are in every count; the box adds exactly one.
     let (nobody, _store) = opened(ws.path(), "nobody");
-    let bare = nobody.config().system.clone();
+    // R614: the standing material rides the late tier on every path.
+    let bare = nobody.late_system().to_string();
     let built_in = bare
         .split("pinned of ")
         .nth(1)
@@ -134,10 +135,10 @@ fn the_box_a_session_reads_is_the_one_its_config_names() {
             ..Default::default()
         },
     );
-    let system = &mine.config().system;
+    let system = mine.late_system();
     assert!(
         system.contains("box-nonce-one"),
-        "the instruction file the config points at is in message zero: {system}"
+        "the instruction file the config points at is in the late tier: {system}"
     );
     assert!(
         system.contains(&format!("pinned of {}", built_in + 1)),
@@ -152,11 +153,11 @@ fn the_box_a_session_reads_is_the_one_its_config_names() {
     );
 }
 
-/// An `AGENTS.md` edited between the compose and the rebuild shows up in the new base.
-/// Driven at the seam every fork computes its next prefix through, without a model server
-/// `reseat_target` is the offline-drivable half of a compaction by its own doc.
+/// R614: an `AGENTS.md` edited between the compose and the rebuild refreshes the late tier, and
+/// the head - the build's fixed text - does not move for a note. Driven at the seam every fork
+/// computes its next prefix through, without a model server.
 #[test]
-fn an_edited_agents_md_lands_in_the_next_base() {
+fn an_edited_agents_md_refreshes_the_late_tier_and_keeps_the_head() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -170,50 +171,37 @@ fn an_edited_agents_md_lands_in_the_next_base() {
         "an unchanged file must not fork the conversation"
     );
     let before = h.config().system.clone();
+    assert_eq!(before, letibot_harnessd::config::head_system());
 
     // The edit. A nonce, so the two generations of the file cannot be confused
     // by shared words.
     std::fs::write(ws.path().join("AGENTS.md"), "note-rebuild-two\n").expect("edit");
 
-    let Some((next, _id)) = h.reseat_target().expect("changed") else {
-        panic!("the edited AGENTS.md did not reach the next base");
-    };
     assert!(
-        next.system.contains("note-rebuild-two"),
-        "the new generation is in message 0"
+        h.reseat_target().expect("probing").is_none(),
+        "a note does not move the head"
     );
+    let next = h.config().system.clone();
+    assert_eq!(next, before, "the head stays the fixed text");
+    assert!(!next.contains("note-rebuild-one") && !next.contains("note-rebuild-two"));
     assert!(
-        !next.system.contains("note-rebuild-one"),
-        "the old generation is gone"
+        h.late_system().contains("note-rebuild-two"),
+        "the new generation is in the late tier: {}",
+        h.late_system()
     );
-    // And nothing else moved. Strip the section from both and the prompts are byte-identical
-    // the sections, `system_extra`, the budget arithmetic - the whole frozen-input rule
-    // `compose_for_seat` set keeps its side of the bargain and only the notes moved.
-    assert_eq!(
-        standing_notes::replace(&next.system, None),
-        standing_notes::replace(&before, None),
-        "everything outside the notes section is carried through unchanged"
-    );
+    assert!(!h.late_system().contains("note-rebuild-one"));
 
-    // A fabric block appended after the section survives the swap - the
-    // shape `Sessions::with_fabric` leaves the prompt in, and the reason the
-    // swap is by marker rather than a recompose.
+    // A composed head that does change - a fabric block appended after it - survives the rebuild
+    // byte for byte, and still carries no note.
     let with_fabric = format!("{}\n\nfabric block goes last", h.composed_system());
-    h.set_composed_system(with_fabric);
+    h.set_composed_system(with_fabric.clone());
     std::fs::write(ws.path().join("AGENTS.md"), "note-rebuild-three\n").expect("edit");
-    let Some((next, _)) = h.reseat_target().expect("changed again") else {
-        panic!("the second edit did not reach the next base");
+    let Some((next, _)) = h.reseat_target().expect("changed head") else {
+        panic!("the changed composed head did not reach the next base");
     };
-    assert!(
-        next.system.contains("note-rebuild-three"),
-        "{}",
-        next.system
-    );
-    assert!(
-        next.system.ends_with("fabric block goes last"),
-        "the fabric block, appended after the section, is untouched: {}",
-        next.system
-    );
+    assert_eq!(next.system, with_fabric, "the fabric block is untouched");
+    assert!(next.system.ends_with("fabric block goes last"));
+    assert!(!next.system.contains("note-rebuild"));
 }
 
 /// A note the `notes` tool writes is one the reader injects - round-tripped, not assumed.

@@ -100,9 +100,9 @@ fn a_session_with_no_role_keeps_its_seat() {
     }
 }
 
-/// The Done-when's prompt half: the role's overlay is in message zero, after the standing notes and
-/// before the session's own paragraph, and the coder's overlay is not - two profiles must not be
-/// able to arrive together, or the model is told two different jobs.
+/// The Done-when's prompt half (R614): the role's overlay is in the late tier and the coder's is
+/// not, and the head stays the build's one fixed prompt - a role adds to a seat, and never
+/// replaces one.
 #[test]
 fn a_roles_overlay_reaches_the_prompt_and_only_its_own() {
     let mut cfg = a_child("explore", Vec::new());
@@ -112,16 +112,17 @@ fn a_roles_overlay_reaches_the_prompt_and_only_its_own() {
         &overlay,
         None,
     );
+    assert_eq!(cfg.system, crate::config::head_system());
     assert!(
-        cfg.system
+        cfg.system_late
             .contains("You are the eyes of this task, not its hands."),
-        "the role's own words are in message zero: {}",
-        cfg.system
+        "the role's own words are in the late tier: {}",
+        cfg.system_late
     );
     assert!(
-        !cfg.system.contains("You are the hands of this task"),
+        !cfg.system_late.contains("You are the hands of this task"),
         "the coder's overlay is not this session's: {}",
-        cfg.system
+        cfg.system_late
     );
     // The seat's own prompt is still there: a role adds to a seat, and never replaces one.
     assert!(
