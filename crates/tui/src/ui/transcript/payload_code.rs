@@ -1627,12 +1627,16 @@ impl Pty {
         assert_eq!(role_of(&drawn[3], "try"), Some(Role::Keyword));
         assert_eq!(role_of(&drawn[8], "catch"), Some(Role::Keyword));
         assert_eq!(role_of(&drawn[9], "throw"), Some(Role::Keyword));
-        // The grammar's query leaves these plain (no primitive-type, number or ordinary-string
-        // capture) — and the payload is still the evidence: not one byte moved.
-        for (n, word) in [(0, "void"), (2, "uint32_t"), (1, "1")] {
+        // rano's own C++ query now colours the primitive type, the sized typedef and the number
+        // too — and the payload is still the evidence: not one byte moved.
+        for (n, word, role) in [
+            (0, "void", Role::TypeName),
+            (2, "uint32_t", Role::TypeName),
+            (1, "1", Role::NumberLit),
+        ] {
             assert_eq!(
                 role_of(&drawn[n], word),
-                None,
+                Some(role),
                 "{word}: {:?}",
                 drawn[n].spans
             );
