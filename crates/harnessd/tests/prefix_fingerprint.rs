@@ -106,6 +106,73 @@ fn seed(h: &mut Harness) {
         .expect("the seed fork must land");
 }
 
+fn tool_name(json: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(json)
+        .ok()
+        .and_then(|v| {
+            v.pointer("/function/name")
+                .and_then(|n| n.as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_default()
+}
+
+/// R602's fixed head: the build's one system text and the tool names of `head::schemas`.
+fn assert_the_fixed_head(system: &str) {
+    assert_eq!(
+        system,
+        letibot_harnessd::config::head_system(),
+        "the head system is the build's one fixed prompt"
+    );
+    assert!(
+        letibot_tools::head::names().contains("bash")
+            && letibot_tools::head::names().contains("read"),
+        "the head tool set is the build's fixed head::schemas set"
+    );
+}
+
+/// Rewrite the stored stable_prefix rows' tools_json as an earlier build would have written them,
+/// and clear the session's cached fingerprint so the reopen judges the stored bytes themselves.
+fn stage_stored_tools(
+    store_path: &std::path::Path,
+    session_id: &str,
+    mut edit: impl FnMut(&mut Vec<String>),
+) {
+    let store = letibot_tokencore::store::Store::open(store_path).expect("the store");
+    {
+        let conn = store.connection_of("stable_prefix");
+        let rows: Vec<(String, String)> = {
+            let mut stmt = conn
+                .prepare("SELECT id, tools_json FROM stable_prefix")
+                .expect("stable_prefix rows");
+            let got = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .expect("query stable_prefix");
+            got.map(|r| r.expect("a stable_prefix row")).collect()
+        };
+        for (pid, json) in rows {
+            let mut tools: Vec<String> =
+                serde_json::from_str(&json).expect("the stored tools_json parses");
+            edit(&mut tools);
+            conn.execute(
+                "UPDATE stable_prefix SET tools_json = ?2 WHERE id = ?1",
+                letibot_tokencore::rusqlite::params![
+                    pid,
+                    serde_json::to_string(&tools).expect("tools_json serialises")
+                ],
+            )
+            .expect("the stored tools updated");
+        }
+    }
+    store
+        .connection_of("session")
+        .execute(
+            "UPDATE session SET prefix_fingerprint = NULL WHERE id = ?1",
+            letibot_tokencore::rusqlite::params![session_id],
+        )
+        .expect("the cached fingerprint cleared");
+}
+
 /// The unchanged case says nothing, and the changed one names the remedy. Both halves in
 /// one test on purpose
 #[test]
@@ -205,57 +272,33 @@ fn an_unchanged_prompt_is_silent_and_a_changed_one_names_reseat() {
 }
 
 /// A tool schema that changed is named as a schema, and a tool that merely ARRIVED is named
-/// as added. `--bash` is the lever because seating it is a flag and nothing else
+/// as added. Under R602 the head tool set is fixed per build, so the older build's stored prefix
+/// is staged without `bash`: this build's head names it as arrived.
 #[test]
 fn a_tool_that_arrived_is_named_in_the_sentence() {
     let dir = TempDir::new("tools");
     let ws = TempDir::new("ws-tools");
     let store = dir.path().join("sessions.db");
     let session_id = "prefix-tools";
-    let mut bare = config(&store, session_id, ws.path());
-    bare.seat = Seat::Leticode;
-    let parts = empty_modes(Parts::load(&bare).expect("the vocabulary must load"));
+    let mut cfg = config(&store, session_id, ws.path());
+    cfg.seat = Seat::Leticode;
+    cfg.seat_overlay = Some(letibot_harnessd::config::SeatOverlay::default());
+    let parts = empty_modes(Parts::load(&cfg).expect("the vocabulary must load"));
 
     {
-        let hub = Hub::new(session_id);
-        let registry = Registry::of(hub.clone());
-        let mut h = match Harness::open_with_registry(
-            &parts,
-            bare.clone(),
-            hub,
-            None,
-            None,
-            registry.clone(),
-        ) {
-            Ok(h) => h,
-            Err(e) => {
-                let e = e.to_string();
-                assert!(
-                    e.contains("cgroup") || e.contains("boundary") || e.contains("confin"),
-                    "a confined backend failed for a reason it did not name: {e}"
-                );
-                return letibot_tokencore::apparatus::absent(
-                    "a boundary this box can build (cgroup v2; process groups on macOS) — the \
-                     coder seat will not open without one",
-                );
-            }
-        };
+        let (mut h, _registry) = opened(&cfg, &parts);
+        assert_the_fixed_head(&h.config().system);
         seed(&mut h);
     }
 
-    // The same daemon, now seated with a shell. Nothing about the conversation changed.
-    let mut with_bash = bare.clone();
-    with_bash.allow_bash = true;
-    let (h, registry) = opened(&with_bash, &parts);
+    // The older build's head the stored prefix came from named no bash; this build's fixed head
+    // names it, so the difference is a tool that arrived.
+    stage_stored_tools(&store, session_id, |tools| {
+        tools.retain(|t| tool_name(t) != "bash")
+    });
+    let (h, registry) = opened(&cfg, &parts);
     assert!(h.resumed().is_some(), "the seeded session resumes");
-    // A seat with no boundary seats no shell (`cgroup mkdir failed`), and then nothing changed:
-    // said, not asserted — this is the box's, and a red here would be a red on every landing check.
-    if !h.wiring().seated.iter().any(|s| s == "bash") {
-        return letibot_tokencore::apparatus::absent(
-            "a boundary this box can build (cgroup v2; process groups on macOS) — the coder seat \
-             seats no `bash` without one, so the tool list cannot move",
-        );
-    }
+    assert_the_fixed_head(&h.config().system);
     let said = stale(&registry, session_id).expect("a changed tool list must be said");
     assert!(
         said.contains("the tool schemas"),
@@ -274,11 +317,9 @@ fn a_tool_that_arrived_is_named_in_the_sentence() {
     );
 }
 
-/// A note written between two opens is not a stale prefix AND is not in the prompt the resumed
-/// session speaks: the notes index is re-read where a base rebuild happens (a compaction, a
-/// re-seat), and until then message 0 is the bytes the session was seated with. The defect this
-/// pins: the live composition was the session's `cfg.system`, so a daemon that restarted both
-/// claimed and (for a provider door) could send a prompt nobody had been given.
+/// A note written between two opens is not a stale prefix and never enters the head: the head is
+/// the build's one fixed text, and the notes index lives in the late tier and is re-read where a
+/// base rebuild happens (a compaction, a re-seat), not on the turn path.
 #[test]
 fn a_note_written_between_two_opens_is_not_a_stale_prefix() {
     let dir = TempDir::new("notes");
@@ -298,9 +339,14 @@ fn a_note_written_between_two_opens_is_not_a_stale_prefix() {
     first.seat_overlay = Some(letibot_harnessd::config::SeatOverlay::default());
     let was_system = {
         let (mut h, _registry) = opened(&first, &parts);
+        assert_eq!(
+            h.config().system,
+            letibot_harnessd::config::head_system(),
+            "the head is the build's fixed prompt"
+        );
         assert!(
-            h.config().system.contains("note-one"),
-            "the fixture must actually carry the note it wrote"
+            h.late_system().contains("note-one"),
+            "the fixture must actually carry the note it wrote in its late tier"
         );
         seed(&mut h);
         h.config().system.clone()
@@ -320,25 +366,29 @@ fn a_note_written_between_two_opens_is_not_a_stale_prefix() {
     assert_eq!(
         h.config().system,
         was_system,
-        "a resume speaks the prompt it was seated with, not this build's composition"
+        "a resume speaks the one fixed head, not a recomposed one"
     );
     assert!(
-        !h.config().system.contains("note-two"),
-        "a note written while the session was down rides the next rebuild: {}",
+        !h.config().system.contains("note-one") && !h.config().system.contains("note-two"),
+        "no project note is in the head: {}",
         h.config().system
     );
     assert_eq!(
         stale(&registry, session_id),
         None,
-        "a note is not a stale prefix: the fingerprint leaves the section out because it is \
-         refreshed at a rebuild, never on the turn path"
+        "a note is not a stale prefix: it lives in the late tier, never in the head"
     );
 
-    // The rebuild is where it lands.
-    h.reingest().expect("the re-seat must land");
+    // The rebuild is where the late tier's notes listing is re-read.
+    h.reseat_target().expect("the rebuild seam");
     assert!(
-        h.config().system.contains("note-two"),
-        "a re-seat refreshes the notes index"
+        h.late_system().contains("note-two"),
+        "a base rebuild refreshes the late notes listing"
+    );
+    assert_eq!(
+        h.config().system,
+        was_system,
+        "and the head stays the one fixed text"
     );
 }
 
@@ -449,63 +499,47 @@ fn stale_warning_on_open(parts: &Parts, cfg: &Config) -> Option<String> {
     })
 }
 
-/// A resume seated with fewer tools than its prompt names says which ones are gone, through the
-/// warning table's `prefix_stale`; a resume with the same tools says nothing.
+/// A resume whose stored prompt names a tool this build no longer has says which ones are gone,
+/// through the warning table's `prefix_stale`; a resume with the same head tools says nothing.
 #[test]
 fn a_resume_with_a_tool_removed_names_it_and_the_same_tools_say_nothing() {
     let dir = TempDir::new("tools-gone");
     let ws = TempDir::new("ws-tools-gone");
     let store = dir.path().join("sessions.db");
     let session_id = "prefix-tools-gone";
-    let mut with_bash = config(&store, session_id, ws.path());
-    with_bash.seat = Seat::Leticode;
-    with_bash.allow_bash = true;
-    let parts = empty_modes(Parts::load(&with_bash).expect("the vocabulary must load"));
+    let mut cfg = config(&store, session_id, ws.path());
+    cfg.seat_overlay = Some(letibot_harnessd::config::SeatOverlay::default());
+    let parts = empty_modes(Parts::load(&cfg).expect("the vocabulary must load"));
 
     {
-        let hub = Hub::new(session_id);
-        let registry = Registry::of(hub.clone());
-        let mut h =
-            match Harness::open_with_registry(&parts, with_bash.clone(), hub, None, None, registry)
-            {
-                Ok(h) => h,
-                Err(e) => {
-                    let e = e.to_string();
-                    assert!(
-                        e.contains("cgroup") || e.contains("boundary") || e.contains("confin"),
-                        "a confined backend failed for a reason it did not name: {e}"
-                    );
-                    return letibot_tokencore::apparatus::absent(
-                        "a boundary this box can build (cgroup v2; process groups on macOS) — the \
-                     coder seat will not open without one",
-                    );
-                }
-            };
-        // A seat with no boundary seats no shell: this is the box's, said as a skip rather than
-        // failed as if the change had removed it (R499: it was a red on every landing check).
-        if !h.wiring().seated.iter().any(|s| s == "bash") {
-            return letibot_tokencore::apparatus::absent(
-                "a boundary this box can build (cgroup v2; process groups on macOS) — the coder \
-                 seat seats no `bash` without one, so there is nothing to remove",
-            );
-        }
+        let (mut h, _registry) = opened(&cfg, &parts);
+        assert_the_fixed_head(&h.config().system);
         seed(&mut h);
     }
 
     assert_eq!(
-        stale_warning_on_open(&parts, &with_bash),
+        stale_warning_on_open(&parts, &cfg),
         None,
-        "the same tools on resume must be silent"
+        "the same head tools on resume must be silent"
     );
 
-    let mut bare = with_bash.clone();
-    bare.allow_bash = false;
-    let said = stale_warning_on_open(&parts, &bare).expect("a removed tool must be said");
+    // An earlier build's head carried a tool this one does not.
+    let retired = serde_json::json!({
+        "type": "function",
+        "function": {
+            "name": "retired_tool",
+            "description": "a tool an earlier build seated",
+            "parameters": {"type": "object"}
+        }
+    })
+    .to_string();
+    stage_stored_tools(&store, session_id, |tools| tools.push(retired.clone()));
+    let said = stale_warning_on_open(&parts, &cfg).expect("a removed tool must be said");
     let gone = said
         .split(". ")
         .find(|s| s.starts_with("In the prompt but not seated here"))
         .unwrap_or_else(|| panic!("the removed half is its own clause: {said}"));
-    assert!(gone.contains("bash"), "and names the tool: {said}");
+    assert!(gone.contains("retired_tool"), "and names the tool: {said}");
     assert!(
         !said.contains("Seated here but not in this conversation's prompt"),
         "nothing was added, so nothing is claimed added: {said}"

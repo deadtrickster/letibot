@@ -92,12 +92,13 @@ impl letibot_backend::MessagesBackend for Recorded {
 /// the harness takes rather than a card.
 const QUEUE: &str = "s-gatekeeper-0123456789ab";
 
-/// R542: the budget a fresh session's first request has, in bytes of the byte vocabulary (one
-/// token per byte, which is what this file runs on). Measured on lab2x1 at 147,350 tokens before
-/// the notes index was bounded - 92% of it one index - and 20,676 after; this fixture with 300
-/// notes composes 39,657 bytes, and the budget leaves room for one tool's prose on top without
-/// leaving room for a second helping of what was cut.
-const FIRST_REQUEST_BYTES: usize = 48_000;
+/// R602: the FIRST request of a fresh session is the build's fixed head plus a bounded late tier,
+/// and the size of the notes directory does not set it. Measured on lab2x1, 2026-12-15
+/// (`docs/review/2026-12-15-first-turn-size.md`): a fresh session sent 147,350 tokens of which
+/// 134,926 (92%) were the index of 314 project notes; the operator's Mac session sent 114,000 the
+/// same way. Three hundred notes here - more than this repository holds - and the fixed head:
+/// the late tier is bounded, so the first request stays at the head plus that budget.
+const LATE_TIER_BYTES: usize = 16_000;
 
 fn config(dir: &Scratch, id: &str) -> Config {
     let mut cfg = Config::for_this_box(&dir.0);
@@ -113,6 +114,66 @@ fn parts(cfg: &Config) -> Parts {
     let parts = Parts::load(cfg).expect("the byte vocabulary loads");
     *parts.mode_store.write().unwrap() = crate::modes::ModeStore::default();
     parts
+}
+
+/// R602's fixed head: the build's one system text and the tool names of `head::schemas` plus the
+/// flowy door. Every fixture updated for R602 asserts against this.
+fn assert_the_fixed_head(prefix: &StablePrefix) {
+    assert_eq!(
+        prefix.system,
+        crate::config::head_system(),
+        "the head system is the build's one fixed prompt"
+    );
+    let names: std::collections::BTreeSet<String> =
+        crate::harness::open::tool_schemas(&prefix.tools_json)
+            .into_keys()
+            .collect();
+    let mut want: std::collections::BTreeSet<String> =
+        letibot_tools::head::names().iter().cloned().collect();
+    want.insert("flowy".into());
+    assert_eq!(
+        names, want,
+        "the head tools are the build's fixed head::schemas set plus flowy"
+    );
+}
+
+/// Rewrite the stored stable_prefix rows' tools_json as an earlier build would have written them,
+/// and clear the session's cached fingerprint so the reopen judges the stored bytes themselves.
+fn stage_stored_tools(dir: &Scratch, id: &str, mut edit: impl FnMut(&mut Vec<String>)) {
+    let store =
+        letibot_tokencore::store::Store::open(&dir.0.join("sessions.db")).expect("the store");
+    {
+        let conn = store.connection_of("stable_prefix");
+        let rows: Vec<(String, String)> = {
+            let mut stmt = conn
+                .prepare("SELECT id, tools_json FROM stable_prefix")
+                .expect("stable_prefix rows");
+            let got = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .expect("query stable_prefix");
+            got.map(|r| r.expect("a stable_prefix row")).collect()
+        };
+        for (pid, json) in rows {
+            let mut tools: Vec<String> =
+                serde_json::from_str(&json).expect("the stored tools_json parses");
+            edit(&mut tools);
+            conn.execute(
+                "UPDATE stable_prefix SET tools_json = ?2 WHERE id = ?1",
+                letibot_tokencore::rusqlite::params![
+                    pid,
+                    serde_json::to_string(&tools).expect("tools_json serialises")
+                ],
+            )
+            .expect("the stored tools updated");
+        }
+    }
+    store
+        .connection_of("session")
+        .execute(
+            "UPDATE session SET prefix_fingerprint = NULL WHERE id = ?1",
+            letibot_tokencore::rusqlite::params![id],
+        )
+        .expect("the cached fingerprint cleared");
 }
 
 /// A session on `dir`'s store.
@@ -226,51 +287,61 @@ fn a_resumed_session_speaks_the_prompt_it_was_seated_with() {
     assert_ne!(third, &now[1], "and the prompt it speaks is a new one");
 }
 
-/// A deploy that changes what the tool list says - here a tool the session was seated with is no
-/// longer composed - is not sent to a session that was seated before it: the pinned bytes stay, the
+/// A deploy that changes the fixed head tool list - here an earlier build seated a tool this one
+/// no longer has - is not sent to a session that was seated before it: the pinned bytes stay, the
 /// stale-prompt state is raised, and only a re-seat puts the new list on the wire.
 #[test]
 fn a_tool_a_deploy_removed_is_not_sent_until_a_reseat() {
     let dir = Scratch::new("pin-deploy");
     let id = "s-pinned-tools";
     let sent = Sent::default();
-    let seated: Vec<String>;
+    let with_head =
+        |cfg: &mut Config| cfg.seat_overlay = Some(crate::config::SeatOverlay::default());
     {
-        let (mut h, _) = opened(&dir, id);
-        assert!(
-            h.wiring().seated.iter().any(|s| s == "flowy"),
-            "the fixture must seat the tool the deploy removes: {:?}",
-            h.wiring().seated
-        );
-        seated = h.prefix.tools_json.clone();
+        let (mut h, _) = opened_with(&dir, id, with_head);
+        assert_the_fixed_head(&h.prefix);
         turn(&mut h, &sent, "first");
     }
     let was = sent.rounds();
     assert_eq!(was.len(), 1);
 
-    // The deploy: the same session, a build that seats this role without its write-class tools.
-    let (mut h, registry) = opened_with(&dir, id, |cfg| {
-        cfg.downgrade = letibot_tools::schema::Downgrade::parse("read-only").expect("a downgrade");
-    });
+    // The deploy: an old build's head carried a tool this build's `head::schemas` no longer names.
+    let retired = serde_json::json!({
+        "type": "function",
+        "function": {
+            "name": "retired_by_deploy",
+            "description": "a tool an earlier build seated",
+            "parameters": {"type": "object"}
+        }
+    })
+    .to_string();
+    stage_stored_tools(&dir, id, |tools| tools.push(retired.clone()));
+    let (mut h, registry) = opened_with(&dir, id, with_head);
     assert!(h.resumed().is_some(), "the seeded session must resume");
+    assert_eq!(
+        h.prefix.system,
+        crate::config::head_system(),
+        "the resumed head system is the build's fixed head"
+    );
+    assert!(
+        crate::harness::open::tool_schemas(&h.prefix.tools_json).contains_key("retired_by_deploy"),
+        "the resumed session keeps the stored old prefix bytes: {:?}",
+        h.prefix.tools_json.len()
+    );
+    let pinned = h.prefix.tools_json.clone();
     let stale = registry
         .stale_prefix(id)
         .expect("a changed tool list is the stale-prompt state, and a head is told");
     assert!(
-        stale.contains("flowy") && stale.contains("In the prompt but not seated here"),
+        stale.contains("retired_by_deploy") && stale.contains("In the prompt but not seated here"),
         "it names what moved: {stale}"
-    );
-    assert!(
-        !h.wiring().seated.iter().any(|s| s == "flowy"),
-        "the fixture must really have lost the tool, or nothing changed: {:?}",
-        h.wiring().seated
     );
 
     turn(&mut h, &sent, "second");
     let now = sent.rounds();
     assert_eq!(now.len(), 2);
     assert_eq!(
-        now[1].1, seated,
+        now[1].1, pinned,
         "the pinned tool list is still what the model is sent"
     );
     assert_eq!(now[1].0, now[0].0, "and the system bytes are unchanged");
@@ -279,8 +350,19 @@ fn a_tool_a_deploy_removed_is_not_sent_until_a_reseat() {
     turn(&mut h, &sent, "third");
     let third = sent.rounds().pop().expect("a round after the re-seat");
     assert!(
-        !third.1.iter().any(|t| t.contains("\"name\": \"flowy\"")),
+        !crate::harness::open::tool_schemas(&third.1).contains_key("retired_by_deploy"),
         "a re-seat is the one thing that sends the tools seated now"
+    );
+    assert_eq!(
+        crate::harness::open::tool_schemas(&third.1)
+            .into_keys()
+            .collect::<std::collections::BTreeSet<_>>(),
+        letibot_tools::head::names()
+            .iter()
+            .cloned()
+            .chain(std::iter::once("flowy".to_string()))
+            .collect::<std::collections::BTreeSet<_>>(),
+        "the re-seat lands on the current build's fixed head tools"
     );
     assert_eq!(
         registry.stale_prefix(id),
@@ -384,6 +466,7 @@ fn a_fresh_sessions_first_request_is_bounded_whatever_the_notes_directory_holds(
     .unwrap();
     let mut cfg = config(&dir, "s-first-request-budget");
     cfg.notes_home = Some(dir.0.join("notes"));
+    cfg.seat_overlay = Some(crate::config::SeatOverlay::default());
     let notes = cfg.project_notes();
     assert!(
         !notes.as_os_str().is_empty(),
@@ -411,6 +494,9 @@ fn a_fresh_sessions_first_request_is_bounded_whatever_the_notes_directory_holds(
     turn(&mut h, &sent, "exit");
     let rounds = sent.rounds();
     let (system, tools) = rounds.first().expect("the turn sent one request");
+    assert_the_fixed_head(&h.prefix);
+    let head_bytes =
+        h.prefix.system.len() + h.prefix.tools_json.iter().map(|t| t.len()).sum::<usize>();
     let prefix = system.len() + tools.iter().map(|t| t.len()).sum::<usize>();
 
     assert!(
@@ -425,10 +511,10 @@ fn a_fresh_sessions_first_request_is_bounded_whatever_the_notes_directory_holds(
         system.matches("\n### ").count()
     );
     assert!(
-        prefix <= FIRST_REQUEST_BYTES,
-        "a fresh session's first request is {prefix} bytes ({} system + {} tools), over its \
-         {FIRST_REQUEST_BYTES}-byte budget: a note the prompt cannot hold belongs behind \
-         `notes list`/`notes search`, not in message 0",
+        prefix <= head_bytes + LATE_TIER_BYTES,
+        "a fresh session's first request is {prefix} bytes ({} system + {} tools) against a fixed \
+         head of {head_bytes} bytes and a {LATE_TIER_BYTES}-byte late budget: a note the prompt \
+         cannot hold belongs behind `notes list`/`notes search`, not in message 0",
         system.len(),
         tools.iter().map(|t| t.len()).sum::<usize>(),
     );

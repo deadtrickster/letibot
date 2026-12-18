@@ -213,10 +213,36 @@ fn two_worktrees_share_the_prefix_through_tier_two_and_differ_only_late() {
         ha.prefix_id, hb.prefix_id,
         "the stable_prefix id is shared when tiers 1 and 2 match"
     );
+    let (head_system, head_tools) = fixed_head();
+    assert_eq!(
+        ha.prefix.system, head_system,
+        "the shared prefix is the build's one fixed head"
+    );
+    assert_eq!(
+        ha.prefix.tools_json, head_tools,
+        "the head tools are the build's fixed head::schemas set"
+    );
+    assert_eq!(
+        hb.prefix.system, head_system,
+        "the second worktree carries the same head"
+    );
+    assert_eq!(
+        hb.prefix.tools_json, head_tools,
+        "the second worktree carries the same head tools"
+    );
     assert!(
-        ha.prefix.system.contains("### AGENTS.md —"),
-        "the AGENTS index is keyed by the repository-relative path: {}",
-        &ha.prefix.system[..ha.prefix.system.len().min(400)]
+        ha.late_system().contains("### AGENTS.md"),
+        "the AGENTS index is in the late tier, keyed by the repository-relative path: {}",
+        &ha.late_system()[..ha.late_system().len().min(400)]
+    );
+    assert!(
+        !ha.late_system()
+            .contains(&a.path().join("AGENTS.md").display().to_string()),
+        "the AGENTS entry is keyed repository-relative, not by the worktree path"
+    );
+    assert!(
+        !ha.prefix.system.contains("### AGENTS.md"),
+        "the project's instruction index is not in the head"
     );
     assert!(
         !ha.prefix.system.contains(&a.path().display().to_string()),
@@ -376,18 +402,26 @@ fn quiet_session(
 fn composed_prefix(
     base: &Harness,
     facts: &crate::config::SeatFacts,
-    schemas: &[letibot_tools::ToolSchema],
+    _schemas: &[letibot_tools::ToolSchema],
 ) -> letibot_dialect::StablePrefix {
     let mut cfg = base.cfg.clone();
     let overlay = cfg.seat_overlay.clone().unwrap_or_default();
     let notes = crate::standing_notes::carried(&base.prefix.system);
     cfg.compose_for_seat_tiers(facts, &overlay, notes, None);
+    let wiring = crate::dialect::Dialect::Qwen.wiring(None);
     letibot_dialect::StablePrefix {
         system: cfg.system_shared,
-        tools_json: crate::dialect::Dialect::Qwen
-            .wiring(None)
-            .tools_json(schemas),
+        tools_json: crate::harness::open::head_tools_json(&wiring, &base.runtime.registry),
     }
+}
+
+/// The one R602 head: the build's fixed system text and its fixed tool schema set.
+fn fixed_head() -> (String, Vec<String>) {
+    let wiring = crate::dialect::Dialect::Qwen.wiring(None);
+    let mut schemas = letibot_tools::head::schemas();
+    let (flowy, _slot) = letibot_flowy::Flowy::unattached();
+    schemas.push(letibot_tools::runtime::Tool::head_schema(&flowy));
+    (crate::config::head_system(), wiring.tools_json(&schemas))
 }
 
 fn rendered(prefix: &letibot_dialect::StablePrefix) -> String {
@@ -590,8 +624,19 @@ fn capability_and_box_differences_keep_the_invariant_core_and_core_tools_shared(
 
     assert_eq!(
         base.prefix.system, other_box.prefix.system,
-        "only the box's task description differs"
+        "the box's doors no longer shape the head"
     );
+    let (head_system, head_tools) = fixed_head();
+    for (label, h) in [("base", &base), ("other box", &other_box)] {
+        assert_eq!(
+            h.prefix.system, head_system,
+            "{label}: the fixed head system"
+        );
+        assert_eq!(
+            h.prefix.tools_json, head_tools,
+            "{label}: the fixed head tools"
+        );
+    }
     let other_prefix = composed_prefix(&other_box, &facts, &other_box.runtime.registry.schemas());
     assert_eq!(
         other_prefix, other_box.prefix,
@@ -607,5 +652,17 @@ fn capability_and_box_differences_keep_the_invariant_core_and_core_tools_shared(
     }
     for (label, a, b) in pairs {
         check_capability_pair(label, a, b, &core);
+        assert_eq!(
+            a.system, head_system,
+            "{label}: a capability difference does not shape the head"
+        );
+        assert_eq!(
+            a.tools_json, head_tools,
+            "{label}: the head tools are the fixed head::schemas set"
+        );
+        assert_eq!(
+            a, b,
+            "{label}: capability differences no longer split the head"
+        );
     }
 }
