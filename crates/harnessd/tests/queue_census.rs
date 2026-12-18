@@ -45,6 +45,12 @@ fn seeded(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, String, String)
     ));
     let repo = dir.join("project");
     std::fs::create_dir_all(&repo).unwrap();
+    // The root session's `/rename` title is this project's `[queue] owner`.
+    std::fs::write(
+        dir.join("leticode.toml"),
+        "[queue]\nowner = \"the project\"\n",
+    )
+    .expect("the project file");
     let ok = letibot_tools::testing::git(&repo)
         .args(["init", "--quiet"])
         .status()

@@ -6,6 +6,9 @@
 //! serve = ["letibot/letibot"]    # repositories this daemon is assigned to serve, relative
 //!                                 #   to its workspace or absolute (default: none served)
 //! serve_subrepos = false          # opt in: every repository found under the workspace
+//! owner = "letibot"               # the session (its `/rename` title or its id) that hears
+//!                                 #   this project's queue and gate news (default: none - no
+//!                                 #   session of the daemon hears it)
 //! target = "feat/memory-engine"   # the branch this project lands on
 //! merge_via_session = false       # a review that cannot run is handed to the
 //!                                 #   project's main session to gate and merge (default: no -
@@ -247,6 +250,10 @@ pub struct QueueSettings {
     /// `[queue] serve_subrepos`: assign every repository the workspace is a session of (the old
     /// parent-folder discovery). Off by default; `serve` names one repository explicitly.
     pub serve_subrepos: bool,
+    /// `[queue] owner`: the session (its `/rename` title or its id) that hears this project's
+    /// queue and gate news. `None` is nobody: the queue runs, `queue status` still answers, and
+    /// the operator's heads still draw it, but no session of the daemon is told.
+    pub owner: Option<String>,
     /// The file they were read from, for the pane; `None` when there was none.
     pub path: Option<PathBuf>,
 }
@@ -279,6 +286,7 @@ impl Default for QueueSettings {
             claude: None,
             serve: Vec::new(),
             serve_subrepos: false,
+            owner: None,
             path: None,
         }
     }
@@ -343,6 +351,9 @@ struct QueueTable {
     serve: Vec<String>,
     #[serde(default)]
     serve_subrepos: Option<bool>,
+    /// `[queue] owner`: the session name or id whose model hears this project's queue news.
+    #[serde(default)]
+    owner: Option<String>,
     /// `[queue.claude]`: present is *this project's reviewers are Claude Code runs*.
     #[serde(default)]
     claude: Option<ClaudeTable>,
@@ -637,9 +648,15 @@ pub fn parse(path: &Path) -> Result<QueueSettings, String> {
             serve.push(p);
         }
     }
+    // Absent or blank is nobody: a project that names no owner has no session hearing its queue.
+    let owner = q
+        .owner
+        .map(|o| o.trim().to_string())
+        .filter(|o| !o.is_empty());
     Ok(QueueSettings {
         serve,
         serve_subrepos: q.serve_subrepos.unwrap_or(false),
+        owner,
         gate_carry,
         gate_in,
         reviewers,
@@ -1247,6 +1264,23 @@ mod tests {
         std::fs::write(dir.join("leticode.toml"), "[queue]\n").unwrap();
         std::fs::write(repo.join("AGENTS.md"), "# agents\n\nauto_gate = true\n").unwrap();
         assert!(for_repository(&repo).unwrap().auto_gate);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// `[queue] owner` is the session name or id whose model hears the queue; absent or blank
+    /// names nobody, so a project with no owner keeps every session of the daemon silent.
+    #[test]
+    fn owner_is_read_and_absent_or_blank_is_nobody() {
+        let (dir, repo) = file("[queue]\nowner = \"letibot\"\n");
+        assert_eq!(
+            for_repository(&repo).unwrap().owner.as_deref(),
+            Some("letibot")
+        );
+        std::fs::write(dir.join("leticode.toml"), "[queue]\nowner = \"  \"\n").unwrap();
+        assert_eq!(for_repository(&repo).unwrap().owner, None);
+        std::fs::write(dir.join("leticode.toml"), "[queue]\n").unwrap();
+        assert_eq!(for_repository(&repo).unwrap().owner, None);
+        assert_eq!(QueueSettings::default().owner, None);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

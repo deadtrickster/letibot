@@ -202,22 +202,27 @@ impl Harness {
             ));
         }
 
-        // The queues for the repository this workspace is in - `queue status`'s own reading.
-        match (
-            self.store.as_ref(),
-            crate::mergequeue::desk::resolve(&self.cfg.workspace, None, None),
-        ) {
-            (Some(store), Ok((repo, _))) => {
-                match crate::mergequeue::desk::status(store, Some(&repo)) {
-                    Ok(s) => out.push_str(&format!("\nQueue for {repo}:\n{}", s.trim_end())),
-                    Err(e) => out.push_str(&format!("\nQueue for {repo}: could not be read ({e})")),
+        // The queues for the repository this workspace is in - `queue status`'s own reading, and
+        // only for the session the project's `[queue] owner` names.
+        if self.queue_news_is_mine() {
+            match (
+                self.store.as_ref(),
+                crate::mergequeue::desk::resolve(&self.cfg.workspace, None, None),
+            ) {
+                (Some(store), Ok((repo, _))) => {
+                    match crate::mergequeue::desk::status(store, Some(&repo)) {
+                        Ok(s) => out.push_str(&format!("\nQueue for {repo}:\n{}", s.trim_end())),
+                        Err(e) => {
+                            out.push_str(&format!("\nQueue for {repo}: could not be read ({e})"))
+                        }
+                    }
+                    out.push('\n');
                 }
-                out.push('\n');
+                (_, Err(_)) => out.push_str(
+                    "\nQueue: the workspace is not in one git repository, so there is none.\n",
+                ),
+                (None, Ok(_)) => {}
             }
-            (_, Err(_)) => out.push_str(
-                "\nQueue: the workspace is not in one git repository, so there is none.\n",
-            ),
-            (None, Ok(_)) => {}
         }
         out.trim_end().to_string()
     }

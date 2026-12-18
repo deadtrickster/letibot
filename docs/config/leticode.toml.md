@@ -322,6 +322,7 @@ The merge queue reads the project file only, except the three census keys.
 | `mute` | list of repositories | [] | both, joined | repositories the session is not woken for |
 | `serve` | list of paths | [] | project only | repositories this daemon is assigned to serve; a relative path is resolved against the daemon's workspace |
 | `serve_subrepos` | bool | false | project only | assign every repository the workspace is a session of (the old parent-folder discovery) |
+| `owner` | session name or id | none (no session hears it) | project only | the session that hears this project's queue and gate news, by its /rename title or its id; no other session of the daemon is told |
 | `target` | string | main, else master, else checked out | project only | branch this project lands on |
 | `merge_via_session` | bool | false | project only | a review that cannot run goes to the main session |
 | `red_target` | "fix" \| "raise" | fix | project only | what a red target triggers |

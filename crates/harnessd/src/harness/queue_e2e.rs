@@ -80,6 +80,12 @@ impl Fixture {
     fn new(tag: &str) -> Option<Self> {
         let gguf = crate::vocab_gguf()?;
         let dir = TempDir::new(&format!("letibot-queue-e2e-{tag}"));
+        // The project's session is the `[queue] owner` this fixture's queue news reaches.
+        std::fs::write(
+            dir.path().join("leticode.toml"),
+            "[queue]\nowner = \"s-parent\"\n",
+        )
+        .expect("the project file");
         let db = dir.path().join("sessions.db");
         let mut cfg = Config::for_this_box(dir.path());
         cfg.vocab_gguf = Some(gguf);
@@ -1281,6 +1287,12 @@ fn a_no_queue_daemon_tells_its_sessions_nothing_about_the_queues() {
     let db = dir.path().join("sessions.db");
     let (root, _base, _) = repo_with_children(dir.path(), &[]);
     let repository = std::fs::canonicalize(&root).unwrap().display().to_string();
+    // The serving daemon's project session is the `[queue] owner` that hears the queue.
+    std::fs::write(
+        dir.path().join("leticode.toml"),
+        "[queue]\nowner = \"s-proj\"\n",
+    )
+    .expect("the project file");
     let mut cfg = Config::for_this_box(dir.path());
     cfg.store = Some(db.clone());
     // The point an unseen project gets is `automode`, which needs an authorisation oracle; this
@@ -1807,7 +1819,11 @@ fn a_muted_repository_of_a_folder_is_not_told_but_the_sessions_own_branch_review
     );
     f.cfg.workspace = org.clone();
     let file = f.dir.path().join("leticode.toml");
-    std::fs::write(&file, "[queue]\nmute = [\"stroppy-rust\", \"gone\"]\n").unwrap();
+    std::fs::write(
+        &file,
+        "[queue]\nmute = [\"stroppy-rust\", \"gone\"]\nowner = \"s-parent\"\n",
+    )
+    .unwrap();
     f.cfg.leticode = crate::leticode_config::LeticodeConfig::load(&file).expect("parses");
     let s = f.store();
     let sha = "8b9366aa12ffffffffffffffffffffffffffffff".to_string();
@@ -2338,4 +2354,254 @@ fn the_lifecycle_door_asks_the_store_for_a_day() {
             "`{whole}` is every row the box ever wrote: {body}"
         );
     }
+}
+
+// ===== `[queue] owner`: the one session a project's queue news reaches =====
+
+/// A project folder with one repository and a red target, plus a `leticode.toml` naming (or
+/// never naming) the only session its queue news may reach, and two stored sessions of it.
+fn an_owned_project(tag: &str, owner: Option<&str>) -> (TempDir, PathBuf, String) {
+    use letibot_tokencore::store::{HealthState, TargetHealth};
+    let dir = TempDir::new(&format!("letibot-owner-{tag}"));
+    let db = dir.path().join("sessions.db");
+    let (root, _base, _) = repo_with_children(dir.path(), &[]);
+    let repository = std::fs::canonicalize(&root).unwrap().display().to_string();
+    let text = match owner {
+        Some(owner) => format!("[queue]\nserve = [\"repo\"]\nowner = \"{owner}\"\n"),
+        None => "[queue]\nserve = [\"repo\"]\n".to_string(),
+    };
+    std::fs::write(dir.path().join("leticode.toml"), text).expect("the project file");
+    let s = Store::open(&db).expect("the store opens");
+    s.set_target_health(
+        &TargetHealth {
+            repository: repository.clone(),
+            target: "main".into(),
+            sha: "8b9366aa12ffffffffffffffffffffffffffffff".into(),
+            state: HealthState::Red,
+            checked_ms: 1,
+            evidence: "`scripts/merge_gate.sh` failed".into(),
+            gate_steps: Vec::new(),
+        },
+        "test",
+    )
+    .unwrap();
+    for (id, title) in [("s-letibot", "letibot"), ("s-artifacts", "artifacts")] {
+        s.put_session(&letibot_tokencore::store::SessionRecord {
+            id: id.into(),
+            title: Some(title.into()),
+            model_id: String::new(),
+            dialect_sha: String::new(),
+            workspace_root: dir.path().display().to_string(),
+            owner: String::new(),
+            approvers: Vec::new(),
+            role: None,
+            parent_session_id: None,
+        })
+        .unwrap();
+    }
+    (dir, db, repository)
+}
+
+/// One session of that folder, opened on the shared store.
+fn an_owned_session<'a>(
+    parts: &'a Parts,
+    dir: &Path,
+    db: &Path,
+    id: &str,
+    title: &str,
+) -> (Sessions<'a>, Arc<SessionRegistry>) {
+    let registry = SessionRegistry::new();
+    let mut cfg = Config::for_this_box(dir);
+    cfg.store = Some(db.to_path_buf());
+    cfg.session_id = id.into();
+    cfg.mode = letibot_tools::mode::Mode::ALWAYS_ASK;
+    registry
+        .create(id, title, Sessions::wiring(&cfg))
+        .expect("the session registers");
+    let sessions = Sessions::open_first(parts, cfg, registry.clone()).expect("the session opens");
+    (sessions, registry)
+}
+
+/// `queue status` is the explicit door and stays open to every session: it is what a session
+/// asks for itself, not news pushed at it.
+fn status_of(db: &Path, dir: &Path, session: &str, registry: Arc<SessionRegistry>) -> String {
+    let desk = crate::mergequeue::desk::SessionQueue::new(
+        db.to_path_buf(),
+        session.into(),
+        dir.to_path_buf(),
+        registry,
+    );
+    letibot_tools::builtins::queue::QueueDesk::status(&desk, false, None)
+        .expect("queue status answers")
+}
+
+/// A red target's notice goes to the session `[queue] owner` names and to nobody else of the
+/// daemon; the other session's `queue status` still answers it.
+#[test]
+fn only_the_named_owner_hears_a_red_target_and_the_other_asks_status() {
+    let (dir, db, repository) = an_owned_project("told", Some("letibot"));
+    let parts = {
+        let mut cfg = Config::for_this_box(dir.path());
+        cfg.mode = letibot_tools::mode::Mode::ALWAYS_ASK;
+        Parts::load(&cfg).expect("the byte vocabulary needs no apparatus")
+    };
+
+    let (mut a, _reg_a) = an_owned_session(&parts, dir.path(), &db, "s-letibot", "letibot");
+    let a = a.held("s-letibot").expect("A is open");
+    let said = a.queue_emergency_notices();
+    assert_eq!(said.len(), 1, "{said:#?}");
+    assert!(said[0].starts_with("EMERGENCY"), "{}", said[0]);
+
+    let (mut b, reg_b) = an_owned_session(&parts, dir.path(), &db, "s-artifacts", "artifacts");
+    let b = b.held("s-artifacts").expect("B is open");
+    assert!(
+        b.queue_emergency_notices().is_empty(),
+        "B is not the owner, so the red target is not B's news"
+    );
+    assert!(b.queue_notices().is_empty());
+    assert!(b.handover_notices().is_empty());
+    assert!(b.review_lifecycle_notices().is_empty());
+    let status = status_of(&db, dir.path(), "s-artifacts", reg_b);
+    assert!(status.contains("the gate is red"), "{status}");
+
+    // The daemon's door: the warning, the words and the bell reach the owner alone.
+    let registry = SessionRegistry::new();
+    let a_hub = registry
+        .create("s-letibot", "letibot", SessionWiring::default())
+        .unwrap();
+    let b_hub = registry
+        .create("s-artifacts", "artifacts", SessionWiring::default())
+        .unwrap();
+    let door = crate::mergequeue::RegistryDoor {
+        registry: registry.clone(),
+        store_path: db.clone(),
+    };
+    let heard = |hub: &Hub, code: &str| {
+        hub.retained()
+            .iter()
+            .any(|e| matches!(&e.event, SessionEvent::Warning { code: c, .. } if c == code))
+    };
+    QueueDoor::announce_to(
+        &door,
+        &repository,
+        SessionEvent::warning("target_red", "EMERGENCY"),
+    );
+    assert!(
+        heard(&a_hub, "target_red"),
+        "the owner's hub carries the alert"
+    );
+    assert!(
+        !heard(&b_hub, "target_red"),
+        "no other hub of the daemon does"
+    );
+    QueueDoor::announce(
+        &door,
+        SessionEvent::warning("merge_queue_store_error", "the store is busy"),
+    );
+    assert!(heard(&a_hub, "merge_queue_store_error"));
+    assert!(!heard(&b_hub, "merge_queue_store_error"));
+    let told = QueueDoor::deliver_repository(&door, &repository, "EMERGENCY: main is RED")
+        .expect("the owner is told in words");
+    assert!(
+        told.contains("s-letibot") && !told.contains("s-artifacts"),
+        "{told}"
+    );
+    let rang = QueueDoor::ring_repository(&door, &repository).expect("the owner is rung");
+    assert!(
+        rang.contains("s-letibot") && !rang.contains("s-artifacts"),
+        "{rang}"
+    );
+    assert_eq!(
+        QueueDoor::repository_roots(&door, &repository),
+        vec!["s-letibot".to_string()],
+        "the owner is the repository's only root that hears the queue"
+    );
+}
+
+/// With no `[queue] owner`, no session of the daemon hears the queue: not the notice, not the
+/// warning, not a delivered word or a bell. The queue's own status still answers.
+#[test]
+fn without_an_owner_no_session_hears_the_queue_and_status_still_answers() {
+    let (dir, db, repository) = an_owned_project("none", None);
+    let parts = {
+        let mut cfg = Config::for_this_box(dir.path());
+        cfg.mode = letibot_tools::mode::Mode::ALWAYS_ASK;
+        Parts::load(&cfg).expect("the byte vocabulary needs no apparatus")
+    };
+
+    for (id, title) in [("s-letibot", "letibot"), ("s-artifacts", "artifacts")] {
+        let (mut s, _reg) = an_owned_session(&parts, dir.path(), &db, id, title);
+        let h = s.held(id).expect("the session is open");
+        assert!(
+            h.queue_emergency_notices().is_empty(),
+            "{id} hears a red target with no `[queue] owner`"
+        );
+        assert!(h.queue_notices().is_empty(), "{id}");
+        assert!(h.handover_notices().is_empty(), "{id}");
+        assert!(h.review_lifecycle_notices().is_empty(), "{id}");
+        assert!(h.stuck_census().is_none(), "{id}");
+    }
+
+    let registry = SessionRegistry::new();
+    let a_hub = registry
+        .create("s-letibot", "letibot", SessionWiring::default())
+        .unwrap();
+    let b_hub = registry
+        .create("s-artifacts", "artifacts", SessionWiring::default())
+        .unwrap();
+    let door = crate::mergequeue::RegistryDoor {
+        registry: registry.clone(),
+        store_path: db.clone(),
+    };
+    QueueDoor::announce_to(
+        &door,
+        &repository,
+        SessionEvent::warning("target_red", "EMERGENCY"),
+    );
+    QueueDoor::announce(
+        &door,
+        SessionEvent::warning("merge_queue_store_error", "the store is busy"),
+    );
+    let any_warning = |hub: &Hub| {
+        hub.retained()
+            .iter()
+            .any(|e| matches!(&e.event, SessionEvent::Warning { .. }))
+    };
+    assert!(!any_warning(&a_hub) && !any_warning(&b_hub));
+    assert!(
+        QueueDoor::deliver_repository(&door, &repository, "EMERGENCY: main is RED").is_err(),
+        "nobody is told in words"
+    );
+    assert!(
+        QueueDoor::ring_repository(&door, &repository).is_err(),
+        "nobody is rung"
+    );
+    assert!(QueueDoor::repository_roots(&door, &repository).is_empty());
+
+    let status = status_of(&db, dir.path(), "s-artifacts", registry);
+    assert!(status.contains("the gate is red"), "{status}");
+}
+
+/// `owner` names a session by id as well as by its `/rename` title.
+#[test]
+fn the_owner_may_name_the_session_by_id() {
+    let (dir, db, _repository) = an_owned_project("id", Some("s-letibot"));
+    let parts = {
+        let mut cfg = Config::for_this_box(dir.path());
+        cfg.mode = letibot_tools::mode::Mode::ALWAYS_ASK;
+        Parts::load(&cfg).expect("the byte vocabulary needs no apparatus")
+    };
+    let (mut a, _ra) = an_owned_session(&parts, dir.path(), &db, "s-letibot", "letibot");
+    let said = a
+        .held("s-letibot")
+        .expect("A is open")
+        .queue_emergency_notices();
+    assert_eq!(said.len(), 1, "{said:#?}");
+    let (mut b, _rb) = an_owned_session(&parts, dir.path(), &db, "s-artifacts", "artifacts");
+    assert!(
+        b.held("s-artifacts")
+            .expect("B is open")
+            .queue_emergency_notices()
+            .is_empty()
+    );
 }

@@ -212,11 +212,52 @@ impl Harness {
         })
     }
 
-    /// Whether the queues' news is this daemon's to tell a model: false under `--no-queue`, and that is
-    /// the whole of the model-facing half of the flag. Every notice would be about work another daemon
-    /// owns. The heads still draw the queue's alerts; only the model's copy is withheld.
-    fn queue_news_is_mine(&self) -> bool {
-        self.cfg.serve_queues
+    /// Whether the queues' news is this daemon's to tell a model: false under `--no-queue`, and
+    /// false for every session its project's `[queue] owner` does not name. The heads still draw
+    /// the queue's alerts; only the model's copy is withheld.
+    pub(crate) fn queue_news_is_mine(&self) -> bool {
+        self.cfg.serve_queues && !self.owned_queue_repositories().is_empty()
+    }
+
+    /// The repositories of this workspace whose `[queue] owner` names this session - its id or
+    /// its `/rename` title. Empty for every other session, and for a project naming no owner.
+    pub(crate) fn owned_queue_repositories(&self) -> Vec<String> {
+        if self.is_the_queue() || !self.i_am_the_root() {
+            return Vec::new();
+        }
+        let me = self.hub.session_id();
+        let title = crate::mergequeue::session_title(
+            self.store.as_ref(),
+            Some(&self.session_registry),
+            &me,
+        )
+        .or_else(|| {
+            let t = self.cfg.title.trim();
+            (!t.is_empty()).then(|| t.to_string())
+        });
+        crate::mergequeue::repositories_of_workspace_cached(&self.cfg.workspace)
+            .into_iter()
+            .filter(|repo| {
+                crate::mergequeue::owner_of(repo)
+                    .is_some_and(|o| crate::mergequeue::owner_names(&me, &o, title.as_deref()))
+            })
+            .collect()
+    }
+
+    /// Whether this session is at the top of its tree - the one a `[queue] owner` name reaches.
+    fn i_am_the_root(&self) -> bool {
+        let me = self.hub.session_id();
+        if self
+            .session_registry
+            .parent_of(&me)
+            .is_some_and(|p| !p.is_empty())
+        {
+            return false;
+        }
+        self.store
+            .as_ref()
+            .and_then(|s| s.session_parent(&me).ok().flatten().flatten())
+            .is_none_or(|p| p.is_empty())
     }
 
     /// This project's stuck rows, as the idle check reads them: `None` when this session is not the
@@ -236,11 +277,11 @@ impl Harness {
             &self.cfg.workspace,
             self.cfg.leticode.queue_mute(),
         );
-        let mine: Vec<String> =
-            crate::mergequeue::repositories_of_workspace_cached(&self.cfg.workspace)
-                .into_iter()
-                .filter(|k| !crate::mergequeue::is_muted(k, &mute))
-                .collect();
+        let mine: Vec<String> = self
+            .owned_queue_repositories()
+            .into_iter()
+            .filter(|k| !crate::mergequeue::is_muted(k, &mute))
+            .collect();
         if mine.is_empty() {
             return None;
         }
@@ -314,13 +355,16 @@ impl Harness {
         let Some(store) = self.store.as_ref() else {
             return Vec::new();
         };
+        let owned = self.owned_queue_repositories();
         let healths = store.target_healths().unwrap_or_default();
         let mut out = Vec::new();
         let live = store
             .review_rows_in(None, &letibot_tokencore::store::ReviewState::QUEUED)
             .unwrap_or_default();
         for r in live {
-            if crate::mergequeue::root_session(store, &r.session_id) != me {
+            if !owned.contains(&r.repository)
+                || crate::mergequeue::root_session(store, &r.session_id) != me
+            {
                 continue;
             }
             let Some(h) = healths.iter().find(|h| {
@@ -391,8 +435,8 @@ impl Harness {
             .filter(|r| !r.evidence.starts_with(crate::mergequeue::HANDED_TO_PROJECT))
             .collect();
         // The repository this session is the project of - read only when there is news.
-        // Every repository of the workspace - one, or each of a one-org project folder's.
-        let all_mine = crate::mergequeue::repositories_of_workspace(&self.cfg.workspace);
+        // Only the repositories whose `[queue] owner` names this session.
+        let all_mine = self.owned_queue_repositories();
         // Muted repositories are not this session's news. A Branch review rooted here is
         // still its own work and is told regardless.
         let mute = crate::mergequeue::listen::effective(
@@ -679,7 +723,7 @@ impl Harness {
                 }
             },
             warn: &|repository: &str, e| {
-                crate::mergequeue::publish_for_repository(
+                crate::mergequeue::publish_to_owner(
                     &registry,
                     self.cfg
                         .store_at()

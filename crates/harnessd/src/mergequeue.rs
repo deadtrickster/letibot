@@ -524,13 +524,159 @@ pub fn session_is_live(
     registry.get(session_id).is_some() || registry.opening(session_id)
 }
 
+/// Whether `owner` names `session`: its id exactly, or its `/rename` title under the store's name
+/// rule ([`letibot_tokencore::store::same_name`]). A blank owner names nobody.
+pub fn owner_names(session: &str, owner: &str, title: Option<&str>) -> bool {
+    let owner = owner.trim();
+    if owner.is_empty() {
+        return false;
+    }
+    session == owner || title.is_some_and(|t| letibot_tokencore::store::same_name(t, owner))
+}
+
+/// The `/rename` title the store or the live registry holds for `session`.
+pub fn session_title(
+    store: Option<&Store>,
+    registry: Option<&letibot_sessionlog::registry::Registry>,
+    session: &str,
+) -> Option<String> {
+    store
+        .and_then(|s| s.title(session).ok().flatten())
+        .filter(|t| !t.trim().is_empty())
+        .or_else(|| {
+            registry
+                .and_then(|r| r.title_of(session))
+                .filter(|t| !t.trim().is_empty())
+        })
+}
+
+/// The `[queue] owner` of `repository`'s project, or `None` when it names none.
+pub fn owner_of(repository: &str) -> Option<String> {
+    settings::for_repository(Path::new(repository))
+        .ok()
+        .and_then(|s| s.owner)
+}
+
+/// Whether `session` is a top-level session: a subagent is addressed by id, never by a name.
+fn top_level(
+    store: Option<&Store>,
+    registry: Option<&letibot_sessionlog::registry::Registry>,
+    session: &str,
+) -> bool {
+    let live = registry
+        .and_then(|r| r.parent_of(session))
+        .is_some_and(|p| !p.is_empty());
+    let stored = store
+        .and_then(|s| s.session_parent(session).ok().flatten().flatten())
+        .is_some_and(|p| !p.is_empty());
+    !live && !stored
+}
+
+/// The workspace the store or the live registry holds for `session`.
+fn session_workspace(
+    store: Option<&Store>,
+    registry: Option<&letibot_sessionlog::registry::Registry>,
+    session: &str,
+) -> Option<PathBuf> {
+    store
+        .and_then(|s| s.session_workspace(session).ok().flatten())
+        .filter(|w| !w.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            let w = registry?.wiring(session).workspace;
+            (!w.trim().is_empty()).then(|| PathBuf::from(w))
+        })
+}
+
+/// Whether `session` is the `[queue] owner` of a repository its workspace is a session of.
+pub fn owns_a_queue(
+    store: Option<&Store>,
+    registry: Option<&letibot_sessionlog::registry::Registry>,
+    session: &str,
+) -> bool {
+    if !top_level(store, registry, session) {
+        return false;
+    }
+    let title = session_title(store, registry, session);
+    session_workspace(store, registry, session).is_some_and(|w| {
+        repositories_of_workspace_cached(&w)
+            .into_iter()
+            .any(|repo| {
+                owner_of(&repo).is_some_and(|owner| owner_names(session, &owner, title.as_deref()))
+            })
+    })
+}
+
+/// The held sessions that are `repository`'s `[queue] owner` - the only ones its queue news
+/// reaches. Empty when the project names no owner.
+fn owner_sessions(
+    registry: &letibot_sessionlog::registry::Registry,
+    store: Option<&Store>,
+    repository: &str,
+) -> Vec<String> {
+    let Some(owner) = owner_of(repository) else {
+        return Vec::new();
+    };
+    registry
+        .held_ids()
+        .into_iter()
+        .filter(|id| !letibot_sessionlog::is_gatekeeper_session(id))
+        .filter(|id| top_level(store, Some(registry), id))
+        .filter(|id| {
+            let title = session_title(store, Some(registry), id);
+            owner_names(id, &owner, title.as_deref())
+        })
+        .filter(|id| {
+            session_workspace(store, Some(registry), id).is_some_and(|w| {
+                repositories_of_workspace(&w)
+                    .iter()
+                    .any(|r| r == repository)
+                    || git::repository_key(&w).as_deref() == Some(repository)
+            })
+        })
+        .collect()
+}
+
+/// Publish `event` on the hubs of `repository`'s `[queue] owner` only: no other session of the
+/// daemon is told a queue that is not hers. Answers how many hubs it reached.
+pub fn publish_to_owner(
+    registry: &letibot_sessionlog::registry::Registry,
+    store_path: Option<&Path>,
+    repository: &str,
+    event: SessionEvent,
+) -> usize {
+    let store = store_path.and_then(|p| Store::open(p).ok());
+    let mut reached = 0;
+    for id in owner_sessions(registry, store.as_ref(), repository) {
+        if let Some(hub) = registry.get(&id) {
+            hub.publish(event.clone());
+            reached += 1;
+        }
+    }
+    reached
+}
+
 impl serve::QueueDoor for RegistryDoor {
     fn announce(&self, event: SessionEvent) {
-        self.registry.broadcast(event);
+        if !matches!(&event, SessionEvent::Warning { .. }) {
+            self.registry.broadcast(event);
+            return;
+        }
+        // A warning is a queue error or a gate's alarm: it reaches the owners of the queues this
+        // daemon serves, and no other session's transcript is given it.
+        let store = Store::open(&self.store_path).ok();
+        for id in self.registry.held_ids() {
+            if !owns_a_queue(store.as_ref(), Some(&self.registry), &id) {
+                continue;
+            }
+            if let Some(hub) = self.registry.get(&id) {
+                hub.publish(event.clone());
+            }
+        }
     }
 
     fn announce_to(&self, repository: &str, event: SessionEvent) {
-        publish_for_repository(&self.registry, Some(&self.store_path), repository, event);
+        publish_to_owner(&self.registry, Some(&self.store_path), repository, event);
     }
 
     /// The box's own answer, through the door's usage endpoint - the same read a session makes when
@@ -563,6 +709,12 @@ impl serve::QueueDoor for RegistryDoor {
         let host = root_session(&store, session_id);
         if host.is_empty() {
             return Err("the row names no session".into());
+        }
+        if !owns_a_queue(Some(&store), Some(&self.registry), &host) {
+            return Err(format!(
+                "`{host}` is not the `[queue] owner` of its project, so it is not rung for the \
+                 queue"
+            ));
         }
         if self.registry.get(&host).is_none() {
             match self.registry.resumable(&host) {
@@ -700,8 +852,12 @@ impl RegistryDoor {
         }
     }
     /// The root sessions this daemon holds whose workspace is `repository`: not the review queue's
-    /// own session, and not a subagent (its root is the one that hears).
+    /// own session, not a subagent (its root is the one that hears), and nobody but the
+    /// repository's `[queue] owner`.
     fn roots_of(&self, store: &Store, repository: &str) -> Vec<String> {
+        let Some(owner) = owner_of(repository) else {
+            return Vec::new();
+        };
         self.registry
             .held_ids()
             .into_iter()
@@ -709,11 +865,15 @@ impl RegistryDoor {
             .filter(|id| self.registry.parent_of(id).is_none())
             .filter(|id| !matches!(store.session_parent(id), Ok(Some(Some(p))) if !p.is_empty()))
             .filter(|id| {
-                store.session_workspace(id).ok().flatten().is_some_and(|w| {
-                    repositories_of_workspace(Path::new(&w))
+                session_workspace(Some(store), Some(&self.registry), id).is_some_and(|w| {
+                    repositories_of_workspace(&w)
                         .iter()
                         .any(|r| r == repository)
                 })
+            })
+            .filter(|id| {
+                let title = session_title(Some(store), Some(&self.registry), id);
+                owner_names(id, &owner, title.as_deref())
             })
             .collect()
     }

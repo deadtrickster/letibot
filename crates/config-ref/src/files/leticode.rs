@@ -364,6 +364,7 @@ pub const LETICODE: File = File {
                 k("mute", "list of repositories", "[]", UNION, "repositories the session is not woken for", "[\"letibot\"]"),
                 k("serve", "list of paths", "[]", P, "repositories this daemon is assigned to serve; a relative path is resolved against the daemon's workspace", "[\"letibot/letibot\"]"),
                 k("serve_subrepos", "bool", "false", P, "assign every repository the workspace is a session of (the old parent-folder discovery)", "true"),
+                k("owner", "session name or id", "none (no session hears it)", P, "the session that hears this project's queue and gate news, by its /rename title or its id; no other session of the daemon is told", "\"letibot\""),
                 k("target", "string", "main, else master, else checked out", P, "branch this project lands on", "\"main\""),
                 k("merge_via_session", "bool", "false", P, "a review that cannot run goes to the main session", "true"),
                 k("red_target", "\"fix\" | \"raise\"", "fix", P, "what a red target triggers", "\"fix\""),
