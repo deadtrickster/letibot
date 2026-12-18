@@ -1204,6 +1204,15 @@ fn working(f: &SeatFacts) -> String {
         ),
         (false, false) => {}
     }
+    if f.has("ask_user_question") {
+        rules.push(
+            "An operator line whose referent (\"here\", \"this\", \"that one\", \"it\") is not \
+             settled by the last few rows: take at most ONE cheap lookup, then ask with \
+             `ask_user_question`, offering the likely meanings as options. Never search \
+             transcripts, rooms, screens or the filesystem for it."
+                .into(),
+        );
+    }
     rules.push(
         "The harness manages your context and compacts it when it must. Do not size, split or \
          stop work by how much context you think is left."

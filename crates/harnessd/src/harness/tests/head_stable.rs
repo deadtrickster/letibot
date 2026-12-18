@@ -7,7 +7,8 @@ use super::*;
 /// The golden hash of the head this version ships: `system` + NUL + each tools JSON entry joined
 /// by NUL. A deliberate change to the base prompt or a tool schema updates this constant, so a
 /// stray per-session string in the head cannot pass unnoticed.
-const HEAD_SHA256_PIN: &str = "f7e136f5a88b07dba656da4b1af26c290124fd6e8998a80fd3b3250cf9ebb90a";
+/// R603: the `working` section gained the ask-don't-dig rule for an unsettled operator referent.
+const HEAD_SHA256_PIN: &str = "bb3ba3d1d5b5f8987a7d539d3446599f3ae231d65b83d9ad79ea427b22ab4fea";
 
 struct Dir(std::path::PathBuf);
 
@@ -368,5 +369,19 @@ fn the_head_is_byte_identical_across_sessions() {
         sha256_head(first_system, first_tools),
         HEAD_SHA256_PIN,
         "the head changed: update HEAD_SHA256_PIN if the change is deliberate"
+    );
+}
+
+/// R603: an operator line whose referent is not settled is answered by asking, not by digging.
+#[test]
+fn the_head_says_to_ask_about_an_unresolved_referent() {
+    let head = crate::config::head_system();
+    assert!(
+        head.contains("offering the likely meanings as options"),
+        "the head has no rule for an operator line whose referent is unsettled:\n{head}"
+    );
+    assert!(
+        head.contains("Never search transcripts, rooms, screens or the filesystem for it."),
+        "the head's unresolved-referent rule does not forbid the dig:\n{head}"
     );
 }
