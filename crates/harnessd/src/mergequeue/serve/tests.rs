@@ -8098,6 +8098,7 @@ fn a_daemon_that_opens_with_no_enqueued_work_gates_no_target_by_default() {
         workspace: w.repo.clone(),
         env: e,
         not_target_said: Default::default(),
+        holder_said: Default::default(),
     };
     let stop = Arc::new(AtomicBool::new(false));
     let h = std::thread::spawn({
