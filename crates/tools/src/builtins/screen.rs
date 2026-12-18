@@ -158,10 +158,10 @@ impl Tool for ScreenTool {
              keys} sends literal text or `<Enter> <Esc> <Tab> <Up> <C-c> <M-x>` (`<<` is `<`); \
              `mouse` {id, x, y, button, move, scroll} uses 0-based cells; `read` {id, idle_ms} \
              returns rows + style map; `shot` {id} a PNG; `web` {url, width, height, full_page, \
-             wait_ms} returns a PNG plus the page's title, URL and visible text (live pages with \
-             open streams are fine), `dom` {url} its text; `list`, `stop` {id}; `tab` {act} \
-             drives the operator's Chrome tab once allowed (grants, shot, read, click, type, key, \
-             navigate, scroll).",
+             wait_ms} returns a PNG plus title, URL and visible text (live pages with open \
+             streams are fine), `dom` {url} its text; `web`/`dom` try $LETIBOT_SCREEN_BROWSER, \
+             then chrome-headless-shell, chromium, google-chrome; `list`, `stop` {id}; `tab` \
+             {act} drives the operator's Chrome tab once allowed.",
             serde_json::json!({
                 "type": "object",
                 "properties": {

@@ -5,6 +5,10 @@
 //! A page that keeps a connection open (SSE, websockets, a long poll) must not hold the capture:
 //! Chrome's `--virtual-time-budget` pauses virtual time while a fetch is pending, so the settled
 //! pass is wall-clock capped and a load-time pass follows it. Whatever was painted is returned.
+//!
+//! Google Chrome's `--headless=new` hangs on live http(s) URLs on lab2x1 (it connects and sends
+//! nothing), so discovery prefers Playwright's `chrome-headless-shell` and falls back down the
+//! list; a pass with a blank picture and an empty page retries once with the next browser.
 
 use std::time::Duration;
 
@@ -32,18 +36,48 @@ const MAX_TEXT_CHARS: usize = 4_000;
 /// wall clock because a pending stream pauses virtual time forever), then one that captures at
 /// load with Chrome's own load timeout, so a long-lived connection cannot block the picture.
 const SCRIPT: &str = r#"
-for c in "$SCREEN_CHROME" \
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
-  "/Applications/Chromium.app/Contents/MacOS/Chromium" \
-  "$HOME/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; do
-  [ -n "$c" ] && [ -x "$c" ] && { [ -r "$c" ] && chrome=$c || unreadable=$c; } && [ -n "$chrome" ] && break
-done
-if [ -z "$chrome" ]; then
-  for n in google-chrome-stable google-chrome chromium chromium-browser chrome; do
-    p=$(command -v "$n" 2>/dev/null) && chrome=$p && break
-  done
+unreadable=""
+cands=""
+add() {
+  [ -n "$1" ] || return 0
+  [ -x "$1" ] || return 0
+  [ -r "$1" ] || { unreadable=$1; return 0; }
+  case "
+$cands
+" in
+    *"
+$1
+"*) return 0 ;;
+  esac
+  cands="$cands$1
+"
+}
+# Discovery order: explicit override, Playwright's headless shell (newest cache entry, then PATH),
+# chromium, and google-chrome last (its --headless=new hangs on live pages on lab2x1).
+add "$LETIBOT_SCREEN_BROWSER"
+add "$SCREEN_CHROME"
+if [ -n "$HOME" ]; then
+  newest=$(ls -dt \
+    "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell \
+    "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell \
+    "$HOME"/.cache/ms-playwright/chromium-headless-shell-*/*/chrome-headless-shell \
+    "$HOME"/.cache/ms-playwright/chromium-headless-shell-*/chrome-headless-shell \
+    2>/dev/null | head -n 1)
+  add "$newest"
 fi
-[ -n "$chrome" ] || { echo "---NOCHROME---"; echo "$unreadable"; exit 0; }
+for n in chrome-headless-shell; do
+  p=$(command -v "$n" 2>/dev/null) && add "$p"
+done
+add "/Applications/Chromium.app/Contents/MacOS/Chromium"
+for n in chromium chromium-browser; do
+  p=$(command -v "$n" 2>/dev/null) && add "$p"
+done
+add "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+[ -n "$HOME" ] && add "$HOME/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+for n in google-chrome-stable google-chrome chrome; do
+  p=$(command -v "$n" 2>/dev/null) && add "$p"
+done
+[ -n "$cands" ] || { echo "---NOCHROME---"; echo "$unreadable"; exit 0; }
 d=$(mktemp -d "${TMPDIR:-/tmp}/screen-web.XXXXXX") || { echo "---NOTMP---"; exit 0; }
 trap 'rm -rf "$d"' EXIT
 
@@ -88,41 +122,143 @@ attempt() {
 
 has_dom() { [ -s "$d/$1/dom.html" ]; }
 has_png() { [ -s "$d/$1/out.png" ]; }
+dom_content() { [ -s "$d/$1/dom.html" ] && grep -q '[^[:space:]]' "$d/$1/dom.html" 2>/dev/null; }
+# Tiny-size heuristic: a single-colour PNG deflates to roughly one byte per 200 pixels plus a
+# few KiB, while any painted content is far larger. Used only to decide whether to try the next
+# browser, never to fail a capture on its own.
+png_blank() {
+  f="$d/$1/out.png"
+  [ -s "$f" ] || return 0
+  size=$(wc -c <"$f" | tr -d ' ')
+  w=${SCREEN_W:-1280}
+  h=${SCREEN_H:-800}
+  budget=$((w * h / 32 + 4096))
+  [ "$size" -lt "$budget" ]
+}
 ready() {
   has_dom "$1" || return 1
   [ "$SCREEN_MODE" = dom ] || has_png "$1" || return 1
   return 0
 }
 
-note=""
-attempt one 1 "$SCREEN_CAP_SETTLE"
-if ready one; then
-  use=one
-  if grep -q "timed out" "$d/one/log" 2>/dev/null; then
-    note="the page did not finish loading; this is what had painted"
-  fi
-else
-  attempt two 0 "$SCREEN_CAP_LOAD"
-  if ready two; then
-    use=two
-    note="the page was still loading or kept a connection open; this is what had painted when it was captured"
-  elif has_png one || has_dom one; then
-    use=one
-    note="the page did not finish; this is what had painted"
-  elif has_png two || has_dom two; then
-    use=two
-    note="the page did not finish; this is what had painted"
+is_web=0
+case "$SCREEN_URL" in http://*|https://*) is_web=1 ;; esac
+skip=${SCREEN_SKIP:-0}
+idx=0
+tried=0
+failed_browser=""
+failed_how=""
+saved_use=""
+saved_note=""
+saved_browser=""
+result_use=""
+result_note=""
+result_browser=""
+lastp="b1"
+while IFS= read -r chrome; do
+  [ -n "$chrome" ] || continue
+  idx=$((idx + 1))
+  [ "$idx" -le "$skip" ] && continue
+  p="b$idx"
+  lastp=$p
+  note=""
+  attempt "$p-one" 1 "$SCREEN_CAP_SETTLE"
+  if ready "$p-one"; then
+    use="$p-one"
+    if grep -q "timed out" "$d/$p-one/log" 2>/dev/null; then
+      note="the page did not finish loading; this is what had painted"
+    fi
   else
-    use=""
+    attempt "$p-two" 0 "$SCREEN_CAP_LOAD"
+    if ready "$p-two"; then
+      use="$p-two"
+      note="the page was still loading or kept a connection open; this is what had painted when it was captured"
+    elif has_png "$p-one" || has_dom "$p-one"; then
+      use="$p-one"
+      note="the page did not finish; this is what had painted"
+    elif has_png "$p-two" || has_dom "$p-two"; then
+      use="$p-two"
+      note="the page did not finish; this is what had painted"
+    else
+      use=""
+    fi
   fi
+  nopaint=1
+  nodom=1
+  if [ -n "$use" ]; then
+    if [ "$SCREEN_MODE" = dom ]; then
+      nopaint=0
+    elif has_png "$use" && ! png_blank "$use"; then
+      nopaint=0
+    fi
+    if dom_content "$use"; then nodom=0; fi
+  fi
+  if [ "$is_web" = 1 ] && [ "$nopaint" = 1 ] && [ "$nodom" = 1 ]; then
+    if [ -n "$use" ]; then
+      if [ "$SCREEN_MODE" = dom ]; then how="an empty page"; else how="a blank picture and an empty page"; fi
+    else
+      how="no picture and no page"
+      if grep -qi "timed out" "$d/$p-one/log" "$d/$p-two/log" 2>/dev/null; then
+        how="a timed-out page with no picture and no page"
+      fi
+    fi
+    if [ "$tried" = 0 ]; then
+      tried=1
+      failed_browser=$chrome
+      failed_how=$how
+      if [ -n "$use" ]; then
+        saved_use=$use
+        saved_note=$note
+        saved_browser=$chrome
+      fi
+      continue
+    fi
+    if [ -n "$use" ]; then
+      result_use=$use
+      result_note=$note
+      result_browser=$chrome
+    elif [ -n "$saved_use" ]; then
+      result_use=$saved_use
+      result_note=$saved_note
+      result_browser=$saved_browser
+    fi
+    break
+  fi
+  result_use=$use
+  result_note=$note
+  result_browser=$chrome
+  if [ -n "$failed_browser" ]; then
+    extra="$failed_browser produced $failed_how; retried with $chrome"
+    if [ -n "$result_note" ]; then result_note="$result_note; $extra"; else result_note=$extra; fi
+  fi
+  break
+done <<EOF
+$cands
+EOF
+use=$result_use
+note=$result_note
+if [ -z "$use" ] && [ -n "$saved_use" ]; then
+  use=$saved_use
+  note=$saved_note
+  result_browser=$saved_browser
+fi
+if [ -n "$use" ] && [ -n "$failed_browser" ]; then
+  case "$note" in
+    *"$failed_browser produced"*) ;;
+    *) extra="$failed_browser produced $failed_how"
+       if [ -n "$note" ]; then note="$note; $extra"; else note=$extra; fi ;;
+  esac
 fi
 if [ -z "$use" ]; then
   echo "---FAILED---"
-  if [ -s "$d/two/log" ]; then tail -c 1500 "$d/two/log"; elif [ -s "$d/one/log" ]; then tail -c 1500 "$d/one/log"; fi
+  [ -n "$failed_browser" ] && echo "$failed_browser: $failed_how"
+  if [ -s "$d/$lastp-two/log" ]; then tail -c 1500 "$d/$lastp-two/log"; elif [ -s "$d/$lastp-one/log" ]; then tail -c 1500 "$d/$lastp-one/log"; fi
   exit 0
 fi
 echo "---OK---"
 echo "$note"
+echo "---BROWSER---"
+echo "$result_browser"
 if [ "$SCREEN_MODE" != dom ] && has_png "$use"; then
   echo "---PNG---"
   base64 <"$d/$use/out.png"
@@ -135,6 +271,7 @@ fi
 
 struct Captured {
     note: String,
+    browser: String,
     png: Option<Vec<u8>>,
     dom: Option<String>,
 }
@@ -145,6 +282,13 @@ fn plain_b64(text: &str) -> String {
 
 fn parse_ok(body: &str) -> Captured {
     let (note, rest) = body.split_once('\n').unwrap_or((body, ""));
+    let (browser, rest) = match rest.strip_prefix("---BROWSER---\n") {
+        Some(after) => {
+            let (browser, rest) = after.split_once('\n').unwrap_or((after, ""));
+            (browser.trim().to_string(), rest)
+        }
+        None => (String::new(), rest),
+    };
     let (png_b64, dom) = match rest.split_once("---PNG---\n") {
         Some((_, after)) => match after.split_once("---DOM---\n") {
             Some((b64, dom)) => (Some(b64), Some(dom.to_string())),
@@ -157,6 +301,7 @@ fn parse_ok(body: &str) -> Captured {
     };
     Captured {
         note: note.trim().to_string(),
+        browser,
         png: png_b64
             .map(plain_b64)
             .filter(|s| !s.is_empty())
@@ -205,7 +350,7 @@ fn run(ctx: &mut InvokeCtx<'_>, args: &Value, mode: &str) -> Result<Captured, Bo
         .backend
         .workdir(".")
         .map_err(|e| Box::new(Invocation::failed("no working directory", e.to_string())))?;
-    let env = vec![
+    let mut env = vec![
         ("SCREEN_URL".to_string(), url.to_string()),
         ("SCREEN_MODE".to_string(), mode.to_string()),
         ("SCREEN_W".to_string(), width.to_string()),
@@ -216,6 +361,12 @@ fn run(ctx: &mut InvokeCtx<'_>, args: &Value, mode: &str) -> Result<Captured, Bo
         ("SCREEN_CAP_LOAD".to_string(), seconds(timeout + 4000)),
         ("SCREEN_DOM_BYTES".to_string(), DOM_BYTES.to_string()),
     ];
+    // The spawn clears its environment; carry the operator's override through by name.
+    if let Ok(browser) = std::env::var("LETIBOT_SCREEN_BROWSER")
+        && !browser.trim().is_empty()
+    {
+        env.push(("LETIBOT_SCREEN_BROWSER".to_string(), browser));
+    }
     let id = host
         .spawn(&SpawnRequest {
             command: SCRIPT.to_string(),
@@ -262,9 +413,9 @@ fn run(ctx: &mut InvokeCtx<'_>, args: &Value, mode: &str) -> Result<Captured, Bo
         return Err(Box::new(Invocation::failed(
             "no Chrome or Chromium in this seat",
             format!(
-                "looked for Google Chrome and Chromium under /Applications and for chromium and \
-                 google-chrome on PATH.{} Install chromium where this seat runs (the firecode VM \
-                 image), or run `screen web` from a session whose seat has it.",
+                "looked for $LETIBOT_SCREEN_BROWSER, Playwright's chrome-headless-shell, chromium \
+                 and google-chrome (in that order) where this seat runs.{} Install chromium or a \
+                 headless shell there, or run `screen web` from a session whose seat has it.",
                 match body.trim() {
                     "" => String::new(),
                     p => format!(" `{p}` exists but this seat's view cannot read it."),
@@ -325,6 +476,9 @@ pub fn web(ctx: &mut InvokeCtx<'_>, args: &Value) -> Invocation {
     let text = clip_chars(&visible_text(dom), MAX_TEXT_CHARS);
     let mut inv = Invocation::ok("");
     let mut payload = format!("url: {url}\ntitle: {title}\n{}", media.summary());
+    if !cap.browser.is_empty() {
+        payload.push_str(&format!("\nbrowser: {}", cap.browser));
+    }
     if !cap.note.is_empty() {
         payload.push_str(&format!("\nnote: {}", cap.note));
     }
@@ -368,7 +522,11 @@ pub fn dom(ctx: &mut InvokeCtx<'_>, args: &Value) -> Invocation {
     } else {
         visible_text(&html)
     };
-    Invocation::ok(body)
+    if cap.browser.is_empty() {
+        Invocation::ok(body)
+    } else {
+        Invocation::ok(format!("browser: {}\n{body}", cap.browser))
+    }
 }
 
 /// The page's `<title>`, trimmed and with the common entities spelled out.
@@ -572,6 +730,210 @@ exit 0
         let cap = super::parse_ok(text.split_once("---OK---\n").unwrap().1);
         assert!(cap.png.is_some(), "{text}");
         assert!(cap.note.is_empty(), "a settled page was noted: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn write_fake(path: &std::path::Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, body).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// A fake browser script: prints `dom` for `--dump-dom` and copies the PNG at `png` for
+    /// `--screenshot`, recording its own path in `SCREEN_STARTED` when that is set.
+    fn fake_browser(dom: &str, png: Option<&std::path::Path>) -> String {
+        let shot = match png {
+            Some(p) => format!("cp '{}' \"$shot\"", p.display()),
+            None => ":".to_string(),
+        };
+        format!(
+            "#!/bin/sh\nshot=\"\"\ndom=0\nfor a in \"$@\"; do\n  case \"$a\" in\n    --screenshot=*) shot=${{a#--screenshot=}} ;;\n    --dump-dom) dom=1 ;;\n  esac\ndone\n[ -n \"$SCREEN_STARTED\" ] && printf '%s\\n' \"$0\" >>\"$SCREEN_STARTED\"\nif [ \"$dom\" = 1 ]; then printf '%s' '{dom}'; fi\nif [ -n \"$shot\" ]; then {shot}; fi\nexit 0\n"
+        )
+    }
+
+    /// A PNG fixture: single-colour (`blank`) or with two colours.
+    fn png_fixture(w: u32, h: u32, blank: bool) -> Vec<u8> {
+        use flate2::write::ZlibEncoder;
+        use std::io::Write;
+        let mut raw = Vec::new();
+        for y in 0..h {
+            raw.push(0);
+            for x in 0..w {
+                let px: [u8; 4] = if !blank && (x + y) % 2 == 0 {
+                    [255, 0, 0, 255]
+                } else {
+                    [0, 0, 0, 255]
+                };
+                raw.extend_from_slice(&px);
+            }
+        }
+        let mut z = ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        z.write_all(&raw).unwrap();
+        let idat = z.finish().unwrap();
+        let chunk = |out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]| {
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            out.extend_from_slice(kind);
+            out.extend_from_slice(data);
+            let mut crc = crc32fast::Hasher::new();
+            crc.update(kind);
+            crc.update(data);
+            out.extend_from_slice(&crc.finalize().to_be_bytes());
+        };
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&w.to_be_bytes());
+        ihdr.extend_from_slice(&h.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        chunk(&mut out, b"IHDR", &ihdr);
+        chunk(&mut out, b"IDAT", &idat);
+        chunk(&mut out, b"IEND", &[]);
+        out
+    }
+
+    fn run_script(home: &std::path::Path, path: &str, envs: &[(&str, &str)]) -> String {
+        let mut cmd = std::process::Command::new("sh");
+        cmd.arg("-c")
+            .arg(super::SCRIPT)
+            .env("HOME", home)
+            .env("PATH", path)
+            .env("SCREEN_URL", "http://127.0.0.1:1/page.html")
+            .env("SCREEN_MODE", "web")
+            .env("SCREEN_W", "320")
+            .env("SCREEN_H", "200")
+            .env("SCREEN_WAIT", "50")
+            .env("SCREEN_TIMEOUT", "200")
+            .env("SCREEN_CAP_SETTLE", "1")
+            .env("SCREEN_CAP_LOAD", "2")
+            .env("SCREEN_DOM_BYTES", "4096")
+            .env("TMPDIR", std::env::temp_dir())
+            .env_remove("LETIBOT_SCREEN_BROWSER")
+            .env_remove("SCREEN_CHROME");
+        for (k, v) in envs {
+            cmd.env(k, v);
+        }
+        let out = cmd.output().expect("sh");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    #[test]
+    fn discovery_prefers_a_playwright_headless_shell_over_google_chrome() {
+        let dir =
+            std::env::temp_dir().join(format!("screen-web-test-{}-discovery", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let home = dir.join("home");
+        let bin = dir.join("bin");
+        let good = dir.join("good.png");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(&good, png_fixture(32, 16, false)).unwrap();
+        let dom = "<html><head><title>Good</title></head><body>second</body></html>";
+        let headless = home.join(".cache/ms-playwright/chromium_headless_shell-1234/chrome-headless-shell-linux64/chrome-headless-shell");
+        let chrome = bin.join("google-chrome");
+        write_fake(&headless, &fake_browser(dom, Some(&good)));
+        write_fake(&chrome, &fake_browser(dom, Some(&good)));
+        let started = dir.join("started.txt");
+        let path = format!("{}:/usr/bin:/bin", bin.display());
+        let text = run_script(
+            &home,
+            &path,
+            &[("SCREEN_STARTED", started.to_str().unwrap())],
+        );
+        assert!(text.contains("---OK---"), "{text}");
+        assert!(
+            text.contains(&format!("---BROWSER---\n{}", headless.display())),
+            "did not pick the Playwright headless shell: {text}"
+        );
+        let ran = std::fs::read_to_string(&started).unwrap_or_default();
+        assert!(ran.contains("chrome-headless-shell"), "{ran}");
+        assert!(!ran.contains("google-chrome"), "{ran}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_fake_browser_writing_a_blank_picture_falls_back_to_the_next_browser() {
+        let dir =
+            std::env::temp_dir().join(format!("screen-web-test-{}-blank", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let home = dir.join("home");
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        let blank = dir.join("blank.png");
+        let good = dir.join("good.png");
+        std::fs::write(&blank, png_fixture(32, 16, true)).unwrap();
+        std::fs::write(&good, png_fixture(32, 16, false)).unwrap();
+        let first = bin.join("chrome-headless-shell");
+        let second = bin.join("chromium");
+        write_fake(&first, &fake_browser("", Some(&blank)));
+        write_fake(
+            &second,
+            &fake_browser(
+                "<html><head><title>Second</title></head><body>ok</body></html>",
+                Some(&good),
+            ),
+        );
+        let started = dir.join("started.txt");
+        let path = format!("{}:/usr/bin:/bin", bin.display());
+        let text = run_script(
+            &home,
+            &path,
+            &[("SCREEN_STARTED", started.to_str().unwrap())],
+        );
+        assert!(text.contains("---OK---"), "{text}");
+        assert!(
+            text.contains(&format!("---BROWSER---\n{}", second.display())),
+            "did not fall back to chromium: {text}"
+        );
+        let body = text.split_once("---OK---\n").unwrap().1;
+        let cap = super::parse_ok(body);
+        assert!(
+            cap.note.contains(&first.display().to_string()),
+            "the note does not say which browser failed: {text}"
+        );
+        assert!(
+            cap.dom.as_deref().is_some_and(|d| d.contains("ok")),
+            "{text}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_browser_env_override_wins() {
+        let dir =
+            std::env::temp_dir().join(format!("screen-web-test-{}-override", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let home = dir.join("home");
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let good = dir.join("good.png");
+        std::fs::write(&good, png_fixture(32, 16, false)).unwrap();
+        let dom = "<html><head><title>Good</title></head><body>override</body></html>";
+        let headless = home.join(".cache/ms-playwright/chromium_headless_shell-1234/chrome-headless-shell-linux64/chrome-headless-shell");
+        let chrome = bin.join("google-chrome");
+        let chosen = dir.join("my-browser");
+        write_fake(&headless, &fake_browser(dom, Some(&good)));
+        write_fake(&chrome, &fake_browser(dom, Some(&good)));
+        write_fake(&chosen, &fake_browser(dom, Some(&good)));
+        let started = dir.join("started.txt");
+        let path = format!("{}:/usr/bin:/bin", bin.display());
+        let text = run_script(
+            &home,
+            &path,
+            &[
+                ("LETIBOT_SCREEN_BROWSER", chosen.to_str().unwrap()),
+                ("SCREEN_STARTED", started.to_str().unwrap()),
+            ],
+        );
+        assert!(text.contains("---OK---"), "{text}");
+        assert!(
+            text.contains(&format!("---BROWSER---\n{}", chosen.display())),
+            "the override did not win: {text}"
+        );
+        let ran = std::fs::read_to_string(&started).unwrap_or_default();
+        assert!(ran.contains("my-browser"), "{ran}");
+        assert!(!ran.contains("chrome-headless-shell"), "{ran}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
