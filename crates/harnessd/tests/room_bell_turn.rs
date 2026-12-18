@@ -353,13 +353,14 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
         let text = std::fs::read_to_string(&manifest)
             .unwrap_or_else(|e| panic!("{} is readable: {e}", manifest.display()));
         // The bridge's seat dials the room on its own wire and takes the room crate's types and
-        // pure helpers, so it never drifts from them. Nothing of the crate that connects or serves
-        // is named in its source: the heads stay clients of the daemon.
-        if crate_name == "bridge" && text.contains("letibot-room") {
+        // pure helpers; the head takes the pure handle helpers for its own printed name (R606).
+        // Nothing of the crate that connects or serves is named in either source: the heads stay
+        // clients of the daemon.
+        if text.contains("letibot-room") {
             let mut used = String::new();
-            let mut dirs = vec![root.join("crates/bridge/src")];
+            let mut dirs = vec![root.join("crates").join(crate_name).join("src")];
             while let Some(dir) = dirs.pop() {
-                for entry in std::fs::read_dir(&dir).expect("bridge src") {
+                for entry in std::fs::read_dir(&dir).expect("crate src") {
                     let path = entry.expect("an entry").path();
                     if path.is_dir() {
                         dirs.push(path);
@@ -375,52 +376,62 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
             ] {
                 assert!(
                     !used.contains(connects),
-                    "`bridge` names `{connects}`: {why}"
+                    "`{crate_name}` names `{connects}`: {why}"
                 );
             }
             let named = used.matches("letibot_room::").count();
             // Each entry is matched on its own, so no entry may be a prefix of another.
-            let allowed: usize = [
-                "letibot_room::ROOM_PROTOCOL_VERSION",
-                "letibot_room::wire::upgrade_hint",
-                // The frame-version table, which a bridge asks before it sends a frame: the
-                // `seen` mark's number is what decides whether a coordinator can read it.
-                "letibot_room::wire::frame_since(",
-                "letibot_room::wire::frame_refusal(",
-                "letibot_room::wire::protocol_refusal(",
-                "letibot_room::EVIDENCE",
-                "letibot_room::claims_operator(",
-                "letibot_room::unbacked(",
-                "letibot_room::OPERATOR",
-                "letibot_room::Message>",
-                "letibot_room::Refused",
-                "letibot_room::chat::Reach::",
-                "letibot_room::chat::DIGEST_AUTHOR",
-                "letibot_room::chat::MAX_READ",
-                "letibot_room::project_key(",
-                "letibot_room::room_name(",
-                "letibot_room::room_of_name(",
-                "letibot_room::host_key",
-                "letibot_room::lease::host_key_of",
-                "letibot_room::socket_path(",
-                "letibot_room::id::",
-                "letibot_room::SeatId::",
-                "letibot_room::chat::NICK_MAX",
-                "letibot_room::chat::valid_nick",
-                "letibot_room::chat::drawn(",
-                "letibot_room::chat::NICK)",
-                "letibot_room::chat::SAY\n",
-            ]
-            .iter()
-            .map(|item| used.matches(item).count())
-            .sum();
+            let items: &[&str] = match crate_name {
+                "tui" => &[
+                    "letibot_room::id::seat_host(",
+                    "letibot_room::chat::slug_of(",
+                    "letibot_room::chat::is_member_handle(",
+                    "letibot_room::chat::short_id(",
+                    "letibot_room::chat::handle_of(",
+                ],
+                _ => &[
+                    "letibot_room::ROOM_PROTOCOL_VERSION",
+                    "letibot_room::wire::upgrade_hint",
+                    // The frame-version table, which a bridge asks before it sends a frame: the
+                    // `seen` mark's number is what decides whether a coordinator can read it.
+                    "letibot_room::wire::frame_since(",
+                    "letibot_room::wire::frame_refusal(",
+                    "letibot_room::wire::protocol_refusal(",
+                    "letibot_room::EVIDENCE",
+                    "letibot_room::claims_operator(",
+                    "letibot_room::unbacked(",
+                    "letibot_room::OPERATOR",
+                    "letibot_room::Message>",
+                    "letibot_room::Refused",
+                    "letibot_room::chat::Reach::",
+                    "letibot_room::chat::DIGEST_AUTHOR",
+                    "letibot_room::chat::MAX_READ",
+                    "letibot_room::project_key(",
+                    "letibot_room::room_name(",
+                    "letibot_room::room_of_name(",
+                    "letibot_room::host_key",
+                    "letibot_room::lease::host_key_of",
+                    "letibot_room::socket_path(",
+                    "letibot_room::id::",
+                    "letibot_room::SeatId::",
+                    "letibot_room::chat::NICK_MAX",
+                    "letibot_room::chat::valid_nick",
+                    "letibot_room::chat::drawn(",
+                    // The one printed handle (R606): the bridge names itself name@box.
+                    "letibot_room::chat::handle_of(",
+                    "letibot_room::chat::NICK)",
+                    "letibot_room::chat::SAY\n",
+                ],
+            };
+            let allowed: usize = items.iter().map(|item| used.matches(item).count()).sum();
             assert_eq!(
                 named, allowed,
-                "`bridge` may name only the room crate's wire types and pure helpers: the protocol \
-                 number, upgrade hint, frame refusal and the frame-version table, the message, its \
-                 reach and a refusal's type, the operator's name, the peer-text checks, the digest's \
-                 author and page size, the room-naming helpers, the host key and socket path, the \
-                 seat id and nick helpers, and the row kinds and the drawn name"
+                "`{crate_name}` may name only the room crate's wire types and pure helpers: the \
+                 protocol number, upgrade hint, frame refusal and the frame-version table, the \
+                 message, its reach and a refusal's type, the operator's name, the peer-text \
+                 checks, the digest's author and page size, the room-naming helpers, the host key \
+                 and socket path, the seat id, handle and nick helpers, and the row kinds and the \
+                 drawn name"
             );
             continue;
         }

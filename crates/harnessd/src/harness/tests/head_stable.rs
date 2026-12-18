@@ -8,7 +8,8 @@ use super::*;
 /// by NUL. A deliberate change to the base prompt or a tool schema updates this constant, so a
 /// stray per-session string in the head cannot pass unnoticed.
 /// R603: the `working` section gained the ask-don't-dig rule for an unsettled operator referent.
-const HEAD_SHA256_PIN: &str = "bb3ba3d1d5b5f8987a7d539d3446599f3ae231d65b83d9ad79ea427b22ab4fea";
+/// R606: the room tool's head schema now names the one printed handle (`room_who`, `name@box`).
+const HEAD_SHA256_PIN: &str = "912ef121f87ad71ce6c13297d9f15958553980b3f73a4049cf45261ae2a65ba8";
 
 struct Dir(std::path::PathBuf);
 

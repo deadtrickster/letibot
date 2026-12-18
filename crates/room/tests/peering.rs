@@ -2312,8 +2312,8 @@ fn a_say_mentioning_a_seat_on_a_down_link_does_not_block() {
         .unwrap_or_else(|_| panic!("the say blocked on a box whose link is down"))
         .unwrap_or_else(|why| panic!("{why}"));
     assert!(
-        message.text.contains("@lab2/s-b1"),
-        "the mention stayed as written: {}",
+        message.text.contains("@s-b1@lab2"),
+        "the mention names the seat by its printed handle (R606): {}",
         message.text
     );
     assert_eq!(

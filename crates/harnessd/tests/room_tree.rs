@@ -354,9 +354,11 @@ fn a_session_in_a_plain_folder_joins_its_project_room() {
     let room = letibot_room::chat::project_room(&key);
     assert!(server.projects().contains(&key), "the room exists");
     let rows = server.roster_of(&room);
+    // The roster draws every seat by its one printed handle name@box (R606).
+    let want = format!("s-plain-a@{}", server.seat_host());
     assert!(
         rows.iter()
-            .any(|p| p.name == "s-plain-a" && p.project == key && p.connected),
+            .any(|p| p.name == want && p.project == key && p.connected),
         "{rows:?}"
     );
     server.stop();
