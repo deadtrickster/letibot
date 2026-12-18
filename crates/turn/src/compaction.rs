@@ -2875,9 +2875,13 @@ fn summarise_one(
     // reader compares with a `--status` figure; the server's frame is what a bar divides by.
     let prompt_tokens = scratch.ledger.len() as u64;
 
+    // A door whose thinking switch is rendered by its template would send the fold's summary a
+    // prompt whose head differs from the conversation's, and its prefix cache would reuse none
+    // of it: the fold keeps the conversation's own switch, as `compact_turn` does.
+    let reshapes = matches!(answerer, Answerer::Provider { backend, .. } if backend.thinking_off_reshapes_the_prompt());
     // Progress, not warnings: warnings per half would be four rows per compaction.
     let ok = run_half(sink, half, halves, prompt_tokens, measured, |progress| {
-        engine.without_reasoning(|engine| -> Result<TurnOk, TurnFailure> {
+        engine.without_reasoning_if(!reshapes, |engine| -> Result<TurnOk, TurnFailure> {
             loop {
                 // A half is a scratch transcript, not this session's record: it gets the room
                 // the caller held back for it plus the thinking's allowance, and its own salvage

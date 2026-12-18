@@ -1,0 +1,314 @@
+//! R599: a fold's summary request must carry the SAME head as the live turn it folds, because a
+//! server-rendered template (llama-server) hashes and caches from the first token: a template
+//! switch that differs at the head re-prefills the whole conversation cold.
+
+mod support {
+    pub mod chatml;
+}
+
+use std::sync::{Arc, Mutex};
+
+use letibot_backend::{
+    BackendCaps, BackendError, Completion, Delta, Finish, MessagesBackend, Meter, StreamFlow,
+    TurnCost, TurnRequest,
+};
+use letibot_dialect::{DialectSpec, StablePrefix};
+use letibot_tokencore::Vocab;
+use letibot_transcript::{Speaker, TranscriptItem, UserPart};
+use letibot_turn::compaction::Answerer;
+use letibot_turn::{Endpoint, NoSteering, PromptRenderer, RecordingSink, TurnEngine};
+
+use support::chatml::{ChatMlParser, ChatMlRenderer};
+
+fn byte_vocab(spec: &DialectSpec) -> Arc<Vocab> {
+    let literals: Vec<String> = spec
+        .control_tokens
+        .iter()
+        .map(|t| t.literal.to_string())
+        .collect();
+    let eog: Vec<String> = spec
+        .stop_tokens
+        .iter()
+        .map(|t| t.literal.to_string())
+        .collect();
+    Arc::new(Vocab::bytes(
+        literals.iter().map(String::as_str),
+        eog.iter().map(String::as_str),
+    ))
+}
+
+fn engine() -> TurnEngine {
+    let renderer = ChatMlRenderer::default();
+    let vocab = byte_vocab(renderer.spec());
+    TurnEngine::new(
+        vocab,
+        Arc::new(renderer),
+        Arc::new(ChatMlParser),
+        Endpoint::new("127.0.0.1", 1),
+        BackendCaps::OWN_SERVER,
+        "chatml",
+        serde_json::json!({}),
+    )
+    .expect("the fixture resolves against a byte vocabulary")
+}
+
+fn user(text: &str) -> TranscriptItem {
+    TranscriptItem::User {
+        speaker: Speaker::Operator,
+        parts: vec![UserPart::Text { text: text.into() }],
+    }
+}
+
+/// A self-hosted chat-completions door as the operator's `deepseek41` entry is built: no vendor
+/// fields, so the registry gives it the template kwarg (`enable_thinking`) as its thinking switch.
+fn template_kwarg_door() -> &'static letibot_provider::Preset {
+    let dir = std::env::temp_dir().join(format!(
+        "letibot-fold-head-{}-{}",
+        std::process::id(),
+        "door"
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("providers.toml");
+    std::fs::write(
+        &file,
+        "[provider.r599-fold]\nprotocol = \"chat-completions\"\n\
+         url = \"http://127.0.0.1:1/v1/chat/completions\"\n\
+         model = \"deepseek-v4.1-flash\"\nkey = \"none\"\nhosting = \"self\"\nwindow = 262144\n",
+    )
+    .unwrap();
+    let preset = letibot_provider::registry::lookup("r599-fold", Some(&file))
+        .unwrap_or_else(|e| panic!("the door entry was refused: {e}"));
+    assert!(
+        matches!(
+            preset.compat.thinking_off,
+            letibot_provider::presets::ThinkingOff::TemplateKwarg(_)
+        ),
+        "the fixture door must be a template-switch door, got {:?}",
+        preset.compat.thinking_off
+    );
+    preset
+}
+
+fn door_provider() -> letibot_provider::OpenAiProvider {
+    let preset = template_kwarg_door();
+    let creds = letibot_provider::Credentials {
+        key: "none".into(),
+        from: "test".into(),
+        prices: Default::default(),
+        url: Some("http://127.0.0.1:1/v1/chat/completions".into()),
+    };
+    let provider =
+        letibot_provider::OpenAiProvider::new(preset, Some("deepseek-v4.1-flash"), creds)
+            .with_self_hosted(true)
+            // What the daemon learns from `/props`: a template-rendered server takes a later system
+            // message as a user turn, and this fixture must not touch the network to ask.
+            .with_mid_system(Some(letibot_provider::MidSystem::AsUser))
+            .with_session("s-r599");
+    assert!(
+        provider.thinking_off_reshapes_the_prompt(),
+        "the fixture door's thinking switch is rendered by its template"
+    );
+    provider
+}
+
+/// A door that records the exact chat-completions JSON it would post, and answers with a short
+/// record. No network: the body is built by the provider's own builder.
+struct RecordingDoor {
+    provider: letibot_provider::OpenAiProvider,
+    bodies: Mutex<Vec<serde_json::Value>>,
+}
+
+impl RecordingDoor {
+    fn new() -> Self {
+        RecordingDoor {
+            provider: door_provider(),
+            bodies: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn bodies(&self) -> Vec<serde_json::Value> {
+        self.bodies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+}
+
+impl MessagesBackend for RecordingDoor {
+    fn caps(&self) -> BackendCaps {
+        MessagesBackend::caps(&self.provider)
+    }
+    fn name(&self) -> &str {
+        MessagesBackend::name(&self.provider)
+    }
+    fn model(&self) -> &str {
+        MessagesBackend::model(&self.provider)
+    }
+    fn authority(&self) -> String {
+        MessagesBackend::authority(&self.provider)
+    }
+    fn progress_on_the_stream(&self) -> bool {
+        MessagesBackend::progress_on_the_stream(&self.provider)
+    }
+    fn thinking_off_reshapes_the_prompt(&self) -> bool {
+        MessagesBackend::thinking_off_reshapes_the_prompt(&self.provider)
+    }
+    fn complete(
+        &self,
+        req: &TurnRequest<'_>,
+        on_delta: &mut dyn FnMut(&Delta) -> StreamFlow,
+    ) -> Result<Completion, BackendError> {
+        let body = self
+            .provider
+            .body(req)
+            .map_err(|e| BackendError::Malformed(e.to_string()))?;
+        self.bodies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(body);
+        let text = "## Objective\n- the record";
+        let _ = on_delta(&Delta::Text(text.to_string()));
+        Ok(Completion {
+            text: text.to_string(),
+            reasoning: String::new(),
+            tool_calls: Vec::new(),
+            finish: Finish::Stop,
+            cost: TurnCost {
+                meter: Meter::Metered,
+                prompt_tokens: 100,
+                cached_tokens: 0,
+                generated_tokens: 4,
+                wall_ms: 1,
+                micros_usd: None,
+            },
+            raw_usage: None,
+            thoughts: Vec::new(),
+        })
+    }
+}
+
+struct NoBodies;
+
+impl letibot_turn::evict::BodyStore for NoBodies {
+    fn keep(&self, _tool: &str, _body: &[u8]) -> Option<String> {
+        None
+    }
+}
+
+fn tools() -> Vec<String> {
+    vec![
+        r#"{"type":"function","function":{"name":"read","description":"read a file","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}"#.to_string(),
+        r#"{"type":"function","function":{"name":"bash","description":"run a command","parameters":{"type":"object","properties":{"cmd":{"type":"string"}},"required":["cmd"]}}}"#.to_string(),
+    ]
+}
+
+fn prefix() -> StablePrefix {
+    StablePrefix {
+        system: "You are a terse coding agent.".into(),
+        tools_json: tools(),
+    }
+}
+
+/// The fold's summary request and the live turn of one session must send the same head: the same
+/// system message and tool schemas, and the same request fields a server-rendered template reads
+/// to place its preamble. A difference in any of them starts the server's LCP at token 0 or thereabouts,
+/// and the summary of a 200k conversation prefills all of it cold.
+#[test]
+fn a_folds_summary_request_carries_the_same_head_as_the_live_turn() {
+    let mut engine = engine();
+    let prefix = prefix();
+    let door = RecordingDoor::new();
+    let mut sink = RecordingSink::new();
+
+    // The live turn: a session opened on the prefix, one operator turn answered by the door.
+    let mut session = engine.open("s-r599", &prefix).unwrap();
+    session
+        .append_items(&engine, &[user("the operator's question")], &mut sink)
+        .unwrap();
+    engine
+        .run_turn_messages(
+            &mut session,
+            &mut sink,
+            &mut NoSteering,
+            &door,
+            &prefix.system,
+            &prefix.tools_json,
+            None,
+        )
+        .expect("the live turn is answered");
+
+    // The fold of the same session: a scratch summary over its items, provider-answered.
+    let items = vec![
+        user("the operator's question"),
+        TranscriptItem::Assistant {
+            text: "the first answer".into(),
+            tool_calls: vec![],
+            truncated: false,
+        },
+        user("a follow-up"),
+        TranscriptItem::Assistant {
+            text: "the second answer".into(),
+            tool_calls: vec![],
+            truncated: false,
+        },
+    ];
+    let answerer = Answerer::Provider {
+        backend: &door,
+        system: &prefix.system,
+        tools_json: &prefix.tools_json,
+    };
+    let mut quiet = RecordingSink::new();
+    let _harvest = letibot_turn::summarise_first_half(
+        &mut engine,
+        &prefix,
+        "s-r599#overrun",
+        &items,
+        2,
+        &[],
+        &NoBodies,
+        &mut quiet,
+        &answerer,
+        None,
+    )
+    .expect("the fold's summary is answered");
+
+    let bodies = door.bodies();
+    assert_eq!(bodies.len(), 2, "one live request and one fold request");
+    let live = &bodies[0];
+    let fold = &bodies[1];
+
+    assert_eq!(
+        live["messages"][0], fold["messages"][0],
+        "the system message must be byte-identical:\nlive {}\nfold {}",
+        live["messages"][0], fold["messages"][0]
+    );
+    assert_eq!(
+        live["tools"], fold["tools"],
+        "the tools JSON must be byte-identical:\nlive {}\nfold {}",
+        live["tools"], fold["tools"]
+    );
+    // Every top-level field the server renders into its preamble: the template kwargs (the fold
+    // must not ask a template-switch door to think differently), the thinking object, the model
+    // and the prompt cache key. Only `messages` (the slice itself) and `max_tokens` (the fold's
+    // own cap) may differ.
+    let key_set = |b: &serde_json::Value| -> std::collections::BTreeSet<String> {
+        b.as_object()
+            .expect("a request object")
+            .keys()
+            .filter(|k| !matches!(k.as_str(), "messages" | "max_tokens"))
+            .cloned()
+            .collect()
+    };
+    let mut keys = key_set(live);
+    keys.extend(key_set(fold));
+    for key in keys {
+        assert_eq!(
+            live.get(&key),
+            fold.get(&key),
+            "request field `{key}` differs between the live turn and the fold's summary:\n\
+             live {}\nfold {}",
+            live.get(&key).unwrap_or(&serde_json::Value::Null),
+            fold.get(&key).unwrap_or(&serde_json::Value::Null)
+        );
+    }
+}
