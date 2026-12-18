@@ -369,6 +369,241 @@ fn a_compaction_leaves_the_leading_block_and_the_tools_alone() {
     );
 }
 
+/// R615: a note written while the conversation runs refreshes the late tier at the next base
+/// rebuild, but the fold that rebuild sends must still speak the bytes the live turn sent: a
+/// server-rendered template caches from the first token, so a moved late block re-prefills the
+/// whole history cold.
+#[test]
+fn a_note_written_before_a_fold_does_not_change_the_fold_requests_late_tier() {
+    let own = OwnBox::new(
+        "r615-note",
+        "# The fixture's own providers.toml. Nothing here is the operator's file.\n",
+    );
+    let dir = Scratch::new("r615-note");
+    std::fs::write(
+        dir.path().join("AGENTS.md"),
+        "note-one: the first generation\n",
+    )
+    .unwrap();
+    let origin = a_props_stub();
+    let (mut h, rec) = open_session(
+        dir.path(),
+        "s-r615-note",
+        &dir.path().join("scratch"),
+        own.providers(),
+    );
+    assert!(
+        h.late_system().contains("note-one"),
+        "the fixture must carry the note it wrote in its late tier: {}",
+        h.late_system()
+    );
+    h.submit_operator("first").expect("the turn answers");
+    let live = rec.asked().remove(0);
+    std::fs::write(
+        dir.path().join("AGENTS.md"),
+        "note-two: a later generation\n",
+    )
+    .unwrap();
+    h.compact().expect("the fold lands");
+    let fold = rec.asked().pop().expect("the fold was asked");
+    let provider = a_server_templated_door(&origin);
+    assert_eq!(
+        provider.mid_system(),
+        letibot_provider::MidSystem::AsUser,
+        "the fixture door takes its system rows as user turns"
+    );
+    let (_, msgs_live) = built(&provider, &live);
+    let (_, msgs_fold) = built(&provider, &fold);
+    assert!(
+        msgs_fold.len() > msgs_live.len(),
+        "the fold appends its instruction: live {msgs_live:?} fold {msgs_fold:?}"
+    );
+    let head = serde_json::to_string(&msgs_fold[..msgs_live.len()]).expect("json");
+    let want = serde_json::to_string(&msgs_live).expect("json");
+    assert_eq!(
+        head, want,
+        "the fold's messages must begin with the live turn's exact bytes, late tier included"
+    );
+    let instruction = msgs_fold
+        .last()
+        .and_then(|m| m["content"].as_str())
+        .unwrap_or_default();
+    assert!(
+        instruction.contains("this record stands in for"),
+        "the fold ends with its own instruction: {instruction:?}"
+    );
+    assert!(
+        h.late_system().contains("note-two"),
+        "the note is folded into the late tier for the turns after the fold: {}",
+        h.late_system()
+    );
+}
+
+/// R615: the half-summary overrun fold, with a tool result in its slice. Its request is a scratch
+/// session, and it must still send the live conversation's own bytes up to where the slice ends:
+/// the same late tier, and tool result bodies verbatim rather than the stubs `evict::reduce`
+/// writes for the recall map.
+#[test]
+fn a_half_fold_with_tool_results_sends_the_live_bytes_before_its_instruction() {
+    let own = OwnBox::new(
+        "r615-sliced",
+        "# The fixture's own providers.toml. Nothing here is the operator's file.\n",
+    );
+    let dir = Scratch::new("r615-sliced");
+    std::fs::write(
+        dir.path().join("AGENTS.md"),
+        "note-one: the first generation\n",
+    )
+    .unwrap();
+    let origin = a_props_stub();
+    let (mut h, rec) = open_session(
+        dir.path(),
+        "s-r615-sliced",
+        &dir.path().join("scratch"),
+        own.providers(),
+    );
+    let body = "y".repeat(800);
+    let rows = vec![
+        TranscriptItem::User {
+            speaker: letibot_transcript::Speaker::Operator,
+            parts: vec![letibot_transcript::UserPart::Text {
+                text: "first".into(),
+            }],
+        },
+        TranscriptItem::Assistant {
+            text: String::new(),
+            tool_calls: vec![letibot_transcript::ToolCall {
+                id: "c1".into(),
+                name: "read".into(),
+                arguments: r#"{"path":"a.rs"}"#.into(),
+            }],
+            truncated: false,
+        },
+        TranscriptItem::ToolResult {
+            call_id: "c1".into(),
+            name: "read".into(),
+            outcome: letibot_transcript::ToolOutcome::Ok,
+            payload: body,
+            edits: Vec::new(),
+            origin: None,
+            media: None,
+            ran_ms: None,
+            decision: None,
+        },
+    ];
+    h.session
+        .append_items(&h.engine, &rows, &mut letibot_turn::events::NullSink)
+        .expect("the rows append");
+    h.submit_operator("continue").expect("the turn answers");
+    let live = rec.asked().pop().expect("the live turn was asked");
+    std::fs::write(
+        dir.path().join("AGENTS.md"),
+        "note-two: a later generation\n",
+    )
+    .unwrap();
+    h.compact_with(crate::wall::Fold::Sliced)
+        .expect("the fold lands");
+    let fold = rec.asked().pop().expect("the fold was asked");
+    let provider = a_server_templated_door(&origin);
+    assert_eq!(
+        provider.mid_system(),
+        letibot_provider::MidSystem::AsUser,
+        "the fixture door takes its system rows as user turns"
+    );
+    let (_, msgs_live) = built(&provider, &live);
+    let (_, msgs_fold) = built(&provider, &fold);
+    let kept = msgs_fold.len() - 1;
+    assert!(
+        kept > 2,
+        "the fold carries the conversation under its late tier: {msgs_fold:?}"
+    );
+    let shared = kept.min(msgs_live.len());
+    let head = serde_json::to_string(&msgs_fold[..shared]).expect("json");
+    let want = serde_json::to_string(&msgs_live[..shared]).expect("json");
+    if head != want {
+        for i in 0..shared {
+            let a = serde_json::to_string(&msgs_live[i]).unwrap();
+            let b = serde_json::to_string(&msgs_fold[i]).unwrap();
+            if a != b {
+                let at = a
+                    .bytes()
+                    .zip(b.bytes())
+                    .position(|(x, y)| x != y)
+                    .unwrap_or(a.len().min(b.len()));
+                eprintln!("first differing message {i}:");
+                eprintln!(
+                    " live {:?}",
+                    &a[at.saturating_sub(80)..a.len().min(at + 200)]
+                );
+                eprintln!(
+                    " fold {:?}",
+                    &b[at.saturating_sub(80)..b.len().min(at + 200)]
+                );
+                break;
+            }
+        }
+    }
+    assert_eq!(
+        head, want,
+        "every message the fold shares with the live turn must be the live turn's own bytes"
+    );
+    let instruction = msgs_fold
+        .last()
+        .and_then(|m| m["content"].as_str())
+        .unwrap_or_default();
+    assert!(
+        instruction.contains("this record stands in for"),
+        "the fold ends with its own instruction: {instruction:?}"
+    );
+}
+
+/// R615: a note written between two turns of one session must not rewrite the first user turn: the
+/// server-rendered template caches the conversation from the end of the preamble, so a moved late
+/// block re-prefills every token of history behind it. The note waits for the next base rebuild.
+#[test]
+fn a_note_written_between_two_turns_leaves_the_first_user_turn_alone() {
+    let own = OwnBox::new(
+        "r615-turns",
+        "# The fixture's own providers.toml. Nothing here is the operator's file.\n",
+    );
+    let dir = Scratch::new("r615-turns");
+    std::fs::write(
+        dir.path().join("AGENTS.md"),
+        "note-one: the first generation\n",
+    )
+    .unwrap();
+    let origin = a_props_stub();
+    let (mut h, rec) = open_session(
+        dir.path(),
+        "s-r615-turns",
+        &dir.path().join("scratch"),
+        own.providers(),
+    );
+    h.submit_operator("first").expect("the first turn answers");
+    let first = rec.asked().remove(0);
+    std::fs::write(
+        dir.path().join("AGENTS.md"),
+        "note-two: a later generation\n",
+    )
+    .unwrap();
+    h.submit_operator("second")
+        .expect("the second turn answers");
+    let second = rec.asked().remove(0);
+    let provider = a_server_templated_door(&origin);
+    let (_, msgs_first) = built(&provider, &first);
+    let (_, msgs_second) = built(&provider, &second);
+    assert_eq!(
+        msgs_first[1], msgs_second[1],
+        "the first user turn must be byte-identical across two turns of one session"
+    );
+    assert_eq!(first.system, second.system);
+    assert!(
+        h.late_system().contains("note-one") && !h.late_system().contains("note-two"),
+        "the late tier in force is still the one the conversation speaks: {}",
+        h.late_system()
+    );
+}
+
 fn body_of(provider: &letibot_provider::OpenAiProvider, asked: &Asked) -> serde_json::Value {
     let req = letibot_backend::TurnRequest {
         system: &asked.system,

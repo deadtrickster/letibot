@@ -2808,8 +2808,8 @@ impl EventSink for CompactionSink<'_> {
 }
 
 /// One summary turn over one slice, in a throwaway session, with `carried` in front of it: the
-/// record the pass before wrote, or empty for the first. The slice is reduced first, so the record
-/// is asked only about what cannot be evicted.
+/// record the pass before wrote, or empty for the first. The slice is sent verbatim; `evict::reduce`
+/// only names the bodies the fork drops, for the map `recall` reads.
 #[allow(clippy::too_many_arguments)] // the slice and its place among the passes are the caller's facts
 fn summarise_one(
     engine: &mut TurnEngine,
@@ -2836,6 +2836,9 @@ fn summarise_one(
     // The rows go to a `NullSink` and stay there; see `CompactionSink` for why that is
     // the right answer for the slice and the wrong one for the progress.
     let mut quiet = NullSink;
+    // R615: the request carries the slice as the live turn sent it. `reduce` still names the
+    // bodies the fork drops, but its stubs must not rewrite the prompt: a server-rendered
+    // template caches from the first token, so a stubbed result re-prefills everything after it.
     let reduced = crate::evict::reduce(slice, rows, store);
     let mut scratch = engine.open(scratch_id, prefix).map_err(TurnFailure::from)?;
     // The scratch opens on the shared prefix alone; install the live session's late tier too, so
@@ -2861,7 +2864,7 @@ fn summarise_one(
             .map_err(TurnFailure::from)?;
     }
     scratch
-        .append_items(engine, &reduced.items, &mut quiet)
+        .append_items(engine, slice, &mut quiet)
         .map_err(TurnFailure::from)?;
     let instruction = TranscriptItem::System {
         text: SUMMARY_INSTRUCTION.to_string(),

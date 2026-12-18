@@ -1240,11 +1240,20 @@ impl Harness {
     /// probe render is what makes the row honest. Public so the re-seat half is testable offline.
     pub fn reseat_target(&mut self) -> Result<Option<(StablePrefix, String)>, HarnessError> {
         // Every base rebuild computes its next prefix through here: `/compact`, the wall, `/reseat`,
-        // `/reingest`. R614: the head is fixed, so a note refreshes the late tier in place and no
-        // prefix row moves; unchanged files make it a no-op.
+        // `/reingest`. The late tier is re-read when the fork opens the next base (`fork_onto`),
+        // never by a probe: rewriting the first user turn in place re-prefills the history behind it.
         match self.reseat_candidate() {
             None => Ok(None),
             Some(next) => self.seat_target(next).map(Some),
+        }
+    }
+
+    /// Re-read the notes and seat the late tier in place: no prefix row moves, so no re-prefill.
+    /// Run when a fork opens the next base, after the request that made it is out (R615).
+    fn refresh_late_from_disk(&mut self) {
+        let late = self.late_with_live_notes();
+        if late != self.late_system {
+            self.set_late_system(late);
         }
     }
 
@@ -1259,13 +1268,6 @@ impl Harness {
         };
         if next == self.prefix {
             self.cfg.system = next.system;
-            // R602: the head is one fixed text per build, so a base rebuild usually leaves it
-            // unchanged; the late tier is where a new note or project line lands, and refreshing
-            // it changes no prefix row and costs no re-prefill.
-            let late = self.late_with_live_notes();
-            if late != self.late_system {
-                self.set_late_system(late);
-            }
             return None;
         }
         // No store is not a refusal here - a compaction without one refuses later
@@ -1279,7 +1281,7 @@ impl Harness {
     /// makes: the composition this build holds (`base_system`, which a `/system` line can move) with
     /// the notes section the session was SEATED with, and the tools seated now. The notes are
     /// deliberately not re-read here - a note written mid-session is a hint on disk, not a rewrite of
-    /// message 0, and it is folded in at the next base rebuild ([`Self::reseat_candidate`]). Two
+    /// message 0, and it is folded in at the next base rebuild's fork. Two
     /// things follow: a note never makes this answer `Some`, and every answer it does give is a change
     /// a tail row could not carry, which is what a re-seat exists for.
     fn stale_candidate(&self) -> Option<StablePrefix> {
@@ -3331,6 +3333,9 @@ impl Harness {
         }
         // The swap is the point of no return, after every store write that could fail: a harness that swapped and
         // then could not persist would be a session whose transcript row exists and whose body does not.
+        // R615: the fold's own request spoke the late tier the live conversation had; the base it
+        // lands on reads the notes as they are now.
+        self.refresh_late_from_disk();
         let mut next = next;
         if !self.late_system.trim().is_empty() {
             next.set_late(
