@@ -1,6 +1,7 @@
-//! What the summary turn is shown: a long fake conversation of finished calls, and a backend
-//! that records the items it was handed. The summary turn is a real turn over the span it
-//! replaces, so every body in the span is prefill the record never mentions.
+//! What the summary turn is shown, R615: the live conversation's own items verbatim with the
+//! instruction appended, never a span rewritten with `[evicted ...]` stubs. A long fake
+//! conversation of finished calls, and a backend that records the items it was handed; the
+//! eviction decision is still made, reported and addressable off the harvest.
 
 mod support {
     pub mod canned;
@@ -12,7 +13,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use letibot_backend::{BackendCaps, BackendError, Completion, Delta, StreamFlow, TurnRequest};
 use letibot_dialect::StablePrefix;
 use letibot_tokencore::Vocab;
-use letibot_transcript::{Speaker, ToolCall, ToolOutcome, TranscriptItem, UserPart};
+use letibot_transcript::{Speaker, SystemOrigin, ToolCall, ToolOutcome, TranscriptItem, UserPart};
 use letibot_turn::compaction::Answerer;
 use letibot_turn::{NullSink, TurnEngine};
 
@@ -301,8 +302,9 @@ fn summarise(
     (recorder, harvest, kept)
 }
 
-/// The whole point: the summary turn is handed the units it needs and not the bodies that are
-/// redundant or addressed elsewhere - and the span it is asked about is smaller for it.
+/// R615: the summary turn is handed the live conversation's own items with the instruction
+/// appended, not a span rewritten with stubs - and the eviction decision is still made and
+/// reported, addressable off the harvest.
 #[test]
 fn the_summary_turn_is_shown_the_evicted_span() {
     let _lock = serial();
@@ -315,39 +317,72 @@ fn the_summary_turn_is_shown_the_evicted_span() {
     assert!(!harvest.summary.is_empty(), "a record came back");
     let asked = recorder.asked();
 
-    // A read of the same file twice: the first body cannot be current.
+    // R615: the request is the live span's own items, in order, with the instruction at the end.
+    // A server-rendered door caches the conversation, so any rewrite before the instruction
+    // re-prefills the whole history cold.
+    assert_eq!(
+        asked.len(),
+        items.len() + 1,
+        "the fold is the live conversation plus one instruction"
+    );
+    assert_eq!(
+        &asked[..items.len()],
+        &items[..],
+        "every message before the instruction is the live conversation's own bytes"
+    );
+    match asked.last() {
+        Some(TranscriptItem::System { text, origin }) => {
+            assert_eq!(
+                text,
+                letibot_turn::SUMMARY_INSTRUCTION,
+                "the fold ends with the summary instruction"
+            );
+            assert_eq!(
+                *origin,
+                SystemOrigin::Update,
+                "the instruction is appended, not a new head"
+            );
+        }
+        other => panic!("the fold's last item is its instruction, got {other:?}"),
+    }
+
+    // R615: a read of the same file twice keeps both bodies in the request - it is the live
+    // bytes - and no stub stands where the superseded one was.
     assert!(
-        !shown(&asked, "c1").contains("FIRST-READ-OF-A"),
-        "the superseded read's body reached the summary turn: {}",
+        shown(&asked, "c1").contains("FIRST-READ-OF-A"),
+        "the superseded read's body is part of the live bytes: {}",
         shown(&asked, "c1")
     );
     assert!(
-        shown(&asked, "c1").contains("[evicted"),
-        "a stub stands where the body was: {}",
+        !shown(&asked, "c1").contains("[evicted"),
+        "no evicted stub rewrites the live request: {}",
         shown(&asked, "c1")
     );
-    // A command run twice: the earlier output is not the current state of anything.
+    // A command run twice: the earlier output is in the live bytes too.
     assert!(
-        !shown(&asked, "c3").contains("FIRST-CARGO-TEST"),
-        "a command's earlier output reached the summary turn: {}",
+        shown(&asked, "c3").contains("FIRST-CARGO-TEST"),
+        "a command's earlier output is part of the live bytes: {}",
         shown(&asked, "c3")
     );
-    // A subagent that answered: its transcript is its own session, and the stub says which.
+    // A subagent that answered: its report is in the live bytes, and the call's own arguments
+    // still say which child it was.
     assert!(
-        !shown(&asked, "c5").contains("THE-SUBAGENT-REPORT"),
-        "a settled subagent's report reached the summary turn: {}",
+        shown(&asked, "c5").contains("THE-SUBAGENT-REPORT"),
+        "a settled subagent's report is part of the live bytes: {}",
         shown(&asked, "c5")
     );
     assert!(
-        shown(&asked, "c5").contains("s-abc"),
-        "the stub addresses the child's own session: {}",
-        shown(&asked, "c5")
+        asked.iter().any(|i| matches!(
+            i,
+            TranscriptItem::Assistant { tool_calls, .. }
+                if tool_calls.iter().any(|c| c.id == "c5" && c.arguments.contains("s-abc"))
+        )),
+        "the call's own arguments name the child"
     );
-    // A body nothing superseded goes too, once the classes that lose nothing have gone: the call,
-    // its outcome and its arguments are what the record needs.
+    // A body nothing superseded is in the live bytes too.
     assert!(
-        !shown(&asked, "c2").contains("SECOND-READ-OF-A"),
-        "a finished call's body reached the summary turn: {}",
+        shown(&asked, "c2").contains("SECOND-READ-OF-A"),
+        "a finished call's body is part of the live bytes: {}",
         shown(&asked, "c2")
     );
     // What the plan names is never evicted, even when a later call would supersede it.
@@ -355,6 +390,11 @@ fn the_summary_turn_is_shown_the_evicted_span() {
         shown(&asked, "c6").contains("READ-OF-B"),
         "a file a plan row names still has its body: {}",
         shown(&asked, "c6")
+    );
+    assert!(
+        harvest.units.iter().all(|u| u.call_id != "c6"),
+        "the plan row keeps the read of b out of the eviction: {:?}",
+        harvest.units.iter().map(|u| &u.call_id).collect::<Vec<_>>()
     );
     // A failure's body is the evidence an error string is: it stays.
     assert!(
@@ -369,11 +409,11 @@ fn the_summary_turn_is_shown_the_evicted_span() {
         shown(&asked, "c7")
     );
 
-    // The numbers, off the harvest: what the summariser was never shown.
+    // The numbers, off the harvest: the eviction decision, whatever the prompt carries.
     assert_eq!(harvest.evicted, 5, "c1, c2, c3, c4 and c5 go");
     assert!(
         harvest.gone >= 5 * (BODY * 1024 - 400),
-        "the bodies cost {} byte(s), and only the stubs stayed",
+        "the units account for the bodies that leave the record: {} byte(s)",
         harvest.gone
     );
 
@@ -393,11 +433,16 @@ fn the_summary_turn_is_shown_the_evicted_span() {
         assert!(!unit.named.is_empty(), "a map line names what it was about");
     }
 
-    // And the prompt is smaller by most of what went: the summariser's own cost, not only the
-    // record's.
+    // R615: the prompt is not smaller - the fold carries the live span's own bytes plus its
+    // instruction, and reusing the door's cached conversation is what pays for the fold.
     let after = bytes(&asked);
+    assert_eq!(
+        after,
+        before + bytes(&asked[items.len()..]),
+        "the request is the live span plus the instruction and nothing else"
+    );
     assert!(
-        after + 4 * BODY * 1024 < before,
+        after > before,
         "the summary turn was handed {after} byte(s) of a {before}-byte span"
     );
     // The caller's own items are a value, not a buffer.
@@ -405,7 +450,8 @@ fn the_summary_turn_is_shown_the_evicted_span() {
 }
 
 /// A plan that names nothing evicts more: the difference is the plan's, not a coincidence of the
-/// conversation's shape.
+/// conversation's shape. R615: what the plan changes is the harvest's eviction, not the request's
+/// bytes, which are the live span under either plan.
 #[test]
 fn an_empty_plan_evicts_what_a_plan_row_would_have_kept() {
     let _lock = serial();
@@ -415,10 +461,23 @@ fn an_empty_plan_evicts_what_a_plan_row_would_have_kept() {
     let items = conversation();
     let (recorder, harvest, _kept) = summarise(&items, &[], "evict-the-span-empty");
     let asked = recorder.asked();
+    // R615: the read of b is in the request under either plan, because the request is the live
+    // span's own bytes.
     assert!(
-        !shown(&asked, "c6").contains("READ-OF-B"),
-        "with no plan, the read of b is a finished call like any other: {}",
+        shown(&asked, "c6").contains("READ-OF-B"),
+        "the live read of b is in the request whatever the plan: {}",
         shown(&asked, "c6")
+    );
+    assert_eq!(
+        &asked[..items.len()],
+        &items[..],
+        "with no plan the fold is still the live span verbatim, plus the instruction"
+    );
+    // What the empty plan changes is the eviction decision: the read of b is one of its units.
+    assert!(
+        harvest.units.iter().any(|u| u.call_id == "c6"),
+        "with no plan, the read of b is a unit the eviction names: {:?}",
+        harvest.units.iter().map(|u| &u.call_id).collect::<Vec<_>>()
     );
     assert_eq!(
         harvest.evicted, 6,
