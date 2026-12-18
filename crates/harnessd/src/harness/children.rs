@@ -5085,7 +5085,6 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         } else {
             worktree.slug.clone()
         };
-        let base = worktree.base.clone().unwrap_or_else(|| "HEAD".to_string());
 
         let placement = if let Some(at) = existing {
             // A checkout the caller named: its own branch and HEAD, and nothing created. It is a
@@ -5136,22 +5135,30 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                      or `main_tree: true` to work in the main checkout (the exception)."
                 ));
             }
-            // The base SHA, read before the branch is cut, so the answer names the
-            // commit the branch actually starts from rather than a guess.
-            let base_sha = git_in(&workspace, &["rev-parse", &base])
-                .map_err(|e| format!("the base `{base}` could not be resolved: {e}"))?;
+            // The base SHA, resolved before the branch is cut so the answer names the commit the
+            // branch actually starts from. The default is the repository's queue target, not the
+            // HEAD of whatever checkout happens to be open; `head` and a ref are opt-ins.
+            let repo = crate::mergequeue::git::repo_of_worktree(std::path::Path::new(&workspace))
+                .unwrap_or_else(|| std::path::PathBuf::from(&workspace));
+            let cut = crate::mergequeue::base::resolve(
+                &repo,
+                std::path::Path::new(&workspace),
+                worktree.base.as_deref(),
+            )?;
+            let base_sha = cut.sha;
+            let base_from = cut.from;
             // The worktree, created before the child is spawned. A failure here is
             // a spawn that fails, named - never a child run in the parent's tree and
             // called placed.
             git_in(
                 &workspace,
-                &["worktree", "add", &path, "-b", &branch, &base],
+                &["worktree", "add", &path, "-b", &branch, &base_sha],
             )
             .map_err(|e| {
                 format!(
                     "the worktree could not be created at `{path}`: {e}. Nothing was \
-                     spawned. The base was `{base}` and the branch would have been \
-                     `{branch}`.{}",
+                     spawned. The base was `{base_from}` ({base_sha}) and the branch would have \
+                     been `{branch}`.{}",
                     leftover_hint(&workspace, &branch, &e)
                 )
             })?;

@@ -537,8 +537,8 @@ pub struct WorktreeSpec {
     /// The slug the worktree and branch are named by. Empty is *derive it from the
     /// prompt* - the default, and the one [`slug_from_prompt`] answers.
     pub slug: String,
-    /// The base ref the branch is cut from. `None` is the repo's current HEAD, which is
-    /// the default and the one a caller that did not look at the branch gets.
+    /// The base ref the branch is cut from. `None` is the repository's queue target (`target`),
+    /// not the current checkout's HEAD; `head` cuts from that HEAD, and any other value is a ref.
     pub base: Option<String>,
     /// The exception: work in the main checkout rather than a fresh worktree.
     /// `false` is the default - a `task_start` that did not name the main tree creates
@@ -2514,7 +2514,7 @@ impl TaskStartTool {
             "task_start",
             "Arrange a subagent's placement BEFORE spawn: create a git worktree, then start it \
              there. Give `prompt`; optionally `role`, `access`, `where`, `model` as for `task`, \
-             plus `base` (ref cut from, default HEAD), `slug` (worktree/branch name, derived \
+             plus `base` (cut from: `target` default, `head` or a ref), `slug` (worktree/branch name, derived \
              from prompt), `main_tree` (use the main checkout; the exception), `worktree`, \
              `branch` and `repo`. By default the child gets a fresh worktree `agent-<slug>` — \
              under the project's `worktrees` folder when the repository lives in one, else \
@@ -2534,7 +2534,7 @@ impl TaskStartTool {
                     "where": {"type": "string", "description": "`host` (default: your own boundary), `firecode` (a VM copy of this workspace, permission checks off inside), or `host:NAME` (a declared machine: tools run over ssh, model stays here). Call `hosts` to list machines and `hosts {probe: true}` for load. Placement never changes permissions."},
                     "verify": {"type": "string", "description": "With `where: firecode`: a shell command run in the child's project AFTER it finishes and before the VM stops; its exit status is the verdict, reported with its log. Refused otherwise."},
                     "model": {"type": "string", "description": "Run the child on another model: `local` or `PROVIDER/MODEL`; unknown names refuse at spawn."},
-                    "base": {"type": "string", "description": "Ref the branch is cut from; default the repo's current HEAD."},
+                    "base": {"type": "string", "description": "Where the branch is cut from: `target` (default, the repository's queue target - `origin/<target>` after a fetch, else the local branch), `head` (the checkout's HEAD), or a ref."},
                     "slug": {"type": "string", "description": "Slug naming the worktree and branch; default derived from the prompt."},
                     "main_tree": {"type": "boolean", "description": "Work in the main checkout instead of a fresh worktree. The exception; off by default."},
                     "worktree": {"type": "string", "description": "Where to put the tree when the default place is not wanted: absolute or relative to the session root. An existing path must be a checkout and is used as it stands (own branch/HEAD, nothing created); a missing path is cut as a worktree of `repo` on `branch`."},

@@ -144,6 +144,77 @@ fn porcelain(dir: &Path) -> String {
     git(dir, &["status", "--porcelain"])
 }
 
+/// `task_start` in `repo` with a `base` argument; the worktree's path.
+fn start_a_child_at(parts: &Parts, cfg: &Config, slug: &str, base: &str) -> (Harness, String) {
+    let registry = Registry::new();
+    let hub = registry.new_hub(PARENT.to_string());
+    registry
+        .adopt(
+            hub.clone(),
+            PARENT.to_string(),
+            SessionWiring {
+                model: cfg.model.clone(),
+                dialect: "qwen".into(),
+                endpoint: "http://127.0.0.1:1".into(),
+                workspace: cfg.workspace.display().to_string(),
+            },
+            None,
+        )
+        .expect("the parent is in the registry");
+    let parent = Harness::open_with_registry(parts, cfg.clone(), hub, None, None, registry)
+        .expect("the parent opens");
+    let started = call(
+        &parent,
+        "task_start",
+        serde_json::json!({"prompt": "build the thing", "slug": slug, "base": base}),
+    );
+    assert!(
+        matches!(
+            started.outcome,
+            letibot_transcript::ToolOutcome::Backgrounded { .. }
+        ),
+        "task_start did not start a child: {:?} {}",
+        started.outcome,
+        started.payload
+    );
+    let path = worktree_path(&cfg.workspace.display().to_string(), slug);
+    (parent, path)
+}
+
+/// A `task_start` child of a checkout whose HEAD is on a side branch is cut from the repository's
+/// queue target; `base: head` is the opt-in that follows that checkout.
+#[test]
+fn a_task_start_child_is_cut_from_the_target_not_a_side_branch() {
+    let dir = Scratch::new("task-target", false);
+    let repo = dir.repo();
+    let main_sha = git(&repo, &["rev-parse", "HEAD"]).trim().to_string();
+    git(&repo, &["checkout", "-q", "-b", "side"]);
+    std::fs::write(repo.join("side.txt"), "side\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "side"]);
+    let side_sha = git(&repo, &["rev-parse", "HEAD"]).trim().to_string();
+    assert_ne!(main_sha, side_sha, "the checkout's HEAD is a side branch");
+    let cfg = config(&repo, PARENT);
+    let parts = parts_for(&cfg);
+    let (parent, path) = start_a_child(&parts, &cfg, "from-target");
+    assert_eq!(
+        git(Path::new(&path), &["rev-parse", "HEAD"]).trim(),
+        main_sha,
+        "the child's branch starts at the target, not the side branch"
+    );
+    let _ = parent.stop_children(letibot_tools::builtins::task::StopBy::Parent);
+    assert!(parent.wait_for_children(std::time::Duration::from_secs(30)));
+
+    let (parent, path) = start_a_child_at(&parts, &cfg, "from-head", "head");
+    assert_eq!(
+        git(Path::new(&path), &["rev-parse", "HEAD"]).trim(),
+        side_sha,
+        "base: head follows the checkout's HEAD"
+    );
+    let _ = parent.stop_children(letibot_tools::builtins::task::StopBy::Parent);
+    assert!(parent.wait_for_children(std::time::Duration::from_secs(30)));
+}
+
 /// A parent session seated in `cfg.workspace`, with the session registry its children land in.
 fn parent_harness(parts: &Parts, cfg: &Config) -> Harness {
     let registry = Registry::new();

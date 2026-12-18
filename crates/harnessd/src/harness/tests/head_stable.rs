@@ -9,7 +9,8 @@ use super::*;
 /// stray per-session string in the head cannot pass unnoticed.
 /// R603: the `working` section gained the ask-don't-dig rule for an unsettled operator referent.
 /// R606: the room tool's head schema now names the one printed handle (`room_who`, `name@box`).
-const HEAD_SHA256_PIN: &str = "c5e554c350acad4261f21db31b688883f0cbad6efcf73dda781a9af5ce6da430";
+/// R613: `task_start`'s `base` now defaults to the repository's queue target, not HEAD.
+const HEAD_SHA256_PIN: &str = "dfc0f6fc1a73518e0f658dc3f60e423b91bfe1b68355ab22eebc25fd126b433b";
 
 struct Dir(std::path::PathBuf);
 

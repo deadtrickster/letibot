@@ -107,12 +107,40 @@ pub struct Place {
 /// `source` is the worktree the caller NAMED, which may be a linked worktree ahead of `repo`.
 /// The caller writes the owner ROW first: a row with no resource is harmless, a resource with no
 /// row is the leak this package exists to stop (d.2).
+///
+/// This is the explicit-HEAD cut (`base: head`); a caller that wants the repository's queue
+/// target resolves the commit first and calls [`make_from`].
 pub fn make(
     places: &Places,
     owner: &str,
     repo: &Path,
     package: &str,
     source: &Path,
+) -> Result<Place, String> {
+    let base = match git::head_of(source) {
+        Ok(sha) => sha,
+        Err(why) => {
+            return Err(format!(
+                "a package is cut from the HEAD of the worktree it is named on, and that HEAD \
+                 cannot be read: {why}. Cutting it from {}'s HEAD instead would start it on \
+                 commits the caller did not name, so nothing was made",
+                repo.display()
+            ));
+        }
+    };
+    make_from(places, owner, repo, package, &base, "HEAD")
+}
+
+/// Create the same worktree and branch cut from `base` (a commit `base_from` names) rather than
+/// from `source`'s HEAD: the package default is the repository's queue target, not whatever
+/// checkout happens to be open.
+pub fn make_from(
+    places: &Places,
+    owner: &str,
+    repo: &Path,
+    package: &str,
+    base: &str,
+    base_from: &str,
 ) -> Result<Place, String> {
     if !archive::is_repo(repo) {
         return Err(format!("{} is not a git checkout", repo.display()));
@@ -147,20 +175,6 @@ pub fn make(
             path.display()
         ));
     }
-    // The base is the HEAD of the worktree the caller named, never `repo`'s own: a package
-    // pointed at a stack worktree builds on that stack, and cutting from the main checkout
-    // instead starts its branch behind the work it was asked to continue.
-    let base = match git::head_of(source) {
-        Ok(sha) => sha,
-        Err(why) => {
-            return Err(format!(
-                "a package is cut from the HEAD of the worktree it is named on, and that HEAD \
-                 cannot be read: {why}. Cutting it from {}'s HEAD instead would start it on \
-                 commits the caller did not name, so nothing was made",
-                repo.display()
-            ));
-        }
-    };
     git(
         repo,
         &[
@@ -170,9 +184,10 @@ pub fn make(
             "-b",
             &branch,
             &path.to_string_lossy(),
-            &base,
+            base,
         ],
-    )?;
+    )
+    .map_err(|e| format!("the worktree could not be cut from `{base_from}`: {e}"))?;
     if let Err(why) = stamp(repo, &path, &branch, owner) {
         // A worktree with no stamp is one the next pass cannot prove: take it back rather than
         // leave a resource nobody can attribute.

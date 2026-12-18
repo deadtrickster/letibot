@@ -501,6 +501,22 @@ impl Bridge {
         vm: Option<bool>,
         package: Option<&str>,
     ) -> Result<Value, String> {
+        self.start_with_base(worktree, brief, model, mode, host, vm, package, None)
+    }
+
+    /// [`Bridge::start`] with the package's `base` argument: `target` (default), `head`, or a ref.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_with_base(
+        &self,
+        worktree: &str,
+        brief: &str,
+        model: Option<&str>,
+        mode: &str,
+        host: Option<&str>,
+        vm: Option<bool>,
+        package: Option<&str>,
+        base: Option<&str>,
+    ) -> Result<Value, String> {
         crate::exe_stamp::refuse_if_replaced()?;
         if brief.trim().is_empty() {
             return Err("`brief` is empty: a session with no brief runs no turn".into());
@@ -531,7 +547,7 @@ impl Bridge {
         // and its root are written before anything exists to leak, and the session is opened on
         // the id already written down.
         let prepared = match package {
-            Some(name) => Some(self.package_worktree(worktree, name)?),
+            Some(name) => Some(self.package_worktree(worktree, name, base)?),
             None => None,
         };
         let worktree = match &prepared {
@@ -659,6 +675,11 @@ impl Bridge {
             // move: the model, the store and the gate are this box's.
             "tools_run": tools_run(h.placement.as_ref()),
         });
+        // A package's cut: the commit its branch started at, and where that commit came from.
+        if let Some(p) = prepared {
+            answer["base_sha"] = json!(p.base_sha);
+            answer["base_from"] = json!(p.base_from);
+        }
         // A placement this machine could not give is a WARNING and not a failure: the session is
         // up and its brief is running, and what a reader is owed is which fact put it on the host.
         let mut warnings: Vec<Value> = Vec::new();
@@ -771,7 +792,12 @@ impl Bridge {
     /// A package's own worktree, row first: the owner row and root, then branch `pk/<sid8>/<name>`
     /// and the tree, stamped with both. The id is minted here because all three are named by it and
     /// exist before the session does.
-    fn package_worktree(&self, source: &str, name: &str) -> Result<Prepared, String> {
+    fn package_worktree(
+        &self,
+        source: &str,
+        name: &str,
+        base: Option<&str>,
+    ) -> Result<Prepared, String> {
         use letibot_tokencore::store::OwnerKind;
         let repo = letibot_tools::git::repo_of_worktree(Path::new(source)).ok_or_else(|| {
             format!(
@@ -779,6 +805,9 @@ impl Bridge {
                  not in one"
             )
         })?;
+        // The cut is the repository's queue target (default), the folder's HEAD, or a named ref.
+        // Resolved before the owner row: a base that cannot be read leaves nothing behind.
+        let cut = letibot_harnessd::mergequeue::base::resolve(&repo, Path::new(source), base)?;
         let store_at = crate::holds::store_of(self)?;
         let store = crate::store::open(&store_at, "owner", Some(&repo))
             .map_err(|e| format!("a package is recorded before it exists, and {e}"))?;
@@ -797,14 +826,8 @@ impl Bridge {
         // this whole lifecycle exists to stop.
         letibot_tools::lifecycle::register(&store, &places, &row)
             .map_err(|e| format!("no root for {id}: {e}"))?;
-        // The base is the HEAD of the worktree the caller NAMED, not the main checkout's: a package
-        // pointed at a stack worktree continues that stack (lead 74).
-        let made = match letibot_tools::lifecycle::make_worktree(
-            &places,
-            &id,
-            &repo,
-            name,
-            Path::new(source),
+        let made = match letibot_tools::lifecycle::make_worktree_from(
+            &places, &id, &repo, name, &cut.sha, &cut.from,
         ) {
             Ok(made) => made,
             Err(why) => {
@@ -823,6 +846,8 @@ impl Bridge {
             id,
             name: letibot_tools::lifecycle::package_dir(name)?,
             path: made.path,
+            base_sha: cut.sha,
+            base_from: cut.from,
         })
     }
 
@@ -2303,7 +2328,8 @@ pub fn list() -> Value {
                     "model": { "type": "string", "description": "What answers this session's turns: a provider name (`deepseek`, `glm`, `grok`), `provider/model`, or a local model alias. Omitted: the daemon's choice." },
                     "mode": { "type": "string", "description": "The approval point. Default `writes-allowed`." },
                     "host": { "type": "string", "description": "A machine from `hosts.toml` (or the `hosts` tool), where this session's tools run. Omitted: on this box." },
-                    "package": { "type": "string", "description": "A name: make this a package, a worktree of that repository on its own branch, cut from the HEAD of `worktree`. Omitted: run in `worktree` as it is." },
+                    "package": { "type": "string", "description": "A name: make this a package, a worktree of that repository on its own branch, cut from the repository's queue target (default), the HEAD of `worktree` (`base: head`), or `base`'s ref. Omitted: run in `worktree` as it is." },
+                    "base": { "type": "string", "description": "For `package`: where the branch is cut from - `target` (default, the repository's queue target: `origin/<target>` after a fetch, else the local branch), `head` (the HEAD of `worktree`), or a ref." },
                     "vm": { "type": "boolean", "description": "Run this session's tools inside a firecode VM. Omitted: `[seat] default`, which is a VM for a session with no head; `false` runs them on this box (or on `host`), and a machine that cannot start a VM falls back to this box with a warning saying why." }
                 },
                 "required": ["worktree", "brief"]
@@ -2719,6 +2745,8 @@ struct Prepared {
     id: String,
     name: String,
     path: std::path::PathBuf,
+    base_sha: String,
+    base_from: String,
 }
 
 /// What a line that reaches `leticode_send` is: a command to run, a command not to run, or the
@@ -2870,7 +2898,8 @@ pub fn call(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, String> 
             let host = arg_opt_str(args, "host")?;
             let vm = arg_opt_bool(args, "vm")?;
             let package = arg_opt_str(args, "package")?;
-            bridge.start(
+            let base = arg_opt_str(args, "base")?;
+            bridge.start_with_base(
                 &worktree,
                 &brief,
                 model.as_deref(),
@@ -2878,6 +2907,7 @@ pub fn call(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, String> 
                 host.as_deref(),
                 vm,
                 package.as_deref(),
+                base.as_deref(),
             )
         }
         "leticode_attach" => {
