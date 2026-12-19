@@ -1772,6 +1772,139 @@ fn a_childs_deny_list_narrows_the_point_it_inherits() {
     let _ = std::fs::remove_dir_all(&dir.0);
 }
 
+/// The seat that starts a session it owns may set `allow-all` at start, with no head: the parent
+/// edge is this seat's own conversation (`cc-r625`), and the session has not been prompted yet.
+#[test]
+fn a_seat_sets_allow_all_at_the_start_of_the_session_it_owns() {
+    let dir = Scratch::new("mode-owned-start");
+    let (parts, mut cfg, registry, path) = daemon_at(&dir, Mode::WRITES_ALLOWED);
+    cfg.seat = crate::config::Seat::Coder;
+    let ws = cfg.workspace.display().to_string();
+    registry
+        .create_under(
+            "s-owned",
+            "",
+            letibot_sessionlog::registry::SessionWiring {
+                model: cfg.model.clone(),
+                dialect: "qwen".into(),
+                endpoint: "127.0.0.1:1".into(),
+                workspace: ws,
+            },
+            Some("cc-r625".into()),
+        )
+        .expect("the session entry");
+    let mut sessions = crate::sessions::Sessions::open_first(&parts, cfg, registry)
+        .expect("the daemon opens its first session");
+    sessions.open("s-owned").expect("the owned session opens");
+    let h = sessions.held("s-owned").expect("held");
+
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r1", "lab2x1/cc-r625")
+        .expect("the seat that owns the session sets its starting point");
+    assert_eq!(h.config().mode, Mode::ALLOW_ALL_HERE, "the point moved");
+    assert!(
+        h.mode_confirm.is_none(),
+        "no question was left open for a person"
+    );
+    assert!(
+        warnings(&h.hub, "mode_set")
+            .iter()
+            .any(|w| w.contains("started this session at `allow-all`")),
+        "the log names the start: {:?}",
+        warnings(&h.hub, "mode_set")
+    );
+    let rows = crate::modes::ModeStore::load(&path);
+    assert_eq!(
+        rows.session("s-owned").map(|(m, _)| m),
+        Some(Mode::ALLOW_ALL),
+        "the session's own row records it"
+    );
+    let store = letibot_tokencore::Store::open(&path).expect("the store opens");
+    assert!(
+        store
+            .session_allow_all_confirmed("s-owned")
+            .expect("a read")
+            .is_some(),
+        "and stamps the confirm so a later restore needs no head"
+    );
+}
+
+/// Bug 2: `leticode_mode allow-all` on the session this seat started must not ask a head, even
+/// before the bridge's own `starter` row landed, because the parent edge names this seat and the
+/// start recorded the confirm.
+#[test]
+fn a_session_owned_by_its_parent_edge_restores_allow_all_without_a_head() {
+    let dir = Scratch::new("mode-owned-restore");
+    let (parts, mut cfg, registry, _path) = daemon_at(&dir, Mode::WRITES_ALLOWED);
+    cfg.seat = crate::config::Seat::Coder;
+    let ws = cfg.workspace.display().to_string();
+    registry
+        .create_under(
+            "s-owned",
+            "",
+            letibot_sessionlog::registry::SessionWiring {
+                model: cfg.model.clone(),
+                dialect: "qwen".into(),
+                endpoint: "127.0.0.1:1".into(),
+                workspace: ws,
+            },
+            Some("cc-r625".into()),
+        )
+        .expect("the session entry");
+    let mut sessions = crate::sessions::Sessions::open_first(&parts, cfg, registry)
+        .expect("the daemon opens its first session");
+    sessions.open("s-owned").expect("the owned session opens");
+    let h = sessions.held("s-owned").expect("held");
+    let seat = "lab2x1/cc-r625";
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r1", seat)
+        .expect("the owned start");
+    h.ask_mode_confirm("read-only", "head-bridge", "bridge", "r2", seat)
+        .expect("a narrowing asks nobody");
+    assert_eq!(h.config().mode, Mode::READ_ONLY);
+
+    h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r3", seat)
+        .expect("the owning seat puts its start point back with no head");
+    assert_eq!(h.config().mode, Mode::ALLOW_ALL_HERE, "the point is back");
+    assert!(
+        h.mode_confirm.is_none(),
+        "no card was put in front of anybody"
+    );
+    assert!(
+        !warnings(&h.hub, "mode_restored").is_empty(),
+        "the log names the restore: {:?}",
+        warnings(&h.hub, "mode_restored")
+    );
+}
+
+/// Bug 3: a session closing cancels a pending mode confirmation, so its card comes down and the
+/// ask never holds the close up.
+#[test]
+fn closing_a_session_cancels_a_pending_mode_confirmation() {
+    let dir = Scratch::new("mode-close-cancels");
+    let (parts, cfg, registry, _path) = daemon_at(&dir, Mode::ALWAYS_ASK);
+    let mut sessions = crate::sessions::Sessions::open_first(&parts, cfg, registry)
+        .expect("the daemon opens its first session");
+    let hub = {
+        let h = sessions.held("s-first").expect("held");
+        let hub = h.hub.clone();
+        let _person = deciding_head(h);
+        h.ask_mode_confirm("allow-all", "head-bridge", "bridge", "r1", "")
+            .expect("a person's head is there to answer");
+        assert!(h.mode_confirm.is_some(), "the ask is open");
+        hub
+    };
+    sessions.close(
+        "s-first",
+        letibot_tools::builtins::task::StopBy::DaemonClose,
+    );
+    assert!(
+        warnings(&hub, "mode_withdrawn")
+            .iter()
+            .any(|w| w.contains("session closed")),
+        "the pending confirmation was not cancelled on close: {:?}",
+        warnings(&hub, "mode_withdrawn")
+    );
+}
+
 /// The vouched move's claim about CONFINEMENT is the substrate's, so it is pinned against what this
 /// box built and not against the operating system: a session that opened at a narrower point keeps
 /// the boundary it opened with through the move, and the sentence used to say "nothing confines

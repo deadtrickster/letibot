@@ -732,8 +732,26 @@ impl Bridge {
             }
         }
         // Before the brief, so the first tool call already runs at the point the caller
-        // asked for: `Mode` is queued like a prompt and takes effect from the next call.
-        if let Err(why) = h.set_mode(mode) {
+        // asked for: the daemon's own request is applied before any prompt runs. A session this
+        // call started in a running daemon is owned by this seat (its parent edge is this seat's
+        // conversation), so the daemon may set its mode at start - including the literal
+        // `allow-all` - without a head. The seat claim rides `ModeConfirm`; a VM or a remote
+        // worker still opening takes it queued behind the model and ahead of the brief.
+        let seat = self.seat_id();
+        let set = if d.started || placement.is_vm() {
+            h.set_mode(mode)
+        } else if placement.host().is_some() {
+            h.queue_mode_ask(mode, &seat)
+        } else {
+            h.ask_mode(mode, MODE_PATIENCE, &seat).and_then(|settled| {
+                if settled.applied {
+                    Ok(())
+                } else {
+                    Err(settled.said)
+                }
+            })
+        };
+        if let Err(why) = set {
             // Held and briefless, as for the model: the daemon's own point may be wider.
             self.hold(&h);
             return Err(format!(

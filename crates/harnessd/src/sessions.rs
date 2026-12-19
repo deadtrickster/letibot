@@ -3803,8 +3803,13 @@ impl<'a> Sessions<'a> {
         if let Some(h) = held.as_mut() {
             h.lifecycle("close", Default::default());
         }
-        let said = match &held {
+        let said = match &mut held {
             Some(h) => {
+                // A pending mode confirmation is a card somebody may still answer, and a stop must
+                // not wait behind it: cancel it so the card comes down and the ask settles.
+                h.cancel_mode_confirm(
+                    "the session closed, so the question was taken back and nothing changed",
+                );
                 // The door's own cause, which the close carried: a person closing this session is
                 // not the daemon letting go of it, and each child's row keeps the word - a child a
                 // person closed is not brought back, while one the daemon closed is.

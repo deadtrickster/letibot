@@ -627,6 +627,9 @@ pub struct State {
     /// How the mode confirmations this head asked for ended, by the `client_request_id`
     /// they were asked with. Bounded by [`SETTLED_KEEP`].
     pub mode_settled: Vec<(String, ModeSettled)>,
+    /// The mode confirmations this head asked for and has not heard back about: `stop` takes
+    /// them back before closing, so a pending card never holds a stop up.
+    pub mode_asks: Vec<String>,
     /// Request ids of `CloseSession` frames the daemon has acked as done.
     pub close_acks: Vec<String>,
     /// The daemon's word on the last few frames that carried a `client_request_id`, newest last
@@ -1101,6 +1104,7 @@ impl State {
                 if let Some(on) = client_request_id.strip_prefix("peek:") {
                     self.peek_error = Some((on.to_string(), reason.clone()));
                 }
+                self.mode_asks.retain(|a| a != &client_request_id);
                 self.rejection = Some(reason.clone());
                 self.refused = Some((client_request_id.clone(), reason.clone()));
                 self.heard(client_request_id, Word::Refused(reason));
@@ -1126,6 +1130,7 @@ impl State {
                 said,
                 ..
             } => {
+                self.mode_asks.retain(|a| a != &client_request_id);
                 if !client_request_id.is_empty() {
                     // Bounded: a session that has been asked a dozen times is a dozen answers a
                     // caller has already collected, and a head lives for the package.
@@ -2051,6 +2056,7 @@ impl Head {
             peeks: g.peeks,
             peek_error: None,
             mode_settled: Vec::new(),
+            mode_asks: Vec::new(),
             close_acks: Vec::new(),
             // Nor these: the one verb that reads a frame's word reads it off the live state.
             words: Vec::new(),
@@ -2406,6 +2412,23 @@ impl Head {
             .stopped = true;
         let id = {
             let mut c = self.said_client()?;
+            // A pending mode confirmation is cancelled first: a stop must never wait behind a
+            // card nobody has answered, and the ask the card belongs to is taken back.
+            let pending: Vec<String> = {
+                let g = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                g.mode_asks.clone()
+            };
+            for ask in &pending {
+                let _ = c.mode_withdraw(0, ask);
+            }
+            if !pending.is_empty() {
+                self.shared
+                    .state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .mode_asks
+                    .clear();
+            }
             let who = c.identity().to_string();
             c.interrupt(0, "the bridge was asked to stop this session")
                 .map_err(|e| e.to_string())?;
@@ -2451,7 +2474,9 @@ impl Head {
                     Err(e) => Err(e.to_string()),
                 };
             }
-            if let Some(why) = &g.rejection {
+            if let Some((on, why)) = &g.refused
+                && on == &id
+            {
                 return Err(format!("the daemon refused the close: {why}"));
             }
             // The hub closes with the session and the daemon ends this connection with a `Bye`,
@@ -2776,19 +2801,35 @@ impl Head {
             // bridge must never be the head that loses a race to a person's typing.
             c.mode_confirm(0, name, seat).map_err(|e| e.to_string())?
         };
+        self.shared
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .mode_asks
+            .push(id.clone());
         let deadline = Instant::now() + patience;
         loop {
-            let g = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some((_, settled)) = g.mode_settled.iter().find(|(on, _)| on == &id) {
-                return Ok(settled.clone());
+            let mut g = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+            let settled = g
+                .mode_settled
+                .iter()
+                .find(|(on, _)| on == &id)
+                .map(|(_, s)| s.clone());
+            if let Some(settled) = settled {
+                g.mode_asks.retain(|a| a != &id);
+                return Ok(settled);
             }
             // A refusal of THIS ask is the answer. The daemon writes a `Rejected` on this
             // connection when nobody is attached to ask, and the sentence names the command that
             // opens a head - the caller's next move - so it is returned as itself.
-            if let Some((on, why)) = &g.refused
-                && on == &id
-            {
-                return Err(why.clone());
+            let refused = g
+                .refused
+                .as_ref()
+                .filter(|(on, _)| on == &id)
+                .map(|(_, why)| why.clone());
+            if let Some(why) = refused {
+                g.mode_asks.retain(|a| a != &id);
+                return Err(why);
             }
             if let Some(why) = &g.closed {
                 return Err(format!("the daemon closed this connection: {why}"));
@@ -2809,12 +2850,36 @@ impl Head {
         // nothing. Left open, the ask was settled by the next call this tool made - with
         // `answer: nobody`, which is what a retry read back as applied. Best effort: a connection
         // the daemon already closed has nothing to take back.
+        self.shared
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .mode_asks
+            .retain(|a| a != &id);
         let _ = self.said_client()?.mode_withdraw(0, &id);
         Err(format!(
             "the `{name}` confirmation was put in front of the session's heads and nobody \
              answered within {patience:?}. Nothing was changed, and the question is taken back: \
              asking again is a new question, and an answer on this one settles nothing"
         ))
+    }
+
+    /// Send a mode confirmation for a session whose worker is still opening, without waiting:
+    /// the daemon takes it in arrival order behind the model and ahead of the brief. `stop`
+    /// takes it back if it is still pending when the session is closed.
+    pub fn queue_mode_ask(&self, name: &str, seat: &str) -> Result<(), String> {
+        self.may_write()?;
+        let id = {
+            let mut c = self.said_client()?;
+            c.mode_confirm(0, name, seat).map_err(|e| e.to_string())?
+        };
+        self.shared
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .mode_asks
+            .push(id);
+        Ok(())
     }
 
     /// The sentence a watching head answers every verb with, and `Ok` for a head that holds

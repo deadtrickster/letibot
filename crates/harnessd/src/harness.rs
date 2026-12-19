@@ -1430,11 +1430,11 @@ impl Harness {
     }
 
     /// The instant the operator confirmed `allow-all` on THIS session, when `from_seat` is the seat
-    /// that started it and the point asked for is `allow-all` (R418). Two facts, both read out of the
-    /// store and neither out of the claim: the session's row names this seat as its starter, and a
-    /// confirm is on record for THIS session - the durable stamp that outlives the point, or the
-    /// answer still standing beside the session's own row for a confirm given before that column
-    /// existed.
+    /// that owns it and the point asked for is `allow-all` (R418). Two facts, both read out of the
+    /// store and neither out of the claim: the session's row names this seat as its starter or
+    /// hangs off its own conversation by the parent edge, and a confirm is on record for THIS
+    /// session - the durable stamp that outlives the point, or the answer still standing beside the
+    /// session's own row for a confirm given before that column existed.
     ///
     /// A bridge lying about its seat gains nothing: the claim is only a key into the store's own
     /// rows, and a wrong key answers `None`. So does a session never confirmed, a seat that did not
@@ -1449,11 +1449,10 @@ impl Harness {
             return None;
         }
         let store = self.store()?;
-        let session = self.cfg.session_id.as_str();
-        let starter = store.session_starter(session).ok().flatten()?;
-        if starter != from_seat {
+        if !self.seat_owns(store, from_seat) {
             return None;
         }
+        let session = self.cfg.session_id.as_str();
         let stamped = self
             .mode_store
             .read()
@@ -1472,13 +1471,63 @@ impl Harness {
             .and_then(|(_, when, _)| when)
     }
 
+    /// Whether `seat` owns this session: its recorded starter, or the seat whose local half is on
+    /// the parent edge, walked up so a child of an owned session belongs to the same seat.
+    fn seat_owns(&self, store: &Store, seat: &str) -> bool {
+        let trace = |id: &str| -> crate::slash::SessionTrace {
+            (
+                store.session_starter(id).ok().flatten(),
+                store.session_parent(id).ok().flatten().flatten(),
+            )
+        };
+        crate::slash::seat_owns_session(&self.cfg.session_id, seat, &trace)
+    }
+
+    /// Whether `seat` owns this session by the parent edge alone: the trace a bridge's
+    /// `leticode_start` writes at creation, before its starter row lands.
+    fn seat_parent_owns(&self, store: &Store, seat: &str) -> bool {
+        let trace = |id: &str| -> crate::slash::SessionTrace {
+            (
+                store.session_starter(id).ok().flatten(),
+                store.session_parent(id).ok().flatten().flatten(),
+            )
+        };
+        crate::slash::seat_parent_owns(&self.cfg.session_id, seat, &trace)
+    }
+
+    /// Whether no prompt has reached this session yet: only the prompt's own system rows and the
+    /// wire's markers are there, so the seat that started it is still choosing the point it opens at.
+    fn before_first_prompt(&self) -> bool {
+        self.items().iter().all(|i| {
+            matches!(
+                i,
+                TranscriptItem::System { .. }
+                    | TranscriptItem::SegmentMark { .. }
+                    | TranscriptItem::Offer { .. }
+            )
+        })
+    }
+
+    /// Whether no point has been CHOSEN for this session yet: a session still at its start has no
+    /// own row, or only the inherited record its open wrote beside its parent edge.
+    fn no_recorded_point(&self) -> bool {
+        let store = self.mode_store.read().unwrap_or_else(|e| e.into_inner());
+        if store.session_row(&self.cfg.session_id).0.is_none() {
+            return true;
+        }
+        store
+            .point_from(&self.cfg.session_id)
+            .is_some_and(|from| crate::modes::was_inherited(&from))
+    }
+
     /// A head ASKS for the point that needs a person: the confirmation is pushed to the session's other
     /// deciding heads, and the point moves only when one says yes. A point nobody has to approve is
     /// applied here; with no other head the caller gets the refusal naming `leticode --session`.
     ///
     /// `from_seat` is who is asking, in the seat's own spelling, empty for a head that is not a seat.
-    /// It is the key into one exception (R418): the seat that STARTED this session may put back an
-    /// `allow-all` the operator confirmed on it before. Nothing else about this door reads it.
+    /// It is the key into two exceptions: the seat that started an owned session may set its
+    /// literal `allow-all` at start (before any prompt or recorded point), and (R418) it may put
+    /// back an `allow-all` the operator confirmed on it before. Nothing else about this door reads it.
     pub fn ask_mode_confirm(
         &mut self,
         name: &str,
@@ -1514,6 +1563,55 @@ impl Harness {
                         "mode_unconfirmed",
                         format!(
                             "`{}` was asked for and could not be applied: {why}",
+                            mode.name
+                        ),
+                    );
+                    (false, why)
+                }
+            };
+            self.hub
+                .push_frame(letibot_sessionlog::protocol::ServerFrame::ModeSettled {
+                    session_id: session,
+                    req_id,
+                    client_request_id: client_request_id.to_string(),
+                    name: if applied.0 {
+                        self.cfg.mode.name.to_string()
+                    } else {
+                        mode.name.to_string()
+                    },
+                    applied: applied.0,
+                    answer: "nobody".into(),
+                    said: applied.1,
+                });
+            return Ok(());
+        }
+        // The seat that started a session it owns may set its mode at start: the point a
+        // package's daemon is given on its command line, applied as this session's own. Only the
+        // literal `allow-all`, only before any prompt has run or any point is recorded, and only
+        // when the asking seat owns the session by its parent edge (children included).
+        if mode.name == letibot_tools::mode::Mode::ALLOW_ALL.name
+            && self.before_first_prompt()
+            && self.no_recorded_point()
+            && self
+                .store()
+                .is_some_and(|store| self.seat_parent_owns(store, from_seat))
+        {
+            let applied = match self.move_session_point(mode, true) {
+                Ok(said) => {
+                    self.warn_mode(
+                        "mode_set",
+                        format!(
+                            "{said}. {} started this session at `{}`",
+                            from_identity, mode.name
+                        ),
+                    );
+                    (true, said)
+                }
+                Err(why) => {
+                    self.warn_mode(
+                        "mode_unconfirmed",
+                        format!(
+                            "`{}` was asked for at the session's start and could not be applied: {why}",
                             mode.name
                         ),
                     );
@@ -1769,6 +1867,24 @@ impl Harness {
             ),
         );
         Ok(())
+    }
+
+    /// Close an open confirmation because the session is closing: the card comes down and an
+    /// answer arriving on it later settles nothing. A stop is never blocked by a pending ask.
+    pub(crate) fn cancel_mode_confirm(&mut self, why: &str) {
+        let Some(open) = self.mode_confirm.take() else {
+            return;
+        };
+        let named = open.name.clone();
+        self.settle_mode_confirm(&open, &named, false, "withdrawn", why.to_string());
+        self.warn_mode(
+            "mode_withdrawn",
+            format!(
+                "`{}` was still waiting for a confirmation when the session closed: the question \
+                 is taken back and the approval point did not move",
+                open.name
+            ),
+        );
     }
 
     /// How a confirmation ended, to every head, in one frame. `name` is the point now in force and not

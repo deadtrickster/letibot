@@ -1544,3 +1544,152 @@ fn an_armed_wait_ends_on_a_turn_boundary_and_not_on_the_job_clearing() {
         "a turn that ended before this wait parked is not the one it is waiting for"
     );
 }
+
+/// Bug 3: a stale rejection from an earlier failed mode ask must not refuse a stop, and a mode
+/// confirmation this head is still waiting on is taken back before the close is sent.
+#[test]
+fn a_stop_ignores_an_earlier_refusal_and_withdraws_a_pending_mode_ask() {
+    use std::io::{BufRead, BufReader, Write};
+    let socket = letibot_sessionlog::testing::scratch_root()
+        .join(format!("bridge-stop-mode-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&socket);
+    let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind");
+    let frames: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>> = Default::default();
+    let pending: std::sync::Arc<std::sync::Mutex<Option<String>>> = Default::default();
+    {
+        let frames = frames.clone();
+        let pending = pending.clone();
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            let mut writer = stream;
+            let mut line = String::new();
+            let _ = reader.read_line(&mut line);
+            let hello = ServerFrame::Hello {
+                protocol_version: letibot_sessionlog::protocol::PROTOCOL_VERSION,
+                session_id: "s".into(),
+                head_id: "h1".into(),
+                dropped: 0,
+                snapshot: Some(Box::new(
+                    letibot_sessionlog::view::SessionView::new(
+                        "s",
+                        letibot_sessionlog::view::ViewBounds::default(),
+                    )
+                    .snapshot(0, 0),
+                )),
+                resumed_from: None,
+                scrubbed: Default::default(),
+                wiring: Default::default(),
+                sessions: Vec::new(),
+            };
+            let _ = writeln!(writer, "{}", serde_json::to_string(&hello).expect("json"));
+            let mut asks = 0;
+            loop {
+                line.clear();
+                if !reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+                    return;
+                }
+                let v: serde_json::Value = serde_json::from_str(line.trim()).unwrap_or_default();
+                frames.lock().unwrap().push(v.clone());
+                match v["frame"].as_str().unwrap_or_default() {
+                    "mode_confirm" => {
+                        asks += 1;
+                        let id = v["client_request_id"].as_str().unwrap_or("").to_string();
+                        if asks == 1 {
+                            let rejected = ServerFrame::Rejected {
+                                client_request_id: id,
+                                reason: "no head to confirm on: `allow-all` needs the operator's \
+                                         confirmation in a head"
+                                    .into(),
+                                expected_seq: 0,
+                                actual_seq: 0,
+                            };
+                            let _ = writeln!(
+                                writer,
+                                "{}",
+                                serde_json::to_string(&rejected).expect("json")
+                            );
+                        } else {
+                            *pending.lock().unwrap() = Some(id);
+                        }
+                    }
+                    "close_session" => {
+                        let id = v["client_request_id"].as_str().unwrap_or("").to_string();
+                        let accepted = ServerFrame::Accepted {
+                            client_request_id: id,
+                            seq: 1,
+                            note: letibot_sessionlog::protocol::NOTE_SESSION_CLOSED.into(),
+                        };
+                        let _ = writeln!(
+                            writer,
+                            "{}",
+                            serde_json::to_string(&accepted).expect("json")
+                        );
+                        let bye = ServerFrame::Bye {
+                            reason: "closed".into(),
+                        };
+                        let _ = writeln!(writer, "{}", serde_json::to_string(&bye).expect("json"));
+                    }
+                    _ => {}
+                }
+            }
+        });
+    }
+    let d = crate::daemon::Daemon {
+        workspace: socket.clone(),
+        key: "k".into(),
+        socket,
+        log: Default::default(),
+        store: Default::default(),
+        placement: None,
+        started: false,
+    };
+    let h = Head::attach(&d, "s").expect("attach");
+    h.queue_mode_ask("allow-all", "lab2x1/cc-stop")
+        .expect("ask");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while h.shared.state.lock().unwrap().rejection.is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "the fake daemon refused the first ask"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    h.queue_mode_ask("allow-all", "lab2x1/cc-stop")
+        .expect("second ask");
+    let pending_id = {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(id) = pending.lock().unwrap().clone() {
+                break id;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the fake daemon read the second ask"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    h.stop_within(Duration::from_secs(10))
+        .expect("the stale refusal does not refuse the close, and the pending card is withdrawn");
+    let seen = frames.lock().unwrap().clone();
+    let positions = |name: &str| -> Vec<usize> {
+        seen.iter()
+            .enumerate()
+            .filter(|(_, v)| v["frame"].as_str() == Some(name))
+            .map(|(i, _)| i)
+            .collect()
+    };
+    assert!(
+        seen.iter().any(
+            |v| v["frame"] == "mode_withdraw" && v["ask"].as_str() == Some(pending_id.as_str())
+        ),
+        "the pending mode confirmation was not taken back: {seen:?}"
+    );
+    let withdraw = positions("mode_withdraw")[0];
+    let close = positions("close_session")[0];
+    assert!(
+        withdraw < close,
+        "the take-back went before the close: {seen:?}"
+    );
+}

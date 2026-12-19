@@ -438,6 +438,58 @@ pub fn reopen_claim(
     })
 }
 
+/// Whether `named` is the seat that owns `session`: its starter, or the seat whose local half
+/// is on the parent edge, walked up so a child of that seat's session belongs to it too. The
+/// same two traces [`reopen_claim`] reads, without the refusal sentence.
+pub fn seat_owns_session(session: &str, named: &str, trace: &dyn Fn(&str) -> SessionTrace) -> bool {
+    if named.is_empty() {
+        return false;
+    }
+    let local = letibot_room::SeatId::parse(named).map(|id| id.local);
+    let mut here = session.to_string();
+    for _ in 0..STARTER_WALK {
+        let (starter, parent) = trace(&here);
+        if starter.as_deref() == Some(named) {
+            return true;
+        }
+        if local
+            .as_deref()
+            .is_some_and(|l| parent.as_deref() == Some(l))
+        {
+            return true;
+        }
+        match parent {
+            Some(parent) if parent != here => here = parent,
+            _ => break,
+        }
+    }
+    false
+}
+
+/// Whether `session` hangs off `named`'s own conversation by the parent edge, walked up so a
+/// child of that seat's session belongs to the same seat. The parent edge is what a bridge's
+/// `leticode_start` supplies before anything is written; its own starter row lands seconds later.
+pub fn seat_parent_owns(session: &str, named: &str, trace: &dyn Fn(&str) -> SessionTrace) -> bool {
+    if named.is_empty() {
+        return false;
+    }
+    let Some(local) = letibot_room::SeatId::parse(named).map(|id| id.local) else {
+        return false;
+    };
+    let mut here = session.to_string();
+    for _ in 0..STARTER_WALK {
+        let (_, parent) = trace(&here);
+        if parent.as_deref() == Some(local.as_str()) {
+            return true;
+        }
+        match parent {
+            Some(parent) if parent != here => here = parent,
+            _ => break,
+        }
+    }
+    false
+}
+
 /// `PROVIDER[/MODEL]`, split - the one spelling of a model name in this tree. A function
 /// rather than two `split_once('/')`s because the two callers must not disagree about what
 /// `deepseek/deepseek-flash` means
