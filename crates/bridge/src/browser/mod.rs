@@ -143,8 +143,10 @@ pub fn token(path: &Path) -> Result<(String, bool), String> {
     Ok((t, true))
 }
 
-/// Byte equality whose time does not depend on where the first difference is.
-fn same(a: &[u8], b: &[u8]) -> bool {
+/// Byte equality whose time does not depend on where the first difference is. The browser bridge's
+/// bearer and `letibot-mcp web`'s are compared with this one: a secret's comparison is not a thing
+/// to write twice.
+pub(crate) fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 

@@ -1520,6 +1520,8 @@ dependencies = [
  "letibot-tools",
  "letibot-transcript",
  "letibot-turn",
+ "letibot-webfetch",
+ "letibot-websearch",
  "libc",
  "rano",
  "serde",

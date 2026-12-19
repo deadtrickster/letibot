@@ -40,3 +40,4 @@ pub mod settings;
 pub mod store;
 pub mod titles;
 pub mod tools;
+pub mod web;

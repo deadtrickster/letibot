@@ -892,4 +892,49 @@ mod tests {
         }
         assert_eq!(PageFormat::parse("pdf"), None);
     }
+
+    /// `letibot-mcp web` serves these two tools with no session behind them, over the detached
+    /// backend: the tool runs, and a page comes back inline because there is no scratchpad to put
+    /// it in - the one difference a thinner context makes.
+    #[test]
+    fn standalone_runs_the_tool_with_no_session_behind_it() {
+        use crate::builtins::external::scripted;
+        use crate::runtime::standalone;
+        let found = standalone(
+            &WebSearch::new(scripted::Search::answering()),
+            "call_1",
+            &serde_json::json!({ "query": "ledger" }),
+        );
+        assert!(
+            matches!(found.outcome, letibot_transcript::ToolOutcome::Ok),
+            "{:?}",
+            found.outcome
+        );
+        assert!(
+            found.payload.contains("Append-only ledgers"),
+            "{}",
+            found.payload
+        );
+
+        let page = standalone(
+            &WebFetch::new(scripted::Fetch::page("Docs for the widget.")),
+            "call_2",
+            &serde_json::json!({ "url": "https://example.invalid/widget" }),
+        );
+        assert!(
+            matches!(page.outcome, letibot_transcript::ToolOutcome::Ok),
+            "{:?}",
+            page.outcome
+        );
+        assert!(
+            page.payload.contains("Docs for the widget."),
+            "{}",
+            page.payload
+        );
+        assert!(
+            !page.payload.contains("the full page is at"),
+            "no scratchpad means the whole page is inline: {}",
+            page.payload
+        );
+    }
 }

@@ -109,7 +109,7 @@ pub use authorise::{
     OracleAnswer, OracleScope, Reach, RecordingCorpusSink, RecordingDenialSink, ScriptedOracle,
     Speaker, TaskDirection, TrailProvenance, UnsureKind, Utterance, Widening, refusal_text,
 };
-pub use backend::{BackendError, Command, DirEntry, ExecBackend, HostBackend, Output};
+pub use backend::{BackendError, Command, Detached, DirEntry, ExecBackend, HostBackend, Output};
 pub use builtins::external::{ExternalBackends, ExternalDisclosure, ExternalWiring};
 pub use edit::{ChangedSpan, FileEdit, FileText, Relax};
 pub use events::{NullToolSink, RecordingToolSink, ToolEvent, ToolEventSink, payload_digest};
@@ -128,7 +128,7 @@ pub use result::{Envelope, Propagation, ToolResult, propagate};
 pub use runtime::{
     Actor, DEFAULT_MAX_TOOLS, Gate, GateCall, GateDecision, Invocation, InvokeCtx, Limits,
     NoBoundary, RegisterError, Registry, Role, RoleError, Tool, ToolRuntime, command_of_argv,
-    roles,
+    roles, standalone,
 };
 pub use schema::{Access, DescriptionFinding, ToolSchema, lint_description};
 pub use spill::{

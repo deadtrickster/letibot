@@ -1869,6 +1869,41 @@ fn git_config_value(file: &str, section: &str, key: &str) -> Option<String> {
     None
 }
 
+/// A backend with nothing behind it: the context of a tool run outside any session, which is what
+/// `letibot-mcp web` is. Nothing is read, written, listed or run, so a tool that reaches for the
+/// disk is refused rather than handed this box's.
+pub struct Detached;
+
+impl ExecBackend for Detached {
+    fn run(&self, _cmd: &Command) -> Result<Output, BackendError> {
+        Err(BackendError::Unsupported("running a command"))
+    }
+
+    fn read(&self, _path: &str) -> Result<Vec<u8>, BackendError> {
+        Err(BackendError::Unsupported("reading a file"))
+    }
+
+    fn write(&self, _path: &str, _bytes: &[u8]) -> Result<(), BackendError> {
+        Err(BackendError::Unsupported("writing a file"))
+    }
+
+    fn processes_arc(&self) -> Option<Arc<dyn crate::exec::ProcessHost>> {
+        None
+    }
+
+    fn list(&self, _path: &str) -> Result<Vec<DirEntry>, BackendError> {
+        Err(BackendError::Unsupported("listing a directory"))
+    }
+
+    fn stat(&self, _path: &str) -> Option<DirEntry> {
+        None
+    }
+
+    fn describe(&self) -> String {
+        "no session: a detached backend".into()
+    }
+}
+
 /// The default skip set: version-control and build directories, which are never
 /// what a question is about and are most of the bytes.
 pub fn default_skip(e: &DirEntry) -> bool {

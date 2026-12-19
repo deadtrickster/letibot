@@ -72,6 +72,16 @@ letibot-mcp — the Claude Code bridge to leticode
         30  the timeout passed     (the state so far is on stdout)
         2   no store serves that folder, or no such row (why is on stderr)
 
+  letibot-mcp web [--listen ADDR:PORT --token-file PATH]
+      MCP with exactly two tools, `web_search` and `web_fetch` (the built-in tools themselves),
+      for a client that is not this box's Claude Code (LibreChat). Without `--listen` it is MCP
+      over stdio; with it, MCP streamable HTTP on `/mcp`.
+      --listen binds exactly the address given, never 0.0.0.0 on its own, and refuses to start
+      without --token-file: a file only you may read (mode 0600) holding the bearer token every
+      request must carry.
+      Keys are the box's own ($BRAVE_API_KEY, $DEEPSEEK_API_KEY, ~/.config/letibot/providers.toml);
+      a missing key is that tool's answer, not this server's death.
+
 The server is registered with `claude mcp add` and is never run by hand for that job.
 ";
 
@@ -154,6 +164,13 @@ fn main() {
             }
             Err(e) => {
                 eprintln!("letibot-mcp: {e}\n\n{USAGE}");
+                2
+            }
+        },
+        Some("web") => match letibot_bridge::web::parse_args(&args[1..]) {
+            Ok(options) => letibot_bridge::web::run(options),
+            Err(e) => {
+                eprintln!("letibot-mcp web: {e}");
                 2
             }
         },

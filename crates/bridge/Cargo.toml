@@ -41,6 +41,11 @@ toml.workspace = true
 # the daemon then refused at its own start. `Placement` comes with it: one spelling of `host` and
 # `host:NAME` for the bridge, the daemon and a recorded subagent.
 letibot-tools.workspace = true
+# `letibot-mcp web`: the two web tools over MCP for a foreign client (LibreChat). The tools are
+# `letibot-tools`' own; these two crates are what attaches a provider and a fetcher behind them,
+# and the same pair the daemon attaches - a second implementation here would be a second answer.
+letibot-websearch.workspace = true
+letibot-webfetch.workspace = true
 # The socket's name is the first twelve hex of the workspace's SHA-256, exactly as
 # `scripts/letibot` derives it (`sha12`): a different hash names a socket no daemon
 # listened on and starts a second one for one folder.

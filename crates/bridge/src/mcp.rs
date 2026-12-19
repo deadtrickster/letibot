@@ -233,7 +233,7 @@ pub const MAX_LINE: usize = 1024 * 1024;
 
 /// One message, one line, bounded: the message itself when it fits, the cut summary of it when it
 /// does not, and nothing at all for a notification, which may not be answered.
-fn write_message<W: Write>(out: &mut W, message: &Value) -> std::io::Result<()> {
+pub(crate) fn write_message<W: Write>(out: &mut W, message: &Value) -> std::io::Result<()> {
     let was = wire_len(message)?;
     if was <= MAX_LINE {
         serde_json::to_writer(&mut *out, message)?;
@@ -497,7 +497,7 @@ fn text(body: String, is_error: bool) -> Value {
     })
 }
 
-fn error(id: Value, code: i64, message: &str) -> Value {
+pub(crate) fn error(id: Value, code: i64, message: &str) -> Value {
     json!({
         "jsonrpc": "2.0",
         "id": id,

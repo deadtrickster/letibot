@@ -3605,6 +3605,63 @@ impl ToolRuntime {
     }
 }
 
+/// Run ONE tool with no session behind it: no gate, no ledger, no scratchpad, no events.
+///
+/// This is what `letibot-mcp web` calls to serve `web_search` and `web_fetch` to a foreign client.
+/// `Tool::invoke` is the code that runs, over the [`crate::backend::Detached`] backend, so an
+/// answer here cannot drift from a turn's: only the context behind it is thinner.
+pub fn standalone(tool: &dyn Tool, call_id: &str, args: &Value) -> ToolResult {
+    let backend = crate::backend::Detached;
+    let spiller = Spiller::unset();
+    let files = crate::files::FileLedger::new();
+    let mut sink = crate::events::NullToolSink;
+    let ssh_calls: std::sync::Mutex<Vec<crate::exec::predicate::SshCall>> = Default::default();
+    let name = tool.schema().name;
+    let invocation = {
+        let mut ctx = InvokeCtx {
+            backend: &backend,
+            spiller: &spiller,
+            files: &files,
+            limits: Limits::default(),
+            turn_id: "standalone",
+            call_id,
+            sink: &mut sink,
+            operator_waiting: None,
+            completion_delivered: None,
+            completion_wanted: None,
+            completion_read: None,
+            job_fates: None,
+            operator_runs: None,
+            job_sweeps: None,
+            tty: false,
+            actor: Actor::Session,
+            gate: None,
+            plan_open: false,
+            writes_with: WritesWith {
+                edit: false,
+                write: false,
+            },
+            seat: Seat::default(),
+            child: false,
+            one_shot: false,
+            provenance: None,
+            recall: None,
+            host_seat: None,
+            perimeter: None,
+            ssh_calls: &ssh_calls,
+            started: std::time::Instant::now(),
+            queued: std::time::Duration::ZERO,
+        };
+        tool.invoke(&mut ctx, args)
+    };
+    let mut result = ToolResult::new(call_id, name, invocation.outcome);
+    result.payload = invocation.payload;
+    result.notes = invocation.notes;
+    result.edits = invocation.edits;
+    result.media = invocation.media;
+    result
+}
+
 /// The excerpts both the [`ToolEvent::Finished`] and the transcript row carry: three lines of
 /// context either side of the change, four hundred lines the cap, so the cost is known here
 /// and not a property of whatever file the model chose. One bound, two carriers.

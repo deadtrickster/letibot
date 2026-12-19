@@ -1,0 +1,33 @@
+# letibot-mcp web as a systemd --user service: MCP streamable HTTP on /mcp with `web_search` and
+# `web_fetch`, for LibreChat. docs/letibot-mcp-web.md is the whole page; this is the unit.
+#
+#   install -d -m 700 ~/.config/systemd/user
+#   install -m 600 /dev/null ~/.config/letibot/mcp-web.token
+#   openssl rand -hex 32 > ~/.config/letibot/mcp-web.token
+#   cp scripts/letibot-mcp-web.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now letibot-mcp-web.service
+#
+# Edit the two addresses below before copying: --listen binds this address and nothing wider (never
+# 0.0.0.0 on its own), and --token-file is the bearer every request must carry, in a file only you
+# may read (mode 0600). The server refuses to start without it.
+[Unit]
+Description=letibot-mcp web (MCP web_search and web_fetch for LibreChat)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# %h is your home directory; systemd resolves no PATH, so the binary is named in full -
+# docs/install.md puts it at ~/.local/bin/letibot-mcp.
+ExecStart=%h/.local/bin/letibot-mcp web --listen 192.168.1.163:8791 --token-file %h/.config/letibot/mcp-web.token
+Restart=on-failure
+RestartSec=2
+# The startup line names the address, which providers attached and the token's PATH - never a key
+# and never the token. This is the journal: `journalctl --user -u letibot-mcp-web -f`.
+StandardError=journal
+StandardOutput=journal
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
