@@ -383,6 +383,66 @@ fn a_tool_a_deploy_removed_is_not_sent_until_a_reseat() {
     );
 }
 
+/// R617c: the late tier's tool-policy block is the one the session was SEATED with until a
+/// re-seat. A box that comes up with another threshold in force - as a deploy that changes the
+/// wording does - still gets the seated sentence on the resumed session's rounds, and only the
+/// re-seat composes the new one.
+#[test]
+fn a_resumed_session_keeps_the_tool_policy_it_was_seated_with() {
+    let dir = Scratch::new("pin-tool-policy");
+    let id = "s-pinned-tool-policy";
+    let sent = Sent::default();
+    let with_head = |cfg: &mut Config, seconds: u64| {
+        cfg.seat_overlay = Some(crate::config::SeatOverlay::default());
+        cfg.leticode_user.exec.foreground_seconds = Some(seconds);
+    };
+    {
+        let (mut h, _) = opened_with(&dir, id, |cfg| with_head(cfg, 60));
+        assert!(
+            h.late_system()
+                .contains("at 60s it is moved to the background"),
+            "the fixture must seat the policy it asserts: {}",
+            h.late_system()
+        );
+        turn(&mut h, &sent, "first");
+    }
+    // The deploy: an old build's head carried a tool this build's `head::schemas` no longer names,
+    // so the resume has a prompt to re-seat onto; and the box now seats another threshold.
+    let retired = serde_json::json!({
+        "type": "function",
+        "function": {
+            "name": "retired_by_deploy",
+            "description": "a tool an earlier build seated",
+            "parameters": {"type": "object"}
+        }
+    })
+    .to_string();
+    stage_stored_tools(&dir, id, |tools| tools.push(retired.clone()));
+    let (mut h, _) = opened_with(&dir, id, |cfg| with_head(cfg, 30));
+    assert!(h.resumed().is_some(), "the seeded session must resume");
+    assert!(
+        h.late_system()
+            .contains("at 60s it is moved to the background"),
+        "the resumed session speaks the policy it was seated with: {}",
+        h.late_system()
+    );
+    turn(&mut h, &sent, "second");
+    let now = sent.rounds();
+    assert_eq!(now.len(), 2, "{now:?}");
+    assert_eq!(
+        now[1].0, now[0].0,
+        "the system bytes are unchanged until a re-seat"
+    );
+    h.reingest().expect("the re-seat must land");
+    turn(&mut h, &sent, "third");
+    let third = sent.rounds().pop().expect("a round after the re-seat");
+    assert!(
+        third.0.contains("at 30s it is moved to the background"),
+        "the re-seat composes and pins this build's policy: {}",
+        third.0
+    );
+}
+
 /// The tool text a restarted daemon sends is the STORED row's, byte for byte: the record of what the
 /// conversation was seated with, never what the new build would render. Staged here by rewriting
 /// that row, which is the only place a deploy's older text can live - a session cannot be handed a

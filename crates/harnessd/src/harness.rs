@@ -2104,6 +2104,20 @@ impl Harness {
         }
     }
 
+    /// Pin the seat's tool-policy block that the late tier carries, so a restart speaks the same
+    /// bytes until a re-seat pins the build's own (R617c). Called where a base rebuild re-seats
+    /// the late tier: the block describes the seat, not the process that happened to open it.
+    pub(crate) fn pin_late_tool_notes(&self) {
+        let notes = self
+            .cfg
+            .seat_overlay
+            .as_ref()
+            .and_then(|o| o.tool_notes.clone());
+        if let Some(store) = &self.store {
+            let _ = store.set_late_tool_notes(&self.cfg.session_id, notes.as_deref());
+        }
+    }
+
     /// Move the instructions the next base rebuild composes from - what seating a tool or editing
     /// the prompt does. The bytes this session is sent do not move until that rebuild: message 0 is
     /// frozen, and rewriting it is a full cold re-prefill.

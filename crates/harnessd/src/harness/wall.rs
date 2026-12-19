@@ -1255,6 +1255,7 @@ impl Harness {
         if late != self.late_system {
             self.set_late_system(late);
         }
+        self.pin_late_tool_notes();
     }
 
     /// The prompt a fork would land on, decided and NOT yet recorded: the first half of `reseat_target`, for a
@@ -3028,6 +3029,7 @@ impl Harness {
         self.cfg.system = self.prefix.system.clone();
         let late = self.late_with_live_notes();
         self.set_late_system(late);
+        self.pin_late_tool_notes();
         self.clear_reseat_at_compaction();
     }
 

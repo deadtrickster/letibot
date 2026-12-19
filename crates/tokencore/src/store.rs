@@ -260,7 +260,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 72;
+pub const SCHEMA_VERSION: i64 = 73;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -430,9 +430,15 @@ CREATE TABLE IF NOT EXISTS session (
                                      -- session's fact and not the box's, for the reason
                                      -- `subagent_model` has its own column: one session's number
                                      -- cannot live in a file every daemon shares.
-    reseat_at_compaction INTEGER NOT NULL DEFAULT 0
+    reseat_at_compaction INTEGER NOT NULL DEFAULT 0,
                                      -- v72; the operator chose to re-seat at the next
                                      -- compaction, so the stale prompt waits for the fold.
+    late_tool_notes TEXT             -- v73; the seat's tool-policy block as this session was
+                                     -- seated with it (its bash policy and the roles, doors,
+                                     -- reach and room it was given). NULL = seated before the
+                                     -- column or with no seat overlay; then this build composes
+                                     -- one at open and pins it. A deploy moves it only at a
+                                     -- re-seat. No comma in this last column's comment.
 );
 
 -- A seat's sessions, for the bridge that re-derives its holds (v65). Partial: the column is NULL
@@ -3325,6 +3331,19 @@ impl Store {
                 )?;
             }
         }
+        if from < 73 {
+            // v73: the seat's tool-policy block the session was seated with. Additive: a NULLed
+            // column an older reader never names, so every existing row reads as *no pin yet*.
+            let table = self
+                .probe("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session'")?;
+            let have = self.probe(
+                "SELECT 1 FROM pragma_table_info('session') WHERE name = 'late_tool_notes'",
+            )?;
+            if table && !have {
+                self.conn()
+                    .execute_batch("ALTER TABLE session ADD COLUMN late_tool_notes TEXT")?;
+            }
+        }
         Ok(())
     }
 
@@ -4889,6 +4908,35 @@ impl Store {
             .optional()?
             .flatten()
             .filter(|s: &String| !s.is_empty()))
+    }
+
+    /// The seat's tool-policy block as this session was seated with it - what the late tier
+    /// carries about the tools (bash policy, roles, doors, reach, room). `None` for a session
+    /// seated before the column existed or with no seat overlay: this build composes one at open.
+    pub fn late_tool_notes(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT late_tool_notes FROM session WHERE id = ?1",
+                params![id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten()
+            .filter(|s: &String| !s.is_empty()))
+    }
+
+    /// Pin the seat's tool-policy block on this session, or clear it with `None`. A resumed
+    /// session speaks the pinned bytes until a re-seat composes and pins the current build's.
+    pub fn set_late_tool_notes(&self, id: &str, notes: Option<&str>) -> Result<()> {
+        let n = self.exec(
+            "UPDATE session SET late_tool_notes = ?2 WHERE id = ?1",
+            params![id, notes],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NotFound(format!("session {id}")));
+        }
+        Ok(())
     }
 
     /// Record the model this session's subagents run on, or clear it with `None`. Beside

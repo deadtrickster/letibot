@@ -4517,6 +4517,10 @@ impl Harness {
         // And the base prompt is composed here when the session asked for it: tiers 1 and 2 in the
         // shared prefix, tier 3 (view, scratch, workspace, notes listing, session-specific own
         // lines) late.
+        // The seat's tool-policy block is pinned on the session's row (R617c): a resumed session
+        // speaks the bytes it was seated with - a deploy's new wording and the box's doors wait
+        // for a re-seat - while the notes still refresh from disk (R614).
+        let mut tool_notes_to_pin: Option<String> = None;
         match cfg.seat_overlay.clone() {
             Some(mut overlay) => {
                 let bash_note = letibot_tools::builtins::bash::head_context(
@@ -4539,11 +4543,20 @@ impl Harness {
                     .into_iter()
                     .filter(|s| !s.trim().is_empty())
                     .collect();
-                overlay.tool_notes = (!tool_notes.is_empty()).then(|| tool_notes.join("\n\n"));
-                cfg.seat_overlay = Some(overlay.clone());
+                let fresh = (!tool_notes.is_empty()).then(|| tool_notes.join("\n\n"));
+                let stored = store
+                    .as_ref()
+                    .and_then(|s| s.late_tool_notes(&cfg.session_id).ok().flatten());
+                if stored.is_none() {
+                    tool_notes_to_pin = fresh.clone();
+                }
+                let mut sent = overlay.clone();
+                sent.tool_notes = stored.or(fresh.clone());
+                overlay.tool_notes = fresh;
+                cfg.seat_overlay = Some(overlay);
                 cfg.compose_for_seat_tiers(
                     &seat_facts,
-                    &overlay,
+                    &sent,
                     standing.shared.as_deref(),
                     standing.late.as_deref(),
                 );
@@ -4608,6 +4621,12 @@ impl Harness {
                     }],
                 )
                 .map_err(|e| HarnessError::Setup(format!("rendering the late prompt: {e}")))?;
+        }
+        // Pin the tool-policy block this session was first seated with, so a restart speaks the
+        // same bytes until a re-seat pins the build's own. Written after the row exists, which
+        // `open_the_conversation` above made.
+        if let (Some(notes), Some(store)) = (&tool_notes_to_pin, &store) {
+            let _ = store.set_late_tool_notes(&cfg.session_id, Some(notes));
         }
         // The sentence is left in the registry at the END of `open`, after the stored
         // conversation has been republished - see the comment there.

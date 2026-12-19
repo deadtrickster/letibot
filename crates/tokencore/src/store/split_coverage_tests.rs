@@ -304,6 +304,8 @@ const EXERCISED: &[&str] = &[
     "set_archived",
     "reseat_at_compaction",
     "set_reseat_at_compaction",
+    "late_tool_notes",
+    "set_late_tool_notes",
 ];
 
 #[test]
@@ -420,6 +422,10 @@ fn every_project_method_runs_on_a_split_set() {
     s.set_reseat_at_compaction("s1", true).unwrap();
     assert!(s.reseat_at_compaction("s1").unwrap());
     s.set_reseat_at_compaction("s1", false).unwrap();
+    assert!(s.late_tool_notes("s1").unwrap().is_none());
+    s.set_late_tool_notes("s1", Some("pin")).unwrap();
+    assert_eq!(s.late_tool_notes("s1").unwrap().as_deref(), Some("pin"));
+    s.set_late_tool_notes("s1", None).unwrap();
     s.put_transcript("t1", "s1", &pid).unwrap();
     assert_eq!(s.transcript_prefix_id("t1").unwrap(), Some(pid.clone()));
     s.set_transcript_prefix("t1", &pid).unwrap();
