@@ -9,12 +9,12 @@ use rano::agent::picker::{SettingPicker, SettingValue};
 /// answers it, as on every numbered card. rano's own `HintMode::Pick` line promises the number
 /// switches, and a bare digit did answer the card until this head stopped granting that.
 pub(crate) const SETTING_BAR: &str =
-    "a row number marks · ↑↓ then enter · or type a name · esc closes";
+    "a row number marks · ↑↓ then enter · or type a name · esc closes (ctrl-c too)";
 
 /// The bar under the model card: its line is a SEARCH FIELD on the card, so a letter narrows the
 /// list and never starts a message, and its two levels have a key out of each.
 pub(crate) const MODEL_BAR: &str =
-    "type to narrow · ↑↓ moves · enter opens or takes · ← back · esc closes";
+    "type to narrow · ↑↓ moves · enter opens or takes · ← back · esc closes (ctrl-c too)";
 
 impl App {
     /// The picker's rows as one list - the tests' entry point, since the drawing path reads

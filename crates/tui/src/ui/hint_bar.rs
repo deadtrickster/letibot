@@ -79,60 +79,84 @@ impl App {
         }
     }
 
-    /// The bar of a card that owns the keyboard: the tail, and whether the composer's
-    /// half stays (only the todo card types into the composer). Which card is up is
+    /// The bar of a card that owns the keyboard: just its tail. Every card here claims Esc and
+    /// Ctrl+C itself, so the composer's double-tap half is not drawn over it. Which card is up is
     /// [`App::card_up`]'s answer, so this bar, `App::key` and `App::focused_surface` read one list.
-    pub(crate) fn card_hint(&self) -> Option<(String, bool)> {
+    pub(crate) fn card_hint(&self) -> Option<String> {
         use crate::app::Card;
         let put_away = crate::ui::cards::decision::put_away_hint();
-        let (tail, composer) = match self.card_up()? {
-            Card::ModeConfirm => (
-                "y or enter confirms · n refuses · esc puts it away".to_string(),
-                false,
-            ),
-            Card::Secret => (
-                "type the password · enter gives it · esc refuses".to_string(),
-                false,
-            ),
-            Card::TermAsk => (
-                "y ends it · any other key keeps it running".to_string(),
-                false,
-            ),
-            Card::Prompt => (
-                format!("type the line · enter sends it · {put_away}"),
-                false,
-            ),
-            Card::KeyAsk => (crate::i18n::t("setup.hint.key_ask").to_string(), false),
-            Card::TodoDraft => (
-                "tab next field · enter adds it · esc cancels".to_string(),
-                true,
-            ),
+        let tail = match self.card_up()? {
+            Card::ModeConfirm => {
+                "y or enter confirms · n refuses · esc puts it away (ctrl-c too)".to_string()
+            }
+            Card::Secret => {
+                "type the password · enter gives it · esc refuses (ctrl-c too)".to_string()
+            }
+            Card::TermAsk => "y ends it · any other key keeps it running".to_string(),
+            Card::Prompt => {
+                format!("type the line · enter sends it · {put_away} · ctrl-c too")
+            }
+            Card::KeyAsk => {
+                format!("{} · ctrl-c too", crate::i18n::t("setup.hint.key_ask"))
+            }
+            Card::TodoDraft => {
+                "tab next field · enter adds it · esc cancels (ctrl-c too)".to_string()
+            }
         };
-        Some((tail, composer))
+        Some(tail)
+    }
+
+    /// The composer's half of the bar, naming only a double-tap the next key really keeps: a
+    /// card, popup or surface in front claims Esc or Ctrl+C before the editor does, and a hint
+    /// promising an exit or an interrupt that press does not do is worse than none.
+    fn editor_hint(&self, esc_lands: bool, ctrl_c_lands: bool) -> Line {
+        if esc_lands && self.editor.interrupt_armed(self.now_ms) {
+            return Line::styled(letibot_ui::editor::ESC_HINT, Role::Info);
+        }
+        if ctrl_c_lands && self.editor.quit_armed(self.now_ms) {
+            return Line::styled(letibot_ui::editor::QUIT_HINT, Role::Info);
+        }
+        Line::default()
+    }
+
+    /// Which of the composer's double-taps reach it in the conversation's own state, as
+    /// `(esc, ctrl_c)`: a surface, find bar, popup or room switcher claims the key first, and an
+    /// Esc that closes something else (a selection, a child page, the scrollback, a run) is not
+    /// the pair's first press.
+    fn double_taps_land(&self) -> (bool, bool) {
+        if self.focused_surface().is_some()
+            || self.find.is_some()
+            || self.diff_popup.is_some()
+            || self.nav.switcher.is_some()
+        {
+            return (false, false);
+        }
+        let esc = !self.sidebar.focus
+            && self.selection.is_none()
+            && self.child_page.is_none()
+            && self.following()
+            && self.parent_session().is_none()
+            && self.dead_view.is_none()
+            && self.operator_run.is_none()
+            && !self.payload_window_open()
+            && !self.run_is_open();
+        (esc, true)
     }
 
     /// The bottom bar: what the keys do, right now. The composer owns the first half and changes it
     /// after the first Esc or Ctrl+C, which is how anyone finds out a double-tap exists; the head
     /// owns the second half, which is its own keys.
     pub(crate) fn hint_bar(&self, w: usize) -> String {
-        // The editor's own half is about the composer's double-taps, and while the quit card is up
-        // there is no double-tap left to learn - the card IS the second press - so its "ctrl+c
-        // again to exit" would name a key that closes the card. rano drops it for `QuitCard`.
-        let editor = match self.editor.hint_text(self.now_ms) {
-            Some(s) => Line::styled(s, Role::Info),
-            None => Line::default(),
-        };
         let p = self.cfg.palette();
         // The surface in front is `drawn()`'s answer, the value `main_area` draws and `App::key`
         // routes on, so the bar cannot describe a pane open behind another. The order below is the
         // order `App::key` asks in: a card owning every key, the popup, rano, the chrome, the surface.
         let drawn = self.drawn();
         // The cards that own the keyboard come first, in `App::key`'s order: every key is theirs,
-        // so the composer's half is dropped - except under the todo card, whose fields ARE the
-        // composer. A bar naming a chord the card swallows is a lie that cancels the card.
-        if let Some((tail, composer)) = self.card_hint() {
-            let head = composer.then_some(&editor);
-            return crate::ui::render::row(&centred(head, &tail, w), p);
+        // so the composer's half is dropped. A bar naming a chord the card swallows is a lie that
+        // cancels the card.
+        if let Some(tail) = self.card_hint() {
+            return crate::ui::render::row(&centred(None, &tail, w), p);
         }
         // Then the order `App::key` asks in and the slot draws in: the diff popup, the editor pane
         // while it has the keyboard (rano takes every key before `App::key` sees one), an open
@@ -167,7 +191,7 @@ impl App {
             );
             return crate::ui::render::row(
                 &centred(
-                    Some(&editor),
+                    None,
                     if notice {
                         notice_bar.as_str()
                     } else {
@@ -179,8 +203,8 @@ impl App {
             );
         } else if self.editor_focused() {
             // From the table both programs bind, not rano's hand-written sentence, which drifts.
-            // The composer's half stays for "esc again to interrupt". The shared keys come first,
-            // so a narrow row drops the pane's own keys before the four both promise.
+            // The shared keys come first, so a narrow row drops the pane's own keys before the
+            // four both promise. The pane has the keys, so no double-tap is the composer's.
             let shared = crate::app::shared_keys::pane_tail();
             let own = self.editor_key_words();
             let tail = match own.is_empty() {
@@ -189,7 +213,7 @@ impl App {
             };
             return crate::ui::render::row(
                 &HintBar {
-                    editor,
+                    editor: self.editor_hint(false, false),
                     mode: HintMode::Editor,
                 }
                 .line_with_tail(&tail, w),
@@ -197,7 +221,9 @@ impl App {
             );
         } else if !self.open.is_empty() {
             // The decision's own bar - a question's names the way to step away, and
-            // a permission's says a row number marks rather than answers.
+            // a permission's says a row number marks rather than answers. The decision claims
+            // Esc (puts the card away), never Ctrl+C: the second Ctrl+C leaves the head.
+            let editor = self.editor_hint(false, true);
             return crate::ui::render::row(&centred(Some(&editor), &self.deciding_tail(), w), p);
         } else if self.quit_card {
             Some(HintMode::QuitCard)
@@ -212,7 +238,7 @@ impl App {
             );
             return crate::ui::render::row(
                 &HintBar {
-                    editor,
+                    editor: self.editor_hint(true, true),
                     mode: HintMode::EditorBehind,
                 }
                 .line_with_tail(&tail, w),
@@ -221,16 +247,21 @@ impl App {
         } else if self.pick.is_some() {
             // The card's bar is this head's, not rano's `HintMode::Pick`, whose line promises a
             // key that only moves a mark - see `SETTING_BAR`. The model card's line filters, so
-            // its digits narrow the list rather than marking a row, and it says so.
+            // its digits narrow the list rather than marking a row, and it says so. The card
+            // claims Esc and Ctrl+C, so the composer's double-tap half is not drawn over it.
             let bar = match self.pick {
                 Some(Pick::Model) => MODEL_BAR,
                 _ => SETTING_BAR,
             };
-            return crate::ui::render::row(&centred(Some(&editor), bar, w), p);
+            return crate::ui::render::row(&centred(None, bar, w), p);
         } else {
             None
         };
         if let Some(mode) = rano_mode {
+            let editor = match mode {
+                HintMode::QuitCard => Line::default(),
+                _ => self.editor_hint(true, true),
+            };
             return crate::ui::render::row(&HintBar { editor, mode }.line(w), p);
         }
         let tail = match self.focused_surface() {
@@ -267,9 +298,10 @@ impl App {
         } else {
             tail
         };
+        let (esc_lands, ctrl_c_lands) = self.double_taps_land();
         crate::ui::render::row(
             &HintBar {
-                editor,
+                editor: self.editor_hint(esc_lands, ctrl_c_lands),
                 mode: HintMode::Conversation,
             }
             .line_with_tail(&tail, w),

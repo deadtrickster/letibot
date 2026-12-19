@@ -128,6 +128,10 @@ impl Taps {
 pub const INTERRUPT_WINDOW_MS: u64 = 5_000;
 /// Ctrl+C twice within this many milliseconds quits. opencode's number.
 pub const QUIT_WINDOW_MS: u64 = 1_000;
+/// The hint naming the armed interrupt, shared so a host that draws its own bar spells it once.
+pub const ESC_HINT: &str = "esc again to interrupt";
+/// The hint naming the armed quit, shared for the same reason.
+pub const QUIT_HINT: &str = "ctrl+c again to exit";
 /// A paste at or above this many lines collapses to a placeholder.
 pub const PASTE_LINES: usize = 5;
 /// …or at or above this many bytes.
@@ -764,13 +768,24 @@ impl Editor {
     /// [`Editor::hint`]'s words, unpainted, for a widget that paints them itself (the hint
     /// bar is `rano::agent::hint_bar`, and it draws them in the attention register).
     pub fn hint_text(&self, now_ms: u64) -> Option<&'static str> {
-        if self.esc_taps.armed(now_ms, INTERRUPT_WINDOW_MS) {
-            return Some("esc again to interrupt");
+        if self.interrupt_armed(now_ms) {
+            return Some(ESC_HINT);
         }
-        if self.ctrlc_taps.armed(now_ms, QUIT_WINDOW_MS) {
-            return Some("ctrl+c again to exit");
+        if self.quit_armed(now_ms) {
+            return Some(QUIT_HINT);
         }
         None
+    }
+
+    /// Whether the next Esc would be the second press of the interrupt pair. A host draws
+    /// this hint only where Esc really reaches the composer (`hint_text` names both keys).
+    pub fn interrupt_armed(&self, now_ms: u64) -> bool {
+        self.esc_taps.armed(now_ms, INTERRUPT_WINDOW_MS)
+    }
+
+    /// Whether the next Ctrl+C would be the second press of the quit pair.
+    pub fn quit_armed(&self, now_ms: u64) -> bool {
+        self.ctrlc_taps.armed(now_ms, QUIT_WINDOW_MS)
     }
 
     /// An Esc that never reached the composer was spent on something else (a `!` run's stop): the

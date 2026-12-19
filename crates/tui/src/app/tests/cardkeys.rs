@@ -304,6 +304,96 @@ fn the_quit_card_never_stands_over_a_decision() {
     assert!(!b.quit);
 }
 
+/// Ctrl-C twice leaves the head even over a card: the decision claims Esc only, and the hint
+/// the composer drew after the first press promised the second would exit.
+#[test]
+fn ctrl_c_twice_leaves_over_a_waiting_rows_question_card() {
+    let mut a = app();
+    a.clock(1_000);
+    waiting_board(&mut a);
+    a.key(Key::AltA);
+    assert_eq!(a.open[0].summary, "postgres or sqlite?");
+    assert_eq!(a.key(Key::CtrlC), None, "the first press arms");
+    let bar = a.hint_bar(200);
+    assert!(bar.contains("ctrl+c again to exit"), "{bar}");
+    assert_eq!(
+        a.key(Key::CtrlC),
+        Some(Action::Quit),
+        "the second press leaves, as the hint said"
+    );
+    assert!(a.should_quit(), "the head is leaving");
+    assert!(!a.quit_card, "the decision leaves directly, without a card");
+}
+
+/// The question card with the head's Reply… row answers the same way: Ctrl-C twice leaves.
+#[test]
+fn ctrl_c_twice_leaves_over_a_question_card_with_a_reply_row() {
+    let mut a = app();
+    a.clock(1_000);
+    ask(
+        &mut a,
+        1,
+        testing::asked("q1", "which branch?", &["main", "release"], ""),
+    );
+    let card = a.decision_lines(&a.open[0].clone(), 80).join("\n");
+    assert!(card.contains("Reply…"), "{card}");
+    assert_eq!(a.key(Key::CtrlC), None, "the first press arms");
+    let bar = a.hint_bar(200);
+    assert!(bar.contains("ctrl+c again to exit"), "{bar}");
+    assert_eq!(a.key(Key::CtrlC), Some(Action::Quit));
+    assert!(a.should_quit());
+}
+
+/// A permission card is the same: its ladder claims no Ctrl-C, so the pair leaves the head.
+#[test]
+fn ctrl_c_twice_leaves_over_a_permission_card() {
+    let mut a = app();
+    a.clock(1_000);
+    ask(&mut a, 1, testing::requested("r1", "rm"));
+    assert_eq!(a.key(Key::CtrlC), None, "the first press arms");
+    let bar = a.hint_bar(200);
+    assert!(bar.contains("ctrl+c again to exit"), "{bar}");
+    assert_eq!(a.key(Key::CtrlC), Some(Action::Quit));
+    assert!(a.should_quit());
+}
+
+/// A card that claims Ctrl-C itself cancels on that key, so the bar does not keep the
+/// composer's "ctrl+c again to exit" promise over it.
+#[test]
+fn a_ctrl_c_hint_is_not_drawn_over_a_card_that_claims_ctrl_c() {
+    let mut a = app();
+    a.clock(1_000);
+    assert_eq!(a.key(Key::CtrlC), None);
+    assert!(a.hint_bar(200).contains("ctrl+c again to exit"));
+    a.session_id = "s".into();
+    a.open_todo_card();
+    let bar = a.hint_bar(200);
+    assert!(!bar.contains("again to exit"), "{bar}");
+    assert_eq!(a.key(Key::CtrlC), None);
+    assert!(a.todo_draft.is_none(), "ctrl-c cancelled the draft card");
+    assert!(!a.should_quit());
+
+    let mut b = app();
+    b.clock(1_000);
+    b.key(Key::CtrlC);
+    b.pick = Some(Pick::Mode);
+    let bar = b.hint_bar(200);
+    assert!(!bar.contains("again to exit"), "{bar}");
+    b.key(Key::CtrlC);
+    assert!(b.pick.is_none(), "ctrl-c closed the setting card");
+    assert!(!b.should_quit());
+
+    let mut c = app();
+    c.clock(1_000);
+    c.key(Key::CtrlC);
+    notice_popup(&mut c);
+    let bar = c.hint_bar(200);
+    assert!(!bar.contains("again to exit"), "{bar}");
+    c.key(Key::CtrlC);
+    assert!(c.diff_popup.is_none(), "ctrl-c closed the popup");
+    assert!(!c.should_quit());
+}
+
 /// Words typed after the quit card opened are not lost on an Enter that quits.
 #[test]
 fn the_quit_cards_enter_keeps_the_empty_composer_guard() {
