@@ -1371,7 +1371,7 @@ pub fn run(options: Options) -> i32 {
         }
     };
     let rundir = crate::daemon::rundir();
-    let host = letibot_room::short_name(&letibot_room::host_name());
+    let host = letibot_room::id::seat_host(&crate::channel::data_dir());
     let listener = match TcpListener::bind(addr) {
         Ok(l) => l,
         Err(e) => {
