@@ -1688,7 +1688,14 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     // The user's `leticode.toml`, at one fixed path beside `providers.toml`. The box-wide
     // level
     let user_level = match crate::leticode_config::load_user() {
-        Ok(u) => u,
+        Ok(u) => {
+            // A section this build had to skip still leaves every other key in force, and the
+            // line saying which one was skipped is the whole point of not falling back.
+            for w in &u.skipped_sections {
+                eprintln!("  {w}");
+            }
+            u
+        }
         Err(why) => {
             eprintln!(
                 "  ~/.config/letibot/leticode.toml: {why} — the session runs without the \

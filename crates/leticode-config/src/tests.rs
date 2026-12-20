@@ -307,6 +307,72 @@ fn an_unknown_key_is_named_not_ignored() {
     );
 }
 
+/// R639: the user file is the operator's own and is read by binaries of different ages, so a
+/// top-level `[section]` a newer build wrote is skipped with one warning naming it — every
+/// setting this build knows still applies, and nothing falls back to the built-in defaults.
+#[test]
+fn an_unknown_section_in_the_user_file_keeps_every_known_setting() {
+    let dir = project_dir("user_unknown_section");
+    let path = write_file(
+        &dir,
+        "main_model = \"glm-5.3-flash\"\n\
+         [seat]\ndefault = \"host\"\n\
+         [provider.glm]\nanswer_seconds = 90\n\
+         [telemetry]\nendpoint = \"http://127.0.0.1:9/ingest\"\n",
+    );
+    let cfg = LeticodeConfig::load_as(&path, Level::User)
+        .expect("an unknown section is skipped, not a refused file");
+    assert_eq!(cfg.main_model.as_deref(), Some("glm-5.3-flash"));
+    assert_eq!(
+        cfg.seat.default,
+        Some(SeatDefault::Host),
+        "the seat default survives the skipped section"
+    );
+    assert!(
+        cfg.provider.overrides.contains_key("glm"),
+        "the provider override survives: {:?}",
+        cfg.provider.overrides.keys().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        cfg.skipped_sections.len(),
+        1,
+        "one warning for the one section: {:?}",
+        cfg.skipped_sections
+    );
+    let said = &cfg.skipped_sections[0];
+    assert!(
+        said.contains("telemetry"),
+        "the warning names the section: {said}"
+    );
+    assert!(
+        said.contains("ignored") && said.contains("newer"),
+        "and says what it did and why: {said}"
+    );
+    assert!(
+        said.contains(&path.display().to_string()),
+        "the file is named: {said}"
+    );
+}
+
+/// The other half of the rule: a PROJECT file still refuses an unknown `[section]`. It comes
+/// from a repository, so what a checkout may write does not soften because a newer build
+/// added a table.
+#[test]
+fn an_unknown_section_in_the_project_file_is_still_refused() {
+    let dir = project_dir("project_unknown_section");
+    let path = write_file(
+        &dir,
+        "main_model = \"glm-5.3-flash\"\n\
+         [telemetry]\nendpoint = \"http://127.0.0.1:9/ingest\"\n",
+    );
+    let err = LeticodeConfig::load(&path).expect_err("a project file's unknown section is Err");
+    assert!(err.contains("telemetry"), "the section is named: {err}");
+    assert!(
+        err.contains(&path.display().to_string()),
+        "the file is named: {err}"
+    );
+}
+
 /// The `[embeddings]` table is carried and not interpreted: it names where a vector comes
 /// from, so refusing the file for carrying it would make the mode unwritable on every box
 /// that declared one, and this reader seats no tool and sets no model from it.

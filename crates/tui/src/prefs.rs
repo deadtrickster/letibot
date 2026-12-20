@@ -153,7 +153,11 @@ impl Default for HeadPrefs {
 pub fn leticode(workspace: &str) -> (leticode_config::LeticodeConfig, Vec<String>) {
     let mut problems = Vec::new();
     let user = match leticode_config::load_user() {
-        Ok(u) => u,
+        Ok(u) => {
+            // A section this build skipped is a problem the head says once, like a refusal.
+            problems.extend(u.skipped_sections.iter().cloned());
+            u
+        }
         Err(why) => {
             problems.push(format!("leticode.toml (user): {why}"));
             leticode_config::LeticodeConfig::default()

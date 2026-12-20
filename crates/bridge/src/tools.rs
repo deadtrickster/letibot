@@ -574,6 +574,11 @@ impl Bridge {
             &placement,
             id.as_deref(),
         )?;
+        // A section in the user's `leticode.toml` this build skipped is a fact about every
+        // session the daemon opens, and no other line of this answer carries it.
+        let skipped = letibot_harnessd::leticode_config::load_user()
+            .map(|u| u.skipped_sections)
+            .unwrap_or_default();
         // From here on, a failure is the daemon's doing when it has ended in the meantime, and
         // is said with how it ended.
         self.start_on(
@@ -585,13 +590,15 @@ impl Bridge {
             mode,
             &placement,
             fell_back,
+            &skipped,
         )
         .map_err(|why| daemon::saying_how_it_ended(&d.socket, why))
     }
 
     /// The rest of [`Bridge::start`] once the daemon is up: open or join its session, set the
     /// model and the mode, and send the brief. `prepared` is the package this call made when it
-    /// made one; `fell_back` is the warning the seat's default placement left, when it left one.
+    /// made one; `fell_back` is the warning the seat's default placement left, when it left one,
+    /// and `skipped` are the `leticode.toml` sections this build did not read.
     #[allow(clippy::too_many_arguments)]
     fn start_on(
         &self,
@@ -603,6 +610,7 @@ impl Bridge {
         mode: &str,
         placement: &Placement,
         fell_back: Option<(String, String)>,
+        skipped: &[String],
     ) -> Result<Value, String> {
         let id = prepared.map(|p| p.id.as_str());
         // WHOSE WORK THIS IS: the session that asked for it, which is this bridge's own seat - a
@@ -683,6 +691,10 @@ impl Bridge {
         // A placement this machine could not give is a WARNING and not a failure: the session is
         // up and its brief is running, and what a reader is owed is which fact put it on the host.
         let mut warnings: Vec<Value> = Vec::new();
+        for said in skipped {
+            eprintln!("  letibot-mcp: {said}");
+            warnings.push(json!({ "code": "config_section_skipped", "said": said }));
+        }
         if let Some((code, said)) = &fell_back {
             eprintln!("  letibot-mcp: {said}");
             warnings.push(json!({ "code": code, "said": said }));

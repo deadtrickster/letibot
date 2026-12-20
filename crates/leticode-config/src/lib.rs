@@ -123,7 +123,9 @@
 //! Models are configuration; permissions are not. A file may set which model answers a role, and
 //! may not seat a tool on a role or lift an access narrowing. [`LeticodeConfigFile`] has
 //! `deny_unknown_fields`, so a typo'd `subagent_modle` or an `allow_bash = true` is refused by
-//! name, not ignored.
+//! name, not ignored. The one exception is a top-level `[section]` in the USER'S file this build
+//! does not know: that is a newer build's table rather than a typo, so it is skipped with one
+//! warning naming it ([`LeticodeConfig::skipped_sections`]) and every known key still applies.
 //!
 //! # Config, not a plugin: the numbers and the head's keys
 //!
@@ -443,6 +445,11 @@ pub struct LeticodeConfig {
     /// `Builtin` for the empty value a missing file yields. Carried on the value so a
     /// disclosure cannot be handed a config and the wrong level for it.
     pub level: Level,
+    /// The top-level `[section]`s the reader skipped rather than refused: a user file written by
+    /// a newer build carries one this build does not know, and refusing the whole file would throw
+    /// away every setting this one does know. One sentence per skipped section, naming the file
+    /// and the section; empty for a file with nothing to skip.
+    pub skipped_sections: Vec<String>,
     /// The `[memory]` table - a tool call's default cap and ceiling for sessions in this
     /// project , over the box-wide `providers.toml` numbers. See
     /// [`memory_policy`].
@@ -3989,8 +3996,7 @@ impl LeticodeConfig {
     /// rather than with a second parser: a file the daemon would refuse is refused there, in the
     /// words it would have used, and `path` is only ever a name in those words.
     pub fn parse_text(text: &str, path: &Path, level: Level) -> Result<LeticodeConfig, String> {
-        let file: LeticodeConfigFile =
-            toml::from_str(text).map_err(|e| format!("{}: {e}", path.display()))?;
+        let (file, skipped_sections) = read_file(text, path, level)?;
 
         let mut roles = BTreeMap::new();
         for (role, value) in &file.roles {
@@ -4018,6 +4024,7 @@ impl LeticodeConfig {
             roles,
             path: Some(path.to_path_buf()),
             level,
+            skipped_sections,
             memory: match &file.memory {
                 Some(v) => memory_keys(v).map_err(|why| format!("{}: {why}", path.display()))?,
                 None => MemoryKeys::default(),
@@ -4253,6 +4260,12 @@ impl LeticodeConfig {
             } else {
                 self.level
             },
+            skipped_sections: self
+                .skipped_sections
+                .iter()
+                .chain(other.skipped_sections.iter())
+                .cloned()
+                .collect(),
             memory: MemoryKeys {
                 default: other.memory.default.or(self.memory.default),
                 ceiling: other.memory.ceiling.or(self.memory.ceiling),
@@ -4815,6 +4828,7 @@ fn role_settings(role: &str, value: &toml::Value) -> Result<RoleSettings, String
 /// The file's shape, as parsed. `deny_unknown_fields` on the top level is the report for
 /// a key this version does not know, and the shape IS the capability boundary: four model
 /// keys, a fallback list and a role table, with no field for a seat, a tool list or a window.
+/// The user level's one exception is [`read_file`]'s: an unknown `[section]` there is skipped.
 #[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LeticodeConfigFile {
@@ -4973,6 +4987,100 @@ struct LeticodeConfigFile {
     /// refused with its line.
     #[serde(default)]
     project: Option<toml::Value>,
+}
+
+/// The top-level names [`LeticodeConfigFile`] knows. [`read_file`] consults this to tell a
+/// newer build's `[section]` from a typo, and `reference_tests` holds the list to the struct so a
+/// new section cannot be a stranger to the rule that lets it through.
+const TOP_LEVEL_FIELDS: &[&str] = &[
+    "main_model",
+    "subagent_model",
+    "subagent_answer_inline_chars",
+    "gatekeeper_model",
+    "judge_model",
+    "roles",
+    "queue",
+    "compaction",
+    "nag",
+    "automode",
+    "room",
+    "catalogue",
+    "peering",
+    "ui",
+    "sessions",
+    "seat",
+    "subagents",
+    "warnings",
+    "keys",
+    "verbosity",
+    "memory",
+    "skills",
+    "github",
+    "render",
+    "boundary",
+    "perimeter",
+    "exec",
+    "tools",
+    "output",
+    "mcp",
+    "mcp_projects",
+    "fallback",
+    "provider",
+    "fallback_after_timeouts",
+    "embeddings",
+    "wordfreq",
+    "bridge",
+    "gc",
+    "docker",
+    "firecode",
+    "dotenv",
+    "notes",
+    "browser",
+    "web_fetch",
+    "web_search",
+    "project",
+];
+
+/// One file read for [`LeticodeConfig::parse_text`]: the shape, and the `[section]`s the USER file
+/// carried and this build does not know. Each of those is skipped with a sentence naming it, since
+/// the operator's own file is read by binaries of different ages and a table a newer build added
+/// must not cost this one every setting it knows. A PROJECT file is a repository's and keeps
+/// `deny_unknown_fields`'s refusal, as does an unknown scalar key or nested key at either level -
+/// that is what catches a typo.
+fn read_file(
+    text: &str,
+    path: &Path,
+    level: Level,
+) -> Result<(LeticodeConfigFile, Vec<String>), String> {
+    let refuse = |e: toml::de::Error| format!("{}: {e}", path.display());
+    let error = match toml::from_str::<LeticodeConfigFile>(text) {
+        Ok(file) => return Ok((file, Vec::new())),
+        Err(e) => e,
+    };
+    if level != Level::User {
+        return Err(refuse(error));
+    }
+    // The document parsed, or the same parser refuses it in its own words; a refusal about
+    // anything but a top-level table keeps serde's message and its line.
+    let doc: toml::Table = toml::from_str(text).map_err(refuse)?;
+    let mut kept = doc.clone();
+    let mut skipped = Vec::new();
+    for (key, value) in &doc {
+        if value.is_table() && !TOP_LEVEL_FIELDS.contains(&key.as_str()) {
+            kept.remove(key.as_str());
+            skipped.push(format!(
+                "{}: unknown section `{key}` ignored — written by a newer letibot? every setting \
+                 this build knows still applies",
+                path.display()
+            ));
+        }
+    }
+    if skipped.is_empty() {
+        return Err(refuse(error));
+    }
+    let stripped = toml::to_string(&kept).map_err(|e| format!("{}: {e}", path.display()))?;
+    let file: LeticodeConfigFile = toml::from_str(&stripped).map_err(refuse)?;
+    Ok((file, skipped))
 }
 
 /// The fallback list as the file wrote it: an array of model names, in the order they are

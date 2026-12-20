@@ -71,39 +71,55 @@ fn file_for(name: &str) -> Result<&'static cref::File, String> {
 fn check(f: &cref::File, text: &str, path: &Path) -> Result<String, String> {
     let by = match f.name {
         "leticode.toml" => {
-            leticode_config::LeticodeConfig::parse_text(text, path, leticode_config::Level::User)?;
-            "letibot's own leticode.toml reader"
+            let cfg = leticode_config::LeticodeConfig::parse_text(
+                text,
+                path,
+                leticode_config::Level::User,
+            )?;
+            // A section this build skips reads back fine and is still said: the proposal's
+            // card is where the whole file is put in front of the operator.
+            let mut by = "letibot's own leticode.toml reader".to_string();
+            if !cfg.skipped_sections.is_empty() {
+                by.push_str(" (with warnings: ");
+                by.push_str(&cfg.skipped_sections.join("; "));
+                by.push(')');
+            }
+            by
         }
         "providers.toml" => {
             letibot_provider::keys::validate_text(text)?;
-            "letibot's own providers.toml reader"
+            "letibot's own providers.toml reader".to_string()
         }
         "hosts.toml" => {
             letibot_tools::remote::Hosts::parse(text)?;
-            "letibot's own hosts.toml reader"
+            "letibot's own hosts.toml reader".to_string()
         }
         "prompts.toml" => {
             crate::config::Prompts::parse_text(text, path)?;
-            "the daemon's own prompts.toml reader"
+            "the daemon's own prompts.toml reader".to_string()
         }
         "permission.json" => {
             letibot_tools::permission::parse_text(text, path)?;
-            "the gate's own permission.json reader"
+            "the gate's own permission.json reader".to_string()
         }
         "plugin-trust.json" => {
             serde_json::from_str::<serde_json::Value>(text)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
             "reads as JSON; the trust book's own reader is the plugins crate's and is not run here"
+                .to_string()
         }
-        "modes.tsv" => "reads as a TSV table; this file was imported once and is not read any more",
+        "modes.tsv" => {
+            "reads as a TSV table; this file was imported once and is not read any more".to_string()
+        }
         _ => {
             if f.format == cref::Format::Toml {
                 toml::from_str::<toml::Value>(text)
                     .map_err(|e| format!("{}: {e}", path.display()))?;
                 "reads as TOML; this file has no reader in the daemon, so a key its own reader \
                  would refuse is not caught here"
+                    .to_string()
             } else {
-                "no reader for this file's syntax is wired here"
+                "no reader for this file's syntax is wired here".to_string()
             }
         }
     };

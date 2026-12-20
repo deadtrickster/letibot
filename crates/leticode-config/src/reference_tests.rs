@@ -60,6 +60,14 @@ fn the_top_level_is_listed() {
     assert_eq!(fields::<LeticodeConfigFile>(), listed);
 }
 
+/// The user file's skip list is the struct's own field names: a section added to the reader and
+/// not to [`TOP_LEVEL_FIELDS`] would be skipped as a stranger the day the operator wrote it.
+#[test]
+fn the_skip_list_names_every_top_level_field() {
+    let known: BTreeSet<&str> = TOP_LEVEL_FIELDS.iter().copied().collect();
+    assert_eq!(known, fields::<LeticodeConfigFile>());
+}
+
 #[test]
 fn serde_tables_are_listed() {
     assert_eq!(fields::<ExecTable>(), table_keys("exec"));

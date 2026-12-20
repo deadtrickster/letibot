@@ -1175,12 +1175,15 @@ pub fn config_file(dir: &Path, name: &str, secret: bool) -> (Check, Option<toml:
             );
         }
     };
-    let real = match name {
+    let (real, skipped) = match name {
         "leticode.toml" => {
-            leticode_config::LeticodeConfig::load_as(&path, leticode_config::Level::User).err()
+            match leticode_config::LeticodeConfig::load_as(&path, leticode_config::Level::User) {
+                Ok(cfg) => (None, cfg.skipped_sections),
+                Err(why) => (Some(why), Vec::new()),
+            }
         }
-        "hosts.toml" => letibot_tools::remote::Hosts::parse(&text).err(),
-        _ => None,
+        "hosts.toml" => (letibot_tools::remote::Hosts::parse(&text).err(), Vec::new()),
+        _ => (None, Vec::new()),
     };
     if let Some(why) = real {
         return (
@@ -1191,16 +1194,15 @@ pub fn config_file(dir: &Path, name: &str, secret: bool) -> (Check, Option<toml:
     let Some(reference) = cref::find(name) else {
         return (row(Status::Ok, label, "parses"), Some(doc));
     };
+    let mut said = skipped;
     let unknown = unknown_keys(reference, &doc);
-    let c = if unknown.is_empty() {
+    if !unknown.is_empty() {
+        said.push(format!("unknown: {}", unknown.join(", ")));
+    }
+    let c = if said.is_empty() {
         row(Status::Ok, label, "no unknown keys")
     } else {
-        row(
-            Status::Warn,
-            label,
-            format!("unknown: {}", unknown.join(", ")),
-        )
-        .fix([
+        row(Status::Warn, label, said.join("; ")).fix([
             format!("letibot --config-reference {name}   # the keys it reads"),
             format!("$EDITOR {}", path.display()),
         ])
