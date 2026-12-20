@@ -181,6 +181,9 @@ pub(crate) struct ItemCtx<'a> {
     /// The markdown documents in the conversation, and where the last draw put each card: the row's
     /// payload is the document, so there is nothing to hold but the geometry a click reads.
     pub(crate) preview: &'a crate::app::preview::Previews,
+    /// The mermaid cards in the conversation: which fences have a picture, and where the last draw
+    /// put each card. See `app::mermaid`.
+    pub(crate) mermaid: &'a crate::app::mermaid::MermaidCards,
 }
 
 /// The question the row at `k` answers, when the row before it is the session's question

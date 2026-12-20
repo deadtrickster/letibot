@@ -94,16 +94,23 @@ impl App {
             // Enter over a picture opens it larger: what a click does on the thumbnail row, with the keyboard's
             // version of which one, which is the newest picture the last frame drew. Guarded to the state where
             // nothing else wants Enter - a card in the chrome is in front of the conversation, and Enter there is
-            // the card's answer, not a pane opened over a question the operator is being asked.
+            // the card's answer, not a pane opened over a question the operator is being asked. A mermaid
+            // card is the same door: the newest card of the two on the screen opens, picture or raw source.
             Key::Enter
                 if self.editor.text().trim().is_empty()
                     && self.diff_popup.is_none()
                     && !self.card_in_front()
                     && self.prompt.is_none()
                     && self.drawn() == Drawn::Conversation
-                    && !self.picture_rows.is_empty() =>
+                    && (!self.picture_rows.is_empty() || !self.mermaid_rows.is_empty()) =>
             {
-                if let Some(r) = self.newest_picture_ref() {
+                let picture = self.picture_rows.iter().map(|(y, _)| *y).max();
+                let mermaid = self.mermaid_rows.iter().map(|(y, _)| *y).max();
+                if mermaid > picture {
+                    if let Some((id, index)) = self.newest_mermaid_ref() {
+                        self.open_mermaid(&id, index);
+                    }
+                } else if let Some(r) = self.newest_picture_ref() {
                     self.open_picture(&r);
                 }
                 return None;

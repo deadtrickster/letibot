@@ -37,6 +37,7 @@ impl App {
             | Target::NoteCard
             | Target::Picture
             | Target::Document
+            | Target::Mermaid
             | Target::CallArgs => self.drawn() == Drawn::Conversation,
             // A finished child's line is a row of the conversation - the same test, and for
             // the same reason: a key earlier in the same read can have put a pane over it.
@@ -326,6 +327,14 @@ impl App {
                 }
                 return ControlFlow::Break(None);
             }
+            // A mermaid card opens its raw source in the same popup: the diagram is a reading of
+            // the fence, and the fence's own text is what the card stands for.
+            (Target::Mermaid, Some(k)) => {
+                if let Some((id, index)) = self.mermaid_refs.get(k).cloned() {
+                    self.open_mermaid(&id, index);
+                }
+                return ControlFlow::Break(None);
+            }
             // The clause at a call's foot opens the whole of what the call carried: the brief or the
             // message its header cut to one line. The door is the clause's OWN row and not the call's
             // header, which already answers a click (the payload window).
@@ -347,6 +356,7 @@ impl App {
                 | Target::NoteCard
                 | Target::Picture
                 | Target::Document
+                | Target::Mermaid
                 | Target::CallArgs,
                 None,
             ) => {
@@ -444,6 +454,7 @@ impl App {
             // conversation scrolls under it (see [`App::run_is_open`]).
             Target::Conversation | Target::Notice | Target::NoteCard | Target::Picture
             | Target::Document
+            | Target::Mermaid
             | Target::CallArgs
             | Target::TaskAgent
             | Target::PayloadLine
@@ -454,6 +465,7 @@ impl App {
             }
             Target::Conversation | Target::Notice | Target::NoteCard | Target::Picture
             | Target::Document
+            | Target::Mermaid
             | Target::CallArgs
             | Target::TaskAgent
             // A wheel over a live call's card scrolls the conversation - the card is a row of

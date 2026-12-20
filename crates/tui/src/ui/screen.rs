@@ -1079,6 +1079,9 @@ impl App {
         // And a call's whole-text clause, for the same reason: no conversation, no clause, and a click
         // measured against the last frame's rows would open a brief under whatever covers it now.
         self.brief_rows.clear();
+        // And a mermaid card's rows, for the same reason: no conversation, no card.
+        self.mermaid_rows.clear();
+        self.mermaid_refs.clear();
         // And the open payload window's lines go with them - a frame with no conversation on
         // it draws no window, and a click measured against the last frame's lines would scroll a
         // window under whatever is covering it now.

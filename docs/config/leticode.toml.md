@@ -225,6 +225,15 @@ The fallback is a network call to DeepSeek's Fetch API under the same `web_fetch
 | `post` | bool | false | user decides; project may only say false | the reviewer seat posts to GitHub; false keeps drafts |
 | `token_path` | path | none | user only | token file `gh` reads, mode 0600 |
 
+## `[render]`
+
+Where the head sends a ```mermaid fence to be drawn as a picture (`POST /render` on the mermaid-render service). Both facts are needed; with either absent the fence stays source with a one-line reason.
+
+| key | type | default | level | meaning |
+|---|---|---|---|---|
+| `mermaid_url` | http:// URL | none | user only | the render service's POST /render address; plain HTTP, e.g. http://127.0.0.1:3088/render |
+| `mermaid_token_file` | path | none | user only | file holding the bearer token the service answers to (mode 0600) |
+
 ## `[boundary]`
 
 What a command's view holds beyond the built-in list.

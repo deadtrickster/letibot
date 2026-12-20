@@ -365,6 +365,7 @@ impl App {
                         cards: &cards,
                         pdf: &self.pdf,
                         preview: &self.preview,
+                        mermaid: &self.mermaid,
                         cfg: &row_cfg,
                         pending: &self.pending_rows,
                         think: if open_run {

@@ -453,6 +453,9 @@ pub struct LeticodeConfig {
     /// The `[github]` table - whether the reviewer seat posts, and where its token is. See
     /// [`GithubKeys`].
     pub github: GithubKeys,
+    /// The `[render]` table - where the head sends a ```mermaid fence to be drawn as a picture.
+    /// See [`RenderKeys`].
+    pub render: RenderKeys,
     /// The `[boundary]` table: what a command's view holds beyond the built-in list. Empty is
     /// today's behaviour. See [`letibot_tools::exec::boundary`].
     pub boundary: BoundaryConfig,
@@ -2333,6 +2336,78 @@ fn github_keys(value: &toml::Value) -> Result<GithubKeys, String> {
     })
 }
 
+/// `[render]` in a `leticode.toml` - where the head sends a ```mermaid fence to be drawn.
+///
+/// ```toml
+/// [render]
+/// mermaid_url = "http://127.0.0.1:3088/render"
+/// mermaid_token_file = "~/.config/letibot/mermaid.token"
+/// ```
+///
+/// Nothing is drawn without both: a URL with no token file is a request the render service
+/// answers 401 to, so the head keeps the fence as source and says which fact is missing. The
+/// user's file alone sets it - a project file a session can write could otherwise point the
+/// renderer at another host and name any file as the bearer token it sends there.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RenderKeys {
+    pub mermaid_url: Option<String>,
+    pub mermaid_token_file: Option<String>,
+}
+
+impl RenderKeys {
+    /// The two facts as one, or `None` when either is missing: what the head asks before it
+    /// renders a fence.
+    pub fn mermaid(&self) -> Option<(&str, &str)> {
+        Some((
+            self.mermaid_url.as_deref()?,
+            self.mermaid_token_file.as_deref()?,
+        ))
+    }
+
+    /// The two levels as one: the user's alone, for the reason the type's docs give.
+    pub fn overridden_by(&self, _other: &RenderKeys) -> RenderKeys {
+        self.clone()
+    }
+}
+
+/// The `[render]` table as the file wrote it; unknown keys refused by name.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RenderTable {
+    #[serde(default)]
+    mermaid_url: Option<String>,
+    #[serde(default)]
+    mermaid_token_file: Option<String>,
+}
+
+fn render_keys(value: &toml::Value) -> Result<RenderKeys, String> {
+    let t: RenderTable = value.clone().try_into().map_err(|e| {
+        format!(
+            "[render]: {e} — the keys are `mermaid_url` (the render service's POST /render URL) \
+             and `mermaid_token_file` (the file holding its bearer token; mode 0600)"
+        )
+    })?;
+    let mermaid_url = t.mermaid_url.as_deref().and_then(non_empty);
+    if let Some(url) = &mermaid_url {
+        let rest = url.strip_prefix("http://").ok_or_else(|| {
+            format!(
+                "[render] mermaid_url = \"{url}\" is not an http:// URL — the head's HTTP client \
+                 speaks plain HTTP/1.1, so `http://HOST:PORT/render` is the shape it can reach"
+            )
+        })?;
+        if rest.trim_matches('/').is_empty() {
+            return Err(format!(
+                "[render] mermaid_url = \"{url}\" names no host — write \
+                 `http://HOST:PORT/render`"
+            ));
+        }
+    }
+    Ok(RenderKeys {
+        mermaid_url,
+        mermaid_token_file: t.mermaid_token_file.as_deref().and_then(non_empty),
+    })
+}
+
 /// The first line of `text` holding `needle`, 1-based; the table's own line when it is absent.
 fn line_of(text: &str, needle: &str) -> usize {
     text.lines()
@@ -3955,6 +4030,10 @@ impl LeticodeConfig {
                 Some(v) => github_keys(v).map_err(|why| format!("{}: {why}", path.display()))?,
                 None => GithubKeys::default(),
             },
+            render: match &file.render {
+                Some(v) => render_keys(v).map_err(|why| format!("{}: {why}", path.display()))?,
+                None => RenderKeys::default(),
+            },
             boundary: match &file.boundary {
                 Some(v) => boundary_keys(v, path, text, level == Level::User)?,
                 None => BoundaryConfig::default(),
@@ -4180,6 +4259,7 @@ impl LeticodeConfig {
             },
             skills: self.skills.overridden_by(&other.skills),
             github: self.github.overridden_by(&other.github),
+            render: self.render.overridden_by(&other.render),
             boundary: self.boundary.overridden_by(&other.boundary),
             // The project wins per NAME, and only what it wrote: a project that says nothing
             // about `reviewer` keeps the user file's `reviewer`.
@@ -4808,6 +4888,10 @@ struct LeticodeConfigFile {
     /// for both levels; which level may start it is the merge's own rule, not this reader's.
     #[serde(default)]
     github: Option<toml::Value>,
+    /// The `[render]` table - see [`RenderKeys`]. Read at both levels; the merge keeps the
+    /// user's alone, because a project file must not point the renderer at a URL.
+    #[serde(default)]
+    render: Option<toml::Value>,
     /// The `[boundary]` table, see [`boundary_keys`].
     #[serde(default)]
     boundary: Option<toml::Value>,

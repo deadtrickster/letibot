@@ -726,6 +726,10 @@ impl App {
         // the draw put it with nothing to point at.
         self.preview
             .retain_rows(&held.iter().map(|id| id.to_string()).collect());
+        // And a mermaid card's state and geometry: a row the window let go has nothing left to draw
+        // its picture in.
+        self.mermaid
+            .retain_rows(&held.iter().map(|id| id.to_string()).collect());
     }
 
     /// The header's context after a fork: the new base, sized by the daemon. No round has run on it, so

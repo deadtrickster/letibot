@@ -43,21 +43,26 @@ pub(crate) fn assistant_row_lines(
     let text: &str = &text;
     // One-shot: keep the whole reply in the window so a huge table is one block, not a cut table
     // and a tail paragraph.
-    let mut md = IncrementalMarkdown::with_max_unfrozen(text.len().saturating_add(1));
-    md.push(&crate::ui::render::finished_text(text));
     let window_open = ctx
         .payload_view
         .filter(|(id, _)| *id == it.item_id.as_str());
-    let mut cache = ProseCache::new();
     let limit = if window_open.is_some() {
         usize::MAX
     } else {
         ASSISTANT_PROSE_LINES
     };
-    // The answer sits at the body's own column, with the question. It is
-    // the one thing on the screen that is not subordinate to something
-    // else, and that is what says so.
-    let mut out = cache.lines(&md, cfg, limit);
+    // A ```mermaid fence is drawn as a picture card in place of the fence, through the same
+    // block-by-block path a finished document goes through. A reply with none of them is drawn by
+    // the incremental cache exactly as before, byte for byte.
+    let fences = crate::ui::transcript::mermaid::fences(text);
+    let mut out = if fences.is_empty() {
+        let mut md = IncrementalMarkdown::with_max_unfrozen(text.len().saturating_add(1));
+        md.push(&crate::ui::render::finished_text(text));
+        let mut cache = ProseCache::new();
+        cache.lines(&md, cfg, limit)
+    } else {
+        crate::ui::transcript::mermaid::reply_rows(&it.item_id, text, &fences, cfg, limit, ctx)
+    };
     let spoke = !out.iter().all(|l| l.trim().is_empty());
     // The pictures the reply's markdown named, drawn where the terminal can show them, and only for
     // what the upload pass has already read and sent. Each goes after the first line, past the

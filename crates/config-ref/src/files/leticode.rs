@@ -251,6 +251,15 @@ pub const LETICODE: File = File {
             ],
         },
         Table {
+            path: "render",
+            note: "Where the head sends a ```mermaid fence to be drawn as a picture (`POST /render` on the mermaid-render service). Both facts are needed; with either absent the fence stays source with a one-line reason.",
+            needs: "",
+            keys: &[
+                k("mermaid_url", "http:// URL", "none", U, "the render service's POST /render address; plain HTTP, e.g. http://127.0.0.1:3088/render", "\"http://127.0.0.1:3088/render\""),
+                k("mermaid_token_file", "path", "none", U, "file holding the bearer token the service answers to (mode 0600)", "\"~/.config/letibot/mermaid.token\""),
+            ],
+        },
+        Table {
             path: "boundary",
             note: "What a command's view holds beyond the built-in list.",
             needs: "",

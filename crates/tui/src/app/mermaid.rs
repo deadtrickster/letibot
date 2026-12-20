@@ -1,0 +1,717 @@
+//! Mermaid fences drawn as pictures: the render service in `[render]`, the disk cache keyed by
+//! hash(source, theme, width), and the one render in flight.
+//!
+//! Rendering runs in the HEAD, not the daemon. The head is what draws a picture (the kitty
+//! protocol is the head's connection to a terminal), the theme is the terminal's own background
+//! (`RenderConfig::light`), and the cache is the operator's disk cache - shared by every head and
+//! session on the box, so the same diagram is rendered once. The daemon would need a protocol
+//! change to hand pictures back and would still not know the terminal's cell box.
+//!
+//! A render is asked for on the clock and never on the frame, like a PDF page: the worker reads
+//! the cache first, then `POST`s to the service and writes the cache, and the head collects the
+//! answer on the next tick. Until the picture lands the fence draws as source exactly as before.
+
+use super::*;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// What names a fence: the row that carries the reply, and which mermaid fence of it. A row's
+/// index is document order, so two fences in one reply are two cards and re-rendering the row
+/// finds them again.
+pub(crate) type MermaidKey = (String, usize);
+
+/// How long one render may take before the card gives up and says so. The service is a local
+/// container with a browser; a request past this is a wedged browser, not a slow diagram.
+pub(crate) const TIMEOUT_MS: u64 = 15_000;
+
+/// How many device pixels a cell is assumed wide when the head asks for a picture. The terminal
+/// scales the picture into its cell box anyway; this keeps the render sharp without asking the
+/// terminal something it may not know, and it is part of the cache key so two widths differ.
+const CELL_PX: u32 = 12;
+
+/// The `[render]` table as the head holds it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum Config {
+    /// Neither key set: every mermaid fence stays source with a reason.
+    #[default]
+    Off,
+    /// A URL without a token file: the service would answer 401, so nothing is sent.
+    MissingToken { url: String },
+    /// Both facts: the head may render.
+    On { url: String, token_file: String },
+}
+
+impl Config {
+    pub(crate) fn of(keys: &leticode_config::RenderKeys) -> Config {
+        match (
+            keys.mermaid_url.as_deref(),
+            keys.mermaid_token_file.as_deref(),
+        ) {
+            (Some(url), Some(token_file)) => Config::On {
+                url: url.to_string(),
+                token_file: token_file.to_string(),
+            },
+            (Some(url), None) => Config::MissingToken {
+                url: url.to_string(),
+            },
+            _ => Config::Off,
+        }
+    }
+}
+
+/// A picture the head holds for one fence, ready to draw and to hand to the terminal.
+#[derive(Debug, Clone)]
+pub(crate) struct Held {
+    /// The kitty image id: a hash of the cache key, so the same diagram in two replies is one
+    /// upload and a different theme or width is a different image, never stale bytes.
+    pub(crate) id: u32,
+    /// Pixels, from the PNG's own header: what the cell box keeps its shape from.
+    pub(crate) px: (u32, u32),
+}
+
+/// What the head knows about one fence.
+#[derive(Debug, Clone)]
+pub(crate) enum State {
+    /// A render was asked for and has not answered.
+    Pending,
+    /// The picture, drawn in place of the fence.
+    Held(Held),
+    /// The one line drawn under the source saying why there is no picture.
+    Failed(String),
+}
+
+/// Where a picture card was drawn inside its row: the row's lines before the card, and how many
+/// the card took. Relative to the row's first line, the way the document card's `Where` is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Where {
+    pub(crate) at: usize,
+    pub(crate) lines: usize,
+}
+
+/// What one render is asked for: the source, the theme and the pixel width, and where it goes.
+#[derive(Debug, Clone)]
+pub(crate) struct MermaidRequest {
+    pub(crate) source: String,
+    pub(crate) theme: String,
+    pub(crate) width: u32,
+    pub(crate) url: String,
+    pub(crate) token_file: String,
+    pub(crate) cache_key: String,
+    pub(crate) cache_dir: PathBuf,
+}
+
+/// What takes a render: HTTP to the render service in production, a fixture in a test. Runs on a
+/// thread of its own, so it must be `Send + Sync`.
+pub(crate) type MermaidReader =
+    Arc<dyn Fn(&MermaidRequest) -> Result<Vec<u8>, String> + Send + Sync>;
+
+struct Task {
+    key: MermaidKey,
+    req: MermaidRequest,
+}
+
+struct Job {
+    key: MermaidKey,
+    cache_key: String,
+    generation: u64,
+    started_ms: u64,
+    rx: std::sync::mpsc::Receiver<Result<Vec<u8>, String>>,
+}
+
+/// Every mermaid card this head holds, the renders queued and in flight, and where the last draw
+/// put each card. The drawing side is handed a `&` and records into `drawn` through a `RefCell`,
+/// the same bargain `PdfCards` and `Previews` make.
+pub(crate) struct MermaidCards {
+    config: Config,
+    /// Where cached PNGs live: `$XDG_CACHE_HOME/letibot/mermaid`, else `~/.cache/letibot/mermaid`.
+    pub(crate) cache_dir: PathBuf,
+    cards: BTreeMap<MermaidKey, State>,
+    drawn: RefCell<BTreeMap<MermaidKey, Where>>,
+    pending: VecDeque<Task>,
+    job: Option<Job>,
+    /// The configuration the last scan ran under: a change of width, theme, protocol or renderer
+    /// invalidates every key and asks again.
+    fingerprint: Option<(usize, bool, bool, Config)>,
+    generation: u64,
+    scanned: usize,
+    /// The production reader, or a test's fixture.
+    pub(crate) reader: Option<MermaidReader>,
+}
+
+impl Default for MermaidCards {
+    fn default() -> Self {
+        MermaidCards {
+            config: Config::Off,
+            cache_dir: default_cache_dir(),
+            cards: BTreeMap::new(),
+            drawn: RefCell::new(BTreeMap::new()),
+            pending: VecDeque::new(),
+            job: None,
+            fingerprint: None,
+            generation: 0,
+            scanned: 0,
+            reader: None,
+        }
+    }
+}
+
+/// `$XDG_CACHE_HOME/letibot/mermaid`, else `~/.cache/letibot/mermaid`, else a temp directory: the
+/// render cache is one PNG per fence, shared by every head on the box.
+pub(crate) fn default_cache_dir() -> PathBuf {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .map(|h| h.join(".cache"))
+        });
+    match base {
+        Some(b) => b.join("letibot").join("mermaid"),
+        None => std::env::temp_dir().join("letibot-mermaid-cache"),
+    }
+}
+
+/// The key a picture is cached under: a sha256 of the source, the theme and the pixel width.
+/// Hex, so it is a filename on every filesystem.
+pub(crate) fn cache_key(source: &str, theme: &str, width: u32) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"letibot-mermaid-v1\0");
+    h.update(theme.as_bytes());
+    h.update(b"\0");
+    h.update(width.to_string().as_bytes());
+    h.update(b"\0");
+    h.update(source.as_bytes());
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The pixel width a diagram is rendered at for a frame `cols` columns wide: the picture's own
+/// box, times the assumed cell width, bounded so a huge terminal does not ask for a 8000px PNG.
+pub(crate) fn width_px(cols: usize) -> u32 {
+    (rano::term::graphics::image_box(cols) * CELL_PX).clamp(240, 1600)
+}
+
+/// The theme the renderer is asked for, from the terminal's own background.
+pub(crate) fn theme_of(light: bool) -> &'static str {
+    if light { "light" } else { "dark" }
+}
+
+/// A cache file's path.
+pub(crate) fn cache_path(dir: &std::path::Path, key: &str) -> PathBuf {
+    dir.join(format!("{key}.png"))
+}
+
+fn is_png(bytes: &[u8]) -> bool {
+    letibot_transcript::media::Media::of("mermaid.png", bytes).is_some()
+}
+
+/// One cached PNG, if it is a picture this build can send. A truncated or corrupt cache file is a
+/// miss, never a picture.
+fn read_cache(dir: &std::path::Path, key: &str) -> Option<Vec<u8>> {
+    let bytes = std::fs::read(cache_path(dir, key)).ok()?;
+    is_png(&bytes).then_some(bytes)
+}
+
+/// Write a PNG into the cache: a temp file beside it and a rename, so a reader never sees half a
+/// picture and two heads rendering the same diagram cannot interleave bytes.
+fn write_cache(dir: &std::path::Path, key: &str, bytes: &[u8]) {
+    if !is_png(bytes) || std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let path = cache_path(dir, key);
+    let tmp = dir.join(format!(
+        ".{key}.{}.tiny",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    if std::fs::write(&tmp, bytes).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+/// `~/` against `$HOME`, as the operator writes it in a config file.
+fn expand_tilde(path: &str) -> PathBuf {
+    match path.strip_prefix("~/") {
+        Some(rest) => std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .map(|h| h.join(rest))
+            .unwrap_or_else(|| PathBuf::from(path)),
+        None => PathBuf::from(path),
+    }
+}
+
+/// Why a renderer answer is not a picture: the service's JSON error when it named one, the status
+/// when it did not, and a sentence for the connection failures a person can act on.
+fn http_refusal(code: u16, body: &str) -> String {
+    if code == 401 {
+        return "the renderer refused the token (401)".to_string();
+    }
+    let message = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| {
+            v.get("error")
+                .and_then(|e| e.get("message").or(Some(e)))
+                .or_else(|| v.get("message"))
+                .and_then(|m| m.as_str().map(str::to_string))
+        })
+        .unwrap_or_else(|| {
+            let t = body.trim();
+            if t.is_empty() {
+                format!("the renderer answered HTTP {code}")
+            } else {
+                format!("HTTP {code}: {}", t.chars().take(160).collect::<String>())
+            }
+        });
+    format!("renderer: {message}")
+}
+
+/// `http://HOST:PORT/PATH` split for `letibot_http::Endpoint`, which speaks HOST:PORT and a path
+/// separately.
+fn split_url(url: &str) -> Result<(letibot_http::Endpoint, String), String> {
+    let rest = url
+        .strip_prefix("http://")
+        .ok_or_else(|| format!("`{url}` is not an http:// URL"))?;
+    let (authority, path) = match rest.split_once('/') {
+        Some((a, p)) => (a, format!("/{p}")),
+        None => (rest, "/render".to_string()),
+    };
+    let mut ep = letibot_http::Endpoint::parse(authority)?;
+    ep.connect_timeout = std::time::Duration::from_secs(3);
+    ep.read_timeout = std::time::Duration::from_secs(15);
+    Ok((ep, path))
+}
+
+/// The production reader: the token from its file, a `POST /render` with the source, theme and
+/// width, and the PNG bytes the service answers with. This runs on the worker thread; the cache
+/// around it is [`run_render`], not here.
+pub(crate) fn render_http(req: &MermaidRequest) -> Result<Vec<u8>, String> {
+    let token_path = expand_tilde(&req.token_file);
+    let token = std::fs::read_to_string(&token_path)
+        .map_err(|e| {
+            format!(
+                "the token file {} is not readable ({e}) — `[render] mermaid_token_file` names it",
+                token_path.display()
+            )
+        })?
+        .trim()
+        .to_string();
+    if token.is_empty() {
+        return Err(format!(
+            "the token file {} is empty — it holds the render service's bearer token",
+            token_path.display()
+        ));
+    }
+    let (ep, path) = split_url(&req.url)?;
+    let body = serde_json::json!({
+        "source": req.source,
+        "theme": req.theme,
+        "width": req.width,
+        "format": "png",
+    })
+    .to_string();
+    let auth = format!("Bearer {token}");
+    let headers = [
+        ("Content-Type", "application/json"),
+        ("Accept", "image/png"),
+        ("Authorization", auth.as_str()),
+    ];
+    let resp = letibot_http::send(
+        &ep,
+        letibot_http::Request {
+            method: "POST",
+            path: &path,
+            headers: &headers,
+            body: Some(&body),
+        },
+    )
+    .map_err(|e| match e {
+        letibot_http::HttpError::Status { code, body, .. } => http_refusal(code, &body),
+        letibot_http::HttpError::Io(io) => {
+            let s = io.to_string();
+            if s.contains("timed out") || s.contains("WouldBlock") || s.contains("Interrupted") {
+                "the renderer timed out".to_string()
+            } else if s.contains("refused") {
+                "the renderer is not reachable".to_string()
+            } else {
+                format!("the renderer did not answer: {s}")
+            }
+        }
+        letibot_http::HttpError::Malformed(m) => {
+            format!("the renderer's answer was not HTTP: {m}")
+        }
+    })?;
+    let mut png = Vec::new();
+    resp.read_to_writer(&mut png)
+        .map_err(|e| format!("the renderer's picture did not arrive: {e}"))?;
+    if !is_png(&png) {
+        return Err("the renderer answered with bytes that are not a PNG".to_string());
+    }
+    Ok(png)
+}
+
+/// One worker's whole job: the disk cache first, then the reader, then the cache written with what
+/// came back. A hit costs no request, which is the point of the cache.
+fn run_render(req: &MermaidRequest, reader: &MermaidReader) -> Result<Vec<u8>, String> {
+    if let Some(bytes) = read_cache(&req.cache_dir, &req.cache_key) {
+        return Ok(bytes);
+    }
+    let bytes = reader(req)?;
+    if !is_png(&bytes) {
+        return Err("the renderer answered with bytes that are not a PNG".to_string());
+    }
+    write_cache(&req.cache_dir, &req.cache_key, &bytes);
+    Ok(bytes)
+}
+
+impl MermaidCards {
+    /// The `[render]` table, as the head's own config layer resolved it.
+    pub(crate) fn set_config(&mut self, keys: &leticode_config::RenderKeys) {
+        self.config = Config::of(keys);
+    }
+
+    pub(crate) fn config_state(&self) -> &Config {
+        &self.config
+    }
+
+    pub(crate) fn held(&self, item_id: &str, index: usize) -> Option<&Held> {
+        match self.cards.get(&(item_id.to_string(), index)) {
+            Some(State::Held(h)) => Some(h),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn failed(&self, item_id: &str, index: usize) -> Option<&str> {
+        match self.cards.get(&(item_id.to_string(), index)) {
+            Some(State::Failed(why)) => Some(why),
+            _ => None,
+        }
+    }
+
+    /// Record where a draw put a picture card. Called by the drawing side, which is handed a `&`.
+    pub(crate) fn place(&self, item_id: &str, index: usize, at: Where) {
+        if let Ok(mut drawn) = self.drawn.try_borrow_mut() {
+            drawn.insert((item_id.to_string(), index), at);
+        }
+    }
+
+    /// Forget the cards whose rows left the transcript - the rule `PdfCards::retain_rows` keeps.
+    pub(crate) fn retain_rows(&mut self, held: &std::collections::HashSet<String>) {
+        self.cards.retain(|(id, _), _| held.contains(id));
+        if let Ok(mut drawn) = self.drawn.try_borrow_mut() {
+            drawn.retain(|(id, _), _| held.contains(id));
+        }
+    }
+}
+
+impl App {
+    /// Apply `[render]` from the config layer: a change redraws the conversation, because a
+    /// fence's drawn row is its fallback reason as well as its source.
+    pub(crate) fn set_render_config(&mut self, keys: &leticode_config::RenderKeys) {
+        let next = Config::of(keys);
+        if *self.mermaid.config_state() == next {
+            return;
+        }
+        self.mermaid.set_config(keys);
+        self.invalidate_history();
+    }
+
+    /// Is a render in flight or queued? The loop must keep ticking while one is: the picture is
+    /// swapped in on the frame that collects the answer, and nothing else wakes the head for it.
+    pub(crate) fn mermaid_busy(&self) -> bool {
+        self.mermaid.job.is_some() || !self.mermaid.pending.is_empty()
+    }
+
+    /// Collect a finished render, ask for the next fence on the screen, and re-ask when the width,
+    /// theme, protocol or renderer moved. Called from the clock: a render is never started by a
+    /// frame.
+    pub(crate) fn pump_mermaid(&mut self) {
+        let fp = (
+            self.cfg.width,
+            self.cfg.light,
+            self.cfg.images,
+            self.mermaid.config.clone(),
+        );
+        if self.mermaid.fingerprint.as_ref() != Some(&fp) {
+            self.mermaid.fingerprint = Some(fp);
+            self.mermaid.generation += 1;
+            self.mermaid.cards.clear();
+            self.mermaid.pending.clear();
+            self.mermaid.job = None;
+            self.mermaid.scanned = 0;
+            if let Ok(mut drawn) = self.mermaid.drawn.try_borrow_mut() {
+                drawn.clear();
+            }
+            // No history invalidation here: a width, theme, protocol or config change already
+            // invalidated the rows that drew the old answer (body_window, `set_proto`, Background,
+            // `set_render_config`). A tick that invalidated on its own would throw away rows
+            // between two frames, and a key sliding the view would see a history that vanished
+            // under it.
+        }
+        // A render past its deadline is a wedged browser, not a slow diagram: say so and let the
+        // worker's answer, if it ever comes, be dropped by the generation check.
+        if let Some(job) = self.mermaid.job.as_ref()
+            && self.now_ms.saturating_sub(job.started_ms) >= TIMEOUT_MS
+        {
+            let job = self.mermaid.job.take().expect("checked");
+            self.mermaid_failed(job.key, "the renderer timed out".to_string());
+        }
+        if let Some(job) = self.mermaid.job.take() {
+            match job.rx.try_recv() {
+                Ok(res) => {
+                    if job.generation == self.mermaid.generation {
+                        self.mermaid_land(job.key, job.cache_key, res);
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => self.mermaid.job = Some(job),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    if job.generation == self.mermaid.generation {
+                        self.mermaid_failed(job.key, "the renderer stopped".to_string());
+                    }
+                }
+            }
+        }
+        self.scan_mermaid();
+        self.start_mermaid_render();
+    }
+
+    /// Walk the rows whose content has not been looked at yet and ask for a render for every
+    /// closed mermaid fence that has neither a picture nor a pending request. A disk cache hit is
+    /// taken here, without a thread, because it is a file read on the clock and not a frame.
+    fn scan_mermaid(&mut self) {
+        if self.mermaid.scanned > self.items.len() {
+            self.mermaid.scanned = 0;
+        }
+        // A terminal with no pictures has nothing to swap a card in for: the fence stays source
+        // with its reason and no render is asked for. `cfg.images` is in the fingerprint, so
+        // turning pictures on re-scans from the top.
+        if !self.cfg.images {
+            self.mermaid.scanned = self.items.len();
+            return;
+        }
+        let start = self.mermaid.scanned;
+        let mut scanned = start;
+        let mut found: Vec<(MermaidKey, String, String, u32, Config)> = Vec::new();
+        for it in &self.items[start..] {
+            // A row whose body has not arrived stops the walk and is looked at next tick: a mark
+            // moved past an announced row would never come back for the diagram in it.
+            let Some(item) = it.item.as_ref() else { break };
+            scanned += 1;
+            let letibot_transcript::TranscriptItem::Assistant { text, .. } = item else {
+                continue;
+            };
+            if !text.contains("```") && !text.contains("~~~") {
+                continue;
+            }
+            for fence in crate::ui::transcript::mermaid::fences(text) {
+                if !fence.closed {
+                    continue;
+                }
+                let source = fence.source();
+                if source.trim().is_empty() {
+                    continue;
+                }
+                let key = (it.item_id.clone(), fence.index);
+                if self.mermaid.cards.contains_key(&key) {
+                    continue;
+                }
+                if !matches!(self.mermaid.config, Config::On { .. }) {
+                    continue;
+                }
+                let theme = theme_of(self.cfg.light).to_string();
+                let width = width_px(self.cfg.width);
+                found.push((key, source, theme, width, self.mermaid.config.clone()));
+            }
+        }
+        self.mermaid.scanned = scanned;
+        let cache_dir = self.mermaid.cache_dir.clone();
+        for (key, source, theme, width, cfg) in found {
+            let ck = cache_key(&source, &theme, width);
+            if let Some(bytes) = read_cache(&cache_dir, &ck) {
+                self.mermaid_land_cached(key, ck, bytes);
+                continue;
+            }
+            let Config::On { url, token_file } = cfg else {
+                continue;
+            };
+            self.mermaid.cards.insert(key.clone(), State::Pending);
+            self.mermaid.pending.push_back(Task {
+                key,
+                req: MermaidRequest {
+                    source,
+                    theme,
+                    width,
+                    url,
+                    token_file,
+                    cache_key: ck,
+                    cache_dir: cache_dir.clone(),
+                },
+            });
+        }
+    }
+
+    /// Start the next queued render on a thread of its own, unless one is still in flight.
+    fn start_mermaid_render(&mut self) {
+        if self.mermaid.job.is_some() {
+            return;
+        }
+        let Some(task) = self.mermaid.pending.pop_front() else {
+            return;
+        };
+        let reader: MermaidReader = self
+            .mermaid
+            .reader
+            .clone()
+            .unwrap_or_else(|| Arc::new(render_http));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let req = task.req.clone();
+        let cache_key = task.req.cache_key.clone();
+        let spawned = std::thread::Builder::new()
+            .name("mermaid-render".into())
+            .spawn(move || {
+                let _ = tx.send(run_render(&req, &reader));
+            });
+        match spawned {
+            Ok(_) => {
+                self.mermaid.job = Some(Job {
+                    key: task.key,
+                    cache_key,
+                    generation: self.mermaid.generation,
+                    started_ms: self.now_ms,
+                    rx,
+                });
+            }
+            Err(_) => {
+                self.mermaid_failed(
+                    task.key,
+                    "no thread could be started to render it".to_string(),
+                );
+            }
+        }
+    }
+
+    /// A cache hit: the picture is already on disk, so it is uploaded and drawn without a request.
+    fn mermaid_land_cached(&mut self, key: MermaidKey, cache_key: String, bytes: Vec<u8>) {
+        self.mermaid_store(key, cache_key, bytes);
+    }
+
+    fn mermaid_land(&mut self, key: MermaidKey, cache_key: String, res: Result<Vec<u8>, String>) {
+        match res {
+            Ok(bytes) => self.mermaid_store(key, cache_key, bytes),
+            Err(why) => self.mermaid_failed(key, why),
+        }
+    }
+
+    /// Store a picture for a fence, hand its bytes to the terminal once, and redraw the row.
+    fn mermaid_store(&mut self, key: MermaidKey, cache_key: String, bytes: Vec<u8>) {
+        if !is_png(&bytes) {
+            self.mermaid_failed(
+                key,
+                "the renderer answered with bytes that are not a PNG".to_string(),
+            );
+            return;
+        }
+        let (w, h) = crate::ui::render::picture_size(&bytes);
+        let (Some(pw), Some(ph)) = (w, h) else {
+            self.mermaid_failed(key, "the renderer's PNG carried no size".to_string());
+            return;
+        };
+        let base64: Arc<str> = Arc::from(letibot_transcript::media::encode_base64(&bytes));
+        let id = rano::term::graphics::image_id(&format!("mermaid:{cache_key}"));
+        let held = Held { id, px: (pw, ph) };
+        self.mermaid.cards.insert(key.clone(), State::Held(held));
+        self.upload_mermaid_picture(id, &base64, (pw, ph));
+        self.invalidate_history();
+    }
+
+    fn mermaid_failed(&mut self, key: MermaidKey, why: String) {
+        self.mermaid.cards.insert(key.clone(), State::Failed(why));
+        if let Ok(mut drawn) = self.mermaid.drawn.try_borrow_mut() {
+            drawn.remove(&key);
+        }
+        self.invalidate_history();
+    }
+
+    /// Upload a mermaid picture once, under the id its placeholder rows name, and place it at the
+    /// box those rows use. Same two kitty commands every inline picture goes through.
+    fn upload_mermaid_picture(&mut self, id: u32, base64: &str, px: (u32, u32)) {
+        if self.images_sent.contains_key(&id) {
+            return;
+        }
+        self.images_sent.insert(id, (Some(px.0), Some(px.1)));
+        let box_cols = rano::term::graphics::image_box(self.cfg.width);
+        let (cols, rows) = rano::term::graphics::image_cells(Some(px.0), Some(px.1), box_cols);
+        let upload = rano::term::graphics::image_upload(id, base64);
+        self.image_uploads.push(self.proto.wrap(&upload));
+        let place = rano::term::graphics::image_place(id, cols, rows);
+        self.image_uploads.push(self.proto.wrap(&place));
+    }
+
+    /// The rows of the mermaid picture cards on this window, as `(row of the window, key)`: the
+    /// sibling of `document_rows_in`, read off the same spans and the draw's own `drawn` record.
+    pub(crate) fn mermaid_rows_in(&self, start: usize, end: usize) -> Vec<(usize, MermaidKey)> {
+        let end = end.min(self.hist_lines.len());
+        let Ok(drawn) = self.mermaid.drawn.try_borrow() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (key, w) in drawn.iter() {
+            let Some(span) = self.span_for(&key.0) else {
+                continue;
+            };
+            for line in span.at + w.at..span.at + w.at + w.lines {
+                if line >= start && line < end {
+                    out.push((line - start, key.clone()));
+                }
+            }
+        }
+        out.sort_by_key(|(y, _)| *y);
+        out
+    }
+
+    /// A click on a mermaid card, or Enter over the newest one: the raw mermaid source, whole, in
+    /// the popup the change and the notice open in. The popup's text is selectable and copies
+    /// through the same OSC 52 selection every frame does; `/copy` on the reply always yields the
+    /// fence's own source because the renderer never rewrites the row's text.
+    pub(crate) fn open_mermaid(&mut self, item_id: &str, index: usize) {
+        let Some(item) = self.items.iter().find(|i| i.item_id == item_id) else {
+            return;
+        };
+        let Some(letibot_transcript::TranscriptItem::Assistant { text, .. }) = item.item.as_ref()
+        else {
+            return;
+        };
+        let fences = crate::ui::transcript::mermaid::fences(text);
+        let Some(fence) = fences.get(index) else {
+            return;
+        };
+        let source = fence.source();
+        let lines = source.lines().count();
+        self.open_text_popup(
+            source,
+            (
+                format!(
+                    "mermaid · {lines} line{}",
+                    if lines == 1 { "" } else { "s" }
+                ),
+                rano::style::Role::Strong,
+            ),
+        );
+    }
+
+    /// The newest mermaid card the last frame drew, by the row it is on - what Enter opens where
+    /// a click has a position and a key has none.
+    pub(crate) fn newest_mermaid_ref(&self) -> Option<MermaidKey> {
+        self.mermaid_rows
+            .iter()
+            .max_by_key(|(y, _)| *y)
+            .and_then(|(_, k)| self.mermaid_refs.get(*k).cloned())
+    }
+}

@@ -575,6 +575,14 @@ pub struct App {
     /// The markdown cards the last frame drew, by the row they are on, and where they were drawn:
     /// what a click on one opens. See `app::preview`.
     pub(crate) preview: Previews,
+    /// The mermaid fences the conversation carries, the render in flight and the disk cache. See
+    /// `app::mermaid`.
+    pub(crate) mermaid: mermaid::MermaidCards,
+    /// The mermaid cards' rows the last frame drew, as `(screen row, index into mermaid_refs)`,
+    /// and the fences those name - the same pair `document_rows`/`document_refs` is.
+    pub(crate) mermaid_rows: Vec<(usize, usize)>,
+    /// One entry per row of a mermaid card: the message row and which fence of it.
+    pub(crate) mermaid_refs: Vec<mermaid::MermaidKey>,
     /// The markdown cards' rows the last frame drew, as `(screen row, index into document_refs)`,
     /// and the rows those name - the same pair `picture_rows`/`picture_refs` is, and for the same
     /// reason: the card is drawn from a row, and a click acts on what the frame put there.
@@ -1743,6 +1751,9 @@ impl App {
             pdf_job: None,
             pdf_reader: std::sync::Arc::new(crate::app::pdf::read_page),
             preview: Previews::default(),
+            mermaid: mermaid::MermaidCards::default(),
+            mermaid_rows: Vec::new(),
+            mermaid_refs: Vec::new(),
             document_rows: Vec::new(),
             document_refs: Vec::new(),
             brief_rows: Vec::new(),
@@ -2059,6 +2070,9 @@ impl App {
             // A document's page is being rendered: the card says `rendering p N…` until the frame
             // that collects the answer, and nothing else would wake this head to draw it.
             || self.pdf_busy()
+            // A mermaid fence is being rendered: the fence is source until the frame that collects
+            // the picture, and nothing else would wake the head for it.
+            || self.mermaid_busy()
             // A pane waiting on its layer's compile draws how long it has waited, and the frame that
             // collects the build is the one that draws the list: without this an idle head left the
             // loading line on the glass until the next key.
@@ -2097,6 +2111,9 @@ impl App {
         // A document's page is collected or asked for here, never on a frame: a rasterizer is a
         // process that can take ten seconds. See `app::pdf`.
         self.pump_pdf();
+        // And a mermaid fence's render: the cache or the render service answers on the worker, and
+        // the picture is swapped in on the frame that collects it. See `app::mermaid`.
+        self.pump_mermaid();
         // The plugin layers, asked for before a pane needs them: the build is seconds, and the
         // first frame that wants one must not be the one that starts it.
         self.warm_plugin_layers();
@@ -2229,6 +2246,7 @@ mod keys;
 pub(crate) mod limit_notice;
 pub(crate) mod links;
 pub(crate) mod marks;
+pub(crate) mod mermaid;
 pub(crate) mod model_card;
 mod notes;
 mod panes;

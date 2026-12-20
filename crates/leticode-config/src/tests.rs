@@ -1052,6 +1052,62 @@ fn the_github_table_reads_both_keys_and_a_project_file_cannot_start_posting() {
     assert!(err.contains("postt") && err.contains("[github]"), "{err}");
 }
 
+/// `[render]` names where the head draws a mermaid fence and the token file it reads: both
+/// facts are the user's alone, and a URL the head cannot reach or a name it does not know is
+/// refused with the file rather than silently ignored.
+#[test]
+fn the_render_table_is_the_users_and_needs_both_facts() {
+    let dir = project_dir("render");
+    let path = write_file(
+        &dir,
+        "[render]\nmermaid_url = \"http://127.0.0.1:3088/render\"\n\
+         mermaid_token_file = \"~/.config/letibot/mermaid.token\"\n",
+    );
+    let cfg = LeticodeConfig::load(&path).expect("both keys parse");
+    assert_eq!(
+        cfg.render.mermaid(),
+        Some((
+            "http://127.0.0.1:3088/render",
+            "~/.config/letibot/mermaid.token"
+        ))
+    );
+    assert!(RenderKeys::default().mermaid().is_none());
+    assert!(
+        RenderKeys {
+            mermaid_url: Some("http://127.0.0.1:3088/render".into()),
+            mermaid_token_file: None,
+        }
+        .mermaid()
+        .is_none()
+    );
+
+    // A project file cannot point the renderer anywhere: both keys stay the user's.
+    let user = RenderKeys {
+        mermaid_url: Some("http://127.0.0.1:3088/render".into()),
+        mermaid_token_file: Some("/t".into()),
+    };
+    let project = RenderKeys {
+        mermaid_url: Some("http://elsewhere:3088/render".into()),
+        mermaid_token_file: Some("/etc/passwd".into()),
+    };
+    assert_eq!(user.overridden_by(&project), user);
+    assert_eq!(
+        RenderKeys::default().overridden_by(&project),
+        RenderKeys::default()
+    );
+
+    let path = write_file(&dir, "[render]\nmermaid_url = \"https://render/x\"\n");
+    let err = LeticodeConfig::load(&path).unwrap_err();
+    assert!(err.contains("http://"), "{err}");
+
+    let path = write_file(&dir, "[render]\nmermaid_token = \"/t\"\n");
+    let err = LeticodeConfig::load(&path).unwrap_err();
+    assert!(
+        err.contains("mermaid_token") && err.contains("[render]"),
+        "{err}"
+    );
+}
+
 /// `[boundary]` is read with the file and line of each entry, a project adds to the user's
 /// and a misshapen key is refused with its line rather than defaulted.
 #[test]

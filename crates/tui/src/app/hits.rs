@@ -118,6 +118,9 @@ pub(crate) enum Target {
     /// A markdown card's rows in the conversation (`app::preview`): the header and the excerpt it
     /// drew. A click opens the document whole, in the popup the change and the picture open in.
     Document,
+    /// A mermaid picture card's rows in the conversation (`app::mermaid`): the header and the
+    /// picture. A click - or Enter over the newest - opens the raw mermaid source in the popup.
+    Mermaid,
     /// The clause at the foot of a call's row saying the whole of its arguments are somewhere other than
     /// its header - a child's brief, a message sent to one. Its stop is the index in `items` of the call's
     /// OWN row, the number the clause was drawn from, and the door opens what the clause promised
@@ -464,6 +467,19 @@ impl App {
                             h: 1,
                         },
                         target: Target::Document,
+                        stops: vec![(y, k)],
+                    });
+                }
+                // A mermaid card's rows, the same way: the whole card opens the raw source.
+                for (y, k) in self.mermaid_rows.clone() {
+                    self.hits.push(Hit {
+                        rect: Rect {
+                            x: 0,
+                            y,
+                            w: term_w,
+                            h: 1,
+                        },
+                        target: Target::Mermaid,
                         stops: vec![(y, k)],
                     });
                 }

@@ -377,6 +377,9 @@ impl App {
     pub(crate) fn load_rules(&mut self) {
         let (cfg, said) = crate::prefs::leticode(&self.wiring.workspace);
         let mut problems = said;
+        // `[render]`: where a ```mermaid fence is drawn as a picture. Read here because the head
+        // is the process that draws a picture and knows the terminal's theme.
+        self.set_render_config(&cfg.render);
         self.quiet = crate::app::Quiet {
             muted: cfg.warnings.mute.iter().map(|e| e.value.clone()).collect(),
         };

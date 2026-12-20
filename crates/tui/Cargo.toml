@@ -27,6 +27,8 @@ letibot-http.workspace = true
 letibot-metrics.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# The mermaid render cache's key: hash(source, theme, width), already in the tree via the token core.
+sha2 = "0.10"
 # `@path` completion in the room composer walks the workspace with grep's `.gitignore` rules.
 ignore = "0.4"
 # A filter's `re:` tier: the pattern a person types is a real regular expression, and one that does

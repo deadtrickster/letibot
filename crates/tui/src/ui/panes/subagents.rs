@@ -249,6 +249,9 @@ impl App {
                 // Nor its markdown: a card there is drawn from the child's own payload, so it is the
                 // child's reading and not this head's.
                 preview: &self.preview,
+                // A child's mermaid cards are not this head's: its fences are not rendered here,
+                // so they draw as source exactly as before.
+                mermaid: &self.mermaid,
                 cfg: &cfg,
                 // Not this head's rows either: the maps that carry a placeholder are keyed by THIS
                 // session's item ids, so a child's bodyless row draws nothing rather than a guess.

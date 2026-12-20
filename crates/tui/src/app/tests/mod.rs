@@ -507,6 +507,7 @@ fn item_rendered(
         cards: &Cards::readers_only(),
         pdf: &crate::app::pdf::PdfCards::default(),
         preview: &crate::app::preview::Previews::default(),
+        mermaid: &crate::app::mermaid::MermaidCards::default(),
         cfg: &cfg,
         pending: &Default::default(),
         think: Fold::Open,
@@ -1470,6 +1471,7 @@ mod markerclick;
 mod markerexpand;
 mod markerorder;
 mod mdpreview;
+mod mermaid;
 mod misc;
 mod model_card;
 mod monitors;
