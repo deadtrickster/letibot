@@ -21,6 +21,13 @@ pub trait BeaconSocket: Send {
     /// Drop this socket and bind another. A socket the kernel will not route never recovers, so a
     /// socket made after the network came back is the only cure there is.
     fn reopen(&mut self) -> io::Result<()>;
+    /// The LAN this socket sees, as a string that changes when an interface or address does. A
+    /// socket bound before a sleep or a Wi-Fi move can keep sending without an error while nothing
+    /// hears it; a changed signature is the loop's reason to bind it again. `None` when the socket
+    /// cannot say - a test's own.
+    fn signature(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Makes one socket: what [`Sockets`] holds, named so the field's type is readable at all.
@@ -59,6 +66,20 @@ impl Default for Sockets {
     }
 }
 
+/// The longest the loop waits before it tries to open a beacon socket again after failing to open
+/// one: a box whose network comes back at boot must be found within half a minute.
+pub const OPEN_BACKOFF_MAX_MS: u64 = 30_000;
+
+/// What this box's own beacon is doing, for `letibot rooms status`: whether the last send got out,
+/// how many sends have failed since the last good one, and the last error.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BeaconState {
+    pub ok: bool,
+    pub failed: u64,
+    pub last_error: String,
+    pub last_ok_ms: u64,
+}
+
 /// How the beacon loop paces itself and when it stops believing its own socket. A value rather than
 /// constants so a test watches an outage for a tenth of a second instead of two minutes - `Tick` is
 /// a value for the same reason.
@@ -84,7 +105,9 @@ impl Default for Cadence {
             // socket, short enough that a box cut off at boot is found in the same minute.
             reopen_after: 6,
             backoff_ms: 30_000,
-            backoff_max_ms: 300_000,
+            // Half a minute: a LAN that came back must be found without waiting minutes, and the
+            // interface probe re-binds at once on a change the kernel reports.
+            backoff_max_ms: 30_000,
             cut_after_ms: 120_000,
             summary_ms: 300_000,
         }
@@ -278,9 +301,10 @@ mod tests {
         // enough to throw a socket away.
         assert_eq!(reopens[0], 10_000);
         let waits: Vec<u64> = reopens.windows(2).map(|w| w[1] - w[0]).collect();
-        assert_eq!(&waits[..5], &[30_000, 60_000, 120_000, 240_000, 300_000]);
-        // And a socket is not opened every two seconds for the rest of the day.
-        assert!(waits.iter().all(|w| *w <= 300_000), "{waits:?}");
+        assert_eq!(&waits[..5], &[30_000, 30_000, 30_000, 30_000, 30_000]);
+        // And a socket is not opened every two seconds for the rest of the day; the wait never
+        // exceeds half a minute, so a LAN that comes back is found within it.
+        assert!(waits.iter().all(|w| *w <= 30_000), "{waits:?}");
     }
 
     #[test]

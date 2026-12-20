@@ -15,11 +15,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::peer::announce::{self, Beacon};
-use crate::peer::beacon::{Asked, BeaconSocket, Cadence, Sockets, Watch};
+use crate::peer::beacon::{
+    Asked, BeaconSocket, BeaconState, Cadence, OPEN_BACKOFF_MAX_MS, Sockets, Watch,
+};
 use crate::peer::cookie::Cookie;
 use crate::peer::frame::{BlobChunk, MAX_LINE, PEER_PROTOCOL, PeerFrame};
 use crate::peer::handshake::{Answerer, Dialer, Outcome, nonce};
-use crate::peer::mesh::{Mesh, PeerEvent, Tick};
+use crate::peer::mesh::{Link, Mesh, PeerEvent, Tick};
 use crate::peer::profile::{ProjectProfile, SeatProfile};
 
 /// How long a dial may take before the box is treated as gone.
@@ -155,10 +157,13 @@ type Sender = Arc<Mutex<TcpStream>>;
 
 /// A live link, and which one of them it is. A box that reconnects makes a second link while the
 /// first one's reader may still be waking from its socket, and the reader of the OLD socket must not
-/// take the new link down: the generation is what tells them apart.
+/// take the new link down: the generation is what tells them apart. `preferred` is the connection
+/// the smaller name dialled: when both boxes dial an away one at once, this is what makes them
+/// keep the same one of the two instead of each ending on the other's and shutting it.
 #[derive(Clone)]
 struct Live {
     generation: u64,
+    preferred: bool,
     stream: Sender,
 }
 
@@ -183,6 +188,8 @@ struct Inner {
     events: SyncSender<PeerEvent>,
     stop: AtomicBool,
     dropped: AtomicU64,
+    /// What this box's own beacon is doing now, for the status read.
+    beacon_state: Mutex<BeaconState>,
     /// The last few refusals, for the person reading the log and for a banner: a box that will not
     /// speak to this one is a thing an operator needs named, not a silence.
     refusals: Mutex<Vec<String>>,
@@ -237,6 +244,22 @@ impl Refused {
 impl Inner {
     fn now(&self) -> u64 {
         letibot_metrics::now_ms()
+    }
+
+    /// Keep what the beacon loop learned about its own sends: the status read's whole view of it.
+    fn note_beacon_ok(&self, now: u64) {
+        let mut st = self.beacon_state.lock().expect("the beacon state lock");
+        st.ok = true;
+        st.failed = 0;
+        st.last_error.clear();
+        st.last_ok_ms = now;
+    }
+
+    fn note_beacon_error(&self, why: &str) {
+        let mut st = self.beacon_state.lock().expect("the beacon state lock");
+        st.ok = false;
+        st.failed += 1;
+        st.last_error = why.to_string();
     }
 
     /// A link this box would not make, said on the log and kept for whoever asks.
@@ -364,14 +387,39 @@ impl Inner {
     }
 
     /// The one place a link becomes live: the socket is filed for writing, the mesh says so, and
-    /// this box says what its seats are on.
+    /// this box says what its seats are on. A link the far side also dialled at the same moment is
+    /// resolved by `preferred`: both boxes keep the connection the smaller name dialled.
+    #[cfg(test)]
     fn linked(&self, host: &str, addr: SocketAddr, stream: TcpStream) -> u64 {
+        self.linked_by(host, addr, stream, true)
+            .expect("a preferred link is never refused")
+    }
+
+    fn linked_by(
+        &self,
+        host: &str,
+        addr: SocketAddr,
+        stream: TcpStream,
+        preferred: bool,
+    ) -> Option<u64> {
+        {
+            let links = self.links.lock().expect("the links lock");
+            if let Some(existing) = links.get(host)
+                && existing.preferred
+                && !preferred
+            {
+                drop(links);
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+                return None;
+            }
+        }
         let now = self.now();
         let generation = self.next_generation.fetch_add(1, Ordering::SeqCst);
         let previous = self.links.lock().expect("the links lock").insert(
             host.to_string(),
             Live {
                 generation,
+                preferred,
                 stream: Arc::new(Mutex::new(stream)),
             },
         );
@@ -407,7 +455,45 @@ impl Inner {
                 });
             }
         }
-        generation
+        generation.into()
+    }
+
+    /// Drop whatever link is filed under `host`, shutting its socket, and mark the box away. A box
+    /// that restarted on another port has no link under the old one any more.
+    fn drop_link(&self, host: &str, why: &str) {
+        let live = self.links.lock().expect("the links lock").remove(host);
+        if let Some(live) = live
+            && let Ok(stream) = live.stream.lock()
+        {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+        self.sent.lock().expect("the sent lock").remove(host);
+        let event = self.mesh.lock().expect("the mesh lock").down(host, why);
+        if let Some(event) = event {
+            self.announce_event(event);
+        }
+    }
+
+    /// A beacon from another box: it says where that box's coordinator listens, and a box that
+    /// restarted on another port is not the link filed under the old one. The old socket may still
+    /// look alive for a tick window; keeping it would ship a held line into nothing.
+    fn saw_beacon(&self, host: &str, addr: SocketAddr, now: u64) {
+        let old = {
+            let mut mesh = self.mesh.lock().expect("the mesh lock");
+            let old = mesh
+                .link(host)
+                .map(|l| l.addr.port())
+                .filter(|port| *port != addr.port());
+            mesh.touching(host, addr, now);
+            old
+        };
+        let Some(old) = old else { return };
+        let why = format!(
+            "{host} is on port {} now (it was {old}) - its old link is dropped",
+            addr.port()
+        );
+        eprintln!("room: {why}");
+        self.drop_link(host, &why);
     }
 
     /// A link ended. `generation` is the link that ended: one that has since been replaced by a
@@ -480,6 +566,7 @@ impl Peer {
                 events: tx,
                 stop: AtomicBool::new(false),
                 dropped: AtomicU64::new(0),
+                beacon_state: Mutex::new(BeaconState::default()),
                 refusals: Mutex::new(Vec::new()),
                 refused: Mutex::new(Refused::default()),
                 keep_seats: Mutex::new(None),
@@ -521,6 +608,20 @@ impl Peer {
     /// The TCP port links arrive at: what a beacon carries, and what a peer must be told.
     pub fn port(&self) -> u16 {
         self.inner.port
+    }
+
+    /// Every box this box knows of, linked or away: what `letibot rooms status` prints.
+    pub fn links(&self) -> Vec<Link> {
+        self.inner.mesh.lock().expect("the mesh lock").rows()
+    }
+
+    /// What this box's own beacon is doing, for the same status read.
+    pub fn beacon_state(&self) -> BeaconState {
+        self.inner
+            .beacon_state
+            .lock()
+            .expect("the beacon state lock")
+            .clone()
     }
 
     pub fn tick(&self) -> Tick {
@@ -802,38 +903,116 @@ impl Peer {
 
     /// Say this box is here, every `every_ms`, and survive a socket that cannot: a box started
     /// before its network is up keeps a datagram socket the kernel never routes, and a coordinator
-    /// cut off in silence is worse than a noisy log. This loop never ends.
+    /// cut off in silence is worse than a noisy log. This loop never ends: an open that fails is
+    /// tried again on a backoff capped at half a minute, and a LAN whose interfaces changed has its
+    /// socket bound again - macOS keeps sending without an error after a sleep, to nobody.
     fn spawn_announce(&self, group: Ipv4Addr, port: u16) {
         let peer = self.clone();
         let cadence = self.inner.beacon;
         let sockets = self.inner.sockets.clone();
         std::thread::spawn(move || {
-            let mut socket = match sockets.open(group, port) {
-                Ok(socket) => socket,
-                Err(e) => {
-                    eprintln!(
-                        "room: this box cannot announce itself on {group} ({e}) - peering is up, \
-                         and only the boxes that were named to it will be dialled"
-                    );
-                    return;
-                }
-            };
-            let group = group.to_string();
+            let group_name = group.to_string();
             let beacon = Beacon::new(peer.host(), peer.port());
+            let probe_every = cadence
+                .every_ms
+                .saturating_mul(5)
+                .max(cadence.every_ms)
+                .max(1);
+            let mut wait_open = cadence.every_ms.max(1);
+            let mut open_said: Option<String> = None;
+            let mut socket: Option<Box<dyn BeaconSocket>> = None;
+            // The interface signature the socket was opened under, and the last change already said.
+            let mut applied: Option<String> = None;
+            let mut said_sig: Option<String> = None;
             let mut watch = Watch::new(cadence);
             let mut due = 0u64;
+            let mut next_probe = 0u64;
             while !peer.inner.stop.load(Ordering::SeqCst) {
+                let now = peer.inner.now();
+                if socket.is_none() {
+                    match sockets.open(group, port) {
+                        Ok(fresh) => {
+                            if let Some(why) = open_said.take() {
+                                eprintln!(
+                                    "room: the beacon socket on {group_name} is open again (it \
+                                     failed with {why})"
+                                );
+                            }
+                            applied = fresh.signature();
+                            said_sig = None;
+                            socket = Some(fresh);
+                            due = 0;
+                            next_probe = now.saturating_add(probe_every);
+                            wait_open = cadence.every_ms.max(1);
+                        }
+                        Err(e) => {
+                            let why = e.to_string();
+                            peer.inner.note_beacon_error(&why);
+                            if open_said.as_deref() != Some(why.as_str()) {
+                                eprintln!(
+                                    "room: this box cannot open a beacon socket on {group_name} \
+                                     ({why}) - trying again every {wait_open} ms up to \
+                                     {OPEN_BACKOFF_MAX_MS} ms"
+                                );
+                                open_said = Some(why);
+                            }
+                            let until = now.saturating_add(wait_open);
+                            wait_open = wait_open.saturating_mul(2).min(OPEN_BACKOFF_MAX_MS);
+                            nap(&peer.inner.stop, until.saturating_sub(peer.inner.now()));
+                            continue;
+                        }
+                    }
+                }
+                let Some(sock) = socket.as_mut() else {
+                    continue;
+                };
+                // A LAN whose addresses changed is a LAN this socket was not bound for.
+                if now >= next_probe {
+                    next_probe = now.saturating_add(probe_every);
+                    if let Some(observed) = sock.signature()
+                        && applied.as_deref() != Some(observed.as_str())
+                    {
+                        match sock.reopen() {
+                            Ok(()) => {
+                                eprintln!(
+                                    "room: the LAN interfaces changed ({}) - the beacon socket on \
+                                     {group_name} was opened again",
+                                    changed_words(applied.as_deref(), &observed)
+                                );
+                                applied = Some(observed);
+                                said_sig = None;
+                            }
+                            Err(e) => {
+                                let why = format!(
+                                    "the LAN interfaces changed ({}) but opening the beacon \
+                                     socket on {group_name} again failed ({e}); trying again in \
+                                     {probe_every} ms",
+                                    changed_words(applied.as_deref(), &observed)
+                                );
+                                if said_sig.as_deref() != Some(observed.as_str()) {
+                                    eprintln!("room: {why}");
+                                    said_sig = Some(observed);
+                                }
+                            }
+                        }
+                    }
+                }
                 let now = peer.inner.now();
                 if now >= due {
                     due = now.saturating_add(cadence.every_ms);
                     let linked = peer.up().len();
-                    let asked = match socket.announce(&beacon) {
-                        Ok(_) => watch.sent(now, &group),
-                        Err(e) => watch.failed(now, &group, &e.to_string(), linked),
+                    let said = sock.announce(&beacon);
+                    match &said {
+                        Ok(_) => peer.inner.note_beacon_ok(now),
+                        Err(e) => peer.inner.note_beacon_error(&e.to_string()),
+                    }
+                    let asked = match &said {
+                        Ok(_) => watch.sent(now, &group_name),
+                        Err(e) => watch.failed(now, &group_name, &e.to_string(), linked),
                     };
-                    peer.inner.beacon_asked(asked, &mut *socket, &group);
+                    peer.inner.beacon_asked(asked, &mut **sock, &group_name);
                 }
-                let heard = match socket.hear() {
+                let heard = match sock.hear() {
                     Ok(Some((beacon, from))) => Some((beacon, from)),
                     Ok(None) => None,
                     Err(e) => {
@@ -841,11 +1020,12 @@ impl Peer {
                         // send, and only a new socket ends either.
                         let why = format!("reading it: {e}");
                         let now = peer.inner.now();
-                        let asked = watch.failed(now, &group, &why, peer.up().len());
-                        peer.inner.beacon_asked(asked, &mut *socket, &group);
+                        peer.inner.note_beacon_error(&why);
+                        let asked = watch.failed(now, &group_name, &why, peer.up().len());
+                        peer.inner.beacon_asked(asked, &mut **sock, &group_name);
                         // A read that fails at once would spin this loop: wait out the beat.
                         let rest = due.saturating_sub(now).clamp(50, cadence.every_ms.max(50));
-                        std::thread::sleep(std::time::Duration::from_millis(rest));
+                        nap(&peer.inner.stop, rest);
                         None
                     }
                 };
@@ -856,12 +1036,8 @@ impl Peer {
                     continue;
                 }
                 let addr = beacon.at(from);
-                peer.inner.mesh.lock().expect("the mesh lock").touching(
-                    &beacon.host,
-                    addr,
-                    peer.inner.now(),
-                );
-                if peer.alive(&beacon.host) || !announce::dials(peer.host(), &beacon.host) {
+                peer.inner.saw_beacon(&beacon.host, addr, peer.inner.now());
+                if peer.alive(&beacon.host) {
                     continue;
                 }
                 // A box whose handshake failed at this protocol is not dialled again at it: the next
@@ -871,7 +1047,10 @@ impl Peer {
                     continue;
                 }
                 // One dial at a time per box: beacons arrive every two seconds, and a box that is
-                // refusing the cookie would otherwise be dialled for ever.
+                // refusing the cookie would otherwise be dialled for ever. A box that is away is
+                // dialled on every beacon from it, whichever name is smaller: both may dial at
+                // once, and `linked_by` keeps the connection the smaller name dialled on both
+                // boxes rather than each ending on the other's.
                 if !peer
                     .inner
                     .dialing
@@ -902,8 +1081,8 @@ impl Peer {
     /// address of the other has it before anything is heard on the LAN, and a beacon that cannot
     /// get out (a Mac whose Local Network permission was never granted) costs it nothing.
     ///
-    /// It is a thread of its own rather than a round of the announce loop, because that loop exits
-    /// when it cannot open its socket - which is exactly the box that has named peers.
+    /// It is a thread of its own rather than a round of the announce loop: a box that names its
+    /// peers keeps dialling them even while the beacon is failing or being opened again.
     fn spawn_named(&self) {
         if self.inner.named.is_empty() {
             return;
@@ -1047,6 +1226,7 @@ fn run_link(inner: &Arc<Inner>, stream: TcpStream, how: Dialed) -> std::io::Resu
     stream.set_read_timeout(Some(HANDSHAKE))?;
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut writer = stream.try_clone()?;
+    let by_us = matches!(how, Dialed::Out(..));
     let up = match how {
         Dialed::In => answer_handshake(inner, &mut reader, &mut writer)?,
         Dialed::Out(addr, host) => dial_handshake(inner, &mut reader, &mut writer, addr, host)?,
@@ -1057,10 +1237,34 @@ fn run_link(inner: &Arc<Inner>, stream: TcpStream, how: Dialed) -> std::io::Resu
     let Some((far, addr)) = up else {
         return Ok(());
     };
-    let generation = inner.linked(&far, addr, stream);
+    // The connection the smaller name dialled wins when both dialled an away box at once: both
+    // ends know the rule from the two names and the same connection, so both keep it.
+    let preferred = announce::dials(&inner.host, &far) == by_us;
+    let Some(generation) = inner.linked_by(&far, addr, stream, preferred) else {
+        return Ok(());
+    };
     let why = read_loop(inner, &mut reader, &far);
     inner.unlinked(&far, generation, &why);
     Ok(())
+}
+
+/// Sleep `ms` unless this peer is stopped first, in small steps so a stop is not held behind a
+/// backoff the loop is sitting out.
+fn nap(stop: &AtomicBool, ms: u64) {
+    let mut left = ms;
+    while left > 0 && !stop.load(Ordering::SeqCst) {
+        let step = left.min(50);
+        std::thread::sleep(Duration::from_millis(step));
+        left -= step;
+    }
+}
+
+/// What an interface change reads like in a log line.
+fn changed_words(before: Option<&str>, after: &str) -> String {
+    match before {
+        Some(before) => format!("{before} -> {after}"),
+        None => after.to_string(),
+    }
 }
 
 /// The protocol a handshake frame declares, when it declares one.

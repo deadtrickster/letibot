@@ -214,6 +214,44 @@ impl crate::peer::beacon::BeaconSocket for Announcer {
         *self = fresh;
         Ok(())
     }
+
+    fn signature(&self) -> Option<String> {
+        lan_signature()
+    }
+}
+
+/// The IPv4 interfaces this box has, as one string: each up interface's name, address and flags,
+/// sorted. A socket joined to the group on an interface that then went away keeps sending without
+/// an error on macOS while nobody hears it; a change here is what tells the loop to bind again.
+pub fn lan_signature() -> Option<String> {
+    // SAFETY: `getifaddrs` fills `addrs` with a linked list this function walks and frees once;
+    // every pointer it follows is null-checked before it is cast to the family that was read.
+    unsafe {
+        let mut first: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut first) != 0 {
+            return None;
+        }
+        let mask = (libc::IFF_UP | libc::IFF_RUNNING) as u32;
+        let mut rows = Vec::new();
+        let mut at = first;
+        while !at.is_null() {
+            let ifa = &*at;
+            if !ifa.ifa_addr.is_null()
+                && i32::from((*ifa.ifa_addr).sa_family) == libc::AF_INET
+                && ifa.ifa_flags & (libc::IFF_UP as u32) != 0
+            {
+                let sin = &*(ifa.ifa_addr as *const libc::sockaddr_in);
+                let b = sin.sin_addr.s_addr.to_ne_bytes();
+                let ip = Ipv4Addr::new(b[0], b[1], b[2], b[3]);
+                let name = std::ffi::CStr::from_ptr(ifa.ifa_name).to_string_lossy();
+                rows.push(format!("{name}:{ip}:{}", ifa.ifa_flags & mask));
+            }
+            at = ifa.ifa_next;
+        }
+        libc::freeifaddrs(first);
+        rows.sort();
+        Some(rows.join(","))
+    }
 }
 
 #[cfg(test)]

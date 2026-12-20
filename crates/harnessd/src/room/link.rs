@@ -1931,6 +1931,41 @@ fn answer_sentence(response: &Response, me: &str) -> Result<String, String> {
         },
         Response::Roster { room, rows } => roster_sentence(room, rows),
         Response::Who { rows, you } => who_sentence(rows, you),
+        Response::Mesh {
+            peering,
+            boxes,
+            beacon_ok,
+            beacon_error,
+        } => {
+            if !*peering {
+                "peering is off on this box".to_string()
+            } else {
+                let mut out = format!(
+                    "beacon {}",
+                    if *beacon_ok {
+                        "ok".to_string()
+                    } else if beacon_error.is_empty() {
+                        "failing".to_string()
+                    } else {
+                        format!("failing - {beacon_error}")
+                    }
+                );
+                for b in boxes {
+                    out.push_str(&format!(
+                        "\n  box {} {} ({}){}",
+                        b.host,
+                        if b.up { "linked" } else { "away" },
+                        b.addr,
+                        if b.last_error.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" - {}", b.last_error)
+                        }
+                    ));
+                }
+                out
+            }
+        }
         Response::MayPrompt { session, .. } => format!("a prompt to `{session}` is consented"),
         Response::Inbox { rows, skipped, .. } => {
             format!("{} message(s), {skipped} left out", rows.len())

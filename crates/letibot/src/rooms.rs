@@ -9,6 +9,9 @@ use letibot_activation::control::{self, Verb};
 use letibot_activation::state::{self, State};
 use letibot_activation::{Manager, Spec};
 use letibot_harnessd::room::{self as room, activation};
+use letibot_room::client::Client;
+use letibot_room::wire::PeeredBox;
+use letibot_room::{Event, Request, Response, Seat, Speaker};
 
 const USAGE: &str = "\
 letibot rooms                  run the coordinator in the foreground (`harnessd --room`)
@@ -19,7 +22,8 @@ letibot rooms start            run it now
 letibot rooms stop             stop the running coordinator; activation keeps listening
 letibot rooms restart          stop and start, running a rebuilt binary; sessions reconnect
 letibot rooms off | on         disable or enable activation entirely
-letibot rooms status           installed, activation, running (pid, binary, staleness), sessions
+letibot rooms status           installed, activation, running (pid, binary, staleness), sessions,
+                               peering: this box's beacon and each box's link, last heard and last error
 letibot rooms logs             follow the log
   Without activation, `letibot --room` starts a detached coordinator under the lease, as before.";
 
@@ -322,7 +326,79 @@ fn print_status(h: &Here) {
             _ => "`letibot --room` logs to ~/logs/<room>.log".into(),
         },
     );
+    if pid.is_some() {
+        for line in peering_status(&h.socket, now) {
+            out.push(line);
+        }
+    }
     println!("{}", out.join("\n"));
+}
+
+/// What this box's peering is doing, asked of the running coordinator: its own beacon and one row
+/// per box it knows of, so a link that is away and why is visible without reading a log.
+fn peering_status(socket: &std::path::Path, now_secs: u64) -> Vec<String> {
+    let wake: letibot_room::client::Wake = std::sync::Arc::new(|_: &Event| {});
+    let client = match Client::connect_as(
+        socket,
+        Speaker::top_level("letibot-rooms-status"),
+        String::new(),
+        Seat::External,
+        wake,
+    ) {
+        Ok(client) => client,
+        Err(e) => return vec![format!("{:<11} {e}", "peering")],
+    };
+    match client.request(&Request::Mesh) {
+        Ok(Response::Mesh {
+            peering,
+            boxes,
+            beacon_ok,
+            beacon_error,
+        }) => mesh_lines(now_secs, peering, &boxes, beacon_ok, &beacon_error),
+        Ok(other) => vec![format!("{:<11} unexpected answer: {other:?}", "peering")],
+        Err(e) => vec![format!("{:<11} {e}", "peering")],
+    }
+}
+
+/// The rows [`peering_status`] prints, split out so the words are testable without a coordinator.
+fn mesh_lines(
+    now_secs: u64,
+    peering: bool,
+    boxes: &[PeeredBox],
+    beacon_ok: bool,
+    beacon_error: &str,
+) -> Vec<String> {
+    let line = |k: &str, v: String| format!("{k:<11} {v}");
+    if !peering {
+        return vec![line("peering", "off - this box has no cookie".into())];
+    }
+    let mut out = vec![line(
+        "beacon",
+        if beacon_ok {
+            "ok".into()
+        } else if beacon_error.is_empty() {
+            "failing".into()
+        } else {
+            format!("failing - {beacon_error}")
+        },
+    )];
+    let mut rows = boxes.to_vec();
+    rows.sort_by(|a, b| a.host.cmp(&b.host));
+    for peer in rows {
+        let heard = crate::browser::ago(now_secs.saturating_sub(peer.last_heard_ms / 1000));
+        let state = if peer.up {
+            format!("linked, last heard {heard} ({})", peer.addr)
+        } else if peer.last_error.is_empty() {
+            format!("away, last heard {heard} ({})", peer.addr)
+        } else {
+            format!(
+                "away, last heard {heard} ({}) - {}",
+                peer.addr, peer.last_error
+            )
+        };
+        out.push(line(&format!("box {}", peer.host), state));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -360,5 +436,39 @@ mod tests {
         for (k, _) in env(Manager::Launchd) {
             assert!(!k.ends_with("_API_KEY"), "{k}");
         }
+    }
+
+    #[test]
+    fn status_rows_show_a_boxes_error_and_then_ok() {
+        let now = 1_000_000u64;
+        let away = PeeredBox {
+            host: "mac1".into(),
+            addr: "10.0.0.5:47100".into(),
+            up: false,
+            last_heard_ms: (now - 120) * 1000,
+            last_error: "No route to host (os error 65)".into(),
+        };
+        let text = mesh_lines(now, true, &[away], false, "eh").join("\n");
+        assert!(text.contains("box mac1"), "{text}");
+        assert!(text.contains("away"), "{text}");
+        assert!(text.contains("No route to host"), "{text}");
+        assert!(text.contains("min ago"), "{text}");
+        assert!(
+            text.contains("beacon") && text.contains("failing"),
+            "{text}"
+        );
+
+        let back = PeeredBox {
+            host: "mac1".into(),
+            addr: "10.0.0.5:47100".into(),
+            up: true,
+            last_heard_ms: now * 1000,
+            last_error: String::new(),
+        };
+        let text = mesh_lines(now, true, &[back], true, "").join("\n");
+        assert!(text.contains("box mac1"), "{text}");
+        assert!(text.contains("linked"), "{text}");
+        assert!(!text.contains("No route"), "{text}");
+        assert!(text.contains("beacon") && text.contains("ok"), "{text}");
     }
 }

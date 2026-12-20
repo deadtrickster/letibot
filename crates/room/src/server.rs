@@ -5134,6 +5134,23 @@ impl Server {
                 rows: self.who_rows(*all, name, seat),
                 you: name.to_string(),
             },
+            Request::Mesh => match self.peer() {
+                Some(peer) => {
+                    let state = peer.beacon_state();
+                    Response::Mesh {
+                        peering: true,
+                        boxes: peer.links().into_iter().map(peer_box).collect(),
+                        beacon_ok: state.ok,
+                        beacon_error: state.last_error,
+                    }
+                }
+                None => Response::Mesh {
+                    peering: false,
+                    boxes: Vec::new(),
+                    beacon_ok: false,
+                    beacon_error: String::new(),
+                },
+            },
             Request::MayPrompt {
                 id,
                 to,
@@ -8194,6 +8211,19 @@ impl Miss {
     }
 }
 
+/// One mesh row as the status read prints it: the link's state, when anything was last heard from
+/// the box (its beacon when no link is up), and the error that took the link down.
+fn peer_box(link: crate::peer::mesh::Link) -> crate::wire::PeeredBox {
+    let up = link.live();
+    crate::wire::PeeredBox {
+        host: link.host,
+        addr: link.addr.to_string(),
+        up,
+        last_heard_ms: link.last_heard.max(link.last_beacon),
+        last_error: if up { String::new() } else { link.why },
+    }
+}
+
 fn is_chat_frame(frame: &Request) -> bool {
     matches!(
         frame,
@@ -8206,6 +8236,7 @@ fn is_chat_frame(frame: &Request) -> bool {
             | Request::Dms { .. }
             | Request::Roster { .. }
             | Request::Who { .. }
+            | Request::Mesh
             | Request::MayPrompt { .. }
             | Request::Inbox { .. }
             | Request::Ack { .. }
@@ -8763,8 +8794,8 @@ mod tests {
     /// spells the number rather than the constant, so a wire change that misses a pin is a quiet lie
     /// about what two binaries share.
     #[test]
-    fn the_room_speaks_protocol_seventeen() {
-        assert_eq!(ROOM_PROTOCOL_VERSION, 17);
+    fn the_room_speaks_protocol_eighteen() {
+        assert_eq!(ROOM_PROTOCOL_VERSION, 18);
         // And the refusal names which side is older, in both directions.
         assert_eq!(
             crate::wire::protocol_refusal(11),
@@ -8773,7 +8804,7 @@ mod tests {
         );
         let old = crate::wire::protocol_refusal(10).expect("10 is too old");
         assert!(old.contains("the client is the older"), "{old}");
-        let new = crate::wire::protocol_refusal(18).expect("18 is not 17");
+        let new = crate::wire::protocol_refusal(19).expect("19 is not 18");
         assert!(new.contains("this room is the older"), "{new}");
         assert_eq!(crate::wire::protocol_refusal(12), None, "12 is served too");
         assert!(

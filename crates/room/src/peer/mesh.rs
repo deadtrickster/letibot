@@ -78,8 +78,11 @@ pub struct Link {
     pub addr: SocketAddr,
     /// Is the handshake done and the tick still being heard?
     pub up: bool,
-    /// When anything last arrived from it, on this box's clock.
+    /// When anything last arrived from it on a link, on this box's clock.
     pub last_heard: u64,
+    /// When its beacon was last heard, whether or not a link is up: an away box that still
+    /// announces itself is a box with a broken link, not a box that is gone.
+    pub last_beacon: u64,
     /// The ticks it has missed since then.
     pub missed: u32,
     /// What its seats are on, as its last `Profiles` said.
@@ -125,12 +128,14 @@ impl Mesh {
             addr,
             up: false,
             last_heard: now,
+            last_beacon: now,
             missed: 0,
             seats: Vec::new(),
             announced: false,
             why: String::new(),
         });
         entry.addr = addr;
+        entry.last_beacon = now;
         entry
     }
 
@@ -142,6 +147,7 @@ impl Mesh {
             addr,
             up: false,
             last_heard: now,
+            last_beacon: 0,
             missed: 0,
             seats: Vec::new(),
             announced: false,
@@ -291,6 +297,11 @@ impl Mesh {
 
     pub fn link(&self, host: &str) -> Option<&Link> {
         self.links.get(host)
+    }
+
+    /// Every box this box knows of, for the status read: linked, away, or only heard on the LAN.
+    pub fn rows(&self) -> Vec<Link> {
+        self.links.values().cloned().collect()
     }
 
     /// The box holding a live link at `addr`, if any. A box an operator NAMED is redialled by its

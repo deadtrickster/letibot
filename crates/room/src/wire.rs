@@ -17,8 +17,10 @@ use crate::room::{
 /// `seen` an inbox answer carries, which is how a bridge resumes where its channel already reached.
 /// 16 adds `Watch` - a seat's standing rule - and the `via` a watched message carries, which an
 /// older client ignores rather than misreads. 17 adds `Who`, the one discovery read: live seats by
-/// `name@box`, what each is doing, and `all` for the stopped, gatekeeper and bridge rows.
-pub const ROOM_PROTOCOL_VERSION: u16 = 17;
+/// `name@box`, what each is doing, and `all` for the stopped, gatekeeper and bridge rows. 18 adds
+/// `Mesh`, the peering status read: each box's link state, when it was last heard, and the last
+/// error, plus this box's own beacon.
+pub const ROOM_PROTOCOL_VERSION: u16 = 18;
 
 /// The oldest client this coordinator still serves. Only a bump that changes what an old client
 /// is sent unasked raises it. `may_prompt` does not, since a client chooses to send it.
@@ -35,6 +37,7 @@ pub fn frame_since(frame: &str) -> Option<u16> {
         // is written rather than costing the connection.
         "watch" => Some(16),
         "who" => Some(17),
+        "mesh" => Some(18),
         _ => None,
     }
 }
@@ -64,6 +67,7 @@ impl Request {
             Request::MayPrompt { .. } => "may_prompt",
             Request::Nick { .. } => "nick",
             Request::Who { .. } => "who",
+            Request::Mesh => "mesh",
             _ => "",
         }
     }
@@ -334,6 +338,9 @@ pub enum Request {
         #[serde(default)]
         all: bool,
     },
+    /// The peering status read: every box this coordinator knows of with its link state, when it
+    /// was last heard and the error that took the link down, and this box's own beacon.
+    Mesh,
     /// May this seat queue a prompt into `to`, a session it does not hold? The room answers with
     /// the same consent a dm needs; the prompt itself goes through the session's own daemon.
     MayPrompt {
@@ -549,6 +556,18 @@ pub enum Request {
     Room,
 }
 
+/// One box this coordinator peers with, as `letibot rooms status` prints it: the link's state,
+/// when it was last heard, and the error that took the link down.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeeredBox {
+    pub host: String,
+    pub addr: String,
+    pub up: bool,
+    pub last_heard_ms: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub last_error: String,
+}
+
 impl Request {
     /// The correlation id, when the frame has one. A read has none, and neither has `hello`: a read
     /// is not a verb and cannot be acted on twice.
@@ -561,6 +580,7 @@ impl Request {
             | Request::Dms { .. }
             | Request::Roster { .. }
             | Request::Who { .. }
+            | Request::Mesh
             | Request::Inbox { .. }
             | Request::Ack { .. }
             | Request::Seen { .. }
@@ -814,6 +834,18 @@ pub enum Response {
         rows: Vec<crate::chat::Presence>,
         #[serde(default)]
         you: String,
+    },
+    /// The answer to [`Request::Mesh`]: each box this coordinator peers with, and its own beacon.
+    Mesh {
+        /// Is peering on at all (a box with no cookie is not in a mesh).
+        #[serde(default)]
+        peering: bool,
+        boxes: Vec<PeeredBox>,
+        /// Is this box's own beacon getting out, and the last error if it is not.
+        #[serde(default)]
+        beacon_ok: bool,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        beacon_error: String,
     },
     /// The answer to [`Request::MayPrompt`] that consents: the session, resolved.
     MayPrompt {
@@ -1102,6 +1134,7 @@ impl Room {
             | Request::Dms { .. }
             | Request::Roster { .. }
             | Request::Who { .. }
+            | Request::Mesh
             | Request::MayPrompt { .. }
             | Request::Inbox { .. }
             | Request::Ack { .. }
@@ -1189,26 +1222,26 @@ mod tests {
     /// The number is the contract: a version-11 coordinator knows no `ArchiveRoom` and would take a
     /// room put away for one it cannot see, a version-12 one may have shipped before `MayPrompt`, a
     /// version-13 one reads no `Nick`, a version-14 one reads no `Seen`, a version-15 one reads no
-    /// `Watch`, and a version-16 one reads no `Who`.
+    /// `Watch`, a version-16 one reads no `Who`, and a version-17 one reads no `Mesh`.
     #[test]
-    fn the_protocol_is_seventeen() {
-        assert_eq!(ROOM_PROTOCOL_VERSION, 17);
-        assert_eq!(crate::server::protocol(), 17);
+    fn the_protocol_is_eighteen() {
+        assert_eq!(ROOM_PROTOCOL_VERSION, 18);
+        assert_eq!(crate::server::protocol(), 18);
         assert_eq!(
-            protocol_refusal(17),
+            protocol_refusal(18),
             None,
             "the same build speaks to itself"
         );
         assert_eq!(
             protocol_refusal(11),
             None,
-            "an 11 client sends nothing 12, 13, 14, 15, 16 or 17 changed"
+            "an 11 client sends nothing 12, 13, 14, 15, 16, 17 or 18 changed"
         );
         let older = protocol_refusal(10).expect("a version-10 client is told");
-        assert!(older.contains("this room speaks protocol 17"), "{older}");
+        assert!(older.contains("this room speaks protocol 18"), "{older}");
         assert!(older.contains("the client is the older"), "{older}");
         assert!(older.contains(CLIENT_UPGRADE), "{older}");
-        let newer = protocol_refusal(18).expect("a newer client is told");
+        let newer = protocol_refusal(19).expect("a newer client is told");
         assert!(newer.contains(ROOM_UPGRADE), "{newer}");
         // And the frames only a newer coordinator is known to read are refused below it by name.
         assert!(frame_refusal(12, "may_prompt").is_some());
@@ -1233,7 +1266,13 @@ mod tests {
             "a 16 coordinator has no `Who`"
         );
         assert_eq!(frame_refusal(17, "who"), None);
+        assert!(
+            frame_refusal(17, "mesh").is_some(),
+            "a 17 coordinator has no `Mesh`"
+        );
+        assert_eq!(frame_refusal(18, "mesh"), None);
         assert_eq!(frame_refusal(11, "say"), None, "nothing else is gated");
+        assert_eq!(Request::Mesh.frame(), "mesh");
         // And the frame's own word is the one `frame_since` knows it by.
         assert_eq!(
             Request::Nick {
