@@ -14,6 +14,8 @@ name = "letibot-mcp"
 path = "src/main.rs"
 
 [dependencies]
+# `letibot-mcp head-api`'s notification POST to LibreChat: the tree's one blocking HTTP client.
+letibot-http.workspace = true
 # The wire, and the head half of it: `HeadClient` is the three obligations a head owes
 # (attach with a seq, ack after handling, expected_seq on every mutating frame), and this
 # bridge is a head with no screen.

@@ -23,11 +23,12 @@ use std::io::Write;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use letibot_sessionlog::client::{HeadClient, Inbound, pump};
-use letibot_sessionlog::event::{DecisionOption, Envelope, OptionKind, SessionEvent};
+use letibot_sessionlog::event::{Decider, DecisionOption, Envelope, OptionKind, SessionEvent};
 use letibot_sessionlog::protocol::{Ack, Caps, FEATURE_QUEUE_PROMPT, PromptDelivery, ServerFrame};
 use letibot_sessionlog::question::QuestionAnswer;
 use letibot_sessionlog::view::OpenDecision;
@@ -41,6 +42,19 @@ pub const MAX_BODY: usize = 16 * 1024 * 1024;
 
 pub const PATH_MODELS: &str = "/v1/models";
 pub const PATH_CHAT: &str = "/v1/chat/completions";
+
+/// The identity the watch head of an exposed session attaches under: it is a deciding head so a
+/// card raised with no LibreChat request attached is posed at all, and it never answers one.
+pub const WATCH_IDENTITY: &str = "head-api-watch";
+
+/// How often the watch supervisor looks for newly exposed sessions and dropped watches.
+const WATCH_SCAN: Duration = Duration::from_millis(500);
+
+/// How often a quiet watch checks its stop flag.
+const WATCH_TICK: Duration = Duration::from_millis(500);
+
+/// How long a failed notify is waited out at most, after the first backoff doubles.
+const LONGEST_BACKOFF: Duration = Duration::from_secs(8);
 
 /// The identity prefix each token's label is recorded under.
 pub const IDENTITY_PREFIX: &str = "librechat";
@@ -71,16 +85,218 @@ pub struct Token {
 pub struct Options {
     pub listen: Option<SocketAddr>,
     pub token_file: Option<PathBuf>,
+    /// Where `POST /api/letibot/notify` waits; with `--notify-token-file` turns notifications on.
+    pub notify_url: Option<String>,
+    /// The shared secret's file, 0600; its contents are never printed.
+    pub notify_token_file: Option<PathBuf>,
 }
 
-/// `head-api --listen ADDR:PORT --token-file PATH`. The flag parser is `web`'s: the two servers
-/// take the same two flags, so a spelling cannot drift.
+/// `head-api --listen ADDR:PORT --token-file PATH [--notify-url URL --notify-token-file PATH]`.
+/// The two base flags are `web`'s spelling (`--listen` needs `--token-file`); the notify pair goes
+/// together or not at all.
 pub fn parse_args(args: &[String]) -> Result<Options, String> {
-    let o = crate::web::parse_args(args)?;
+    let mut listen: Option<SocketAddr> = None;
+    let mut token_file: Option<PathBuf> = None;
+    let mut notify_url: Option<String> = None;
+    let mut notify_token_file: Option<PathBuf> = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--listen" => {
+                let raw = it.next().ok_or("--listen wants an address (`ADDR:PORT`)")?;
+                let addr: SocketAddr = raw.parse().map_err(|e| {
+                    format!(
+                        "--listen {raw}: {e}; it is `ADDR:PORT`, as 4 numbers or a [v6] literal"
+                    )
+                })?;
+                listen = Some(addr);
+            }
+            "--token-file" => {
+                token_file = Some(PathBuf::from(it.next().ok_or("--token-file wants a path")?))
+            }
+            "--notify-url" => {
+                notify_url = Some(
+                    it.next()
+                        .ok_or("--notify-url wants `http://HOST:PORT/PATH`")?
+                        .to_string(),
+                )
+            }
+            "--notify-token-file" => {
+                notify_token_file = Some(PathBuf::from(
+                    it.next().ok_or("--notify-token-file wants a path")?,
+                ))
+            }
+            other => return Err(format!("unknown argument `{other}`")),
+        }
+    }
+    if listen.is_some() && token_file.is_none() {
+        return Err(
+            "`--listen` serves HTTP to whoever can reach the address, so it needs `--token-file PATH` \
+             (a file only you may read, mode 0600, holding the bearer token)"
+                .into(),
+        );
+    }
+    if listen.is_none() && token_file.is_some() {
+        return Err(
+            "`--token-file` is for `--listen`: without it this is MCP over stdio, where the client \
+             is already the process that started it"
+                .into(),
+        );
+    }
+    if notify_url.is_some() != notify_token_file.is_some() {
+        return Err(
+            "`--notify-url` and `--notify-token-file` go together: the URL names LibreChat's notify \
+             route and the file holds the shared secret it must present"
+                .into(),
+        );
+    }
     Ok(Options {
-        listen: o.listen,
-        token_file: o.token_file,
+        listen,
+        token_file,
+        notify_url,
+        notify_token_file,
     })
+}
+
+/// The notify token from `path`: mode 0600, one non-empty line. No error here ever carries it.
+pub fn read_notify_token(path: &Path) -> Result<String, String> {
+    let meta = std::fs::metadata(path)
+        .map_err(|e| format!("--notify-token-file {}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!(
+            "--notify-token-file {}: not a regular file",
+            path.display()
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = meta.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            return Err(format!(
+                "--notify-token-file {}: mode {mode:04o}, and a file holding a shared secret must \
+                 be 0600 so no other user can read it (`chmod 600 {}`)",
+                path.display(),
+                path.display()
+            ));
+        }
+    }
+    let token = std::fs::read_to_string(path)
+        .map_err(|e| format!("--notify-token-file {}: {e}", path.display()))?
+        .trim()
+        .to_string();
+    if token.is_empty() {
+        return Err(format!(
+            "--notify-token-file {}: the file is empty, so no notification could be authenticated",
+            path.display()
+        ));
+    }
+    Ok(token)
+}
+
+/// Where LibreChat's notification route lives and the shared secret it expects. Deliberately not
+/// `Debug`: the token must never reach a log line through a formatted value.
+#[derive(Clone)]
+pub struct Notifier {
+    pub url: String,
+    token: String,
+    endpoint: letibot_http::Endpoint,
+    path: String,
+    /// The first retry's wait; each later retry doubles it up to [`LONGEST_BACKOFF`].
+    backoff: Duration,
+}
+
+/// How many times one notice is posted before it is given up on: the first try and four retries.
+const NOTIFY_ATTEMPTS: u32 = 5;
+
+impl Notifier {
+    pub fn new(url: &str, token: &str) -> Result<Notifier, String> {
+        let (mut endpoint, path) = split_url(url)?;
+        endpoint.connect_timeout = Duration::from_secs(3);
+        endpoint.read_timeout = Duration::from_secs(10);
+        Ok(Notifier {
+            url: url.to_string(),
+            token: token.to_string(),
+            endpoint,
+            path,
+            backoff: Duration::from_millis(500),
+        })
+    }
+
+    /// A shorter first wait, for tests that must not sit out the production backoff.
+    pub fn with_backoff(mut self, backoff: Duration) -> Notifier {
+        self.backoff = backoff;
+        self
+    }
+
+    /// One POST, no retry. `Ok` is any 2xx; the error's `bool` says whether another try could.
+    fn post_once(&self, body: &std::sync::Arc<serde_json::Value>) -> Result<(), (bool, String)> {
+        let json = body.to_string();
+        let auth = format!("Bearer {}", self.token);
+        let headers = [
+            ("Content-Type", "application/json"),
+            ("Accept", "application/json"),
+            ("Authorization", auth.as_str()),
+        ];
+        let req = letibot_http::Request {
+            method: "POST",
+            path: &self.path,
+            headers: &headers,
+            body: Some(&json),
+        };
+        match letibot_http::send(&self.endpoint, req) {
+            Ok(b) => {
+                let _ = b.read_to_string();
+                Ok(())
+            }
+            Err(letibot_http::HttpError::Status { code, body, .. }) => {
+                let retryable = code == 408 || code == 429 || code >= 500;
+                let short: String = body.chars().take(200).collect();
+                Err((retryable, format!("HTTP {code}: {short}")))
+            }
+            Err(e) => Err((true, e.to_string())),
+        }
+    }
+
+    /// Post one notice with backoff. The returned sentence names the URL and the status, never
+    /// the secret.
+    pub fn post(&self, body: &serde_json::Value) -> Result<(), String> {
+        let body = std::sync::Arc::new(body.clone());
+        let mut delay = self.backoff;
+        let mut last = String::new();
+        for attempt in 1..=NOTIFY_ATTEMPTS {
+            match self.post_once(&body) {
+                Ok(()) => return Ok(()),
+                Err((retryable, why)) => {
+                    last = why;
+                    if !retryable || attempt == NOTIFY_ATTEMPTS {
+                        break;
+                    }
+                    std::thread::sleep(delay);
+                    delay = (delay * 2).min(LONGEST_BACKOFF);
+                }
+            }
+        }
+        Err(format!("{}: {last}", self.url))
+    }
+}
+
+/// `http://HOST:PORT/PATH` split for `letibot_http::Endpoint`, which speaks HOST:PORT and a path
+/// separately.
+fn split_url(url: &str) -> Result<(letibot_http::Endpoint, String), String> {
+    let rest = url
+        .trim()
+        .strip_prefix("http://")
+        .ok_or_else(|| format!("`{url}` is not an http:// URL"))?;
+    let (authority, path) = match rest.split_once('/') {
+        Some((a, p)) => (a, format!("/{p}")),
+        None => (rest, "/".to_string()),
+    };
+    if authority.is_empty() {
+        return Err(format!("`{url}` has no host"));
+    }
+    let ep = letibot_http::Endpoint::parse(authority)?;
+    Ok((ep, path))
 }
 
 /// Parse the token file: one `<label> <token>` per line, `#` comments and blank lines skipped.
@@ -391,6 +607,29 @@ pub fn card_move(text: &str, card: &PendingCard) -> CardMove {
     }
 }
 
+/// One card LibreChat was told about, under the label(s) and names it was told under: a resolved
+/// notice edits that message back, so it needs the same names.
+#[derive(Debug, Clone)]
+struct Notified {
+    labels: Vec<String>,
+    session_id: String,
+    model_id: String,
+    title: String,
+    aliases: Vec<String>,
+}
+
+/// A completion request's hold on a session's active count, released on every exit path.
+struct Active<'a> {
+    server: &'a Server,
+    session: String,
+}
+
+impl Drop for Active<'_> {
+    fn drop(&mut self) {
+        self.server.end_request(&self.session);
+    }
+}
+
 /// What the server answers with.
 pub struct Server {
     pub tokens: Vec<Token>,
@@ -400,6 +639,33 @@ pub struct Server {
     /// The card this server last streamed for a session, by session id. Adopted again from the
     /// snapshot when the daemon still holds it open, so a restart of this server does not lose it.
     pending: std::sync::Mutex<HashMap<String, PendingCard>>,
+    /// Where LibreChat's notify route is; `None` keeps notifications (and watches) off.
+    notify: Option<Notifier>,
+    /// The last label that drove each session, so a card is announced to that LibreChat account.
+    labels: std::sync::Mutex<HashMap<String, String>>,
+    /// Every model id a completion named a session by, so a conversation still resolves after a
+    /// title change renamed the session's `/v1/models` id.
+    aliases: std::sync::Mutex<HashMap<String, Vec<String>>>,
+    /// Completion requests in flight per session; a card raised while one is attached is that
+    /// request's to deliver, not a notification's.
+    active: std::sync::Mutex<HashMap<String, usize>>,
+    /// Cards a completion stream already wrote to a client, by (session, req id).
+    delivered: std::sync::Mutex<HashSet<(String, String)>>,
+    /// Cards raised while a completion request was attached, kept until it drops.
+    deferred: std::sync::Mutex<HashMap<(String, String), PendingCard>>,
+    /// Cards LibreChat has been told about, by (session, req id).
+    notified: std::sync::Mutex<HashMap<(String, String), Notified>>,
+    /// Cards that settled, by (session, req id).
+    answered: std::sync::Mutex<HashSet<(String, String)>>,
+    /// Resolved notices already posted, by (session, req id).
+    resolved: std::sync::Mutex<HashSet<(String, String)>>,
+    /// The notifier thread's queue; `None` until the background starts (or forever, notifications
+    /// off).
+    outbox: std::sync::Mutex<Option<mpsc::Sender<Value>>>,
+    background: AtomicBool,
+    /// The watch heads attached, by session id: their stop flag and the generation that owns it.
+    watches: std::sync::Mutex<HashMap<String, (u64, Arc<AtomicBool>)>>,
+    next_watch: AtomicU64,
 }
 
 impl Server {
@@ -410,6 +676,303 @@ impl Server {
             rundir,
             host,
             pending: std::sync::Mutex::new(HashMap::new()),
+            notify: None,
+            labels: std::sync::Mutex::new(HashMap::new()),
+            aliases: std::sync::Mutex::new(HashMap::new()),
+            active: std::sync::Mutex::new(HashMap::new()),
+            delivered: std::sync::Mutex::new(HashSet::new()),
+            deferred: std::sync::Mutex::new(HashMap::new()),
+            notified: std::sync::Mutex::new(HashMap::new()),
+            answered: std::sync::Mutex::new(HashSet::new()),
+            resolved: std::sync::Mutex::new(HashSet::new()),
+            outbox: std::sync::Mutex::new(None),
+            background: AtomicBool::new(false),
+            watches: std::sync::Mutex::new(HashMap::new()),
+            next_watch: AtomicU64::new(1),
+        }
+    }
+
+    /// The same server, announcing waiting cards to LibreChat at `notify`.
+    pub fn with_notify(mut self, notify: Notifier) -> Server {
+        self.notify = Some(notify);
+        self
+    }
+
+    /// Remember who drove this session and what they called it: the notification names both.
+    fn remember_request(&self, session: &str, label: &str, model: &str) {
+        self.labels
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(session.to_string(), label.to_string());
+        let mut g = self.aliases.lock().unwrap_or_else(|e| e.into_inner());
+        let list = g.entry(session.to_string()).or_default();
+        if !model.is_empty() && !list.iter().any(|m| m == model) && list.len() < 12 {
+            list.push(model.to_string());
+        }
+    }
+
+    fn begin_request(&self, session: &str) {
+        *self
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(session.to_string())
+            .or_insert(0) += 1;
+    }
+
+    /// One completion request is done: at zero, any card it deferred is LibreChat's to hear.
+    fn end_request(&self, session: &str) {
+        {
+            let mut g = self.active.lock().unwrap_or_else(|e| e.into_inner());
+            match g.get_mut(session) {
+                Some(n) if *n > 1 => {
+                    *n -= 1;
+                    return;
+                }
+                Some(_) => {
+                    g.remove(session);
+                }
+                None => return,
+            }
+        }
+        let cards: Vec<PendingCard> = {
+            let mut d = self.deferred.lock().unwrap_or_else(|e| e.into_inner());
+            let keys: Vec<(String, String)> =
+                d.keys().filter(|(s, _)| s == session).cloned().collect();
+            keys.into_iter().filter_map(|k| d.remove(&k)).collect()
+        };
+        for card in cards {
+            self.notify_card(session, &card);
+        }
+    }
+
+    /// A completion stream wrote this card to its client: that message is where it lives.
+    fn mark_delivered(&self, session: &str, req_id: &str) {
+        let key = (session.to_string(), req_id.to_string());
+        self.delivered
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key.clone());
+        self.deferred
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&key);
+    }
+
+    /// The labels a session's cards go to: the account that last drove it, else every configured
+    /// token (a session never driven from LibreChat has no conversation to pick by).
+    fn labels_for(&self, session: &str) -> Vec<String> {
+        if let Some(label) = self
+            .labels
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+        {
+            return vec![label.clone()];
+        }
+        let mut out: Vec<String> = Vec::new();
+        for t in &self.tokens {
+            if !out.contains(&t.label) {
+                out.push(t.label.clone());
+            }
+        }
+        out
+    }
+
+    fn queue(&self, body: Value) {
+        let g = self.outbox.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tx) = g.as_ref() {
+            let _ = tx.send(body);
+        }
+    }
+
+    /// The watch saw a card this session is waiting on.
+    fn watch_card(&self, session: &str, card: PendingCard) {
+        let key = (session.to_string(), card.req_id.clone());
+        if self
+            .delivered
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&key)
+            || self
+                .answered
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&key)
+        {
+            return;
+        }
+        if self
+            .notified
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&key)
+        {
+            return;
+        }
+        if self
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+            .copied()
+            .unwrap_or(0)
+            > 0
+        {
+            self.deferred
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(key, card);
+            return;
+        }
+        self.notify_card(session, &card);
+    }
+
+    /// Announce one card to LibreChat, unless somebody already did or a request is attached.
+    fn notify_card(&self, session: &str, card: &PendingCard) {
+        let key = (session.to_string(), card.req_id.clone());
+        if self
+            .delivered
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&key)
+            || self
+                .answered
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&key)
+            || self
+                .notified
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains_key(&key)
+        {
+            return;
+        }
+        if self
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+            .copied()
+            .unwrap_or(0)
+            > 0
+        {
+            self.deferred
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(key, card.clone());
+            return;
+        }
+        let rows = match exposed(&self.store, &self.rundir, &self.host) {
+            Ok(r) => r,
+            Err(_) => return,
+        };
+        let Some(row) = rows.into_iter().find(|r| r.session_id == session) else {
+            return;
+        };
+        let title = row
+            .model_id
+            .rsplit_once('@')
+            .map(|(name, _)| name.to_string())
+            .unwrap_or_else(|| row.model_id.clone());
+        let mut aliases = vec![row.model_id.clone(), row.session_id.clone()];
+        if let Some(seen) = self
+            .aliases
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+        {
+            aliases.extend(seen.iter().cloned());
+        }
+        let mut unique: Vec<String> = Vec::new();
+        for a in aliases {
+            if !a.is_empty() && !unique.contains(&a) {
+                unique.push(a);
+            }
+        }
+        let aliases = unique;
+        let info = Notified {
+            labels: self.labels_for(session),
+            session_id: row.session_id.clone(),
+            model_id: row.model_id.clone(),
+            title: title.clone(),
+            aliases: aliases.clone(),
+        };
+        {
+            let mut n = self.notified.lock().unwrap_or_else(|e| e.into_inner());
+            if n.contains_key(&key) {
+                return;
+            }
+            n.insert(key, info.clone());
+        }
+        let markdown = describe_card(card);
+        for label in info.labels {
+            self.queue(json!({
+                "type": "card",
+                "label": label,
+                "session_id": row.session_id,
+                "model_id": row.model_id,
+                "title": title,
+                "decision_id": card.req_id,
+                "markdown": markdown,
+                "aliases": aliases,
+            }));
+        }
+    }
+
+    /// The watch saw a card settle: tell LibreChat unless that very account answered it there.
+    fn watch_answered(&self, session: &str, req_id: &str, by: &Decider) {
+        let key = (session.to_string(), req_id.to_string());
+        self.answered
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key.clone());
+        self.deferred
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&key);
+        let info = self
+            .notified
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .cloned();
+        let Some(info) = info else {
+            return;
+        };
+        let via_chat = format!("{IDENTITY_PREFIX}:");
+        if let Some(label) = by.identity.strip_prefix(&via_chat)
+            && info.labels.iter().any(|l| l == label)
+        {
+            return;
+        }
+        if !self
+            .resolved
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key)
+        {
+            return;
+        }
+        // A person's answer from another head is a terminal head to a LibreChat reader; a timeout
+        // or a cancel closed the card with nobody's answer, and must not claim one.
+        let note = if by.kind == "human" {
+            "answered in a terminal head"
+        } else {
+            "this card is no longer open"
+        };
+        for label in &info.labels {
+            self.queue(json!({
+                "type": "resolved",
+                "label": label,
+                "session_id": info.session_id,
+                "model_id": info.model_id,
+                "title": info.title,
+                "decision_id": req_id,
+                "note": note,
+                "aliases": info.aliases,
+            }));
         }
     }
 
@@ -737,6 +1300,7 @@ impl<'a> Emitter<'a> {
 /// Accept forever, one thread per connection: an OpenAI-compatible HTTP server whose every
 /// completion is a head of a session.
 pub fn serve(listener: TcpListener, server: Arc<Server>) {
+    start_background(&server);
     for stream in listener.incoming().flatten() {
         let server = server.clone();
         let _ = std::thread::Builder::new()
@@ -746,6 +1310,152 @@ pub fn serve(listener: TcpListener, server: Arc<Server>) {
                 handle(&mut stream, &server);
             });
     }
+}
+
+/// One notifier thread and one watch supervisor per server, started on the first `serve`. With no
+/// notify endpoint neither runs: no watch head is attached and no POST is ever sent.
+fn start_background(server: &Arc<Server>) {
+    if server.background.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let Some(notifier) = server.notify.clone() else {
+        return;
+    };
+    let (tx, rx) = mpsc::channel::<Value>();
+    *server.outbox.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+    let _ = std::thread::Builder::new()
+        .name("head-api-notify".into())
+        .spawn(move || notify_loop(notifier, rx));
+    let s = server.clone();
+    let _ = std::thread::Builder::new()
+        .name("head-api-watch".into())
+        .spawn(move || watch_supervisor(s));
+}
+
+/// Post each notice on its own thread, in order: the watch and the HTTP routes never wait on it.
+fn notify_loop(notifier: Notifier, rx: Receiver<Value>) {
+    for body in rx {
+        if let Err(why) = notifier.post(&body) {
+            let kind = body.get("type").and_then(Value::as_str).unwrap_or("notice");
+            let id = body
+                .get("decision_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            eprintln!("letibot-mcp head-api: notify {kind} {id} failed: {why}");
+        }
+    }
+}
+
+/// Keeps one watch head on every exposed session, and takes it off when exposure ends.
+fn watch_supervisor(server: Arc<Server>) {
+    loop {
+        let rows = exposed(&server.store, &server.rundir, &server.host).unwrap_or_default();
+        let live: HashSet<String> = rows.iter().map(|r| r.session_id.clone()).collect();
+        {
+            let mut w = server.watches.lock().unwrap_or_else(|e| e.into_inner());
+            w.retain(|id, (_, stop)| {
+                if live.contains(id) {
+                    true
+                } else {
+                    stop.store(true, Ordering::SeqCst);
+                    false
+                }
+            });
+        }
+        for row in rows {
+            let need = !server
+                .watches
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains_key(&row.session_id);
+            if !need {
+                continue;
+            }
+            let generation = server.next_watch.fetch_add(1, Ordering::SeqCst);
+            let stop = Arc::new(AtomicBool::new(false));
+            server
+                .watches
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(row.session_id.clone(), (generation, stop.clone()));
+            let s = server.clone();
+            let session = row.session_id.clone();
+            let socket = row.socket.clone();
+            let _ = std::thread::Builder::new()
+                .name("head-api-watch-one".into())
+                .spawn(move || {
+                    watch_session(&s, &socket, &session, &stop);
+                    let mut w = s.watches.lock().unwrap_or_else(|e| e.into_inner());
+                    if w.get(&session).is_some_and(|(g, _)| *g == generation) {
+                        w.remove(&session);
+                    }
+                });
+        }
+        std::thread::sleep(WATCH_SCAN);
+    }
+}
+
+/// One exposed session's watch: acks every event and turns cards and their answers into notices.
+/// A deciding head that never answers - without one, a permission or question raised with no
+/// completion request attached is refused rather than posed, and LibreChat would never see it.
+fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<AtomicBool>) {
+    let caps = Caps {
+        can_decide: true,
+        row_bodies: true,
+        ..Caps::default()
+    };
+    let Ok((mut client, hello, reader)) =
+        HeadClient::attach(socket, session, 0, HEAD_KIND, WATCH_IDENTITY, caps)
+    else {
+        return;
+    };
+    let open = match &hello {
+        ServerFrame::Hello {
+            snapshot: Some(s), ..
+        } => s.open_decisions.clone(),
+        _ => Vec::new(),
+    };
+    let (tx, rx) = mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("head-api-watch-pump".into())
+        .spawn(move || pump(reader, tx));
+    if spawned.is_err() {
+        let _ = client.detach();
+        return;
+    }
+    for d in &open {
+        server.watch_card(session, card_from_open(d));
+    }
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
+        match rx.recv_timeout(WATCH_TICK) {
+            Ok(Inbound::Frame(ServerFrame::Event(Envelope { seq, event, .. }))) => {
+                let _ = client.ack(Ack {
+                    seq,
+                    rendered: 1,
+                    filtered: 0,
+                });
+                match &event {
+                    SessionEvent::DecisionRequested { .. } => {
+                        if let Some(card) = card_from_event(&event) {
+                            server.watch_card(session, card);
+                        }
+                    }
+                    SessionEvent::DecisionAnswered { req_id, by, .. } => {
+                        server.watch_answered(session, req_id, by);
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Inbound::Frame(ServerFrame::Bye { .. })) => break,
+            Ok(_) => {}
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let _ = client.detach();
 }
 
 fn handle(stream: &mut TcpStream, server: &Server) {
@@ -833,6 +1543,12 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8])
             );
         }
         Err(why) => return openai_error(stream, 500, &why),
+    };
+    server.remember_request(&row.session_id, label, &model);
+    server.begin_request(&row.session_id);
+    let _active = Active {
+        server,
+        session: row.session_id.clone(),
     };
     let identity = format!("{IDENTITY_PREFIX}:{label}");
     let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
@@ -1188,6 +1904,8 @@ fn follow_turn(
                     if !emitter.content(&block) {
                         return FollowEnd::ClientGone;
                     }
+                    // The card is in the chat's message now: the watch must not announce it again.
+                    server.mark_delivered(session_id, &card.req_id);
                     return FollowEnd::Card(card);
                 }
                 let row: Option<&TranscriptItem> = match &event {
@@ -1363,6 +2081,25 @@ pub fn run(options: Options) -> i32 {
             return 2;
         }
     };
+    let notify = match (&options.notify_url, &options.notify_token_file) {
+        (Some(url), Some(token_path)) => {
+            let token = match read_notify_token(token_path) {
+                Ok(t) => t,
+                Err(why) => {
+                    eprintln!("letibot-mcp head-api: {why}");
+                    return 2;
+                }
+            };
+            match Notifier::new(url, &token) {
+                Ok(n) => Some(n),
+                Err(why) => {
+                    eprintln!("letibot-mcp head-api: --notify-url: {why}");
+                    return 2;
+                }
+            }
+        }
+        _ => None,
+    };
     let store = match crate::daemon::default_store() {
         Ok(s) => s,
         Err(why) => {
@@ -1380,14 +2117,32 @@ pub fn run(options: Options) -> i32 {
         }
     };
     let bound = listener.local_addr().unwrap_or(addr);
+    let notifying = notify
+        .as_ref()
+        .map(|n| {
+            format!(
+                "notify {} (secret from {})",
+                n.url,
+                options
+                    .notify_token_file
+                    .as_deref()
+                    .unwrap_or(Path::new(""))
+                    .display()
+            )
+        })
+        .unwrap_or_else(|| "notifications off".to_string());
     eprintln!(
         "letibot-mcp head-api: serving OpenAI-compatible /v1 on http://{bound}; {} token(s) from {}; \
-         store {}; box {host}",
+         store {}; box {host}; {notifying}",
         tokens.len(),
         path.display(),
         store.display()
     );
-    serve(listener, Arc::new(Server::new(tokens, store, rundir, host)));
+    let server = match notify {
+        Some(n) => Server::new(tokens, store, rundir, host).with_notify(n),
+        None => Server::new(tokens, store, rundir, host),
+    };
+    serve(listener, Arc::new(server));
     0
 }
 
@@ -1499,5 +2254,124 @@ mod tests {
             CardMove::Permission { option_id, .. } if option_id == "allow_once"
         ));
         assert_eq!(card_move("not an option", &c), CardMove::NoAnswer);
+    }
+
+    /// A stub HTTP server that answers `codes` in order and counts the hits.
+    fn stub(codes: Vec<u16>) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+        let port = listener.local_addr().unwrap().port();
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = hits.clone();
+        let codes = Arc::new(std::sync::Mutex::new(codes));
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let n = counter.fetch_add(1, Ordering::SeqCst);
+                let code = {
+                    let mut g = codes.lock().unwrap_or_else(|e| e.into_inner());
+                    if g.is_empty() { 200 } else { g.remove(0) }
+                };
+                let _ = n;
+                let mut stream = stream;
+                let mut buf = [0u8; 4096];
+                let _ = std::io::Read::read(&mut stream, &mut buf);
+                let body = r#"{"ok":true}"#;
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+                let _ = stream.flush();
+            }
+        });
+        (format!("http://127.0.0.1:{port}/api/letibot/notify"), hits)
+    }
+
+    #[test]
+    fn the_notify_flags_go_together_and_need_an_http_url() {
+        let base = vec![
+            "--listen".to_string(),
+            "127.0.0.1:8792".to_string(),
+            "--token-file".to_string(),
+            "/tmp/tokens".to_string(),
+        ];
+        let mut url_only = base.clone();
+        url_only.extend(["--notify-url".into(), "http://127.0.0.1:3080/n".into()]);
+        assert!(
+            parse_args(&url_only)
+                .unwrap_err()
+                .contains("--notify-token-file"),
+            "a notify URL needs its secret file"
+        );
+        let mut token_only = base.clone();
+        token_only.extend(["--notify-token-file".into(), "/tmp/n".into()]);
+        assert!(
+            parse_args(&token_only)
+                .unwrap_err()
+                .contains("--notify-url"),
+            "a notify secret file needs its URL"
+        );
+        let mut both = base;
+        both.extend([
+            "--notify-url".into(),
+            "http://127.0.0.1:3080/api/letibot/notify".into(),
+            "--notify-token-file".into(),
+            "/tmp/n".into(),
+        ]);
+        let o = parse_args(&both).expect("both flags parse");
+        assert_eq!(
+            o.notify_url.as_deref(),
+            Some("http://127.0.0.1:3080/api/letibot/notify")
+        );
+        assert!(Notifier::new("https://127.0.0.1/n", "x").is_err());
+        assert!(Notifier::new("http://127.0.0.1/n", "x").is_err(), "no port");
+        assert!(Notifier::new("http://127.0.0.1:1/api/letibot/notify", "x").is_ok());
+    }
+
+    #[test]
+    fn a_notify_token_file_must_be_0600_and_its_error_never_prints_the_secret() {
+        let dir = std::env::temp_dir().join(format!("head-api-notify-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("notify.token");
+        let secret = "s3cret-notify-value";
+        std::fs::write(&path, format!("{secret}\n")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            let why = read_notify_token(&path).unwrap_err();
+            assert!(why.contains("0600"), "{why}");
+            assert!(
+                !why.contains(secret),
+                "the error names the file, not its secret: {why}"
+            );
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        assert_eq!(read_notify_token(&path).expect("0600 reads"), secret);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_notifier_retries_a_5xx_with_backoff_and_never_names_the_secret() {
+        let (url, hits) = stub(vec![500, 500]);
+        let secret = "s3cret-notify-secret";
+        let n = Notifier::new(&url, secret)
+            .expect("a url")
+            .with_backoff(Duration::from_millis(5));
+        n.post(&json!({"type": "card"})).expect("third try lands");
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        let (url, hits) = stub(vec![500; 8]);
+        let n = Notifier::new(&url, secret)
+            .expect("a url")
+            .with_backoff(Duration::from_millis(5));
+        let why = n.post(&json!({"type": "card"})).unwrap_err();
+        assert_eq!(hits.load(Ordering::SeqCst), NOTIFY_ATTEMPTS as usize);
+        assert!(why.contains("500"), "{why}");
+        assert!(
+            !why.contains(secret),
+            "the refusal never carries the secret: {why}"
+        );
     }
 }

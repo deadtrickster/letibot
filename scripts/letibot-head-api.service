@@ -12,6 +12,13 @@
 # Edit the two lines below before copying: --listen binds this address and nothing wider (never
 # 0.0.0.0 on its own), and --token-file is the file of `<label> <token>` lines, one per LibreChat
 # account, in a file only you may read (mode 0600). The server refuses to start without it.
+#
+# To deliver a card raised while no LibreChat completion request is attached, append the two
+# notify flags to ExecStart (docs/remote-control.md, "Waiting cards reach LibreChat"):
+#   --notify-url http://192.168.1.163:3080/api/letibot/notify
+#   --notify-token-file %h/.config/letibot/head-api-notify.token
+# The secret file is one line, mode 0600, holding the same value as LibreChat's
+# LETIBOT_NOTIFY_TOKEN. Both flags are required together; without them no watch runs.
 [Unit]
 Description=letibot-mcp head-api (OpenAI-compatible head for LibreChat)
 After=network-online.target

@@ -46,6 +46,40 @@ refused with its line number, and a token is never printed. A request without an
 looked at. The label becomes the identity this request attaches under (`librechat:<label>`), so
 the session's log says which LibreChat account spoke.
 
+### Waiting cards reach LibreChat
+
+A card raised while no LibreChat completion request is attached (an autonomous turn, or a phone
+that dropped the stream) would otherwise stay invisible until the user sends another message.
+With `--notify-url URL --notify-token-file PATH` (both flags, the secret file mode 0600) head-api
+keeps one watch head on every exposed session and posts a notification to LibreChat:
+
+```sh
+printf '%s\n' "$(openssl rand -hex 32)" > ~/.config/letibot/head-api-notify.token
+chmod 600 ~/.config/letibot/head-api-notify.token
+letibot-mcp head-api --listen 192.168.1.163:8792 --token-file ~/.config/letibot/head-api.tokens \
+  --notify-url http://192.168.1.163:3080/api/letibot/notify \
+  --notify-token-file ~/.config/letibot/head-api-notify.token
+```
+
+- The watch is a deciding head that never answers one, so a permission or question raised with
+  nobody else attached is still posed and waits for its answer (the completion request that
+  answers it re-attaches as before).
+- With a completion request attached, that request's stream already carries the card: no POST.
+- Each decision is announced once. The POST is sent with `Authorization: Bearer <secret>` and
+  retried with backoff on a transport failure or a 5xx; a 4xx is not retried. The secret is never
+  printed (not in the startup line, not in an error).
+- The body is `{type: "card", label, session_id, model_id, title, decision_id, markdown, aliases}`:
+  `label` is the token label that last drove the session (which LibreChat account), `model_id` is
+  the current `/v1/models` id, `markdown` is exactly the card block a completion would stream,
+  and `aliases` are the model ids the session has been named by (auto-title changes the id).
+- When the card is answered at another head (a TUI), head-api posts `{type: "resolved", label,
+  session_id, model_id, title, decision_id, note, aliases}` with `note: "answered in a terminal
+  head"` (or `"this card is no longer open"` for a timeout or a cancel). An answer from the very
+  LibreChat account the card was announced to sends no resolved notice.
+
+Head-api startup prints the notify URL and the secret file's path, never its contents. The watch
+runs only when notifications are configured; with no flags no extra head is attached.
+
 `scripts/letibot-head-api.service` is the systemd `--user` unit: copy it to
 `~/.config/systemd/user/`, edit the address and the token path, then
 `systemctl --user enable --now letibot-head-api.service`. The startup line names the address, the
@@ -146,6 +180,17 @@ session's. In the letibot LibreChat fork a card block also draws its numbered op
 under the message; a click sends the option's number as the next message, and `allow_always` is
 disabled there too.
 
+A session's waiting cards are posted by head-api to `POST /api/letibot/notify`, authenticated with
+the shared secret in `Authorization: Bearer $LETIBOT_NOTIFY_TOKEN`. LibreChat maps the token label
+to its account with `LETIBOT_NOTIFY_USERS=label:userId,label:userId`, finds that account's most
+recent conversation with the session on `LETIBOT_NOTIFY_ENDPOINT` (default `letibot`) by model id,
+session id or the short `…last8@box` id, or creates one titled with the session's name. The card
+markdown is saved as an assistant message (the same block the completion stream would carry, so
+the buttons render), the conversation is stamped unread as for a real reply, and the message is
+published on the conversation's live events. A `resolved` notice edits that message to add
+`_(answered in a terminal head)_` (or `_(this card is no longer open)_`) and the client disables
+its buttons. The next message in the chat answers the card through the ordinary head-api path.
+
 ## Tests
 
 - `crates/bridge/tests/head_api.rs`: wrong/missing token 401; `/v1/models` lists only
@@ -155,6 +200,7 @@ disabled there too.
   and the `Reply…` free row); `allow_always` is shown but not answerable from the API; the
   `/remote-control` toggle survives a daemon restart.
 - `crates/bridge/src/head_api.rs` unit tests: token-file parsing and auth, card moves and the
-  `Reply…` row, `allow_always` refusal.
+  `Reply…` row, `allow_always` refusal, the notify flags, secret-file mode, backoff and no secret
+  in a refusal.
 - `crates/tui/src/app/tests/statusrow.rs`: `remote_control_on_draws_a_mark_on_the_status_row`.
 - `crates/tokencore/src/store/tests.rs`: the flag's row and its default off.

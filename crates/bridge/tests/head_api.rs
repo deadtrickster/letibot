@@ -769,3 +769,528 @@ fn remote_control_toggle_persists_across_a_daemon_restart() {
         "after the restart the session's settings row still says remote_control on"
     );
 }
+
+// ---------------------------------------------------------------------------
+// R652: a card raised while no completion request is attached reaches LibreChat
+// ---------------------------------------------------------------------------
+
+use std::sync::atomic::{AtomicU16, Ordering};
+
+#[derive(Debug, Clone)]
+struct Captured {
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    body: Value,
+}
+
+/// The LibreChat side's stub: records every notify POST and answers the status set on it.
+struct NotifyStub {
+    url: String,
+    seen: Arc<Mutex<Vec<Captured>>>,
+}
+
+impl NotifyStub {
+    fn start() -> NotifyStub {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let status = Arc::new(AtomicU16::new(200));
+        let (rec, st) = (seen.clone(), status.clone());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let (first, headers, body) = read_http(&mut stream);
+                let mut parts = first.split_whitespace();
+                let method = parts.next().unwrap_or_default().to_string();
+                let path = parts.next().unwrap_or_default().to_string();
+                let parsed = serde_json::from_str(&body).unwrap_or(Value::Null);
+                rec.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(Captured {
+                        method,
+                        path,
+                        headers,
+                        body: parsed,
+                    });
+                let code = st.load(Ordering::SeqCst);
+                let payload = r#"{"ok":true}"#;
+                let answer = format!(
+                    "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                    payload.len()
+                );
+                let _ = stream.write_all(answer.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        NotifyStub {
+            url: format!("http://127.0.0.1:{port}/api/letibot/notify"),
+            seen,
+        }
+    }
+
+    fn seen(&self) -> Vec<Captured> {
+        self.seen.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+fn read_http(s: &mut TcpStream) -> (String, Vec<(String, String)>, String) {
+    let mut acc: Vec<u8> = Vec::new();
+    let mut buf = [0u8; 4096];
+    let mut head: Option<(usize, String)> = None;
+    let mut want = 0usize;
+    loop {
+        match s.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => acc.extend_from_slice(&buf[..n]),
+        }
+        if head.is_none()
+            && let Some(at) = acc.windows(4).position(|w| w == b"\r\n\r\n")
+        {
+            let text = String::from_utf8_lossy(&acc[..at]).into_owned();
+            want = text
+                .lines()
+                .find_map(|l| {
+                    let (n, v) = l.split_once(':')?;
+                    n.trim()
+                        .eq_ignore_ascii_case("content-length")
+                        .then(|| v.trim().parse::<usize>().ok())?
+                })
+                .unwrap_or(0);
+            head = Some((at, text));
+        }
+        if let Some((at, _)) = &head
+            && acc.len() - (at + 4) >= want
+        {
+            break;
+        }
+        if acc.len() > (1 << 20) {
+            break;
+        }
+    }
+    let Some((at, text)) = head else {
+        return (
+            String::from_utf8_lossy(&acc).into_owned(),
+            Vec::new(),
+            String::new(),
+        );
+    };
+    let mut lines = text.lines();
+    let first = lines.next().unwrap_or_default().to_string();
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            Some((k.trim().to_ascii_lowercase(), v.trim().to_string()))
+        })
+        .collect();
+    let body = String::from_utf8_lossy(&acc[at + 4..]).into_owned();
+    (first, headers, body)
+}
+
+fn chmod600(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let _ = path;
+}
+
+/// Starts head-api notifying `stub`, with the given token file contents and secret.
+fn start_server_notifying(
+    world: &World,
+    stub: &NotifyStub,
+    tokens_text: &str,
+    secret: &str,
+) -> SocketAddr {
+    let tokens_path = world.dir.path().join("tokens");
+    std::fs::write(&tokens_path, tokens_text).unwrap();
+    chmod600(&tokens_path);
+    let tokens = head_api::read_tokens(&tokens_path).expect("tokens");
+    let secret_path = world.dir.path().join("notify.token");
+    std::fs::write(&secret_path, format!("{secret}\n")).unwrap();
+    chmod600(&secret_path);
+    let secret_read = head_api::read_notify_token(&secret_path).expect("the notify secret");
+    let notify = head_api::Notifier::new(&stub.url, &secret_read)
+        .expect("a notify url")
+        .with_backoff(Duration::from_millis(20));
+    let server = Arc::new(
+        head_api::Server::new(
+            tokens,
+            world.store_path.clone(),
+            world.rundir.clone(),
+            HOST.into(),
+        )
+        .with_notify(notify),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || head_api::serve(listener, server));
+    addr
+}
+
+/// The model id `/v1/models` names this session by right now (it changes when the session titles).
+fn current_model_id(world: &World) -> String {
+    head_api::exposed(&world.store_path, &world.rundir, HOST)
+        .expect("the exposed rows")
+        .into_iter()
+        .find(|r| r.session_id == world.session)
+        .map(|r| r.model_id)
+        .expect("the session is exposed")
+}
+
+fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
+        if cond() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+fn watch_attached(world: &World) -> bool {
+    world
+        .registry
+        .get(&world.session)
+        .map(|h| {
+            h.snapshot()
+                .heads
+                .iter()
+                .any(|p| p.identity == head_api::WATCH_IDENTITY)
+        })
+        .unwrap_or(false)
+}
+
+fn ask_tool_call() -> Script {
+    Script::ToolCall {
+        id: "call_ask_notify".into(),
+        name: "ask_user_question".into(),
+        arguments: json!({
+            "question": "which database should the migration target?",
+            "options": ["postgres", "sqlite"],
+            "because": "the schema depends on it",
+        }),
+    }
+}
+
+#[test]
+fn a_card_raised_with_no_completion_attached_is_notified_once() {
+    use letibot_sessionlog::client::HeadClient;
+    use letibot_sessionlog::protocol::PromptDelivery;
+
+    let _env = lock_env();
+    let world = World::start(
+        "notify1",
+        vec![ask_tool_call(), Script::Text("after".into())],
+    );
+    expose(&world);
+    let stub = NotifyStub::start();
+    let secret = "notify-secret-one";
+    start_server_notifying(&world, &stub, &format!("alice {TOKEN_A}\n"), secret);
+    wait_until("the watch head attaches", || watch_attached(&world));
+
+    // The turn is driven by a TUI head: no completion request is attached to the session.
+    let (mut tui, _hello, _reader) = HeadClient::attach(
+        &world.socket,
+        &world.session,
+        0,
+        "tui",
+        "tui-r652",
+        Caps::default(),
+    )
+    .expect("tui attach");
+    tui.prompt_delivered(
+        0,
+        "start a question",
+        Vec::new(),
+        None,
+        None,
+        PromptDelivery::Queue,
+    )
+    .expect("prompt");
+
+    wait_until("one notify POST", || stub.seen().len() == 1);
+    let got = stub.seen().remove(0);
+    assert_eq!(got.method, "POST");
+    assert_eq!(got.path, "/api/letibot/notify");
+    assert_eq!(got.body["type"], "card", "{}", got.body);
+    assert_eq!(got.body["label"], "alice", "{}", got.body);
+    assert_eq!(
+        got.body["session_id"],
+        world.session.as_str(),
+        "{}",
+        got.body
+    );
+    let current = current_model_id(&world);
+    assert_eq!(got.body["model_id"], current.as_str(), "{}", got.body);
+    assert_eq!(
+        got.body["title"],
+        current.split('@').next().unwrap_or_default(),
+        "{}",
+        got.body
+    );
+    assert!(
+        got.body["decision_id"]
+            .as_str()
+            .is_some_and(|d| !d.is_empty()),
+        "{}",
+        got.body
+    );
+    let markdown = got.body["markdown"].as_str().expect("card markdown");
+    assert!(
+        markdown.contains("**The session asks a question**")
+            && markdown.contains("1. postgres")
+            && markdown.contains("2. sqlite")
+            && markdown.contains("Reply…"),
+        "the card markdown is the completion stream's own: {markdown}"
+    );
+    let auth = got
+        .headers
+        .iter()
+        .find(|(k, _)| k == "authorization")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_default();
+    assert_eq!(auth, format!("Bearer {secret}"));
+    assert!(
+        !got.body.to_string().contains(secret),
+        "the shared secret travels only in the Authorization header"
+    );
+
+    // The same decision seen by a fresh watch (exposure toggled off and on) is not announced again.
+    Store::open(&world.store_path)
+        .unwrap()
+        .set_remote_control(&world.session, false)
+        .unwrap();
+    wait_until("the watch detaches", || !watch_attached(&world));
+    Store::open(&world.store_path)
+        .unwrap()
+        .set_remote_control(&world.session, true)
+        .unwrap();
+    wait_until("the watch reattaches", || watch_attached(&world));
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(
+        stub.seen().len(),
+        1,
+        "one decision is announced once: {:?}",
+        stub.seen()
+    );
+}
+
+#[test]
+fn a_card_delivered_by_a_completion_request_is_not_notified() {
+    let _env = lock_env();
+    let world = World::start(
+        "attach",
+        vec![ask_tool_call(), Script::Text("using-sqlite-marker".into())],
+    );
+    expose(&world);
+    let stub = NotifyStub::start();
+    let addr = start_server_notifying(
+        &world,
+        &stub,
+        &format!("alice {TOKEN_A}\n"),
+        "notify-secret-two",
+    );
+    wait_until("the watch head attaches", || watch_attached(&world));
+
+    let (status, first) = chat(addr, &model_id(&world), "start a question");
+    assert_eq!(status, 200, "{first}");
+    let content = streamed_content(&sse_chunks(&first));
+    assert!(content.contains("1. postgres"), "{content}");
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(
+        stub.seen().is_empty(),
+        "the attached completion request delivered the card, so nothing is posted: {:?}",
+        stub.seen()
+    );
+}
+
+#[test]
+fn a_card_answered_at_a_tui_head_sends_a_resolved_notice() {
+    use letibot_sessionlog::client::HeadClient;
+    use letibot_sessionlog::protocol::PromptDelivery;
+    use letibot_sessionlog::question::QuestionAnswer;
+
+    let _env = lock_env();
+    let world = World::start(
+        "answer",
+        vec![ask_tool_call(), Script::Text("after-answer".into())],
+    );
+    expose(&world);
+    let stub = NotifyStub::start();
+    start_server_notifying(
+        &world,
+        &stub,
+        &format!("alice {TOKEN_A}\n"),
+        "notify-secret-three",
+    );
+    wait_until("the watch head attaches", || watch_attached(&world));
+
+    let (mut tui, _hello, _reader) = HeadClient::attach(
+        &world.socket,
+        &world.session,
+        0,
+        "tui",
+        "tui-r652",
+        Caps::default(),
+    )
+    .expect("tui attach");
+    tui.prompt_delivered(
+        0,
+        "start a question",
+        Vec::new(),
+        None,
+        None,
+        PromptDelivery::Queue,
+    )
+    .expect("prompt");
+    wait_until("the card notice", || stub.seen().len() == 1);
+    let card = stub.seen().remove(0);
+    let decision_id = card.body["decision_id"]
+        .as_str()
+        .expect("a decision id")
+        .to_string();
+
+    // The same answer arrives at the terminal head, not in the chat.
+    tui.answer_question(&decision_id, QuestionAnswer::choosing(1))
+        .expect("answer from the TUI head");
+    wait_until("the resolved notice", || stub.seen().len() == 2);
+    let resolved = stub.seen().remove(1);
+    assert_eq!(resolved.body["type"], "resolved", "{}", resolved.body);
+    assert_eq!(resolved.body["label"], "alice", "{}", resolved.body);
+    assert_eq!(
+        resolved.body["session_id"],
+        world.session.as_str(),
+        "{}",
+        resolved.body
+    );
+    assert_eq!(
+        resolved.body["model_id"],
+        current_model_id(&world).as_str(),
+        "{}",
+        resolved.body
+    );
+    assert_eq!(resolved.body["decision_id"], decision_id.as_str());
+    assert_eq!(
+        resolved.body["note"], "answered in a terminal head",
+        "{}",
+        resolved.body
+    );
+}
+
+#[test]
+fn a_notified_card_is_answered_by_the_next_message_in_the_chat() {
+    use letibot_sessionlog::client::HeadClient;
+    use letibot_sessionlog::protocol::PromptDelivery;
+
+    let _env = lock_env();
+    let world = World::start(
+        "chatans",
+        vec![ask_tool_call(), Script::Text("using-sqlite-marker".into())],
+    );
+    expose(&world);
+    let stub = NotifyStub::start();
+    let addr = start_server_notifying(
+        &world,
+        &stub,
+        &format!("alice {TOKEN_A}\n"),
+        "notify-secret-five",
+    );
+    wait_until("the watch head attaches", || watch_attached(&world));
+
+    let (mut tui, _hello, _reader) = HeadClient::attach(
+        &world.socket,
+        &world.session,
+        0,
+        "tui",
+        "tui-r652",
+        Caps::default(),
+    )
+    .expect("tui attach");
+    tui.prompt_delivered(
+        0,
+        "start a question",
+        Vec::new(),
+        None,
+        None,
+        PromptDelivery::Queue,
+    )
+    .expect("prompt");
+    wait_until("the card notice", || stub.seen().len() == 1);
+
+    // The notification's message is in the chat; the next message answers the open card through
+    // the same head-api path the streamed card used.
+    let (status, said) = chat(addr, &current_model_id(&world), "2");
+    assert_eq!(status, 200, "{said}");
+    let content = streamed_content(&sse_chunks(&said));
+    assert!(content.contains("using-sqlite-marker"), "{content}");
+    let requests = world.fake.requests();
+    assert_eq!(requests.len(), 2, "the choice reached a second round");
+    assert!(requests[1].contains("sqlite"), "{}", requests[1]);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        stub.seen().len(),
+        1,
+        "an answer from that LibreChat account sends no resolved notice: {:?}",
+        stub.seen()
+    );
+}
+
+#[test]
+fn the_last_librechat_account_gets_the_card_when_two_tokens_exist() {
+    use letibot_sessionlog::client::HeadClient;
+    use letibot_sessionlog::protocol::PromptDelivery;
+
+    let _env = lock_env();
+    let world = World::start(
+        "label",
+        vec![
+            Script::Text("first-answer".into()),
+            ask_tool_call(),
+            Script::Text("after".into()),
+        ],
+    );
+    expose(&world);
+    let stub = NotifyStub::start();
+    let addr = start_server_notifying(
+        &world,
+        &stub,
+        &format!("alice {TOKEN_A}\nphone {TOKEN_B}\n"),
+        "notify-secret-four",
+    );
+    wait_until("the watch head attaches", || watch_attached(&world));
+
+    // Alice's account drives one completion; the session now belongs to that label.
+    let (status, said) = chat(addr, &model_id(&world), "hello");
+    assert_eq!(status, 200, "{said}");
+
+    let (mut tui, _hello, _reader) = HeadClient::attach(
+        &world.socket,
+        &world.session,
+        0,
+        "tui",
+        "tui-r652",
+        Caps::default(),
+    )
+    .expect("tui attach");
+    tui.prompt_delivered(
+        0,
+        "start a question",
+        Vec::new(),
+        None,
+        None,
+        PromptDelivery::Queue,
+    )
+    .expect("prompt");
+    wait_until("one notify POST", || stub.seen().len() == 1);
+    std::thread::sleep(Duration::from_millis(400));
+    let seen = stub.seen();
+    assert_eq!(
+        seen.len(),
+        1,
+        "only the account that drove the session: {seen:?}"
+    );
+    assert_eq!(seen[0].body["label"], "alice", "{}", seen[0].body);
+}

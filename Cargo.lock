@@ -1509,6 +1509,7 @@ dependencies = [
  "letibot-builtins",
  "letibot-config-ref",
  "letibot-harnessd",
+ "letibot-http",
  "letibot-paths",
  "letibot-plugin",
  "letibot-plugins",
