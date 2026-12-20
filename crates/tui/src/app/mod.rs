@@ -545,10 +545,6 @@ pub struct App {
     /// [`App::features`] came from. [`App::set_features`] sets it, so one decision is made once
     /// and the frame does not ask `TERM` again.
     pub(crate) proto: rano::term::Proto,
-    /// `TMUX` was set when the head started: a multiplexer stands between the head and the glass,
-    /// and a tool result's picture is a summary line that opens on demand rather than placeholder
-    /// cells in the transcript.
-    pub(crate) tmux: bool,
     /// The pictures a view draws through rano's widget: the enlarged picture in the popup, whose
     /// box moves with the frame. The conversation's thumbnails are one upload per row for ever, so
     /// a row that scrolls back still shows its picture.
@@ -1741,7 +1737,6 @@ impl App {
             images_scanned: 0,
             image_uploads: Vec::new(),
             proto: rano::term::Proto::None,
-            tmux: std::env::var_os("TMUX").is_some_and(|v| !v.is_empty()),
             pictures: rano::term::Pictures::default(),
             cell_px: None,
             cell_asked: false,

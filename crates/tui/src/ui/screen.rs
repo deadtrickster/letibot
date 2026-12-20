@@ -177,12 +177,6 @@ impl App {
             self.proto,
             rano::term::Proto::Kitty | rano::term::Proto::KittyPassthrough
         );
-        // A tool result's picture is drawn inline only where the protocol reaches the terminal end
-        // to end: a direct kitty terminal, never through tmux whose passthrough can be off or not
-        // render the placeholders, and never with no protocol at all.
-        self.cfg.tool_pictures = matches!(self.proto, rano::term::Proto::Kitty)
-            && !self.tmux
-            && !self.features.tmux_passthrough_off;
         if self.cfg.images {
             self.queue_image_uploads();
         }

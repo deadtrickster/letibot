@@ -173,9 +173,8 @@ fn row_asked(row: &serde_json::Value) -> Option<String> {
         })
 }
 
-/// The one line an image tool result is drawn as where the graphics protocol does not reach the
-/// terminal end to end (inside tmux, or with no protocol at all): the size and the key that opens
-/// the picture whole.
+/// The one line an image tool result is drawn as where the terminal draws no pictures at all (no
+/// graphics protocol): the size and the key that opens the picture whole.
 pub(crate) fn picture_summary_line(m: &letibot_transcript::media::Media) -> String {
     match (m.width, m.height) {
         (Some(w), Some(h)) => format!(
@@ -232,7 +231,7 @@ pub(crate) fn tool_result_row_lines(
     // rows of text the terminal fills with the image the head uploaded under this row's id. PNG only,
     // because the protocol takes it as it is; every other format keeps the line the payload says.
     let picture: Vec<rano::render::Line> = match media {
-        Some(m) if m.mime == "image/png" && cfg.tool_pictures => {
+        Some(m) if m.mime == "image/png" && cfg.images => {
             let (cols, rows) = rano::term::graphics::image_cells(
                 m.width,
                 m.height,

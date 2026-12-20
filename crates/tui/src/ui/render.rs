@@ -75,9 +75,6 @@ pub struct RenderConfig {
     pub exact: bool,
     /// Inline images (the kitty graphics protocol's Unicode placeholders) are on.
     pub images: bool,
-    /// A tool result's picture is drawn inline: the graphics protocol reaches the terminal end
-    /// to end (kitty direct, not through tmux or with passthrough off).
-    pub tool_pictures: bool,
 }
 
 impl Default for RenderConfig {
@@ -91,7 +88,6 @@ impl Default for RenderConfig {
             light: false,
             exact: false,
             images: false,
-            tool_pictures: false,
         }
     }
 }
@@ -822,7 +818,6 @@ mod tests {
             light: false,
             exact: false,
             images: false,
-            tool_pictures: false,
         }
     }
 
@@ -1025,7 +1020,6 @@ mod tests {
             light: false,
             exact: false,
             images: false,
-            tool_pictures: false,
         }
     }
 

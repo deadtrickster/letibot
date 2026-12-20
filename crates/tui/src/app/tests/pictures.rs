@@ -477,9 +477,7 @@ fn a_picture_the_visibility_rung_hides_adds_nothing_to_a_copy() {
     assert!(!copied.contains(PLACEHOLDER), "{copied:?}");
     assert_eq!(placeholder_marks(&copied), 0, "{copied:?}");
 }
-/// A tool result with a picture, on a terminal whose protocol cannot be relied on end to end
-/// (tmux, kitty passthrough on or off): the picture is ONE summary line and no placeholder cells
-/// reach the transcript, and ctrl-v opens the picture itself.
+/// A tool result with a picture, as the daemon stores it: the media beside the call's prose.
 fn a_tool_result_with_a_picture() -> (App, String) {
     let mut a = app();
     a.apply(hello(
@@ -513,15 +511,56 @@ fn a_tool_result_with_a_picture() -> (App, String) {
     (a, summary)
 }
 
+/// The picture a tool result carries is drawn the same way through tmux's passthrough as it is on
+/// a direct kitty terminal: the same placeholder rows, the same id, and a click on a row opens
+/// the viewer. Only the bytes' transport differs (`Proto::wrap`).
 #[test]
-fn an_image_tool_result_under_tmux_is_one_summary_line_and_ctrl_v_opens_it() {
+fn an_image_tool_result_under_tmux_is_drawn_inline_like_a_direct_kitty_terminal() {
     let (mut a, summary) = a_tool_result_with_a_picture();
     a.set_proto(rano::term::Proto::KittyPassthrough);
-    a.tmux = true;
+    let screen = a.screen(100, 30);
+    let rows = picture_rows_on(&screen);
+    assert!(
+        !rows.is_empty(),
+        "no placeholder cells under tmux:\n{}",
+        screen.join("\n")
+    );
+    assert!(
+        !screen.iter().any(|l| l.contains(&summary)),
+        "the summary line is still drawn over the picture:\n{}",
+        screen.join("\n")
+    );
+
+    let (mut direct, _) = a_tool_result_with_a_picture();
+    direct.set_proto(rano::term::Proto::Kitty);
+    assert_eq!(
+        screen,
+        direct.screen(100, 30),
+        "the rows under tmux differ from a direct kitty terminal"
+    );
+
+    a.key(Key::Click {
+        x: 3,
+        y: rows[0] as u16,
+    });
+    assert!(
+        matches!(
+            a.diff_popup.as_ref().map(|p| &p.body),
+            Some(crate::app::diff_popup::PopupBody::Picture { .. })
+        ),
+        "the click on the picture's row opened no viewer"
+    );
+}
+
+/// A terminal with no graphics protocol at all keeps the text fallback: one summary line and the
+/// key that opens the picture whole.
+#[test]
+fn a_terminal_without_graphics_still_draws_the_summary_line() {
+    let (mut a, summary) = a_tool_result_with_a_picture();
     let screen = a.screen(100, 30);
     assert!(
         picture_rows_on(&screen).is_empty(),
-        "placeholder cells in the transcript:\n{}",
+        "placeholder cells on a terminal that cannot fill them:\n{}",
         screen.join("\n")
     );
     assert_eq!(
@@ -537,26 +576,5 @@ fn an_image_tool_result_under_tmux_is_one_summary_line_and_ctrl_v_opens_it() {
             Some(crate::app::diff_popup::PopupBody::Picture { .. })
         ),
         "ctrl-v did not open the picture"
-    );
-}
-
-/// `$TMUX` alone is enough to fall back: a direct kitty protocol name does not make tmux fill the
-/// placeholders.
-#[test]
-fn a_kitty_protocol_inside_tmux_still_draws_the_summary_line() {
-    let (mut a, summary) = a_tool_result_with_a_picture();
-    a.set_proto(rano::term::Proto::Kitty);
-    a.tmux = true;
-    let screen = a.screen(100, 30);
-    assert!(
-        picture_rows_on(&screen).is_empty(),
-        "placeholder cells under tmux:\n{}",
-        screen.join("\n")
-    );
-    assert_eq!(
-        screen.iter().filter(|l| l.contains(&summary)).count(),
-        1,
-        "the picture is not one summary line:\n{}",
-        screen.join("\n")
     );
 }

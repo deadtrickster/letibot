@@ -132,7 +132,7 @@ impl App {
                 // does not, the row is ONE summary line at the end of the card and that line is
                 // the door.
                 TranscriptItem::ToolResult { media: Some(m), .. } if m.mime == "image/png" => {
-                    let (cols, rows) = if self.cfg.tool_pictures {
+                    let (cols, rows) = if self.cfg.images {
                         rano::term::graphics::image_cells(
                             m.width,
                             m.height,
@@ -215,7 +215,7 @@ impl App {
     /// The newest openable row when it is an image tool result drawn as a summary line: ctrl-v
     /// opens the picture whole where the transcript could not draw it.
     pub(crate) fn newest_summary_picture(&self) -> Option<PictureRef> {
-        if self.cfg.tool_pictures {
+        if self.cfg.images {
             return None;
         }
         let id = self.newest_openable()?;
