@@ -119,6 +119,8 @@ pub(crate) enum Card {
     Secret,
     /// The confirmation that ends a `!term` pane.
     TermAsk,
+    /// `/login chat <code>`: link a LibreChat account to the head API.
+    LinkAsk,
     /// A question a running program is blocked on.
     Prompt,
     /// The daemon asking for a provider key.
@@ -200,6 +202,8 @@ impl App {
             Some(Card::Secret)
         } else if self.term_ask.is_some() {
             Some(Card::TermAsk)
+        } else if self.link_ask.is_some() {
+            Some(Card::LinkAsk)
         } else if self.prompt.is_some() && !self.prompt_away {
             Some(Card::Prompt)
         } else if self.key_ask.is_some() {
@@ -218,6 +222,7 @@ impl App {
         self.pick.is_some()
             && self.secret.is_none()
             && self.term_ask.is_none()
+            && self.link_ask.is_none()
             && (self.prompt.is_none() || self.prompt_away)
             && self.key_ask.is_none()
             && self.todo_draft.is_none()

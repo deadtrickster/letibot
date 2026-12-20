@@ -132,6 +132,7 @@ pub const HOST_VERBS: &[&str] = &[
     "listen",
     "log-level",
     "login",
+    "logout",
     "mcp",
     "model",
     "monitor",

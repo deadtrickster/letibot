@@ -217,6 +217,7 @@ impl App {
             // `!term close` hold its line rather than guess.
             self.term_fact = PaneFact::Unasked;
             self.term_ask = None;
+            self.link_ask = None;
             self.close_pending = false;
             // The subagent tree is the parent's fact, replaced by this session's own children out of the
             // snapshot rather than cleared: the daemon's list says a turn is generating now, which is false for a

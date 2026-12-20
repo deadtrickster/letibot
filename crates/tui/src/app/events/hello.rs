@@ -119,6 +119,7 @@ impl App {
                 self.term_fact = PaneFact::Unasked;
                 self.close_pending = false;
                 self.term_ask = None;
+                self.link_ask = None;
                 // The seating's own asks are held while the attach is read-only, and that is the feature
                 // working at all: each is a frame an older daemon may not know, sent without the operator
                 // typing anything, and one refusal would kill the attach. `App::attach_anyway` re-sends.

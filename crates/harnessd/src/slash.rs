@@ -128,6 +128,7 @@ pub const VERBS: &[&str] = &[
     "listen",
     "log-level",
     "login",
+    "logout",
     "mcp",
     "models",
     "monitor",
@@ -152,6 +153,14 @@ pub enum RemoteControlVerb {
     On,
     Off,
     Toggle,
+}
+
+/// What `/login chat` asks for: the linked accounts, a code to approve, or a code to decline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoginChatVerb {
+    List,
+    Approve { code: String },
+    Deny { code: String },
 }
 
 /// What `/subagents` asks for: the number in force, a new one for this session's tree, or the
@@ -288,6 +297,15 @@ pub enum Slash {
     /// `/remote-control [on|off|status]`: expose this session to the head API (LibreChat). Bare
     /// toggles. The operator's verb, persisted on the session's row, never inherited by a child.
     RemoteControl(RemoteControlVerb),
+    /// `/login chat [CODE|deny CODE]`: link a LibreChat account to `letibot-mcp head-api` by the
+    /// code LibreChat shows. Bare lists the linked labels; a code approves it (the head confirms
+    /// first); `deny CODE` declines it so LibreChat hears denied at once.
+    LoginChat(LoginChatVerb),
+    /// `/logout chat LABEL`: revoke a linked LibreChat account's token; the head API stops
+    /// accepting it on its next request.
+    LogoutChat {
+        label: String,
+    },
     /// The operator's pause of this session's idle plan-check - `/nag`, `/nag pause
     /// [DURATION]`, `/nag resume`. See [`crate::nag_pause`].
     Nag(crate::nag_pause::NagVerb),
@@ -753,11 +771,45 @@ impl Slash {
                     }
                 }
             },
-            Some("login") => Slash::Help(
-                "/login is two things here: `/flowy login` for the fabric, `/models PROVIDER --key K` \
-                 for a cloud model"
-                    .into(),
-            ),
+            Some("login") => match words.get(1).copied() {
+                Some("chat") => match (words.get(2).copied(), words.get(3).copied()) {
+                    (None, _) => Slash::LoginChat(LoginChatVerb::List),
+                    (Some("deny") | Some("no") | Some("decline"), Some(code)) => {
+                        Slash::LoginChat(LoginChatVerb::Deny {
+                            code: code.to_string(),
+                        })
+                    }
+                    (Some(code), None) => Slash::LoginChat(LoginChatVerb::Approve {
+                        code: code.to_string(),
+                    }),
+                    _ => Slash::Help(
+                        "/login chat CODE — one code, the one LibreChat shows; `/login chat` lists \
+                         the linked accounts"
+                            .into(),
+                    ),
+                },
+                _ => Slash::Help(
+                    "/login is two things here: `/login chat [CODE]` links a LibreChat account to \
+                     the head API (bare lists the linked ones), `/flowy login` for the fabric, \
+                     `/models PROVIDER --key K` for a cloud model"
+                        .into(),
+                ),
+            },
+            Some("logout") => match (words.get(1).copied(), words.get(2).copied()) {
+                (Some("chat"), Some(label)) => Slash::LogoutChat {
+                    label: label.to_string(),
+                },
+                (Some("chat"), None) => Slash::Help(
+                    "/logout chat LABEL — `/login chat` lists the linked labels; the head API \
+                     stops accepting a revoked token at once"
+                        .into(),
+                ),
+                _ => Slash::Help(
+                    "/logout chat LABEL revokes a LibreChat account's token; the fabric's own is \
+                     `/flowy logout`"
+                        .into(),
+                ),
+            },
             // One word, no arguments, and it lands on the session in front of you. Bare
             // `/supervise` turns it on, because asking somebody to say `on` after a verb with one
             // obvious direction is the ceremony that makes a feature go unused.

@@ -1452,3 +1452,332 @@ fn the_last_librechat_account_gets_the_card_when_two_tokens_exist() {
     );
     assert_eq!(seen[0].body["label"], "alice", "{}", seen[0].body);
 }
+
+// ---------------------------------------------------------------------------
+// R673: device-code pairing
+// ---------------------------------------------------------------------------
+
+const OP_SECRET: &str = "operator-secret-not-a-real-one";
+
+static PAIR_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// A head-api on loopback over a real token file and an operator secret: no daemon, no session.
+fn pairing_server(ttl: Option<Duration>) -> (SocketAddr, std::path::PathBuf) {
+    let n = PAIR_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("head-api-pair-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("tokens");
+    std::fs::write(&path, format!("alice {TOKEN_A}\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let tokens = head_api::read_tokens(&path).expect("one token");
+    let mut server = head_api::Server::new(
+        tokens,
+        dir.join("sessions.db"),
+        dir.join("run"),
+        HOST.into(),
+    )
+    .with_token_file(&path)
+    .with_operator_secret(OP_SECRET);
+    if let Some(ttl) = ttl {
+        server = server.with_pair_ttl(ttl);
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || head_api::serve(listener, Arc::new(server)));
+    (addr, path)
+}
+
+fn json_of(body: &str) -> Value {
+    serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {body}"))
+}
+
+fn pair_start(addr: SocketAddr, hint: Option<&str>) -> (u16, Value) {
+    let body = match hint {
+        Some(h) => json!({ "client": "librechat", "account_hint": h }).to_string(),
+        None => json!({ "client": "librechat" }).to_string(),
+    };
+    let (status, said) = call(addr, "POST", "/v1/pair/start", None, Some(&body));
+    (status, json_of(&said))
+}
+
+fn pair_poll(addr: SocketAddr, secret: &str) -> (u16, Value) {
+    let body = json!({ "device_secret": secret }).to_string();
+    let (status, said) = call(addr, "POST", "/v1/pair/poll", None, Some(&body));
+    (status, json_of(&said))
+}
+
+fn operator(addr: SocketAddr, method: &str, path: &str, body: Option<&str>) -> (u16, Value) {
+    let (status, said) = call(addr, method, path, Some(OP_SECRET), body);
+    (status, json_of(&said))
+}
+
+/// R673: a LibreChat account starts a pairing, a person approves the code in a letibot head
+/// (the operator routes), the poller gets its token exactly once, the token works without a
+/// restart, and revoking its label stops it at once.
+#[test]
+fn pairing_links_a_librechat_account_and_the_token_works_once() {
+    let (addr, path) = pairing_server(None);
+
+    let (status, started) = pair_start(addr, Some("alex"));
+    assert_eq!(status, 200, "{started}");
+    let code = started["code"].as_str().expect("a code").to_string();
+    let secret = started["device_secret"]
+        .as_str()
+        .expect("the device secret")
+        .to_string();
+    assert!(code.contains('-'), "{code}");
+    assert_eq!(started["expires_in"], 300);
+    assert_eq!(started["interval"], 2);
+
+    let (status, polled) = pair_poll(addr, &secret);
+    assert_eq!(status, 200, "{polled}");
+    assert_eq!(polled["state"], "pending");
+    assert_eq!(polled["interval"], 2);
+
+    // The operator routes refuse without the secret and with a token-file bearer.
+    let (status, _) = call(
+        addr,
+        "POST",
+        "/v1/operator/pair/lookup",
+        None,
+        Some(&json!({"code": code}).to_string()),
+    );
+    assert_eq!(status, 401, "an operator route answered without its secret");
+    let (status, _) = call(
+        addr,
+        "POST",
+        "/v1/operator/pair/lookup",
+        Some(TOKEN_A),
+        Some(&json!({ "code": code }).to_string()),
+    );
+    assert_eq!(status, 401, "a head-api token is not the operator secret");
+
+    let (status, looked) = operator(
+        addr,
+        "POST",
+        "/v1/operator/pair/lookup",
+        Some(&json!({"code": code}).to_string()),
+    );
+    assert_eq!(status, 200, "{looked}");
+    assert_eq!(looked["account_hint"], "alex");
+    assert_eq!(looked["state"], "pending");
+    assert!(looked["expires_in"].as_u64().unwrap_or(0) > 0);
+
+    // Approve it: the token file gains one labelled line and the server needs no restart.
+    let (status, approved) = operator(
+        addr,
+        "POST",
+        "/v1/operator/pair/approve",
+        Some(&json!({"code": code}).to_string()),
+    );
+    assert_eq!(status, 200, "{approved}");
+    assert_eq!(approved["label"], "librechat:alex");
+    let created = approved["created"].as_str().expect("a date").to_string();
+    assert_eq!(created.len(), 10, "{created}");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("librechat:alex "), "{text}");
+    assert!(text.contains(&created), "{text}");
+
+    // The poller gets the token once, and the token authenticates with no restart.
+    let (status, polled) = pair_poll(addr, &secret);
+    assert_eq!(status, 200, "{polled}");
+    assert_eq!(polled["state"], "approved");
+    assert_eq!(polled["label"], "librechat:alex");
+    let token = polled["token"].as_str().expect("the token").to_string();
+    assert!(!token.is_empty());
+    let (status, _) = call(addr, "GET", "/v1/models", Some(&token), None);
+    assert_eq!(
+        status, 200,
+        "the approved token must work without a restart"
+    );
+
+    // Single-use: the second poll hears denied and never the token again.
+    let (status, again) = pair_poll(addr, &secret);
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(again["state"], "denied");
+    assert!(again.get("token").is_none(), "{again}");
+
+    // The listing names the linked label and its date.
+    let (status, links) = operator(addr, "GET", "/v1/operator/links", None);
+    assert_eq!(status, 200, "{links}");
+    assert!(
+        links["links"]
+            .as_array()
+            .expect("links")
+            .iter()
+            .any(|l| l["label"] == "librechat:alex" && l["created"] == created.as_str()),
+        "{links}"
+    );
+
+    // Revoking the label takes the token out at once; the original token still works.
+    let (status, revoked) = operator(
+        addr,
+        "POST",
+        "/v1/operator/revoke",
+        Some(&json!({"label": "librechat:alex"}).to_string()),
+    );
+    assert_eq!(status, 200, "{revoked}");
+    assert_eq!(revoked["revoked"], 1);
+    let (status, _) = call(addr, "GET", "/v1/models", Some(&token), None);
+    assert_eq!(status, 401, "a revoked token must stop working at once");
+    let (status, _) = call(addr, "GET", "/v1/models", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "the other token is untouched");
+}
+
+/// R673: a code that waits past its life answers expired to the poll and refuses approval.
+#[test]
+fn an_expired_code_never_approves() {
+    let (addr, _) = pairing_server(Some(Duration::from_secs(1)));
+    let (status, started) = pair_start(addr, Some("alex"));
+    assert_eq!(status, 200, "{started}");
+    let code = started["code"].as_str().unwrap().to_string();
+    let secret = started["device_secret"].as_str().unwrap().to_string();
+    std::thread::sleep(Duration::from_millis(1300));
+    let (status, polled) = pair_poll(addr, &secret);
+    assert_eq!(status, 200, "{polled}");
+    assert_eq!(polled["state"], "expired");
+    let (status, refused) = operator(
+        addr,
+        "POST",
+        "/v1/operator/pair/approve",
+        Some(&json!({"code": code}).to_string()),
+    );
+    assert_eq!(status, 410, "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("expired"),
+        "{refused}"
+    );
+}
+
+/// R673: a client cancel or an operator deny is heard by the next poll, and an approved code
+/// cannot be approved again.
+#[test]
+fn cancel_deny_and_reuse_are_refused_by_name() {
+    let (addr, _) = pairing_server(None);
+
+    // Client cancel.
+    let (_, started) = pair_start(addr, Some("alex"));
+    let secret = started["device_secret"].as_str().unwrap().to_string();
+    let (status, cancelled) = call(
+        addr,
+        "POST",
+        "/v1/pair/cancel",
+        None,
+        Some(&json!({ "device_secret": secret }).to_string()),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(json_of(&cancelled)["state"], "denied");
+    let (_, polled) = pair_poll(addr, &secret);
+    assert_eq!(polled["state"], "denied");
+    let code = started["code"].as_str().unwrap().to_string();
+    let (status, refused) = operator(
+        addr,
+        "POST",
+        "/v1/operator/pair/approve",
+        Some(&json!({"code": code}).to_string()),
+    );
+    assert_eq!(status, 410, "{refused}");
+
+    // Operator deny.
+    let (_, started) = pair_start(addr, Some("sam"));
+    let code = started["code"].as_str().unwrap().to_string();
+    let secret = started["device_secret"].as_str().unwrap().to_string();
+    let (status, denied) = operator(
+        addr,
+        "POST",
+        "/v1/operator/pair/deny",
+        Some(&json!({"code": code}).to_string()),
+    );
+    assert_eq!(status, 200, "{denied}");
+    assert_eq!(denied["state"], "denied");
+    let (_, polled) = pair_poll(addr, &secret);
+    assert_eq!(polled["state"], "denied");
+
+    // Approved once, never twice: a second approve before the poll is refused as already
+    // approved, and after the one poll consumed the code as already used.
+    let (_, started) = pair_start(addr, Some("lee"));
+    let code = started["code"].as_str().unwrap().to_string();
+    let secret = started["device_secret"].as_str().unwrap().to_string();
+    let (status, _) = operator(
+        addr,
+        "POST",
+        "/v1/operator/pair/approve",
+        Some(&json!({"code": code}).to_string()),
+    );
+    assert_eq!(status, 200);
+    let (status, again) = operator(
+        addr,
+        "POST",
+        "/v1/operator/pair/approve",
+        Some(&json!({"code": code}).to_string()),
+    );
+    assert_eq!(status, 409, "{again}");
+    assert!(
+        again["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("already approved"),
+        "{again}"
+    );
+    let (status, polled) = pair_poll(addr, &secret);
+    assert_eq!(status, 200, "{polled}");
+    assert_eq!(polled["state"], "approved");
+    let (status, again) = operator(
+        addr,
+        "POST",
+        "/v1/operator/pair/approve",
+        Some(&json!({"code": code}).to_string()),
+    );
+    assert_eq!(status, 410, "{again}");
+    assert!(
+        again["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("already used"),
+        "{again}"
+    );
+}
+
+/// R673: unknown codes and secrets are 404, bad bodies 400, and starts are rate-limited.
+#[test]
+fn bad_pairing_requests_are_refused() {
+    let (addr, _) = pairing_server(None);
+    let (status, polled) = pair_poll(addr, "not-a-device-secret");
+    assert_eq!(status, 404, "{polled}");
+    let (status, _) = pair_poll(addr, "");
+    assert_eq!(status, 400);
+    let (status, looked) = operator(
+        addr,
+        "POST",
+        "/v1/operator/pair/lookup",
+        Some(&json!({"code": "ZZZ-ZZZ"}).to_string()),
+    );
+    assert_eq!(status, 404, "{looked}");
+
+    let (status, bad) = pair_start(addr, None);
+    assert_eq!(status, 200, "no hint is allowed: {bad}");
+    let (status, refused) = call(
+        addr,
+        "POST",
+        "/v1/pair/start",
+        None,
+        Some(&json!({ "client": "libre chat" }).to_string()),
+    );
+    assert_eq!(status, 400, "{refused}");
+
+    // Six starts per address inside a minute, and the seventh is answered 429.
+    let mut limited = 0u16;
+    for _ in 0..7 {
+        let (status, _) = pair_start(addr, Some("alex"));
+        limited = status;
+    }
+    assert_eq!(limited, 429, "the start route is not rate-limited");
+}

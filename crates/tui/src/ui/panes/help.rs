@@ -233,6 +233,14 @@ pub(crate) fn help_lines_with(
             "expose this session to LibreChat through `letibot-mcp head-api`: `/remote-control on|off|status`, bare toggles — the daemon answers it, and `remote-control on` rides the status row while it is on",
         ),
         (
+            "/login chat",
+            "link a LibreChat account to `letibot-mcp head-api` by the code LibreChat shows: `/login chat CODE` asks for a confirmation first, bare lists the linked accounts, `/login chat deny CODE` declines one",
+        ),
+        (
+            "/logout chat",
+            "revoke a linked LibreChat account's token: `/logout chat LABEL` — the head API stops accepting it at once",
+        ),
+        (
             "/gate",
             "what the gate decided, and rule on it afterwards: recent, todo, corpus, ok|grant|revoke ID",
         ),

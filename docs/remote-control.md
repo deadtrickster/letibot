@@ -39,12 +39,46 @@ letibot-mcp head-api --listen 192.168.1.163:8792 --token-file ~/.config/letibot/
 ```
 
 `--listen ADDR:PORT` binds exactly the address given, and `--token-file PATH` is required. The
-file must be a regular file only you may read (mode 0600). Each line is `<label> <token>`
-(`label: token` is accepted too); blank lines and `#` comments are skipped, a malformed line is
-refused with its line number, and a token is never printed. A request without an
-`Authorization: Bearer <token>` header, or with an unknown token, is `401` before the route is
-looked at. The label becomes the identity this request attaches under (`librechat:<label>`), so
-the session's log says which LibreChat account spoke.
+file must be a regular file only you may read (mode 0600). Each line is `<label> <token>`, with an
+optional `YYYY-MM-DD` date third (`/login chat` writes it); blank lines and `#` comments are
+skipped, a malformed line is refused with its line number, and a token is never printed. A request
+without an `Authorization: Bearer <token>` header, or with an unknown token, is `401` before the
+route is looked at. The label becomes the identity this request attaches under
+(`librechat:<label>`), so the session's log says which LibreChat account spoke. The server re-reads
+the file whenever it changes on disk - no restart - so a line `/login chat` adds is accepted at
+once and a line `/logout chat` removes stops working at once; a malformed edit keeps the last good
+list. An empty file starts the server with no tokens at all (`/login chat` can link the first).
+
+On start the server writes `head-api.json` (mode 0600) into the letibot data directory
+(`~/.local/share/letibot/head-api.json`, `--state-file PATH` moves it): its listen address, the
+token file and the operator secret the local `/login chat` and `/logout chat` verbs present to the
+operator routes. The secret is never printed.
+
+### Pairing a LibreChat account (`/login chat`)
+
+Instead of copying a token out of `head-api.tokens` into LibreChat, a LibreChat account can link
+itself with a short device code:
+
+1. LibreChat (an endpoint marked `letibotPairing: true`) calls `POST /v1/pair/start` with
+   `{client: "librechat", account_hint}` and shows the `code` (`K7Q-4FX`, no `0`/`O`/`1`/`I`/`L`).
+   The start route needs no bearer and is rate-limited per address (six a minute, sixteen waiting
+   pairs at once); the code lives 300 s and is single-use.
+2. The operator types `/login chat K7Q-4FX` in a letibot head. The head asks first - a link can
+   drive every session exposed with `/remote-control` - and on `y`/enter the daemon asks the head
+   API to look the code up and approve it. The server mints a random token and appends
+   `<label> <token> <YYYY-MM-DD>` to the token file (0600) with label `librechat:<account_hint>`
+   (or `librechat:<code>` when the client gave no hint). `n` declines the code so LibreChat hears
+   `denied` at once; Esc puts the card away and links nothing.
+3. LibreChat polls `POST /v1/pair/poll {device_secret}` (every `interval` s) and gets
+   `{"state":"pending"}`, then `{state:"approved", token, label}` exactly once, or
+   `{state:"expired"}` / `{state:"denied"}`. A second poll after approval is `denied`.
+
+`/login chat` with no code lists the linked labels with their dates; `/logout chat LABEL` removes
+that label's line and the head API refuses its token on the next request. `POST /v1/pair/cancel
+{device_secret}` lets a client stop waiting (the code becomes `denied`). The operator routes
+(`POST /v1/operator/pair/lookup`, `/approve`, `/deny`, `GET /v1/operator/links`, `POST
+/v1/operator/revoke`) require `Authorization: Bearer <operator_secret from head-api.json>`; codes
+and tokens are never written to a log line.
 
 ### Waiting cards reach LibreChat
 
@@ -156,11 +190,13 @@ last user message as typed, attributed to the operator with the head recorded as
 association):
 
 ```yaml
-endpoint:
+endpoints:
   custom:
     - name: "letibot"
       apiKey: "user_provided"
       baseURL: "http://192.168.1.163:8792/v1"
+      # Fork field: the key dialog links the account by device code (`/login chat <code>`).
+      letibotPairing: true
       models:
         # LibreChat's schema wants one entry; `fetch` fills the picker from GET /v1/models.
         default: ["letibot"]
@@ -172,7 +208,10 @@ endpoint:
 ```
 
 `apiKey: "user_provided"` asks each account for its token from `head-api.tokens`; the server
-never sees the account, only the token's label. `models.fetch: true` is what turns the model
+never sees the account, only the token's label. `letibotPairing: true` on the endpoint (a fork
+field) puts a **Link letibot** button in LibreChat's key dialog: the server calls `/v1/pair/start`
+from that endpoint's `baseURL`, shows the code, polls `/v1/pair/poll`, and stores the approved
+token as that LibreChat account's own key for the endpoint. `models.fetch: true` is what turns the model
 picker into the exposed-session picker: each `GET /v1/models` entry is one session with
 `/remote-control on`. `titleConvo: false` and `summarize: false` keep LibreChat from making its
 own model calls against `/v1/chat/completions`; the session's title and history stay the
@@ -198,9 +237,16 @@ its buttons. The next message in the chat answers the card through the ordinary 
   text/reasoning/tool lines in order then `[DONE]`; a disconnect leaves the turn running;
   `/stop` interrupts; a card streams numbered options and the next message answers it (a choice
   and the `Reply…` free row); `allow_always` is shown but not answerable from the API; the
-  `/remote-control` toggle survives a daemon restart.
-- `crates/bridge/src/head_api.rs` unit tests: token-file parsing and auth, card moves and the
-  `Reply…` row, `allow_always` refusal, the notify flags, secret-file mode, backoff and no secret
-  in a refusal.
+  `/remote-control` toggle survives a daemon restart; pairing start/poll/approve/expire/reuse/
+  deny/cancel, the live token-file reload and revoke, the operator secret and the start rate
+  limit.
+- `crates/bridge/src/head_api.rs` unit tests: token-file parsing and auth (with the optional
+  date), the pairing state machine, the token book's reload, card moves and the `Reply…` row,
+  `allow_always` refusal, the notify flags, secret-file mode, backoff and no secret in a refusal.
+- `crates/harnessd/src/harness/tests/login_chat.rs`: `/login chat [CODE|deny CODE]` and
+  `/logout chat LABEL` against a stub head API: lookup then approve, deny, list, revoke, the
+  operator-only refusal, the missing-server sentence and the busy-turn gate.
+- `crates/tui/src/app/tests/link_chat.rs`: the `/login chat CODE` confirmation card (y/enter,
+  n, esc) and the lines that travel to the daemon.
 - `crates/tui/src/app/tests/statusrow.rs`: `remote_control_on_draws_a_mark_on_the_status_row`.
 - `crates/tokencore/src/store/tests.rs`: the flag's row and its default off.

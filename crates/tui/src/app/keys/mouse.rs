@@ -14,6 +14,7 @@ impl App {
             || self.todo_draft.is_some()
             || self.secret.is_some()
             || self.term_ask.is_some()
+            || self.link_ask.is_some()
             || (self.prompt.is_some() && !self.prompt_away)
             || self.key_ask.is_some()
             || self.diff_popup.is_some()

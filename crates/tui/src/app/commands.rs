@@ -616,6 +616,29 @@ impl App {
             }
             return self.mode_action(name);
         }
+        // `/login chat CODE` links a LibreChat account to the head API: the daemon does the
+        // linking, but the operator confirms it first, and the card is this head's (R673).
+        if let Some(args) = verb_arg(cmd, "login") {
+            let words: Vec<&str> = args.split_whitespace().collect();
+            if words.first().copied() == Some("chat")
+                && words.len() == 2
+                && !matches!(words[1], "deny" | "no" | "decline")
+            {
+                if self.session_id.is_empty() {
+                    self.say("not attached to a session yet");
+                    return None;
+                }
+                self.link_ask = Some(LinkAsk {
+                    code: words[1].to_string(),
+                });
+                self.say(&format!(
+                    "Link LibreChat account {} to letibot? y or enter links it, n declines, \
+                     esc puts it away",
+                    words[1]
+                ));
+                return None;
+            }
+        }
         match cmd {
             "quit" | "q" => {
                 self.quit = true;

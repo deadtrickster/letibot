@@ -93,6 +93,7 @@ impl App {
                 "type the password · enter gives it · esc refuses (ctrl-c too)".to_string()
             }
             Card::TermAsk => "y ends it · any other key keeps it running".to_string(),
+            Card::LinkAsk => "y or enter links · n declines · esc puts it away".to_string(),
             Card::Prompt => {
                 format!("type the line · enter sends it · {put_away} · ctrl-c too")
             }

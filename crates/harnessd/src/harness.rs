@@ -2890,6 +2890,9 @@ pub(crate) mod admission;
 // `/remote-control`: the session's exposure to the head API - its store row and the settings row
 // a head draws the status mark from.
 mod remote_control;
+// `/login chat` and `/logout chat`: link a LibreChat account to the head API by its pairing code,
+// and revoke a linked label.
+mod login_chat;
 // The session's own cap on its running subagents: `/subagents`, the store row behind it, and the
 // settings row that shows the number in force. See the module's header.
 mod subagent_cap;

@@ -1463,6 +1463,7 @@ mod host_warm;
 mod jobcard;
 mod jobs;
 mod limit_notice;
+mod link_chat;
 mod linkclick;
 mod links_plugin;
 mod listen;

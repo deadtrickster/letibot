@@ -95,6 +95,21 @@ pub fn session_logs_dir(session: &str) -> Option<PathBuf> {
     logs_root().map(|root| root.join(session))
 }
 
+/// The runtime record `letibot-mcp head-api` leaves in the data directory when it starts: its
+/// `listen` address, its `token_file` path and the `operator_secret` the operator-side routes
+/// (pairing approval, links, revoke) require. Mode 0600, one spelling for both readers: the server
+/// writes it and a local daemon's `/login chat` reads it.
+pub const HEAD_API_STATE: &str = "head-api.json";
+
+/// `<data dir>/head-api.json` ([`HEAD_API_STATE`]).
+pub fn head_api_state_in(env: &Env) -> Option<PathBuf> {
+    data_dir_in(env).map(|d| d.join(HEAD_API_STATE))
+}
+
+pub fn head_api_state() -> Option<PathBuf> {
+    head_api_state_in(&Env::of_process())
+}
+
 /// The file a daemon writes its start record to, in its first session's log directory: its pid,
 /// session and argv before anything that can fail, and how it ended whenever it ends early. The
 /// bridge reads the same file to say why a daemon it started ended, so the name is one spelling.
@@ -322,6 +337,26 @@ mod tests {
         );
         assert_eq!(logs_root_in(&env(None, None), None), None);
         assert_eq!(logs_root_in(&env(None, None), Some(OsStr::new(""))), None);
+    }
+
+    /// The head API's runtime record is one name under the data directory, and nowhere without one.
+    #[test]
+    fn the_head_api_state_is_in_the_data_directory() {
+        let home = env(None, Some("/home/op"));
+        assert_eq!(
+            head_api_state_in(&home),
+            Some(PathBuf::from("/home/op/.local/share/letibot/head-api.json"))
+        );
+        let xdg = Env {
+            xdg_config_home: None,
+            xdg_data_home: Some(OsString::from("/xdg/data")),
+            home: Some(OsString::from("/home/op")),
+        };
+        assert_eq!(
+            head_api_state_in(&xdg),
+            Some(PathBuf::from("/xdg/data/letibot/head-api.json"))
+        );
+        assert_eq!(head_api_state_in(&env(None, None)), None);
     }
 
     /// The flag answers yes and no outright; with nothing said, the build profile answers - a debug

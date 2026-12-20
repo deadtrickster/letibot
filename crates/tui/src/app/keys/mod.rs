@@ -273,6 +273,9 @@ impl App {
         if let ControlFlow::Break(r) = self.key_term_ask(&k) {
             return r;
         }
+        if let ControlFlow::Break(r) = self.key_link_ask(&k) {
+            return r;
+        }
         if let ControlFlow::Break(r) = self.key_prompt(&k) {
             return r;
         }

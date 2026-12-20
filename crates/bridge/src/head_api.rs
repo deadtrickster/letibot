@@ -43,6 +43,21 @@ pub const MAX_BODY: usize = 16 * 1024 * 1024;
 pub const PATH_MODELS: &str = "/v1/models";
 pub const PATH_CHAT: &str = "/v1/chat/completions";
 
+pub mod pair;
+
+/// Device-code pairing: a LibreChat account links itself to a token without copying one across.
+/// The client-facing half needs no bearer (the device secret is the credential); the operator half
+/// — lookup, approve, deny, links, revoke — needs the operator secret the server writes into
+/// `head-api.json` beside its address and token file.
+pub const PATH_PAIR_START: &str = "/v1/pair/start";
+pub const PATH_PAIR_POLL: &str = "/v1/pair/poll";
+pub const PATH_PAIR_CANCEL: &str = "/v1/pair/cancel";
+pub const PATH_OPERATOR_LOOKUP: &str = "/v1/operator/pair/lookup";
+pub const PATH_OPERATOR_APPROVE: &str = "/v1/operator/pair/approve";
+pub const PATH_OPERATOR_DENY: &str = "/v1/operator/pair/deny";
+pub const PATH_OPERATOR_LINKS: &str = "/v1/operator/links";
+pub const PATH_OPERATOR_REVOKE: &str = "/v1/operator/revoke";
+
 /// The identity the watch head of an exposed session attaches under: it is a deciding head so a
 /// card raised with no LibreChat request attached is posed at all, and it never answers one.
 pub const WATCH_IDENTITY: &str = "head-api-watch";
@@ -78,6 +93,9 @@ pub const STOP_PATIENCE: Duration = Duration::from_secs(60);
 pub struct Token {
     pub label: String,
     pub token: String,
+    /// The `YYYY-MM-DD` date the line was written, when it carries one: `/login chat` writes it so
+    /// the listing has dates to show. A hand-written line has none.
+    pub created: Option<String>,
 }
 
 /// Where `letibot-mcp head-api` binds and where its bearer tokens come from.
@@ -89,6 +107,9 @@ pub struct Options {
     pub notify_url: Option<String>,
     /// The shared secret's file, 0600; its contents are never printed.
     pub notify_token_file: Option<PathBuf>,
+    /// Where the runtime record goes (`head-api.json`: listen address, token file, operator
+    /// secret); `None` takes the data directory's own.
+    pub state_file: Option<PathBuf>,
 }
 
 /// `head-api --listen ADDR:PORT --token-file PATH [--notify-url URL --notify-token-file PATH]`.
@@ -99,6 +120,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut token_file: Option<PathBuf> = None;
     let mut notify_url: Option<String> = None;
     let mut notify_token_file: Option<PathBuf> = None;
+    let mut state_file: Option<PathBuf> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -125,6 +147,9 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
                 notify_token_file = Some(PathBuf::from(
                     it.next().ok_or("--notify-token-file wants a path")?,
                 ))
+            }
+            "--state-file" => {
+                state_file = Some(PathBuf::from(it.next().ok_or("--state-file wants a path")?))
             }
             other => return Err(format!("unknown argument `{other}`")),
         }
@@ -155,6 +180,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         token_file,
         notify_url,
         notify_token_file,
+        state_file,
     })
 }
 
@@ -299,10 +325,20 @@ fn split_url(url: &str) -> Result<(letibot_http::Endpoint, String), String> {
     Ok((ep, path))
 }
 
-/// Parse the token file: one `<label> <token>` per line, `#` comments and blank lines skipped.
-/// Every message names the line and never the token.
-pub fn read_tokens(path: &Path) -> Result<Vec<Token>, String> {
-    let text = crate::web::token_file_text(path)?;
+/// Whether `s` is a `YYYY-MM-DD` date, the optional third field a paired line carries.
+fn valid_day(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[..4].iter().all(u8::is_ascii_digit)
+        && b[5..7].iter().all(u8::is_ascii_digit)
+        && b[8..].iter().all(u8::is_ascii_digit)
+}
+
+/// Parse a token file's text: one `<label> <token>` per line, an optional `YYYY-MM-DD` date third,
+/// `#` comments and blank lines skipped. Every message names the line and never the token.
+fn parse_tokens(path: &Path, text: &str, empty_ok: bool) -> Result<Vec<Token>, String> {
     let mut out: Vec<Token> = Vec::new();
     for (at, raw) in text.lines().enumerate() {
         let line = raw.trim();
@@ -311,15 +347,17 @@ pub fn read_tokens(path: &Path) -> Result<Vec<Token>, String> {
         }
         let n = at + 1;
         let words: Vec<&str> = line.split_whitespace().collect();
-        let pair: Option<(&str, &str)> = match words.as_slice() {
-            [label, token] => Some((label, token)),
+        let parsed: Option<(&str, &str, Option<&str>)> = match words.as_slice() {
+            [label, token] => Some((label, token, None)),
+            [label, token, day] if valid_day(day) => Some((label, token, Some(day))),
             // `label:token` is one field: a colon is the other spelling of the separator.
-            [one] => one.split_once(':'),
+            [one] => one.split_once(':').map(|(a, b)| (a, b, None)),
             _ => None,
         };
-        let Some((first, second)) = pair else {
+        let Some((first, second, created)) = parsed else {
             return Err(format!(
-                "{}:{n}: a token line is `<label> <token>` (one label, one token, no spaces)",
+                "{}:{n}: a token line is `<label> <token>` with an optional `YYYY-MM-DD` date (one \
+                 label, one token, no spaces)",
                 path.display()
             ));
         };
@@ -339,15 +377,288 @@ pub fn read_tokens(path: &Path) -> Result<Vec<Token>, String> {
         out.push(Token {
             label,
             token: second.to_string(),
+            created: created.map(str::to_string),
         });
     }
-    if out.is_empty() {
+    if out.is_empty() && !empty_ok {
         return Err(format!(
             "{}: no tokens; write one `<label> <token>` per line",
             path.display()
         ));
     }
     Ok(out)
+}
+
+/// Parse the token file: one `<label> <token>` per line, `#` comments and blank lines skipped.
+/// Every message names the line and never the token.
+pub fn read_tokens(path: &Path) -> Result<Vec<Token>, String> {
+    let text = crate::web::token_file_text(path)?;
+    parse_tokens(path, &text, false)
+}
+
+/// The settings the server's token book is read from: the file it reloads and its last reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    len: u64,
+    mtime_ns: i128,
+    ino: u64,
+}
+
+fn file_stamp(path: &Path) -> Option<Stamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(Stamp {
+            len: meta.len(),
+            mtime_ns: i128::from(meta.mtime()) * 1_000_000_000 + i128::from(meta.mtime_nsec()),
+            ino: meta.ino(),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let mtime_ns = meta
+            .modified()
+            .ok()
+            .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos() as i128)
+            .unwrap_or(0);
+        Some(Stamp {
+            len: meta.len(),
+            mtime_ns,
+            ino: 0,
+        })
+    }
+}
+
+/// The bearer tokens, read from the file again whenever it changed on disk: `/login chat` adds a
+/// line and `/logout chat` removes one, and the server answers with the file as it is now without
+/// a restart. A malformed edit keeps the last good reading and is said once.
+struct TokenBook {
+    path: Option<PathBuf>,
+    state: std::sync::Mutex<TokenState>,
+}
+
+struct TokenState {
+    tokens: Vec<Token>,
+    stamp: Option<Stamp>,
+    warned: Option<String>,
+}
+
+impl TokenBook {
+    fn new(tokens: Vec<Token>, path: Option<PathBuf>) -> TokenBook {
+        let stamp = path.as_deref().and_then(file_stamp);
+        TokenBook {
+            path,
+            state: std::sync::Mutex::new(TokenState {
+                tokens,
+                stamp,
+                warned: None,
+            }),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, TokenState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Re-read the file when its stamp moved. The caller holds the lock.
+    fn refresh(&self, g: &mut TokenState) {
+        let Some(path) = self.path.as_deref() else {
+            return;
+        };
+        let stamp = file_stamp(path);
+        if stamp == g.stamp {
+            return;
+        }
+        g.stamp = stamp;
+        let read =
+            crate::web::token_file_text(path).and_then(|text| parse_tokens(path, &text, true));
+        match read {
+            Ok(tokens) => {
+                g.tokens = tokens;
+                g.warned = None;
+            }
+            Err(why) => {
+                if g.warned.as_deref() != Some(why.as_str()) {
+                    eprintln!("letibot-mcp head-api: keeping the last token list: {why}");
+                    g.warned = Some(why);
+                }
+            }
+        }
+    }
+
+    /// The label of the token `given` equals, in constant time per entry, as the file reads now.
+    fn authorize(&self, given: &str) -> Option<String> {
+        if given.is_empty() {
+            return None;
+        }
+        let mut g = self.lock();
+        self.refresh(&mut g);
+        let mut found: Option<String> = None;
+        for t in &g.tokens {
+            if crate::browser::same(given.as_bytes(), t.token.as_bytes()) {
+                found = Some(t.label.clone());
+            }
+        }
+        found
+    }
+
+    /// The tokens as the file reads now.
+    fn snapshot(&self) -> Vec<Token> {
+        let mut g = self.lock();
+        self.refresh(&mut g);
+        g.tokens.clone()
+    }
+
+    /// Add one `<label> <token> <day>` line, mode 0600, and answer with the file as written.
+    fn append(&self, label: &str, token: &str, created: &str) -> Result<(), String> {
+        let path = self
+            .path
+            .as_deref()
+            .ok_or("this server holds no token file to write")?;
+        let mut g = self.lock();
+        self.refresh(&mut g);
+        let mut next = g.tokens.clone();
+        next.push(Token {
+            label: label.to_string(),
+            token: token.to_string(),
+            created: Some(created.to_string()),
+        });
+        write_token_file(path, &next)?;
+        g.tokens = next;
+        g.stamp = file_stamp(path);
+        g.warned = None;
+        Ok(())
+    }
+
+    /// Remove the one line holding `token` (a rolled-back approval).
+    fn remove_token(&self, token: &str) -> Result<usize, String> {
+        let path = self
+            .path
+            .as_deref()
+            .ok_or("this server holds no token file to write")?;
+        let mut g = self.lock();
+        self.refresh(&mut g);
+        let before = g.tokens.len();
+        let next: Vec<Token> = g
+            .tokens
+            .iter()
+            .filter(|t| !crate::browser::same(t.token.as_bytes(), token.as_bytes()))
+            .cloned()
+            .collect();
+        if next.len() == before {
+            return Ok(0);
+        }
+        write_token_file(path, &next)?;
+        g.tokens = next;
+        g.stamp = file_stamp(path);
+        g.warned = None;
+        Ok(before - g.tokens.len())
+    }
+
+    /// Remove every line whose label is `wanted` (or `librechat:<wanted>`), answering with the
+    /// labels that went.
+    fn remove_label(&self, wanted: &str) -> Result<Vec<String>, String> {
+        let path = self
+            .path
+            .as_deref()
+            .ok_or("this server holds no token file to write")?;
+        let mut g = self.lock();
+        self.refresh(&mut g);
+        let prefixed = format!("{}{wanted}", pair::LABEL_PREFIX);
+        let matches = |label: &str| label == wanted || label == prefixed;
+        let mut gone: Vec<String> = Vec::new();
+        let mut next: Vec<Token> = Vec::new();
+        for t in g.tokens.clone() {
+            if matches(&t.label) {
+                if !gone.contains(&t.label) {
+                    gone.push(t.label.clone());
+                }
+            } else {
+                next.push(t);
+            }
+        }
+        if gone.is_empty() {
+            return Ok(Vec::new());
+        }
+        write_token_file(path, &next)?;
+        g.tokens = next;
+        g.stamp = file_stamp(path);
+        g.warned = None;
+        Ok(gone)
+    }
+}
+
+/// Write a token file whole and privately: the temporary name is in the same directory so the
+/// rename is atomic, and the mode is 0600 before a byte is written.
+fn write_token_file(path: &Path, tokens: &[Token]) -> Result<(), String> {
+    let mut text = String::new();
+    for t in tokens {
+        match &t.created {
+            Some(day) => text.push_str(&format!("{} {} {day}\n", t.label, t.token)),
+            None => text.push_str(&format!("{} {}\n", t.label, t.token)),
+        }
+    }
+    write_private(path, &text)
+}
+
+/// Replace `path` with `text`, mode 0600, by a temporary name beside it: never half a file, never
+/// a world-readable secret.
+fn write_private(path: &Path, text: &str) -> Result<(), String> {
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("tokens");
+    let tmp = dir.join(format!(".{name}.tmp-{}", std::process::id()));
+    {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts
+            .open(&tmp)
+            .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        }
+        f.write_all(text.as_bytes())
+            .and_then(|_| f.sync_all())
+            .map_err(|e| format!("{}: {e}", tmp.display()))?;
+    }
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("{}: {e}", path.display())
+    })?;
+    Ok(())
+}
+
+/// The runtime record the local daemon's `/login chat` reads (`head-api.json`): where this server
+/// answers, which token file it owns, and the operator secret its operator routes require. Mode
+/// 0600; the secret is never printed by anything here.
+pub fn write_state_file(
+    path: &Path,
+    listen: &str,
+    token_file: &Path,
+    operator_secret: &str,
+) -> Result<(), String> {
+    let body = json!({
+        "listen": listen,
+        "token_file": token_file.display().to_string(),
+        "operator_secret": operator_secret,
+        "pid": std::process::id(),
+    });
+    write_private(path, &format!("{body}\n"))
 }
 
 /// One attached head and the snapshot the attach answered with.
@@ -703,10 +1014,14 @@ impl Drop for Active<'_> {
 
 /// What the server answers with.
 pub struct Server {
-    pub tokens: Vec<Token>,
+    tokens: TokenBook,
     pub store: PathBuf,
     pub rundir: PathBuf,
     pub host: String,
+    /// The pairing table: codes waiting for `/login chat`, and the polls that may claim them.
+    pairing: std::sync::Mutex<pair::Pairing>,
+    /// The secret the operator-side pairing routes require; `None` refuses them all.
+    operator: Option<String>,
     /// The card this server last streamed for a session, by session id. Adopted again from the
     /// snapshot when the daemon still holds it open, so a restart of this server does not lose it.
     pending: std::sync::Mutex<HashMap<String, PendingCard>>,
@@ -742,10 +1057,12 @@ pub struct Server {
 impl Server {
     pub fn new(tokens: Vec<Token>, store: PathBuf, rundir: PathBuf, host: String) -> Server {
         Server {
-            tokens,
+            tokens: TokenBook::new(tokens, None),
             store,
             rundir,
             host,
+            pairing: std::sync::Mutex::new(pair::Pairing::new()),
+            operator: None,
             pending: std::sync::Mutex::new(HashMap::new()),
             notify: None,
             labels: std::sync::Mutex::new(HashMap::new()),
@@ -766,6 +1083,24 @@ impl Server {
     /// The same server, announcing waiting cards to LibreChat at `notify`.
     pub fn with_notify(mut self, notify: Notifier) -> Server {
         self.notify = Some(notify);
+        self
+    }
+
+    /// The token file this server reloads and that pairing approval writes into.
+    pub fn with_token_file(mut self, path: &Path) -> Server {
+        self.tokens = TokenBook::new(self.tokens.snapshot(), Some(path.to_path_buf()));
+        self
+    }
+
+    /// The operator secret the operator-side pairing routes require.
+    pub fn with_operator_secret(mut self, secret: &str) -> Server {
+        self.operator = Some(secret.to_string());
+        self
+    }
+
+    /// How long a pairing code waits; tests use a second so expiry needs no five-minute sleep.
+    pub fn with_pair_ttl(mut self, ttl: Duration) -> Server {
+        self.pairing = std::sync::Mutex::new(pair::Pairing::new().with_ttl(ttl));
         self
     }
 
@@ -842,7 +1177,7 @@ impl Server {
             return vec![label.clone()];
         }
         let mut out: Vec<String> = Vec::new();
-        for t in &self.tokens {
+        for t in &self.tokens.snapshot() {
             if !out.contains(&t.label) {
                 out.push(t.label.clone());
             }
@@ -1047,18 +1382,9 @@ impl Server {
         }
     }
 
-    /// The label of the token `given` equals, in constant time per entry.
-    pub fn authorize(&self, given: &str) -> Option<&str> {
-        if given.is_empty() {
-            return None;
-        }
-        let mut found: Option<&str> = None;
-        for t in &self.tokens {
-            if crate::browser::same(given.as_bytes(), t.token.as_bytes()) {
-                found = Some(t.label.as_str());
-            }
-        }
-        found
+    /// The label of the token `given` equals, in constant time per entry, as the file reads now.
+    pub fn authorize(&self, given: &str) -> Option<String> {
+        self.tokens.authorize(given)
     }
 
     fn pending_for(&self, session: &str, open: &[OpenDecision]) -> Option<PendingCard> {
@@ -1534,6 +1860,33 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         Ok(r) => r,
         Err(r) => return openai_error(stream, r.status, &r.why),
     };
+    let path = req.path.split('?').next().unwrap_or("");
+    // Pairing's two doors first: the client half needs no bearer (its device secret is the
+    // credential), the operator half needs the operator secret, and neither is the token file's.
+    match path {
+        PATH_PAIR_START | PATH_PAIR_POLL | PATH_PAIR_CANCEL => {
+            if req.method != "POST" {
+                return openai_error(stream, 405, "wrong method");
+            }
+            return match path {
+                PATH_PAIR_START => {
+                    let ip = stream
+                        .peer_addr()
+                        .map(|a| a.ip().to_string())
+                        .unwrap_or_default();
+                    pair_start_route(stream, server, &req.body, &ip)
+                }
+                PATH_PAIR_POLL => pair_poll_route(stream, server, &req.body),
+                _ => pair_cancel_route(stream, server, &req.body),
+            };
+        }
+        PATH_OPERATOR_LOOKUP
+        | PATH_OPERATOR_APPROVE
+        | PATH_OPERATOR_DENY
+        | PATH_OPERATOR_LINKS
+        | PATH_OPERATOR_REVOKE => return operator_route(stream, server, &req, path),
+        _ => {}
+    }
     let given = crate::web::bearer(req.header("authorization")).unwrap_or_default();
     let Some(label) = server.authorize(given) else {
         return openai_error(
@@ -1546,14 +1899,286 @@ fn handle(stream: &mut TcpStream, server: &Server) {
             },
         );
     };
-    let label = label.to_string();
-    let path = req.path.split('?').next().unwrap_or("");
     match (req.method.as_str(), path) {
         ("GET", PATH_MODELS) => models_route(stream, server),
         ("POST", PATH_CHAT) => chat_route(stream, server, &label, &req.body),
         (_, PATH_MODELS | PATH_CHAT) => openai_error(stream, 405, "wrong method"),
         _ => openai_error(stream, 404, &format!("no route {}", req.path)),
     }
+}
+
+/// The JSON body of a pairing request, or the sentence saying it is not one.
+fn json_body(body: &[u8]) -> Result<Value, String> {
+    serde_json::from_slice(body).map_err(|e| format!("the body is not JSON: {e}"))
+}
+
+/// The `code` field of an operator request, trimmed and required.
+fn code_of(v: &Value) -> Result<&str, String> {
+    let code = v.get("code").and_then(Value::as_str).unwrap_or("");
+    if code.trim().is_empty() {
+        Err("`code` is required (e.g. `K7Q-4FX`)".into())
+    } else {
+        Ok(code.trim())
+    }
+}
+
+fn pair_start_route(stream: &mut TcpStream, server: &Server, body: &[u8], ip: &str) {
+    let v = match json_body(body) {
+        Ok(v) => v,
+        Err(why) => return openai_error(stream, 400, &why),
+    };
+    let client = v.get("client").and_then(Value::as_str).unwrap_or_default();
+    let hint = v.get("account_hint").and_then(Value::as_str);
+    let started = {
+        let mut p = server.pairing.lock().unwrap_or_else(|e| e.into_inner());
+        match p.start(ip, client, hint, pair::Pairing::now()) {
+            Ok(s) => s,
+            Err(e) => return openai_error(stream, e.status(), &e.message()),
+        }
+    };
+    crate::browser::http::json(
+        stream,
+        200,
+        None,
+        &json!({
+            "code": started.code,
+            "device_secret": started.device_secret,
+            "expires_in": started.expires_in,
+            "interval": started.interval,
+        }),
+    );
+}
+
+fn device_secret_of(v: &Value) -> Result<&str, String> {
+    let secret = v.get("device_secret").and_then(Value::as_str).unwrap_or("");
+    if secret.trim().is_empty() {
+        Err("`device_secret` is required".into())
+    } else {
+        Ok(secret.trim())
+    }
+}
+
+fn pair_poll_route(stream: &mut TcpStream, server: &Server, body: &[u8]) {
+    let v = match json_body(body) {
+        Ok(v) => v,
+        Err(why) => return openai_error(stream, 400, &why),
+    };
+    let secret = match device_secret_of(&v) {
+        Ok(s) => s,
+        Err(why) => return openai_error(stream, 400, &why),
+    };
+    let poll = {
+        let mut p = server.pairing.lock().unwrap_or_else(|e| e.into_inner());
+        p.poll(secret, pair::Pairing::now())
+    };
+    match poll {
+        Ok(pair::Poll::Pending { interval }) => crate::browser::http::json(
+            stream,
+            200,
+            None,
+            &json!({ "state": "pending", "interval": interval }),
+        ),
+        Ok(pair::Poll::Approved { token, label }) => crate::browser::http::json(
+            stream,
+            200,
+            None,
+            &json!({ "state": "approved", "token": token, "label": label }),
+        ),
+        Ok(pair::Poll::Expired) => {
+            crate::browser::http::json(stream, 200, None, &json!({ "state": "expired" }))
+        }
+        Ok(pair::Poll::Denied { reason }) => crate::browser::http::json(
+            stream,
+            200,
+            None,
+            &json!({ "state": "denied", "reason": reason }),
+        ),
+        Err(e) => openai_error(stream, e.status(), &e.message()),
+    }
+}
+
+fn pair_cancel_route(stream: &mut TcpStream, server: &Server, body: &[u8]) {
+    let v = match json_body(body) {
+        Ok(v) => v,
+        Err(why) => return openai_error(stream, 400, &why),
+    };
+    let secret = match device_secret_of(&v) {
+        Ok(s) => s,
+        Err(why) => return openai_error(stream, 400, &why),
+    };
+    let phase = {
+        let mut p = server.pairing.lock().unwrap_or_else(|e| e.into_inner());
+        p.cancel(secret, pair::Pairing::now())
+    };
+    match phase {
+        Ok(phase) => {
+            crate::browser::http::json(stream, 200, None, &json!({ "state": phase.word() }))
+        }
+        Err(e) => openai_error(stream, e.status(), &e.message()),
+    }
+}
+
+/// The operator's half of pairing: a secret only the local operator's files hold. Every route
+/// needs `Authorization: Bearer <operator_secret>` and refuses without it before looking at the
+/// body.
+fn operator_route(
+    stream: &mut TcpStream,
+    server: &Server,
+    req: &crate::browser::http::Request,
+    path: &str,
+) {
+    let given = crate::web::bearer(req.header("authorization")).unwrap_or_default();
+    let allowed = server.operator.as_deref().is_some_and(|want| {
+        !given.is_empty() && crate::browser::same(given.as_bytes(), want.as_bytes())
+    });
+    if !allowed {
+        return openai_error(
+            stream,
+            401,
+            "operator secret required: send the secret from head-api.json as `Authorization: \
+             Bearer <secret>`",
+        );
+    }
+    match (req.method.as_str(), path) {
+        ("POST", PATH_OPERATOR_LOOKUP) => operator_lookup_route(stream, server, &req.body),
+        ("POST", PATH_OPERATOR_APPROVE) => operator_approve_route(stream, server, &req.body),
+        ("POST", PATH_OPERATOR_DENY) => operator_deny_route(stream, server, &req.body),
+        ("GET", PATH_OPERATOR_LINKS) => operator_links_route(stream, server),
+        ("POST", PATH_OPERATOR_REVOKE) => operator_revoke_route(stream, server, &req.body),
+        _ => openai_error(stream, 405, "wrong method"),
+    }
+}
+
+fn operator_lookup_route(stream: &mut TcpStream, server: &Server, body: &[u8]) {
+    let v = match json_body(body) {
+        Ok(v) => v,
+        Err(why) => return openai_error(stream, 400, &why),
+    };
+    let code = match code_of(&v) {
+        Ok(c) => c,
+        Err(why) => return openai_error(stream, 400, &why),
+    };
+    let info = {
+        let mut p = server.pairing.lock().unwrap_or_else(|e| e.into_inner());
+        p.lookup(code, pair::Pairing::now())
+    };
+    match info {
+        Ok(info) => crate::browser::http::json(
+            stream,
+            200,
+            None,
+            &json!({
+                "code": info.code,
+                "client": info.client,
+                "account_hint": info.account_hint,
+                "expires_in": info.expires_in,
+                "state": info.phase.word(),
+            }),
+        ),
+        Err(e) => openai_error(stream, e.status(), &e.message()),
+    }
+}
+
+fn operator_approve_route(stream: &mut TcpStream, server: &Server, body: &[u8]) {
+    let v = match json_body(body) {
+        Ok(v) => v,
+        Err(why) => return openai_error(stream, 400, &why),
+    };
+    let code = match code_of(&v) {
+        Ok(c) => c,
+        Err(why) => return openai_error(stream, 400, &why),
+    };
+    let now = pair::Pairing::now();
+    // The label first (it validates the code), never holding the pairing lock across the file
+    // write: revoke takes the file first, and one order keeps a deadlock out of reach.
+    let label = {
+        let mut p = server.pairing.lock().unwrap_or_else(|e| e.into_inner());
+        match p.label_of(code, now) {
+            Ok(l) => l,
+            Err(e) => return openai_error(stream, e.status(), &e.message()),
+        }
+    };
+    let token = random_hex(32);
+    let created = pair::utc_day(now);
+    if let Err(why) = server.tokens.append(&label, &token, &created) {
+        return openai_error(
+            stream,
+            500,
+            &format!("the token file could not be written: {why}"),
+        );
+    }
+    let marked = {
+        let mut p = server.pairing.lock().unwrap_or_else(|e| e.into_inner());
+        p.mark_approved(code, &token, &label, now)
+    };
+    if let Err(e) = marked {
+        // The line this approval wrote is ours to take back: a token in the file no poll can
+        // ever hand out is a line an operator would have to find by hand.
+        let _ = server.tokens.remove_token(&token);
+        return openai_error(stream, e.status(), &e.message());
+    }
+    crate::browser::http::json(
+        stream,
+        200,
+        None,
+        &json!({ "label": label, "created": created }),
+    );
+}
+
+fn operator_deny_route(stream: &mut TcpStream, server: &Server, body: &[u8]) {
+    let v = match json_body(body) {
+        Ok(v) => v,
+        Err(why) => return openai_error(stream, 400, &why),
+    };
+    let code = match code_of(&v) {
+        Ok(c) => c,
+        Err(why) => return openai_error(stream, 400, &why),
+    };
+    let phase = {
+        let mut p = server.pairing.lock().unwrap_or_else(|e| e.into_inner());
+        p.deny(code, pair::Pairing::now())
+    };
+    match phase {
+        Ok(phase) => {
+            crate::browser::http::json(stream, 200, None, &json!({ "state": phase.word() }))
+        }
+        Err(e) => openai_error(stream, e.status(), &e.message()),
+    }
+}
+
+fn operator_links_route(stream: &mut TcpStream, server: &Server) {
+    let links: Vec<Value> = server
+        .tokens
+        .snapshot()
+        .iter()
+        .map(|t| json!({ "label": t.label, "created": t.created }))
+        .collect();
+    crate::browser::http::json(stream, 200, None, &json!({ "links": links }));
+}
+
+fn operator_revoke_route(stream: &mut TcpStream, server: &Server, body: &[u8]) {
+    let v = match json_body(body) {
+        Ok(v) => v,
+        Err(why) => return openai_error(stream, 400, &why),
+    };
+    let label = v.get("label").and_then(Value::as_str).unwrap_or("").trim();
+    if label.is_empty() {
+        return openai_error(stream, 400, "`label` is required");
+    }
+    let gone = match server.tokens.remove_label(label) {
+        Ok(g) => g,
+        Err(why) => return openai_error(stream, 500, &why),
+    };
+    let denied = {
+        let mut p = server.pairing.lock().unwrap_or_else(|e| e.into_inner());
+        gone.iter().map(|l| p.deny_label(l)).sum::<usize>()
+    };
+    crate::browser::http::json(
+        stream,
+        200,
+        None,
+        &json!({ "revoked": gone.len(), "labels": gone, "denied": denied }),
+    );
 }
 
 fn models_route(stream: &mut TcpStream, server: &Server) {
@@ -2179,7 +2804,10 @@ pub fn run(options: Options) -> i32 {
         return 2;
     };
     let path = options.token_file.unwrap_or_default();
-    let tokens = match read_tokens(&path) {
+    // An empty file is a server with no tokens yet: `/login chat <code>` is how the first arrives.
+    let tokens = match crate::web::token_file_text(&path)
+        .and_then(|text| parse_tokens(&path, &text, true))
+    {
         Ok(t) => t,
         Err(why) => {
             eprintln!("letibot-mcp head-api: {why}");
@@ -2222,6 +2850,25 @@ pub fn run(options: Options) -> i32 {
         }
     };
     let bound = listener.local_addr().unwrap_or(addr);
+    let state_path = match options
+        .state_file
+        .clone()
+        .or_else(letibot_paths::head_api_state)
+    {
+        Some(p) => p,
+        None => {
+            eprintln!(
+                "letibot-mcp head-api: no place for head-api.json: set --state-file PATH or \
+                 XDG_DATA_HOME, so a local `/login chat` can find this server"
+            );
+            return 2;
+        }
+    };
+    let operator_secret = random_hex(24);
+    if let Err(why) = write_state_file(&state_path, &bound.to_string(), &path, &operator_secret) {
+        eprintln!("letibot-mcp head-api: {why}");
+        return 2;
+    }
     let notifying = notify
         .as_ref()
         .map(|n| {
@@ -2238,14 +2885,18 @@ pub fn run(options: Options) -> i32 {
         .unwrap_or_else(|| "notifications off".to_string());
     eprintln!(
         "letibot-mcp head-api: serving OpenAI-compatible /v1 on http://{bound}; {} token(s) from {}; \
-         store {}; box {host}; {notifying}",
+         store {}; box {host}; pairing on (state {}); {notifying}",
         tokens.len(),
         path.display(),
-        store.display()
+        store.display(),
+        state_path.display()
     );
+    let base = Server::new(tokens, store, rundir, host)
+        .with_token_file(&path)
+        .with_operator_secret(&operator_secret);
     let server = match notify {
-        Some(n) => Server::new(tokens, store, rundir, host).with_notify(n),
-        None => Server::new(tokens, store, rundir, host),
+        Some(n) => base.with_notify(n),
+        None => base,
     };
     serve(listener, Arc::new(server));
     0
@@ -2300,15 +2951,129 @@ mod tests {
         assert_eq!(tokens[0].label, "alice");
         assert_eq!(tokens[1].label, "phone");
         assert_eq!(tokens[0].token, "s3cret-one");
+        assert_eq!(tokens[0].created, None);
         let server = Server::new(
             tokens,
             PathBuf::from("/nowhere.db"),
             PathBuf::from("/nowhere"),
             "box".into(),
         );
-        assert_eq!(server.authorize("s3cret-two"), Some("phone"));
+        assert_eq!(server.authorize("s3cret-two").as_deref(), Some("phone"));
         assert_eq!(server.authorize("not-a-token"), None);
         assert_eq!(server.authorize(""), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A line may carry the date `/login chat` wrote third; a line without one has no date, and a
+    /// token is still never named in an error.
+    #[test]
+    fn a_token_line_may_carry_its_date_third() {
+        let dir = std::env::temp_dir().join(format!("head-api-dated-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tokens");
+        std::fs::write(&path, "librechat:alex tok-a 2026-12-21\nalice tok-b\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let tokens = read_tokens(&path).expect("two tokens");
+        assert_eq!(tokens[0].label, "librechat:alex");
+        assert_eq!(tokens[0].created.as_deref(), Some("2026-12-21"));
+        assert_eq!(tokens[1].label, "alice");
+        assert_eq!(tokens[1].created, None);
+        // A fourth word is not a token line, and the refusal names the line, never the token.
+        std::fs::write(&path, "alice tok-b 2026-12-21 extra\n").unwrap();
+        let why = read_tokens(&path).expect_err("four fields is not a line");
+        assert!(why.contains(":1:"), "{why}");
+        assert!(!why.contains("tok-b"), "a token reached an error: {why}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// R673: the token book follows the file on disk - a line `/login chat` adds is accepted without
+    /// a restart, a token `/logout chat` removes stops working at once, and a malformed edit keeps
+    /// the last good list rather than answering 401 to everybody.
+    #[test]
+    fn the_token_file_is_reloaded_when_it_changes() {
+        let dir = std::env::temp_dir().join(format!("head-api-reload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tokens");
+        std::fs::write(&path, "alice tok-one\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let tokens = read_tokens(&path).unwrap();
+        let server = Server::new(
+            tokens,
+            PathBuf::from("/nowhere.db"),
+            PathBuf::from("/nowhere"),
+            "box".into(),
+        )
+        .with_token_file(&path);
+        assert_eq!(server.authorize("tok-one").as_deref(), Some("alice"));
+
+        // An approval appends a line; the new token works with no restart.
+        server
+            .tokens
+            .append("librechat:alex", "tok-two", "2026-12-21")
+            .expect("append");
+        assert_eq!(
+            server.authorize("tok-two").as_deref(),
+            Some("librechat:alex")
+        );
+        assert_eq!(server.authorize("tok-one").as_deref(), Some("alice"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("librechat:alex tok-two 2026-12-21"), "{text}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "the token file must stay private");
+        }
+
+        // A revoke takes the line out and the token stops working at once.
+        let gone = server
+            .tokens
+            .remove_label("librechat:alex")
+            .expect("revoke");
+        assert_eq!(gone, vec!["librechat:alex".to_string()]);
+        assert_eq!(server.authorize("tok-two"), None);
+        assert_eq!(server.authorize("tok-one").as_deref(), Some("alice"));
+
+        // A malformed edit keeps the last good list: a hand edit mid-save does not lock out
+        // every head on the box.
+        std::fs::write(&path, "not a token line at all\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        assert_eq!(server.authorize("tok-one").as_deref(), Some("alice"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_state_file_holds_the_secret_privately() {
+        let dir = std::env::temp_dir().join(format!("head-api-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("head-api.json");
+        write_state_file(&path, "127.0.0.1:8792", Path::new("/x/tokens"), "op-secret")
+            .expect("state");
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(v["listen"], "127.0.0.1:8792");
+        assert_eq!(v["token_file"], "/x/tokens");
+        assert_eq!(v["operator_secret"], "op-secret");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

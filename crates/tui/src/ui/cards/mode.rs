@@ -18,4 +18,17 @@ impl App {
             }
         })
     }
+
+    /// The line the screen shows while a `/login chat <code>` waits for the operator: what is
+    /// about to be linked, and what a link can reach.
+    pub(crate) fn link_ask_line(&self) -> Option<String> {
+        self.link_ask.as_ref().map(|ask| {
+            format!(
+                "Link LibreChat account {} to letibot? It can drive sessions you expose with \
+                 /remote-control. A new token is written to the head-api file for it.  \
+                 [y] or [enter] links   [n] declines   [esc] puts it away",
+                ask.code
+            )
+        })
+    }
 }

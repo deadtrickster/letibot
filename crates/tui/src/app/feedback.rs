@@ -58,6 +58,7 @@ impl App {
             && self.todo_draft.is_none()
             && self.secret.is_none()
             && self.term_ask.is_none()
+            && self.link_ask.is_none()
             && self.prompt.is_none()
             && self.key_ask.is_none()
             && self.diff_popup.is_none()

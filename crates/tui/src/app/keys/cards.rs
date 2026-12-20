@@ -284,6 +284,50 @@ impl App {
         ControlFlow::Continue(())
     }
 
+    /// `/login chat <code>`, waiting for the operator: `y` or Enter sends the code to the daemon
+    /// to link the account, `n` declines the pairing so LibreChat hears so at once, and anything
+    /// else - Esc included - puts the card away with nothing linked.
+    pub(crate) fn key_link_ask(&mut self, k: &Key) -> ControlFlow<Option<Action>> {
+        if let Some(ask) = self.link_ask.take() {
+            match k {
+                Key::WheelUp | Key::WheelDown => {
+                    self.link_ask = Some(ask);
+                    return ControlFlow::Continue(());
+                }
+                Key::Click { .. } => {
+                    self.link_ask = Some(ask);
+                    return ControlFlow::Break(None);
+                }
+                _ => {}
+            }
+            return ControlFlow::Break(match k {
+                Key::Char('y') | Key::Char('Y') | Key::Enter => {
+                    self.say(&format!(
+                        "linking LibreChat account {} to the head API…",
+                        ask.code
+                    ));
+                    Some(Action::Slash {
+                        line: format!("login chat {}", ask.code),
+                    })
+                }
+                Key::Char('n') | Key::Char('N') => {
+                    self.say(&format!(
+                        "declined pairing code {} — nothing was linked",
+                        ask.code
+                    ));
+                    Some(Action::Slash {
+                        line: format!("login chat deny {}", ask.code),
+                    })
+                }
+                _ => {
+                    self.say("link cancelled — nothing was linked");
+                    None
+                }
+            });
+        }
+        ControlFlow::Continue(())
+    }
+
     /// The confirmation that ends a pane owns the keys while it is up, checked ahead of the prompt
     /// card so one keystroke cannot answer both. A detach never asks - it ends nothing - so this
     /// card exists only for a `!term close` the operator typed while a program is running.

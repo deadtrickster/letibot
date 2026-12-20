@@ -469,7 +469,8 @@ impl App {
         let typed_card = self.secret.is_some()
             || (self.prompt.is_some() && !self.prompt_away)
             || self.key_ask.is_some()
-            || self.mode_confirm.is_some();
+            || self.mode_confirm.is_some()
+            || self.link_ask.is_some();
         if typed_card
             && let Some(p) = self.edit_pane.as_mut()
             && p.focused

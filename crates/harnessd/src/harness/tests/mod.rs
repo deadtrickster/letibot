@@ -227,6 +227,8 @@ mod prompt_rides_reingest;
 mod prune;
 mod questions;
 mod recall;
+// R673: `/login chat` and `/logout chat` against a stub head API: the operator's link and revoke.
+mod login_chat;
 // `/remote-control` while a turn runs: the busy-slash gate answers it instead of dropping it.
 mod remote_control;
 mod restart_jobs;

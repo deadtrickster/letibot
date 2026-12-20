@@ -53,6 +53,15 @@ pub(crate) struct BoxTopHits {
 pub(crate) type GitReader =
     std::sync::Arc<dyn Fn(&str) -> Option<crate::gitfield::GitState> + Send + Sync>;
 
+/// A pending `/login chat <code>`: the operator typed the code LibreChat showed, and this head
+/// asks before the daemon links the account, because a linked account can drive whatever sessions
+/// the operator exposes with `/remote-control`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LinkAsk {
+    /// The pairing code as typed; the daemon and the head API normalize it.
+    pub(crate) code: String,
+}
+
 /// The head.
 pub struct App {
     pub cfg: RenderConfig,
@@ -144,6 +153,8 @@ pub struct App {
     pub(crate) term_fact: PaneFact,
     /// The confirmation that ends a pane, when one is up. See [`TermAsk`].
     pub(crate) term_ask: Option<TermAsk>,
+    /// A `/login chat <code>` waiting for the operator's yes. See [`LinkAsk`].
+    pub(crate) link_ask: Option<LinkAsk>,
     /// A `!term close` waiting for the status read. The head cannot always answer *is there a
     /// pane to end* from what it holds, having just attached or never opened one, so the line
     /// is held and the answer runs the same decision. See [`App::begin_close`].
@@ -1611,6 +1622,7 @@ impl App {
             job_tails: Default::default(),
             term_fact: PaneFact::Unasked,
             term_ask: None,
+            link_ask: None,
             close_pending: false,
             close_which: None,
             session_id: String::new(),

@@ -389,6 +389,9 @@ impl App {
         if let Some(line) = self.mode_confirm_line() {
             chrome.extend(row_strings(&screens::asking(&line, w), self.cfg.palette()));
         }
+        if let Some(line) = self.link_ask_line() {
+            chrome.extend(row_strings(&screens::asking(&line, w), self.cfg.palette()));
+        }
         // The setting card's list can be longer than the screen, and its cursor moves through it
         // with the arrows: a cursor below the window is a key that looks like it did nothing. The
         // snap is taken only when the cursor MOVED, so a window moved by hand with pgup stays.
