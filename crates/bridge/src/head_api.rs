@@ -550,6 +550,77 @@ pub fn describe_card(card: &PendingCard) -> String {
     s
 }
 
+/// The fences a chat client parses instead of guessing at markdown. A plain OpenAI client sees
+/// the markdown fallback after the fence; the LibreChat fork hides the fallback and draws the
+/// structured block.
+pub const CARD_FENCE: &str = "letibot-card";
+pub const TOOL_FENCE: &str = "letibot-tool";
+pub const FALLBACK_START: &str = "<!-- letibot:fallback:start -->";
+pub const FALLBACK_END: &str = "<!-- letibot:fallback:end -->";
+
+/// The JSON contract of one card: the chat client draws buttons from it, and the markdown
+/// fallback stays readable where the fence is not understood.
+pub fn card_contract(card: &PendingCard) -> serde_json::Value {
+    let question = card.kind == "question";
+    let options: Vec<serde_json::Value> = if question {
+        card.choices
+            .iter()
+            .enumerate()
+            .map(|(i, choice)| {
+                json!({
+                    "number": i + 1,
+                    "label": choice.trim(),
+                    "option_id": null,
+                    "kind": "choice",
+                    "disabled": false,
+                })
+            })
+            .collect()
+    } else {
+        card.options
+            .iter()
+            .enumerate()
+            .map(|(i, o)| {
+                json!({
+                    "number": i + 1,
+                    "label": o.label.trim(),
+                    "option_id": o.option_id,
+                    "kind": o.kind,
+                    "disabled": is_allow_always(o),
+                })
+            })
+            .collect()
+    };
+    json!({
+        "version": 1,
+        "kind": card.kind,
+        "title": if question {
+            "The session asks a question"
+        } else {
+            "The session needs permission"
+        },
+        "body": card.summary.trim(),
+        "because": card.because.trim(),
+        "target": card.target.trim(),
+        "options": options,
+        "options_note": card.options_note.trim(),
+        "reply": question,
+        "free_text": question,
+        "settled": false,
+        "note": "",
+    })
+}
+
+/// A card as one fenced JSON block, followed by the markdown fallback in comment markers.
+pub fn card_block(card: &PendingCard) -> String {
+    let json = card_contract(card);
+    let fallback = describe_card(card);
+    format!(
+        "```{CARD_FENCE}\n{json}\n```\n{FALLBACK_START}\n{}\n{FALLBACK_END}\n",
+        fallback.trim_end()
+    )
+}
+
 /// What one user message does to an open card.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CardMove {
@@ -906,7 +977,7 @@ impl Server {
             }
             n.insert(key, info.clone());
         }
-        let markdown = describe_card(card);
+        let markdown = card_block(card);
         for label in info.labels {
             self.queue(json!({
                 "type": "card",
@@ -1703,7 +1774,7 @@ fn card_route(
                 let _ = e.content(&format!(
                     "This session is waiting on a permission card, and that reply is not one of \
                      its options.\n\n{}",
-                    describe_card(card)
+                    card_block(card)
                 ));
                 e.conclude("stop")
             };
@@ -1814,14 +1885,7 @@ fn outcome_word(o: &ToolOutcome) -> &'static str {
 /// The one line a tool call becomes in the assistant's content: `> bash: cargo test -p x - ok, 412
 /// passed`.
 fn tool_line(name: &str, target: &str, outcome: &ToolOutcome, payload: &str) -> String {
-    let short: String = payload
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or_default()
-        .chars()
-        .take(120)
-        .collect();
+    let short = tool_summary(payload);
     let head = if target.trim().is_empty() {
         format!("> {name}")
     } else {
@@ -1834,14 +1898,55 @@ fn tool_line(name: &str, target: &str, outcome: &ToolOutcome, payload: &str) -> 
     }
 }
 
-/// Append a tool line to the content, keeping it on its own markdown line.
-fn emit_tool_line(emitter: &mut Emitter<'_>, line: &str) -> bool {
+fn tool_summary(payload: &str) -> String {
+    payload
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or_default()
+        .chars()
+        .take(120)
+        .collect()
+}
+
+/// How much of a tool's output travels in the chat: enough to read, never the whole file.
+pub const TOOL_OUTPUT_LIMIT: usize = 4000;
+
+/// The JSON contract of one tool call, followed by the blockquote fallback in comment markers.
+pub fn tool_block(
+    call_id: &str,
+    name: &str,
+    target: &str,
+    outcome: &ToolOutcome,
+    payload: &str,
+) -> String {
+    let output: String = payload.chars().take(TOOL_OUTPUT_LIMIT).collect();
+    let output = if payload.chars().count() > TOOL_OUTPUT_LIMIT {
+        format!("{output}\n… truncated")
+    } else {
+        output
+    };
+    let json = json!({
+        "version": 1,
+        "id": call_id,
+        "name": name,
+        "target": target.trim(),
+        "outcome": outcome_word(outcome),
+        "summary": tool_summary(payload),
+        "output": output,
+    });
+    let fallback = tool_line(name, target, outcome, payload);
+    format!("```{TOOL_FENCE}\n{json}\n```\n{FALLBACK_START}\n{fallback}\n{FALLBACK_END}")
+}
+
+/// Append a tool block to the content, keeping it on its own markdown line.
+fn emit_tool_block(emitter: &mut Emitter<'_>, block: &str) -> bool {
     let prefix = if emitter.content.is_empty() || emitter.content.ends_with('\n') {
         String::new()
     } else {
         "\n".to_string()
     };
-    emitter.content(&format!("{prefix}{line}\n"))
+    emitter.content(&format!("{prefix}{block}\n"))
 }
 
 /// Follow the session's events until the turn ends or raises a card. `wait` says whether the
@@ -1900,7 +2005,7 @@ fn follow_turn(
                 // the thing a head is most owed, so it streams even before this prompt's row.
                 if let Some(card) = card_from_event(&event) {
                     server.set_pending(session_id, card.clone());
-                    let block = describe_card(&card);
+                    let block = card_block(&card);
                     if !emitter.content(&block) {
                         return FollowEnd::ClientGone;
                     }
@@ -1988,8 +2093,8 @@ fn follow_turn(
                                         .get(call_id)
                                         .map(|c| c.1.as_str())
                                         .unwrap_or_default();
-                                    let line = tool_line(name, target, outcome, payload);
-                                    if !emit_tool_line(emitter, &line) {
+                                    let block = tool_block(call_id, name, target, outcome, payload);
+                                    if !emit_tool_block(emitter, &block) {
                                         return FollowEnd::ClientGone;
                                     }
                                 }
@@ -2060,8 +2165,8 @@ fn flush_tool_lines(
             if name.is_empty() {
                 continue;
             }
-            let line = tool_line(&name, &target, outcome, "");
-            let _ = emit_tool_line(emitter, &line);
+            let block = tool_block(call_id, &name, &target, outcome, "");
+            let _ = emit_tool_block(emitter, &block);
         }
     }
 }
@@ -2254,6 +2359,100 @@ mod tests {
             CardMove::Permission { option_id, .. } if option_id == "allow_once"
         ));
         assert_eq!(card_move("not an option", &c), CardMove::NoAnswer);
+    }
+
+    fn fenced(block: &str, tag: &str) -> serde_json::Value {
+        let open = format!("```{tag}");
+        let json = block
+            .lines()
+            .skip_while(|l| l.trim() != open)
+            .skip(1)
+            .take_while(|l| l.trim() != "```")
+            .collect::<Vec<_>>()
+            .join("\n");
+        serde_json::from_str(&json).expect("the fence body is JSON")
+    }
+
+    #[test]
+    fn a_card_block_is_a_fenced_json_contract_before_the_markdown() {
+        let c = card("question");
+        let block = card_block(&c);
+        let v = fenced(&block, CARD_FENCE);
+        assert_eq!(v["version"], 1);
+        assert_eq!(v["kind"], "question");
+        assert_eq!(v["title"], "The session asks a question");
+        assert_eq!(v["body"], "which database?");
+        assert_eq!(v["because"], "the schema depends on it");
+        assert_eq!(v["settled"], false);
+        assert_eq!(v["reply"], true);
+        assert_eq!(v["free_text"], true);
+        assert_eq!(v["options"][0]["number"], 1);
+        assert_eq!(v["options"][0]["label"], "postgres");
+        assert_eq!(v["options"][1]["label"], "sqlite");
+        assert_eq!(v["options"][0]["disabled"], false);
+        assert!(
+            block.find("```letibot-card").unwrap()
+                < block.find("**The session asks a question**").unwrap(),
+            "the fence comes before the markdown fallback: {block}"
+        );
+        assert!(
+            block.contains("1. postgres") && block.contains("Reply…"),
+            "{block}"
+        );
+
+        let p = card("permission");
+        let block = card_block(&p);
+        let v = fenced(&block, CARD_FENCE);
+        assert_eq!(v["kind"], "permission");
+        assert_eq!(v["title"], "The session needs permission");
+        assert_eq!(v["free_text"], false);
+        assert_eq!(v["reply"], false);
+        assert_eq!(v["options"][1]["option_id"], "allow_always");
+        assert_eq!(v["options"][1]["disabled"], true);
+        assert_eq!(v["options"][0]["disabled"], false);
+    }
+
+    #[test]
+    fn a_tool_block_carries_bounded_output_and_keeps_the_blockquote_fallback() {
+        let block = tool_block(
+            "call_1",
+            "read",
+            "notes.txt",
+            &ToolOutcome::Ok,
+            "412 passed\n",
+        );
+        let v = fenced(&block, TOOL_FENCE);
+        assert_eq!(v["version"], 1);
+        assert_eq!(v["id"], "call_1");
+        assert_eq!(v["name"], "read");
+        assert_eq!(v["target"], "notes.txt");
+        assert_eq!(v["outcome"], "ok");
+        assert_eq!(v["summary"], "412 passed");
+        assert_eq!(v["output"], "412 passed\n");
+        assert!(
+            block.contains("> read: notes.txt - ok, 412 passed"),
+            "{block}"
+        );
+
+        let big = "x".repeat(TOOL_OUTPUT_LIMIT + 100);
+        let block = tool_block(
+            "call_2",
+            "bash",
+            "cargo test",
+            &ToolOutcome::Failed {
+                reason: "boom".into(),
+            },
+            &big,
+        );
+        let v = fenced(&block, TOOL_FENCE);
+        assert_eq!(v["outcome"], "failed");
+        let output = v["output"].as_str().expect("bounded output");
+        assert!(
+            output.ends_with("… truncated"),
+            "{}",
+            &output[output.len().saturating_sub(40)..]
+        );
+        assert!(output.len() < TOOL_OUTPUT_LIMIT + 40);
     }
 
     /// A stub HTTP server that answers `codes` in order and counts the hits.

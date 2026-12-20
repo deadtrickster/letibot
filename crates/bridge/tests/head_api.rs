@@ -175,6 +175,27 @@ fn streamed_reasoning(chunks: &[Value]) -> String {
         .collect()
 }
 
+/// The JSON body of the first fenced `letibot-<tag>` block in a message.
+fn fence_json(body: &str, tag: &str) -> Option<Value> {
+    let open = format!("```letibot-{tag}");
+    let mut lines = body.lines();
+    while let Some(line) = lines.next() {
+        if line.trim() != open {
+            continue;
+        }
+        let mut json = String::new();
+        for inner in lines.by_ref() {
+            if inner.trim() == "```" {
+                return serde_json::from_str(&json).ok();
+            }
+            json.push_str(inner);
+            json.push('\n');
+        }
+        return None;
+    }
+    None
+}
+
 fn chat(addr: SocketAddr, model: &str, text: &str) -> (u16, String) {
     let body = json!({
         "model": model,
@@ -346,6 +367,23 @@ fn a_completion_sends_only_the_last_message_and_streams_text_reasoning_tools_in_
             }
         }
     }
+    let content = streamed_content(&chunks);
+    let tool = fence_json(&content, "tool").expect("a letibot-tool fence");
+    assert_eq!(tool["version"], 1, "{tool}");
+    assert_eq!(tool["name"], "read", "{tool}");
+    assert_eq!(tool["target"], "notes.txt", "{tool}");
+    assert_eq!(tool["outcome"], "ok", "{tool}");
+    assert_eq!(tool["summary"], "1| 412 passed", "{tool}");
+    assert!(
+        tool["output"]
+            .as_str()
+            .is_some_and(|o| o.contains("412 passed")),
+        "the tool output travels in the fence: {tool}"
+    );
+    assert!(
+        content.contains("> read: notes.txt - ok, 1| 412 passed"),
+        "the plain-text fallback line stays: {content}"
+    );
     let reasoning_at = seen
         .iter()
         .position(|s| s == "reasoning:thinking-marker")
@@ -397,6 +435,90 @@ fn a_completion_sends_only_the_last_message_and_streams_text_reasoning_tools_in_
         letibot_transcript::Speaker::Operator,
         "a LibreChat message is the operator's row, not an agent's"
     );
+}
+
+#[test]
+fn a_tool_fence_bounds_a_large_output() {
+    let _env = lock_env();
+    let script = vec![
+        Script::Chunks(vec![
+            json!({"choices":[{"delta":{"tool_calls":[{
+                "index": 0,
+                "id": "call_read_big",
+                "function": { "name": "read", "arguments": "{\"path\":\"big.txt\"}" },
+            }]}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}),
+        ]),
+        Script::Text("done-marker".into()),
+    ];
+    let world = World::start("bound", script);
+    let big: String = (1..=100)
+        .map(|_| format!("{}\n", "x".repeat(100)))
+        .collect();
+    std::fs::write(world.worktree.join("big.txt"), big).unwrap();
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let body = json!({
+        "model": model,
+        "stream": true,
+        "messages": [{"role": "user", "content": "read the big file"}],
+    })
+    .to_string();
+    let (status, body) = call(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&body));
+    assert_eq!(status, 200, "{body}");
+    let content = streamed_content(&sse_chunks(&body));
+    let tool = fence_json(&content, "tool").expect("a letibot-tool fence");
+    let output = tool["output"].as_str().expect("bounded output");
+    assert!(
+        output.len() <= 4100,
+        "the fence output is bounded, got {} chars",
+        output.len()
+    );
+    assert!(
+        output.contains("truncated"),
+        "the bound is visible: {output}"
+    );
+    assert!(
+        tool["summary"].as_str().is_some(),
+        "the summary is the first line: {tool}"
+    );
+}
+
+#[test]
+fn the_first_delta_reaches_the_client_before_the_turn_ends() {
+    let _env = lock_env();
+    let gate = Gate::new();
+    let script = vec![Script::HoldAfterFirst {
+        first: "first-marker".into(),
+        rest: vec![
+            json!({"choices":[{"delta":{"content":"finished-marker"}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+        ],
+        gate: gate.clone(),
+    }];
+    let world = World::start("ttft", script);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let body = json!({
+        "model": model,
+        "stream": true,
+        "messages": [{"role": "user", "content": "start a long turn"}],
+    })
+    .to_string();
+    let started = std::time::Instant::now();
+    let mut stream = request(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&body));
+    let head = read_until(&mut stream, "first-marker");
+    let elapsed = started.elapsed();
+    assert!(head.contains("first-marker"), "{head}");
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "the first delta took {elapsed:?}: the stream is buffered until the turn ends"
+    );
+    gate.release();
+    let tail = read_until(&mut stream, "finished-marker");
+    assert!(tail.contains("finished-marker"), "{tail}");
 }
 
 #[test]
@@ -576,6 +698,27 @@ fn a_card_streams_numbered_options_and_the_next_message_answers_it() {
     assert!(content.contains("1. postgres"), "{content}");
     assert!(content.contains("2. sqlite"), "{content}");
     assert!(content.contains("Reply…"), "{content}");
+    let card = fence_json(&content, "card").expect("a letibot-card fence");
+    assert_eq!(card["version"], 1, "{card}");
+    assert_eq!(card["kind"], "question", "{card}");
+    assert_eq!(card["title"], "The session asks a question", "{card}");
+    assert_eq!(
+        card["body"], "which database should the migration target?",
+        "{card}"
+    );
+    assert_eq!(card["because"], "the schema depends on it", "{card}");
+    assert_eq!(card["settled"], false, "{card}");
+    assert_eq!(card["reply"], true, "{card}");
+    assert_eq!(card["free_text"], true, "{card}");
+    assert_eq!(card["options"][0]["number"], 1, "{card}");
+    assert_eq!(card["options"][0]["label"], "postgres", "{card}");
+    assert_eq!(card["options"][1]["label"], "sqlite", "{card}");
+    assert_eq!(card["options"][0]["disabled"], false, "{card}");
+    assert!(
+        content.find("```letibot-card").unwrap()
+            < content.find("**The session asks a question**").unwrap(),
+        "the contract fence comes before the markdown fallback: {content}"
+    );
     assert!(first.contains("data: [DONE]"), "{first}");
 
     // The next message is the option label: it answers the card through the head's own frame.
@@ -638,6 +781,17 @@ fn allow_always_is_shown_but_not_answerable_from_the_api() {
         card.contains("only answerable from a TUI head"),
         "the card says the rung is the operator's: {card}"
     );
+    let fence = fence_json(&card, "card").expect("a letibot-card fence");
+    assert_eq!(fence["kind"], "permission", "{fence}");
+    assert_eq!(fence["title"], "The session needs permission", "{fence}");
+    assert_eq!(fence["free_text"], false, "{fence}");
+    assert_eq!(fence["reply"], false, "{fence}");
+    assert_eq!(fence["options"][0]["option_id"], "allow_once", "{fence}");
+    assert_eq!(fence["options"][1]["option_id"], "allow_always", "{fence}");
+    assert_eq!(fence["options"][1]["disabled"], true, "{fence}");
+    assert_eq!(fence["options"][2]["option_id"], "deny", "{fence}");
+    assert_eq!(fence["options"][2]["kind"], "reject_once", "{fence}");
+    assert_eq!(fence["options"][2]["disabled"], false, "{fence}");
     let n = option_number_for(&card, "Always allow").expect("the always-allow option is numbered");
     assert_eq!(
         world.fake.requests().len(),
@@ -1046,6 +1200,10 @@ fn a_card_raised_with_no_completion_attached_is_notified_once() {
             && markdown.contains("Reply…"),
         "the card markdown is the completion stream's own: {markdown}"
     );
+    let card = fence_json(markdown, "card").expect("a letibot-card fence in the notice");
+    assert_eq!(card["kind"], "question", "{card}");
+    assert_eq!(card["options"][0]["label"], "postgres", "{card}");
+    assert_eq!(card["settled"], false, "{card}");
     let auth = got
         .headers
         .iter()
