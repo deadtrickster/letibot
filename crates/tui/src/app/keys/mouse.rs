@@ -327,8 +327,8 @@ impl App {
                 }
                 return ControlFlow::Break(None);
             }
-            // A mermaid card opens its raw source in the same popup: the diagram is a reading of
-            // the fence, and the fence's own text is what the card stands for.
+            // A mermaid card opens its picture whole in the viewer that scrolls: the diagram is
+            // the card's reading, and the source is its `s` key there.
             (Target::Mermaid, Some(k)) => {
                 if let Some((id, index)) = self.mermaid_refs.get(k).cloned() {
                     self.open_mermaid(&id, index);

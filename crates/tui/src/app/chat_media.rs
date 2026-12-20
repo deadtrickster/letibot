@@ -300,6 +300,8 @@ impl App {
             media_type: DRAWABLE.to_string(),
             px: ((px.0 > 0).then_some(px.0), (px.1 > 0).then_some(px.1)),
             bytes,
+            source: None,
+            whole: false,
         });
         true
     }

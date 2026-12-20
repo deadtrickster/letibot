@@ -80,8 +80,9 @@ pub(crate) enum PopupBody {
         title: Option<(String, Role)>,
     },
     /// A picture, larger: the operator's own attachment, opened from its thumbnail by a click
-    /// or Enter. It rides in this popup because the reader does what they do with a change -
-    /// read, scroll, Esc out - and a second overlay would double the keys and the hit map.
+    /// or Enter, or a mermaid card opened to read the whole of its diagram. It rides in this popup
+    /// because the reader does what they do with a change - read, scroll, Esc out - and a second
+    /// overlay would double the keys and the hit map.
     Picture {
         /// The image id the thumbnail's bytes were uploaded under - the same id, so opening a
         /// picture is a *placement* at a bigger box and never a second upload.
@@ -94,6 +95,12 @@ pub(crate) enum PopupBody {
         px: (Option<u32>, Option<u32>),
         /// The PNG's own size, for the edge.
         bytes: usize,
+        /// The mermaid fence the picture was drawn from, where that is what opened it: the `s`
+        /// key shows the raw source there, which is what the card's click showed before.
+        source: Option<String>,
+        /// Lay the picture out at the pane's full width and let the popup scroll it rather than
+        /// shrink a tall picture into the pane: a diagram is read at its width, not at its fit.
+        whole: bool,
     },
     /// A markdown file a call read, as rano renders markdown: the whole of what the conversation's
     /// card could only show the first lines of. The text is the row's own payload, so this is what
@@ -202,7 +209,22 @@ impl App {
     /// the row's, not the view's: the viewer only moved its placement, so the thumbnail's box is
     /// placed again and the bytes stay. A picture no row draws is deleted - memory with no owner.
     pub(crate) fn close_popup(&mut self) {
-        let back = match self.diff_popup.as_ref().map(|p| &p.body) {
+        let body = self.diff_popup.as_ref().map(|p| p.body.clone());
+        // A mermaid card's box is the cropped one its rows draw (`ui::transcript::mermaid::card`),
+        // which rano's `Picture` cannot state: put it back with the card's own placement.
+        if let Some(PopupBody::Picture { id, .. }) = &body
+            && self.cfg.images
+            && let Some(px) = self.mermaid.picture_px(*id)
+        {
+            let place = self.mermaid_card_place(*id, px);
+            self.image_uploads.push(place);
+            self.pictures = rano::term::Pictures::new(self.proto);
+            self.picture_fixed = None;
+            self.diff_popup = None;
+            self.shadow_offer = None;
+            return;
+        }
+        let back = match &body {
             Some(PopupBody::Picture { id, png, .. }) if self.cfg.images => self
                 .thumbnail_cells(*id)
                 .map(|cells| rano::term::Picture::from_base64(*id, png, cells)),
@@ -929,6 +951,10 @@ impl App {
     /// its cell is) - and nothing where the terminal cannot draw one, the edge says why. Either box
     /// is the pane's, not the thumbnail's, at the frame it is open over: opening is to see more.
     ///
+    /// A `whole` view is the mermaid card's: the pane's full width and the rows the picture's own
+    /// shape takes, taller than the pane where it is - the popup's scroll reads it, never a shrink
+    /// into the pane's box.
+    ///
     /// A box the row-mark table does not reach is drawn as BLANK cells of the box's width, because
     /// there are no placeholders for it ([`App::sync_picture_fixed`] places the picture over them);
     /// the width is spelled out rather than left empty because the popup reads the box back off
@@ -938,7 +964,7 @@ impl App {
         id: u32,
         png: &str,
         px: (Option<u32>, Option<u32>),
-        native: bool,
+        view: PictureView,
         width: usize,
         body: usize,
     ) -> Layout {
@@ -956,7 +982,7 @@ impl App {
                 ),
             };
         }
-        let (cols, rows) = self.picture_box(px, native, width, body);
+        let (cols, rows) = self.picture_layout_box(px, view, width, body);
         let rows = if self.picture_at_cursor(rows) {
             (0..rows)
                 .map(|_| {
@@ -974,6 +1000,23 @@ impl App {
             rows,
             first: 0,
             note: None,
+        }
+    }
+
+    /// The box a picture's popup is drawn in: the pane's fit, the 1:1 box `n` asks for where the
+    /// terminal named its cell, and - in the whole view - the pane's full width at the picture's
+    /// own shape, which the popup scrolls when it is taller than the pane.
+    pub(crate) fn picture_layout_box(
+        &self,
+        px: (Option<u32>, Option<u32>),
+        view: PictureView,
+        width: usize,
+        body: usize,
+    ) -> (u32, u32) {
+        match view {
+            PictureView::Whole => Self::natural_cells(px, width, self.cell_px),
+            PictureView::Fit => self.picture_box(px, false, width, body),
+            PictureView::Native => self.picture_box(px, true, width, body),
         }
     }
 
@@ -1004,8 +1047,10 @@ impl App {
         png: &str,
         cells: (u32, u32),
         at: (usize, usize),
+        crop: Option<(u32, u32, u32, u32)>,
     ) {
-        if self.picture_fixed == Some((cells, at)) {
+        let fix = PictureFix { cells, at, crop };
+        if self.picture_fixed == Some(fix) {
             return;
         }
         let proto = self.proto;
@@ -1015,11 +1060,11 @@ impl App {
             out.extend(proto.wrap_stream(&rano::term::graphics::image_upload(id, png)));
         }
         out.extend(format!("\x1b[{};{}H", at.0 + 1, at.1 + 1).bytes());
-        out.extend(proto.wrap(&picture_place_at(id, cells.0, cells.1)));
+        out.extend(proto.wrap(&picture_place_at(id, cells.0, cells.1, crop)));
         // The book keeps the box it was placed at, so closing the viewer gives the row's thumbnail
         // its own box back exactly as the placeholder path does.
         self.pictures.adopt(id, cells);
-        self.picture_fixed = Some((cells, at));
+        self.picture_fixed = Some(fix);
         self.picture_caret = true;
         self.image_uploads.push(out);
     }
@@ -1147,6 +1192,35 @@ impl App {
                 p.laid = None;
                 p.placed = false;
             }
+            // `s` on a picture opened from a mermaid card: the raw source it was drawn from,
+            // in the popup the card's click opened before the picture viewer.
+            Key::Char('s')
+                if matches!(
+                    &p.body,
+                    PopupBody::Picture {
+                        source: Some(_),
+                        ..
+                    }
+                ) =>
+            {
+                if let PopupBody::Picture {
+                    source: Some(src), ..
+                } = &p.body
+                {
+                    let src = src.clone();
+                    let lines = src.lines().count();
+                    self.open_text_popup(
+                        src,
+                        (
+                            format!(
+                                "mermaid · {lines} line{}",
+                                if lines == 1 { "" } else { "s" }
+                            ),
+                            rano::style::Role::Strong,
+                        ),
+                    );
+                }
+            }
             // Everything else is the popup's too: a letter typed while reading a diff must not
             // land in the composer underneath, unseen.
             _ => {}
@@ -1173,10 +1247,51 @@ impl App {
 /// placeholders are and a box past the row-mark table has none. The delete that comes first is
 /// rano's own shape: it takes the placement the last frame made under the same id, so a box that
 /// moved is one picture and not two, and `p=1` is the placement id rano's placeholders carry in
-/// their underline colour.
-pub(crate) fn picture_place_at(id: u32, cols: u32, rows: u32) -> Vec<u8> {
-    format!("\x1b_Ga=d,d=i,i={id},q=2\x1b\\\x1b_Ga=p,i={id},p=1,c={cols},r={rows},q=2\x1b\\")
+/// their underline colour. A `crop` names the source rectangle `(x, y, w, h)` in the picture's
+/// pixels that fills the box - what a tall picture scrolled to a part of its rows shows.
+pub(crate) fn picture_place_at(
+    id: u32,
+    cols: u32,
+    rows: u32,
+    crop: Option<(u32, u32, u32, u32)>,
+) -> Vec<u8> {
+    let crop = match crop {
+        Some((x, y, w, h)) => format!(",x={x},y={y},w={w},h={h}"),
+        None => String::new(),
+    };
+    format!("\x1b_Ga=d,d=i,i={id},q=2\x1b\\\x1b_Ga=p,i={id},p=1,c={cols},r={rows}{crop},q=2\x1b\\")
         .into_bytes()
+}
+
+/// Where a picture placed AT THE CURSOR was put: its box, the screen cell it starts at, and the
+/// source rectangle it shows when the picture is taller than its box. A whole-view picture taller
+/// than the pane is cropped to the rows it has scrolled to, so a scroll that moved the crop is a
+/// placement that says something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PictureFix {
+    pub(crate) cells: (u32, u32),
+    pub(crate) at: (usize, usize),
+    pub(crate) crop: Option<(u32, u32, u32, u32)>,
+}
+
+/// The box a picture's popup draws it in: the pane's fit, the 1:1 box `n` toggles (which wins over
+/// a whole view), or the whole view a mermaid card opens - the pane's full width at the picture's
+/// own shape, scrolled when it is taller than the pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PictureView {
+    Fit,
+    Native,
+    Whole,
+}
+
+impl PictureView {
+    pub(crate) fn of(native: bool, whole: bool) -> PictureView {
+        match (native, whole) {
+            (true, _) => PictureView::Native,
+            (false, true) => PictureView::Whole,
+            (false, false) => PictureView::Fit,
+        }
+    }
 }
 
 /// A row that shows a change: one carrying the diff's added or removed tint, or the sign

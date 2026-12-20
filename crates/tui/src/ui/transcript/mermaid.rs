@@ -19,13 +19,17 @@ pub(crate) const GLYPH: &str = "◆";
 /// How far the card is set in from the row's own text.
 const INSET: &str = "  ";
 
-/// How many rows a picture card may take on the transcript. A diagram is often a page tall
-/// (2658 px for a long flowchart) and a card that is a screenful is not a card in a conversation:
-/// the picture keeps its shape in this many rows, and the header names the whole size.
-pub(crate) const CARD_ROWS: u32 = 12;
+/// How many rows a picture card may take on the transcript: the row-mark table's own height, and
+/// about two thirds of an ordinary 45-row pane. A taller diagram shows its top part in this many
+/// rows at the card's full width (cropped by the placement, never shrunk), and the rest is a click
+/// away in the viewer.
+pub(crate) const CARD_ROWS: u32 = rano::term::graphics::IMAGE_MAX_ROWS;
 
-/// What a card's header ends with: the card is a door, and the popup is the raw source.
-pub(crate) const CLICK: &str = "click for source";
+/// What a card's header ends with: the card is a door onto the picture whole.
+pub(crate) const CLICK: &str = "click to open";
+
+/// What a cropped card's last row says: the picture continues below.
+pub(crate) const MORE: &str = "… click to see all";
 
 /// One fenced block whose info string names mermaid, as the reply wrote it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,20 +238,61 @@ pub(crate) fn fences(text: &str) -> Vec<Fence> {
     out
 }
 
-/// The cells a picture card takes for a render of `px` pixels in a box `box_cols` wide: the box
-/// the frame gives it, never taller than [`CARD_ROWS`] and narrowed to keep the picture's shape.
+/// The box a picture card takes for a render of `px` pixels on a transcript `width` columns wide:
+/// the card's width and the rows that width gives at the picture's own shape, up to [`CARD_ROWS`].
 /// Both the placeholder rows and the placement the terminal is given come from here, so the grid
 /// the frame draws and the box the image is scaled into cannot disagree.
-pub(crate) fn cells(px: (u32, u32), box_cols: u32) -> (u32, u32) {
-    let (cols, rows) = rano::term::graphics::image_cells(Some(px.0), Some(px.1), box_cols);
-    if rows <= CARD_ROWS {
-        return (cols, rows);
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Card {
+    pub(crate) cols: u32,
+    pub(crate) rows: u32,
+    /// The picture's own pixels the card shows, when it is taller than the cap: the top of it, at
+    /// the card's full width. `None` is the whole picture.
+    pub(crate) crop: Option<(u32, u32)>,
+}
+
+/// How wide a card's picture is on a transcript `width` columns wide: all of it, less the inset
+/// the card's rows and its header start in.
+pub(crate) fn card_width(width: usize) -> u32 {
+    (width as u32).saturating_sub(INSET.len() as u32).max(1)
+}
+
+pub(crate) fn card(px: (u32, u32), width: u32) -> Card {
+    let cols = width.max(1);
     let (cw, ch) = rano::term::graphics::cell_px();
     let w = px.0.max(1) as u64;
     let h = px.1.max(1) as u64;
-    let narrow = (CARD_ROWS as u64 * w * ch.max(1) as u64).div_ceil(h * cw.max(1) as u64) as u32;
-    (narrow.clamp(1, box_cols), CARD_ROWS)
+    let natural = (cols as u64 * cw.max(1) as u64 * h).div_ceil(w * ch.max(1) as u64) as u32;
+    let rows = natural.clamp(1, CARD_ROWS);
+    if natural <= CARD_ROWS {
+        return Card {
+            cols,
+            rows,
+            crop: None,
+        };
+    }
+    // The top `rows` of `natural`, in the picture's pixels: one shape with the box, so the terminal
+    // fills the card's cells with that slice and stretches nothing.
+    let src_h = ((h * rows as u64).div_ceil(natural as u64)).clamp(1, h) as u32;
+    Card {
+        cols,
+        rows,
+        crop: Some((px.0.max(1), src_h)),
+    }
+}
+
+/// The kitty bytes that place a picture in its card: the virtual placement the placeholder rows
+/// name, over the card's own box. A cropped card names the source rectangle the terminal fills
+/// that box with, so a tall diagram is drawn at the card's width and cut, not shrunk to a sliver.
+pub(crate) fn place(id: u32, card: Card) -> Vec<u8> {
+    match card.crop {
+        None => rano::term::graphics::image_place(id, card.cols, card.rows),
+        Some((sw, sh)) => format!(
+            "\x1b_Ga=d,d=i,i={id},q=2\x1b\\\x1b_Ga=p,U=1,i={id},p=1,c={},r={},x=0,y=0,w={sw},h={sh},q=2\x1b\\",
+            card.cols, card.rows
+        )
+        .into_bytes(),
+    }
 }
 
 /// What a fence is drawn as this frame: the picture card, or its source with, when one of the
@@ -291,15 +336,17 @@ pub(crate) fn draw_fence(
         crate::app::mermaid::Config::On { .. } => {}
     }
     if let Some(held) = mermaid.held(item_id, fence.index) {
-        let box_cols = rano::term::graphics::image_box(cfg.width);
-        let (cols, rows) = cells(held.px, box_cols);
+        let card = card(held.px, card_width(cfg.width));
         let header = header_row(held.px, cfg);
         let mut out = vec![header];
         out.extend(
-            rano::term::graphics::image_rows(held.id, cols, rows)
+            rano::term::graphics::image_rows(held.id, card.cols, card.rows)
                 .into_iter()
                 .map(|r| format!("{INSET}{r}")),
         );
+        if card.crop.is_some() {
+            out.push(more_row(cfg));
+        }
         mermaid.place(
             item_id,
             fence.index,
@@ -325,6 +372,13 @@ fn header_row(px: (u32, u32), cfg: &RenderConfig) -> String {
         Span::role("mermaid".to_string(), Role::Strong),
         Span::role(format!(" · {}×{} · {CLICK}", px.0, px.1), Role::Faint),
     ]);
+    row(&rano::render::truncate(&line, cfg.width), cfg.palette())
+}
+
+/// The faint line under a card that is taller than the rows it is given: what is on the screen is
+/// the top of the picture, and the whole of it is a click away.
+fn more_row(cfg: &RenderConfig) -> String {
+    let line = Line::new(vec![Span::role(format!("{INSET}{MORE}"), Role::Faint)]);
     row(&rano::render::truncate(&line, cfg.width), cfg.palette())
 }
 

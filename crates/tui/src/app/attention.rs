@@ -191,22 +191,29 @@ impl App {
     pub(crate) fn queue_image_uploads(&mut self) {
         // The size follows the window: every image already in the terminal is placed again at the
         // box this frame's width gives (a placement command each, no bytes), so the rows the
-        // renderers draw match what the terminal fills.
+        // renderers draw match what the terminal fills. A mermaid card's box is the transcript's
+        // width, which moves wherever the frame's does, so both numbers are compared.
         let box_cols = rano::term::graphics::image_box(self.cfg.width);
-        if box_cols != self.images_box {
-            self.images_box = box_cols;
+        let cards_cols = crate::ui::transcript::mermaid::card_width(self.cfg.width);
+        if (box_cols, cards_cols) != self.images_box {
+            self.images_box = (box_cols, cards_cols);
             // A picture the open viewer holds is the viewer's to place: this would put it back at
             // its thumbnail's box under the viewer's own rows, and the viewer fits it to its pane.
             let viewed = self.pictures.held();
-            for id in self.images_sent.keys() {
-                if viewed.iter().any(|(held, _)| *held == *id) {
+            for id in self.images_sent.keys().copied().collect::<Vec<_>>() {
+                if viewed.iter().any(|(held, _)| *held == id) {
                     continue;
                 }
-                let Some((cols, rows)) = self.thumbnail_cells(*id) else {
+                if let Some(px) = self.mermaid.picture_px(id) {
+                    let place = self.mermaid_card_place(id, px);
+                    self.image_uploads.push(place);
+                    continue;
+                }
+                let Some((cols, rows)) = self.thumbnail_cells(id) else {
                     continue;
                 };
-                let place = rano::term::graphics::image_place(*id, cols, rows);
-                self.image_uploads.push(self.proto.wrap(&place));
+                let place = rano::term::graphics::image_place(id, cols, rows);
+                self.image_uploads.push(self.wrap_picture(&place));
             }
         }
         if self.images_scanned > self.items.len() {
@@ -312,7 +319,11 @@ impl App {
         let (w, h) = *self.images_sent.get(&id)?;
         let box_cols = rano::term::graphics::image_box(self.cfg.width);
         if let Some(px) = self.mermaid.picture_px(id) {
-            return Some(crate::ui::transcript::mermaid::cells(px, box_cols));
+            let card = crate::ui::transcript::mermaid::card(
+                px,
+                crate::ui::transcript::mermaid::card_width(self.cfg.width),
+            );
+            return Some((card.cols, card.rows));
         }
         Some(rano::term::graphics::image_cells(w, h, box_cols))
     }

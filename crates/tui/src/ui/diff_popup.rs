@@ -1,7 +1,7 @@
 //! The diff popup, drawn: an edge naming the file and the change, the whole file as a diff, and an
 //! edge with the popup's own keys. See `app::diff_popup`.
 
-use crate::app::diff_popup::PopupBody;
+use crate::app::diff_popup::{PictureView, PopupBody};
 use crate::app::*;
 use crate::ui::render::path_span;
 use crate::ui::rows::row;
@@ -32,12 +32,14 @@ impl App {
         // so the edge offers only the keys that still scroll the popup.
         let deciding = !self.open.is_empty();
         let native = self.diff_popup.as_ref().is_some_and(|p| p.native);
+        let whole = matches!(&what, PopupBody::Picture { whole: true, .. });
+        let view = PictureView::of(native, whole);
         let laid_before = self.diff_popup.as_ref().and_then(|p| p.laid.as_ref());
         // A picture is cut to the pane's HEIGHT as well as its width (`App::picture_box`), so a
         // frame whose room moved - or a view asked for another box - lays it out again.
         let outgrown = match (&what, laid_before) {
             (PopupBody::Picture { px, .. }, Some(l)) if !l.rows.is_empty() => {
-                self.picture_box(*px, native, inner, room.saturating_sub(2))
+                self.picture_layout_box(*px, view, inner, room.saturating_sub(2))
                     != (l.rows[0].width() as u32, l.rows.len() as u32)
             }
             _ => false,
@@ -57,71 +59,77 @@ impl App {
                 PopupBody::Preview { text, .. } => self.preview_popup_layout(text, inner),
                 PopupBody::Summary => self.summary_popup_layout(inner),
                 PopupBody::Picture { id, png, px, .. } => {
-                    let laid = self.picture_popup_layout(
-                        *id,
-                        png,
-                        *px,
-                        native,
-                        inner,
-                        room.saturating_sub(2),
-                    );
-                    // The bytes, for the box this frame gives it - the widget's own decision
-                    // (upload once, place when the box moves, delete when the view closes), so a
-                    // resize under an open picture costs a placement and not the megabytes.
-                    let (cols, rows) = (laid.rows.first().map(|l| l.width()), laid.rows.len());
-                    if rows > 0 && self.picture_at_cursor(rows as u32) {
-                        // No placeholders for a box this tall: the picture goes over the blank
-                        // cells the frame drew, at the popup's own origin - one row below its top
-                        // edge (and below the note, which a picture never has) and two cells in
-                        // from its left, which is where a body row starts. `p.scroll` is always 0
-                        // here: the box is cut to the pane, so there is nothing to page.
-                        self.sync_picture_fixed(
-                            *id,
-                            png,
-                            (cols.unwrap_or(0) as u32, rows as u32),
-                            (y + 1 + usize::from(laid.note.is_some()), x + 2),
-                        );
-                    } else {
-                        let want = match (cols, rows) {
-                            (Some(c), r) if r > 0 => Some(rano::term::Picture::from_base64(
-                                *id,
-                                png,
-                                (c as u32, r as u32),
-                            )),
-                            _ => None,
-                        };
-                        self.sync_picture_popup(want);
-                    }
-                    laid
+                    self.picture_popup_layout(*id, png, *px, view, inner, room.saturating_sub(2))
                 }
             };
             if let Some(p) = self.diff_popup.as_mut() {
                 p.laid = Some(laid);
             }
         }
-        let p = self.diff_popup.as_mut().expect("checked above");
-        let laid = p.laid.as_ref().expect("laid out above");
-        let note_rows = usize::from(laid.note.is_some());
-        let body = room.saturating_sub(2 + note_rows);
-        p.room = body;
-        let max = laid.rows.len().saturating_sub(body);
-        // On the first change, with a little of what comes before it: the reader opened the
-        // popup to see the change, and two lines above it say where in the file they are.
-        if !p.placed {
-            p.scroll = laid.first.saturating_sub(2).min(max);
-            p.placed = true;
-        }
-        let before = p.scroll;
-        p.scroll = p.scroll.min(max);
-        // A view of a text that is still arriving follows its own end, which is the newest line of
-        // the tail; `before == max` is `End`'s own position, and a reader who scrolled up from it is
-        // left exactly where they were. See `DiffPopup::follow`.
-        if live {
-            if before >= max || p.scroll >= max {
-                p.follow = true;
+        let (body, body_rows_len, body_cols) = {
+            let p = self.diff_popup.as_mut().expect("checked above");
+            let laid = p.laid.as_ref().expect("laid out above");
+            let note_rows = usize::from(laid.note.is_some());
+            let body = room.saturating_sub(2 + note_rows);
+            p.room = body;
+            let max = laid.rows.len().saturating_sub(body);
+            // On the first change, with a little of what comes before it: the reader opened the
+            // popup to see the change, and two lines above it say where in the file they are.
+            if !p.placed {
+                p.scroll = laid.first.saturating_sub(2).min(max);
+                p.placed = true;
             }
-            if p.follow {
-                p.scroll = max;
+            let before = p.scroll;
+            p.scroll = p.scroll.min(max);
+            // A view of a text that is still arriving follows its own end, which is the newest line
+            // of the tail; `before == max` is `End`'s own position, and a reader who scrolled up
+            // from it is left exactly where they were. See `DiffPopup::follow`.
+            if live {
+                if before >= max || p.scroll >= max {
+                    p.follow = true;
+                }
+                if p.follow {
+                    p.scroll = max;
+                }
+            }
+            let (rows, cols) = (
+                laid.rows.len(),
+                laid.rows.first().map(|l| l.width()).unwrap_or(0),
+            );
+            (body, rows, cols)
+        };
+        // The picture's bytes, for the box this frame draws it in and the rows the scroll put on
+        // the screen. A box the row-mark table reaches is a placement on the frame's placeholder
+        // cells; a taller one - the whole view of a diagram - is placed at the cursor over the
+        // blank rows, cropped to the slice that is visible. Both calls are no-ops when the box,
+        // the cell and the crop are what the terminal already holds.
+        if let PopupBody::Picture { id, png, px, .. } = &what
+            && body_rows_len > 0
+            && body_cols > 0
+        {
+            if self.picture_at_cursor(body_rows_len as u32) {
+                let scroll = self.diff_popup.as_ref().map_or(0, |p| p.scroll);
+                let visible = body.min(body_rows_len.saturating_sub(scroll));
+                let crop = Self::picture_crop(*px, body_rows_len, scroll, visible);
+                let note = self
+                    .diff_popup
+                    .as_ref()
+                    .and_then(|p| p.laid.as_ref())
+                    .is_some_and(|l| l.note.is_some());
+                self.sync_picture_fixed(
+                    *id,
+                    png,
+                    (body_cols as u32, visible as u32),
+                    (y + 1 + usize::from(note), x + 2),
+                    crop,
+                );
+            } else {
+                let want = Some(rano::term::Picture::from_base64(
+                    *id,
+                    png,
+                    (body_cols as u32, body_rows_len as u32),
+                ));
+                self.sync_picture_popup(want);
             }
         }
         // The file's path, as a link the terminal opens (OSC 8) where it speaks it: this edge names
@@ -195,25 +203,36 @@ impl App {
                     "esc closes · ↑↓ pgup/pgdn home/end".to_string()
                 },
             ),
-            // A picture names itself: what it is, how big it is in pixels and in KiB, and the one key
-            // that scales it - the fit the pane gives, or the size the transcript draws it at. Nothing
-            // to page: `App::picture_box` cut it to the pane.
+            // A picture names itself: what it is, how big it is in pixels and in KiB, the keys that
+            // scroll a diagram taller than the pane, and the one key that scales it - the fit the
+            // pane gives, or the size the transcript draws it at. An `s` door is there only on a
+            // picture a mermaid fence was drawn into.
             PopupBody::Picture {
                 media_type,
                 px,
                 bytes,
+                whole,
+                source,
                 ..
             } => {
                 let size = match (px.0, px.1) {
                     (Some(w), Some(h)) => format!("{w}×{h} · {} KiB", bytes / 1024),
                     _ => format!("{} KiB", bytes / 1024),
                 };
+                let mut keys = String::from("esc closes");
+                if *whole && !native {
+                    keys.push_str(" · ↑↓ pgup/pgdn home/end");
+                }
+                keys.push_str(if native { " · n fit" } else { " · n native" });
+                if source.is_some() {
+                    keys.push_str(" · s source");
+                }
                 (
                     Line::new(vec![
                         Span::styled(media_type.clone(), Style::of(Role::Strong)),
                         Span::raw(format!(" · {size}")),
                     ]),
-                    format!("esc closes · n {}", if native { "fit" } else { "native" }),
+                    keys,
                 )
             }
             // A markdown preview names its file, the way a change does, and says how much of it
@@ -255,13 +274,16 @@ impl App {
             &rano::agent::composer::box_edge(w, '╭', '╮', &title, &Line::default()),
             palette,
         ));
+        let p = self.diff_popup.as_mut().expect("checked above");
+        let laid = p.laid.as_ref().expect("laid out above");
+        let scroll = p.scroll;
         if let Some(note) = &laid.note {
             out.push(row(
                 &rano::agent::text::one(format!("  {note}"), Role::Pending),
                 palette,
             ));
         }
-        for l in laid.rows.iter().skip(p.scroll).take(body) {
+        for l in laid.rows.iter().skip(scroll).take(body) {
             let mut l = l.clone();
             l.spans.insert(0, Span::raw("  "));
             out.push(row(&l, palette));

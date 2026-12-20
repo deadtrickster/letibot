@@ -69,6 +69,8 @@ pub(crate) struct Held {
     pub(crate) id: u32,
     /// Pixels, from the PNG's own header: what the cell box keeps its shape from.
     pub(crate) px: (u32, u32),
+    /// The PNG, base64: what the picture viewer opens the card into.
+    pub(crate) png: Arc<str>,
 }
 
 /// What the head knows about one fence.
@@ -110,11 +112,18 @@ pub(crate) type MermaidReader =
 struct Task {
     key: MermaidKey,
     req: MermaidRequest,
+    /// This is the left-to-right redraw of a diagram the first render came back too tall for: a
+    /// failure of it leaves the picture already shown standing.
+    lr: bool,
 }
 
 struct Job {
     key: MermaidKey,
     cache_key: String,
+    /// The source this render asked for, as opposed to the fence's own - the LR redraw is not
+    /// the same text, and its landing is what tells the card the shape moved.
+    source: String,
+    lr: bool,
     generation: u64,
     started_ms: u64,
     rx: std::sync::mpsc::Receiver<Result<Vec<u8>, String>>,
@@ -189,10 +198,86 @@ pub(crate) fn cache_key(source: &str, theme: &str, width: u32) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The pixel width a diagram is rendered at for a frame `cols` columns wide: the picture's own
-/// box, times the assumed cell width, bounded so a huge terminal does not ask for a 8000px PNG.
+/// The pixel width a diagram is rendered at for a frame `cols` columns wide: the card's own width,
+/// times the assumed cell width, so the PNG is as wide as the cells it is drawn in and the text in
+/// the diagram stays legible. Bounded so a huge terminal does not ask for a 8000px PNG.
 pub(crate) fn width_px(cols: usize) -> u32 {
-    (rano::term::graphics::image_box(cols) * CELL_PX).clamp(240, 1600)
+    (crate::ui::transcript::mermaid::card_width(cols) * CELL_PX).clamp(240, 1600)
+}
+
+/// The same diagram drawn left to right, when a top-down flowchart came back too tall to read.
+/// A diagram wider than twice its height fits the card; one taller than twice its width (the
+/// operator's 960×2658) is a sliver at the card's width whatever the PNG's resolution, and turning
+/// the flow sideways is the one change that makes the whole of it fit one card.
+///
+/// `None` whenever the swap is not safe: another diagram type, a direction that is already
+/// horizontal, a source whose first diagram line is not the direction header itself (a config
+/// block or a comment in front of it is skipped, the line is rewritten in place).
+pub(crate) fn swap_tall_source(source: &str) -> Option<String> {
+    let raw: Vec<&str> = source.split_inclusive('\n').collect();
+    fn content(line: &str) -> &str {
+        line.strip_suffix("\r\n")
+            .or_else(|| line.strip_suffix('\n'))
+            .unwrap_or(line)
+    }
+    let mut i = 0usize;
+    // Front matter: `---` to a closing `---` or `...`.
+    if raw.first().is_some_and(|l| content(l).trim() == "---") {
+        i = 1;
+        while i < raw.len() && !matches!(content(raw[i]).trim(), "---" | "...") {
+            i += 1;
+        }
+        if i >= raw.len() {
+            return None;
+        }
+        i += 1;
+    }
+    while i < raw.len() {
+        let t = content(raw[i]).trim();
+        if t.is_empty() || t.starts_with("%%") {
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    let head = *raw.get(i)?;
+    let line = content(head);
+    let trimmed = line.trim_start();
+    let lead = &line[..line.len() - trimmed.len()];
+    let (word, rest) = trimmed.split_once([' ', '\t'])?;
+    if !(word.eq_ignore_ascii_case("flowchart") || word.eq_ignore_ascii_case("graph")) {
+        return None;
+    }
+    let gap = rest.len() - rest.trim_start().len();
+    let tail = &rest[gap..];
+    let dir_len = tail.len()
+        - tail
+            .trim_start_matches(['T', 't', 'D', 'd', 'B', 'b'])
+            .len();
+    let (dir, after) = tail.split_at(dir_len);
+    if !matches!(dir, "TD" | "TB" | "td" | "tb") {
+        return None;
+    }
+    // Whatever ends the header line must be nothing, a `;` or a comment - anything else and the
+    // line is not the direction header this rewrite understands.
+    let rest_after = after.trim_start();
+    if !(rest_after.is_empty() || rest_after.starts_with(';') || rest_after.starts_with("%%")) {
+        return None;
+    }
+    let eol = &head[line.len()..];
+    let mut out = String::with_capacity(source.len() + 1);
+    for (k, l) in raw.iter().enumerate() {
+        if k == i {
+            out.push_str(lead);
+            out.push_str(word);
+            out.push_str(" LR");
+            out.push_str(after);
+            out.push_str(eol);
+        } else {
+            out.push_str(l);
+        }
+    }
+    Some(out)
 }
 
 /// The theme the renderer is asked for, from the terminal's own background.
@@ -396,13 +481,19 @@ impl MermaidCards {
     }
 
     /// The pixels of the picture held under an image id, when a card is drawing it: a resize
-    /// places it again in the card's own box (`ui::transcript::mermaid::cells`), not rano's wider
+    /// places it again in the card's own box (`ui::transcript::mermaid::card`), not rano's wider
     /// one, or the terminal's image and the rows it fills would be two different shapes.
     pub(crate) fn picture_px(&self, id: u32) -> Option<(u32, u32)> {
         self.cards.values().find_map(|s| match s {
             State::Held(h) if h.id == id => Some(h.px),
             _ => None,
         })
+    }
+
+    /// Whether any card still draws the picture under `id`: one download of the same diagram in
+    /// two replies is two cards and one image, and neither may free the other's bytes.
+    pub(crate) fn holds_image(&self, id: u32) -> bool {
+        self.picture_px(id).is_some()
     }
 
     /// Record where a draw put a picture card. Called by the drawing side, which is handed a `&`.
@@ -471,19 +562,19 @@ impl App {
             && self.now_ms.saturating_sub(job.started_ms) >= TIMEOUT_MS
         {
             let job = self.mermaid.job.take().expect("checked");
-            self.mermaid_failed(job.key, "the renderer timed out".to_string());
+            self.mermaid_give_up(job.key, job.lr, "the renderer timed out".to_string());
         }
         if let Some(job) = self.mermaid.job.take() {
             match job.rx.try_recv() {
                 Ok(res) => {
                     if job.generation == self.mermaid.generation {
-                        self.mermaid_land(job.key, job.cache_key, res);
+                        self.mermaid_land(job.key, job.cache_key, job.source, job.lr, res);
                     }
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => self.mermaid.job = Some(job),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     if job.generation == self.mermaid.generation {
-                        self.mermaid_failed(job.key, "the renderer stopped".to_string());
+                        self.mermaid_give_up(job.key, job.lr, "the renderer stopped".to_string());
                     }
                 }
             }
@@ -545,7 +636,7 @@ impl App {
         for (key, source, theme, width, cfg) in found {
             let ck = cache_key(&source, &theme, width);
             if let Some(bytes) = read_cache(&cache_dir, &ck) {
-                self.mermaid_land_cached(key, ck, bytes);
+                self.mermaid_land_cached(key, ck, source, bytes);
                 continue;
             }
             let Config::On { url, token_file } = cfg else {
@@ -563,6 +654,7 @@ impl App {
                     cache_key: ck,
                     cache_dir: cache_dir.clone(),
                 },
+                lr: false,
             });
         }
     }
@@ -583,6 +675,7 @@ impl App {
         let (tx, rx) = std::sync::mpsc::channel();
         let req = task.req.clone();
         let cache_key = task.req.cache_key.clone();
+        let source = task.req.source.clone();
         let spawned = std::thread::Builder::new()
             .name("mermaid-render".into())
             .spawn(move || {
@@ -593,14 +686,17 @@ impl App {
                 self.mermaid.job = Some(Job {
                     key: task.key,
                     cache_key,
+                    source,
+                    lr: task.lr,
                     generation: self.mermaid.generation,
                     started_ms: self.now_ms,
                     rx,
                 });
             }
             Err(_) => {
-                self.mermaid_failed(
+                self.mermaid_give_up(
                     task.key,
+                    task.lr,
                     "no thread could be started to render it".to_string(),
                 );
             }
@@ -608,37 +704,119 @@ impl App {
     }
 
     /// A cache hit: the picture is already on disk, so it is uploaded and drawn without a request.
-    fn mermaid_land_cached(&mut self, key: MermaidKey, cache_key: String, bytes: Vec<u8>) {
-        self.mermaid_store(key, cache_key, bytes);
+    fn mermaid_land_cached(
+        &mut self,
+        key: MermaidKey,
+        cache_key: String,
+        source: String,
+        bytes: Vec<u8>,
+    ) {
+        self.mermaid_store(key, cache_key, source, false, bytes);
     }
 
-    fn mermaid_land(&mut self, key: MermaidKey, cache_key: String, res: Result<Vec<u8>, String>) {
+    fn mermaid_land(
+        &mut self,
+        key: MermaidKey,
+        cache_key: String,
+        source: String,
+        lr: bool,
+        res: Result<Vec<u8>, String>,
+    ) {
         match res {
-            Ok(bytes) => self.mermaid_store(key, cache_key, bytes),
-            Err(why) => self.mermaid_failed(key, why),
+            Ok(bytes) => self.mermaid_store(key, cache_key, source, lr, bytes),
+            Err(why) => self.mermaid_give_up(key, lr, why),
         }
     }
 
     /// Store a picture for a fence, hand its bytes to the terminal once, and redraw the row.
-    fn mermaid_store(&mut self, key: MermaidKey, cache_key: String, bytes: Vec<u8>) {
+    fn mermaid_store(
+        &mut self,
+        key: MermaidKey,
+        cache_key: String,
+        source: String,
+        lr: bool,
+        bytes: Vec<u8>,
+    ) {
         if !is_png(&bytes) {
-            self.mermaid_failed(
+            self.mermaid_give_up(
                 key,
-                "the renderer answered with bytes that are not a PNG".to_string(),
+                lr,
+                "the renderer answered with bytes that are not a PNG".into(),
             );
             return;
         }
         let (w, h) = crate::ui::render::picture_size(&bytes);
         let (Some(pw), Some(ph)) = (w, h) else {
-            self.mermaid_failed(key, "the renderer's PNG carried no size".to_string());
+            self.mermaid_give_up(key, lr, "the renderer's PNG carried no size".to_string());
             return;
         };
         let base64: Arc<str> = Arc::from(letibot_transcript::media::encode_base64(&bytes));
         let id = rano::term::graphics::image_id(&format!("mermaid:{cache_key}"));
-        let held = Held { id, px: (pw, ph) };
-        self.mermaid.cards.insert(key.clone(), State::Held(held));
+        let held = Held {
+            id,
+            px: (pw, ph),
+            png: base64.clone(),
+        };
+        let before = self.mermaid.cards.insert(key.clone(), State::Held(held));
+        // The picture this one replaces - the tall first render an LR redraw supersedes - is no
+        // longer drawn by any card: its bytes go, or the terminal holds them for nothing.
+        if let Some(State::Held(old)) = before
+            && old.id != id
+            && !self.mermaid.holds_image(old.id)
+            && self.images_sent.remove(&old.id).is_some()
+        {
+            self.image_uploads
+                .push(self.wrap_picture(&rano::term::graphics::image_delete(old.id)));
+        }
         self.upload_mermaid_picture(id, &base64, (pw, ph));
         self.invalidate_history();
+        if !lr {
+            self.mermaid_ask_lr(key, &source, (pw, ph));
+        }
+    }
+
+    /// A diagram drawn a card wide and tall as a strip is asked for left to right, when its header
+    /// says a top-down flowchart. The first render's shape is the fact that decides: a wide drawing
+    /// is left alone, and the LR redraw itself is never asked to turn again.
+    fn mermaid_ask_lr(&mut self, key: MermaidKey, source: &str, px: (u32, u32)) {
+        if px.0 as u64 * 2 >= px.1 as u64 {
+            return;
+        }
+        let Some(lr) = swap_tall_source(source) else {
+            return;
+        };
+        let Config::On { url, token_file } = self.mermaid.config.clone() else {
+            return;
+        };
+        let theme = theme_of(self.cfg.light).to_string();
+        let width = width_px(self.cfg.width);
+        let ck = cache_key(&lr, &theme, width);
+        if let Some(bytes) = read_cache(&self.mermaid.cache_dir, &ck) {
+            self.mermaid_store(key, ck, lr, true, bytes);
+            return;
+        }
+        self.mermaid.pending.push_back(Task {
+            key,
+            req: MermaidRequest {
+                source: lr,
+                theme,
+                width,
+                url,
+                token_file,
+                cache_key: ck,
+                cache_dir: self.mermaid.cache_dir.clone(),
+            },
+            lr: true,
+        });
+    }
+
+    /// Why no picture is shown for a fence. A redraw that failed is not one: the picture already
+    /// on the card is the diagram, drawn the way it was drawn.
+    fn mermaid_give_up(&mut self, key: MermaidKey, lr: bool, why: String) {
+        if lr {
+            return;
+        }
+        self.mermaid_failed(key, why);
     }
 
     fn mermaid_failed(&mut self, key: MermaidKey, why: String) {
@@ -650,18 +828,25 @@ impl App {
     }
 
     /// Upload a mermaid picture once, under the id its placeholder rows name, and place it at the
-    /// box those rows use. Same two kitty commands every inline picture goes through.
+    /// box those rows use. Same two kitty commands every inline picture goes through; a picture
+    /// taller than the card's rows is placed with the source rectangle the card shows.
     fn upload_mermaid_picture(&mut self, id: u32, base64: &str, px: (u32, u32)) {
         if self.images_sent.contains_key(&id) {
             return;
         }
         self.images_sent.insert(id, (Some(px.0), Some(px.1)));
-        let box_cols = rano::term::graphics::image_box(self.cfg.width);
-        let (cols, rows) = crate::ui::transcript::mermaid::cells(px, box_cols);
         let upload = rano::term::graphics::image_upload(id, base64);
         self.image_uploads.push(self.wrap_picture(&upload));
-        let place = rano::term::graphics::image_place(id, cols, rows);
-        self.image_uploads.push(self.wrap_picture(&place));
+        let place = self.mermaid_card_place(id, px);
+        self.image_uploads.push(place);
+    }
+
+    /// The wrapped placement of a card picture at this frame's width: what the upload, a resize
+    /// and the viewer closing all put the terminal back to.
+    pub(crate) fn mermaid_card_place(&self, id: u32, px: (u32, u32)) -> Vec<u8> {
+        let width = crate::ui::transcript::mermaid::card_width(self.cfg.width);
+        let card = crate::ui::transcript::mermaid::card(px, width);
+        self.wrap_picture(&crate::ui::transcript::mermaid::place(id, card))
     }
 
     /// The rows of the mermaid picture cards on this window, as `(row of the window, key)`: the
@@ -686,10 +871,9 @@ impl App {
         out
     }
 
-    /// A click on a mermaid card, or Enter over the newest one: the raw mermaid source, whole, in
-    /// the popup the change and the notice open in. The popup's text is selectable and copies
-    /// through the same OSC 52 selection every frame does; `/copy` on the reply always yields the
-    /// fence's own source because the renderer never rewrites the row's text.
+    /// A click on a mermaid card, or Enter over the newest one: the picture whole, in the viewer
+    /// that scrolls a diagram taller than the pane - or, while no picture has landed, the raw
+    /// source in the popup it used to open.
     pub(crate) fn open_mermaid(&mut self, item_id: &str, index: usize) {
         let Some(item) = self.items.iter().find(|i| i.item_id == item_id) else {
             return;
@@ -703,6 +887,28 @@ impl App {
             return;
         };
         let source = fence.source();
+        if let Some(held) = self.mermaid.held(item_id, index) {
+            let (id, px, png) = (held.id, held.px, held.png.to_string());
+            let pad = png.ends_with("==") as usize + png.ends_with('=') as usize;
+            let bytes = (png.len() / 4) * 3 - pad.min(2);
+            self.open_popup(crate::app::diff_popup::PopupBody::Picture {
+                id,
+                png,
+                media_type: "image/png".to_string(),
+                px: (Some(px.0), Some(px.1)),
+                bytes,
+                source: Some(source),
+                whole: true,
+            });
+            // The terminal already holds the bytes at the card's box: the viewer's first frame
+            // places them at the pane's, so the book starts at the card's.
+            let width = crate::ui::transcript::mermaid::card_width(self.cfg.width);
+            let card = crate::ui::transcript::mermaid::card(px, width);
+            if self.images_sent.contains_key(&id) {
+                self.pictures.adopt(id, (card.cols, card.rows));
+            }
+            return;
+        }
         let lines = source.lines().count();
         self.open_text_popup(
             source,

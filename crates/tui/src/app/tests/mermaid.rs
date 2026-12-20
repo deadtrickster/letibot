@@ -206,26 +206,26 @@ fn the_fence_is_source_until_the_picture_lands_then_the_card_replaces_it() {
     with_pictures(&mut a);
     configure(&mut a);
     // Before the render is asked for: the fence is drawn as its source, no card and no reason.
-    let before = a.screen(100, 30);
+    let before = a.screen(100, 40);
     let joined = before.join("\n");
     assert!(joined.contains("A-->B"), "the source is drawn:\n{joined}");
     assert!(
         placeholder_rows(&before).is_empty(),
         "no picture before the render"
     );
-    assert!(!joined.contains("click for source"), "{joined}");
+    assert!(!joined.contains("click to open"), "{joined}");
 
     a.mermaid.reader = Some(Arc::new(|_| Ok(png_bytes(120, 80))));
     settle(&mut a);
     assert!(a.mermaid.held("s.0", 0).is_some(), "the picture landed");
-    let after = a.screen(100, 30);
+    let after = a.screen(100, 40);
     let joined = after.join("\n");
     let rows = placeholder_rows(&after);
     assert!(!rows.is_empty(), "no picture rows:\n{joined}");
     assert!(
-        after.iter().any(|l| l.contains("mermaid")
-            && l.contains("120×80")
-            && l.contains("click for source")),
+        after
+            .iter()
+            .any(|l| l.contains("mermaid") && l.contains("120×80") && l.contains("click to open")),
         "the card's header:\n{joined}"
     );
     assert!(
@@ -235,7 +235,7 @@ fn the_fence_is_source_until_the_picture_lands_then_the_card_replaces_it() {
     // The bytes and their placement went to the terminal once.
     let uploads = a.take_image_uploads();
     assert_eq!(uploads.len(), 2, "an upload and a placement");
-    let _ = a.screen(100, 30);
+    let _ = a.screen(100, 40);
     assert!(a.take_image_uploads().is_empty(), "the bytes went twice");
 }
 
@@ -258,7 +258,7 @@ fn two_fences_render_as_two_cards() {
     let screen = a.screen(120, 80);
     let headers = screen
         .iter()
-        .filter(|l| l.contains("mermaid") && l.contains("click for source"))
+        .filter(|l| l.contains("mermaid") && l.contains("click to open"))
         .count();
     assert_eq!(headers, 2, "{}", screen.join("\n"));
 }
@@ -394,15 +394,15 @@ fn an_unterminated_fence_stays_source_while_it_streams() {
 // --- the popup a click or Enter opens ----------------------------------------------
 
 fn card_header_row(a: &mut App) -> usize {
-    let screen = a.screen(100, 30);
+    let screen = a.screen(100, 48);
     screen
         .iter()
-        .position(|l| l.contains("click for source"))
+        .position(|l| l.contains("click to open"))
         .expect("the mermaid card's header")
 }
 
 #[test]
-fn a_click_on_the_mermaid_card_opens_the_raw_source() {
+fn a_click_on_the_mermaid_card_opens_the_picture_viewer() {
     let mut a = app_with_reply("answer\n```mermaid\ngraph TD\nA-->B\n```\n");
     with_pictures(&mut a);
     configure(&mut a);
@@ -417,12 +417,32 @@ fn a_click_on_the_mermaid_card_opens_the_raw_source() {
         None
     );
     match a.diff_popup.as_ref().map(|p| &p.body) {
+        Some(crate::app::diff_popup::PopupBody::Picture {
+            id,
+            px,
+            whole,
+            source,
+            ..
+        }) => {
+            assert_eq!(Some(*id), a.mermaid.held("s.0", 0).map(|h| h.id));
+            assert_eq!(*px, (Some(120), Some(80)), "the picture's own pixels");
+            assert!(
+                *whole,
+                "the card opens the picture whole, not shrunk to the pane"
+            );
+            assert_eq!(source.as_deref(), Some("graph TD\nA-->B"));
+        }
+        other => panic!("the click opened no picture viewer: {other:?}"),
+    }
+    // `s` in the viewer is the raw source the card's click showed before.
+    a.key(Key::Char('s'));
+    match a.diff_popup.as_ref().map(|p| &p.body) {
         Some(crate::app::diff_popup::PopupBody::Notice { text, title, .. }) => {
             assert_eq!(text, "graph TD\nA-->B", "the raw mermaid source");
             let (title, _) = title.as_ref().expect("a titled popup");
             assert!(title.starts_with("mermaid"), "{title}");
         }
-        other => panic!("the click opened no source popup: {other:?}"),
+        other => panic!("`s` opened no source popup: {other:?}"),
     }
     a.key(Key::Esc);
     assert!(a.diff_popup.is_none(), "esc left the popup open");
@@ -435,14 +455,14 @@ fn enter_opens_the_newest_mermaid_card() {
     configure(&mut a);
     a.mermaid.reader = Some(Arc::new(|_| Ok(png_bytes(120, 80))));
     settle(&mut a);
-    let _ = a.screen(100, 30);
+    let _ = a.screen(100, 48);
     assert!(!a.mermaid_rows.is_empty(), "the card's rows are clickable");
     assert_eq!(a.key(Key::Enter), None);
     match a.diff_popup.as_ref().map(|p| &p.body) {
-        Some(crate::app::diff_popup::PopupBody::Notice { text, .. }) => {
-            assert_eq!(text, "graph TD\nA-->B");
+        Some(crate::app::diff_popup::PopupBody::Picture { px, .. }) => {
+            assert_eq!(*px, (Some(120), Some(80)));
         }
-        other => panic!("Enter opened no source popup: {other:?}"),
+        other => panic!("Enter opened no picture viewer: {other:?}"),
     }
 }
 
@@ -608,13 +628,13 @@ fn behind_tmux_each_uploaded_chunk_is_its_own_dcs() {
 /// the terminal can never match.
 #[test]
 fn the_mermaid_card_puts_its_placeholders_and_its_placement_in_one_box() {
-    let mut a = app_with_reply("answer\n```mermaid\ngraph TD\nA-->B\n```\n");
+    let mut a = app_with_reply("answer\n```mermaid\ngraph LR\nA-->B\n```\n");
     a.set_proto(rano::term::Proto::KittyPassthrough);
-    let _ = a.screen(200, 40);
+    let _ = a.screen(200, 60);
     configure(&mut a);
     a.mermaid.reader = Some(Arc::new(|_| Ok(png_bytes(960, 2658))));
     settle(&mut a);
-    let screen = a.screen(200, 40);
+    let screen = a.screen(200, 60);
     let uploads = a.take_image_uploads();
     let place = placement_of(&uploads);
     assert!(place.contains("U=1"), "a virtual placement: {place:?}");
@@ -625,6 +645,12 @@ fn the_mermaid_card_puts_its_placeholders_and_its_placement_in_one_box() {
     );
     assert!(id > 0 && id <= 0x00ff_ffff, "a 24-bit id, got {id:#x}");
     assert_eq!(kitty_param(&place, "p="), Some(1), "the placement id");
+    assert_eq!(
+        cols,
+        crate::ui::transcript::mermaid::card_width(a.cfg.width),
+        "the card fills the transcript's width less its inset"
+    );
+    assert_eq!(rows, crate::ui::transcript::mermaid::CARD_ROWS);
     // The upload goes out under the same id, in 4096-byte chunks.
     let first = upload_chunks(&uploads[0])
         .into_iter()
@@ -666,68 +692,407 @@ fn the_mermaid_card_puts_its_placeholders_and_its_placement_in_one_box() {
     assert!(drawn[0].contains("\x1b[58;2;0;0;1m"), "the placement id");
 }
 
-/// A 2658-pixel-tall diagram is a screenful of transcript: the card keeps its shape in a sensible
-/// block of rows, and the header still names the whole picture so a reader knows what they have.
+/// A 2658-pixel-tall diagram is drawn at the card's full width - the transcript's less the card's
+/// inset - and cut to [`CARD_ROWS`] rows rather than shrunk to a sliver: the placement names the
+/// top of the picture in its own pixels, and the footer says the rest is a click away.
 #[test]
-fn a_tall_mermaid_picture_is_capped_to_a_card() {
-    let mut a = app_with_reply("answer\n```mermaid\ngraph TD\nA-->B\n```\n");
+fn a_tall_mermaid_card_fills_the_transcript_width_and_crops_the_rest() {
+    let mut a = app_with_reply("answer\n```mermaid\ngraph LR\nA-->B\n```\n");
     a.set_proto(rano::term::Proto::Kitty);
-    let _ = a.screen(200, 40);
+    let _ = a.screen(200, 60);
     configure(&mut a);
     a.mermaid.reader = Some(Arc::new(|_| Ok(png_bytes(960, 2658))));
     settle(&mut a);
-    let screen = a.screen(200, 40);
+    let screen = a.screen(200, 60);
+    let card_cols = crate::ui::transcript::mermaid::card_width(a.cfg.width);
     let drawn = placeholder_rows(&screen);
-    assert!(!drawn.is_empty(), "{}", screen.join("\n"));
-    assert!(
-        drawn.len() as u32 <= crate::ui::transcript::mermaid::CARD_ROWS,
-        "a card of {} rows is a page, not a card",
-        drawn.len()
+    assert_eq!(
+        drawn.len() as u32,
+        crate::ui::transcript::mermaid::CARD_ROWS,
+        "a card of {} rows is a page, not a card: {}",
+        drawn.len(),
+        screen.join("\n")
     );
+    for y in &drawn {
+        assert_eq!(
+            screen[*y].matches(PLACEHOLDER).count() as u32,
+            card_cols,
+            "a placeholder row is narrower than the card: {}",
+            screen[*y]
+        );
+    }
     let joined = screen.join("\n");
     assert!(joined.contains("960×2658"), "the size the renderer gave");
+    assert!(joined.contains("click to open"), "the header's door");
     assert!(
-        joined.contains("click for source"),
-        "the full view is one click"
+        joined.contains(crate::ui::transcript::mermaid::MORE),
+        "the footer naming the rest: {joined}"
     );
-    // The placement is the grid the rows draw, and the box keeps the picture's own shape.
+    // The placement is the grid the rows draw, and the source rectangle it fills is the top of the
+    // picture at the card's own width: one shape, nothing shrunk and nothing stretched.
     let place = placement_of(&a.take_image_uploads());
-    let (cols, rows) = (
-        kitty_param(&place, "c=").expect("c="),
-        kitty_param(&place, "r=").expect("r="),
+    assert_eq!(kitty_param(&place, "c="), Some(card_cols), "{place:?}");
+    assert_eq!(
+        kitty_param(&place, "r="),
+        Some(crate::ui::transcript::mermaid::CARD_ROWS),
+        "{place:?}"
     );
-    assert_eq!(rows, drawn.len() as u32, "{place:?}");
-    let want = (rows as f64 * 960.0 * 2.0 / (2658.0 * 1.0)).round() as i64;
+    assert_eq!(kitty_param(&place, "x="), Some(0), "{place:?}");
+    assert_eq!(kitty_param(&place, "y="), Some(0), "{place:?}");
+    assert_eq!(kitty_param(&place, "w="), Some(960), "{place:?}");
+    let src_h = kitty_param(&place, "h=").expect("the crop's height") as i64;
+    let (cw, ch) = rano::term::graphics::cell_px();
+    let want = (960.0 * (crate::ui::transcript::mermaid::CARD_ROWS * ch) as f64
+        / (card_cols * cw) as f64)
+        .round() as i64;
     assert!(
-        (cols as i64 - want).abs() <= 1,
-        "{cols} columns is not the picture's shape at {rows} rows"
+        (src_h - want).abs() <= 2,
+        "a crop {src_h} px tall on a {card_cols}-column card is not the picture's shape ({want})"
     );
 }
 
-/// A resize places every picture again at the box the frame gives it. A card's box is the capped
-/// one it draws (`cells`), so a width change cannot leave the terminal's image at rano's wider
-/// shape with the card's rows over it.
+/// A diagram that fits the cap is drawn whole at the card's width and carries no footer: the card
+/// only crops what it cannot hold.
+#[test]
+fn a_short_mermaid_card_is_whole_and_carries_no_footer() {
+    let mut a = app_with_reply("answer\n```mermaid\ngraph LR\nA-->B\n```\n");
+    a.set_proto(rano::term::Proto::Kitty);
+    let _ = a.screen(200, 60);
+    configure(&mut a);
+    a.mermaid.reader = Some(Arc::new(|_| Ok(png_bytes(960, 200))));
+    settle(&mut a);
+    let screen = a.screen(200, 60);
+    let card_cols = crate::ui::transcript::mermaid::card_width(a.cfg.width);
+    let drawn = placeholder_rows(&screen);
+    let want_rows = (card_cols * 200).div_ceil(960 * 2);
+    assert_eq!(drawn.len() as u32, want_rows, "{}", screen.join("\n"));
+    assert!(
+        !screen
+            .join("\n")
+            .contains(crate::ui::transcript::mermaid::MORE),
+        "a card that holds the picture says nothing is cut: {}",
+        screen.join("\n")
+    );
+    let place = placement_of(&a.take_image_uploads());
+    assert_eq!(kitty_param(&place, "c="), Some(card_cols), "{place:?}");
+    assert_eq!(kitty_param(&place, "r="), Some(want_rows), "{place:?}");
+    assert!(
+        !place.contains("w=") && !place.contains("h="),
+        "a whole picture is not cropped: {place:?}"
+    );
+}
+
+/// A resize places every picture again at the box the frame gives it. A card's box is the
+/// transcript's width and the capped height it draws (`card`), so a width change cannot leave the
+/// terminal's image at another shape with the card's rows over it.
 #[test]
 fn a_resize_places_a_mermaid_card_in_the_box_it_draws() {
-    let mut a = app_with_reply("answer\n```mermaid\ngraph TD\nA-->B\n```\n");
+    let mut a = app_with_reply("answer\n```mermaid\ngraph LR\nA-->B\n```\n");
     a.set_proto(rano::term::Proto::Kitty);
-    let _ = a.screen(200, 40);
+    let _ = a.screen(200, 60);
     configure(&mut a);
     a.mermaid.reader = Some(Arc::new(|_| Ok(png_bytes(960, 2658))));
     settle(&mut a);
-    let _ = a.screen(200, 40);
+    let _ = a.screen(200, 60);
     let _ = a.take_image_uploads();
-    // A narrower frame: another picture box, so the upload pass places the card again.
-    let screen = a.screen(120, 40);
+    // A narrower frame: another card width, so the upload pass places the card again.
+    let screen = a.screen(120, 60);
     let rows = placeholder_rows(&screen);
     assert!(!rows.is_empty(), "{}", screen.join("\n"));
+    let card_cols = crate::ui::transcript::mermaid::card_width(a.cfg.width);
+    for y in &rows {
+        assert_eq!(
+            screen[*y].matches(PLACEHOLDER).count() as u32,
+            card_cols,
+            "the row at {y} was not drawn at the card's new width"
+        );
+    }
     let place = placement_of(&a.take_image_uploads());
     assert_eq!(
         kitty_param(&place, "r="),
         Some(rows.len() as u32),
         "the row re-placed at another shape than it draws: {place:?}"
     );
+    assert_eq!(
+        kitty_param(&place, "c="),
+        Some(card_cols),
+        "the card was not re-placed at the frame's width: {place:?}"
+    );
     assert_eq!(rows.len() as u32, crate::ui::transcript::mermaid::CARD_ROWS);
+}
+
+/// What a frame's uploads tell the terminal, one string per upload, DCS wrappers taken off.
+fn told_uploads(a: &mut App) -> Vec<String> {
+    a.take_image_uploads()
+        .iter()
+        .map(|u| unwrap_dcs(u))
+        .collect()
+}
+
+/// The last `a=p,` placement among a frame's uploads, its control data as the terminal reads it.
+fn last_placement(told: &[String]) -> Option<String> {
+    told.iter()
+        .flat_map(|u| u.split('\x1b'))
+        .filter(|c| c.starts_with("_Ga=p,"))
+        .map(|c| c.split(';').next().unwrap_or(c).to_string())
+        .next_back()
+}
+
+/// A tall diagram opens in the picture viewer whole: the pane's full width and the rows its shape
+/// takes, taller than the pane - which the popup scrolls, cropping the placement to the slice on
+/// the screen instead of shrinking the picture into the box.
+#[test]
+fn a_tall_mermaid_card_opens_whole_in_a_viewer_that_scrolls() {
+    let mut a = app_with_reply("answer\n```mermaid\ngraph LR\nA-->B\n```\n");
+    with_pictures(&mut a);
+    configure(&mut a);
+    a.mermaid.reader = Some(Arc::new(|_| Ok(png_bytes(960, 2658))));
+    settle(&mut a);
+    let row = card_header_row(&mut a);
+    let _ = a.take_image_uploads();
+    let _ = a.key(Key::Click {
+        x: 10,
+        y: row as u16,
+    });
+    let screen = a.screen(100, 40);
+    let first = last_placement(&told_uploads(&mut a)).expect("the viewer placed the picture");
+    assert!(
+        !first.contains("U=1"),
+        "a box past the row table is placed at the cursor: {first:?}"
+    );
+    assert!(
+        a.take_picture_caret(),
+        "the caret belongs back where the frame parked it"
+    );
+    let pane_cols = a.cfg.width - 4;
+    let natural = (pane_cols as u64 * 2658).div_ceil(960 * 2) as u32;
+    assert!(
+        natural > rano::term::graphics::IMAGE_MAX_ROWS,
+        "the fixture must be past the placeholder table: {natural} rows"
+    );
+    assert_eq!(
+        kitty_param(&first, "c="),
+        Some(pane_cols as u32),
+        "the whole view is the pane's full width, not the picture's fit: {first:?}"
+    );
+    let visible = kitty_param(&first, "r=").expect("r=");
+    assert!(
+        visible < natural,
+        "the box is the pane's rows ({visible}) of the diagram's {natural}"
+    );
+    assert_eq!(kitty_param(&first, "x="), Some(0), "{first:?}");
+    assert_eq!(kitty_param(&first, "y="), Some(0), "{first:?}");
+    assert_eq!(kitty_param(&first, "w="), Some(960), "{first:?}");
+    let want_h = (2658.0 * visible as f64 / natural as f64).ceil() as u32;
+    assert_eq!(
+        kitty_param(&first, "h="),
+        Some(want_h),
+        "the top {visible} rows of the picture, in its own pixels: {first:?}"
+    );
+    // The edge names the keys that read a diagram taller than the pane, and the source door.
+    let edge = screen
+        .iter()
+        .find(|l| l.contains('╰'))
+        .cloned()
+        .expect("the popup's bottom edge");
+    assert!(edge.contains("pgup/pgdn"), "{edge}");
+    assert!(edge.contains("s source"), "{edge}");
+    // Scrolling one row writes the placement again, cropped one row further down.
+    a.key(Key::Down);
+    let _ = a.screen(100, 40);
+    let second = last_placement(&told_uploads(&mut a)).expect("the scrolled placement");
+    assert_eq!(
+        kitty_param(&second, "y="),
+        Some(2658 / natural),
+        "the crop follows the scroll: {second:?}"
+    );
+    assert_eq!(kitty_param(&second, "r="), Some(visible), "{second:?}");
+    assert_eq!(
+        kitty_param(&second, "c="),
+        Some(pane_cols as u32),
+        "{second:?}"
+    );
+}
+
+// --- a tall diagram drawn left to right --------------------------------------------------------
+
+/// A `flowchart TD` that came back taller than twice its width is asked for left to right: the
+/// LR drawing is the one the card can show whole and at its width, and the tall first render is
+/// freed once it is replaced.
+#[test]
+fn a_tall_flowchart_is_rendered_left_to_right() {
+    let mut a = app_with_reply("answer\n```mermaid\nflowchart TD\nA-->B\n```\n");
+    with_pictures(&mut a);
+    configure(&mut a);
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let log = seen.clone();
+    a.mermaid.reader = Some(Arc::new(move |req| {
+        log.lock().unwrap().push(req.source.clone());
+        if req.source.contains(" LR") {
+            Ok(png_bytes(1600, 400))
+        } else {
+            Ok(png_bytes(960, 2658))
+        }
+    }));
+    settle(&mut a);
+    let calls = seen.lock().unwrap().clone();
+    assert_eq!(
+        calls,
+        vec![
+            "flowchart TD\nA-->B".to_string(),
+            "flowchart LR\nA-->B".to_string()
+        ],
+        "the tall drawing is asked for left to right"
+    );
+    let held = a.mermaid.held("s.0", 0).expect("a picture");
+    assert_eq!(
+        held.px,
+        (1600, 400),
+        "the LR drawing replaced the tall one, so the card shows the whole diagram"
+    );
+    let want_id = rano::term::graphics::image_id(&format!(
+        "mermaid:{}",
+        cache_key("flowchart LR\nA-->B", "dark", width_px(a.cfg.width))
+    ));
+    assert_eq!(held.id, want_id, "the LR drawing under its own id");
+    // The card is the wide drawing at the transcript's width, with nothing cut off.
+    let screen = a.screen(100, 30);
+    let joined = screen.join("\n");
+    assert!(joined.contains("1600×400"), "{joined}");
+    assert!(
+        !joined.contains(crate::ui::transcript::mermaid::MORE),
+        "the whole diagram fits the card: {joined}"
+    );
+    // The upload went out once under the LR id, and the tall picture's bytes were freed.
+    let uploads = a.take_image_uploads();
+    let tall_id = rano::term::graphics::image_id(&format!(
+        "mermaid:{}",
+        cache_key("flowchart TD\nA-->B", "dark", width_px(a.cfg.width))
+    ));
+    assert!(
+        uploads.iter().any(|u| {
+            let s = unwrap_dcs(u);
+            s.contains(&format!("a=t,f=100,i={want_id},"))
+        }),
+        "the LR picture was not uploaded"
+    );
+    assert!(
+        uploads.iter().any(|u| {
+            let s = unwrap_dcs(u);
+            s.contains(&format!("a=d,d=I,i={tall_id},"))
+        }),
+        "the replaced tall picture was left in the terminal's memory"
+    );
+}
+
+/// A wide drawing is not turned: LR is for a diagram whose aspect is under a half.
+#[test]
+fn a_wide_flowchart_is_not_asked_to_turn() {
+    let mut a = app_with_reply("```mermaid\nflowchart TD\nA-->B\n```\n");
+    with_pictures(&mut a);
+    configure(&mut a);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let log = seen.clone();
+    a.mermaid.reader = Some(Arc::new(move |req| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        log.lock().unwrap().push(req.source.clone());
+        Ok(png_bytes(1600, 400))
+    }));
+    settle(&mut a);
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "{seen:?}");
+    assert_eq!(a.mermaid.held("s.0", 0).map(|h| h.px), Some((1600, 400)));
+}
+
+/// A tall drawing whose type is not a flowchart is not rewritten: there is no left-to-right form of
+/// a sequence diagram, and a wrong diagram is worse than a tall one.
+#[test]
+fn a_tall_diagram_that_is_not_a_flowchart_is_not_rewritten() {
+    let mut a = app_with_reply("```mermaid\nsequenceDiagram\nA->>B: hi\n```\n");
+    with_pictures(&mut a);
+    configure(&mut a);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let log = seen.clone();
+    a.mermaid.reader = Some(Arc::new(move |req| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        log.lock().unwrap().push(req.source.clone());
+        Ok(png_bytes(960, 2658))
+    }));
+    settle(&mut a);
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "{seen:?}");
+    assert_eq!(a.mermaid.held("s.0", 0).map(|h| h.px), Some((960, 2658)));
+}
+
+/// A redraw that failed leaves the picture the card already had: the diagram is drawn the way the
+/// first render drew it, and no reason line stands where a picture is.
+#[test]
+fn a_failed_lr_redraw_keeps_the_tall_picture() {
+    let mut a = app_with_reply("```mermaid\nflowchart TD\nA-->B\n```\n");
+    with_pictures(&mut a);
+    configure(&mut a);
+    a.mermaid.reader = Some(Arc::new(|req| {
+        if req.source.contains(" LR") {
+            Err("renderer: the redraw failed".to_string())
+        } else {
+            Ok(png_bytes(960, 2658))
+        }
+    }));
+    settle(&mut a);
+    assert_eq!(
+        a.mermaid.held("s.0", 0).map(|h| h.px),
+        Some((960, 2658)),
+        "the tall picture stands"
+    );
+    let joined = a.screen(100, 48).join("\n");
+    assert!(joined.contains("960×2658"), "{joined}");
+    assert!(
+        !joined.contains("the redraw failed"),
+        "a failed redraw is not a reason on the card: {joined}"
+    );
+}
+
+/// The rewrite itself: only a top-down flowchart header, in place, everything else the same.
+#[test]
+fn swap_tall_source_rewrites_only_a_top_down_flowchart_header() {
+    use crate::app::mermaid::swap_tall_source;
+    assert_eq!(
+        swap_tall_source("flowchart TD\nA-->B").as_deref(),
+        Some("flowchart LR\nA-->B")
+    );
+    assert_eq!(
+        swap_tall_source("graph TB\nA-->B\n").as_deref(),
+        Some("graph LR\nA-->B\n")
+    );
+    assert_eq!(
+        swap_tall_source("flowchart TD;\nA-->B").as_deref(),
+        Some("flowchart LR;\nA-->B")
+    );
+    assert_eq!(
+        swap_tall_source("%%{init: {'theme':'dark'}}%%\nflowchart TD\nA-->B").as_deref(),
+        Some("%%{init: {'theme':'dark'}}%%\nflowchart LR\nA-->B")
+    );
+    assert_eq!(
+        swap_tall_source("---\nconfig: x\n---\nflowchart TB\nA-->B").as_deref(),
+        Some("---\nconfig: x\n---\nflowchart LR\nA-->B")
+    );
+    assert_eq!(
+        swap_tall_source("  flowchart TD %% a comment\nA").as_deref(),
+        Some("  flowchart LR %% a comment\nA")
+    );
+    assert_eq!(swap_tall_source("flowchart LR\nA-->B"), None);
+    assert_eq!(swap_tall_source("graph RL\nA-->B"), None);
+    assert_eq!(swap_tall_source("sequenceDiagram\nA->>B: hi"), None);
+    assert_eq!(swap_tall_source("classDiagram\nclass A"), None);
+    assert_eq!(swap_tall_source("flowchart TDX\nA-->B"), None);
+    assert_eq!(swap_tall_source("flowchart TD an extra word\nA"), None);
+    assert_eq!(swap_tall_source("A-->B\nflowchart TD"), None);
+    assert_eq!(
+        swap_tall_source("---\nno closing fence\nflowchart TD"),
+        None
+    );
 }
 
 impl App {

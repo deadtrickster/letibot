@@ -265,6 +265,8 @@ fn picture_viewer(a: &mut App) -> (usize, usize) {
         media_type: "image/png".into(),
         px: (Some(320), Some(200)),
         bytes: png.len(),
+        source: None,
+        whole: false,
     });
     (100, 30)
 }

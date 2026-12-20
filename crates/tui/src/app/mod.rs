@@ -535,9 +535,9 @@ pub struct App {
     /// Images already in the terminal's memory, by id (see `render::image_id`), and how many
     /// rows of `items` have been looked at for new ones.
     pub(crate) images_sent: std::collections::HashMap<u32, (Option<u32>, Option<u32>)>,
-    /// The image box the placements were last sent for. A frame at another width re-sends every
-    /// placement at the new size.
-    pub(crate) images_box: u32,
+    /// The image box, and the transcript width a mermaid card takes, the placements were last
+    /// sent for. A frame at another width re-sends every placement at the new size.
+    pub(crate) images_box: (u32, u32),
     pub(crate) images_scanned: usize,
     /// Upload bytes for the head to write before the next frame (kitty graphics).
     pub(crate) image_uploads: Vec<Vec<u8>>,
@@ -557,10 +557,11 @@ pub struct App {
     /// Whether the head has asked this terminal for that. Once per protocol: the answer is not a
     /// thing the window's size changes, and a question is a write to the glass.
     pub(crate) cell_asked: bool,
-    /// The viewer's picture when it is placed AT THE CURSOR rather than on placeholders: the box
-    /// and the screen cell it was placed at, so a frame that moved either says something and a
-    /// frame that moved neither says nothing. See [`App::sync_picture_fixed`].
-    pub(crate) picture_fixed: Option<((u32, u32), (usize, usize))>,
+    /// The viewer's picture when it is placed AT THE CURSOR rather than on placeholders: the box,
+    /// the screen cell it was placed at and the source rectangle it shows, so a frame that moved
+    /// any of them says something and a frame that moved none says nothing. See
+    /// [`App::sync_picture_fixed`].
+    pub(crate) picture_fixed: Option<diff_popup::PictureFix>,
     /// Set when a placement written at the cursor is among the bytes the head is about to write:
     /// the caret belongs back where the frame put it, which only the head knows after the frame is
     /// built. [`App::take_picture_caret`] is the one look at it.
@@ -1733,7 +1734,7 @@ impl App {
             attention: None,
             clipboard_out: None,
             images_sent: std::collections::HashMap::new(),
-            images_box: 0,
+            images_box: (0, 0),
             images_scanned: 0,
             image_uploads: Vec::new(),
             proto: rano::term::Proto::None,

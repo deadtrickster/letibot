@@ -920,6 +920,8 @@ fn a_rooms_picture_goes_back_to_its_row_too() {
         media_type: "image/png".into(),
         px: (Some(320), Some(200)),
         bytes: 1,
+        source: None,
+        whole: false,
     });
     let _ = a.screen(w, h);
     let told = words(&mut a);
@@ -953,6 +955,8 @@ fn a_picture_no_row_draws_is_freed_when_the_viewer_closes() {
         media_type: "image/png".into(),
         px: (Some(320), Some(200)),
         bytes: 1,
+        source: None,
+        whole: false,
     });
     let _ = a.screen(w, h);
     let _ = words(&mut a);

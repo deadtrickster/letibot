@@ -202,6 +202,8 @@ impl App {
             media_type,
             px: r.px,
             bytes: r.bytes,
+            source: None,
+            whole: false,
         });
         // After the popup is open, because opening one closes the last and closing gives back what
         // that view held - this picture's bytes are not the previous view's to free. The box is the
@@ -357,6 +359,48 @@ impl App {
         let c = ((rows as u64 * ch as u64 * w as u64) / (h as u64 * cw as u64))
             .clamp(1, cols as u64) as u32;
         (c, rows)
+    }
+
+    /// The pane's full width at the picture's own shape: every column of the pane and the rows
+    /// that width takes in the terminal's cell, NOT cut to the pane's height - what the `whole`
+    /// view scrolls, so a tall diagram is read at its width instead of shrunk into the box.
+    pub(crate) fn natural_cells(
+        px: (Option<u32>, Option<u32>),
+        cols: usize,
+        cell: Option<(u32, u32)>,
+    ) -> (u32, u32) {
+        if cols == 0 {
+            return (0, 0);
+        }
+        let cols = cols as u32;
+        let (cw, ch) = cell.unwrap_or((1, 2));
+        let (Some(w), Some(h)) = (px.0.filter(|w| *w > 0), px.1.filter(|h| *h > 0)) else {
+            return (cols, (cols * 3 / 10).max(1));
+        };
+        let r = ((cols as u64 * cw as u64 * h as u64).div_ceil(w as u64 * ch as u64)) as u32;
+        (cols, r.max(1))
+    }
+
+    /// The source rectangle `(x, y, w, h)` in the picture's pixels that fills a box showing rows
+    /// `scroll..scroll + visible` of a picture laid out over `rows` rows: the whole picture is
+    /// nothing to crop, and the rest is the slice the scrolled view has on the screen.
+    pub(crate) fn picture_crop(
+        px: (Option<u32>, Option<u32>),
+        rows: usize,
+        scroll: usize,
+        visible: usize,
+    ) -> Option<(u32, u32, u32, u32)> {
+        let (Some(w), Some(h)) = (px.0.filter(|w| *w > 0), px.1.filter(|h| *h > 0)) else {
+            return None;
+        };
+        if rows == 0 || visible == 0 || (scroll == 0 && visible >= rows) {
+            return None;
+        }
+        let visible = visible.min(rows.saturating_sub(scroll));
+        let y = (h as u64 * scroll as u64 / rows as u64) as u32;
+        let hh = ((h as u64 * visible as u64).div_ceil(rows as u64) as u32)
+            .clamp(1, h.saturating_sub(y).max(1));
+        Some((0, y, w, hh))
     }
 
     /// The picture at one pixel of the screen per pixel of the image - what `n` asks for, since a

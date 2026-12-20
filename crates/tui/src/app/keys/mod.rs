@@ -95,7 +95,7 @@ impl App {
             // version of which one, which is the newest picture the last frame drew. Guarded to the state where
             // nothing else wants Enter - a card in the chrome is in front of the conversation, and Enter there is
             // the card's answer, not a pane opened over a question the operator is being asked. A mermaid
-            // card is the same door: the newest card of the two on the screen opens, picture or raw source.
+            // card is the same door: the newest card of the two on the screen opens, picture or diagram.
             Key::Enter
                 if self.editor.text().trim().is_empty()
                     && self.diff_popup.is_none()
