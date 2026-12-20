@@ -408,9 +408,9 @@ impl App {
         let (cols, rows) = rano::term::graphics::image_cells(px.0, px.1, box_cols);
         self.images_sent.insert(id, px);
         let upload = rano::term::graphics::image_upload(id, b64);
-        self.image_uploads.push(self.proto.wrap(&upload));
+        self.image_uploads.push(self.wrap_picture(&upload));
         let place = rano::term::graphics::image_place(id, cols, rows);
-        self.image_uploads.push(self.proto.wrap(&place));
+        self.image_uploads.push(self.wrap_picture(&place));
     }
 
     /// Start a render for a card the reader can actually see whose page this head does not hold. Only

@@ -61,6 +61,14 @@ impl App {
         self.invalidate_history();
     }
 
+    /// One kitty sequence as this terminal must receive it: each sequence in a DCS wrapper of its
+    /// own, never a whole upload in one. tmux drops a passthrough DCS past its 1 MiB input buffer,
+    /// so a picture wrapped whole arrives as nothing at all — silently, with its placeholder rows
+    /// drawn over an image the terminal never got.
+    pub(crate) fn wrap_picture(&self, seq: &[u8]) -> Vec<u8> {
+        self.proto.wrap_stream(seq)
+    }
+
     /// The pictures among the conversation rows on this window, as `(screen row, picture)`; the
     /// sibling of `file_rows_in`. A thumbnail is the LAST `rows` lines of its row's span, and the
     /// arithmetic is the renderer's own, because a box measured otherwise is not what was drawn.

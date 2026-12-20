@@ -294,13 +294,13 @@ impl App {
                 let Some((cols, rows)) = self.thumbnail_cells(id) else {
                     continue;
                 };
-                // Wrapped for the multiplexer at the one place every upload passes through: inside
-                // tmux a kitty sequence crosses only as a DCS payload with its escapes doubled,
-                // and an unwrapped one is swallowed with nothing said.
+                // Wrapped for the multiplexer at the one place every upload passes through
+                // (`wrap_picture`): inside tmux a kitty sequence crosses only as a DCS payload with
+                // its escapes doubled, and an unwrapped one is swallowed with nothing said.
                 let upload = rano::term::graphics::image_upload(id, &b64);
-                self.image_uploads.push(self.proto.wrap(&upload));
+                self.image_uploads.push(self.wrap_picture(&upload));
                 let place = rano::term::graphics::image_place(id, cols, rows);
-                self.image_uploads.push(self.proto.wrap(&place));
+                self.image_uploads.push(self.wrap_picture(&place));
             }
         }
     }
@@ -310,11 +310,11 @@ impl App {
     /// resize that places it again and by the viewer that hands it back.
     pub(crate) fn thumbnail_cells(&self, id: u32) -> Option<(u32, u32)> {
         let (w, h) = *self.images_sent.get(&id)?;
-        Some(rano::term::graphics::image_cells(
-            w,
-            h,
-            rano::term::graphics::image_box(self.cfg.width),
-        ))
+        let box_cols = rano::term::graphics::image_box(self.cfg.width);
+        if let Some(px) = self.mermaid.picture_px(id) {
+            return Some(crate::ui::transcript::mermaid::cells(px, box_cols));
+        }
+        Some(rano::term::graphics::image_cells(w, h, box_cols))
     }
 
     /// A PNG a reply named, read by the head: absolute, `~/`, or relative to the session's

@@ -262,14 +262,8 @@ impl App {
             let px_in = ((px.0 > 0).then_some(px.0), (px.1 > 0).then_some(px.1));
             let (cols, rows) = rano::term::graphics::image_cells(px_in.0, px_in.1, box_cols);
             let b64 = letibot_transcript::media::encode_base64(&bytes);
-            uploads.push(
-                self.proto
-                    .wrap(&rano::term::graphics::image_upload(id, &b64)),
-            );
-            uploads.push(
-                self.proto
-                    .wrap(&rano::term::graphics::image_place(id, cols, rows)),
-            );
+            uploads.push(self.wrap_picture(&rano::term::graphics::image_upload(id, &b64)));
+            uploads.push(self.wrap_picture(&rano::term::graphics::image_place(id, cols, rows)));
         }
         self.media.held.insert(
             blob.to_string(),

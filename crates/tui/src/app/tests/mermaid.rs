@@ -463,6 +463,273 @@ fn copy_always_yields_the_mermaid_source() {
     );
 }
 
+// --- the same picture under tmux: byte-for-byte as a path that works there ----------
+
+/// tmux's input buffer: a passthrough DCS past this is dropped whole, with nothing said. A
+/// picture whose base64 runs past it never reaches the terminal at all - the placeholder rows are
+/// ordinary text and are drawn anyway, so the card is a blank rectangle.
+const TMUX_DCS_MAX: usize = 1024 * 1024;
+
+/// The DCS units in `bytes`, as tmux's parser sees them: each `\x1bPtmux;` to the ST that closes
+/// it, with a doubled ESC inside an escaped ESC and not the end of the sequence.
+fn dcs_units(bytes: &[u8]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        assert!(
+            bytes[i..].starts_with(b"\x1bPtmux;"),
+            "not the wrapped form at {i}: {:?}",
+            String::from_utf8_lossy(&bytes[i..(i + 40).min(bytes.len())])
+        );
+        i += b"\x1bPtmux;".len();
+        let start = i;
+        loop {
+            assert!(i < bytes.len(), "an unterminated DCS wrapper");
+            if bytes[i] == 0x1b {
+                if bytes.get(i + 1) == Some(&0x1b) {
+                    i += 2;
+                    continue;
+                }
+                assert_eq!(bytes.get(i + 1), Some(&b'\\'), "ST is what closes a DCS");
+                out.push(bytes[start..i].to_vec());
+                i += 2;
+                break;
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
+/// The integer value of `key=` in a kitty command's control data.
+fn kitty_param(cmd: &str, key: &str) -> Option<u32> {
+    cmd.split(&[';', ','][..])
+        .find_map(|f| f.strip_prefix(key).and_then(|v| v.parse().ok()))
+}
+
+/// The `a=p` placement command's control part, from one upload.
+fn placement_of(uploads: &[Vec<u8>]) -> String {
+    uploads
+        .iter()
+        .map(|u| unwrap_dcs(u))
+        .find(|u| u.contains("a=p,"))
+        .expect("a placement went out")
+}
+
+/// The id the placeholder rows name in their foreground colour: 24 bits, as the protocol reads
+/// them. A row without one is not a picture's row.
+fn placeholder_id(row: &str) -> Option<u32> {
+    let at = row.find("\x1b[38;2;")?;
+    let rest = &row[at + "\x1b[38;2;".len()..];
+    let nums: Vec<u32> = rest
+        .split('m')
+        .next()?
+        .split(';')
+        .filter_map(|n| n.parse().ok())
+        .collect();
+    (nums.len() == 3).then(|| (nums[0] << 16) | (nums[1] << 8) | nums[2])
+}
+
+/// The kitty stream inside the wrappers, as the terminal sees it: each ESC un-doubled and each
+/// DCS header taken off.
+fn unwrap_dcs(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .replace("\x1b\x1b", "\x1b")
+        .replace("\x1bPtmux;", "")
+}
+
+/// One kitty upload's base64 chunks, as `(control, data)` pairs: the first carries the header,
+/// the rest continue it, and every one but the last says `m=1`.
+fn upload_chunks(bytes: &[u8]) -> Vec<(String, String)> {
+    unwrap_dcs(bytes)
+        .split("\x1b\\")
+        .filter_map(|seq| {
+            let body = seq.strip_prefix("\x1b_G")?;
+            let (ctl, data) = body.split_once(';')?;
+            Some((ctl.to_string(), data.to_string()))
+        })
+        .collect()
+}
+
+/// Every DCS the head wraps for tmux carries ONE kitty sequence. tmux forwards each DCS as a
+/// unit and drops one past its input buffer, so a whole multi-megabyte upload in one wrapper is
+/// a card drawn as placeholder rows over an image the terminal never received.
+#[test]
+fn behind_tmux_each_uploaded_chunk_is_its_own_dcs() {
+    let mut a = app_with_reply("answer\n```mermaid\ngraph TD\nA-->B\n```\n");
+    a.set_proto(rano::term::Proto::KittyPassthrough);
+    let _ = a.screen(200, 40);
+    configure(&mut a);
+    // 120x80 of the uncompressed fixture is tens of KB of PNG: several 4096-byte chunks.
+    a.mermaid.reader = Some(Arc::new(|_| Ok(png_bytes(120, 80))));
+    settle(&mut a);
+    let _ = a.screen(200, 40);
+    let uploads = a.take_image_uploads();
+    assert_eq!(uploads.len(), 2, "an upload and a placement");
+    let b64 = letibot_transcript::media::encode_base64(&png_bytes(120, 80));
+    let chunks = b64.len().div_ceil(4096);
+    assert!(chunks > 1, "the fixture must need several chunks: {chunks}");
+    for stream in &uploads {
+        for unit in dcs_units(stream) {
+            assert!(
+                unit.len() < TMUX_DCS_MAX,
+                "a DCS of {} bytes is past tmux's input buffer and is dropped whole",
+                unit.len()
+            );
+            let apcs = unwrap_dcs(&unit).matches("\x1b_G").count();
+            assert_eq!(
+                apcs,
+                1,
+                "one kitty sequence per DCS, {} in one of {} bytes",
+                apcs,
+                unit.len()
+            );
+        }
+    }
+    // And the upload itself is still the whole picture: every chunk present, `m=1` but the last.
+    let parts = upload_chunks(&uploads[0]);
+    assert_eq!(parts.len(), chunks, "every chunk went out");
+    for (k, (ctl, _)) in parts.iter().enumerate() {
+        let more = kitty_param(ctl, "m=");
+        assert_eq!(
+            more,
+            Some(u32::from(k + 1 < chunks)),
+            "chunk {k} of {chunks}: {ctl:?}"
+        );
+        if k == 0 {
+            assert!(ctl.starts_with("a=t,f=100,i="), "the header: {ctl:?}");
+        }
+    }
+}
+
+/// The picture a mermaid card draws under tmux is the same picture a direct kitty terminal gets:
+/// the placeholder rows and the placement agree on the id, the box and the grid, and nothing the
+/// terminal needs is missing. The id rides a 24-bit colour, so a hash wider than that is an image
+/// the terminal can never match.
+#[test]
+fn the_mermaid_card_puts_its_placeholders_and_its_placement_in_one_box() {
+    let mut a = app_with_reply("answer\n```mermaid\ngraph TD\nA-->B\n```\n");
+    a.set_proto(rano::term::Proto::KittyPassthrough);
+    let _ = a.screen(200, 40);
+    configure(&mut a);
+    a.mermaid.reader = Some(Arc::new(|_| Ok(png_bytes(960, 2658))));
+    settle(&mut a);
+    let screen = a.screen(200, 40);
+    let uploads = a.take_image_uploads();
+    let place = placement_of(&uploads);
+    assert!(place.contains("U=1"), "a virtual placement: {place:?}");
+    let (id, cols, rows) = (
+        kitty_param(&place, "i=").expect("the id"),
+        kitty_param(&place, "c=").expect("the columns"),
+        kitty_param(&place, "r=").expect("the rows"),
+    );
+    assert!(id > 0 && id <= 0x00ff_ffff, "a 24-bit id, got {id:#x}");
+    assert_eq!(kitty_param(&place, "p="), Some(1), "the placement id");
+    // The upload goes out under the same id, in 4096-byte chunks.
+    let first = upload_chunks(&uploads[0])
+        .into_iter()
+        .next()
+        .expect("a transmission");
+    assert_eq!(kitty_param(&first.0, "i="), Some(id), "{:?}", first.0);
+    // The rows are the grid the placement names: the rows the frame drew, each carrying its own
+    // row diacritic, the first cell of each also naming column 0, and the id in the foreground.
+    let drawn: Vec<&String> = screen.iter().filter(|l| l.contains(PLACEHOLDER)).collect();
+    assert_eq!(
+        drawn.len() as u32,
+        rows,
+        "one placeholder row per row asked for"
+    );
+    let diacritics = [
+        '\u{0305}', '\u{030D}', '\u{030E}', '\u{0310}', '\u{0312}', '\u{033D}', '\u{033E}',
+        '\u{033F}', '\u{0346}', '\u{034A}', '\u{034B}', '\u{034C}', '\u{0350}', '\u{0351}',
+        '\u{0352}', '\u{0357}', '\u{035B}', '\u{0363}', '\u{0364}', '\u{0365}', '\u{0366}',
+        '\u{0367}', '\u{0368}', '\u{0369}', '\u{036A}', '\u{036B}', '\u{036C}', '\u{036D}',
+        '\u{036E}', '\u{036F}',
+    ];
+    for (r, row) in drawn.iter().enumerate() {
+        assert_eq!(placeholder_id(row), Some(id), "row {r} names the id");
+        let cells: Vec<char> = row.chars().skip_while(|c| *c != PLACEHOLDER).collect();
+        assert_eq!(
+            cells[0], PLACEHOLDER,
+            "a row is placeholders from its first cell"
+        );
+        assert_eq!(cells[1], diacritics[r], "row {r} names its row");
+        assert_eq!(cells[2], diacritics[0], "row {r} starts at column 0");
+        assert_eq!(
+            row.matches(PLACEHOLDER).count() as u32,
+            cols,
+            "row {r} is as wide as the placement"
+        );
+    }
+    // The id also rides the placement id in the underline colour, which is how a terminal with
+    // two placements picks the right one.
+    assert!(drawn[0].contains("\x1b[58;2;0;0;1m"), "the placement id");
+}
+
+/// A 2658-pixel-tall diagram is a screenful of transcript: the card keeps its shape in a sensible
+/// block of rows, and the header still names the whole picture so a reader knows what they have.
+#[test]
+fn a_tall_mermaid_picture_is_capped_to_a_card() {
+    let mut a = app_with_reply("answer\n```mermaid\ngraph TD\nA-->B\n```\n");
+    a.set_proto(rano::term::Proto::Kitty);
+    let _ = a.screen(200, 40);
+    configure(&mut a);
+    a.mermaid.reader = Some(Arc::new(|_| Ok(png_bytes(960, 2658))));
+    settle(&mut a);
+    let screen = a.screen(200, 40);
+    let drawn = placeholder_rows(&screen);
+    assert!(!drawn.is_empty(), "{}", screen.join("\n"));
+    assert!(
+        drawn.len() as u32 <= crate::ui::transcript::mermaid::CARD_ROWS,
+        "a card of {} rows is a page, not a card",
+        drawn.len()
+    );
+    let joined = screen.join("\n");
+    assert!(joined.contains("960×2658"), "the size the renderer gave");
+    assert!(
+        joined.contains("click for source"),
+        "the full view is one click"
+    );
+    // The placement is the grid the rows draw, and the box keeps the picture's own shape.
+    let place = placement_of(&a.take_image_uploads());
+    let (cols, rows) = (
+        kitty_param(&place, "c=").expect("c="),
+        kitty_param(&place, "r=").expect("r="),
+    );
+    assert_eq!(rows, drawn.len() as u32, "{place:?}");
+    let want = (rows as f64 * 960.0 * 2.0 / (2658.0 * 1.0)).round() as i64;
+    assert!(
+        (cols as i64 - want).abs() <= 1,
+        "{cols} columns is not the picture's shape at {rows} rows"
+    );
+}
+
+/// A resize places every picture again at the box the frame gives it. A card's box is the capped
+/// one it draws (`cells`), so a width change cannot leave the terminal's image at rano's wider
+/// shape with the card's rows over it.
+#[test]
+fn a_resize_places_a_mermaid_card_in_the_box_it_draws() {
+    let mut a = app_with_reply("answer\n```mermaid\ngraph TD\nA-->B\n```\n");
+    a.set_proto(rano::term::Proto::Kitty);
+    let _ = a.screen(200, 40);
+    configure(&mut a);
+    a.mermaid.reader = Some(Arc::new(|_| Ok(png_bytes(960, 2658))));
+    settle(&mut a);
+    let _ = a.screen(200, 40);
+    let _ = a.take_image_uploads();
+    // A narrower frame: another picture box, so the upload pass places the card again.
+    let screen = a.screen(120, 40);
+    let rows = placeholder_rows(&screen);
+    assert!(!rows.is_empty(), "{}", screen.join("\n"));
+    let place = placement_of(&a.take_image_uploads());
+    assert_eq!(
+        kitty_param(&place, "r="),
+        Some(rows.len() as u32),
+        "the row re-placed at another shape than it draws: {place:?}"
+    );
+    assert_eq!(rows.len() as u32, crate::ui::transcript::mermaid::CARD_ROWS);
+}
+
 impl App {
     /// Test-only: is this fence's render in flight or already answered either way? The head's own
     /// `mermaid_busy` covers the job and queue; this names the fence the timeout test started.

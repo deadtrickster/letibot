@@ -395,6 +395,16 @@ impl MermaidCards {
         }
     }
 
+    /// The pixels of the picture held under an image id, when a card is drawing it: a resize
+    /// places it again in the card's own box (`ui::transcript::mermaid::cells`), not rano's wider
+    /// one, or the terminal's image and the rows it fills would be two different shapes.
+    pub(crate) fn picture_px(&self, id: u32) -> Option<(u32, u32)> {
+        self.cards.values().find_map(|s| match s {
+            State::Held(h) if h.id == id => Some(h.px),
+            _ => None,
+        })
+    }
+
     /// Record where a draw put a picture card. Called by the drawing side, which is handed a `&`.
     pub(crate) fn place(&self, item_id: &str, index: usize, at: Where) {
         if let Ok(mut drawn) = self.drawn.try_borrow_mut() {
@@ -647,11 +657,11 @@ impl App {
         }
         self.images_sent.insert(id, (Some(px.0), Some(px.1)));
         let box_cols = rano::term::graphics::image_box(self.cfg.width);
-        let (cols, rows) = rano::term::graphics::image_cells(Some(px.0), Some(px.1), box_cols);
+        let (cols, rows) = crate::ui::transcript::mermaid::cells(px, box_cols);
         let upload = rano::term::graphics::image_upload(id, base64);
-        self.image_uploads.push(self.proto.wrap(&upload));
+        self.image_uploads.push(self.wrap_picture(&upload));
         let place = rano::term::graphics::image_place(id, cols, rows);
-        self.image_uploads.push(self.proto.wrap(&place));
+        self.image_uploads.push(self.wrap_picture(&place));
     }
 
     /// The rows of the mermaid picture cards on this window, as `(row of the window, key)`: the

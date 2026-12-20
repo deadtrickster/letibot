@@ -19,6 +19,11 @@ pub(crate) const GLYPH: &str = "◆";
 /// How far the card is set in from the row's own text.
 const INSET: &str = "  ";
 
+/// How many rows a picture card may take on the transcript. A diagram is often a page tall
+/// (2658 px for a long flowchart) and a card that is a screenful is not a card in a conversation:
+/// the picture keeps its shape in this many rows, and the header names the whole size.
+pub(crate) const CARD_ROWS: u32 = 12;
+
 /// What a card's header ends with: the card is a door, and the popup is the raw source.
 pub(crate) const CLICK: &str = "click for source";
 
@@ -229,6 +234,22 @@ pub(crate) fn fences(text: &str) -> Vec<Fence> {
     out
 }
 
+/// The cells a picture card takes for a render of `px` pixels in a box `box_cols` wide: the box
+/// the frame gives it, never taller than [`CARD_ROWS`] and narrowed to keep the picture's shape.
+/// Both the placeholder rows and the placement the terminal is given come from here, so the grid
+/// the frame draws and the box the image is scaled into cannot disagree.
+pub(crate) fn cells(px: (u32, u32), box_cols: u32) -> (u32, u32) {
+    let (cols, rows) = rano::term::graphics::image_cells(Some(px.0), Some(px.1), box_cols);
+    if rows <= CARD_ROWS {
+        return (cols, rows);
+    }
+    let (cw, ch) = rano::term::graphics::cell_px();
+    let w = px.0.max(1) as u64;
+    let h = px.1.max(1) as u64;
+    let narrow = (CARD_ROWS as u64 * w * ch.max(1) as u64).div_ceil(h * cw.max(1) as u64) as u32;
+    (narrow.clamp(1, box_cols), CARD_ROWS)
+}
+
 /// What a fence is drawn as this frame: the picture card, or its source with, when one of the
 /// fallbacks applies, the one line that says why.
 pub(crate) enum Drawn {
@@ -271,8 +292,7 @@ pub(crate) fn draw_fence(
     }
     if let Some(held) = mermaid.held(item_id, fence.index) {
         let box_cols = rano::term::graphics::image_box(cfg.width);
-        let (cols, rows) =
-            rano::term::graphics::image_cells(Some(held.px.0), Some(held.px.1), box_cols);
+        let (cols, rows) = cells(held.px, box_cols);
         let header = header_row(held.px, cfg);
         let mut out = vec![header];
         out.extend(
