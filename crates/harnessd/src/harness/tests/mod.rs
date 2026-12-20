@@ -227,6 +227,8 @@ mod prompt_rides_reingest;
 mod prune;
 mod questions;
 mod recall;
+// `/remote-control` while a turn runs: the busy-slash gate answers it instead of dropping it.
+mod remote_control;
 mod restart_jobs;
 mod restart_notice;
 mod restart_reseat;

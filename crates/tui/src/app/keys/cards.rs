@@ -459,9 +459,14 @@ impl App {
     /// keys. Up/Down still walk the ladder over that line, because emptying the composer must not
     /// be the price of choosing; Enter and the digits keep the guard, since both spend the line.
     pub(crate) fn key_decision(&mut self, k: &Key) -> ControlFlow<Option<Action>> {
-        // Not while a draft card is drawn in front of it: ↑↓ and the digits moved a
-        // ladder the operator could not see.
-        if !self.open.is_empty() && self.todo_draft.is_none() && self.key_ask.is_none() {
+        // Not while a draft card or the head's own leave card is drawn in front of it: ↑↓ and
+        // the digits moved a ladder the operator could not see, and tab is the leave card's slot
+        // (R654).
+        if !self.open.is_empty()
+            && self.todo_draft.is_none()
+            && self.key_ask.is_none()
+            && !self.quit_card
+        {
             let n = card_rows(&self.open[0]);
             // A question's digits are the characters of its answer, so only a permission's rows
             // are answered by number; see the digit arm below.

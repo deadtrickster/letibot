@@ -219,14 +219,17 @@ impl App {
                 .line_with_tail(&tail, w),
                 p,
             );
+        } else if self.quit_card {
+            // Ahead of a decision, because the head's card is drawn ahead of one and owns the keys
+            // while it is up (R654): the bar names the card's own `1/2` and `esc stays`.
+            Some(HintMode::QuitCard)
         } else if !self.open.is_empty() {
             // The decision's own bar - a question's names the way to step away, and
             // a permission's says a row number marks rather than answers. The decision claims
-            // Esc (puts the card away), never Ctrl+C: the second Ctrl+C leaves the head.
+            // Esc (puts the card away), never Ctrl+C: the second Ctrl+C opens the head's own card
+            // over it.
             let editor = self.editor_hint(false, true);
             return crate::ui::render::row(&centred(Some(&editor), &self.deciding_tail(), w), p);
-        } else if self.quit_card {
-            Some(HintMode::QuitCard)
         } else if self.detached() {
             Some(HintMode::Detached)
         } else if self.editor_drawn() {

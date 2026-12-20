@@ -120,6 +120,9 @@ impl Harness {
             Slash::Nag(verb) => self.nag_verb(verb, by),
             Slash::Listen(words) => self.listen_verb(&words),
             Slash::Subagents(want) => self.subagents_cap_verb(want, by),
+            // The gate takes this verb while a turn runs, so without this arm the line was
+            // consumed and dropped: no answer and no exposure mark until the turn ended.
+            Slash::RemoteControl(want) => self.remote_control_verb(want, by),
             Slash::DefaultModel(want) => crate::slash::default_model(want.as_deref(), None),
             Slash::LogLevel { filter, persist } => {
                 crate::slash::log_level(filter.as_deref(), persist)

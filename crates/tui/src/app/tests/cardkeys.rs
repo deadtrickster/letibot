@@ -275,21 +275,43 @@ fn the_prompt_card_put_away_has_a_resident_line_and_alt_a_brings_it_back() {
 
 // ─────────────── the quit card and what it can be answered by ───────────────
 
-/// ctrl-c ctrl-c over a permission card does not open the quit card (whose `1` would answer the
-/// permission); a decision arriving over an open quit card closes it.
+/// R654: ctrl-c twice over a permission card opens the head's own leave card — the one that
+/// offers `leave this head` or `leave and stop the daemon` — and the permission keeps waiting at
+/// the daemon. Esc on the card goes back to it; a decision arriving over an open card closes it.
 #[test]
-fn the_quit_card_never_stands_over_a_decision() {
+fn the_quit_card_stands_over_a_decision_and_a_new_one_closes_it() {
     let mut a = app();
     a.clock(1_000);
     ask(&mut a, 1, testing::requested("r1", "rm"));
     a.key(Key::CtrlC);
     a.key(Key::CtrlC);
-    assert!(!a.quit_card, "not over a decision");
+    assert!(a.quit_card, "the head's own card opens over the decision");
     assert!(
         a.notice
             .as_deref()
             .unwrap_or("")
             .contains("a decision is up")
+    );
+    assert_eq!(a.open[0].req_id, "r1", "the decision keeps waiting");
+    let screen = a.screen(100, 24).join("\n");
+    assert!(screen.contains("leave this head"), "{screen}");
+    assert!(screen.contains("leave and stop the daemon"), "{screen}");
+    assert!(
+        !screen.contains("Allow once"),
+        "the decision is not the card drawn: {screen}"
+    );
+    let bar = a.hint_bar(200);
+    assert!(
+        bar.contains("esc stays") && !bar.contains("ctrl+c again to exit"),
+        "the bar is the card's: {bar}"
+    );
+    // Esc on the card is "staying": the decision card is back in front, still waiting.
+    assert_eq!(a.key(Key::Esc), None);
+    assert!(!a.quit_card && !a.quit);
+    let screen = a.screen(100, 24).join("\n");
+    assert!(
+        screen.contains("Allow once"),
+        "the decision is drawn again: {screen}"
     );
     assert_eq!(a.open[0].req_id, "r1");
 
@@ -304,10 +326,10 @@ fn the_quit_card_never_stands_over_a_decision() {
     assert!(!b.quit);
 }
 
-/// Ctrl-C twice leaves the head even over a card: the decision claims Esc only, and the hint
-/// the composer drew after the first press promised the second would exit.
+/// R654: ctrl-c twice over a board row's question card opens the head's own card; Enter on its
+/// marked row leaves the head, and the decision stays open at the daemon.
 #[test]
-fn ctrl_c_twice_leaves_over_a_waiting_rows_question_card() {
+fn ctrl_c_twice_opens_the_quit_card_over_a_waiting_rows_question_card() {
     let mut a = app();
     a.clock(1_000);
     waiting_board(&mut a);
@@ -318,16 +340,27 @@ fn ctrl_c_twice_leaves_over_a_waiting_rows_question_card() {
     assert!(bar.contains("ctrl+c again to exit"), "{bar}");
     assert_eq!(
         a.key(Key::CtrlC),
-        Some(Action::Quit),
-        "the second press leaves, as the hint said"
+        None,
+        "the second press opens the head's card"
     );
-    assert!(a.should_quit(), "the head is leaving");
-    assert!(!a.quit_card, "the decision leaves directly, without a card");
+    assert!(a.quit_card, "the head's own card is up");
+    assert_eq!(
+        a.open[0].summary, "postgres or sqlite?",
+        "the decision keeps waiting under the card"
+    );
+    assert!(!a.should_quit(), "nothing has left yet");
+    assert_eq!(
+        a.key(Key::Enter),
+        Some(Action::Quit),
+        "enter takes the marked leave row"
+    );
+    assert!(a.should_quit());
 }
 
-/// The question card with the head's Reply… row answers the same way: Ctrl-C twice leaves.
+/// The question card with the head's Reply… row answers the same way: Ctrl-C twice opens the
+/// head's card, whose second row stops the daemon while the question keeps waiting.
 #[test]
-fn ctrl_c_twice_leaves_over_a_question_card_with_a_reply_row() {
+fn ctrl_c_twice_opens_the_quit_card_over_a_question_card_with_a_reply_row() {
     let mut a = app();
     a.clock(1_000);
     ask(
@@ -340,21 +373,49 @@ fn ctrl_c_twice_leaves_over_a_question_card_with_a_reply_row() {
     assert_eq!(a.key(Key::CtrlC), None, "the first press arms");
     let bar = a.hint_bar(200);
     assert!(bar.contains("ctrl+c again to exit"), "{bar}");
-    assert_eq!(a.key(Key::CtrlC), Some(Action::Quit));
-    assert!(a.should_quit());
+    assert_eq!(
+        a.key(Key::CtrlC),
+        None,
+        "the second press opens the head's card"
+    );
+    assert!(a.quit_card);
+    assert_eq!(a.open[0].req_id, "q1", "the question keeps waiting");
+    assert!(!a.should_quit());
+    assert_eq!(
+        a.key(Key::Char('2')),
+        None,
+        "the digit marks the card's second row"
+    );
+    assert_eq!(
+        a.key(Key::Enter),
+        Some(Action::StopDaemon),
+        "stop/restart is the head's own choice"
+    );
 }
 
-/// A permission card is the same: its ladder claims no Ctrl-C, so the pair leaves the head.
+/// A permission card is the same: the pair opens the head's card, and its second row stops the
+/// daemon while the permission keeps waiting.
 #[test]
-fn ctrl_c_twice_leaves_over_a_permission_card() {
+fn ctrl_c_twice_opens_the_quit_card_over_a_permission_card() {
     let mut a = app();
     a.clock(1_000);
     ask(&mut a, 1, testing::requested("r1", "rm"));
     assert_eq!(a.key(Key::CtrlC), None, "the first press arms");
     let bar = a.hint_bar(200);
     assert!(bar.contains("ctrl+c again to exit"), "{bar}");
-    assert_eq!(a.key(Key::CtrlC), Some(Action::Quit));
-    assert!(a.should_quit());
+    assert_eq!(
+        a.key(Key::CtrlC),
+        None,
+        "the second press opens the head's card"
+    );
+    assert!(a.quit_card, "the head's own card is up");
+    assert_eq!(a.open[0].req_id, "r1", "the permission keeps waiting");
+    assert_eq!(a.key(Key::Char('2')), None, "2 marks the stop row");
+    assert_eq!(
+        a.key(Key::Enter),
+        Some(Action::StopDaemon),
+        "the stop/restart choice works"
+    );
 }
 
 /// A card that claims Ctrl-C itself cancels on that key, so the bar does not keep the
@@ -1649,4 +1710,86 @@ fn a_todo_rows_question_card_ends_with_the_same_reply_row() {
             answer: QuestionAnswer::free("duckdb"),
         })
     );
+}
+
+/// R654: with no decision card up, Ctrl-C twice opens the head's OWN card — the one that offers
+/// leaving this head or leaving and stopping the daemon — in every state the operator can be in:
+/// idle, a turn running, after a compaction started, and detached from the daemon. The card's
+/// stop/restart choice answers `Action::StopDaemon`.
+#[test]
+fn ctrl_c_twice_opens_the_heads_card_when_no_card_is_up() {
+    let mut a = app();
+    a.clock(1_000);
+    assert_eq!(a.key(Key::CtrlC), None, "the first press arms");
+    assert!(
+        a.hint_bar(200).contains("ctrl+c again to exit"),
+        "the bar says what the second press does: {}",
+        a.hint_bar(200)
+    );
+    assert_eq!(
+        a.key(Key::CtrlC),
+        None,
+        "the second press opens the card, it does not leave"
+    );
+    assert!(a.quit_card, "the head's own card is up");
+    let screen = a.screen(100, 24).join("\n");
+    assert!(screen.contains("leave this head"), "{screen}");
+    assert!(screen.contains("leave and stop the daemon"), "{screen}");
+    assert_eq!(
+        a.key(Key::Char('2')),
+        None,
+        "the digit marks the second row"
+    );
+    assert_eq!(
+        a.key(Key::Enter),
+        Some(Action::StopDaemon),
+        "the stop/restart choice works"
+    );
+
+    // A turn running is no card: the same pair opens the same card.
+    let mut b = app();
+    b.clock(1_000);
+    b.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+    b.key(Key::CtrlC);
+    b.key(Key::CtrlC);
+    assert!(b.quit_card, "a running turn kept its card");
+    let screen = b.screen(100, 24).join("\n");
+    assert!(screen.contains("leave and stop the daemon"), "{screen}");
+    assert_eq!(
+        b.key(Key::Enter),
+        Some(Action::Quit),
+        "enter leaves the head"
+    );
+
+    // After a compaction started: the status row is busy, the pair still opens the card.
+    let mut c = app();
+    c.clock(1_000);
+    c.session_id = "s".into();
+    c.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::CompactionProgress {
+            half: 1,
+            halves: 2,
+            prompt_tokens: 100,
+            processed: 0,
+            written: 0,
+            unit: "tokens".into(),
+            tail: String::new(),
+            progress: None,
+            model_prompt: None,
+        },
+    )));
+    c.key(Key::CtrlC);
+    c.key(Key::CtrlC);
+    assert!(c.quit_card, "a compaction kept the card");
+    assert!(c.screen(100, 24).join("\n").contains("leave this head"));
+
+    // Detached (the daemon is gone): the way out still shows its choices.
+    let mut d = app();
+    d.clock(1_000);
+    d.link_down("gone");
+    d.key(Key::CtrlC);
+    d.key(Key::CtrlC);
+    assert!(d.quit_card, "a lost link kept the card");
+    assert!(d.screen(100, 24).join("\n").contains("leave this head"));
 }

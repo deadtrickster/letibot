@@ -255,6 +255,13 @@ impl App {
                 (None, None, _) if self.todo_draft.is_some() => {
                     (self.todo_card_lines(w), Vec::new())
                 }
+                // The head's leave card opens over a decision too (R654), and `key_quit_card`
+                // is dispatched ahead of `key_decision`: the slot draws it in front the same
+                // way. The decision stays in `open` and comes back when the card closes.
+                (None, None, _) if self.quit_card => {
+                    card_target = Some(Target::QuitCard);
+                    (self.quit_card_lines(w), Vec::new())
+                }
                 (None, None, Some(d)) => {
                     card_target = Some(Target::Decision);
                     self.decision_card(d, w)
@@ -262,10 +269,6 @@ impl App {
                 // The mode card rides the ask card's slot: a compact card at the bottom with the transcript still
                 // above it. The two are never up at once, since a decision owns the ladder keys, so the card waits
                 // out an ask and comes back.
-                (None, None, None) if self.quit_card => {
-                    card_target = Some(Target::QuitCard);
-                    (self.quit_card_lines(w), Vec::new())
-                }
                 (None, None, None) if self.pick.is_some() => {
                     let (rows, spans) = self.setting_picker_layout(w);
                     // Where the marked value was drawn, for the window below: the model card holds

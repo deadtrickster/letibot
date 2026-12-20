@@ -653,6 +653,47 @@ fn the_queue_verbs_a_person_types_go_to_the_daemon() {
     assert!(!matches!(a.command("queue"), Some(Action::Slash { .. })));
 }
 
+/// `/remote-control [on|off|status]` is the daemon's verb: the head keeps no list of the daemon's
+/// verbs, so every form travels as typed and the daemon answers it, and the list the daemon
+/// publishes is what Tab offers. R654: the operator met a refusal from a head.
+#[test]
+fn remote_control_travels_to_the_daemon_and_is_offered() {
+    let mut a = app();
+    a.session_id = "s1".into();
+    for line in [
+        "remote-control",
+        "remote-control on",
+        "remote-control off",
+        "remote-control status",
+    ] {
+        match a.command(line) {
+            Some(Action::Slash { line: sent }) => assert_eq!(sent, line),
+            other => panic!("`/{line}` did not reach the daemon: {other:?}"),
+        }
+    }
+    assert!(
+        a.notice.as_deref().is_none_or(|n| !n.contains("unknown")),
+        "the head refused a verb it does not keep: {:?}",
+        a.notice
+    );
+
+    // The daemon publishes its verbs (`harnessd/src/slash.rs::VERBS`); Tab offers this one from
+    // that row, never from a head-side list.
+    a.apply(ServerFrame::Settings {
+        rows: vec![letibot_sessionlog::protocol::SettingRow {
+            key: letibot_sessionlog::protocol::DAEMON_VERBS_KEY.into(),
+            value: "remote-control,models".into(),
+            source: "default".into(),
+            editable: String::new(),
+            choices: Vec::new(),
+            tools: Vec::new(),
+        }],
+    });
+    a.set_composer("/remote");
+    a.key(Key::Tab);
+    assert_eq!(a.input(), "/remote-control");
+}
+
 /// And the whole-word rule holds: `/models` is no longer swallowed by the
 /// `mode` arm, which took it as `/mode` with the argument `ls`. Bare it opens
 /// the picker; with a name it goes to the daemon.

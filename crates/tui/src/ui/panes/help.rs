@@ -229,6 +229,10 @@ pub(crate) fn help_lines_with(
             "the guard model answers every gated call before you do, from the next call — on, off, status",
         ),
         (
+            "/remote-control",
+            "expose this session to LibreChat through `letibot-mcp head-api`: `/remote-control on|off|status`, bare toggles — the daemon answers it, and `remote-control on` rides the status row while it is on",
+        ),
+        (
             "/gate",
             "what the gate decided, and rule on it afterwards: recent, todo, corpus, ok|grant|revoke ID",
         ),

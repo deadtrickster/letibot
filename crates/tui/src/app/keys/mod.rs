@@ -555,19 +555,15 @@ impl App {
                 }
             }
             // The second Ctrl+C asks instead of leaving: an operator who wanted the daemon
-            // stopped would need a second terminal. The card makes the irreversible half a
-            // choice, and it does not open over a decision, whose `1` would answer the wrong
-            // card. Ctrl+C itself is the composer's (a decision never claims it), so the hint
-            // bar promised this press would exit and the head leaves directly instead.
-            Reaction::Quit if !self.open.is_empty() => {
-                self.quit = true;
-                self.say(
-                    "a decision is up — ctrl-c twice leaves this head; the card keeps waiting \
-                     at the daemon",
-                );
-                Some(Action::Quit)
-            }
+            // stopped would need a second terminal. The card opens over a decision card too
+            // (R654) — its leave/stop choice is the only way to take the daemon down here.
             Reaction::Quit => {
+                if !self.open.is_empty() {
+                    self.say(
+                        "a decision is up — ctrl-c twice asks whether to leave, and the card keeps \
+                         waiting at the daemon",
+                    );
+                }
                 // The pane in front closes as the card opens: the card owns the keys while it is
                 // up, so a picture left behind it would answer nothing and hide a question about
                 // leaving. The operator's own order - the pane closes first.

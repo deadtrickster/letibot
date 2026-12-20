@@ -90,7 +90,9 @@ impl Harness {
                 ok: false,
             };
         }
-        self.publish_settings();
+        // Quietly: this verb also answers while a turn is running, and a republish that polls a
+        // door would spend a provider request inside the turn for a row the head only draws.
+        self.publish_settings_quietly();
         SlashReply {
             lines: vec![format!(
                 "remote-control: {} — {}",
