@@ -2787,24 +2787,57 @@ pub(crate) struct SpawnFiles {
 /// `~/.config/letibot/leticode.toml`. It also means a file the operator CREATES after the daemon
 /// started waits for a restart, as every other key in this file does under a running daemon.
 ///
-/// `Err` is a file that stopped parsing: the caller keeps what it already had.
-pub(crate) fn leticode_now(cfg: &Config) -> Result<crate::leticode_config::LeticodeConfig, String> {
+/// A file that stopped parsing keeps its last good copy (in memory, else the on-disk good copy)
+/// and the warning is returned once per distinct error; `Err` is only a level with no good copy
+/// at all, which the caller answers by keeping what it already had.
+pub(crate) struct Now {
+    pub config: crate::leticode_config::LeticodeConfig,
+    pub warnings: Vec<String>,
+}
+
+pub(crate) fn leticode_now(cfg: &Config) -> Result<Now, String> {
+    let mut warnings = Vec::new();
     let user = match cfg.leticode_user.path.as_deref() {
         None => cfg.leticode_user.clone(),
-        Some(at) => crate::leticode_config::LeticodeConfig::load_as(
-            at,
-            crate::leticode_config::Level::User,
-        )?,
+        Some(at) => {
+            let loaded = crate::leticode_config::LeticodeConfig::load_keeping_last_good(
+                at,
+                crate::leticode_config::Level::User,
+            );
+            if matches!(loaded.kept, crate::leticode_config::Kept::Defaults) {
+                return Err(loaded.error.unwrap_or_else(|| loaded.warnings.join("; ")));
+            }
+            warnings.extend(loaded.warnings);
+            loaded.config
+        }
     };
     // The merged reading carries only the higher file's path, so the project's is in it when the
     // level says a project file was read - and nowhere else.
     if !cfg.read_project_config || cfg.leticode.level != crate::leticode_config::Level::Project {
-        return Ok(user);
+        return Ok(Now {
+            config: user,
+            warnings,
+        });
     }
     match cfg.leticode.path.as_deref() {
-        None => Ok(user),
-        Some(at) => crate::leticode_config::LeticodeConfig::load(at)
-            .map(|project| user.overridden_by(&project)),
+        None => Ok(Now {
+            config: user,
+            warnings,
+        }),
+        Some(at) => {
+            let loaded = crate::leticode_config::LeticodeConfig::load_keeping_last_good(
+                at,
+                crate::leticode_config::Level::Project,
+            );
+            if matches!(loaded.kept, crate::leticode_config::Kept::Defaults) {
+                return Err(loaded.error.unwrap_or_else(|| loaded.warnings.join("; ")));
+            }
+            warnings.extend(loaded.warnings);
+            Ok(Now {
+                config: user.overridden_by(&loaded.config),
+                warnings,
+            })
+        }
     }
 }
 
@@ -3905,10 +3938,14 @@ impl HarnessTaskRunner {
     /// The file's answer for this spawn, read now; a reading that stopped parsing leaves the last
     /// good one standing, which [`Self::stands_after_a_bad_read`] says once rather than per spawn.
     fn spawn_leticode_now(&self) -> crate::leticode_config::LeticodeConfig {
-        let merged = match leticode_now(&self.base) {
-            Ok(merged) => merged,
+        let read = match leticode_now(&self.base) {
+            Ok(read) => read,
             Err(why) => return self.stands_after_a_bad_read(why),
         };
+        for w in &read.warnings {
+            self.say_here("config_fallback", w.clone());
+        }
+        let merged = read.config;
         self.spawn_files
             .lock()
             .unwrap_or_else(|e| e.into_inner())

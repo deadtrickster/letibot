@@ -118,24 +118,27 @@ pub const DEEPSEEK: &str = "deepseek/deepseek-flash";
 /// a project's file over it when started in one, else [`DEEPSEEK`]. A file that will not parse is
 /// said and the default stands: refusing to start over a typo would freeze the room.
 fn tie_breaker(workspace: &std::path::Path) -> String {
-    let levels = crate::leticode_config::load_user().and_then(|user| {
-        match crate::leticode_config::LeticodeConfig::discover(workspace) {
-            // The user file is one file, not two: a workspace under `~/.config/letibot` would
-            // otherwise read the box's own level again and call it the project's.
-            Some(path) if Some(&path) != user.path.as_ref() => {
-                let project = crate::leticode_config::LeticodeConfig::load(&path)?;
-                Ok(user.overridden_by(&project))
-            }
-            _ => Ok(user),
-        }
-    });
-    match levels {
-        Ok(cfg) => cfg.room.tie_breaker.unwrap_or_else(|| DEEPSEEK.to_string()),
-        Err(why) => {
-            eprintln!("  leticode.toml: {why} — the room's tie-breaker is {DEEPSEEK}");
-            DEEPSEEK.to_string()
-        }
+    let loaded_user = crate::leticode_config::load_user_keeping_last_good();
+    for w in &loaded_user.warnings {
+        eprintln!("  {w}");
     }
+    let user = loaded_user.config;
+    let cfg = match crate::leticode_config::LeticodeConfig::discover(workspace) {
+        // The user file is one file, not two: a workspace under `~/.config/letibot` would
+        // otherwise read the box's own level again and call it the project's.
+        Some(path) if Some(&path) != user.path.as_ref() => {
+            let loaded = crate::leticode_config::LeticodeConfig::load_keeping_last_good(
+                &path,
+                crate::leticode_config::Level::Project,
+            );
+            for w in &loaded.warnings {
+                eprintln!("  {w}");
+            }
+            user.overridden_by(&loaded.config)
+        }
+        _ => user,
+    };
+    cfg.room.tie_breaker.unwrap_or_else(|| DEEPSEEK.to_string())
 }
 
 /// A running coordinator, as `cli::run` holds it. Dropping it stops the socket and gives the

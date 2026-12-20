@@ -1144,6 +1144,11 @@ pub fn config_file(dir: &Path, name: &str, secret: bool) -> (Check, Option<toml:
         }
         Err(e) => return (row(Status::Fail, label, format!("unreadable: {e}")), None),
     };
+    // The `leticode.toml` row reads through the same last-known-good loader every long-lived
+    // process uses, once, so a broken file with a good copy is the warning the daemon would say.
+    let leticode_loaded = (name == "leticode.toml").then(|| {
+        leticode_config::LeticodeConfig::load_keeping_last_good(&path, leticode_config::Level::User)
+    });
     let doc = match text.parse::<toml::Table>() {
         Ok(d) => d,
         Err(e) => {
@@ -1162,6 +1167,28 @@ pub fn config_file(dir: &Path, name: &str, secret: bool) -> (Check, Option<toml:
             } else {
                 format!("not TOML{at}")
             };
+            // A broken `leticode.toml` that kept its last good copy is a WARNING, not a failure:
+            // the daemon runs on the settings it already had, and the row says which and why.
+            if let Some(loaded) = &leticode_loaded
+                && matches!(loaded.kept, leticode_config::Kept::LastGood { .. })
+                && !loaded.warnings.is_empty()
+            {
+                return (
+                    row(Status::Warn, label, loaded.warnings.join("; "))
+                        .fix([format!("$EDITOR {}", path.display())]),
+                    None,
+                );
+            }
+            if let Some(loaded) = &leticode_loaded
+                && matches!(loaded.kept, leticode_config::Kept::Defaults)
+                && let Some(w) = loaded.warnings.first()
+            {
+                return (
+                    row(Status::Fail, label, w.clone())
+                        .fix([format!("$EDITOR {}", path.display())]),
+                    None,
+                );
+            }
             // providers.toml is read line by line, so the daemon still loads a file TOML refuses.
             let st = if name == "providers.toml" {
                 Status::Warn
@@ -1175,19 +1202,37 @@ pub fn config_file(dir: &Path, name: &str, secret: bool) -> (Check, Option<toml:
             );
         }
     };
-    let (real, skipped) = match name {
+    let (real, skipped, kept_warning) = match name {
         "leticode.toml" => {
-            match leticode_config::LeticodeConfig::load_as(&path, leticode_config::Level::User) {
-                Ok(cfg) => (None, cfg.skipped_sections),
-                Err(why) => (Some(why), Vec::new()),
-            }
+            let loaded = leticode_loaded.expect("the leticode row was loaded above");
+            let kept = matches!(loaded.kept, leticode_config::Kept::LastGood { .. });
+            let warning = kept
+                .then(|| loaded.warnings.join("; "))
+                .filter(|w| !w.is_empty());
+            let real = match loaded.kept {
+                leticode_config::Kept::Defaults => {
+                    loaded.warnings.first().cloned().or(loaded.error)
+                }
+                _ => None,
+            };
+            (real, loaded.config.skipped_sections, warning)
         }
-        "hosts.toml" => (letibot_tools::remote::Hosts::parse(&text).err(), Vec::new()),
-        _ => (None, Vec::new()),
+        "hosts.toml" => (
+            letibot_tools::remote::Hosts::parse(&text).err(),
+            Vec::new(),
+            None,
+        ),
+        _ => (None, Vec::new(), None),
     };
     if let Some(why) = real {
         return (
             row(Status::Fail, label, why).fix([format!("$EDITOR {}", path.display())]),
+            Some(doc),
+        );
+    }
+    if let Some(w) = kept_warning {
+        return (
+            row(Status::Warn, label, w).fix([format!("$EDITOR {}", path.display())]),
             Some(doc),
         );
     }

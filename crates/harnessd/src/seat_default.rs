@@ -110,16 +110,17 @@ pub fn default_for(
     workspace: &std::path::Path,
     read_project: bool,
 ) -> (SeatDefault, Option<String>) {
-    match leticode_config::load_user() {
-        Ok(user) => leticode_config::seat_default(&user, workspace, read_project),
-        Err(why) => (
-            SeatDefault::default(),
-            Some(format!(
-                "the user's leticode.toml could not be read, so [seat] default is the built-in \
-                 \"vm\": {why}"
-            )),
-        ),
+    let loaded = leticode_config::load_user_keeping_last_good();
+    let mut warning = (!loaded.warnings.is_empty()).then(|| loaded.warnings.join(" · "));
+    let (default, project_warning) =
+        leticode_config::seat_default(&loaded.config, workspace, read_project);
+    if let Some(w) = project_warning {
+        warning = Some(match warning {
+            Some(had) => format!("{had} · {w}"),
+            None => w,
+        });
     }
+    (default, warning)
 }
 
 #[cfg(test)]

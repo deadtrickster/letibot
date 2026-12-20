@@ -144,3 +144,98 @@ fn a_child_lands_on_the_subagent_model_the_file_says_now() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// R649: the daemon's own re-read of the user file - what a spawn, settings row and `/models`
+/// ask - keeps the last good provider override and seat default when the file gains an unknown
+/// nested key, and warns once for that distinct error rather than losing the whole level.
+#[test]
+fn a_broken_user_file_keeps_the_last_good_provider_override_and_seat_default() {
+    let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut env = letibot_testenv::EnvGuard::lock();
+    let dir = letibot_sessionlog::testing::scratch_root()
+        .join(format!("config-last-good-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let config = dir.join("config").join("letibot");
+    std::fs::create_dir_all(&config).expect("the scratch config directory");
+    std::fs::write(config.join("providers.toml"), PROVIDERS).expect("the fixture's providers");
+    let user_file = config.join("leticode.toml");
+    std::fs::write(
+        &user_file,
+        "subagent_model = \"alpha\"\n\
+         [seat]\ndefault = \"host\"\n\
+         [provider.alpha]\nanswer_seconds = 90\n",
+    )
+    .expect("the user file");
+    env.set("XDG_CONFIG_HOME", dir.join("config"));
+    env.set("LETIBOT_CONFIG_GOOD_DIR", dir.join("good"));
+
+    let mut base = Config::for_this_box(&dir);
+    at_always_ask(&mut base);
+    base.session_id = "s-parent-of-a-broken-file".into();
+    let user = crate::leticode_config::load_user().expect("the clean file parses");
+    base.leticode_user = user.clone();
+    base.leticode = user.overridden_by(&crate::leticode_config::LeticodeConfig::default());
+
+    let first = crate::harness::children::leticode_now(&base).expect("clean read");
+    assert_eq!(
+        first.config.seat.default,
+        Some(crate::leticode_config::SeatDefault::Host)
+    );
+    assert_eq!(
+        first
+            .config
+            .provider
+            .overrides
+            .get("alpha")
+            .and_then(|k| k.deadlines.answer_seconds),
+        Some(90)
+    );
+
+    // The file gains an unknown nested key while the daemon runs.
+    std::fs::write(
+        &user_file,
+        "subagent_model = \"alpha\"\n\
+         [seat]\ndefault = \"host\"\nnot_a_key = true\n\
+         [provider.alpha]\nanswer_seconds = 90\n",
+    )
+    .expect("the bad edit");
+    let bad = crate::harness::children::leticode_now(&base).expect("the last good copy is kept");
+    assert_eq!(
+        bad.config.seat.default,
+        Some(crate::leticode_config::SeatDefault::Host),
+        "the seat default survives the bad edit"
+    );
+    assert_eq!(
+        bad.config
+            .provider
+            .overrides
+            .get("alpha")
+            .and_then(|k| k.deadlines.answer_seconds),
+        Some(90),
+        "the provider override survives the bad edit"
+    );
+    assert_eq!(bad.warnings.len(), 1, "one warning: {:?}", bad.warnings);
+    assert!(
+        bad.warnings[0].contains("not_a_key"),
+        "the key is named: {}",
+        bad.warnings[0]
+    );
+    assert!(
+        bad.warnings[0].contains("kept the settings from"),
+        "{}",
+        bad.warnings[0]
+    );
+
+    // A second re-read of the same broken file is the same fact: no second warning.
+    let again = crate::harness::children::leticode_now(&base).expect("still last good");
+    assert!(
+        again.warnings.is_empty(),
+        "warned once for the error: {:?}",
+        again.warnings
+    );
+    assert_eq!(
+        again.config.seat.default,
+        Some(crate::leticode_config::SeatDefault::Host)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

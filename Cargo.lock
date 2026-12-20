@@ -1951,8 +1951,10 @@ name = "leticode-config"
 version = "0.7.2"
 dependencies = [
  "letibot-config-ref",
+ "letibot-paths",
  "letibot-provider",
  "letibot-tools",
+ "libc",
  "serde",
  "serde_json",
  "sha2",

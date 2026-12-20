@@ -181,8 +181,13 @@
 //! * a key the version does not know is named, at the top level or inside a role's table;
 //! * on success, the startup disclosure says which models and parameters the project file set.
 //!
-//! A file that does not parse does not take the session down, at either level: the daemon runs
-//! on its own defaults and says so, as `prompts.toml` does.
+//! A file that does not parse does not take the session down, at either level. A long-lived
+//! caller uses [`load_keeping_last_good`] / [`load_user_keeping_last_good`] rather than
+//! [`LeticodeConfig::load`]: the last clean copy of the level stands in (in memory for the
+//! running process, else under `<data dir>/config-good/` with its source path, mtime and
+//! sha256 beside it), and one warning per distinct error names the file, the line, the key and
+//! what was kept. Only a level with no good copy at all runs on the built-in defaults, as
+//! `prompts.toml` does.
 //!
 //! # The seat's instruction file
 //!
@@ -198,12 +203,16 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub mod instructions;
+pub mod last_good;
 pub mod workspace;
 
 // The seat's instruction files, at the crate root - the daemon writes
 // `leticode_config::instructions(..)` rather than a module path, because what it
 // is asking for is the answer and not the module that holds it.
 pub use instructions::{BoxDirs, CANONICAL_INSTRUCTION_FILE, INSTRUCTION_FILE, instructions};
+pub use last_good::{
+    Kept, Loaded, forget_last_good, load_keeping_last_good, load_user_keeping_last_good,
+};
 
 /// The file's name, at the project root and in `~/.config/letibot/`. Visible,
 /// not a dotfile: a file that changes which model answers you should not be a
@@ -1312,12 +1321,11 @@ pub fn foreground_policy(
     };
     apply(&user.exec);
     if read_project && let Some(path) = LeticodeConfig::discover(workspace) {
-        match LeticodeConfig::load(&path) {
-            Ok(project) => apply(&project.exec),
-            Err(why) => {
-                eprintln!("  leticode.toml: {why} - this session's [exec] is the level below")
-            }
+        let loaded = LeticodeConfig::load_keeping_last_good(&path, Level::Project);
+        for w in &loaded.warnings {
+            eprintln!("  {w}");
         }
+        apply(&loaded.config.exec);
     }
     p
 }
@@ -1338,12 +1346,11 @@ pub fn job_dead_after(
     };
     apply(&user.exec);
     if read_project && let Some(path) = LeticodeConfig::discover(workspace) {
-        match LeticodeConfig::load(&path) {
-            Ok(project) => apply(&project.exec),
-            Err(why) => {
-                eprintln!("  leticode.toml: {why} - this session's [exec] is the level below")
-            }
+        let loaded = LeticodeConfig::load_keeping_last_good(&path, Level::Project);
+        for w in &loaded.warnings {
+            eprintln!("  {w}");
         }
+        apply(&loaded.config.exec);
     }
     window
 }
@@ -1360,12 +1367,11 @@ pub fn tasks_max(user: &LeticodeConfig, workspace: &Path, read_project: bool) ->
     };
     apply(&user.exec);
     if read_project && let Some(path) = LeticodeConfig::discover(workspace) {
-        match LeticodeConfig::load(&path) {
-            Ok(project) => apply(&project.exec),
-            Err(why) => {
-                eprintln!("  leticode.toml: {why} - this session's [exec] is the level below")
-            }
+        let loaded = LeticodeConfig::load_keeping_last_good(&path, Level::Project);
+        for w in &loaded.warnings {
+            eprintln!("  {w}");
         }
+        apply(&loaded.config.exec);
     }
     n
 }
@@ -1400,12 +1406,11 @@ pub fn io_policy(
     };
     apply(&user.exec);
     if read_project && let Some(path) = LeticodeConfig::discover(workspace) {
-        match LeticodeConfig::load(&path) {
-            Ok(project) => apply(&project.exec),
-            Err(why) => {
-                eprintln!("  leticode.toml: {why} - this session's [exec] is the level below")
-            }
+        let loaded = LeticodeConfig::load_keeping_last_good(&path, Level::Project);
+        for w in &loaded.warnings {
+            eprintln!("  {w}");
         }
+        apply(&loaded.config.exec);
     }
     p
 }
@@ -1505,7 +1510,7 @@ pub fn mcp_json_at(path: &Path) -> Result<McpJson, String> {
     })
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::Digest;
     sha2::Sha256::digest(bytes)
         .iter()
@@ -1906,12 +1911,14 @@ pub fn spill_budget(user: &LeticodeConfig, workspace: &Path, read_project: bool)
         .output
         .spill_budget
         .unwrap_or(letibot_tools::spill::DEFAULT_SPILL_BUDGET);
-    if read_project
-        && let Some(path) = LeticodeConfig::discover(workspace)
-        && let Ok(project) = LeticodeConfig::load(&path)
-        && let Some(b) = project.output.spill_budget
-    {
-        budget = b;
+    if read_project && let Some(path) = LeticodeConfig::discover(workspace) {
+        let loaded = LeticodeConfig::load_keeping_last_good(&path, Level::Project);
+        for w in &loaded.warnings {
+            eprintln!("  {w}");
+        }
+        if let Some(b) = loaded.config.output.spill_budget {
+            budget = b;
+        }
     }
     (budget > 0).then_some(budget)
 }
@@ -1934,12 +1941,11 @@ pub fn output_cap(
     };
     apply(&user.output);
     if read_project && let Some(path) = LeticodeConfig::discover(workspace) {
-        match LeticodeConfig::load(&path) {
-            Ok(project) => apply(&project.output),
-            Err(why) => {
-                eprintln!("  leticode.toml: {why} - this session's [output] is the level below")
-            }
+        let loaded = LeticodeConfig::load_keeping_last_good(&path, Level::Project);
+        for w in &loaded.warnings {
+            eprintln!("  {w}");
         }
+        apply(&loaded.config.output);
     }
     cap
 }
@@ -1956,14 +1962,12 @@ pub fn seat_default(
     read_project: bool,
 ) -> (SeatDefault, Option<String>) {
     if read_project && let Some(path) = LeticodeConfig::discover(workspace) {
-        match LeticodeConfig::load(&path) {
-            Ok(project) => {
-                if let Some(word) = project.seat.default {
-                    return (word, None);
-                }
-            }
-            Err(why) => return (user.seat.default.unwrap_or_default(), Some(why)),
+        let loaded = LeticodeConfig::load_keeping_last_good(&path, Level::Project);
+        let warning = loaded.warnings.first().cloned();
+        if let Some(word) = loaded.config.seat.default {
+            return (word, warning);
         }
+        return (user.seat.default.unwrap_or_default(), warning);
     }
     (user.seat.default.unwrap_or_default(), None)
 }
@@ -2899,12 +2903,11 @@ pub fn memory_policy_at(
         apply(&user.memory, PolicySource::User, path);
     }
     if read_project && let Some(path) = LeticodeConfig::discover(workspace) {
-        match LeticodeConfig::load(&path) {
-            Ok(project) => apply(&project.memory, PolicySource::Project, &path),
-            Err(why) => eprintln!(
-                "  leticode.toml: {why} — this session's memory default is the level below"
-            ),
+        let loaded = LeticodeConfig::load_keeping_last_good(&path, Level::Project);
+        for w in &loaded.warnings {
+            eprintln!("  {w}");
         }
+        apply(&loaded.config.memory, PolicySource::Project, &path);
     }
     p
 }
@@ -3990,6 +3993,13 @@ impl LeticodeConfig {
         }
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         Self::parse_text(&text, path, level)
+    }
+
+    /// The effective load a long-lived process wants: the file when it parses, else the level's
+    /// last good copy, else the built-in defaults with a warning saying what was lost. See
+    /// [`crate::last_good`].
+    pub fn load_keeping_last_good(path: &Path, level: Level) -> Loaded {
+        last_good::load_keeping_last_good(path, level)
     }
 
     /// The same reader over bytes already in hand. `config propose` judges a proposal with THIS

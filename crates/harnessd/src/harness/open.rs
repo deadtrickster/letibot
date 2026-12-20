@@ -2639,19 +2639,26 @@ impl Harness {
         external.mcp = mcp.catalog();
         if cfg.read_project_config
             && let Some(path) = crate::leticode_config::LeticodeConfig::discover(&cfg.workspace)
-            && let Ok(project) = crate::leticode_config::LeticodeConfig::load(&path)
-            && !project.mcp.is_empty()
         {
-            let names: Vec<&str> = project.mcp.keys().map(String::as_str).collect();
-            hub.warn(
-                "mcp_server",
-                format!(
-                    "{} declares MCP server(s) {} and a project file does not start processes. \
-                     Move the tables to the user leticode.toml to use them.",
-                    path.display(),
-                    names.join(", ")
-                ),
+            let loaded = crate::leticode_config::LeticodeConfig::load_keeping_last_good(
+                &path,
+                crate::leticode_config::Level::Project,
             );
+            for w in &loaded.warnings {
+                hub.warn("mcp_server", w);
+            }
+            if !loaded.config.mcp.is_empty() {
+                let names: Vec<&str> = loaded.config.mcp.keys().map(String::as_str).collect();
+                hub.warn(
+                    "mcp_server",
+                    format!(
+                        "{} declares MCP server(s) {} and a project file does not start processes. \
+                         Move the tables to the user leticode.toml to use them.",
+                        path.display(),
+                        names.join(", ")
+                    ),
+                );
+            }
         }
         let external = external;
         // Both halves of the intent ledger are built for every session: not attaching them makes

@@ -64,13 +64,25 @@ impl Look {
 /// Whether this daemon fetches the catalogue itself: `[catalogue] refresh` at both levels, then
 /// the provider's own rule that a file the operator pointed at is not one this box may replace.
 pub fn wanted(workspace: &Path) -> bool {
-    let user = crate::leticode_config::load_user().unwrap_or_default();
-    // A project file that does not parse is reported where a session opens; here it is one
-    // level that says nothing, which is the user file's answer standing.
+    let user = crate::leticode_config::load_user_keeping_last_good();
+    for w in &user.warnings {
+        eprintln!("  catalogue: {w}");
+    }
+    // A project file that does not parse keeps its last good copy here too: the switch a session
+    // opens under is the one this daemon was started with, not the built-in default.
     let project = crate::leticode_config::LeticodeConfig::discover(workspace)
-        .and_then(|at| crate::leticode_config::LeticodeConfig::load(&at).ok())
+        .map(|at| {
+            let loaded = crate::leticode_config::LeticodeConfig::load_keeping_last_good(
+                &at,
+                crate::leticode_config::Level::Project,
+            );
+            for w in &loaded.warnings {
+                eprintln!("  catalogue: {w}");
+            }
+            loaded.config
+        })
         .unwrap_or_default();
-    refresh::wanted(user.overridden_by(&project).catalogue_refresh())
+    refresh::wanted(user.config.overridden_by(&project).catalogue_refresh())
 }
 
 /// One look, with the fetch handed in: the switch, the age rule and the three answers are a test

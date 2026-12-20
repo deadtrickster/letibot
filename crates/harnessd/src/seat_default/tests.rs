@@ -88,3 +88,37 @@ fn a_machine_that_cannot_start_a_vm_runs_the_seat_here_and_says_why() {
         "a fallback is a warning, not an error and not a card: {said}"
     );
 }
+
+/// R649: a project file that gains an unknown nested key keeps the seat default it last parsed
+/// and says why once - the daemon re-reads this on every headless spawn.
+#[test]
+fn a_broken_project_file_keeps_the_seat_default_and_warns_once() {
+    let dir = std::env::temp_dir().join(format!("letibot-seat-last-good-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("leticode.toml");
+    std::fs::write(&file, "[seat]\ndefault = \"host\"\n").unwrap();
+    let (default, _) = default_for(&dir, true);
+    assert_eq!(default, SeatDefault::Host);
+
+    std::fs::write(&file, "[seat]\ndefault = \"host\"\nbad = 1\n").unwrap();
+    let (default, warning) = default_for(&dir, true);
+    assert_eq!(default, SeatDefault::Host, "the last good default is kept");
+    let warning = warning.expect("the fallback is said");
+    assert!(warning.contains("bad"), "the key is named: {warning}");
+    assert!(
+        warning.contains(&file.display().to_string()),
+        "the file is named: {warning}"
+    );
+    assert!(warning.contains("kept the settings from"), "{warning}");
+
+    let (default, again) = default_for(&dir, true);
+    assert_eq!(default, SeatDefault::Host);
+    assert!(
+        again
+            .as_deref()
+            .is_none_or(|w| !w.contains("kept the settings from") || !w.contains("bad")),
+        "the same error warns once: {again:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

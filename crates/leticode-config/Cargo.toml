@@ -14,13 +14,18 @@ repository.workspace = true
 # outside `letibot-harnessd`, and the daemon asks rather than knows. The two file
 # names this crate answers to are spelled nowhere else in the tree.
 #
-# No `rano`, no `libc`, no TLS: a config layer that needed a native build to say
-# where a markdown file is would be a layering mistake.
+# No `rano`, no TLS: a config layer that needed a native build to say
+# where a markdown file is would be a layering mistake. `libc` is only the operator's clock
+# (`localtime_r`) for the "kept the settings from HH:MM" half of a last-known-good warning.
 [dependencies]
 # `keys::config_file` is the one function that knows where the config dir is
 # (`$XDG_CONFIG_HOME`, else `$HOME/.config`); a second spelling here is how
 # `providers.toml` and `leticode.toml` come to be read from two directories.
 letibot-provider.workspace = true
+# The box's one data directory, where `config-good/` keeps the last copy of each level that
+# parsed cleanly.
+letibot-paths.workspace = true
+libc = "0.2"
 # `exec::memory`'s `Amount` and `MemoryPolicy`, for `[memory]`.
 letibot-tools.workspace = true
 serde.workspace = true

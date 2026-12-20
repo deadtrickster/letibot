@@ -48,13 +48,17 @@ pub fn cookie_path() -> std::path::PathBuf {
 /// The refusal is by name and goes to the log: a cookie at a mode anybody could read is the one
 /// thing here that must not be silent, because the operator believes the box is private.
 pub fn start(server: &Server, warn: Option<Warn>) -> Option<Peer> {
-    let user = match crate::leticode_config::load_user() {
-        Ok(config) => config,
-        Err(why) => {
-            eprintln!("harnessd: leticode.toml: {why} - this box does not peer");
-            return None;
-        }
-    };
+    let loaded = crate::leticode_config::load_user_keeping_last_good();
+    for w in &loaded.warnings {
+        eprintln!("harnessd: {w}");
+    }
+    if matches!(loaded.kept, crate::leticode_config::Kept::Defaults)
+        && let Some(why) = &loaded.error
+    {
+        eprintln!("harnessd: leticode.toml: {why} - this box does not peer");
+        return None;
+    }
+    let user = loaded.config;
     if !user.peering.peers() {
         eprintln!("harnessd: [peering] enabled = false - this box does not peer");
         return None;
@@ -273,16 +277,24 @@ pub fn several_note(root: &Path) -> Option<String> {
     ))
 }
 
-/// Does this project's own `leticode.toml` opt out of introductions? A file that will not parse is
-/// the project's own business and the session already says so: here it means *in*.
+/// Does this project's own `leticode.toml` opt out of introductions? A file that will not parse
+/// keeps its last good copy; with none at all, the project's own business and the session already
+/// says so: here it means *in*.
 fn introduce_here(root: &Path) -> bool {
     if root.as_os_str().is_empty() {
         return true;
     }
     match crate::leticode_config::LeticodeConfig::discover(root) {
-        Some(path) => crate::leticode_config::LeticodeConfig::load(&path)
-            .map(|c| c.peering.introduces())
-            .unwrap_or(true),
+        Some(path) => {
+            let loaded = crate::leticode_config::LeticodeConfig::load_keeping_last_good(
+                &path,
+                crate::leticode_config::Level::Project,
+            );
+            for w in &loaded.warnings {
+                eprintln!("harnessd: {w}");
+            }
+            loaded.config.peering.introduces()
+        }
         None => true,
     }
 }

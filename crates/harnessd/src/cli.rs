@@ -1686,24 +1686,19 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     };
 
     // The user's `leticode.toml`, at one fixed path beside `providers.toml`. The box-wide
-    // level
-    let user_level = match crate::leticode_config::load_user() {
-        Ok(u) => {
-            // A section this build had to skip still leaves every other key in force, and the
-            // line saying which one was skipped is the whole point of not falling back.
-            for w in &u.skipped_sections {
-                eprintln!("  {w}");
-            }
-            u
-        }
-        Err(why) => {
-            eprintln!(
-                "  ~/.config/letibot/leticode.toml: {why} — the session runs without the \
-                 user level"
-            );
-            crate::leticode_config::LeticodeConfig::default()
-        }
-    };
+    // level. A parse failure keeps the last copy that parsed cleanly (in memory for this process,
+    // else on disk) and says once what was kept and why; only no good copy at all leaves the
+    // built-in defaults, and that is said as loudly.
+    let loaded_user = crate::leticode_config::load_user_keeping_last_good();
+    let user_level = loaded_user.config;
+    for w in &loaded_user.warnings {
+        eprintln!("  {w}");
+    }
+    // A section this build had to skip still leaves every other key in force, and the line saying
+    // which one was skipped is the whole point of not falling back.
+    for w in &user_level.skipped_sections {
+        eprintln!("  {w}");
+    }
     if let Some(path) = &user_level.path {
         let set = user_level.set_models();
         if set.is_empty() {
@@ -1740,32 +1735,31 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                 );
                 crate::leticode_config::LeticodeConfig::default()
             }
-            Some(path) => match crate::leticode_config::LeticodeConfig::load(&path) {
-                Ok(project) => {
-                    let set = project.set_models();
-                    if set.is_empty() {
-                        eprintln!(
-                            "  leticode.toml: {} sets no models — the session runs \
-                             on the daemon's own models",
-                            path.display()
-                        );
-                    } else {
-                        eprintln!(
-                            "  leticode.toml: {} sets {}",
-                            path.display(),
-                            set.join(", ")
-                        );
-                    }
-                    project
+            Some(path) => {
+                let loaded = crate::leticode_config::LeticodeConfig::load_keeping_last_good(
+                    &path,
+                    crate::leticode_config::Level::Project,
+                );
+                for w in &loaded.warnings {
+                    eprintln!("  {w}");
                 }
-                Err(why) => {
+                let project = loaded.config;
+                let set = project.set_models();
+                if set.is_empty() {
                     eprintln!(
-                        "  leticode.toml: {why} — the session runs on the daemon's \
-                         own models"
+                        "  leticode.toml: {} sets no models — the session runs \
+                         on the daemon's own models",
+                        path.display()
                     );
-                    crate::leticode_config::LeticodeConfig::default()
+                } else {
+                    eprintln!(
+                        "  leticode.toml: {} sets {}",
+                        path.display(),
+                        set.join(", ")
+                    );
                 }
-            },
+                project
+            }
         }
     };
 
@@ -2971,7 +2965,16 @@ pub(crate) fn listen_offline(
 ) -> Result<i32, String> {
     let cwd = std::env::current_dir().unwrap_or_else(|_| cfg.workspace.clone());
     let config = crate::leticode_config::LeticodeConfig::discover(&cfg.workspace)
-        .and_then(|p| crate::leticode_config::LeticodeConfig::load(&p).ok())
+        .map(|p| {
+            let loaded = crate::leticode_config::LeticodeConfig::load_keeping_last_good(
+                &p,
+                crate::leticode_config::Level::Project,
+            );
+            for w in &loaded.warnings {
+                eprintln!("  {w}");
+            }
+            loaded.config
+        })
         .unwrap_or_default();
     let config = config.queue_mute();
     let (lines, ok) = if words.is_empty() {

@@ -152,17 +152,11 @@ impl Default for HeadPrefs {
 /// file that will not parse is a problem, never a head that will not start.
 pub fn leticode(workspace: &str) -> (leticode_config::LeticodeConfig, Vec<String>) {
     let mut problems = Vec::new();
-    let user = match leticode_config::load_user() {
-        Ok(u) => {
-            // A section this build skipped is a problem the head says once, like a refusal.
-            problems.extend(u.skipped_sections.iter().cloned());
-            u
-        }
-        Err(why) => {
-            problems.push(format!("leticode.toml (user): {why}"));
-            leticode_config::LeticodeConfig::default()
-        }
-    };
+    let loaded_user = leticode_config::load_user_keeping_last_good();
+    let user = loaded_user.config;
+    problems.extend(loaded_user.warnings.iter().cloned());
+    // A section this build skipped is a problem the head says once, like a refusal.
+    problems.extend(user.skipped_sections.iter().cloned());
     // A workspace that is not there is the absent-file case: this head is not seated in a
     // project, so only the box's own file can say anything to it.
     let project = match workspace.trim() {
@@ -174,13 +168,14 @@ pub fn leticode(workspace: &str) -> (leticode_config::LeticodeConfig, Vec<String
                 leticode_config::LeticodeConfig::default()
             }
             None => leticode_config::LeticodeConfig::default(),
-            Some(path) => match leticode_config::LeticodeConfig::load(&path) {
-                Ok(p) => p,
-                Err(why) => {
-                    problems.push(format!("leticode.toml: {why}"));
-                    leticode_config::LeticodeConfig::default()
-                }
-            },
+            Some(path) => {
+                let loaded = leticode_config::LeticodeConfig::load_keeping_last_good(
+                    &path,
+                    leticode_config::Level::Project,
+                );
+                problems.extend(loaded.warnings.iter().cloned());
+                loaded.config
+            }
         },
     };
     (user.overridden_by(&project), problems)

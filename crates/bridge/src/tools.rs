@@ -575,10 +575,23 @@ impl Bridge {
             id.as_deref(),
         )?;
         // A section in the user's `leticode.toml` this build skipped is a fact about every
-        // session the daemon opens, and no other line of this answer carries it.
-        let skipped = letibot_harnessd::leticode_config::load_user()
-            .map(|u| u.skipped_sections)
-            .unwrap_or_default();
+        // session the daemon opens, and no other line of this answer carries it. A level that
+        // did not parse and kept its last good copy is the same kind of fact: the session runs
+        // on settings the file no longer says, and the caller is owed the warning once.
+        let loaded_user = letibot_harnessd::leticode_config::load_user_keeping_last_good();
+        let skipped = loaded_user.config.skipped_sections;
+        let mut config_fallbacks = loaded_user.warnings;
+        if let Some(path) =
+            letibot_harnessd::leticode_config::LeticodeConfig::discover(Path::new(&worktree))
+        {
+            config_fallbacks.extend(
+                letibot_harnessd::leticode_config::LeticodeConfig::load_keeping_last_good(
+                    &path,
+                    letibot_harnessd::leticode_config::Level::Project,
+                )
+                .warnings,
+            );
+        }
         // From here on, a failure is the daemon's doing when it has ended in the meantime, and
         // is said with how it ended.
         self.start_on(
@@ -591,6 +604,7 @@ impl Bridge {
             &placement,
             fell_back,
             &skipped,
+            &config_fallbacks,
         )
         .map_err(|why| daemon::saying_how_it_ended(&d.socket, why))
     }
@@ -598,7 +612,8 @@ impl Bridge {
     /// The rest of [`Bridge::start`] once the daemon is up: open or join its session, set the
     /// model and the mode, and send the brief. `prepared` is the package this call made when it
     /// made one; `fell_back` is the warning the seat's default placement left, when it left one,
-    /// and `skipped` are the `leticode.toml` sections this build did not read.
+    /// `skipped` are the `leticode.toml` sections this build did not read, and `fallbacks` the
+    /// levels that failed to parse and kept a last good copy (or fell back to defaults).
     #[allow(clippy::too_many_arguments)]
     fn start_on(
         &self,
@@ -611,6 +626,7 @@ impl Bridge {
         placement: &Placement,
         fell_back: Option<(String, String)>,
         skipped: &[String],
+        fallbacks: &[String],
     ) -> Result<Value, String> {
         let id = prepared.map(|p| p.id.as_str());
         // WHOSE WORK THIS IS: the session that asked for it, which is this bridge's own seat - a
@@ -694,6 +710,10 @@ impl Bridge {
         for said in skipped {
             eprintln!("  letibot-mcp: {said}");
             warnings.push(json!({ "code": "config_section_skipped", "said": said }));
+        }
+        for said in fallbacks {
+            eprintln!("  letibot-mcp: {said}");
+            warnings.push(json!({ "code": "config_fallback", "said": said }));
         }
         if let Some((code, said)) = &fell_back {
             eprintln!("  letibot-mcp: {said}");

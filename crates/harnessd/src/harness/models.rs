@@ -1317,13 +1317,17 @@ impl Harness {
     /// subagents go when nobody chose: the file's `subagent_model` read NOW - this is where the
     /// operator checks what the next child lands on - or *the parent's own model* when none is named.
     pub(crate) fn tree_subagent_choice(&self) -> String {
-        match crate::harness::children::leticode_now(&self.cfg)
-            .ok()
-            .and_then(|files| files.subagent_model)
-        {
-            Some(m) => format!("the file's `subagent_model`, `{m}`"),
-            None => "their parent's own model (no `subagent_model` in the file)".to_string(),
+        match crate::harness::children::leticode_now(&self.cfg) {
+            Ok(read) => {
+                for w in &read.warnings {
+                    self.hub.warn("config_fallback", w.clone());
+                }
+                read.config.subagent_model
+            }
+            Err(_) => None,
         }
+        .map(|m| format!("the file's `subagent_model`, `{m}`"))
+        .unwrap_or_else(|| "their parent's own model (no `subagent_model` in the file)".to_string())
     }
 
     /// The one line `/models` prints about this scope, and the value the head's settings row

@@ -3051,3 +3051,255 @@ fn the_web_fetch_fallback_and_prefer_are_read_at_both_levels() {
     let why = LeticodeConfig::load(&bad).unwrap_err();
     assert!(why.contains("is not a key"), "{why}");
 }
+
+/// A good-copy directory of this test's own, with the in-memory cache and the warned set clear so
+/// the test starts like a fresh process. Serialised, because the environment is one per process.
+struct GoodEnv {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    dir: PathBuf,
+}
+
+impl GoodEnv {
+    fn new(test: &str) -> Self {
+        static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+        let lock = LOCK
+            .get_or_init(|| std::sync::Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        forget_last_good();
+        let dir = project_dir(&format!("good-{test}")).join("config-good");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // SAFETY: the one writer of this variable while LOCK is held, and removed on drop.
+        unsafe { std::env::set_var(crate::last_good::GOOD_DIR_ENV, &dir) };
+        GoodEnv { _lock: lock, dir }
+    }
+}
+
+impl Drop for GoodEnv {
+    fn drop(&mut self) {
+        // SAFETY: still under the same lock, before the guard field drops.
+        unsafe { std::env::remove_var(crate::last_good::GOOD_DIR_ENV) };
+    }
+}
+
+/// R649: a running process that re-reads its config after an unknown nested key appears keeps the
+/// settings it already had - the provider override and the seat default both - and says the whole
+/// fact once, naming the file, the line, the key and what was kept.
+#[test]
+fn a_running_process_keeps_the_last_good_config_and_warns_once() {
+    let env = GoodEnv::new("running_re_read");
+    let dir = project_dir("running_re_read_cfg");
+    let path = write_file(
+        &dir,
+        "main_model = \"glm-5.3-flash\"\n\
+         [seat]\ndefault = \"host\"\n\
+         [provider.glm]\nanswer_seconds = 90\n",
+    );
+    let first = LeticodeConfig::load_keeping_last_good(&path, Level::User);
+    assert_eq!(first.kept, Kept::File);
+    assert!(first.warnings.is_empty(), "{:?}", first.warnings);
+    assert_eq!(first.config.seat.default, Some(SeatDefault::Host));
+    assert!(
+        first.config.provider.overrides.contains_key("glm"),
+        "the provider override parsed"
+    );
+
+    // The same file gains an unknown nested key (a newer build's or a typo): the parse is still a
+    // refusal, and the process keeps working on what it had.
+    std::fs::write(
+        &path,
+        "main_model = \"glm-5.3-flash\"\n\
+         [seat]\ndefault = \"host\"\nnot_a_seat_key = true\n\
+         [provider.glm]\nanswer_seconds = 90\n",
+    )
+    .unwrap();
+    let bad = LeticodeConfig::load_keeping_last_good(&path, Level::User);
+    assert!(bad.error.is_some(), "the typo is still an error");
+    assert!(
+        matches!(bad.kept, Kept::LastGood { .. }),
+        "the last good settings are kept: {:?}",
+        bad.kept
+    );
+    assert_eq!(
+        bad.config
+            .provider
+            .overrides
+            .get("glm")
+            .and_then(|k| k.deadlines.answer_seconds),
+        Some(90),
+        "the provider override is kept, not the defaults"
+    );
+    assert_eq!(
+        bad.config.seat.default,
+        Some(SeatDefault::Host),
+        "the seat default is kept, not the defaults"
+    );
+    assert_eq!(bad.warnings.len(), 1, "one warning: {:?}", bad.warnings);
+    let said = &bad.warnings[0];
+    assert!(said.contains(&path.display().to_string()), "{said}");
+    assert!(said.contains("line 4"), "the line is named: {said}");
+    assert!(said.contains("not_a_seat_key"), "the key is named: {said}");
+    assert!(said.contains("kept the settings from"), "{said}");
+    assert!(said.contains("fix or remove the line"), "{said}");
+
+    // Re-read by a session open, a compaction or a refresh: same error, no second warning.
+    let again = LeticodeConfig::load_keeping_last_good(&path, Level::User);
+    assert!(
+        again.warnings.is_empty(),
+        "one warning per distinct error: {:?}",
+        again.warnings
+    );
+    assert_eq!(again.config.seat.default, Some(SeatDefault::Host));
+
+    // And the good copy on disk carries the source path, its mtime and the sha of its bytes.
+    let copy = env.dir.join("user.toml");
+    assert!(copy.is_file(), "the good copy is at {}", copy.display());
+    let meta: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(env.dir.join("user.json")).unwrap()).unwrap();
+    assert!(
+        meta["path"].as_str().unwrap().contains("leticode.toml"),
+        "{meta}"
+    );
+    assert!(meta["mtime"].as_u64().is_some(), "{meta}");
+    assert_eq!(meta["sha256"].as_str().unwrap().len(), 64, "{meta}");
+}
+
+/// R649: a fresh process with a half-written (truncated) file and a good copy on disk uses the
+/// copy rather than the built-in defaults.
+#[test]
+fn a_fresh_process_with_a_truncated_file_uses_the_good_copy() {
+    let env = GoodEnv::new("fresh_copy");
+    let dir = project_dir("fresh_copy_cfg");
+    let path = write_file(
+        &dir,
+        "main_model = \"glm-5.3-flash\"\n[seat]\ndefault = \"host\"\n",
+    );
+    let first = LeticodeConfig::load_keeping_last_good(&path, Level::User);
+    assert_eq!(first.kept, Kept::File);
+    assert!(env.dir.join("user.toml").is_file());
+
+    // A half-saved file, and a process that has never held the good config in memory.
+    std::fs::write(&path, "main_model = \"glm-5.3-flash\"\n[seat\ndefault = ").unwrap();
+    forget_last_good();
+    let after = LeticodeConfig::load_keeping_last_good(&path, Level::User);
+    assert!(
+        matches!(after.kept, Kept::LastGood { .. }),
+        "the disk copy stands in: {:?}",
+        after.kept
+    );
+    assert_eq!(after.config.main_model.as_deref(), Some("glm-5.3-flash"));
+    assert_eq!(after.config.seat.default, Some(SeatDefault::Host));
+    assert_eq!(after.warnings.len(), 1, "{:?}", after.warnings);
+    assert!(
+        after.warnings[0].contains("kept the settings from"),
+        "{}",
+        after.warnings[0]
+    );
+    assert!(after.error.is_some(), "the parse error is still reported");
+}
+
+/// R649: a fresh process with a broken file and NO good copy falls back to the built-in defaults
+/// exactly as before, and says so once.
+#[test]
+fn a_fresh_process_with_no_good_copy_falls_back_to_defaults() {
+    let _env = GoodEnv::new("fresh_defaults");
+    let dir = project_dir("fresh_defaults_cfg");
+    let path = write_file(&dir, "main_model = \"glm-5.3-flash\"\n[seat\ndefault = ");
+    forget_last_good();
+    let loaded = LeticodeConfig::load_keeping_last_good(&path, Level::User);
+    assert_eq!(loaded.kept, Kept::Defaults);
+    assert!(loaded.config.main_model.is_none());
+    assert!(loaded.config.provider.overrides.is_empty());
+    assert!(loaded.config.seat.default.is_none());
+    assert_eq!(loaded.warnings.len(), 1, "{:?}", loaded.warnings);
+    let said = &loaded.warnings[0];
+    assert!(said.contains("no good copy to keep"), "{said}");
+    assert!(said.contains("built-in defaults are in force"), "{said}");
+    assert!(said.contains(&path.display().to_string()), "{said}");
+    assert!(said.contains("line 2"), "{said}");
+    let again = LeticodeConfig::load_keeping_last_good(&path, Level::User);
+    assert!(
+        again.warnings.is_empty(),
+        "warned once: {:?}",
+        again.warnings
+    );
+}
+
+/// R649: a clean edit updates the good copy, so the copy that stands in after a later break is the
+/// last version that parsed rather than the first one ever seen.
+#[test]
+fn a_clean_edit_updates_the_good_copy() {
+    let env = GoodEnv::new("clean_edit");
+    let dir = project_dir("clean_edit_cfg");
+    let path = write_file(&dir, "main_model = \"model-one\"\n");
+    assert_eq!(
+        LeticodeConfig::load_keeping_last_good(&path, Level::User)
+            .config
+            .main_model
+            .as_deref(),
+        Some("model-one")
+    );
+    std::fs::write(&path, "main_model = \"model-two\"\n").unwrap();
+    let edited = LeticodeConfig::load_keeping_last_good(&path, Level::User);
+    assert_eq!(edited.kept, Kept::File);
+    assert_eq!(edited.config.main_model.as_deref(), Some("model-two"));
+    let copy = std::fs::read_to_string(env.dir.join("user.toml")).unwrap();
+    assert!(
+        copy.contains("model-two") && !copy.contains("model-one"),
+        "{copy}"
+    );
+
+    std::fs::write(&path, "main_model = \"\n").unwrap();
+    forget_last_good();
+    let kept = LeticodeConfig::load_keeping_last_good(&path, Level::User);
+    assert_eq!(kept.config.main_model.as_deref(), Some("model-two"));
+}
+
+/// R649: the project level has the same semantics - last good kept, one warning, and the on-disk
+/// copy used by a fresh process.
+#[test]
+fn the_project_level_keeps_its_last_good_too() {
+    let env = GoodEnv::new("project_level");
+    let dir = project_dir("project_level_cfg");
+    let path = write_file(
+        &dir,
+        "main_model = \"project-one\"\n[seat]\ndefault = \"host\"\n",
+    );
+    let first = LeticodeConfig::load_keeping_last_good(&path, Level::Project);
+    assert_eq!(first.kept, Kept::File);
+    let copies: Vec<String> = std::fs::read_dir(&env.dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        copies
+            .iter()
+            .any(|n| n.starts_with("project-") && n.ends_with(".toml")),
+        "a per-path project good copy is written: {copies:?}"
+    );
+
+    std::fs::write(
+        &path,
+        "main_model = \"project-one\"\n[seat]\ndefault = \"host\"\nbad = 1\n",
+    )
+    .unwrap();
+    let bad = LeticodeConfig::load_keeping_last_good(&path, Level::Project);
+    assert!(matches!(bad.kept, Kept::LastGood { .. }), "{:?}", bad.kept);
+    assert_eq!(bad.config.main_model.as_deref(), Some("project-one"));
+    assert_eq!(bad.config.seat.default, Some(SeatDefault::Host));
+    assert_eq!(bad.warnings.len(), 1, "{:?}", bad.warnings);
+    assert!(bad.warnings[0].contains("bad"), "{}", bad.warnings[0]);
+
+    forget_last_good();
+    std::fs::write(&path, "[seat\ndefault = ").unwrap();
+    let fresh = LeticodeConfig::load_keeping_last_good(&path, Level::Project);
+    assert!(
+        matches!(fresh.kept, Kept::LastGood { .. }),
+        "{:?}",
+        fresh.kept
+    );
+    assert_eq!(fresh.config.main_model.as_deref(), Some("project-one"));
+    assert_eq!(fresh.config.seat.default, Some(SeatDefault::Host));
+}
