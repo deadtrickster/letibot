@@ -4943,6 +4943,15 @@ impl Store {
     /// Every session on this store with `/remote-control` on, newest activity first: what the head
     /// API lists after checking each row's daemon is up.
     pub fn remote_control_sessions(&self) -> Result<Vec<StoredSession>> {
+        // A store no daemon of this build has opened yet lacks the column: nothing is exposed.
+        let has_column: i64 = self.conn().query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('session') WHERE name = 'remote_control'",
+            [],
+            |r| r.get(0),
+        )?;
+        if has_column == 0 {
+            return Ok(Vec::new());
+        }
         self.sessions_matching(
             " WHERE s.remote_control != 0 AND s.archived_ms IS NULL",
             &[],

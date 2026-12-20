@@ -5830,3 +5830,15 @@ fn set_of(dir: &std::path::Path, n: usize, items: u32) -> Store {
     }
     s
 }
+
+/// head-api reads the store read-only; a store still on the schema before `remote_control` has no
+/// exposed sessions rather than an error.
+#[test]
+fn a_store_without_the_remote_control_column_lists_no_exposed_sessions() {
+    let s = Store::open_in_memory().unwrap();
+    let (_, _) = seeded(&s);
+    s.conn()
+        .execute_batch("ALTER TABLE session DROP COLUMN remote_control")
+        .unwrap();
+    assert!(s.remote_control_sessions().unwrap().is_empty());
+}
