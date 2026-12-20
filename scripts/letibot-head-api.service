@@ -1,0 +1,34 @@
+# letibot-mcp head-api as a systemd --user service: an OpenAI-compatible head endpoint for
+# LibreChat. docs/remote-control.md is the whole page; this is the unit.
+#
+#   install -d -m 700 ~/.config/systemd/user
+#   printf 'alice %s\nphone %s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" \
+#     > ~/.config/letibot/head-api.tokens
+#   chmod 600 ~/.config/letibot/head-api.tokens
+#   cp scripts/letibot-head-api.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now letibot-head-api.service
+#
+# Edit the two lines below before copying: --listen binds this address and nothing wider (never
+# 0.0.0.0 on its own), and --token-file is the file of `<label> <token>` lines, one per LibreChat
+# account, in a file only you may read (mode 0600). The server refuses to start without it.
+[Unit]
+Description=letibot-mcp head-api (OpenAI-compatible head for LibreChat)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# %h is your home directory; systemd resolves no PATH, so the binary is named in full -
+# docs/install.md puts it at ~/.local/bin/letibot-mcp.
+ExecStart=%h/.local/bin/letibot-mcp head-api --listen 192.168.1.163:8792 --token-file %h/.config/letibot/head-api.tokens
+Restart=on-failure
+RestartSec=2
+# The startup line names the address, the store and the box - never a token. This is the journal:
+# `journalctl --user -u letibot-head-api -f`.
+StandardError=journal
+StandardOutput=journal
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

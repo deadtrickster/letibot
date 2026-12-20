@@ -568,6 +568,11 @@ impl App {
         if let Some(to) = self.switching_to() {
             out.push((format!("switching to {to}…"), Role::Pending, false));
         }
+        // `/remote-control on`: the session is reachable from LibreChat while this mark is up,
+        // so it rides every frame and not a transient that fades.
+        if self.remote_control {
+            out.push(("remote-control on".to_string(), Role::Pending, false));
+        }
         if let Some(n) = &self.notice {
             out.push((format!("· {n}"), Role::Keyword, true));
         }

@@ -1791,6 +1791,14 @@ impl<'a> Sessions<'a> {
                     ok: false,
                 },
             },
+            // The exposure flag: persisted on this session's row, never inherited by a child.
+            Slash::RemoteControl(want) => match self.open.get_mut(session_id) {
+                Some(h) => h.remote_control_verb(want, by),
+                None => SlashReply {
+                    lines: vec![format!("session {session_id} is not open")],
+                    ok: false,
+                },
+            },
             // Who asked is the verb's own rule, and the harness says it by name: the cap on
             // running subagents is not a thing a session lifts for itself.
             Slash::Subagents(want) => match self.open.get_mut(session_id) {

@@ -1790,3 +1790,52 @@ fn a_first_byte_wait_holds_one_state_and_tone_across_its_events() {
     assert!(!text.contains("queued"), "{text}");
     assert_eq!(role, Role::Pending, "{text}");
 }
+
+/// R631: `/remote-control on` is a durable mark on the status row while the session is exposed,
+/// so an exposed conversation is never one the operator forgot about. The row clears when the
+/// settings say off.
+#[test]
+fn remote_control_on_draws_a_mark_on_the_status_row() {
+    let row = |value: &str| letibot_sessionlog::protocol::SettingRow {
+        key: letibot_sessionlog::protocol::REMOTE_CONTROL_KEY.into(),
+        value: value.into(),
+        source: "this session's row".into(),
+        editable: "`/remote-control on|off`".into(),
+        choices: Vec::new(),
+        tools: Vec::new(),
+    };
+    let (mut a, _hub) = conversation(false);
+    let before = a.screen(W, H);
+    assert!(
+        !before.iter().any(|r| r.contains("remote-control")),
+        "not exposed, no mark:\n{}",
+        before.join("\n")
+    );
+    a.apply(ServerFrame::Settings {
+        rows: vec![row("on")],
+    });
+    let during = a.screen(W, H);
+    let at = during
+        .iter()
+        .position(|r| r.contains("remote-control on"))
+        .unwrap_or_else(|| panic!("no mark on the screen:\n{}", during.join("\n")));
+    assert!(
+        during[at + 1].trim_start().starts_with('╭'),
+        "the mark is on the status row above the composer:\n{}",
+        during.join("\n")
+    );
+    assert_eq!(
+        &during[..at],
+        &before[..at],
+        "the mark is on the reserved status row and moves nothing above it"
+    );
+    a.apply(ServerFrame::Settings {
+        rows: vec![row("off")],
+    });
+    let after = a.screen(W, H);
+    assert!(
+        !after.iter().any(|r| r.contains("remote-control on")),
+        "off clears the mark:\n{}",
+        after.join("\n")
+    );
+}

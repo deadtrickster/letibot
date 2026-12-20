@@ -176,6 +176,11 @@ pub const MODELS_PENDING_KEY: &str = "models.pending";
 /// the session's and not the box's - `/default-model` is the other scope and a head draws both.
 pub const SUBAGENT_MODEL_KEY: &str = "subagents.model";
 
+/// The settings row `/remote-control` writes: `on` or `off` for this session's exposure to the
+/// head API (LibreChat). A row rather than a wire variant, because it is a setting a head draws
+/// and the rows are already pushed to every head when one moves.
+pub const REMOTE_CONTROL_KEY: &str = "remote_control";
+
 /// How many subagents THIS session's tree runs at once, as the number in force: the value is the
 /// count, and `source` says whether it is this session's `/subagents` or the config's own. A row of
 /// the session's own like [`SUBAGENT_MODEL_KEY`], because the cap is the session's rather than the

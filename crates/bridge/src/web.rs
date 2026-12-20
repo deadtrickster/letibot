@@ -303,7 +303,7 @@ fn handle(mut stream: TcpStream, web: &Web, token: &str) {
 
 /// The token a request carries, from `Authorization: Bearer <token>`. The scheme is matched
 /// case-insensitively, as RFC 9110 says, and nothing else about the header is bent.
-fn bearer(header: Option<&str>) -> Option<&str> {
+pub(crate) fn bearer(header: Option<&str>) -> Option<&str> {
     let (scheme, value) = header?.trim().split_once(' ')?;
     scheme.eq_ignore_ascii_case("bearer").then(|| value.trim())
 }
@@ -401,10 +401,9 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
     Ok(Options { listen, token_file })
 }
 
-/// The token in `path`, without the line ending `echo >` leaves after it. The file must be readable
-/// by its owner alone: a bearer token is a capability, and the mode is all that stands between it
-/// and any other user on the box. No message here ever carries the token itself.
-pub fn read_token(path: &Path) -> Result<String, String> {
+/// The text of a file holding bearer capability: a regular file only its owner may read, with a
+/// reason that names the path and the mode. No message here ever carries what is inside.
+pub(crate) fn token_file_text(path: &Path) -> Result<String, String> {
     let meta =
         std::fs::metadata(path).map_err(|e| format!("--token-file {}: {e}", path.display()))?;
     if !meta.is_file() {
@@ -426,8 +425,14 @@ pub fn read_token(path: &Path) -> Result<String, String> {
             ));
         }
     }
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("--token-file {}: {e}", path.display()))?;
+    std::fs::read_to_string(path).map_err(|e| format!("--token-file {}: {e}", path.display()))
+}
+
+/// The token in `path`, without the line ending `echo >` leaves after it. The file must be readable
+/// by its owner alone: a bearer token is a capability, and the mode is all that stands between it
+/// and any other user on the box. No message here ever carries the token itself.
+pub fn read_token(path: &Path) -> Result<String, String> {
+    let text = token_file_text(path)?;
     let token = text.trim();
     if token.is_empty() {
         return Err(format!(

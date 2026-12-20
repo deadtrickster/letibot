@@ -2014,6 +2014,9 @@ impl Harness {
             choices: Vec::new(),
             tools: Vec::new(),
         });
+        // `/remote-control`: exposure to the head API, which the head draws as a mark on its
+        // status line. A row because a head attaching after the toggle must still know.
+        rows.push(self.remote_control_row());
         // How many children this session's tree runs at once, as the number IN FORCE: the head cannot
         // derive it, because a `/subagents` cap lives in the daemon's allowance and the config's
         // number lives in a file the head does not read.
@@ -2884,6 +2887,9 @@ pub(crate) mod switch_ask;
 pub(crate) use switch_ask::{ReadAs, SwitchAsk};
 // Where each open session's own watcher set and slots are, by id - see the module's header.
 pub(crate) mod admission;
+// `/remote-control`: the session's exposure to the head API - its store row and the settings row
+// a head draws the status mark from.
+mod remote_control;
 // The session's own cap on its running subagents: `/subagents`, the store row behind it, and the
 // settings row that shows the number in force. See the module's header.
 mod subagent_cap;

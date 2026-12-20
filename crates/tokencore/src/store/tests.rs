@@ -5718,6 +5718,74 @@ fn a_sessions_starter_is_the_seat_that_opened_it_and_survives_a_reopen() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// R631: `/remote-control` is the session's own row, off by default, and a child's row is its
+/// own - it never inherits the parent's exposure.
+#[test]
+fn remote_control_is_off_by_default_and_never_inherited() {
+    let s = Store::open_in_memory().unwrap();
+    let (_, _) = seeded(&s);
+    assert!(!s.remote_control("sess-1").unwrap());
+    assert!(s.remote_control_sessions().unwrap().is_empty());
+
+    s.set_remote_control("sess-1", true).unwrap();
+    assert!(s.remote_control("sess-1").unwrap());
+    assert_eq!(
+        s.remote_control_sessions()
+            .unwrap()
+            .iter()
+            .map(|r| r.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["sess-1"]
+    );
+
+    s.put_session(&SessionRecord {
+        id: "sess-child".into(),
+        title: None,
+        model_id: "qwen".into(),
+        dialect_sha: "d".into(),
+        workspace_root: "/w/child".into(),
+        owner: "deadtrickster".into(),
+        role: None,
+        approvers: vec![],
+        parent_session_id: Some("sess-1".into()),
+    })
+    .unwrap();
+    assert!(
+        !s.remote_control("sess-child").unwrap(),
+        "a child starts off whatever its parent's exposure is"
+    );
+
+    s.set_remote_control("sess-1", false).unwrap();
+    assert!(s.remote_control_sessions().unwrap().is_empty());
+}
+
+/// A store that never heard of `remote_control` (schema 73) migrates to 74 additively: every
+/// existing row reads as not exposed.
+#[test]
+fn a_store_before_remote_control_migrates_to_off() {
+    let dir = std::env::temp_dir().join(format!("letibot-v74-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("sessions.db");
+    let s = Store::open(&path).unwrap();
+    let (_, _) = seeded(&s);
+    drop(s);
+    {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute("ALTER TABLE session DROP COLUMN remote_control", [])
+            .unwrap();
+        c.execute("UPDATE schema_version SET version = 73", [])
+            .unwrap();
+    }
+    let s = Store::open(&path).expect("a store at 73 migrates up");
+    assert_eq!(s.stored_schema_version().unwrap(), SCHEMA_VERSION);
+    assert!(
+        !s.remote_control("sess-1").unwrap(),
+        "a row from before v74 reads as not exposed"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `n` sessions of `items` rows each in a SPLIT SET, which is the shape this box's daemon has:
 /// an index file and one project file per project, so a listing fills four columns per row from
 /// the project file with one query each.

@@ -1457,6 +1457,10 @@ pub struct App {
     /// (empty until the settings that name the end). Drawn every frame, because a board that
     /// stopped asking looks exactly like a clock that broke.
     pub(crate) nags_paused: Option<String>,
+    /// `/remote-control` exposed this session to the head API. Read from the `remote_control`
+    /// settings row and drawn as a mark on the status line, so an exposed conversation is never
+    /// one the operator forgot about.
+    pub(crate) remote_control: bool,
     /// The daemon's `asks` settings row while the board waits on the person, `None` when it says
     /// `none`: the durable half of the waiting line for a head that has not read the board. Never
     /// refreshed, since settings rows are stored for the next request and nothing is pushed.
@@ -1985,6 +1989,7 @@ impl App {
             waiting_hit: (String::new(), None),
             auto_compact_off: None,
             nags_paused: None,
+            remote_control: false,
             asks_setting: None,
             asks_board: None,
             away: Vec::new(),

@@ -136,12 +136,23 @@ pub const VERBS: &[&str] = &[
     "permissions",
     "prune",
     "queue",
+    "remote-control",
     "retry",
     "shadow",
     "subagents",
     "supervise",
     "tools",
 ];
+
+/// What `/remote-control` asks for: the state, or a move. Bare is a toggle because the verb is a
+/// switch, as `/t` and `/think` are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteControlVerb {
+    Status,
+    On,
+    Off,
+    Toggle,
+}
 
 /// What `/subagents` asks for: the number in force, a new one for this session's tree, or the
 /// config's number back. Only the operator's line reaches any of it.
@@ -274,6 +285,9 @@ pub enum Slash {
     /// How many subagents this session's tree runs at once: `/subagents`, `/subagents N`,
     /// `/subagents default`. See `crate::harness::subagent_cap`.
     Subagents(CapWant),
+    /// `/remote-control [on|off|status]`: expose this session to the head API (LibreChat). Bare
+    /// toggles. The operator's verb, persisted on the session's row, never inherited by a child.
+    RemoteControl(RemoteControlVerb),
     /// The operator's pause of this session's idle plan-check - `/nag`, `/nag pause
     /// [DURATION]`, `/nag resume`. See [`crate::nag_pause`].
     Nag(crate::nag_pause::NagVerb),
@@ -782,6 +796,20 @@ impl Slash {
                         "/subagents [N|default] — `{w}` is neither a number nor `default`"
                     )),
                 },
+            },
+            Some("remote-control") => match words.get(1).copied() {
+                None | Some("toggle") => Slash::RemoteControl(RemoteControlVerb::Toggle),
+                Some("on") | Some("1") | Some("true") => {
+                    Slash::RemoteControl(RemoteControlVerb::On)
+                }
+                Some("off") | Some("0") | Some("false") => {
+                    Slash::RemoteControl(RemoteControlVerb::Off)
+                }
+                Some("status") | Some("?") => Slash::RemoteControl(RemoteControlVerb::Status),
+                Some(other) => Slash::Help(format!(
+                    "/remote-control [on|off|status] — `{other}` is none; bare toggles this \
+                     session's exposure to the head API (LibreChat)"
+                )),
             },
             // `/queue` is two verbs under one word, and only one is the daemon's.
             Some("queue") => match words.get(1).copied() {

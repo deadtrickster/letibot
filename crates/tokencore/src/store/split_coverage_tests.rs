@@ -298,6 +298,7 @@ const EXERCISED: &[&str] = &[
     "free_derived_name",
     "check_name",
     "named_rows",
+    "remote_control_sessions",
     "put_session",
     "rename_unique",
     "set_title",
@@ -418,6 +419,9 @@ fn every_project_method_runs_on_a_split_set() {
     assert_eq!(s.stable_prefix_ids_of_len(4).unwrap(), vec![pid.clone()]);
 
     s.put_session(&session("s1", None)).unwrap();
+    s.set_remote_control("s1", true).unwrap();
+    assert_eq!(s.remote_control_sessions().unwrap().len(), 1);
+    s.set_remote_control("s1", false).unwrap();
     assert!(!s.reseat_at_compaction("s1").unwrap());
     s.set_reseat_at_compaction("s1", true).unwrap();
     assert!(s.reseat_at_compaction("s1").unwrap());

@@ -174,6 +174,13 @@ fn main() {
                 2
             }
         },
+        Some("head-api") => match letibot_bridge::head_api::parse_args(&args[1..]) {
+            Ok(options) => letibot_bridge::head_api::run(options),
+            Err(e) => {
+                eprintln!("letibot-mcp head-api: {e}");
+                2
+            }
+        },
         Some(other) => {
             eprintln!("letibot-mcp: unknown command `{other}`\n\n{USAGE}");
             2

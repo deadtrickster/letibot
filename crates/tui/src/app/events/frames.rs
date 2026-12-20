@@ -305,6 +305,13 @@ impl App {
                             .map(|until| until.trim().to_string())
                     })?
                 });
+                // `/remote-control`: the durable mark on the status line while this session is
+                // exposed to the head API. Absent or `off` from an older daemon clears it.
+                self.remote_control = self
+                    .settings
+                    .iter()
+                    .find(|r| r.key == letibot_sessionlog::protocol::REMOTE_CONTROL_KEY)
+                    .is_some_and(|r| r.value.trim() == "on");
                 // Whether the board waits on the operator, for a head that attached after the question
                 // was asked - the durable half of the `waiting on you` line. `none`, or a daemon too old
                 // to send the row, clears it; with no board of its own the head reads one.

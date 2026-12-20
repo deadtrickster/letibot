@@ -260,7 +260,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 73;
+pub const SCHEMA_VERSION: i64 = 74;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -433,6 +433,10 @@ CREATE TABLE IF NOT EXISTS session (
     reseat_at_compaction INTEGER NOT NULL DEFAULT 0,
                                      -- v72; the operator chose to re-seat at the next
                                      -- compaction, so the stale prompt waits for the fold.
+    remote_control INTEGER NOT NULL DEFAULT 0,
+                                     -- v74; `/remote-control on`: the operator exposed this
+                                     -- session to the head API (LibreChat). Off by default and
+                                     -- never inherited by a child.
     late_tool_notes TEXT             -- v73; the seat's tool-policy block as this session was
                                      -- seated with it (its bash policy and the roles, doors,
                                      -- reach and room it was given). NULL = seated before the
@@ -3344,6 +3348,20 @@ impl Store {
                     .execute_batch("ALTER TABLE session ADD COLUMN late_tool_notes TEXT")?;
             }
         }
+        if from < 74 {
+            // v74: `/remote-control` exposure. Additive: a defaulted column an older reader never
+            // names, so every existing row reads as not exposed.
+            let table = self
+                .probe("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session'")?;
+            let have = self.probe(
+                "SELECT 1 FROM pragma_table_info('session') WHERE name = 'remote_control'",
+            )?;
+            if table && !have {
+                self.conn().execute_batch(
+                    "ALTER TABLE session ADD COLUMN remote_control INTEGER NOT NULL DEFAULT 0",
+                )?;
+            }
+        }
         Ok(())
     }
 
@@ -4893,6 +4911,42 @@ impl Store {
             return Err(StoreError::NotFound(format!("session {id}")));
         }
         Ok(())
+    }
+
+    /// Whether `/remote-control` exposed this session to the head API. Off unless turned on; a
+    /// child's own row is off whatever its parent's says.
+    pub fn remote_control(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT remote_control FROM session WHERE id = ?1",
+                params![id],
+                |r| r.get::<_, Option<i64>>(0),
+            )
+            .optional()?
+            .flatten()
+            .is_some_and(|n| n != 0))
+    }
+
+    /// Record whether this session is exposed to the head API.
+    pub fn set_remote_control(&self, id: &str, on: bool) -> Result<()> {
+        let n = self.exec(
+            "UPDATE session SET remote_control = ?2 WHERE id = ?1",
+            params![id, if on { 1i64 } else { 0i64 }],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NotFound(format!("session {id}")));
+        }
+        Ok(())
+    }
+
+    /// Every session on this store with `/remote-control` on, newest activity first: what the head
+    /// API lists after checking each row's daemon is up.
+    pub fn remote_control_sessions(&self) -> Result<Vec<StoredSession>> {
+        self.sessions_matching(
+            " WHERE s.remote_control != 0 AND s.archived_ms IS NULL",
+            &[],
+        )
     }
 
     /// The model this session's SUBAGENTS were told to run on, or `None` for a session that never

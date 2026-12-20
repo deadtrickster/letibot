@@ -20,6 +20,7 @@ pub mod exe_stamp;
 pub mod fleet;
 pub mod guide;
 pub mod head;
+pub mod head_api;
 pub mod holds;
 pub mod mcp;
 pub mod names;
