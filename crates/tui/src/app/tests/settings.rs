@@ -410,7 +410,7 @@ fn allow_all_asks_before_it_is_sent_and_nothing_else_does() {
     assert_eq!(a.take_mode("allow-all".into()), None, "sent without asking");
     let screen = a.screen(120, 30).join("\n");
     assert!(screen.contains("privilege escalation"), "{screen}");
-    assert!(screen.contains("[y] or [enter] confirm"), "{screen}");
+    assert!(screen.contains("[y] confirms"), "{screen}");
 
     // `y` sends it, with the operator's answer on the frame - past the card's arming
     // window, which is the guard for keys that were on their way before it appeared.
@@ -425,12 +425,11 @@ fn allow_all_asks_before_it_is_sent_and_nothing_else_does() {
     assert!(a.mode_confirm.is_none(), "the question outlived its answer");
 }
 
-/// Enter confirms, like every other card in this head: it does not cancel on the fail-closed
-/// argument that a mistyped answer should be a no, which is right about stray keys and wrong
-/// about the one key a person presses on a confirmation.
+/// Only `y`/`Y` confirms the allow-all card (R681): Enter changes no mode, and puts the card
+/// away the way any other non-answer does.
 #[test]
-fn enter_confirms_the_allow_all_card_like_every_other_card() {
-    for k in [Key::Enter, Key::Char('y'), Key::Char('Y')] {
+fn only_y_confirms_the_allow_all_card() {
+    for k in [Key::Char('y'), Key::Char('Y')] {
         let mut a = App::new(plain_cfg(120));
         a.apply(mode_settings("always-ask", &["always-ask", "allow-all"]));
         assert_eq!(a.take_mode("allow-all".into()), None);
@@ -446,12 +445,27 @@ fn enter_confirms_the_allow_all_card_like_every_other_card() {
         );
         assert!(a.mode_confirm.is_none(), "{named} left the question up");
     }
+    // Enter is not a yes: the mode does not change.
+    let mut a = App::new(plain_cfg(120));
+    a.apply(mode_settings("always-ask", &["always-ask", "allow-all"]));
+    assert_eq!(a.take_mode("allow-all".into()), None);
+    a.now_ms += crate::app::keys::MODE_ARM_MS + 1;
+    assert_eq!(a.key(Key::Enter), None, "enter confirmed the mode");
+    assert!(a.mode_confirm.is_none(), "enter left the question up");
+    assert!(
+        a.notice
+            .as_deref()
+            .is_some_and(|n| n.contains("did not change")),
+        "{:?}",
+        a.notice
+    );
     // And the card names exactly the keys it takes.
     let mut a = App::new(plain_cfg(120));
     a.apply(mode_settings("always-ask", &["always-ask", "allow-all"]));
     a.take_mode("allow-all".into());
     let line = a.mode_confirm_line().expect("a question");
-    assert!(line.contains("[y] or [enter] confirm"), "{line}");
+    assert!(line.contains("[y] confirms"), "{line}");
+    assert!(!line.contains("enter"), "{line}");
 }
 
 /// A stray key is still a no. The card owns the keyboard, so keystrokes
@@ -491,11 +505,11 @@ fn the_wheel_and_a_click_leave_the_allow_all_card_standing() {
     );
 }
 
-/// The card opens asynchronously, from another head's frame, so the Enter that was on its way
-/// can be the keystroke that meant to send the line the operator was typing. The card's first
-/// moments take no answer and say so; past them, Enter is the deliberate key it always was.
+/// The card opens asynchronously, from another head's frame, so keys on their way can be the
+/// keystroke that meant to send the line the operator was typing. The card's first moments take
+/// no answer and say so; past them, only a deliberate y confirms.
 #[test]
-fn the_cards_first_moments_take_no_enter() {
+fn the_cards_first_moments_take_no_answer() {
     let mut a = App::new(plain_cfg(120));
     a.apply(mode_settings("always-ask", &["always-ask", "allow-all"]));
     a.session_id = "s-1".into();
@@ -506,9 +520,9 @@ fn the_cards_first_moments_take_no_enter() {
         asked_by: "mcp".into(),
     });
     assert_eq!(
-        a.key(Key::Enter),
+        a.key(Key::Char('y')),
         None,
-        "enter on the card's heels answered it"
+        "y on the card's heels answered it"
     );
     assert!(a.mode_confirm.is_some(), "the card did not stay up");
     assert!(
@@ -517,9 +531,15 @@ fn the_cards_first_moments_take_no_enter() {
             .is_some_and(|n| n.contains("just came up")),
         "the refusal must say what to do"
     );
-    a.now_ms += crate::app::keys::MODE_ARM_MS + 1;
     assert_eq!(
         a.key(Key::Enter),
+        None,
+        "enter on the card's heels put it away"
+    );
+    assert!(a.mode_confirm.is_some(), "enter took the card down");
+    a.now_ms += crate::app::keys::MODE_ARM_MS + 1;
+    assert_eq!(
+        a.key(Key::Char('y')),
         Some(Action::ModeConsent {
             req_id: "h2:req-1".into(),
             yes: true

@@ -11,7 +11,7 @@ mod cards;
 // The tests advance the clock past the arming window by the constant itself, so the two
 // cannot drift; a plain re-export would warn unused in the lib target, where no test is built.
 #[cfg(test)]
-pub(crate) use cards::MODE_ARM_MS;
+pub(crate) use cards::{LINK_ARM_MS, MODE_ARM_MS};
 mod chords;
 mod input;
 mod mouse;

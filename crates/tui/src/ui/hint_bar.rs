@@ -87,13 +87,13 @@ impl App {
         let put_away = crate::ui::cards::decision::put_away_hint();
         let tail = match self.card_up()? {
             Card::ModeConfirm => {
-                "y or enter confirms · n refuses · esc puts it away (ctrl-c too)".to_string()
+                "y confirms · n refuses · esc puts it away (ctrl-c too)".to_string()
             }
             Card::Secret => {
                 "type the password · enter gives it · esc refuses (ctrl-c too)".to_string()
             }
             Card::TermAsk => "y ends it · any other key keeps it running".to_string(),
-            Card::LinkAsk => "y or enter links · n declines · esc puts it away".to_string(),
+            Card::LinkAsk => "y links · n declines · esc puts it away".to_string(),
             Card::Prompt => {
                 format!("type the line · enter sends it · {put_away} · ctrl-c too")
             }

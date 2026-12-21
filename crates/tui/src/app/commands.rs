@@ -631,8 +631,9 @@ impl App {
                 self.link_ask = Some(LinkAsk {
                     code: words[1].to_string(),
                 });
+                self.link_ask_at = self.now_ms;
                 self.say(&format!(
-                    "Link LibreChat account {} to letibot? y or enter links it, n declines, \
+                    "Link LibreChat account {} to this head's API? y links it, n declines, \
                      esc puts it away",
                     words[1]
                 ));

@@ -9,10 +9,14 @@ use std::ops::ControlFlow;
 /// them: the hold and the composer guard cannot, being read only after a key has landed.
 pub(crate) const MODE_ARM_MS: u64 = 500;
 
+/// How long a `/login chat <code>` card ignores every key: it opens from the Enter that
+/// submitted the line, and a second key in that read is not an answer (R681).
+pub(crate) const LINK_ARM_MS: u64 = 300;
+
 impl App {
     /// The `allow-all` confirmation owns the keyboard, as the password field does: a question this
-    /// consequential must not be answered by a key aimed at the composer. `y` and Enter both
-    /// confirm, everything else is a no, and the pointer answers nothing - a wheel scrolls on.
+    /// consequential must not be answered by a key aimed at the composer. Only `y`/`Y` confirms
+    /// (R681), everything else is a no, and the pointer answers nothing - a wheel scrolls on.
     pub(crate) fn key_mode_confirm(&mut self, k: &Key) -> ControlFlow<Option<Action>> {
         if self.mode_confirm.is_some() {
             match k {
@@ -20,9 +24,10 @@ impl App {
                 Key::Click { .. } => return ControlFlow::Break(None),
                 _ => {}
             }
-            // The card opens asynchronously, from another head's frame, so an Enter on its
-            // heels can be the keystroke that sent the line the operator was typing. Words in
-            // the composer hold it back, and so does the card's first moments (MODE_ARM_MS).
+            // The card opens asynchronously, from another head's frame, so a key on its heels
+            // can be the keystroke that sent the line the operator was typing. Words in the
+            // composer hold it back, and so does the card's first moments (MODE_ARM_MS). Enter
+            // is held here too, though it no longer confirms: a stray Enter must not cancel.
             if matches!(k, Key::Enter | Key::Char('y') | Key::Char('Y')) {
                 if !self.editor.text().is_empty() {
                     self.say(
@@ -32,7 +37,7 @@ impl App {
                     return ControlFlow::Break(None);
                 }
                 if self.now_ms.saturating_sub(self.mode_confirm_at) < MODE_ARM_MS {
-                    self.say("the card just came up — press enter again to answer it");
+                    self.say("the card just came up — press y again to answer it");
                     return ControlFlow::Break(None);
                 }
             }
@@ -42,7 +47,7 @@ impl App {
             if matches!(k, Key::Esc)
                 || !matches!(
                     k,
-                    Key::Char('y') | Key::Char('Y') | Key::Enter | Key::Char('n') | Key::Char('N')
+                    Key::Char('y') | Key::Char('Y') | Key::Char('n') | Key::Char('N')
                 )
             {
                 let asked = self.mode_asked.take();
@@ -65,7 +70,7 @@ impl App {
             // is a point THEY asked for and goes as `Mode { consented }`, while a card another head
             // asked for is answered by its id, so the daemon settles only the request shown.
             let asked = self.mode_asked.take();
-            let yes = matches!(k, Key::Char('y') | Key::Char('Y') | Key::Enter);
+            let yes = matches!(k, Key::Char('y') | Key::Char('Y'));
             let out = match (asked, yes) {
                 (Some(asked), yes) => {
                     self.say(if yes {
@@ -284,9 +289,10 @@ impl App {
         ControlFlow::Continue(())
     }
 
-    /// `/login chat <code>`, waiting for the operator: `y` or Enter sends the code to the daemon
-    /// to link the account, `n` declines the pairing so LibreChat hears so at once, and anything
-    /// else - Esc included - puts the card away with nothing linked.
+    /// `/login chat <code>`, waiting for the operator: `y`/`Y` sends the code to the daemon to
+    /// link the account, `n` declines so LibreChat hears so at once, and anything else - Enter
+    /// and Esc included - puts the card away with nothing linked. Every key in the submitting
+    /// read and the card's first moments are ignored (R681).
     pub(crate) fn key_link_ask(&mut self, k: &Key) -> ControlFlow<Option<Action>> {
         if let Some(ask) = self.link_ask.take() {
             match k {
@@ -300,8 +306,14 @@ impl App {
                 }
                 _ => {}
             }
+            // The card opens from the Enter that submitted `/login chat CODE`, so a key in that
+            // read (or on its heels) is ignored rather than answering or dismissing it.
+            if self.now_ms.saturating_sub(self.link_ask_at) < LINK_ARM_MS {
+                self.link_ask = Some(ask);
+                return ControlFlow::Break(None);
+            }
             return ControlFlow::Break(match k {
-                Key::Char('y') | Key::Char('Y') | Key::Enter => {
+                Key::Char('y') | Key::Char('Y') => {
                     self.say(&format!(
                         "linking LibreChat account {} to the head API…",
                         ask.code
