@@ -452,7 +452,7 @@ fn replay(args: &Args, cfg: RenderConfig) {
             }
         }
         Ok(term) => {
-            app.set_features(term.features());
+            set_features(&mut app, term.features());
             // Paced, so the demo shows the streaming behaviour rather than the
             // finished document.
             for env in envelopes {
@@ -960,7 +960,7 @@ fn live(
     )?;
 
     if let Some(t) = &term {
-        app.set_features(t.features());
+        set_features(&mut app, t.features());
         app.begin_attach_at(now_ms());
         let (w, h) = t.size();
         let frame = app.screen(w, h);
@@ -1120,7 +1120,7 @@ fn live(
                     app.restart_fell_back(&why.to_string());
                     term = Terminal::enter_with(any_motion()).ok();
                     if let Some(t) = &term {
-                        app.set_features(t.features());
+                        set_features(&mut app, t.features());
                     }
                 }
             }
@@ -1576,6 +1576,45 @@ pub(crate) fn cell_report(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((w, h))
 }
 
+/// The tmux command that lets this head's own pane pass pictures while its window is hidden.
+/// `allow-passthrough on` drops a DCS from a pane no client shows, and an upload dropped there is
+/// never sent again: its card and viewer stay empty. `all` is set on this pane only.
+fn pane_passthrough_args(proto: rano::term::Proto, pane: Option<&str>) -> Option<Vec<String>> {
+    let pane = pane.filter(|p| !p.is_empty())?;
+    (proto == rano::term::Proto::KittyPassthrough).then(|| {
+        ["set-option", "-p", "-t", pane, "allow-passthrough", "all"]
+            .map(String::from)
+            .to_vec()
+    })
+}
+
+/// Tell the terminal what it speaks, and under tmux open this pane's passthrough before the first
+/// upload. A tmux that does not answer leaves the pane as it was.
+fn set_features(app: &mut App, f: rano::term::Features) {
+    let pane = std::env::var("TMUX_PANE").ok();
+    if let Some(args) = pane_passthrough_args(f.proto, pane.as_deref()) {
+        let child = std::process::Command::new("tmux")
+            .args(&args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        // Bounded: a hung tmux server must not hold the first frame.
+        if let Ok(mut child) = child {
+            let deadline = Instant::now() + Duration::from_millis(500);
+            while matches!(child.try_wait(), Ok(None)) {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+    app.set_features(f);
+}
+
 /// Wait up to `timeout` for the terminal or a decoder's wake descriptor; true when the terminal
 /// itself has input to read.
 fn poll_media(
@@ -1749,5 +1788,37 @@ mod flag_tests {
                 "{name} is removed and still in the table"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod passthrough_tests {
+    use super::*;
+    use rano::term::Proto;
+
+    /// tmux's `allow-passthrough on` forwards only from a pane in the window a client shows, so
+    /// an upload made while the head's window is in the background never reaches the terminal and
+    /// its card stays a grid of placeholders. The head widens its own pane to `all`.
+    #[test]
+    fn behind_tmux_the_head_lets_its_own_pane_pass_pictures_while_hidden() {
+        assert_eq!(
+            pane_passthrough_args(Proto::KittyPassthrough, Some("%3")),
+            Some(vec![
+                "set-option".to_string(),
+                "-p".into(),
+                "-t".into(),
+                "%3".into(),
+                "allow-passthrough".into(),
+                "all".into(),
+            ])
+        );
+        for proto in [Proto::None, Proto::Kitty, Proto::Iterm] {
+            assert_eq!(pane_passthrough_args(proto, Some("%3")), None, "{proto:?}");
+        }
+        assert_eq!(pane_passthrough_args(Proto::KittyPassthrough, None), None);
+        assert_eq!(
+            pane_passthrough_args(Proto::KittyPassthrough, Some("")),
+            None
+        );
     }
 }
