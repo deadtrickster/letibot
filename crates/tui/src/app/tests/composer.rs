@@ -38,13 +38,19 @@ fn a_bare_line_while_the_runs_request_is_open_is_not_spent_on_the_model() {
     );
 }
 
-/// And the refusal answers nothing, in the head rather than in the matcher: `submit` is what turns
-/// a keypress into an `Action`, so a refusal that still answered the marked row would hand the
-/// daemon a grant nobody chose. No action, the words still in the composer, the ask still open.
+/// And the refusal answers nothing, in the head rather than in the matcher: Enter in the card's box
+/// is what turns words into an `Action`, so a refusal that still answered the marked row would hand
+/// the daemon a grant nobody chose. No action, the words still in the box, the ask still open. A
+/// line submitted from the composer is never the card's at all (R688).
 #[test]
 fn words_the_marked_rung_cannot_use_answer_nothing_and_keep_themselves() {
     use letibot_sessionlog::event::{OnTimeout, OptionKind};
     let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
     a.open.push(decision_with(&[
         OptionKind::AllowOnce,
         OptionKind::AllowSession,
@@ -57,35 +63,49 @@ fn words_the_marked_rung_cannot_use_answer_nothing_and_keep_themselves() {
     // fixture pushes it a frame late (`App::sync_front`).
     a.sync_front();
 
-    // The top rung grants one call and takes no words, so a sentence submitted on it is refused
-    // rather than spent or dropped.
+    // A line typed under the card is the prompt it was typed as: the top rung takes no words, and
+    // reads none.
+    typed(&mut a, "a message for the model");
     assert_eq!(
-        a.submit("a message for the model".into()),
+        a.key(Key::Enter),
+        Some(Action::Prompt("a message for the model".into())),
+        "the composer's line answers nothing at all"
+    );
+    assert_eq!(a.open.len(), pushed, "the ask is still open");
+
+    // The top rung grants one call and takes no words, so a sentence sent from the card's box on it
+    // is refused rather than spent or dropped. `tab` drops into the box with the mark left on it.
+    assert!(a.card_focus, "the line went: the card has the keys");
+    assert_eq!(a.sel, 0, "the top rung is marked");
+    into_the_box(&mut a);
+    typed(&mut a, "a message for the model");
+    assert_eq!(
+        a.key(Key::Enter),
         None,
         "words the rung cannot use must answer nothing at all"
     );
-    // The card is still open, the words are still theirs, and the notice says which rungs do take
-    // them - rather than the courtesy line, which would mean the marked row had been answered.
+    // The card is still open, the words are still in its box, and the notice says which rungs do
+    // take them - rather than the courtesy line, which would mean the marked row had been answered.
     assert_eq!(a.open.len(), pushed, "the ask was answered anyway");
-    assert_eq!(a.input(), "a message for the model");
+    assert_eq!(a.card_field.text(), "a message for the model");
     let said = a.notice.clone().unwrap_or_default();
     assert!(said.contains("takes no words"), "{said}");
     assert!(said.contains("deny"), "{said}");
     assert!(said.contains("always-allow"), "{said}");
     assert!(!said.contains("answered the ask"), "{said}");
 
-    // Down to the refusal and the same words are its reason: one Enter, and the ask is answered.
-    assert_eq!(a.key(Key::Down), None);
-    assert_eq!(a.key(Key::Down), None);
-    assert_eq!(a.key(Key::Down), None);
+    // Up to the refusal - the last rung - and the same words are its reason: back into the box,
+    // one Enter, and the ask is answered.
+    assert_eq!(a.key(Key::Up), None);
     assert_eq!(a.sel, 3, "the refusal is marked");
+    assert_eq!(a.key(Key::Down), None, "and the box again");
     assert_eq!(
-        a.submit("not /tmp".into()),
+        a.key(Key::Enter),
         Some(Action::Answer {
             req_id: "d1".into(),
             option_id: "deny".into(),
             pattern: None,
-            note: Some("not /tmp".into())
+            note: Some("a message for the model".into())
         })
     );
 }
@@ -757,7 +777,8 @@ fn the_send_verb_is_recognised_before_the_bare_bang() {
 
 /// A question can be answered: it carries `options: []` with the model's choices in `choices`, so a
 /// ladder bounded on `options.len()` is a ladder with nothing to wrap on. The three answers are
-/// the index, the choice's own text, and free text - the last a first-class one.
+/// the index, the choice's own text, and free text - the last a first-class one - and since R688 the
+/// words come from the card's own reply box, never from the composer's line.
 #[test]
 fn a_question_is_drawn_with_its_choices_and_can_be_answered_three_ways() {
     use letibot_sessionlog::event::OnTimeout;
@@ -770,9 +791,17 @@ fn a_question_is_drawn_with_its_choices_and_can_be_answered_three_ways() {
         d
     };
     let one = question(&["postgres", "sqlite", "a new one"]);
+    // The card came up over an empty composer and has the keys; `↓` off the last row is the box.
+    let to_the_box = |a: &mut App| {
+        a.sync_front();
+        for _ in 0..3 {
+            a.key(Key::Down);
+        }
+        assert!(a.card_in_field, "through the rows into the box");
+    };
 
-    // The card draws the model's choices, and it no longer claims the ask
-    // offered none - which is what it said while drawing an empty ladder.
+    // The card draws the model's choices and its own reply box, and does not claim
+    // the ask offered none - which is what it said while drawing an empty ladder.
     let a = app();
     let card = a.decision_lines(&one, 200).join("\n");
     assert!(
@@ -785,10 +814,9 @@ fn a_question_is_drawn_with_its_choices_and_can_be_answered_three_ways() {
             "the choice {c:?} is not on the card: {card}"
         );
     }
-    // A question's rows are prose, so there is no `(option_id)` beside them - and
-    // the hint offers the free answer rather than naming an id the question has not
-    // got.
-    assert!(card.contains("or type your own answer"), "{card}");
+    // A question's rows are prose, so there is no `(option_id)` beside them - and the
+    // box offers the reply rather than naming an id the question has not got.
+    assert!(card.contains("reply to this card…"), "{card}");
     assert!(!card.contains("type the id"), "{card}");
 
     // 1. By index, with the arrows and Enter. The marker is the answer, the same
@@ -812,7 +840,9 @@ fn a_question_is_drawn_with_its_choices_and_can_be_answered_three_ways() {
     // should get back which of the three it offered.
     let mut a = app();
     a.open.push(one.clone());
-    match a.submit("sqlite".into()) {
+    to_the_box(&mut a);
+    typed(&mut a, "sqlite");
+    match a.key(Key::Enter) {
         Some(Action::AnswerQuestion { answer, .. }) => {
             assert_eq!(answer.option, Some(1), "{answer:?}");
             assert_eq!(answer.free, None, "{answer:?}");
@@ -824,7 +854,9 @@ fn a_question_is_drawn_with_its_choices_and_can_be_answered_three_ways() {
     // the second choice wearing a person's casing and spacing.
     let mut a = app();
     a.open.push(one.clone());
-    match a.submit("  SQLITE  ".into()) {
+    to_the_box(&mut a);
+    typed(&mut a, "  SQLITE  ");
+    match a.key(Key::Enter) {
         Some(Action::AnswerQuestion { answer, .. }) => {
             assert_eq!(answer.option, Some(1), "{answer:?}")
         }
@@ -832,7 +864,9 @@ fn a_question_is_drawn_with_its_choices_and_can_be_answered_three_ways() {
     }
     let mut a = app();
     a.open.push(one.clone());
-    match a.submit("PostgreSQL".into()) {
+    to_the_box(&mut a);
+    typed(&mut a, "PostgreSQL");
+    match a.key(Key::Enter) {
         Some(Action::AnswerQuestion { answer, .. }) => {
             assert_eq!(
                 answer.option, None,
@@ -844,11 +878,18 @@ fn a_question_is_drawn_with_its_choices_and_can_be_answered_three_ways() {
     }
 
     // 3. Free text - a sentence the model did not offer. This is the field the
-    // requirement names as first-class, and the one the old code path could not
-    // reach at all: it held the words and answered the marked row instead.
+    // requirement names as first-class; a line typed in the composer under the same
+    // card is a prompt and reaches none of these arms (R688).
     let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
     a.open.push(one.clone());
-    match a.submit("neither — split it into two migrations".into()) {
+    to_the_box(&mut a);
+    typed(&mut a, "neither — split it into two migrations");
+    match a.key(Key::Enter) {
         Some(Action::AnswerQuestion { answer, .. }) => {
             assert_eq!(answer.option, None);
             assert_eq!(
@@ -858,21 +899,36 @@ fn a_question_is_drawn_with_its_choices_and_can_be_answered_three_ways() {
         }
         other => panic!("a typed sentence is an answer, got {other:?}"),
     }
-    assert!(
-        a.open.len() == 1,
-        "the head holds the words rather than answering: {:?}",
-        a.input()
-    );
+    let mut b = app();
+    b.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    b.open.push(one);
+    b.sync_front();
+    typed(&mut b, "neither — split it into two migrations");
+    assert!(matches!(b.key(Key::Enter), Some(Action::Prompt(_))));
+    assert_eq!(b.open.len(), 1, "the composer's line answered nothing");
 
     // And a question whose model offered nothing is still answerable in words.
-    // This is the boundary the four call sites have to agree about: no rows, so no
-    // marked answer and no digits - but the composer still answers.
+    // This is the boundary the call sites have to agree about: no rows, so no
+    // marked answer and no digits - the box is the card's only part.
     let bare = question(&[]);
     let mut a = app();
     a.open.push(bare.clone());
+    a.sync_front();
+    assert!(
+        !a.card_focus,
+        "no rows to mark: nothing is focused by arrival"
+    );
     assert_eq!(a.key(Key::Enter), None, "there is no marked row to take");
     assert_eq!(a.key(Key::Char('2')), None, "and no row 2");
-    match a.submit("do whatever you think is best".into()) {
+    assert_eq!(a.input(), "2", "the digit was the prompt's");
+    a.key(Key::CtrlC);
+    assert_eq!(a.key(Key::Up), None, "↑ goes into the box");
+    typed(&mut a, "do whatever you think is best");
+    match a.key(Key::Enter) {
         Some(Action::AnswerQuestion { answer, .. }) => {
             assert_eq!(answer.option, None, "{answer:?}");
             assert_eq!(
@@ -882,17 +938,19 @@ fn a_question_is_drawn_with_its_choices_and_can_be_answered_three_ways() {
         }
         other => panic!("got {other:?}"),
     }
-    // An empty line on a question with no choices answers nothing rather than
+    // An empty box on a question with no choices answers nothing rather than
     // sending an empty answer the daemon would refuse - a refusal the head can
     // predict is a keystroke thrown away.
     let mut a = app();
     a.open.push(bare);
-    assert_eq!(a.submit(String::new()), None);
+    a.sync_front();
+    a.key(Key::Up);
+    assert_eq!(a.key(Key::Enter), None);
 }
 
 /// The operator's two other ways of answering: each choice can carry a note, and one can abstain or
-/// type an answer. Both are composer spellings rather than card affordances, deliberately - the
-/// head is driven over a pipe in this tree's own tests, so a terminal-only answer is no answer.
+/// type a reply. Both are read in the card's reply box, deliberately - the box is a real field on a
+/// card driven by keys, so a script over a pipe reaches it as a person does (`↓` off the last row).
 #[test]
 fn a_question_takes_a_note_on_a_choice_and_an_abstention() {
     use letibot_sessionlog::event::OnTimeout;
@@ -905,6 +963,21 @@ fn a_question_takes_a_note_on_a_choice_and_an_abstention() {
         d
     };
     let one = question(&["postgres", "sqlite", "a new one"]);
+    let at_the_box = |choices: &[&str]| {
+        let mut a = app();
+        a.open.push(question(choices));
+        a.sync_front();
+        // Rows to walk down, or nothing above the box to walk from: `↑` goes straight in.
+        if choices.is_empty() {
+            a.key(Key::Up);
+        } else {
+            for _ in 0..choices.len() {
+                a.key(Key::Down);
+            }
+        }
+        assert!(a.card_in_field, "through the rows into the box");
+        a
+    };
 
     // The card says how, and it says it in the half that is never trimmed - the row
     // nearest the composer, where a person is already looking when they answer.
@@ -916,9 +989,9 @@ fn a_question_takes_a_note_on_a_choice_and_an_abstention() {
     // A choice with the person's own note on it. The note rides the INDEX, so the
     // model gets back which of the three it offered *and* what was said about it  -
     // folding the note into free text would lose the choice it qualifies.
-    let mut a = app();
-    a.open.push(one.clone());
-    match a.submit("sqlite -- only for the CUDA box".into()) {
+    let mut a = at_the_box(&["postgres", "sqlite", "a new one"]);
+    typed(&mut a, "sqlite -- only for the CUDA box");
+    match a.key(Key::Enter) {
         Some(Action::AnswerQuestion { answer, .. }) => {
             assert_eq!(answer.option, Some(1), "{answer:?}");
             assert_eq!(answer.note.as_deref(), Some("only for the CUDA box"));
@@ -928,9 +1001,9 @@ fn a_question_takes_a_note_on_a_choice_and_an_abstention() {
         other => panic!("a note on a choice is that choice and its note, got {other:?}"),
     }
     // Case and spacing are a person's, and the separator does not have to be spaced.
-    let mut a = app();
-    a.open.push(one.clone());
-    match a.submit("  POSTGRES --the one we already run  ".into()) {
+    let mut a = at_the_box(&["postgres", "sqlite", "a new one"]);
+    typed(&mut a, "  POSTGRES --the one we already run  ");
+    match a.key(Key::Enter) {
         Some(Action::AnswerQuestion { answer, .. }) => {
             assert_eq!(answer.option, Some(0), "{answer:?}");
             assert_eq!(answer.note.as_deref(), Some("the one we already run"));
@@ -942,9 +1015,9 @@ fn a_question_takes_a_note_on_a_choice_and_an_abstention() {
     // choice with nothing after it, is not a note: both are the person's own words,
     // which is the answer they gave rather than the one a guess would make for them.
     for words in ["-- only for the CUDA box", "sqlite --", "sqlite --   "] {
-        let mut a = app();
-        a.open.push(one.clone());
-        match a.submit(words.into()) {
+        let mut a = at_the_box(&["postgres", "sqlite", "a new one"]);
+        typed(&mut a, words);
+        match a.key(Key::Enter) {
             Some(Action::AnswerQuestion { answer, .. }) => {
                 assert_eq!(answer.option, None, "{words:?} became a choice: {answer:?}");
                 assert_eq!(answer.note, None, "{words:?} became a note: {answer:?}");
@@ -956,9 +1029,9 @@ fn a_question_takes_a_note_on_a_choice_and_an_abstention() {
     // A line that merely begins with a choice is not that choice. `sqlite is fine`
     // is a sentence; reading it as a note on `sqlite` would be the harness deciding
     // what a person meant.
-    let mut a = app();
-    a.open.push(one.clone());
-    match a.submit("sqlite is fine".into()) {
+    let mut a = at_the_box(&["postgres", "sqlite", "a new one"]);
+    typed(&mut a, "sqlite is fine");
+    match a.key(Key::Enter) {
         Some(Action::AnswerQuestion { answer, .. }) => {
             assert_eq!(answer.option, None, "{answer:?}");
             assert_eq!(answer.free.as_deref(), Some("sqlite is fine"));
@@ -969,9 +1042,9 @@ fn a_question_takes_a_note_on_a_choice_and_an_abstention() {
     // An abstention is a deliberate no-answer, and it is an answer. It goes through
     // the same frame as any other, saying so - not as an empty answer (which the daemon
     // refuses) and not as silence (which is no frame at all).
-    let mut a = app();
-    a.open.push(one.clone());
-    match a.submit("abstain".into()) {
+    let mut a = at_the_box(&["postgres", "sqlite", "a new one"]);
+    typed(&mut a, "abstain");
+    match a.key(Key::Enter) {
         Some(Action::AnswerQuestion { answer, .. }) => {
             assert!(answer.abstain, "{answer:?}");
             assert_eq!(answer.option, None, "{answer:?}");
@@ -981,21 +1054,22 @@ fn a_question_takes_a_note_on_a_choice_and_an_abstention() {
         other => panic!("an abstention is an answer, got {other:?}"),
     }
     // A person's casing and spacing are theirs, and the word is the whole line.
-    let mut a = app();
-    a.open.push(one.clone());
-    match a.submit("  Abstain  ".into()) {
+    let mut a = at_the_box(&["postgres", "sqlite", "a new one"]);
+    typed(&mut a, "  Abstain  ");
+    match a.key(Key::Enter) {
         Some(Action::AnswerQuestion { answer, .. }) => assert!(answer.abstain, "{answer:?}"),
         other => panic!("got {other:?}"),
     }
     // And a question that offered nothing can still be abstained from, which is the
     // case an abstention exists for: *I am not choosing between these.*
-    let mut a = app();
-    a.open.push(question(&[]));
-    match a.submit("abstain".into()) {
+    let mut a = at_the_box(&[]);
+    typed(&mut a, "abstain");
+    match a.key(Key::Enter) {
         Some(Action::AnswerQuestion { answer, .. }) => assert!(answer.abstain, "{answer:?}"),
         other => panic!("got {other:?}"),
     }
-    // The line is an answer, so it does not stay in the composer.
+    // The words are an answer, so they do not stay in the box - and the composer never held them.
+    assert!(a.card_field.text().is_empty(), "{:?}", a.card_field.text());
     assert!(a.input().is_empty(), "{:?}", a.input());
 }
 

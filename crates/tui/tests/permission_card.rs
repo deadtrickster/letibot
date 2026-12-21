@@ -305,10 +305,13 @@ fn a_digit_a_typed_reason_and_an_always_allow_answer_a_real_ask() {
         // so a second `cp` would be admitted without a card and prove nothing.
         let ask = s.spawn(|| gate.ask("c2", "sed -i s/b/c/ notes.txt"));
         let drawn = head.wait_for("the second card", "Allow this one");
-        // Mark the plain refusal, then type at it: the words are its reason, and the card says
-        // where they go before Enter spends them.
+        // Mark the plain refusal, then go to the card's reply box: the words typed there are its
+        // reason, and the card says where they go before Enter spends them. `tab` is the way to
+        // the box from any rung, with the mark left on it (R688: a line typed in the composer is
+        // a prompt, never the rung's material).
         let deny = rung(&drawn, |l| l == "Deny");
         head.press(&deny.to_string());
+        head.press("\t");
         head.press("use the scratch dir");
         let drawn = head.wait_for("the preview", "tells the model: use the scratch dir");
         assert!(
@@ -340,10 +343,13 @@ fn a_digit_a_typed_reason_and_an_always_allow_answer_a_real_ask() {
     let third = std::thread::scope(|s| {
         let ask = s.spawn(|| gate.ask("c3", "mv notes.txt notes2.txt"));
         let drawn = head.wait_for("the third card", "Allow this one");
-        // The always-allow is the rung whose label begins `Always allow`; the glob typed on it is
-        // the rule, and the card says which file it lands in before Enter writes it.
+        // The always-allow is the rung whose label begins `Always allow`; the glob typed in the
+        // card's reply box with that rung marked is the rule, and the card says which file it lands
+        // in before Enter writes it. `tab` reaches the box from this rung without moving the mark
+        // onto the denial under it.
         let always = rung(&drawn, |l| l.starts_with("Always allow"));
         head.press(&always.to_string());
+        head.press("\t");
         head.press("mv*");
         let drawn = head.wait_for(
             "the rule's preview",

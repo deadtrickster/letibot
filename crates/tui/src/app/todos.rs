@@ -17,14 +17,16 @@ pub(crate) struct OperatorAsk {
 }
 
 /// A question card the person put away with Esc: still pending, nothing sent. Esc is not an answer of any kind,
-/// and it keeps the decision, the words typed under it and the highlight, so alt-a puts it back. `session_id` is
-/// where it was asked, so a switch never brings it back over the wrong conversation.
+/// and it keeps the decision, the words typed in its box and the highlight, so alt-a puts it back. `session_id` is
+/// where it was asked, so a switch never brings it back over the wrong conversation. `in_field`: whether its
+/// reply box held words when it went, so alt-a puts it back in the box, to them.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AwayCard {
     pub(crate) session_id: String,
     pub(crate) decision: letibot_sessionlog::view::OpenDecision,
     pub(crate) draft: String,
     pub(crate) sel: usize,
+    pub(crate) in_field: bool,
 }
 
 /// A card whose answer has left and is not settled yet - see [`App::answering`].
@@ -125,7 +127,7 @@ impl App {
             return;
         }
         if self.open.first().is_some_and(|d| d.req_id == req_id) {
-            // Already the card on the screen: nothing to open, and its draft is the composer.
+            // Already the card on the screen: nothing to open, and its draft is in its own box.
             return;
         }
         // What was put away for this row comes back with it, the words and the highlight, provided it is still the
@@ -137,35 +139,29 @@ impl App {
         {
             self.stash_front_card();
         }
-        // The operator's own line is held, never the card's answer.
-        self.hold_typed_line();
         let kept = self.away.iter().position(|a| {
             a.decision.req_id == req_id
                 && a.decision.summary == ask.question
                 && a.session_id == self.session_id
         });
-        let (draft, sel) = match kept {
+        let (draft, sel, in_field) = match kept {
             Some(i) => {
                 let a = self.away.remove(i);
-                (a.draft, a.sel)
+                (a.draft, a.sel, a.in_field)
             }
-            None => (String::new(), 0),
+            None => (String::new(), 0, false),
         };
+        // The operator asked for this card (alt-a), so it has the keys: where they left it - its
+        // first row, or in its reply box - and in the box when the row offered no options. The words
+        // put away with it are back in the box; the composer's line is the operator's and stays.
+        self.card_field = Editor::new();
         if !draft.is_empty() {
-            self.set_composer(&draft);
+            self.card_field.insert(&draft);
         }
-        // The ladder is the row's options and, with any at all, the head's `Reply…` row last:
-        // a mark left on the reply row comes back on it.
-        let rows = if ask.options.is_empty() {
-            0
-        } else {
-            ask.options.len() + 1
-        };
-        self.sel = sel.min(rows.saturating_sub(1));
+        self.sel = sel.min(ask.options.len().saturating_sub(1));
         self.sel_for = req_id.clone();
-        // The card comes back as it was put away: the composer holds ITS words (the operator's own
-        // line was just held aside), so the keys are the card's - see `App::card_focus`.
         self.card_focus = true;
+        self.card_in_field = ask.options.is_empty() || in_field;
         self.open.insert(
             0,
             letibot_sessionlog::view::OpenDecision {
@@ -252,9 +248,10 @@ impl App {
         }
     }
 
-    /// Esc on a question card: put it away and answer nothing, since it is neither an abstention nor a denial, and
-    /// the resident line keeps saying so. The words go with the card: while a question is up the composer is its
-    /// field, so what is typed there is a draft that would otherwise be sent as a prompt.
+    /// Esc on a card: put it away and answer nothing, since it is neither an abstention nor a denial, and
+    /// the resident line keeps saying so. The words in its reply box go with it: they were an answer
+    /// on its way, and alt-a brings both back. Only reached while the composer has the keys - with
+    /// the card's own, Esc is the way back down to the prompt.
     pub(crate) fn put_question_away(&mut self) {
         let Some(d) = self.open.first() else {
             return;
@@ -269,30 +266,22 @@ impl App {
         });
     }
 
-    /// Move the card on top of the open list to [`App::away`] with the words typed ON it and the
-    /// highlight, and empty the composer of them. A line the operator typed before the card arrived
-    /// was never the card's field, so it is not the card's to carry away (see [`App::card_focus`]).
+    /// Move the card on top of the open list to [`App::away`] with the words typed IN it and the
+    /// mark, and empty its reply box of them. The composer's line is the operator's and is not this
+    /// card's to carry away (R688).
     fn stash_front_card(&mut self) {
         if self.open.is_empty() {
             return;
         }
         let decision = self.open.remove(0);
-        let draft = match self.card_focus {
-            true => {
-                let draft = self.editor.expanded();
-                if !self.editor.text().is_empty() {
-                    // ctrl-c on a non-empty composer is the editor's own "clear what I typed", and an
-                    // undo away; Home + kill-to-end would clear one line of several.
-                    self.editor.key(letibot_ui::editor::Key::CtrlC, self.now_ms);
-                }
-                draft
-            }
-            false => String::new(),
-        };
+        let draft = self.card_field.expanded();
+        self.card_field = Editor::new();
         self.away.retain(|a| a.decision.req_id != decision.req_id);
         self.away.push(AwayCard {
             session_id: self.session_id.clone(),
             decision,
+            // Words in the box are a reply on its way: the card comes back in its box, to them.
+            in_field: !draft.is_empty(),
             draft,
             sel: self.sel,
         });
@@ -300,7 +289,7 @@ impl App {
     }
 
     /// A resync or a switch replaces the open list with the daemon's, and this head's own todo cards are not on it:
-    /// they are put away with the front card's words rather than dropped, or the card vanished and the composer kept
+    /// they are put away with the front card's words rather than dropped, or the card vanished and the box kept
     /// the words typed for it.
     pub(crate) fn stash_todo_cards(&mut self) {
         let mut stashed = false;
@@ -324,6 +313,7 @@ impl App {
                 decision,
                 draft: String::new(),
                 sel: 0,
+                in_field: false,
             });
             stashed = true;
         }
@@ -370,21 +360,20 @@ impl App {
                 || live(&a.decision.req_id, &a.decision.summary).is_some()
         });
         if closed_front {
-            // The composer was the card's field: its words were an answer, not a prompt. A line
-            // the operator typed before the card arrived is theirs and stays where it is.
-            let typed = self.card_focus && !self.editor.text().is_empty();
+            // The words in the card's box were an answer, not a prompt: they go with the card.
+            let typed = !self.card_field.text().is_empty();
             if typed {
-                self.clear_composer();
+                self.card_field = Editor::new();
             }
             self.say(if typed {
-                "that todo row no longer waits on you — its card closed, and what you typed on it \
-                 was cleared (ctrl-z brings it back)"
+                "that todo row no longer waits on you — its card closed, and what you typed in it \
+                 was cleared"
             } else {
                 "that todo row no longer waits on you — its card closed"
             });
         }
         if let Some(d) = self.open.first() {
-            self.sel = self.sel.min(card_rows(d).saturating_sub(1));
+            self.sel = self.sel.min(decision_rows(d).saturating_sub(1));
         }
     }
 
@@ -433,10 +422,13 @@ impl App {
             self.open.insert(0, a.decision.clone());
             self.sel_for = a.decision.req_id.clone();
             self.sel = a.sel;
-            // The card comes back as it left, its words already spent: the composer has the keys
-            // again only if nothing new is in it - a line typed while the answer was away is the
-            // operator's (`App::card_focus`). `sync_front` does not ask, since the id is preset.
-            self.card_focus = self.editor.text().is_empty();
+            // The card comes back as it left, its words already spent and its box empty: it has the
+            // keys again only if nothing new is in the composer - a line typed while the answer was
+            // away is the operator's (`App::card_focus`). `sync_front` does not ask, since the id is
+            // preset.
+            self.card_field = Editor::new();
+            self.card_focus = self.editor.text().is_empty() && decision_rows(&a.decision) > 0;
+            self.card_in_field = false;
         }
         true
     }
@@ -484,6 +476,12 @@ impl App {
         if front != self.sel_for {
             self.sel_for = front.clone();
             self.sel = 0;
+            // The reply box belongs to the card that was in front. A new front card - or none -
+            // starts it clean: the words were spent on an answer, put away with their card, or
+            // belong to a card the daemon took away (`App::drop_a_gone_questions_draft` says so).
+            if !self.card_field.text().is_empty() {
+                self.card_field = Editor::new();
+            }
             // The arming window starts with the card: see `App::card_arming`.
             self.card_arrived = self.now_ms;
             // A decision coming up closes the quit card: the decision is drawn ahead
@@ -507,27 +505,42 @@ impl App {
             if !front.is_empty() && (self.todo_draft.is_some() || self.key_ask.is_some()) {
                 self.say("a decision is waiting behind this card — enter or esc it, then answer");
             }
-            // The line in the composer is the operator's until they hand it over. A card that
-            // arrives over a draft takes no keys and no words from it: `tab` gives the card the
-            // keyboard (and with it the composer, emptied into `held_line`, which comes back when
-            // the card is answered, put away or tabbed away from). A head with no card in front
-            // asks nothing of the flag: the question is the card's, and the next one asks again.
+            // The line in the composer is the operator's, always: a card answers from its own rows
+            // and its own box, never from it (R688). A card with rows that comes up over an empty
+            // composer has the keys from the start - Enter answers its marked row - and one that
+            // comes up over a line, or has no rows, waits for ↑, `tab` or a click.
             if !front.is_empty() {
-                self.card_focus = self.editor.text().is_empty();
-                if !self.card_focus {
+                let rows = decision_rows(&self.open[0]);
+                self.card_focus = self.editor.text().is_empty() && rows > 0;
+                self.card_in_field = false;
+                if !self.editor.text().is_empty() {
                     self.say(
-                        "a card came up — your line is yours; tab answers the card, esc puts it \
+                        "a card came up — your line is yours; ↑ or tab goes to the card, esc puts it \
                          away",
                     );
                 }
             }
         }
-        // An unfocused card waits on a line that is the operator's, and takes the keys when that
-        // line GOES - sent, queued, cleared, backspaced away - not whenever the composer is empty:
-        // a `tab` away over an empty line leaves the composer the operator's, to type into.
+        // An unfocused card takes the keys when the composer's line GOES - sent, queued, cleared,
+        // backspaced away - not whenever the composer is empty: a `tab` away over an empty line
+        // leaves the composer the operator's, to type into. Only a card with rows takes them this
+        // way; one with only a reply box is entered deliberately.
         let empty = self.editor.text().is_empty();
-        if !front.is_empty() && !self.card_focus && !self.composer_empty_last && empty {
+        if !front.is_empty()
+            && !self.card_focus
+            && !self.composer_empty_last
+            && empty
+            && decision_rows(&self.open[0]) > 0
+        {
             self.card_focus = true;
+            self.card_in_field = false;
+        }
+        // A card with no rows has nothing to mark: keys it holds are its box's.
+        if self.card_focus
+            && !self.card_in_field
+            && self.open.first().is_some_and(|d| decision_rows(d) == 0)
+        {
+            self.card_in_field = true;
         }
         self.composer_empty_last = empty;
         if self.open.is_empty() && !mode_up {
@@ -535,9 +548,9 @@ impl App {
         }
     }
 
-    /// Put the line a card put aside back into the composer, where the operator left it. A card's
-    /// field (the composer while the card held the keyboard) is emptied first: the words there were
-    /// the card's, spent on its answer or put away with it.
+    /// Put the line the `allow-all` card put aside back into the composer, where the operator left
+    /// it. The composer is emptied first: while the card held the keyboard, what was typed there was
+    /// the card's `y` or `n`, never a line.
     pub(crate) fn give_back_held_line(&mut self) {
         let Some(held) = self.held_line.take() else {
             return;
@@ -551,15 +564,8 @@ impl App {
         }
     }
 
-    /// [`App::hold_line`], saying so when there was a line to hold.
-    fn hold_typed_line(&mut self) {
-        if !self.editor.text().is_empty() {
-            self.hold_line();
-            self.say("your line is held — it comes back when the card is answered or put away");
-        }
-    }
-
-    /// Take the composer's words aside into [`App::held_line`] and empty it.
+    /// Take the composer's words aside into [`App::held_line`] and empty it. The `allow-all` card's
+    /// (`app::events::frames`): a decision never holds the line, since it never reads it (R688).
     pub(crate) fn hold_line(&mut self) {
         if self.editor.text().is_empty() {
             return;
@@ -626,8 +632,6 @@ impl App {
             if !self.open.is_empty() {
                 self.stash_front_card();
             }
-            // The operator's own line is held, never the card's answer.
-            self.hold_typed_line();
             let Some(i) = self
                 .away
                 .iter()
@@ -636,14 +640,18 @@ impl App {
                 return;
             };
             let a = self.away.remove(i);
+            // The operator asked for this card (alt-a), so it has the keys, as they were when it
+            // was put away: the mark on its row, or in its box when it has no rows, and the words
+            // back in the box. The composer's line is the operator's and stays where it is.
+            self.card_field = Editor::new();
             if !a.draft.is_empty() {
-                self.set_composer(&a.draft);
+                self.card_field.insert(&a.draft);
             }
-            self.sel = a.sel.min(card_rows(&a.decision).saturating_sub(1));
+            let rows = decision_rows(&a.decision);
+            self.sel = a.sel.min(rows.saturating_sub(1));
             self.sel_for = a.decision.req_id.clone();
-            // The line is held and the card's own words - if it had any - are in the composer, so
-            // the keys are the card's, as they were when it was put away (`App::card_focus`).
             self.card_focus = true;
+            self.card_in_field = rows == 0 || a.in_field;
             self.open.insert(0, a.decision);
             return;
         }

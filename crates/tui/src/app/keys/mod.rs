@@ -607,10 +607,10 @@ impl App {
     }
 
     /// The marked row is the answer: a permission's row goes as `Action::Answer`, a question's as
-    /// `Action::AnswerQuestion`. The words in the composer ride a rung that uses them (refusal
+    /// `Action::AnswerQuestion`. The words in the card's own box ride a rung that uses them (refusal
     /// reason, always-allow glob); a rung with no use for them answers nothing, never dropping the
-    /// words. The composer is the card's field only while the card holds the keyboard, so a line
-    /// typed before it arrived is never spent here (see [`App::card_focus`]).
+    /// words. A question's row is a choice, so words in its box hold the Enter: they are a reply, and
+    /// the box's own Enter is what sends it. The composer's line is never read here (R688).
     pub(crate) fn answer_marked(&mut self) -> Option<Action> {
         if !self.card_focus {
             return None;
@@ -621,36 +621,31 @@ impl App {
             self.say(arming_said());
             return None;
         }
-        let d = self.open.first()?;
-        let n = card_rows(d);
+        let d = self.open.first()?.clone();
+        let n = decision_rows(&d);
         if n == 0 {
             return None;
         }
         let at = self.sel.min(n - 1);
+        let typed = self.card_field.expanded();
+        let typed = typed.trim();
         if d.kind == "question" {
-            let req_id = d.req_id.clone();
-            // The last row is the head's `Reply…`: the words typed under it are the person's own
-            // and never one of the model's options.
-            if at >= d.choices.len() {
-                let words = self.editor.text();
-                let words = words.trim();
-                if words.is_empty() {
-                    self.say("type your reply — enter sends it");
-                    return None;
-                }
-                return Some(self.settle_question(
-                    req_id,
-                    letibot_sessionlog::question::QuestionAnswer::free(words),
-                ));
+            if !typed.is_empty() {
+                // Two answers on one Enter would be one answer dropped: the row is held until the
+                // reply is sent from its box or cleared.
+                self.say(
+                    "the reply box has words — enter in it sends them, or ctrl-c clears them to answer \
+                     the row",
+                );
+                return None;
             }
             return Some(self.settle_question(
-                req_id,
+                d.req_id.clone(),
                 letibot_sessionlog::question::QuestionAnswer::choosing(at),
             ));
         }
         let option_id = d.options[at].option_id.clone();
         let req_id = d.req_id.clone();
-        let typed = self.editor.text();
         let words = match marked_words(d.options[at].kind, &d.options[at].label, typed) {
             Ok(words) => words,
             Err(said) => {
@@ -659,7 +654,7 @@ impl App {
             }
         };
         if !matches!(words, MarkedWords::Bare) {
-            self.clear_composer();
+            self.card_field = letibot_ui::editor::Editor::new();
         }
         let (pattern, note) = words.into_answer();
         Some(Action::Answer {
@@ -668,6 +663,53 @@ impl App {
             pattern,
             note,
         })
+    }
+
+    /// Enter in the card's reply box: a question is answered with the box's words - a choice by its
+    /// own text, a choice and `--` a note, `abstain`, or the person's own reply - and a permission's
+    /// marked row is answered with them as its reason or its rule. An empty box sends nothing; words a
+    /// rung cannot use stay in the box, said. This and only this turns typed words into an answer
+    /// (R688): the composer's Enter is a prompt whatever card is up.
+    pub(crate) fn answer_from_field(
+        &mut self,
+        d: &letibot_sessionlog::view::OpenDecision,
+    ) -> Option<Action> {
+        let typed = self.card_field.expanded();
+        let typed = typed.trim();
+        if d.kind == "question" {
+            if typed.is_empty() {
+                self.say("type your reply — enter in the box sends it");
+                return None;
+            }
+            let answer = question_answer(&d.choices, typed);
+            // The words are spent before the card settles: a todo row's card opens the next waiting
+            // row as it goes, and that card's own words come back into the box with it.
+            self.card_field = letibot_ui::editor::Editor::new();
+            return Some(self.settle_question(d.req_id.clone(), answer));
+        }
+        let at = self.sel.min(d.options.len().saturating_sub(1));
+        let Some(option) = d.options.get(at) else {
+            self.say("this ask offers no options — your words are kept");
+            return None;
+        };
+        match marked_words(option.kind, &option.label, typed) {
+            Ok(words) => {
+                let (pattern, note) = words.into_answer();
+                self.card_field = letibot_ui::editor::Editor::new();
+                Some(Action::Answer {
+                    req_id: d.req_id.clone(),
+                    option_id: option.option_id.clone(),
+                    pattern,
+                    note,
+                })
+            }
+            // The words stay in the box, and the card keeps the keys: an answer that dropped them
+            // is one the operator did not give.
+            Err(said) => {
+                self.say(&said);
+                None
+            }
+        }
     }
 
     /// A pane with no daemon is a pane with no program: the pty is the daemon's, so the rectangle would sit frozen
@@ -866,28 +908,13 @@ pub(crate) fn digit_row(k: &Key, n: usize) -> Option<usize> {
 
 /// How many rows a card's ladder has, and one question for both kinds because they do not carry their rows in the
 /// same field: a permission puts them in `options`, while a question carries `options: []` and puts the model's
-/// choices in `choices`.
+/// choices in `choices`. These are the rows the arrows walk and Enter answers; the reply in the person's own words
+/// is the card's box, drawn under them and reached by `↓` off the last row.
 pub(crate) fn decision_rows(d: &OpenDecision) -> usize {
     if d.kind == "question" {
         d.choices.len()
     } else {
         d.options.len()
-    }
-}
-
-/// How many rows the card's arrows walk and Enter answers: [`decision_rows`] plus, on a question
-/// that offered any choices, the head's own last row `Reply…`. That row is the head's and never
-/// the model's, so it is there whatever options the model gave, and choosing it sends the typed
-/// words as the person's own reply rather than as a choice. A question with no choices is already
-/// a reply, and its card has no ladder (`no_ladder_hint`).
-///
-/// The word `Reply…` itself is `crate::ui::cards::decision::reply_row`.
-pub(crate) fn card_rows(d: &OpenDecision) -> usize {
-    let n = decision_rows(d);
-    if d.kind == "question" && n > 0 {
-        n + 1
-    } else {
-        n
     }
 }
 

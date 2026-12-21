@@ -8,7 +8,9 @@ use crate::ui::*;
 use letibot_sessionlog::view::OpenDecision;
 #[cfg(test)]
 use letibot_sessionlog::view::SettledDecision;
+use letibot_ui::painter::Sgr;
 use rano::agent::decision as card;
+use rano::width::text as width;
 
 /// How a question card says Esc and alt-a - on the card's last row and on the hint bar under it,
 /// one spelling for both. Esc puts the card away and answers nothing; alt-a brings it back. The
@@ -17,37 +19,51 @@ pub(crate) fn put_away_hint() -> &'static str {
     crate::i18n::t("card.put_away")
 }
 
-/// What a card says when it arrived over a line the operator is typing: the line is theirs, and
-/// this is the key that hands the card the keyboard without it. On the card and on the bar, one
-/// spelling, and the ladder's own keys are not promised until the card has them.
-pub(crate) const DRAFT_HINT: &str = "your line is yours · tab answers this card";
+/// How the card says the composer has the keys: on the card and on the bar under it, one spelling.
+/// A line typed under a card is a prompt, and this is how the card is reached for an answer.
+pub(crate) fn draft_hint() -> &'static str {
+    crate::i18n::t("card.focus.prompt")
+}
 
 /// How a ladder says its keys: a row number or the arrows marks a row, Enter answers it - on the
-/// card and on the bar, one spelling. Digits and arrows are the only selectors: nothing typed here
-/// picks a rung, it is the marked rung's material.
+/// card and on the bar, one spelling. Digits and arrows are the only selectors: nothing typed in the
+/// composer picks a rung, and the rung's own words are typed in the card's box.
 pub(crate) fn ladder_hint() -> &'static str {
     crate::i18n::t("card.ladder_hint")
 }
 
-/// A question's ladder: its digits are the answer being typed, so only the arrows mark a row, and
-/// typing is the other way to answer. Its rows carry no number, since a drawn number is the promise
-/// that the digit marks the row.
+/// A question's ladder: its digits are the characters of its reply, so only the arrows mark a row, and
+/// the reply is typed in the box under the rows. Its rows carry no number, since a drawn number is
+/// the promise that the digit marks the row.
 pub(crate) fn question_ladder_hint() -> &'static str {
     crate::i18n::t("card.question_ladder_hint")
 }
 
-/// A question with nothing to choose from: its line is the answer, and Enter is the only key.
+/// A question with nothing to choose from: its reply box is the answer, and Enter in it the key.
 pub(crate) fn no_ladder_hint() -> &'static str {
     crate::i18n::t("card.no_ladder_hint")
 }
 
-/// The head's own last row of a question card that offered choices: the person's way to answer in
-/// their own words whatever the model offered. It is the head's row and never the model's.
-pub(crate) fn reply_row() -> &'static str {
-    crate::i18n::t("card.reply_row")
+/// The seat a board question was relayed from: `relay-ask:<seat>:<hash>` and `seat-ask:<seat>:<hash>`
+/// are the daemon's ids for a question another session's todo row asks, relayed to the operator's
+/// head because nobody watches that board. `None` for this session's own cards and a child's.
+pub(crate) fn board_asker(d: &OpenDecision) -> Option<&str> {
+    if !(d.req_id.starts_with("relay-ask:") || d.req_id.starts_with("seat-ask:")) {
+        return None;
+    }
+    let from_id = d
+        .req_id
+        .strip_prefix("relay-ask:")
+        .or_else(|| d.req_id.strip_prefix("seat-ask:"))
+        .map(|rest| rest.rsplit_once(':').map_or(rest, |(seat, _)| seat));
+    d.subagent
+        .as_ref()
+        .map(|s| s.handle.as_str())
+        .filter(|h| !h.is_empty())
+        .or(from_id)
 }
 
-/// What a rung does with the words in the composer, typed alongside the mark.
+/// What a rung does with the words in the card's reply box, typed beside the mark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Words {
     /// The rung writes a rule, and the words are the glob it is written with.
@@ -75,9 +91,9 @@ pub(crate) const CARD_DIFF_ROWS: usize = 12;
 /// The key that opens the card's diff whole, and folds it again.
 pub(crate) const CARD_DIFF_KEY: &str = "alt-d";
 
-/// What a typed line becomes for a rung of the marked kind, or the sentence that says it has
-/// nowhere to go here. One reading for Enter on the card and Enter in the composer, so the two
-/// cannot disagree about what a typed line means.
+/// What the card's words become for a rung of the marked kind, or the sentence that says it has
+/// nowhere to go here. One reading for Enter on a row and Enter in the reply box, so the two
+/// cannot disagree about what the words mean.
 pub(crate) fn marked_words(
     kind: letibot_sessionlog::event::OptionKind,
     label: &str,
@@ -267,15 +283,22 @@ pub(crate) fn card_refusal_line(note: &str, has_proposal: bool) -> String {
 
 /// rano draws the ask as ONE row cut at the card's width, so a long question loses its tail while
 /// the ladder still offers every item. The same words go back wrapped, and the rows they take are
-/// where what belongs under the question goes.
-fn wrap_the_ask(content: &mut Vec<rano::render::Line>, d: &OpenDecision, w: usize) -> usize {
+/// where what belongs under the question goes. While the card has the keys the question is drawn in
+/// the attention register: the header is how a reader sees which of the two fields on the screen
+/// an Enter answers.
+fn wrap_the_ask(
+    content: &mut Vec<rano::render::Line>,
+    d: &OpenDecision,
+    w: usize,
+    role: rano::style::Role,
+) -> usize {
     if content.is_empty() {
         return 0;
     }
     let headline = rano::agent::decision::ask_without_target(&d.summary, &d.target)
         .unwrap_or_else(|| d.summary.clone());
     let asked = rano::agent::text::clean_line(&format!("? {headline} [{}]", d.kind));
-    let rows = rano::agent::text::wrapped(&asked, w, rano::style::Role::Pending);
+    let rows = rano::agent::text::wrapped(&asked, w, role);
     let rows_taken = rows.len();
     content.splice(0..1, rows);
     rows_taken
@@ -383,9 +406,9 @@ impl App {
         (rows, spans)
     }
 
-    /// A question's ladder: the model's choices as prose, and after them the head's own `Reply…`
-    /// row. Unnumbered like the choices, because a question's digits are the answer being typed.
-    /// The last row's span is the reply row: choosing it answers in the person's own words.
+    /// A question's ladder: the model's choices as prose, unnumbered because a question's digits are
+    /// the characters of its reply. The reply in the person's own words is the card's box, drawn
+    /// under these rows by [`App::field_rows`] and reached by `↓` off the last one.
     pub(crate) fn question_rows(
         &self,
         d: &OpenDecision,
@@ -393,13 +416,10 @@ impl App {
     ) -> (Vec<rano::render::Line>, Vec<std::ops::Range<usize>>) {
         let mut rows = Vec::new();
         let mut spans = Vec::new();
-        let n = card_rows(d);
+        let n = decision_rows(d);
         let sel = self.sel.min(n.saturating_sub(1));
-        for i in 0..n {
-            let body = match d.choices.get(i) {
-                Some(c) => row_body(c),
-                None => reply_row().to_string(),
-            };
+        for (i, choice) in d.choices.iter().enumerate() {
+            let body = row_body(choice);
             let first = rows.len();
             let picked = i == sel;
             let marker = if picked { "▸" } else { " " };
@@ -415,8 +435,98 @@ impl App {
         (rows, spans)
     }
 
+    /// What the card's reply box is for, by what its marked row does with words: a question takes a
+    /// reply; a deny takes the reason the model is told, an always-allow the rule it writes; any
+    /// other rung takes nothing, and the box says so rather than promising a spend that never
+    /// happens.
+    pub(crate) fn field_purpose(&self, d: &OpenDecision) -> Words {
+        if d.kind == "question" {
+            return Words::Reason;
+        }
+        words_for(d, self.sel)
+    }
+
+    /// The card's own reply box: three rows, a bordered one-line field inside the card, always drawn
+    /// on every decision card so the card's height does not move with its mark. Its top edge carries
+    /// the box's name (`reply`, `reason`, `rule`, `words`), the row under it the words typed in it or,
+    /// empty, what they are for. The frame is lit while the box has the keys and faint otherwise.
+    /// Returns the rows and, while the box has the keys, the caret's column in the text row.
+    pub(crate) fn field_rows(&self, d: &OpenDecision, w: usize) -> (Vec<String>, Option<usize>) {
+        let purpose = self.field_purpose(d);
+        let question = d.kind == "question";
+        let (label, placeholder) = match (purpose, question) {
+            (_, true) => (
+                crate::i18n::t("card.field.label.reply"),
+                crate::i18n::t("card.field.reply"),
+            ),
+            (Words::Reason, false) => (
+                crate::i18n::t("card.field.label.reason"),
+                crate::i18n::t("card.field.reason"),
+            ),
+            (Words::Glob, false) => (
+                crate::i18n::t("card.field.label.rule"),
+                crate::i18n::t("card.field.rule"),
+            ),
+            (Words::None, false) => (
+                crate::i18n::t("card.field.label.none"),
+                crate::i18n::t("card.field.none"),
+            ),
+        };
+        let lit = self.card_focus && self.card_in_field;
+        let frame = if lit {
+            rano::style::Role::Info
+        } else {
+            rano::style::Role::Faint
+        };
+        let p = self.cfg.palette();
+        let nothing = rano::render::Line::default();
+        let mut top = rano::agent::composer::box_edge(
+            w,
+            '╭',
+            '╮',
+            &rano::agent::text::one(label, rano::style::Role::Plain),
+            &nothing,
+        );
+        top.style = rano::render::Style::of(frame);
+        let mut bottom = rano::agent::composer::box_edge(w, '╰', '╯', &nothing, &nothing);
+        bottom.style = rano::render::Style::of(frame);
+        // The text row, the composer box's own shape one register over: the words as typed, or the
+        // placeholder in the faint register. `inner` is what the editor is given, as in
+        // `composer_rows`, so the two walls line up with the composer's under the card.
+        let inner = w.saturating_sub(4).max(4);
+        let (body, caret) = if self.card_field.text().is_empty() {
+            let said = rano::agent::text::trim_to(placeholder, inner.saturating_sub(2));
+            (
+                row(&rano::agent::pane::faint(format!("› {said}")), p),
+                Some(4),
+            )
+        } else {
+            let (lines, (crow, ccol)) = self.card_field.render(inner, p);
+            // One line: the row the caret is on, the way the composer scrolls to its own.
+            (lines.get(crow).cloned().unwrap_or_default(), Some(ccol + 2))
+        };
+        let wall = p.painted(frame, "│");
+        let text = format!("{wall} {}{wall}", width::fit(&body, inner + 1));
+        (
+            vec![row(&top, p), text, row(&bottom, p)],
+            lit.then_some(caret.unwrap_or(2)),
+        )
+    }
+
+    /// The reply box's first row (its top edge) in the card's pinned half: after the rows and the
+    /// deadline line, before the hints. Where a click on it and the caret are measured from.
+    pub(crate) fn field_at(&self, d: &OpenDecision, w: usize) -> usize {
+        let rungs = if d.kind == "question" {
+            self.question_rows(d, w).0.len()
+        } else {
+            self.ladder_rows(d, w).0.len()
+        };
+        rungs + self.deadline_rows(d, w).len()
+    }
+
     /// Where the answer half's rungs were drawn, for the click record: this head's own rows for
-    /// both kinds now - a question's choices with the `Reply…` row last, a permission's ladder.
+    /// both kinds - a question's choices, a permission's ladder. The reply box's rows are recorded
+    /// beside them by the screen, as one more stop.
     pub(crate) fn choice_rows(&self, d: &OpenDecision, w: usize) -> Vec<std::ops::Range<usize>> {
         if d.kind == "question" {
             self.question_rows(d, w).1
@@ -460,17 +570,14 @@ impl App {
             .collect()
     }
 
-    /// What the marked rung will do with the words in the composer, or with the silence: the rule
-    /// that will be written, the sentence the model will be handed, or that this rung has no use
-    /// for them. Nothing when there is nothing typed, and nothing while the card has no keys: those
-    /// words are the operator's line, not this card's, and saying what the rung would do with them
-    /// would promise a spend that never happens (see [`App::card_focus`]).
+    /// What the marked rung will do with the words in the card's reply box, or with the silence: the
+    /// rule that will be written, the sentence the model will be handed, or that this rung has no
+    /// use for them. Nothing when the box is empty, and nothing while the card has no keys.
     fn words_preview(&self, d: &OpenDecision, w: usize) -> Option<rano::render::Line> {
         if !self.card_focus {
             return None;
         }
-        let typed = self.editor.text();
-        let words = typed.trim();
+        let words = self.card_field.text().trim();
         if words.is_empty() {
             return None;
         }
@@ -494,44 +601,96 @@ impl App {
         ))
     }
 
-    /// The ladder's hint: digits and arrows mark, Enter answers, and - where the marked rung has a
-    /// use for them - what the words typed beside it become. One spelling with the bar. A card that
-    /// does not hold the keyboard says the key that gives it to them instead: every other promise
-    /// would name a key that is the composer's.
-    pub(crate) fn ladder_hint(&self, d: &OpenDecision) -> String {
-        if !self.card_focus {
-            return format!("  {DRAFT_HINT}");
-        }
-        if d.kind == "question" {
-            return if decision_rows(d) == 0 {
-                format!("  {}", no_ladder_hint())
-            } else {
-                format!("  {}", question_ladder_hint())
-            };
-        }
-        let at = self.sel.min(d.options.len().saturating_sub(1));
-        match words_for(d, at) {
-            Words::Glob => format!("  {} · {}", ladder_hint(), crate::i18n::t("card.hint.rule")),
-            Words::Reason => {
-                format!(
-                    "  {} · {}",
-                    ladder_hint(),
-                    crate::i18n::t("card.hint.reason")
-                )
-            }
-            Words::None => format!("  {}", ladder_hint()),
+    /// The card's title for the bar: the ask without its target, cut to a length the bar can carry
+    /// beside the keys.
+    fn card_title(d: &OpenDecision) -> String {
+        const KEEP: usize = 40;
+        let title = rano::agent::decision::ask_without_target(&d.summary, &d.target)
+            .unwrap_or_else(|| d.summary.clone());
+        let title = title.trim();
+        let cut: String = title.chars().take(KEEP).collect();
+        if title.chars().count() > KEEP {
+            format!("{cut}…")
+        } else {
+            cut
         }
     }
 
+    /// The card's hint line, one spelling with the bar under it, saying which field an Enter answers.
+    /// With the composer's keys: `prompt`, and the way up into the card. With a row's: the title being
+    /// answered, the ladder's keys, and the way back down. With the reply box's: the title, what the
+    /// box takes, and the way back down.
+    pub(crate) fn ladder_hint(&self, d: &OpenDecision) -> String {
+        let title = Self::card_title(d);
+        if !self.card_focus {
+            return format!("  {}", draft_hint());
+        }
+        if self.card_in_field {
+            let what = match (self.field_purpose(d), d.kind == "question") {
+                (_, true) => crate::i18n::t("card.focus.field.reply"),
+                (Words::Glob, false) => crate::i18n::t("card.focus.field.rule"),
+                (Words::Reason, false) => crate::i18n::t("card.focus.field.reason"),
+                (Words::None, false) => crate::i18n::t("card.focus.field.none"),
+            };
+            return format!(
+                "  {}",
+                crate::i18n::tf("card.focus.field", &[("title", &title), ("what", what)])
+            );
+        }
+        let keys = if d.kind == "question" {
+            if decision_rows(d) == 0 {
+                no_ladder_hint().to_string()
+            } else {
+                question_ladder_hint().to_string()
+            }
+        } else {
+            let at = self.sel.min(d.options.len().saturating_sub(1));
+            match words_for(d, at) {
+                Words::Glob => format!("{} · {}", ladder_hint(), crate::i18n::t("card.hint.rule")),
+                Words::Reason => {
+                    format!("{} · {}", ladder_hint(), crate::i18n::t("card.hint.reason"))
+                }
+                Words::None => ladder_hint().to_string(),
+            }
+        };
+        format!(
+            "  {}",
+            crate::i18n::tf("card.focus.row", &[("title", &title), ("keys", &keys)])
+        )
+    }
+
     /// The card split in two: `content` is the question and its evidence, a viewport that shrinks
-    /// and scrolls; `choices` is the ladder, never trimmed or scrolled, because it is the answer.
-    /// The answer half is wholly this head's, so rano's rungs take its words.
+    /// and scrolls; `choices` is the ladder, the reply box and the hints, never trimmed or scrolled,
+    /// because they are the answer. The answer half is wholly this head's, so rano's rungs take its
+    /// words.
     pub(crate) fn decision_card(&self, d: &OpenDecision, w: usize) -> (Vec<String>, Vec<String>) {
         let view = self.decision_view(d);
         let (mut content, _) = view.split(w);
-        let under = wrap_the_ask(&mut content, d, w);
+        // The question in the attention register while the card has the keys: the header is the
+        // loudest thing on the card, and which field an Enter answers should be readable from it.
+        let mut under = wrap_the_ask(
+            &mut content,
+            d,
+            w,
+            if self.card_focus {
+                rano::style::Role::Attention
+            } else {
+                rano::style::Role::Pending
+            },
+        );
         let p = self.cfg.palette();
         let question = d.kind == "question";
+        // A board question another seat asked is headed by whose it is, above the question: a
+        // reader must not take a relayed ask for their own session's (R688).
+        if let Some(seat) = board_asker(d) {
+            let said = crate::i18n::tf("card.board_question", &[("seat", seat)]);
+            let header = rano::agent::text::wrap(&format!("! {said}"), w);
+            let headed = header.len();
+            for (i, l) in header.into_iter().enumerate() {
+                content.insert(i, rano::agent::text::one(l, rano::style::Role::Warning));
+            }
+            under += headed;
+        }
         // A relayed card names its asker by role, under the question, where rano names a child.
         if let Some(role) = relayed_role(d) {
             let at = under.min(content.len());
@@ -553,8 +712,7 @@ impl App {
             }
         }
         // Both kinds are this head's rows, so a digit, a click and the drawing cannot disagree
-        // about what row two is: a question's choices end in `Reply…`, a permission's ladder is
-        // its options.
+        // about what row two is: a question's choices, a permission's ladder.
         let rungs = if question {
             self.question_rows(d, w).0
         } else {
@@ -581,9 +739,14 @@ impl App {
                 choices.push(l);
             }
         }
-        // What the words in the composer will do, above the hint: the rule that will be saved, or
-        // the sentence the model will be given. It is the answer's own meaning, so it sits in the
-        // half that never trims.
+        // The card's own reply box: the one place its words come from (R688). Under the rows, where
+        // `↓` off the last one lands, and above the hints that explain it.
+        for l in self.field_rows(d, w).0 {
+            choices.push(rano::agent::text::one(l, rano::style::Role::Plain));
+        }
+        // What the words in the box will do, above the hint: the rule that will be saved, or the
+        // sentence the model will be given. It is the answer's own meaning, so it sits in the half
+        // that never trims.
         if !question && let Some(l) = self.words_preview(d, w) {
             choices.push(l);
         }
@@ -631,12 +794,14 @@ impl App {
             )));
         }
         // And the way to step away from it without answering: its own row, so a narrow card trims
-        // the line above and not this, and on every decision card, because Esc means the same on
-        // every one.
-        choices.push(rano::agent::pane::faint(rano::agent::text::trim_to(
-            &format!("  {}", put_away_hint()),
-            w,
-        )));
+        // the line above and not this, and on every decision card the composer has the keys under -
+        // while the card has them, Esc is the way back to the prompt and the hint row above says so.
+        if !self.card_focus {
+            choices.push(rano::agent::pane::faint(rano::agent::text::trim_to(
+                &format!("  {}", put_away_hint()),
+                w,
+            )));
+        }
         // The diff last in the content half, so the facts above it stay on the first screenful.
         let mut content = row_strings(&content, p);
         content.extend(self.card_diff_rows(d, w));
@@ -664,11 +829,12 @@ impl App {
             kind: d.kind.clone(),
             summary: d.summary.clone(),
             target: d.target.clone(),
-            // A relayed card's asker is drawn by `decision_card`, by role and not by id and brief.
+            // A relayed card's asker is drawn by `decision_card`, by role and not by id and brief - and
+            // a board question's by its seat, in the header above the question.
             subagent: d
                 .subagent
                 .as_ref()
-                .filter(|_| relayed_role(d).is_none())
+                .filter(|_| relayed_role(d).is_none() && board_asker(d).is_none())
                 .map(|s| card::SubagentAsk {
                     // The child by its name when this head knows one (`fix-login · …tail`).
                     handle: match self.child_label(&s.handle) {

@@ -486,104 +486,153 @@ impl App {
         ControlFlow::Continue(())
     }
 
-    /// `tab` hands the card the keyboard, or gives it back. A card that arrives over a line the
-    /// operator is typing takes nothing: the line goes aside into [`App::held_line`] only when they
-    /// ask for the card, and the composer - now the card's own field, which is what it is for a card
-    /// that arrived over an empty one - comes back with the line in it when the card is answered,
-    /// put away, or `tab`bed away from.
+    /// The card takes the keys: `↑` or `tab` from the composer, a click on one of its rows or on its
+    /// reply box, or alt-a opening it. A card with rows starts on the marked row; one without has
+    /// only its reply box to focus. The composer keeps whatever is in it - it is never the card's
+    /// field (R688) - so nothing is held and nothing comes back afterwards.
     pub(crate) fn focus_card(&mut self) {
-        if self.card_focus {
+        let Some(d) = self.open.first() else {
             return;
-        }
+        };
         self.card_focus = true;
-        self.hold_line();
-        self.say("the card has the keys — tab goes back to your line, which is kept");
+        self.card_in_field = decision_rows(d) == 0;
     }
 
-    /// `tab` on a card that has the keyboard: the operator's line comes back and the card answers
-    /// nothing until they ask for it again.
+    /// The keys back to the composer: Esc on the card, ↓ or `tab` off its reply box. The card stays
+    /// up and answers nothing, and its mark and its words stay where they are for the next visit.
     pub(crate) fn unfocus_card(&mut self) {
-        if !self.card_focus {
-            return;
-        }
         self.card_focus = false;
-        self.give_back_held_line();
+        self.card_in_field = false;
     }
 
-    /// An open decision owns Up/Down and a bare Enter, before the composer - but only while it has
-    /// the keyboard: a line the operator is typing is theirs, and `tab` is how the card gets the
-    /// keys. Up/Down still walk the ladder over that line, because emptying the composer must not
-    /// be the price of choosing; Enter and the digits keep the guard, since both spend the line.
+    /// An open decision, before the composer: while it has the keys its rows and its reply box are
+    /// the keyboard's, and while it does not, `↑` and `tab` are how it gets them. The composer's line
+    /// is never the card's (R688): a character typed with a row marked is the start of a prompt, and
+    /// the keys go back to the composer with it.
     pub(crate) fn key_decision(&mut self, k: &Key) -> ControlFlow<Option<Action>> {
         // Not while a draft card or the head's own leave card is drawn in front of it: ↑↓ and
         // the digits moved a ladder the operator could not see, and tab is the leave card's slot
         // (R654).
-        if !self.open.is_empty()
-            && self.todo_draft.is_none()
-            && self.key_ask.is_none()
-            && !self.quit_card
-        {
-            let n = card_rows(&self.open[0]);
-            // A question's digits are the characters of its answer, so only a permission's rows
-            // are answered by number; see the digit arm below.
-            let numbered = self.open[0].kind != "question";
-            let focused = self.card_focus;
-            match k {
-                // tab is the one key a card that does not hold the keyboard still answers to: it
-                // is how the operator asks for it without giving up what they were typing.
-                Key::Tab if focused => {
-                    self.unfocus_card();
-                    return ControlFlow::Break(None);
-                }
-                Key::Tab => {
-                    self.focus_card();
-                    return ControlFlow::Break(None);
-                }
-                // Esc puts a question card away and answers nothing: the words leave WITH the card
-                // and alt-a brings both back. The press is not handed to the editor, or a second Esc
+        let Some(d) = self
+            .open
+            .first()
+            .cloned()
+            .filter(|_| self.todo_draft.is_none() && self.key_ask.is_none() && !self.quit_card)
+        else {
+            return ControlFlow::Continue(());
+        };
+        let n = decision_rows(&d);
+        // A question's digits are the characters of its answer, so only a permission's rows
+        // are answered by number; see the digit arm below.
+        let numbered = d.kind != "question";
+        if !self.card_focus {
+            return match k {
+                // Esc puts the card away and answers nothing: the words in its box leave WITH it and
+                // alt-a brings both back. The press is not handed to the editor, or a second Esc
                 // would interrupt a turn the operator meant only to step away from.
                 Key::Esc => {
                     self.put_question_away();
-                    return ControlFlow::Break(None);
+                    ControlFlow::Break(None)
                 }
-                Key::Up if n > 0 => {
-                    self.sel = if self.sel == 0 { n - 1 } else { self.sel - 1 };
-                    return ControlFlow::Break(None);
+                // ↑ is the way up into the card, over an empty line or a half-typed one alike; `tab`
+                // is the same move for a reader who thinks in tabs. The card starts on its marked
+                // row, or in its reply box when it has no rows.
+                Key::Up | Key::Tab => {
+                    self.focus_card();
+                    ControlFlow::Break(None)
                 }
-                Key::Down if n > 0 => {
-                    self.sel = (self.sel + 1) % n;
-                    return ControlFlow::Break(None);
+                _ => ControlFlow::Continue(()),
+            };
+        }
+        if self.card_in_field {
+            return self.key_card_field(k, &d, n);
+        }
+        match k {
+            // Down the card: the next row, and off the last one into the reply box.
+            Key::Down => {
+                if n > 0 && self.sel + 1 < n {
+                    self.sel += 1;
+                } else {
+                    self.card_in_field = true;
                 }
-                // A permission's Enter answers its marked row, with the words in the composer -
-                // which are the card's own while it has the keys. A question's typed words are its
-                // answer, so there Enter belongs to the field: it is the editor's, and `submit`
-                // turns it into the answer. An unfocused card's Enter is the line's.
-                Key::Enter if n > 0 && focused && (numbered || self.editor.text().is_empty()) => {
-                    return ControlFlow::Break(self.answer_marked());
+            }
+            Key::Up if n > 0 => {
+                self.sel = if self.sel == 0 { n - 1 } else { self.sel - 1 };
+            }
+            // `tab` is the way to the card's reply box from any row, with the mark staying where it
+            // is: an always-allow's glob is typed with that rung still marked, and `↓` from the last
+            // row would have moved the mark onto whatever came after it. From the box, `tab` is
+            // round to the composer.
+            Key::Tab => self.card_in_field = true,
+            // Esc is the way back to the prompt: the card stays up, its mark stays where it is.
+            Key::Esc => self.unfocus_card(),
+            // The marked row is the answer, with the card's own words beside it where the rung takes
+            // them (a deny's reason, an always-allow's rule) and never the composer's line.
+            Key::Enter if n > 0 => return ControlFlow::Break(self.answer_marked()),
+            // A row number MARKS the row on a permission; Enter answers it. A question's rows carry
+            // no number and its digits are text, so only a numbered ladder reads them.
+            _ if numbered && digit_row(k, n).is_some() => {
+                self.sel = digit_row(k, n).expect("just checked");
+            }
+            // Anything typed is a prompt on its way: the first character goes to the composer and
+            // takes the keys there with it, so a line typed under a card is never its answer. The
+            // card keeps its mark and waits.
+            Key::Char(_) | Key::Paste(_) => {
+                self.unfocus_card();
+                return ControlFlow::Continue(());
+            }
+            // Everything else is not the card's and goes on down the dispatch as it would with no
+            // card up: ctrl-c's quit pair, the page keys, alt-↑.
+            _ => return ControlFlow::Continue(()),
+        }
+        ControlFlow::Break(None)
+    }
+
+    /// The card's reply box has the keys: what is typed goes into it, Enter sends it as the answer,
+    /// and `↑`, `↓`, `tab` and Esc walk out of it - up to the last row, or down and round to the
+    /// composer. Nothing here reaches the composer, so the prompt waiting in it cannot be spent.
+    fn key_card_field(
+        &mut self,
+        k: &Key,
+        d: &letibot_sessionlog::view::OpenDecision,
+        n: usize,
+    ) -> ControlFlow<Option<Action>> {
+        match k {
+            Key::Esc => self.unfocus_card(),
+            Key::Tab | Key::Down => self.unfocus_card(),
+            Key::Up => {
+                if n > 0 {
+                    self.card_in_field = false;
+                    self.sel = n - 1;
                 }
-                // A card with no ladder: ↑↓ have nothing to walk and must not pull
-                // history into the answer field, and an empty Enter says what it wants.
-                Key::Up | Key::Down if n == 0 => return ControlFlow::Break(None),
-                Key::Enter if n == 0 && focused && self.editor.text().is_empty() => {
-                    self.say("type your answer — enter sends it");
-                    return ControlFlow::Break(None);
+            }
+            Key::Enter => return ControlFlow::Break(self.answer_from_field(d)),
+            // ctrl-c on words in the box clears them, as it does in the composer; on an empty box it
+            // is the way back to the prompt, and never the quit pair's first press.
+            Key::CtrlC => {
+                if self.card_field.text().is_empty() {
+                    self.unfocus_card();
+                } else {
+                    self.card_field = letibot_ui::editor::Editor::new();
                 }
-                // A row number MARKS the row on a permission; Enter answers it. Answering on the
-                // digit took a `16` typed as a free answer to "how many workers?" for choice 1,
-                // and marking it ate the first character of a question's answer. So a digit marks
-                // only a card whose field is empty, exactly as before the card had a focus.
-                _ if numbered
-                    && focused
-                    && self.editor.text().is_empty()
-                    && digit_row(k, n).is_some() =>
-                {
-                    self.sel = digit_row(k, n).expect("just checked");
-                    return ControlFlow::Break(None);
-                }
-                _ => {}
+            }
+            Key::Click { .. } | Key::Press { .. } | Key::Drag { .. } | Key::Release { .. } => {
+                return ControlFlow::Continue(());
+            }
+            _ => {
+                let now = self.now_ms;
+                return match k.composer() {
+                    Some(key) => {
+                        self.card_field.key(key, now);
+                        ControlFlow::Break(None)
+                    }
+                    // A key the composer does not know is not the box's either: it goes on down the
+                    // dispatch, as it would with no card up.
+                    None => ControlFlow::Continue(()),
+                };
             }
         }
-        ControlFlow::Continue(())
+        ControlFlow::Break(None)
     }
 
     /// The quit card owns the keys while it is open, ahead of every other list: it was opened by a

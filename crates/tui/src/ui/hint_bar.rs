@@ -68,13 +68,20 @@ impl App {
             .join(" · ")
     }
 
-    /// The open decision's half of the bar - this head's, not rano's `Deciding` tail: a row number
-    /// marks the row and Enter answers. The ladder's sentence comes from the card, so the bar and
-    /// the card cannot spell the keys two ways.
+    /// The open decision's half of the bar - this head's, not rano's `Deciding` tail: which field
+    /// has the keys (the card says it in its own hint row, one spelling), and, while the composer
+    /// has them, the way to put the card away - which is the composer's Esc, not the card's.
     pub(crate) fn deciding_tail(&self) -> String {
         let put_away = crate::ui::cards::decision::put_away_hint();
         match self.open.first() {
-            Some(d) => format!("{} · {put_away}", self.ladder_hint(d).trim()),
+            Some(d) => {
+                let hint = self.ladder_hint(d).trim().to_string();
+                if self.card_focus {
+                    hint
+                } else {
+                    format!("{hint} · {put_away}")
+                }
+            }
             None => put_away.to_string(),
         }
     }
@@ -225,9 +232,9 @@ impl App {
             // while it is up (R654): the bar names the card's own `1/2` and `esc stays`.
             Some(HintMode::QuitCard)
         } else if !self.open.is_empty() {
-            // The decision's own bar - a question's names the way to step away, and
-            // a permission's says a row number marks rather than answers. The decision claims
-            // Esc (puts the card away), never Ctrl+C: the second Ctrl+C opens the head's own card
+            // The decision's own bar - which field has the keys, and, with the composer's, the way
+            // to step away. The decision claims Esc - back to the prompt from the card, the card
+            // away from the composer - never Ctrl+C: the second Ctrl+C opens the head's own card
             // over it.
             let editor = self.editor_hint(false, true);
             return crate::ui::render::row(&centred(Some(&editor), &self.deciding_tail(), w), p);

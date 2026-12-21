@@ -2,22 +2,46 @@
 
 use super::*;
 
-/// A permission that arrives under somebody's half-thought does not answer itself with it: the words
-/// are the marked rung's material, and a rung that takes none answers nothing while they stand.
+/// A permission that arrives under somebody's half-thought does not answer itself with it: a line
+/// in the composer is the prompt it was typed as (R688), and the words a rung takes come from the
+/// card's own box - where a rung that takes none refuses them and keeps them.
 #[test]
-fn a_line_the_marked_rung_cannot_use_answers_nothing_and_keeps_the_words() {
+fn a_line_under_a_card_is_a_prompt_whatever_the_rung_takes() {
     use letibot_sessionlog::event::OptionKind;
     let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
     a.open.push(decision_with(&[
         OptionKind::AllowOnce,
         OptionKind::RejectOnce,
     ]));
-    let action = a.submit("why did the cache miss?".into());
+    a.sync_front();
+    typed(&mut a, "why did the cache miss?");
+    assert_eq!(
+        a.key(Key::Enter),
+        Some(Action::Prompt("why did the cache miss?".into())),
+        "the composer's line is a prompt"
+    );
+    assert_eq!(a.open.len(), 1, "and answers nothing");
+
+    // The same words in the card's box, on a grant of one call: refused, kept, and said.
+    assert!(a.card_focus, "the line went: the card has the keys");
+    into_the_box(&mut a);
+    assert_eq!(a.sel, 0, "a grant of one call is still marked");
+    typed(&mut a, "why did the cache miss?");
+    let action = a.key(Key::Enter);
     assert!(
         action.is_none(),
         "a grant of one call takes no words, so nothing is answered: {action:?}"
     );
-    assert_eq!(a.input(), "why did the cache miss?", "the words stay");
+    assert_eq!(
+        a.card_field.text(),
+        "why did the cache miss?",
+        "the words stay"
+    );
     assert!(
         a.notice.as_deref().unwrap_or("").contains("takes no words"),
         "and it says why nothing happened: {:?}",
@@ -593,34 +617,62 @@ fn the_cursor_scrolls_itself_into_view() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The arrows belong to the decision only while the composer is empty. A half-typed line still edits,
-/// and Enter never sends it while an ask is open: the words are the marked rung's material, so they
-/// answer only where the rung uses them, and otherwise they wait for the ask to settle.
+/// The arrows belong to the decision once it has the keys, and `↑` is how it gets them over a
+/// half-typed line: the line is untouched, and Enter in the composer still sends it as the prompt it
+/// is (R688). The rung's own words are typed in the card's box: on a grant of one call they are
+/// refused and kept; on the refusal they are its reason.
 #[test]
-fn enter_on_an_ask_spends_the_half_typed_line_only_where_the_rung_uses_it() {
+fn enter_on_an_ask_is_the_prompts_and_the_rungs_words_come_from_the_box() {
     let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
     a.apply(ServerFrame::Event(env(1, testing::requested("r1", "rm"))));
     typed(&mut a, "some prose");
-    // The arrows reach the ladder even mid-line, and the line is untouched. They do not belong to the
-    // composer, so choosing an option while typing meant emptying it first.
+    // `↑` goes into the card over the line, `↓` then walks its ladder, and the line is untouched:
+    // choosing an option while typing never meant emptying the line first.
+    assert_eq!(a.key(Key::Up), None);
+    assert_eq!(a.sel, 0);
     a.key(Key::Down);
     assert_eq!(a.sel, 1, "the ladder moved");
     assert_eq!(a.input(), "some prose", "and the line is still there");
     a.key(Key::Up);
     assert_eq!(a.sel, 0);
     assert_eq!(a.input(), "some prose");
-    // Enter on a grant of one call: the rung takes no words, so nothing is answered and the line
-    // stays where it is.
+    // Esc is the way back down, and Enter in the composer is the prompt's, on a grant of one call
+    // as on any rung.
+    assert_eq!(a.key(Key::Esc), None, "back to the prompt");
+    assert_eq!(
+        a.key(Key::Enter),
+        Some(Action::Prompt("some prose".into())),
+        "the line goes as the prompt it was typed as"
+    );
+    assert!(a.open.len() == 1, "and the ask is still open");
+
+    // In the card's box, on the grant of one call: the rung takes no words, so nothing is answered
+    // and the words stay in the box.
+    assert!(a.card_focus, "the line went: the card has the keys");
+    assert_eq!(a.sel, 0, "a grant of one call is marked");
+    let sent = a.pending_prompts.len();
+    into_the_box(&mut a);
+    typed(&mut a, "some prose");
     assert_eq!(
         a.key(Key::Enter),
         None,
         "a grant of one call takes no words"
     );
-    assert_eq!(a.input(), "some prose", "the words are still theirs");
-    assert!(a.pending_prompts.is_empty(), "nothing was sent");
-    // Marked on the refusal, the same words are its reason and the ask is answered with them.
-    a.key(Key::Down);
+    assert_eq!(
+        a.card_field.text(),
+        "some prose",
+        "the words are still in its box"
+    );
+    assert_eq!(a.pending_prompts.len(), sent, "nothing more was sent");
+    // Up to the refusal - the last rung - the same words are its reason, and Enter answers with them.
+    assert_eq!(a.key(Key::Up), None);
     assert_eq!(a.sel, 1, "the refusal is marked");
+    assert_eq!(a.key(Key::Down), None);
     assert_eq!(
         a.key(Key::Enter),
         Some(Action::Answer {
@@ -630,8 +682,10 @@ fn enter_on_an_ask_spends_the_half_typed_line_only_where_the_rung_uses_it() {
             note: Some("some prose".into())
         })
     );
-    assert_eq!(a.input(), "", "the reason went with the answer");
-    assert!(a.pending_prompts.is_empty(), "nothing was sent");
+    assert!(
+        a.card_field.text().is_empty(),
+        "the reason went with the answer"
+    );
 }
 
 /// Parked in the scrollback the arrows are the scrollback's, and `↓` is the bottom: three presses of it

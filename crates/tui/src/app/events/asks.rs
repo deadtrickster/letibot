@@ -6,9 +6,10 @@ use letibot_sessionlog::event::SessionEvent;
 use letibot_sessionlog::view::{OpenDecision, SettledDecision, Warned};
 
 impl App {
-    /// A question the operator answered as the daemon stopped holding it. The words typed on a card that went are an
-    /// answer, not a prompt: left in the composer, the next Enter would send them to the model. Said, not silent,
-    /// and undoable; a permission's words are the operator's own and are never touched.
+    /// A question the operator was answering as the daemon stopped holding it. The words typed in the card's
+    /// reply box were an answer, not a prompt, and the card they belonged to is gone: they are dropped, said and not
+    /// silent. A permission's words go with it too - the box is the card's, whoever typed into it - and nothing in
+    /// the composer is ever touched (R688).
     pub(crate) fn drop_a_gone_questions_draft(
         &mut self,
         was_asking: Option<OpenDecision>,
@@ -17,37 +18,22 @@ impl App {
         let Some(d) = was_asking else {
             return;
         };
-        // A switch is not a card going away: the question is the outgoing session's, and a line
-        // typed there is the operator's own, so leaving takes nothing with it.
-        if !same_session
-            || d.kind != "question"
-            || d.req_id.starts_with(crate::app::todos::TODO_ASK)
-        {
+        // A switch is not a card going away: the question is the outgoing session's, and its box
+        // is emptied with the rest of that session's state, silently.
+        if !same_session || d.req_id.starts_with(crate::app::todos::TODO_ASK) {
             return;
         }
-        // A command is never an answer: `App::submit` takes `/` and `!` before it reads the card.
-        let typed = self.editor.text();
-        let command = typed.starts_with('/') || typed.starts_with('!');
-        let empty = typed.is_empty();
-        if command
-            || empty
-            // The composer is a card's field only while the card holds the keyboard: a line the
-            // operator typed before the card arrived is theirs, and a card closing under it is
-            // no reason to clear it (see `App::card_focus`).
-            || !self.card_focus
-            || self.open.iter().any(|o| o.req_id == d.req_id)
+        // Only the words that were THIS card's: the box belongs to the front card, and a card still
+        // open, put away or being answered is one whose words are still its own.
+        if self.card_field.text().is_empty()
+            || self.open.first().is_some_and(|o| o.req_id == d.req_id)
             || self.away.iter().any(|a| a.decision.req_id == d.req_id)
-            // A card this head answered is not one that closed under the operator: the words
-            // were the answer, and what is in the composer now came back with the card's going.
             || self.answering.iter().any(|a| a.decision.req_id == d.req_id)
         {
             return;
         }
-        self.clear_composer();
-        self.say(
-            "that question is no longer open — its card closed, and what you typed on it was \
-             cleared (ctrl-z brings it back)",
-        );
+        self.card_field = letibot_ui::editor::Editor::new();
+        self.say("that card is no longer open — what you typed in its reply box was cleared");
     }
 
     /// The daemon cannot read the operator's run, so it cannot say whether it waits on a line. No
@@ -205,13 +191,12 @@ impl App {
                     })
                     .unwrap_or_default();
                 let own_call = asker.as_deref().is_none_or(|who| who == self.session_id);
-                // The front card, before the settlement takes it: the composer's words are that
-                // card's answer, and only a question on screen owns them.
+                // The front card, before the settlement takes it: the words in its reply box are
+                // that card's answer, and only a question on screen owns them.
                 let was_asking = self.open.first().cloned();
                 self.open.retain(|d| d.req_id != req_id);
-                // A card this head answered has already used the composer's words, and what is
-                // there now came back with the card's going. Only a question that closed under
-                // the operator's fingers leaves a draft that the next Enter would send.
+                // A card this head answered has already spent its box's words. Only a question that
+                // closed under the operator's fingers leaves words that were an answer, not a prompt.
                 if !answered_here {
                     self.drop_a_gone_questions_draft(was_asking, true);
                 }

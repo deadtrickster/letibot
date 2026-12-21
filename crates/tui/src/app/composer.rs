@@ -2,7 +2,6 @@
 //! shell command, and the prompt history Up recalls.
 
 use super::*;
-use crate::ui::cards::decision::{arming_said, marked_words};
 use letibot_transcript::{TranscriptItem, UserPart};
 
 impl App {
@@ -139,64 +138,11 @@ impl App {
         if self.pick_card_up() && self.pick == Some(Pick::Mode) {
             return self.pick_mode(text.trim());
         }
-        // An open decision owns Enter only while it holds the keyboard. A permission's selectors are the digits and the
-        // arrows, so a typed line is the marked rung's material - the reason a deny is sent with, the glob an
-        // always-allow is written with - and a rung with no use for it answers nothing and says where it could go.
-        // A card that arrived over this line answers nothing: the line is the operator's and `tab` gives the card the
-        // keys (see [`App::card_focus`]), so Enter here sends the line as the prompt it was typed as.
-        if let Some(d) = self.open.first().cloned().filter(|_| self.card_focus) {
-            // A question is answered with words, and that is not a courtesy: a typed answer is first-class, and the
-            // requirement names the alternative it is against.
-            if d.kind == "question" {
-                let typed = text.trim();
-                if typed.is_empty() {
-                    return self.answer_marked();
-                }
-                // The head's last row `Reply…` says the person is answering in their own words:
-                // those words are the answer, even when they spell one of the offered choices.
-                let on_reply = !d.choices.is_empty()
-                    && self.sel.min(card_rows(&d).saturating_sub(1)) >= d.choices.len();
-                let answer = match on_reply {
-                    true => letibot_sessionlog::question::QuestionAnswer::free(typed),
-                    false => question_answer(&d.choices, typed),
-                };
-                return Some(self.settle_question(d.req_id.clone(), answer));
-            }
-            // The same arming window the card's own Enter keeps: a card a frame opened sits under
-            // the keystroke that sent this line.
-            if self.card_arming() {
-                self.set_composer(&text);
-                self.say(arming_said());
-                return None;
-            }
-            let at = self.sel.min(d.options.len().saturating_sub(1));
-            let Some(option) = d.options.get(at) else {
-                // An ask with no options cannot be taken by Enter at all; the line stays held
-                // rather than becoming a prompt sent under it.
-                self.set_composer(&text);
-                self.say("this ask offers no options — your line is held");
-                return None;
-            };
-            match marked_words(option.kind, &option.label, &text) {
-                Ok(words) => {
-                    let option_id = option.option_id.clone();
-                    let (pattern, note) = words.into_answer();
-                    return Some(Action::Answer {
-                        req_id: d.req_id,
-                        option_id,
-                        pattern,
-                        note,
-                    });
-                }
-                // The words stay where they are, in the composer, and the card keeps the keys: an
-                // answer that dropped them is one the operator did not give.
-                Err(said) => {
-                    self.set_composer(&text);
-                    self.say(&said);
-                    return None;
-                }
-            }
-        }
+        // An open decision reads nothing here: the composer's line is a prompt, a verb or a command
+        // whatever card is up (R688). A card is answered from its own rows and its own reply box
+        // (`App::answer_marked`, `App::answer_from_field`), never from a line typed under it - a
+        // prompt typed while another seat's question was the front card used to go out as that
+        // question's free answer, and the session never got it.
         // A line typed while a fill is still running. Only an IMPORT holds it: an import is one
         // worker job and the daemon has no conversation of its own to put the words into yet, so a
         // head that showed the line as sent would be showing something it has not given the model.

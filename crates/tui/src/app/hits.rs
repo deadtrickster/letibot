@@ -54,6 +54,11 @@ impl ModelWhen {
 /// stop of its own, so the choice above cannot reach down and answer for it.
 pub(crate) const NO_CHOICE: usize = usize::MAX;
 
+/// The stop of a decision card's reply box: the three rows it is drawn on are one target, and a
+/// click on any of them gives the box the keys (`Target::Decision`). Beside `NO_CHOICE` because the
+/// two are the stops a click reads without taking it for a row.
+pub(crate) const CARD_FIELD: usize = usize::MAX - 1;
+
 /// What a rectangle on the last frame was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
@@ -101,7 +106,7 @@ pub(crate) enum Target {
     EditorColumn,
     /// The border between the editor and the conversation: a press on it starts a resize.
     EditorBorder,
-    /// The decision card; its stops are the ladder's rows.
+    /// The decision card; its stops are the ladder's rows, and its reply box's rows as one more.
     Decision,
     /// The quit card; its stops are its two choices.
     QuitCard,

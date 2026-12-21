@@ -559,12 +559,19 @@ impl App {
             let top = body_rows + card_chrome_at;
             let stops: Vec<(usize, usize)> = match target {
                 Target::Decision => match self.open.first().cloned() {
-                    Some(d) => self
-                        .choice_rows(&d, w)
-                        .into_iter()
-                        .enumerate()
-                        .flat_map(|(k, span)| span.map(move |r| (top + card_rows_len + r, k)))
-                        .collect(),
+                    Some(d) => {
+                        let rows =
+                            self.choice_rows(&d, w).into_iter().enumerate().flat_map(
+                                |(k, span)| span.map(move |r| (top + card_rows_len + r, k)),
+                            );
+                        // The reply box's three rows are one more stop: a click on any of them gives
+                        // the box the keys, and never the row above it.
+                        let field_at = self.field_at(&d, w);
+                        rows.chain(
+                            (field_at..field_at + 3).map(|r| (top + card_rows_len + r, CARD_FIELD)),
+                        )
+                        .collect()
+                    }
                     None => Vec::new(),
                 },
                 Target::QuitCard if content_rows == dec_full => {
@@ -819,6 +826,24 @@ impl App {
             (body_rows + caret_at).min(out.len().saturating_sub(1)),
             caret_col.min(w.saturating_sub(1)) + gutter,
         ));
+        // While the card's reply box has the keys the caret is the box's own: where the next
+        // character typed lands, measured from the frame the box was drawn on (R688).
+        if self.card_focus
+            && self.card_in_field
+            && drained == 0
+            && let Some(d) = self
+                .drawn_card
+                .as_ref()
+                .filter(|(t, _)| *t == Target::Decision)
+                .and(self.open.first())
+            && let Some(col) = self.field_rows(d, w).1
+        {
+            let row = body_rows + card_chrome_at + card_rows_len + self.field_at(d, w) + 1;
+            self.cursor = Some((
+                row.min(out.len().saturating_sub(1)),
+                (col + gutter).min(term_w.saturating_sub(1)),
+            ));
+        }
         // While the editor pane has the keyboard, the caret is rano's - where it put it, or
         // hidden when rano hides it (over its diff view, a list, a help page).
         if self.editor_focused() {

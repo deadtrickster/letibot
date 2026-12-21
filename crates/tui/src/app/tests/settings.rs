@@ -1152,7 +1152,12 @@ fn the_setting_card_is_keyed_exactly_while_the_slot_draws_it() {
             !drawn(&mut a) && !a.pick_card_up(),
             "under {front} the card is neither drawn nor keyed"
         );
+        // The question has the keys over an empty composer: the first Esc is the way back to the
+        // prompt and the second puts it away; the todo card cancels on the first.
         a.key(Key::Esc);
+        if front == "q1" {
+            a.key(Key::Esc);
+        }
     }
     assert!(
         drawn(&mut a) && a.pick_card_up(),

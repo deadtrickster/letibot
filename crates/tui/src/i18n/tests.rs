@@ -181,9 +181,10 @@ fn every_id_is_said_in_every_language() {
 #[test]
 fn the_migrated_surfaces_carry_no_english_words_in_russian() {
     // A word this head may keep in any language: a chord, a path, a format word.
-    const KEEP: [&str; 7] = [
+    const KEEP: [&str; 8] = [
         "esc",
         "enter",
+        "tab",
         "alt-a",
         "alt-d",
         "ctrl-c",

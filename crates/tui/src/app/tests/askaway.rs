@@ -108,7 +108,9 @@ fn an_answer_opens_the_next_waiting_row_and_the_last_one_closes_the_card() {
         "the resident line moved with the answer: {l}"
     );
 
-    // A typed answer advances the same way.
+    // A reply typed in the card's box advances the same way.
+    a.key(Key::Down);
+    a.key(Key::Down);
     typed(&mut a, "no");
     assert_eq!(
         a.key(Key::Enter),
@@ -174,19 +176,28 @@ fn a_board_still_asking_after_an_answer_asks_again() {
     assert!(line(&a).contains("postgres or sqlite?"), "{}", line(&a));
 }
 
-/// Esc on a todo card: nothing sent, the line stays, alt-a brings it back with the draft.
+/// Esc on a todo card: nothing sent, the line stays, alt-a brings it back with the words that were
+/// in its box - and the keys where they were, in the box. Esc with the card's keys is first the way
+/// back down to the prompt; the second one puts it away.
 #[test]
 fn esc_puts_a_todo_card_away_and_alt_a_brings_back_its_draft() {
     let mut a = app();
     board(&mut a, THREE);
     a.key(Key::AltA);
     a.key(Key::Down);
+    a.key(Key::Down);
     typed(&mut a, "no -- not yet");
-    assert_eq!(a.key(Key::Esc), None, "Esc sends nothing");
+    assert_eq!(a.key(Key::Esc), None, "Esc on the card sends nothing");
+    assert_eq!(a.open.len(), 1, "and the card is still up");
+    assert_eq!(a.key(Key::Esc), None, "the second one puts it away");
     assert!(a.open.is_empty(), "the card is off the screen");
     assert!(
         a.editor.text().is_empty(),
-        "the draft left the composer with the card — Enter now must not send it to the model"
+        "the composer never held the draft — Enter now must not send it to the model"
+    );
+    assert!(
+        a.card_field.text().is_empty(),
+        "and the box is the front card's, of which there is none"
     );
     assert!(notice(&a).contains("nothing was sent"), "{}", notice(&a));
     let l = line(&a);
@@ -198,8 +209,16 @@ fn esc_puts_a_todo_card_away_and_alt_a_brings_back_its_draft() {
 
     a.key(Key::AltA);
     assert_eq!(a.open[0].summary, "postgres or sqlite?");
-    assert_eq!(a.editor.text(), "no -- not yet", "the draft is back");
+    assert_eq!(
+        a.card_field.text(),
+        "no -- not yet",
+        "the draft is back, in its box"
+    );
     assert_eq!(a.sel, 1, "and so is the highlight");
+    assert!(
+        a.card_in_field,
+        "and the keys are where they were left: in the box"
+    );
     assert_eq!(
         a.key(Key::Enter),
         todo_answer(
@@ -219,7 +238,10 @@ fn esc_puts_the_models_question_away_and_the_line_shows_its_deadline() {
     a.now_ms = 1_000_000;
     model_question(&mut a, "q1", Some(1_000_000 + 300_000));
     assert_eq!(a.open[0].kind, "question");
+    a.key(Key::Down);
+    a.key(Key::Down);
     typed(&mut a, "release -- the fix is there");
+    assert_eq!(a.key(Key::Esc), None);
     assert_eq!(a.key(Key::Esc), None);
     assert!(a.open.is_empty());
     assert!(a.editor.text().is_empty());
@@ -242,7 +264,7 @@ fn esc_puts_the_models_question_away_and_the_line_shows_its_deadline() {
 
     a.key(Key::AltA);
     assert_eq!(a.open[0].req_id, "q1");
-    assert_eq!(a.editor.text(), "release -- the fix is there");
+    assert_eq!(a.card_field.text(), "release -- the fix is there");
     assert_eq!(
         a.key(Key::Enter),
         Some(Action::AnswerQuestion {
@@ -259,6 +281,7 @@ fn a_question_settled_while_away_is_gone() {
     let mut a = app();
     a.session_id = "s".into();
     model_question(&mut a, "q1", Some(10));
+    a.key(Key::Esc);
     a.key(Key::Esc);
     assert_eq!(a.away.len(), 1);
     a.apply(ServerFrame::Event(env(
@@ -295,19 +318,22 @@ fn a_restart_runs_while_a_question_card_is_up() {
     );
 }
 
-/// The Esc that puts the card away is not the first half of esc-esc. A busy turn (the model's
-/// call is waiting on the question) is interrupted by two presses of Esc; the press that stepped
-/// away from the card must not count, or a second Esc "to be sure" kills the turn.
+/// The Esc that steps away from the card is not the first half of esc-esc. A busy turn (the model's
+/// call is waiting on the question) is interrupted by two presses of Esc; the presses that stepped
+/// down from the card and put it away must not count, or an Esc "to be sure" kills the turn.
 #[test]
 fn the_put_away_esc_does_not_arm_the_interrupt() {
     let mut a = app();
     a.session_id = "s".into();
     a.apply(ServerFrame::Event(env(0, testing::turn_started("t1"))));
     model_question(&mut a, "q1", None);
+    assert_eq!(a.key(Key::Esc), None, "back to the prompt");
+    assert_eq!(a.open.len(), 1);
     assert_eq!(a.key(Key::Esc), None, "puts the card away");
+    assert!(a.open.is_empty());
     assert!(
         !matches!(a.key(Key::Esc), Some(Action::Interrupt(_))),
-        "the second press only arms"
+        "the next press only arms"
     );
     assert!(
         matches!(a.key(Key::Esc), Some(Action::Interrupt(_))),
@@ -320,15 +346,15 @@ fn the_put_away_esc_does_not_arm_the_interrupt() {
     );
 }
 
-/// Abstain stays an explicit choice - typed, and sent as one, from both kinds of card; Esc is
-/// never read as it.
+/// Abstain stays an explicit choice - typed in the card's box, and sent as one, from both kinds of
+/// card; Esc is never read as it.
 #[test]
 fn abstain_still_sends_abstain() {
     let mut a = app();
     board(&mut a, &THREE[..1]);
     a.key(Key::AltA);
-    a.key(Key::Esc);
-    a.key(Key::AltA);
+    a.key(Key::Down);
+    a.key(Key::Down);
     typed(&mut a, "abstain");
     assert_eq!(
         a.key(Key::Enter),
@@ -342,8 +368,8 @@ fn abstain_still_sends_abstain() {
     let mut b = app();
     b.session_id = "s".into();
     model_question(&mut b, "q1", None);
-    b.key(Key::Esc);
-    b.key(Key::AltA);
+    b.key(Key::Down);
+    b.key(Key::Down);
     typed(&mut b, "abstain");
     assert_eq!(
         b.key(Key::Enter),
@@ -363,14 +389,18 @@ fn alt_a_brings_back_the_models_question_first_then_a_put_away_row() {
     board(&mut a, THREE);
     model_question(&mut a, "q1", None);
     a.key(Key::Esc);
+    a.key(Key::Esc);
     let l = line(&a);
     assert!(
         l.contains("QUESTION PUT AWAY") && l.contains("(+3 todo questions)"),
         "{l}"
     );
-    // The second row's card, put away with words on it.
+    // The second row's card, put away with words in its box.
     a.open_operator_ask(Some("name the box"));
+    a.key(Key::Down);
+    a.key(Key::Down);
     typed(&mut a, "yes");
+    a.key(Key::Esc);
     a.key(Key::Esc);
     assert_eq!(a.away.len(), 2);
 
@@ -397,11 +427,16 @@ fn alt_a_brings_back_the_models_question_first_then_a_put_away_row() {
         a.open[0].summary, "call it staging?",
         "the row put away comes back before the first row in board order"
     );
-    assert_eq!(a.editor.text(), "yes");
+    assert_eq!(
+        a.card_field.text(),
+        "yes",
+        "with the words that were in its box"
+    );
 }
 
 /// A permission card is put away by Esc too - its Esc must not fall through to close a
-/// pane behind it or arm the Esc-Esc interrupt - and alt-a brings it back.
+/// pane behind it or arm the Esc-Esc interrupt - and alt-a brings it back. The card has the keys
+/// when it comes up, so the first Esc is the way back to the prompt and the second puts it away.
 #[test]
 fn esc_puts_a_permission_card_away_and_alt_a_brings_it_back() {
     let mut a = app();
@@ -410,7 +445,9 @@ fn esc_puts_a_permission_card_away_and_alt_a_brings_it_back() {
     a.apply(ServerFrame::Event(env(2, testing::requested("r1", "rm"))));
     a.key(Key::Down);
     a.clock(1_000);
-    assert_eq!(a.key(Key::Esc), None);
+    assert_eq!(a.key(Key::Esc), None, "back to the prompt");
+    assert_eq!(a.open.len(), 1, "the card is still up");
+    assert_eq!(a.key(Key::Esc), None, "and put away");
     assert!(a.open.is_empty());
     assert_eq!(a.away.len(), 1);
     assert!(line(&a).contains("PERMISSION PUT AWAY"), "{}", line(&a));
@@ -425,16 +462,26 @@ fn esc_puts_a_permission_card_away_and_alt_a_brings_it_back() {
     a.key(Key::AltA);
     assert_eq!(a.open[0].req_id, "r1");
     assert_eq!(a.sel, 1, "with the row it was left on");
+    assert!(a.card_focus, "and the keys, on that row");
+    let card = a.decision_lines(&a.open[0].clone(), 120).join("\n");
+    assert!(card.contains("esc: prompt"), "{card}");
+    assert_eq!(a.key(Key::Esc), None);
     let card = a.decision_lines(&a.open[0].clone(), 120).join("\n");
     assert!(card.contains("esc puts it away"), "{card}");
 }
 
-/// The cards and the hint bar say how to step away - `esc puts it away - alt-a brings it back`.
+/// The cards and the hint bar say how to step down and away: `esc: prompt` with the card's keys,
+/// `esc puts it away — alt-a brings it back` with the composer's.
 #[test]
 fn the_question_card_and_its_bar_name_esc_and_alt_a() {
     let mut a = app();
     a.session_id = "s".into();
     model_question(&mut a, "q1", None);
+    let card = a.decision_lines(&a.open[0].clone(), 120).join("\n");
+    assert!(card.contains("esc: prompt"), "{card}");
+    let screen = a.screen(160, 40).join("\n");
+    assert!(screen.contains("esc: prompt"), "{screen}");
+    assert_eq!(a.key(Key::Esc), None, "down to the prompt");
     let card = a.decision_lines(&a.open[0].clone(), 120).join("\n");
     assert!(
         card.contains("esc puts it away — alt-a brings it back"),
@@ -503,6 +550,7 @@ fn slash_asks_lists_every_question_and_answers_none() {
     let mut a = App::new(plain_cfg(100));
     board(&mut a, THREE);
     model_question(&mut a, "q1", None);
+    a.key(Key::Esc);
     a.key(Key::Esc);
     assert_eq!(a.command("asks"), None, "nothing is sent");
     assert!(a.is_open(Surface::Listing));

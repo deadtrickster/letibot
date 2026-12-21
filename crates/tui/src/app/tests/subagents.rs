@@ -646,8 +646,10 @@ fn esc_keeps_every_other_meaning_it_has_while_inside_a_subagent() {
     a.open.push(decision_with(&[
         letibot_sessionlog::event::OptionKind::AllowOnce,
     ]));
-    // The first Esc puts the card away and the second is kept from leaving with it
-    // unanswered - and neither arms the interrupt.
+    // The first Esc is the way back to the prompt, the second puts the card away and the third is
+    // kept from leaving with it unanswered - and none of them arms the interrupt.
+    assert_eq!(a.key(Key::Esc), None);
+    assert_eq!(a.open.len(), 1, "still up, the composer's keys");
     assert_eq!(a.key(Key::Esc), None);
     assert_eq!(a.session_id, "s-sub-1");
     assert!(a.open.is_empty() && a.away.len() == 1, "put away");

@@ -109,6 +109,11 @@ impl App {
             return ControlFlow::Continue(());
         };
         let Some(hit) = self.hit_at(x, y).cloned() else {
+            // A click aimed at nothing on the last frame is a click away from the card: the keys go
+            // back to the composer, where the pointer was aimed.
+            if self.card_focus && !self.open.is_empty() {
+                self.unfocus_card();
+            }
             return ControlFlow::Continue(());
         };
         // Anywhere on an entry is the entry - its second line too (a subagent's facts), the
@@ -133,6 +138,11 @@ impl App {
         let target = hit.target;
         if !self.still_drawn(target) {
             return ControlFlow::Break(None);
+        }
+        // A click anywhere but on the card is a click away from it: the keys go back to the
+        // composer. A click on the card's own rows or reply box hands them the other way, below.
+        if self.card_focus && !self.open.is_empty() && target != Target::Decision {
+            self.unfocus_card();
         }
         // A run marker's clause opens its run, that kind only (`app::runclick`).
         if target == Target::Conversation
@@ -413,7 +423,18 @@ impl App {
                 }
                 _ => return ControlFlow::Break(None),
             },
-            (Target::Decision, Some(k)) => self.sel = k,
+            // A click on a row marks it and gives the card the keys - Enter answers it from here; a
+            // click on the card's reply box gives the keys to the box. Both are the explicit move
+            // `key_decision` makes with ↑ and tab (R688).
+            (Target::Decision, Some(CARD_FIELD)) => {
+                self.card_focus = true;
+                self.card_in_field = true;
+            }
+            (Target::Decision, Some(k)) => {
+                self.sel = k;
+                self.card_focus = true;
+                self.card_in_field = false;
+            }
             // A stop that is not a choice is the card's consequence rows, drawn under both.
             (Target::QuitCard, Some(k)) if k != NO_CHOICE => self.quit_sel = k,
             (Target::QuitCard, Some(_)) => return ControlFlow::Break(None),

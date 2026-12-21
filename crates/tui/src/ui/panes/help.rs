@@ -44,12 +44,14 @@ pub(crate) fn help_lines_with(
         ),
         (
             "a card",
-            "a question or permission card: ↑↓ marks a row, and a permission's row number does too — a \
-             question's digits are your answer being typed. enter answers; a question takes your own \
-             words as its answer, and a permission takes them on the rung that uses them — the reason \
-             a deny is sent with, the glob an always-allow is written with, each previewed on the card. \
-             esc puts any card away unanswered — it keeps waiting, a line above the prompt says so — \
-             and alt-a brings it back; alt-a also opens a todo row's question waiting on you",
+            "a question or permission card: ↑↓ marks a row, and a permission's row number does too. enter \
+             answers the card while it has the keys, and typing under it is always your prompt — the bar \
+             says which (answering: … or prompt). the card's own reply box, ↓ off the last row or tab from \
+             any row, is where its words go: a question's reply, a deny's reason, the glob an \
+             always-allow is written with, each previewed on the card. esc on the card is back to the \
+             prompt; esc with the \
+             prompt's keys puts any card away unanswered — it keeps waiting, a line above the prompt says \
+             so — and alt-a brings it back; alt-a also opens a todo row's question waiting on you",
         ),
         (
             "alt-h",

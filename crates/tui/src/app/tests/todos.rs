@@ -2663,7 +2663,8 @@ fn the_pane_marks_the_row_and_enter_opens_its_question_card() {
     assert_eq!(a.key(Key::Enter), Some(expect(QuestionAnswer::choosing(0))));
     assert!(a.open.is_empty(), "the card comes down once answered");
 
-    // alt-a opens it again, from anywhere; the other three shapes are typed.
+    // alt-a opens it again, from anywhere; the other three shapes are typed - in the card's own
+    // reply box, `↓` off the last row (R688).
     for (typed_line, answer) in [
         (
             "sqlite -- only for tests",
@@ -2680,6 +2681,9 @@ fn the_pane_marks_the_row_and_enter_opens_its_question_card() {
         waiting_board(&mut a);
         a.key(Key::AltA);
         assert!(!a.open.is_empty(), "alt-a opens the card");
+        a.key(Key::Down);
+        a.key(Key::Down);
+        assert!(a.card_in_field, "off the last row into the reply box");
         typed(&mut a, typed_line);
         assert_eq!(a.key(Key::Enter), Some(expect(answer)), "{typed_line}");
         assert!(a.open.is_empty());

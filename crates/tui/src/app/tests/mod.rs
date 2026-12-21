@@ -157,6 +157,21 @@ fn typed(a: &mut App, text: &str) {
     }
 }
 
+/// The keys into the front card's reply box, the way a person reaches it: `↑` when the composer has
+/// the keys, then `tab` from the card's marked row. Whatever is marked stays marked (R688).
+fn into_the_box(a: &mut App) {
+    if !a.card_focus {
+        a.key(Key::Up);
+    }
+    if !a.card_in_field {
+        a.key(Key::Tab);
+    }
+    assert!(
+        a.card_focus && a.card_in_field,
+        "the keys are not in the card's reply box"
+    );
+}
+
 /// Open the model card's `not connected` row, where the providers this box holds no key for are.
 fn open_not_connected(a: &mut App) {
     let (_, takes) = a.model_rows();
@@ -1436,6 +1451,7 @@ mod attention;
 mod bang_run;
 mod bindings;
 mod bottom;
+mod card_field;
 mod cardkeys;
 mod cards;
 mod chat_plugin;

@@ -481,6 +481,9 @@ fn a_decision_under_the_diff_popup_takes_its_keys() {
         OptionKind::AllowOnce,
         OptionKind::RejectOnce,
     ]));
+    // The card arrived: the frame that carried it is what settles who has the keys, and this
+    // fixture pushes it a frame late (`App::sync_front`).
+    a.sync_front();
     let bar = a.hint_bar(200);
     assert!(bar.contains("a row number marks"), "{bar}");
     assert!(bar.contains("esc closes it"), "{bar}");

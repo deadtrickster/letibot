@@ -655,9 +655,8 @@ pub struct App {
     /// The terminal's full width at the last render, gutter included. See
     /// [`App::screen`].
     pub(crate) term_cols: usize,
-    /// Which option of `open[0]` is highlighted. Up/Down move it and Enter on an empty composer
-    /// answers it; typing still works, because a script and a test drive the head that way. Held
-    /// apart from the composer so a mistyped word cannot answer a prompt.
+    /// Which option of `open[0]` is marked. Up/Down move it while the card has the keys and Enter
+    /// then answers it. Held apart from the composer so a mistyped word cannot answer a prompt.
     pub(crate) sel: usize,
     /// When the front card became the front card, on [`App::now_ms`]: the arming window a
     /// permission's answer keys wait out, so an Enter aimed at a line being typed does not deny a
@@ -667,20 +666,30 @@ pub struct App {
     /// front card changes, so a card arriving behind the one on screen does not move it and the
     /// next card up does not inherit the last one's row. See [`App::sync_front`].
     pub(crate) sel_for: String,
-    /// Whether the card in front holds the keyboard. A card that arrives over a line the operator
-    /// is typing does not take it: `tab` hands it over, and so does that line going, by the edge in
-    /// [`App::composer_empty_last`]. While the card holds it the composer is the card's OWN field,
-    /// so an answer can never carry the operator's line. A head with no card in front keeps
-    /// whatever it last was - the question is the card's, and every card that arrives asks it
-    /// again ([`App::sync_front`]).
+    /// Whether the card in front holds the keyboard: its marked row answers Enter, and Esc, ↓ off
+    /// the last row and `tab` round hand the keys back to the composer. The composer is never the
+    /// card's field (R688): a line typed under a card is a prompt whatever is up, and the card's
+    /// own words live in [`App::card_field`]. A card that arrives over an empty composer and has
+    /// rows takes the keys; one that arrives over a line, or has none, waits for ↑, `tab` or a
+    /// click. A head with no card in front keeps whatever it last was - the question is the card's,
+    /// and every card that arrives asks it again ([`App::sync_front`]).
     pub(crate) card_focus: bool,
+    /// Whether, of the card's keys, its own reply box has them rather than its rows: what is typed
+    /// goes into [`App::card_field`] and Enter sends it as the answer. Only meaningful while
+    /// [`App::card_focus`] is set; a card with no rows has nothing else to focus.
+    pub(crate) card_in_field: bool,
+    /// The front card's own one-line field: a question's reply, a deny's reason, an always-allow's
+    /// rule. It is drawn inside the card and is the only place a card's words come from, so the
+    /// composer's line can never be spent as an answer. Reset when the front card changes; put
+    /// away with the card and brought back with it. See [`App::sync_front`].
+    pub(crate) card_field: Editor,
     /// Whether the composer was empty at the last [`App::sync_front`]: what the front card's edge
     /// is measured against. It takes the keys when the composer GOES from words to empty, never
     /// while it stays empty - a `tab` away over an empty line is the operator's to type into.
     pub(crate) composer_empty_last: bool,
-    /// The person's own line, held while a question card owns the composer: a question arriving
-    /// over typed words would otherwise take them as its answer. They come back when no question
-    /// is in front. See [`App::sync_front`].
+    /// The person's own line, held while the `allow-all` card owns the composer: the confirmation
+    /// arriving over typed words would otherwise answer itself with them. They come back when no
+    /// card is in front. See [`App::sync_front`].
     pub(crate) held_line: Option<String>,
     /// Things that happened between transcript rows and belong in the conversation. Each is
     /// anchored to the number of rows that existed when it arrived, so the rebuild puts it back
@@ -1804,6 +1813,8 @@ impl App {
             card_arrived: 0,
             sel_for: String::new(),
             card_focus: true,
+            card_in_field: false,
+            card_field: Editor::new(),
             composer_empty_last: true,
             held_line: None,
             notes: Vec::new(),

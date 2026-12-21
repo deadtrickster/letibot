@@ -100,7 +100,8 @@ fn a_question_arriving_over_typed_words_leaves_them_where_they_are() {
 }
 
 /// Esc the question away, start typing, alt-a to reread it, Enter: the question is answered with
-/// its marked row and the typed line survives.
+/// its marked row and the typed line survives - it was never the card's. Esc with the card's keys
+/// is first the way back down to the prompt; the second one puts it away.
 #[test]
 fn a_question_brought_back_over_typed_words_holds_them() {
     let mut a = app();
@@ -109,12 +110,23 @@ fn a_question_brought_back_over_typed_words_holds_them() {
         1,
         testing::asked("q1", "which branch?", &["main", "release"], ""),
     );
-    a.key(Key::Esc);
+    assert_eq!(
+        a.key(Key::Esc),
+        None,
+        "the card has the keys: esc is back to the prompt"
+    );
+    assert_eq!(a.open.len(), 1, "still up");
+    assert_eq!(a.key(Key::Esc), None);
     assert!(a.open.is_empty(), "put away");
     typed(&mut a, "check the logs first");
     a.key(Key::AltA);
     assert_eq!(a.open[0].req_id, "q1", "it came back");
-    assert_eq!(a.input(), "");
+    assert_eq!(
+        a.input(),
+        "check the logs first",
+        "the line is the operator's and was never held"
+    );
+    assert!(a.card_focus, "alt-a opens the card with the keys");
     assert_eq!(
         a.key(Key::Enter),
         Some(Action::AnswerQuestion {
@@ -122,7 +134,8 @@ fn a_question_brought_back_over_typed_words_holds_them() {
             answer: QuestionAnswer::choosing(0),
         })
     );
-    // Put away again instead: the words still come back.
+    assert_eq!(a.input(), "check the logs first", "and the line survived");
+    // Put away again instead: the words typed in its box still come back.
     let mut b = app();
     ask(
         &mut b,
@@ -130,17 +143,32 @@ fn a_question_brought_back_over_typed_words_holds_them() {
         testing::asked("q1", "which branch?", &["main", "release"], ""),
     );
     b.key(Key::Esc);
+    b.key(Key::Esc);
     typed(&mut b, "my prompt");
     b.key(Key::AltA);
+    assert_eq!(
+        b.input(),
+        "my prompt",
+        "the held line is the operator's, never the card's"
+    );
+    b.key(Key::Down);
+    b.key(Key::Down);
     typed(&mut b, "rel");
+    assert_eq!(b.card_field.text(), "rel", "the card's own box");
     b.key(Key::Esc);
     assert_eq!(
         b.input(),
         "my prompt",
-        "the held line, not the card's draft"
+        "esc back to the prompt leaves the composer alone"
     );
+    b.key(Key::Esc);
     b.key(Key::AltA);
-    assert_eq!(b.input(), "rel", "the card's own draft comes back with it");
+    assert_eq!(
+        b.card_field.text(),
+        "rel",
+        "the card's own draft comes back with it"
+    );
+    assert_eq!(b.input(), "my prompt");
 }
 
 // ──────────────── a row number marks a permission's row ────────────────
@@ -164,11 +192,16 @@ fn a_digit_on_a_permission_marks_its_numbered_row_and_enter_answers() {
 
 /// A line typed before a permission card is the operator's: the card leaves it where it is and
 /// answers nothing until `tab` gives it the keys, and then it answers with no note - the line is
-/// not the card's to spend. Words typed at a card that HAS the keys are a comment on the choice and
-/// go with the answer as its note.
+/// not the card's to spend. The reason a deny carries is typed in the card's own box, and a line
+/// typed at a card that HAS the keys is a prompt on its way (R688).
 #[test]
-fn a_permission_leaves_an_earlier_line_alone_and_takes_later_words_as_its_note() {
+fn a_permission_leaves_an_earlier_line_alone_and_takes_its_reason_from_the_box() {
     let mut b = app();
+    b.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
     typed(&mut b, "the next prompt");
     ask(&mut b, 1, testing::requested("r1", "rm"));
     assert_eq!(
@@ -185,28 +218,58 @@ fn a_permission_leaves_an_earlier_line_alone_and_takes_later_words_as_its_note()
         "no note from a line typed before"
     );
     ask(&mut b, 2, testing::answered("r1", "deny"));
-    assert_eq!(b.input(), "the next prompt", "the line is back");
+    assert_eq!(b.input(), "the next prompt", "the line never moved");
 
     let mut c = app();
+    c.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
     ask(&mut c, 1, testing::requested("r2", "rm"));
+    c.key(Key::Down);
     typed(&mut c, "not in prod");
-    assert_eq!(c.key(Key::Down), None);
+    assert_eq!(
+        c.input(),
+        "not in prod",
+        "words typed at a row are the prompt's, and take the keys there"
+    );
+    assert!(!c.card_focus);
     assert_eq!(
         c.key(Key::Enter),
+        Some(Action::Prompt("not in prod".into())),
+        "never the card's note"
+    );
+    assert_eq!(c.open.len(), 1, "and the card is still waiting");
+
+    let mut d = app();
+    ask(&mut d, 1, testing::requested("r2", "rm"));
+    d.key(Key::Down);
+    d.key(Key::Down);
+    typed(&mut d, "not in prod");
+    assert_eq!(d.input(), "", "the box took them, not the composer");
+    assert_eq!(
+        d.key(Key::Enter),
         Some(Action::Answer {
             req_id: "r2".into(),
             option_id: "deny".into(),
             pattern: None,
             note: Some("not in prod".into()),
         }),
-        "words typed over the card are its note"
+        "words typed in the box are its note"
     );
 }
 
-/// A question with no choices has no ladder to walk; an empty choice is not a blank row.
+/// A question with no choices has no ladder to walk; its reply box is the answer, and an empty
+/// choice is not a blank row.
 #[test]
 fn a_question_without_choices_offers_no_arrows_and_an_empty_choice_is_named() {
     let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
     ask(
         &mut a,
         1,
@@ -214,18 +277,23 @@ fn a_question_without_choices_offers_no_arrows_and_an_empty_choice_is_named() {
     );
     let card = a.decision_lines(&a.open[0].clone(), 80).join("\n");
     assert!(!card.contains("↑↓"), "{card}");
-    assert!(card.contains("type your answer"), "{card}");
+    assert!(card.contains("reply to this card…"), "{card}");
     assert!(!a.hint_bar(200).contains("↑↓"), "{}", a.hint_bar(200));
+    assert!(
+        !a.card_focus,
+        "no rows to mark: the composer keeps the keys"
+    );
     typed(&mut a, "an old prompt");
     a.key(Key::CtrlC);
-    assert_eq!(a.key(Key::Up), None);
-    assert_eq!(a.input(), "", "↑ does not recall history into the answer");
-    assert_eq!(a.key(Key::Enter), None);
+    assert_eq!(a.key(Key::Up), None, "↑ goes into the card, not to history");
+    assert!(a.card_focus && a.card_in_field, "straight into its box");
+    assert_eq!(a.input(), "", "↑ did not recall history into the box");
+    assert_eq!(a.key(Key::Enter), None, "an empty box sends nothing");
     assert!(
         a.notice
             .as_deref()
             .unwrap_or("")
-            .contains("type your answer")
+            .contains("type your reply")
     );
 
     let mut b = app();
@@ -357,10 +425,10 @@ fn ctrl_c_twice_opens_the_quit_card_over_a_waiting_rows_question_card() {
     assert!(a.should_quit());
 }
 
-/// The question card with the head's Reply… row answers the same way: Ctrl-C twice opens the
-/// head's card, whose second row stops the daemon while the question keeps waiting.
+/// The question card with its reply box answers the same way: Ctrl-C twice opens the head's card,
+/// whose second row stops the daemon while the question keeps waiting.
 #[test]
-fn ctrl_c_twice_opens_the_quit_card_over_a_question_card_with_a_reply_row() {
+fn ctrl_c_twice_opens_the_quit_card_over_a_question_card_with_its_reply_box() {
     let mut a = app();
     a.clock(1_000);
     ask(
@@ -369,7 +437,7 @@ fn ctrl_c_twice_opens_the_quit_card_over_a_question_card_with_a_reply_row() {
         testing::asked("q1", "which branch?", &["main", "release"], ""),
     );
     let card = a.decision_lines(&a.open[0].clone(), 80).join("\n");
-    assert!(card.contains("Reply…"), "{card}");
+    assert!(card.contains("reply to this card…"), "{card}");
     assert_eq!(a.key(Key::CtrlC), None, "the first press arms");
     let bar = a.hint_bar(200);
     assert!(bar.contains("ctrl+c again to exit"), "{bar}");
@@ -817,7 +885,7 @@ fn a_peek_over_no_pane_names_the_conversation_as_where_esc_goes() {
 // ──────────── todo cards follow the board ────────────
 
 /// Another head answered the row: the board no longer has it waiting, so this head's card closes
-/// and what was typed on it does not become a prompt.
+/// and what was typed in its box does not become a prompt.
 #[test]
 fn a_todo_card_closes_when_its_row_stops_waiting() {
     use letibot_sessionlog::event::{TodoBy, TodoEntry, TodoStatus};
@@ -825,7 +893,10 @@ fn a_todo_card_closes_when_its_row_stops_waiting() {
     waiting_board(&mut a);
     a.key(Key::AltA);
     assert!(a.open[0].req_id.starts_with("todo-ask:"));
+    a.key(Key::Down);
+    a.key(Key::Down);
     typed(&mut a, "sqli");
+    assert_eq!(a.card_field.text(), "sqli", "typed in the card's box");
     let done = TodoEntry {
         content: "pick the db".into(),
         status: TodoStatus::Completed,
@@ -839,7 +910,8 @@ fn a_todo_card_closes_when_its_row_stops_waiting() {
         todos: vec![done.clone()],
     });
     assert!(a.open.is_empty(), "the stale card closed");
-    assert_eq!(a.input(), "", "its words are not left to become a prompt");
+    assert!(a.card_field.text().is_empty(), "its words went with it");
+    assert_eq!(a.input(), "", "nothing is left to become a prompt");
     assert!(
         a.notice
             .as_deref()
@@ -851,6 +923,7 @@ fn a_todo_card_closes_when_its_row_stops_waiting() {
     let mut b = app();
     waiting_board(&mut b);
     b.key(Key::AltA);
+    b.key(Key::Esc);
     b.key(Key::Esc);
     assert_eq!(b.away.len(), 1);
     b.apply(ServerFrame::Event(env(
@@ -868,13 +941,15 @@ fn the_tab_waits_only_on_what_waits_in_this_session() {
     a.session_id = "a".into();
     ask(&mut a, 1, testing::asked("q1", "which?", &["x", "y"], ""));
     a.key(Key::Esc);
+    a.key(Key::Esc);
+    assert!(a.open.is_empty(), "put away");
     assert_eq!(a.progress(), rano::term::Progress::Waiting);
     a.session_id = "b".into();
     assert_ne!(a.progress(), rano::term::Progress::Waiting);
 }
 
-/// A resync while answering a todo row: the card is put away with its draft, not dropped with the
-/// draft left to be sent as a prompt.
+/// A resync while answering a todo row: the card is put away with the words in its box, not dropped
+/// with them left to be sent as a prompt.
 #[test]
 fn a_resync_puts_the_todo_card_away_with_its_draft() {
     let hub = Hub::new("s");
@@ -882,6 +957,7 @@ fn a_resync_puts_the_todo_card_away_with_its_draft() {
     a.apply(hello("s", vec![brief("s", "one", false)], hub.snapshot()));
     waiting_board(&mut a);
     a.key(Key::AltA);
+    into_the_box(&mut a);
     typed(&mut a, "sqli");
     a.apply(ServerFrame::Resync {
         reason: "test".into(),
@@ -890,15 +966,23 @@ fn a_resync_puts_the_todo_card_away_with_its_draft() {
         scrubbed: Default::default(),
     });
     assert!(a.open.is_empty());
+    assert!(
+        a.card_field.text().is_empty(),
+        "the box belongs to the front card, and there is none"
+    );
     assert_eq!(a.input(), "", "the draft did not stay behind as a prompt");
     a.key(Key::AltA);
     assert!(a.open[0].req_id.starts_with("todo-ask:"));
-    assert_eq!(a.input(), "sqli", "alt-a brings it back with the draft");
+    assert_eq!(
+        a.card_field.text(),
+        "sqli",
+        "alt-a brings it back with the draft"
+    );
 }
 
-/// A model's question dropped by a resync while its answer is being typed: the words were an
-/// answer, not a prompt, so they go with the card rather than being sent to the model by the next
-/// Enter. A permission's words are the operator's own and stay.
+/// A model's question dropped by a resync while its reply is being typed in the box: the words were
+/// an answer, not a prompt, so they go with the card. A line typed in the composer under a
+/// permission is the operator's own and stays (R688).
 #[test]
 fn a_question_a_resync_drops_takes_its_draft_with_it() {
     let hub = Hub::new("s");
@@ -910,7 +994,9 @@ fn a_question_a_resync_drops_takes_its_draft_with_it() {
         1,
         testing::asked("q1", "which branch?", &["main"], ""),
     );
+    into_the_box(&mut a);
     typed(&mut a, "the release one");
+    assert_eq!(a.card_field.text(), "the release one");
     a.apply(ServerFrame::Resync {
         reason: "test".into(),
         dropped: 0,
@@ -921,18 +1007,21 @@ fn a_question_a_resync_drops_takes_its_draft_with_it() {
         a.open.is_empty(),
         "the snapshot no longer holds the question"
     );
-    assert_eq!(a.input(), "", "the words were an answer, not a prompt");
+    assert!(
+        a.card_field.text().is_empty(),
+        "the words were an answer, not a prompt"
+    );
     assert!(
         a.notice
             .as_deref()
             .unwrap_or("")
-            .contains("was cleared (ctrl-z brings it back)"),
+            .contains("reply box was cleared"),
         "{:?}",
         a.notice
     );
     assert_eq!(a.key(Key::Enter), None, "nothing is sent");
 
-    // A permission has no field: what is typed under it is the operator's own line.
+    // A line typed in the composer under a permission is the operator's own line.
     let hub = Hub::new("s");
     hub.publish(testing::turn_started("t1"));
     let mut b = app();
@@ -1126,7 +1215,9 @@ fn the_waiting_line_is_about_what_is_not_on_the_screen() {
     b.session_id = "s".into();
     ask(&mut b, 1, testing::asked("q1", "one?", &["x"], ""));
     b.key(Key::Esc);
+    b.key(Key::Esc);
     ask(&mut b, 2, testing::asked("q2", "two?", &["x"], ""));
+    b.key(Key::Esc);
     b.key(Key::Esc);
     let l = b.waiting_line(200).join("");
     assert!(l.contains("+1 more put away"), "{l}");
@@ -1246,26 +1337,50 @@ fn an_expired_refusal_puts_nothing_back() {
     );
 }
 
-// ──────── A question's digits are its answer, and an answer in flight is not a card ────────
+// ──────── A question's digits are text, and an answer in flight is not a card ────────
 
-/// Typing `16` as the free answer to "how many workers?" marked row 1 and left `6` in the field,
-/// so the answer sent was not the one typed. A question's digits are its answer; the arrows mark.
+/// Typing `16` as the free answer to "how many workers?" once marked row 1 and left `6` in the
+/// field, so the answer sent was not the one typed. A question's rows carry no number, and a digit
+/// typed anywhere is text: in the composer it is a prompt's, in the card's box the reply's (R688).
 #[test]
-fn a_question_cards_digit_is_typed_into_its_answer() {
+fn a_question_cards_digit_is_typed_not_marked() {
     let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
     ask(
         &mut a,
         1,
         testing::asked("q1", "how many workers?", &["2", "4", "8"], ""),
     );
     typed(&mut a, "16");
-    assert_eq!(a.input(), "16", "both characters are the answer's");
+    assert_eq!(a.input(), "16", "both characters are the prompt's");
     assert_eq!(a.sel, 0, "no digit moved the mark");
     let card = a.decision_lines(&a.open[0].clone(), 80).join("\n");
     assert!(!card.contains("a row number"), "{card}");
-    assert!(card.contains("type your own"), "{card}");
+    assert!(card.contains("reply to this card"), "{card}");
     assert_eq!(
         a.key(Key::Enter),
+        Some(Action::Prompt("16".into())),
+        "a line typed in the composer is a prompt"
+    );
+    assert_eq!(a.open.len(), 1, "the question is still waiting");
+
+    // The same digits in the card's own box are its reply, both characters.
+    let mut b = app();
+    ask(
+        &mut b,
+        1,
+        testing::asked("q1", "how many workers?", &["2", "4", "8"], ""),
+    );
+    into_the_box(&mut b);
+    typed(&mut b, "16");
+    assert_eq!(b.sel, 0, "no digit moved the mark");
+    assert_eq!(b.input(), "", "and nothing reached the composer");
+    assert_eq!(
+        b.key(Key::Enter),
         Some(Action::AnswerQuestion {
             req_id: "q1".into(),
             answer: QuestionAnswer::free("16"),
@@ -1358,36 +1473,38 @@ fn a_notification_names_what_needs_the_person_including_a_stale_prompt() {
     assert_eq!(c.take_notification(), None, "a fact said twice is one ask");
 }
 
-/// A question the daemon settles while the operator types - a deadline lapsed, or another head
-/// answered it - takes the words typed under it, which were an answer and would otherwise be sent
-/// by the next Enter as a prompt. The same defect the snapshot door had, at the live door.
+/// A question the daemon settles while the operator types a reply in its box - a deadline lapsed,
+/// or another head answered it - takes the words in the box, which were an answer to a question
+/// that is gone. The same defect the snapshot door had, at the live door. A line typed in the
+/// composer under a permission is the operator's own and stays (R688).
 #[test]
-fn a_question_settled_live_takes_its_draft_with_it() {
+fn a_question_settled_live_takes_the_reply_in_its_box_with_it() {
     let mut a = app();
     ask(
         &mut a,
         1,
         testing::asked("q1", "how many workers?", &["4"], ""),
     );
+    into_the_box(&mut a);
     typed(&mut a, "16");
+    assert_eq!(a.card_field.text(), "16");
     ask(&mut a, 2, testing::answered("q1", "4"));
     assert!(a.open.is_empty(), "the question closed under the fingers");
-    assert_eq!(
-        a.input(),
-        "",
+    assert!(
+        a.card_field.text().is_empty(),
         "the words were an answer to a question that is gone, not a prompt"
     );
     assert!(
         a.notice
             .as_deref()
             .unwrap_or("")
-            .contains("was cleared (ctrl-z brings it back)"),
+            .contains("reply box was cleared"),
         "{:?}",
         a.notice
     );
     assert_eq!(a.key(Key::Enter), None, "and nothing is sent");
 
-    // A permission settling live has no field of its own, so a line typed under it stays.
+    // A line typed in the composer under a permission is the operator's own line.
     let mut b = app();
     ask(&mut b, 1, testing::requested("r1", "rm"));
     typed(&mut b, "half a line");
@@ -1396,8 +1513,8 @@ fn a_question_settled_live_takes_its_draft_with_it() {
 }
 
 /// Looking at another session is not the question closing. A switch's snapshot replaces the open
-/// list with the other session's, which says nothing about this one's cards; the typed answer was
-/// cleared and a sentence said its card had closed while the question was still open.
+/// list with the other session's, which says nothing about this one's cards; the line typed in the
+/// composer was cleared and a sentence said its card had closed while the question was still open.
 #[test]
 fn a_session_switch_keeps_the_answer_being_typed() {
     let hub = Hub::new("s");
@@ -1576,14 +1693,17 @@ fn a_panes_body_has_no_hints_and_the_help_screen_keeps_its_own() {
     );
 }
 
-/// Words typed before a permission card do not take the arrows off it: the ladder is the question on
-/// screen, and the words are the operator's - not held aside, not spent, and still there when the
-/// card is answered.
+/// Words typed before a permission card do not take the arrows off it: `↑` is the way into the
+/// card, `↓` then walks its ladder, and the words are the operator's - not held aside, not spent,
+/// and still there when the card is answered.
 #[test]
 fn the_arrows_move_a_permission_ladder_with_words_in_the_composer() {
     let mut a = app();
     typed(&mut a, "half a thought");
     ask(&mut a, 1, testing::requested("r1", "rm"));
+    assert_eq!(a.key(Key::Up), None, "↑ goes into the card");
+    assert!(a.card_focus, "over the words, unheld");
+    assert_eq!(a.sel, 0);
     a.key(Key::Down);
     assert_eq!(a.sel, 1, "the arrow moved the ladder");
     a.key(Key::Up);
@@ -1593,7 +1713,8 @@ fn the_arrows_move_a_permission_ladder_with_words_in_the_composer() {
         "half a thought",
         "the words stay in the composer while the card waits"
     );
-    ask(&mut a, 2, testing::answered("r1", "allow_once"));
+    assert_eq!(a.key(Key::Enter), answer("r1", "allow"));
+    ask(&mut a, 2, testing::answered("r1", "allow"));
     assert_eq!(
         a.input(),
         "half a thought",
@@ -1615,14 +1736,14 @@ fn a_stale_live_tail_selection_does_not_take_the_arrows_from_a_permission_card()
     );
 }
 
-// ──────────────── every question card with choices ends in a Reply… row ────────────────
+// ──────────────── every question card carries its own reply box ────────────────
 
-/// The model's options are never the whole card: the head adds its own last row `Reply…`, which
-/// answers in the person's own words instead of choosing an option. It is the head's row and not
-/// the model's, so it is there even when the model offered two fixed options - and the words typed
-/// under it go back as the person's own reply, never as one of the options.
+/// The model's options are never the whole card: under them the head draws its own reply box, where
+/// the person answers in their own words instead of choosing an option. It is the head's and not the
+/// model's, so it is there even when the model offered two fixed options - and `↓` off the last row
+/// lands in it.
 #[test]
-fn a_question_card_with_two_options_ends_with_the_heads_reply_row() {
+fn a_question_card_with_two_options_ends_with_its_reply_box() {
     let mut a = app();
     ask(
         &mut a,
@@ -1635,15 +1756,16 @@ fn a_question_card_with_two_options_ends_with_the_heads_reply_row() {
             .unwrap_or_else(|| panic!("{s} missing:\n{card}"))
     };
     assert!(
-        at("main") < at("release") && at("release") < at("Reply…"),
-        "the reply row is the last option on the card:\n{card}"
+        at("main") < at("release") && at("release") < at("╭─ reply "),
+        "the reply box is under the options:\n{card}"
     );
     assert_eq!(a.sel, 0, "the card still opens on the first choice");
     a.key(Key::Down);
+    assert_eq!(a.sel, 1, "the arrows walk the choices");
     a.key(Key::Down);
-    assert_eq!(a.sel, 2, "the arrows walk onto the reply row");
+    assert!(a.card_in_field, "and off the last one into the box");
 
-    // Choosing it with nothing typed asks for the reply rather than answering a choice.
+    // Enter in it with nothing typed asks for the reply rather than answering a choice.
     assert_eq!(a.key(Key::Enter), None);
     assert!(
         a.notice
@@ -1654,7 +1776,7 @@ fn a_question_card_with_two_options_ends_with_the_heads_reply_row() {
         a.notice
     );
 
-    // And the words typed under it are the person's own: `free`, no option index.
+    // And the words typed in it are the person's own: `free`, no option index.
     typed(&mut a, "neither — base it on main");
     assert_eq!(
         a.key(Key::Enter),
@@ -1665,10 +1787,11 @@ fn a_question_card_with_two_options_ends_with_the_heads_reply_row() {
     );
 }
 
-/// A reply that happens to spell an offered choice is still the person's own words when it is
-/// typed under the `Reply…` row: the row says which answer the model gets back.
+/// A reply that spells an offered choice is that choice, read by the same grammar the typed answer
+/// always had - the model gets back which of its options the person's words name, and a note rides
+/// it. Anything else is the person's own reply.
 #[test]
-fn the_reply_row_sends_the_words_as_the_persons_own_even_when_they_match_a_choice() {
+fn the_reply_box_reads_a_choice_a_note_and_a_free_reply() {
     let mut a = app();
     ask(
         &mut a,
@@ -1677,28 +1800,44 @@ fn the_reply_row_sends_the_words_as_the_persons_own_even_when_they_match_a_choic
     );
     a.key(Key::Down);
     a.key(Key::Down);
-    assert_eq!(a.sel, 2, "the reply row is marked");
-    typed(&mut a, "release");
+    typed(&mut a, "release -- the one we cut 1.4 from");
     assert_eq!(
         a.key(Key::Enter),
         Some(Action::AnswerQuestion {
             req_id: "q1".into(),
-            answer: QuestionAnswer::free("release"),
+            answer: QuestionAnswer::choosing(1).with_note("the one we cut 1.4 from"),
         }),
-        "under the reply row the offered word is the person's reply, not option 1"
+        "a choice and a note is that choice with the note"
+    );
+    let mut b = app();
+    ask(
+        &mut b,
+        1,
+        testing::asked("q1", "which branch?", &["main", "release"], ""),
+    );
+    b.key(Key::Down);
+    b.key(Key::Down);
+    typed(&mut b, "release is fine");
+    assert_eq!(
+        b.key(Key::Enter),
+        Some(Action::AnswerQuestion {
+            req_id: "q1".into(),
+            answer: QuestionAnswer::free("release is fine"),
+        }),
+        "a sentence that begins with a choice is the person's reply"
     );
 }
 
-/// A board row's question card is the same card, so it gets the same last row and answers the row
+/// A board row's question card is the same card, so it gets the same reply box and answers the row
 /// with the person's own words.
 #[test]
-fn a_todo_rows_question_card_ends_with_the_same_reply_row() {
+fn a_todo_rows_question_card_carries_the_same_reply_box() {
     let mut a = app();
     waiting_board(&mut a);
     a.key(Key::AltA);
     assert_eq!(a.open[0].summary, "postgres or sqlite?");
     let card = a.decision_lines(&a.open[0].clone(), 80).join("\n");
-    assert!(card.contains("Reply…"), "{card}");
+    assert!(card.contains("reply to this card…"), "{card}");
     a.key(Key::Down);
     a.key(Key::Down);
     typed(&mut a, "duckdb");

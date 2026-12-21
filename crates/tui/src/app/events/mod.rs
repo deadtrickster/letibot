@@ -413,14 +413,14 @@ impl App {
         open.retain(|d| !self.away.iter().any(|a| a.decision.req_id == d.req_id));
         let was_asking = self.open.first().cloned();
         self.open = open;
-        // The question the operator was answering went while they typed it (a deadline, or another head), and
-        // its draft would be sent as a prompt by the next Enter. A SWITCH is not a question closing: the other
-        // session's list says nothing about this one's cards.
+        // The card the operator was answering went while they typed in its box (a deadline, or another head), and
+        // the words in it belonged to it. A SWITCH is not a card closing: the other session's list says nothing about
+        // this one's cards.
         self.drop_a_gone_questions_draft(was_asking, same_session);
         // A snapshot can replace the open set wholesale; the highlight is reset only if the
         // front card changed (`App::sync_front`), and kept in range here when it did not.
         if let Some(d) = self.open.first() {
-            self.sel = self.sel.min(card_rows(d).saturating_sub(1));
+            self.sel = self.sel.min(decision_rows(d).saturating_sub(1));
         }
         // A permission settles on the call it gated, so it rides the call's card rather than the
         // note list; a question has no call to ride and stays a note. The live arm makes the same

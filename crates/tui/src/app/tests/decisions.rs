@@ -182,7 +182,8 @@ fn a_typed_line_is_the_marked_rungs_material() {
 }
 
 /// A refusal carries the operator's own words, on either refusal rung: the card says where they
-/// will go, and the label is one line rather than a paragraph about the mode.
+/// will go, and the label is one line rather than a paragraph about the mode. The words are typed
+/// in the card's own box, `↓` off the refusal (R688).
 #[test]
 fn a_refusal_carries_the_operators_words() {
     use letibot_sessionlog::event::OptionKind;
@@ -195,9 +196,11 @@ fn a_refusal_carries_the_operators_words() {
     let mut a = app();
     a.open.push(d.clone());
 
-    // The mark on the refusal, and the words typed beside it: the preview says where they go.
-    typed(&mut a, "Use the scratch dir, not /tmp.");
+    // The mark on the refusal, and the words typed in its box: the preview says where they go.
+    a.sync_front();
     a.sel = 2;
+    assert_eq!(a.key(Key::Down), None, "off the refusal into its box");
+    typed(&mut a, "Use the scratch dir, not /tmp.");
     let drawn = a.decision_lines(&d, 120).join("\n");
     assert!(
         drawn.contains("tells the model: Use the scratch dir, not /tmp."),
@@ -205,10 +208,9 @@ fn a_refusal_carries_the_operators_words() {
     );
     assert!(
         drawn.contains("type the reason"),
-        "and the hint names the choice, one spelling with the bar:\n{drawn}"
+        "and the box's hint names the choice, one spelling with the bar:\n{drawn}"
     );
-    // Enter spends them on the answer, and the line is emptied: they are the reason now, not a
-    // message the next Enter would send.
+    // Enter spends them on the answer, and the box is emptied: they are the reason now.
     assert_eq!(
         a.key(Key::Enter),
         Some(Action::Answer {
@@ -218,7 +220,10 @@ fn a_refusal_carries_the_operators_words() {
             note: Some("Use the scratch dir, not /tmp.".into())
         })
     );
-    assert_eq!(a.input(), "", "the reason went with the answer");
+    assert!(
+        a.card_field.text().is_empty(),
+        "the reason went with the answer"
+    );
 
     // The same words on the plain refusal rung, which is the rung a person reaches for: one rule for
     // every refusal, because the gate reads the reason off the answer and not off the rung's name.
@@ -227,8 +232,10 @@ fn a_refusal_carries_the_operators_words() {
     let req = crate::ui::cards::decision::words_for(&plain, 1);
     assert_eq!(req, crate::ui::cards::decision::Words::Reason);
     b.open.push(plain);
+    b.sync_front();
+    b.key(Key::Down);
+    b.key(Key::Down);
     typed(&mut b, "not /tmp");
-    b.sel = 1;
     assert_eq!(
         b.key(Key::Enter),
         Some(Action::Answer {
@@ -240,21 +247,54 @@ fn a_refusal_carries_the_operators_words() {
     );
 }
 
-/// A rung that takes no words answers nothing while the composer holds some, and says where they
-/// could go: the line is not dropped, and the card is not answered with words it would discard.
+/// A rung that takes no words answers nothing while the card's box holds some, and says where they
+/// could go: the words are not dropped, and the card is not answered with words it would discard. A
+/// line typed in the composer is the prompt's and is never offered to the rung at all (R688).
 #[test]
 fn a_rung_that_takes_no_words_refuses_them() {
     use letibot_sessionlog::event::OptionKind;
     let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
     a.open.push(decision_with(&[
         OptionKind::AllowOnce,
         OptionKind::RejectOnce,
     ]));
+    a.sync_front();
+    into_the_box(&mut a);
+    assert_eq!(a.sel, 0, "into the box, allow once still marked");
     typed(&mut a, "a message for the model");
     assert_eq!(a.key(Key::Enter), None, "nothing is answered");
-    assert_eq!(a.input(), "a message for the model", "and nothing is lost");
+    assert_eq!(
+        a.card_field.text(),
+        "a message for the model",
+        "and nothing is lost"
+    );
     let said = a.notice.clone().unwrap_or_default();
     assert!(said.contains("takes no words"), "{said}");
+
+    // The same words typed at a row, or into the composer, are the prompt's.
+    let mut b = app();
+    b.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    b.open.push(decision_with(&[
+        OptionKind::AllowOnce,
+        OptionKind::RejectOnce,
+    ]));
+    b.sync_front();
+    typed(&mut b, "a message for the model");
+    assert_eq!(
+        b.key(Key::Enter),
+        Some(Action::Prompt("a message for the model".into())),
+        "a line under the card is a prompt"
+    );
+    assert_eq!(b.open.len(), 1);
 }
 
 /// Why a rung is missing is ON the card, under the ladder it belongs to: the gate leaves a rung off
@@ -327,16 +367,16 @@ fn the_hint_names_what_the_marked_rung_takes() {
         );
     }
     assert!(
-        !hint(0).contains("type the"),
+        !hint(0).contains("box"),
         "a grant of one call takes no words"
     );
     assert!(
-        hint(1).contains("type the rule"),
+        hint(1).contains("rule box"),
         "an always-allow takes the glob: {}",
         hint(1)
     );
     assert!(
-        hint(2).contains("type the reason"),
+        hint(2).contains("reason box"),
         "a refusal takes the reason: {}",
         hint(2)
     );
@@ -1113,30 +1153,48 @@ fn a_decision_is_answered_with_the_arrows_and_enter() {
 #[test]
 fn an_open_decision_is_not_answered_by_typing_an_option_id() {
     use letibot_sessionlog::event::OptionKind;
-    // Digits and the arrows are the selectors. A typed line is the marked rung's material, so an id
-    // typed on a rung that takes no words answers nothing at all - and the line stays where it is.
+    // Digits and the arrows are the selectors. An id typed in the composer is the prompt's: it
+    // selects nothing, and the card stays open (R688). The same letters typed in the card's box on
+    // the refusal are the reason the model is given.
     let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
     a.open.push(decision_with(&[
         OptionKind::AllowOnce,
         OptionKind::RejectOnce,
     ]));
+    a.sync_front();
     typed(&mut a, "deny");
-    assert_eq!(a.key(Key::Enter), None, "a typed id selects nothing");
-    assert_eq!(a.input(), "deny", "the line is still the operator's");
+    assert_eq!(
+        a.key(Key::Enter),
+        Some(Action::Prompt("deny".into())),
+        "a typed id selects nothing"
+    );
+    assert_eq!(
+        a.open.len(),
+        1,
+        "the card is still the operator's to answer"
+    );
 
-    // The same answer, taken the way the card says: the digit marks the rung and Enter answers it.
-    a.clear_composer();
+    // The same answer, taken the way the card says: the digit marks the rung, `↓` the box under it,
+    // and Enter answers it.
+    assert!(a.card_focus, "the line went: the card has the keys");
     assert_eq!(a.key(Key::Char('2')), None, "a move, not an answer");
     assert_eq!(a.sel, 1, "the refusal is marked");
+    assert_eq!(a.key(Key::Down), None, "into the reason box");
+    typed(&mut a, "deny");
     assert_eq!(
-        a.submit("deny".into()),
+        a.key(Key::Enter),
         Some(Action::Answer {
             req_id: "d1".into(),
             option_id: "deny".into(),
             pattern: None,
             note: Some("deny".into())
         }),
-        "and the words on it are the reason the model is given"
+        "and the words in it are the reason the model is given"
     );
 }
 
@@ -1736,10 +1794,19 @@ fn a_permission_card_reads_in_russian_at_eighty_columns() {
         ..decision_with(&[])
     };
 
-    let a = app();
-    let english = a.decision_lines(&d, 80).join("\n");
+    let mut a = app();
+    // Drawn twice, in both states a reader meets: under the composer's keys, where the way out
+    // (esc puts it away) is on the card, and with the card's own, where its ladder's keys are.
+    let both = |a: &mut App| {
+        a.card_focus = false;
+        let away = a.decision_lines(&d, 80).join("\n");
+        a.card_focus = true;
+        let keys = a.decision_lines(&d, 80).join("\n");
+        (away, keys)
+    };
+    let (english, english_keys) = both(&mut a);
     crate::i18n::set_active(crate::i18n::Lang::Ru);
-    let russian = a.decision_lines(&d, 80).join("\n");
+    let (russian, russian_keys) = both(&mut a);
     // A sentence the card wraps over two rows is still that sentence: compare with runs of
     // whitespace flattened, or a wrapped line reads as a missing one.
     let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1758,8 +1825,12 @@ fn a_permission_card_reads_in_russian_at_eighty_columns() {
         );
     }
     // The fixed lines: the keys, what a grant lasts, and the way out.
+    assert!(
+        flat(&russian_keys).contains(&flat(crate::i18n::t("card.ladder_hint"))),
+        "{} is not on the card:\n{russian_keys}",
+        crate::i18n::t("card.ladder_hint")
+    );
     for said in [
-        crate::i18n::t("card.ladder_hint"),
         crate::i18n::t("card.grant.session"),
         crate::i18n::t("card.grant.durable"),
         crate::i18n::t("card.put_away"),
@@ -1781,17 +1852,22 @@ fn a_permission_card_reads_in_russian_at_eighty_columns() {
         "↑↓ or a row number marks",
     ] {
         assert!(
-            !russian.contains(gone),
-            "`{gone}` is still there:\n{russian}"
+            !russian.contains(gone) && !russian_keys.contains(gone),
+            "`{gone}` is still there:\n{russian}\n{russian_keys}"
         );
+        let here = if gone == "↑↓ or a row number marks" {
+            &english_keys
+        } else {
+            &english
+        };
         assert!(
-            english.contains(gone),
+            here.contains(gone),
             "`{gone}` is missing from the English card"
         );
     }
 
     // The frame holds: no row is wider than the terminal, in COLUMNS.
-    for (i, line) in russian.lines().enumerate() {
+    for (i, line) in russian.lines().chain(russian_keys.lines()).enumerate() {
         let w = crate::ui::render::visible_width(line);
         assert!(w <= 80, "row {i} is {w} columns wide: {line:?}");
     }
