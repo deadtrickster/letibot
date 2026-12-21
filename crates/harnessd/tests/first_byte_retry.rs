@@ -613,9 +613,9 @@ fn a_door_that_never_sends_a_first_byte_is_bounded_widened_and_then_said() {
     let said = rec.failed.first().expect("the turn ended in a failure");
     assert!(
         said.contains(&format!(
-            "refused the connection at {addr} — nothing listens there"
+            "grok/grok-4 at {addr}: connection refused - the model server is not running"
         )),
-        "the ending names the address too: {said}"
+        "the ending names the address and the cause too: {said}"
     );
     assert!(
         !said.contains("first_byte_seconds"),

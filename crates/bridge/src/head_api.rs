@@ -7,16 +7,29 @@
 //!
 //! Every completion is an EPHEMERAL HEAD: it attaches over the head protocol, sends the user's
 //! line as a `Prompt` frame (queued if a turn is running), renders the session's own events as
-//! OpenAI SSE, answers cards with the head's `Answer`/`AnswerQuestion` frames, sends `/stop` as
-//! an `Interrupt`, and detaches when the turn ends or the client goes away - never interrupting
-//! on a disconnect. Nothing here is a second path into a session: the daemon, the record, the
-//! permissions and the seat ownership are the ones every head meets.
+//! OpenAI SSE, sends `/stop` as an `Interrupt`, and detaches when the turn ends or the client goes
+//! away - never interrupting on a disconnect. A chat message is ALWAYS a prompt: this server never
+//! guesses that a message answers a card.
+//!
+//! Cards are answered only through the explicit card API, because LibreChat draws them in a dock
+//! above the composer:
+//!
+//! * `GET /v1/cards?model=<model id>` lists the open cards THIS session raised itself (own
+//!   permission and question cards, never board/todo operator questions and never another
+//!   seat's ask), oldest first. Each card is `{req_id, kind, title, body, choices: [{index,
+//!   label}], free_reply, allow_always_hidden, created_ms}` with 1-based choice indexes.
+//! * `POST /v1/cards/answer` with `{"model","req_id","choice":<index>}` or
+//!   `{"model","req_id","text":"..."}` (text only on a `free_reply` card) answers one
+//!   card: 200 `{"answered":true}`, 409 `{"error":"stale"}` when the card is gone or already
+//!   answered, 400 for an out-of-range choice, text on a permission card, or the `allow_always`
+//!   rung (a durable rule is the operator's at a TUI head and stays refused here).
+//! * Card changes still reach LibreChat through the notify push, whose payloads carry `req_id` so
+//!   the client can refetch `GET /v1/cards`.
 //!
 //! Auth is a bearer token file (0600) with one `<label> <token>` per line. The label is the
 //! source recorded on the head this request attaches as (`librechat:<label>`), and the words stay
 //! the operator's (`Voice::Operator`) - a LibreChat account is an operator's own head, not an
-//! agent. `allow_always` is shown on a permission card but never answered here: a durable rule is
-//! the operator's at a TUI head, so this server refuses that option and leaves the card open.
+//! agent.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -42,6 +55,8 @@ pub const MAX_BODY: usize = 16 * 1024 * 1024;
 
 pub const PATH_MODELS: &str = "/v1/models";
 pub const PATH_CHAT: &str = "/v1/chat/completions";
+pub const PATH_CARDS: &str = "/v1/cards";
+pub const PATH_CARDS_ANSWER: &str = "/v1/cards/answer";
 
 pub mod pair;
 
@@ -85,6 +100,11 @@ pub const HEARTBEAT: Duration = Duration::from_secs(15);
 /// this the stream ends as a timeout and the head detaches, never interrupting.
 pub const TURN_PATIENCE: Duration = Duration::from_secs(30 * 60);
 
+/// R683: how long a completion may go without a first token (or before the prompt's own row is
+/// seen) before the stream ends with an error. A session whose model endpoint is down or stuck
+/// used to hold the stream open for the whole half hour of [`TURN_PATIENCE`].
+pub const FIRST_TOKEN_PATIENCE: Duration = Duration::from_secs(120);
+
 /// How long `/stop` waits for the turn's terminal event.
 pub const STOP_PATIENCE: Duration = Duration::from_secs(60);
 
@@ -110,6 +130,9 @@ pub struct Options {
     /// Where the runtime record goes (`head-api.json`: listen address, token file, operator
     /// secret); `None` takes the data directory's own.
     pub state_file: Option<PathBuf>,
+    /// How long a completion waits for a first token before ending with an error (R683); `None`
+    /// keeps [`FIRST_TOKEN_PATIENCE`].
+    pub first_token: Option<Duration>,
 }
 
 /// `head-api --listen ADDR:PORT --token-file PATH [--notify-url URL --notify-token-file PATH]`.
@@ -121,6 +144,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut notify_url: Option<String> = None;
     let mut notify_token_file: Option<PathBuf> = None;
     let mut state_file: Option<PathBuf> = None;
+    let mut first_token: Option<Duration> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -150,6 +174,17 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
             }
             "--state-file" => {
                 state_file = Some(PathBuf::from(it.next().ok_or("--state-file wants a path")?))
+            }
+            "--first-token-seconds" => {
+                let n: u64 = it
+                    .next()
+                    .ok_or("--first-token-seconds wants a number of seconds")?
+                    .parse()
+                    .map_err(|e| format!("--first-token-seconds: {e}"))?;
+                if n == 0 {
+                    return Err("--first-token-seconds must be at least 1".into());
+                }
+                first_token = Some(Duration::from_secs(n));
             }
             other => return Err(format!("unknown argument `{other}`")),
         }
@@ -181,6 +216,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         notify_url,
         notify_token_file,
         state_file,
+        first_token,
     })
 }
 
@@ -744,6 +780,10 @@ pub struct PendingCard {
     pub choices: Vec<String>,
     pub options_note: String,
     pub because: String,
+    /// R683: this session raised the card itself, so the card API may answer it. A board-wide
+    /// operator question (`relay-ask:`, `seat-ask:`, `subagent` set) or a peer's card relayed here
+    /// is somebody else's board and is never answered from this server.
+    pub answerable: bool,
 }
 
 fn kind_word(k: OptionKind) -> String {
@@ -753,7 +793,7 @@ fn kind_word(k: OptionKind) -> String {
         .unwrap_or_default()
 }
 
-fn card_from_event(e: &SessionEvent) -> Option<PendingCard> {
+fn card_from_event(e: &SessionEvent, session: &str) -> Option<PendingCard> {
     let SessionEvent::DecisionRequested {
         req_id,
         kind,
@@ -763,6 +803,7 @@ fn card_from_event(e: &SessionEvent) -> Option<PendingCard> {
         choices,
         options_note,
         because,
+        subagent,
         ..
     } = e
     else {
@@ -784,10 +825,11 @@ fn card_from_event(e: &SessionEvent) -> Option<PendingCard> {
         choices: choices.clone(),
         options_note: options_note.clone(),
         because: because.clone(),
+        answerable: answerable_here(session, req_id, subagent.is_some()),
     })
 }
 
-fn card_from_open(d: &OpenDecision) -> PendingCard {
+fn card_from_open(d: &OpenDecision, session: &str) -> PendingCard {
     PendingCard {
         req_id: d.req_id.clone(),
         kind: d.kind.clone(),
@@ -805,11 +847,26 @@ fn card_from_open(d: &OpenDecision) -> PendingCard {
         choices: d.choices.clone(),
         options_note: d.options_note.clone(),
         because: d.because.clone(),
+        answerable: answerable_here(session, &d.req_id, d.subagent.is_some()),
     }
 }
 
+/// R683: whether this server may answer this decision at all. Only a card THIS session raised
+/// is its own: a permission card's req_id is `adj-<session>-…` and a question's is `q-<session>-…`.
+/// A board-wide operator question (`relay-ask:`, `seat-ask:`, or any `subagent` card) and a peer
+/// session's card relayed here belong to somebody else's board and are never answered here.
+fn answerable_here(session: &str, req_id: &str, subagent: bool) -> bool {
+    !subagent
+        && (req_id.starts_with(&format!("adj-{session}-"))
+            || req_id.starts_with(&format!("q-{session}-")))
+}
+
 fn is_allow_always(o: &CardOption) -> bool {
-    o.option_id == "allow_always" || o.kind == "allow_always"
+    is_allow_always_parts(&o.option_id, &o.kind)
+}
+
+fn is_allow_always_parts(option_id: &str, kind: &str) -> bool {
+    option_id == "allow_always" || kind == "allow_always"
 }
 
 /// The markdown block a card becomes in the chat: a permission's numbered ladder, or a question's
@@ -828,7 +885,8 @@ pub fn describe_card(card: &PendingCard) -> String {
                 s.push_str(&format!("{}. {}\n", i + 1, choice.trim()));
             }
             s.push_str(
-                "\nReply with an option number or its label, or reply in your own words (Reply…).\n",
+                "\nAnswer from the card dock: an option number or its label, or your own words \
+                 (Reply…).\n",
             );
         } else {
             s.push_str("\nReply with your answer.\n");
@@ -856,7 +914,7 @@ pub fn describe_card(card: &PendingCard) -> String {
         if !card.options_note.trim().is_empty() {
             s.push_str(&format!("_{}_\n", card.options_note.trim()));
         }
-        s.push_str("\nReply with an option number or its label.\n");
+        s.push_str("\nAnswer from the card dock: an option number or its label.\n");
     }
     s
 }
@@ -932,63 +990,6 @@ pub fn card_block(card: &PendingCard) -> String {
     )
 }
 
-/// What one user message does to an open card.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CardMove {
-    Permission {
-        index: usize,
-        option_id: String,
-    },
-    /// The API refuses this rung: it is the operator's own at a TUI head, never a program's.
-    AllowAlwaysRefused {
-        label: String,
-    },
-    Question(QuestionAnswer),
-    /// A permission card and text that names no option of its ladder.
-    NoAnswer,
-}
-
-/// Read the next user message against an open card: a 1-based number or an exact label chooses,
-/// for a question anything else is the `Reply…` free answer, and for a permission anything else
-/// answers nothing.
-pub fn card_move(text: &str, card: &PendingCard) -> CardMove {
-    let t = text.trim();
-    if card.kind == "question" {
-        if let Ok(n) = t.parse::<usize>()
-            && (1..=card.choices.len()).contains(&n)
-        {
-            return CardMove::Question(QuestionAnswer::choosing(n - 1));
-        }
-        if let Some(i) = card
-            .choices
-            .iter()
-            .position(|c| c.trim().eq_ignore_ascii_case(t))
-        {
-            return CardMove::Question(QuestionAnswer::choosing(i));
-        }
-        return CardMove::Question(QuestionAnswer::free(t));
-    }
-    let picked = match t.parse::<usize>() {
-        Ok(n) if (1..=card.options.len()).contains(&n) => Some(n - 1),
-        _ => card.options.iter().position(|o| {
-            o.label.trim().eq_ignore_ascii_case(t) || o.option_id.eq_ignore_ascii_case(t)
-        }),
-    };
-    let Some(index) = picked else {
-        return CardMove::NoAnswer;
-    };
-    let opt = &card.options[index];
-    if is_allow_always(opt) {
-        return CardMove::AllowAlwaysRefused {
-            label: opt.label.clone(),
-        };
-    }
-    CardMove::Permission {
-        index,
-        option_id: opt.option_id.clone(),
-    }
-}
-
 /// One card LibreChat was told about, under the label(s) and names it was told under: a resolved
 /// notice edits that message back, so it needs the same names.
 #[derive(Debug, Clone)]
@@ -1022,10 +1023,7 @@ pub struct Server {
     pairing: std::sync::Mutex<pair::Pairing>,
     /// The secret the operator-side pairing routes require; `None` refuses them all.
     operator: Option<String>,
-    /// The card this server last streamed for a session, by session id. Adopted again from the
-    /// snapshot when the daemon still holds it open, so a restart of this server does not lose it.
-    pending: std::sync::Mutex<HashMap<String, PendingCard>>,
-    /// Where LibreChat's notify route is; `None` keeps notifications (and watches) off.
+    /// R683: cards are read fresh from the session by `GET /v1/cards`, so nothing is kept here.
     notify: Option<Notifier>,
     /// The last label that drove each session, so a card is announced to that LibreChat account.
     labels: std::sync::Mutex<HashMap<String, String>>,
@@ -1052,6 +1050,9 @@ pub struct Server {
     /// The watch heads attached, by session id: their stop flag and the generation that owns it.
     watches: std::sync::Mutex<HashMap<String, (u64, Arc<AtomicBool>)>>,
     next_watch: AtomicU64,
+    /// R683: how long a completion waits for the turn's first token before the stream ends with
+    /// an error - a down or stuck model endpoint may not hold the client open for half an hour.
+    first_token: Duration,
 }
 
 impl Server {
@@ -1063,7 +1064,6 @@ impl Server {
             host,
             pairing: std::sync::Mutex::new(pair::Pairing::new()),
             operator: None,
-            pending: std::sync::Mutex::new(HashMap::new()),
             notify: None,
             labels: std::sync::Mutex::new(HashMap::new()),
             aliases: std::sync::Mutex::new(HashMap::new()),
@@ -1077,7 +1077,14 @@ impl Server {
             background: AtomicBool::new(false),
             watches: std::sync::Mutex::new(HashMap::new()),
             next_watch: AtomicU64::new(1),
+            first_token: FIRST_TOKEN_PATIENCE,
         }
+    }
+
+    /// R683: the first-token deadline a completion gets, in place of [`FIRST_TOKEN_PATIENCE`].
+    pub fn with_first_token(mut self, patience: Duration) -> Server {
+        self.first_token = patience;
+        self
     }
 
     /// The same server, announcing waiting cards to LibreChat at `notify`.
@@ -1321,6 +1328,7 @@ impl Server {
                 "model_id": row.model_id,
                 "title": title,
                 "decision_id": card.req_id,
+                "req_id": card.req_id,
                 "markdown": markdown,
                 "aliases": aliases,
             }));
@@ -1376,6 +1384,7 @@ impl Server {
                 "model_id": info.model_id,
                 "title": info.title,
                 "decision_id": req_id,
+                "req_id": req_id,
                 "note": note,
                 "aliases": info.aliases,
             }));
@@ -1385,36 +1394,6 @@ impl Server {
     /// The label of the token `given` equals, in constant time per entry, as the file reads now.
     pub fn authorize(&self, given: &str) -> Option<String> {
         self.tokens.authorize(given)
-    }
-
-    fn pending_for(&self, session: &str, open: &[OpenDecision]) -> Option<PendingCard> {
-        let mut g = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(card) = g.get(session) {
-            if open.iter().any(|d| d.req_id == card.req_id) {
-                return Some(card.clone());
-            }
-            g.remove(session);
-        }
-        if let Some(d) = open.first() {
-            let card = card_from_open(d);
-            g.insert(session.to_string(), card.clone());
-            return Some(card);
-        }
-        None
-    }
-
-    fn set_pending(&self, session: &str, card: PendingCard) {
-        self.pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(session.to_string(), card);
-    }
-
-    fn clear_pending(&self, session: &str, req_id: &str) {
-        let mut g = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        if g.get(session).is_some_and(|c| c.req_id == req_id) {
-            g.remove(session);
-        }
     }
 }
 
@@ -1526,6 +1505,18 @@ fn openai_error(stream: &mut TcpStream, status: u16, why: &str) {
         }
     });
     crate::browser::http::json(stream, status, None, &body);
+}
+
+/// R683: a turn that failed or timed out, as an OpenAI-style error. The same body an opened
+/// stream carries as its error chunk; headers+502 is what a caller that has not streamed yet gets.
+fn turn_error(why: &str) -> Value {
+    json!({
+        "error": {
+            "message": why,
+            "type": "server_error",
+            "code": "turn_failed",
+        }
+    })
 }
 
 /// The text of one OpenAI message content field: a string, or the text parts of an array.
@@ -1655,6 +1646,24 @@ impl<'a> Emitter<'a> {
             self.gone = true;
         }
         ok
+    }
+
+    /// R683: the turn failed or did not answer in time. An OpenAI-style error either way: an error
+    /// chunk and `[DONE]` on a stream that has already opened, and a JSON error body for the
+    /// caller to send as a 502 when it has not.
+    fn failed(&mut self, why: &str) -> Option<Value> {
+        let body = turn_error(why);
+        if self.streaming {
+            if self.opened {
+                if !self.gone {
+                    let _ = write!(self.stream, "data: {body}\n\ndata: [DONE]\n\n");
+                    let _ = self.stream.flush();
+                }
+                return None;
+            }
+            return Some(body);
+        }
+        Some(body)
     }
 
     /// Finish the stream (SSE tail + `[DONE]`) or answer the JSON body, and give the body back
@@ -1821,7 +1830,7 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
         return;
     }
     for d in &open {
-        server.watch_card(session, card_from_open(d));
+        server.watch_card(session, card_from_open(d, session));
     }
     loop {
         if stop.load(Ordering::SeqCst) {
@@ -1836,7 +1845,7 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
                 });
                 match &event {
                     SessionEvent::DecisionRequested { .. } => {
-                        if let Some(card) = card_from_event(&event) {
+                        if let Some(card) = card_from_event(&event, session) {
                             server.watch_card(session, card);
                         }
                     }
@@ -1901,8 +1910,11 @@ fn handle(stream: &mut TcpStream, server: &Server) {
     };
     match (req.method.as_str(), path) {
         ("GET", PATH_MODELS) => models_route(stream, server),
+        ("GET", PATH_CARDS) => cards_route(stream, server, &req.path),
+        ("POST", PATH_CARDS_ANSWER) => cards_answer_route(stream, server, &label, &req.body),
         ("POST", PATH_CHAT) => chat_route(stream, server, &label, &req.body),
-        (_, PATH_MODELS | PATH_CHAT) => openai_error(stream, 405, "wrong method"),
+        (_, PATH_MODELS | PATH_CARDS) => openai_error(stream, 405, "wrong method"),
+        (_, PATH_CHAT | PATH_CARDS_ANSWER) => openai_error(stream, 405, "wrong method"),
         _ => openai_error(stream, 404, &format!("no route {}", req.path)),
     }
 }
@@ -2256,12 +2268,8 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8])
         return stop_route(stream, &row, &mut live, streaming);
     }
 
-    let card = server.pending_for(&row.session_id, &live.open);
-    if let Some(card) = card {
-        return card_route(stream, server, &row, &mut live, streaming, &card, &text);
-    }
-
-    // A normal message: the last user message only, queued if a turn is running.
+    // R683: a chat message is ALWAYS a prompt (queued if a turn is running). Cards are answered
+    // only through `POST /v1/cards/answer`, never by guessing that a message answered one.
     let client_request_id =
         match live
             .client
@@ -2272,30 +2280,249 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8])
         };
     let outcome = {
         let mut emitter = Emitter::new(stream, streaming, &row.model_id);
-        let wait = WaitFor::PromptRow {
-            text: text.clone(),
-            client_request_id: Some(client_request_id),
-        };
-        let end = follow_turn(&mut emitter, &mut live, server, &row.session_id, wait);
+        let end = follow_turn(
+            &mut emitter,
+            &mut live,
+            server,
+            &row.session_id,
+            Some((text.clone(), client_request_id)),
+        );
         match end {
-            FollowEnd::Card(card) => server.set_pending(&row.session_id, card),
-            FollowEnd::Ended | FollowEnd::ClientGone => {}
-            FollowEnd::Failed(why) => {
-                let said = format!("⚠ {why}");
-                let _ = emitter.content(&said);
-            }
-            FollowEnd::Timeout => {
-                let said = "⚠ no turn end before the stream's deadline; the session still has \
-                            the message - this head detached without interrupting it";
-                let _ = emitter.content(said);
-            }
+            FollowEnd::Card => Ok(emitter.conclude("stop")),
+            FollowEnd::Ended | FollowEnd::ClientGone => Ok(emitter.conclude("stop")),
+            FollowEnd::Failed(why) => Err((emitter, why)),
+            FollowEnd::Timeout => Err((
+                emitter,
+                "no turn end before the stream's deadline; the session still has the message - \
+                 this head detached without interrupting it"
+                    .to_string(),
+            )),
+            FollowEnd::NoFirstToken(patience) => Err((
+                emitter,
+                format!(
+                    "no answer within {}s (the first-token deadline); the session still has the \
+                     message - this head detached without interrupting it",
+                    patience.as_secs()
+                ),
+            )),
         }
-        emitter.conclude("stop")
     };
     live.detach();
-    if let Some(body) = outcome {
-        crate::browser::http::json(stream, 200, None, &body);
+    match outcome {
+        Ok(Some(body)) => crate::browser::http::json(stream, 200, None, &body),
+        Ok(None) => {}
+        Err((mut emitter, why)) => {
+            let body = emitter.failed(&why);
+            if let Some(body) = body {
+                crate::browser::http::json(stream, 502, None, &body);
+            }
+        }
     }
+}
+
+/// `GET /v1/cards?model=<model id>`: the open cards this session raised itself, oldest first.
+fn cards_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
+    let Some(model) = query_param(path_and_query, "model") else {
+        return openai_error(stream, 400, "`model` query parameter is required");
+    };
+    let row = match resolve_exposed(server, &model) {
+        Ok(Some(r)) => r,
+        Ok(None) => return openai_error(stream, 404, &no_session_said(&model)),
+        Err(why) => return openai_error(stream, 500, &why),
+    };
+    let identity = format!("{IDENTITY_PREFIX}:cards");
+    let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
+        Ok(l) => l,
+        Err(why) => return openai_error(stream, 502, &why),
+    };
+    let cards = cards_json(&row.session_id, &live.open);
+    live.detach();
+    crate::browser::http::json(stream, 200, None, &json!({ "cards": cards }));
+}
+
+fn no_session_said(model: &str) -> String {
+    format!(
+        "no exposed session `{model}`; `GET /v1/models` lists the sessions with \
+         `/remote-control on`"
+    )
+}
+
+/// The cards a LibreChat dock may show and answer: this session's own only, oldest first.
+fn cards_json(session: &str, open: &[OpenDecision]) -> Vec<Value> {
+    let mut own: Vec<&OpenDecision> = open
+        .iter()
+        .filter(|d| answerable_here(session, &d.req_id, d.subagent.is_some()))
+        .collect();
+    own.sort_by_key(|d| d.asked_ts);
+    own.into_iter().map(card_json).collect()
+}
+
+fn card_json(d: &OpenDecision) -> Value {
+    let question = d.kind == "question";
+    let choices: Vec<Value> = if question {
+        d.choices
+            .iter()
+            .enumerate()
+            .map(|(i, c)| json!({ "index": i + 1, "label": c.trim() }))
+            .collect()
+    } else {
+        d.options
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| !is_allow_always_parts(&o.option_id, &kind_word(o.kind)))
+            .map(|(i, o)| json!({ "index": i + 1, "label": o.label.trim() }))
+            .collect()
+    };
+    json!({
+        "req_id": d.req_id,
+        "kind": if question { "question" } else { "permission" },
+        "title": if question {
+            "The session asks a question"
+        } else {
+            "The session needs permission"
+        },
+        "body": d.summary.trim(),
+        "choices": choices,
+        "free_reply": question,
+        "allow_always_hidden": true,
+        "created_ms": d.asked_ts,
+    })
+}
+
+/// `POST /v1/cards/answer`: `{"model","req_id","choice":<1-based index>}` or
+/// `{"model","req_id","text":"..."}` (text only on a `free_reply` card).
+fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8]) {
+    let v = match json_body(body) {
+        Ok(v) => v,
+        Err(why) => return card_error(stream, 400, &why),
+    };
+    let model = v
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim();
+    let req_id = v
+        .get("req_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim();
+    if model.is_empty() || req_id.is_empty() {
+        return card_error(stream, 400, "`model` and `req_id` are required");
+    }
+    let choice = v.get("choice").and_then(Value::as_i64);
+    let text = v
+        .get("text")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|t| !t.is_empty());
+    if choice.is_some() && text.is_some() {
+        return card_error(stream, 400, "send `choice` or `text`, not both");
+    }
+    let row = match resolve_exposed(server, model) {
+        Ok(Some(r)) => r,
+        Ok(None) => return card_error(stream, 409, "stale"),
+        Err(why) => return card_error(stream, 500, &why),
+    };
+    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
+        Ok(l) => l,
+        Err(why) => return card_error(stream, 502, &why),
+    };
+    let Some(d) = live.open.iter().find(|d| {
+        d.req_id == req_id && answerable_here(&row.session_id, &d.req_id, d.subagent.is_some())
+    }) else {
+        live.detach();
+        return card_error(stream, 409, "stale");
+    };
+    let answered: Result<(), (u16, String)> = if d.kind == "question" {
+        match (choice, text) {
+            (Some(n), _) if n >= 1 && (n as usize) <= d.choices.len() => live
+                .client
+                .answer_question(req_id, QuestionAnswer::choosing(n as usize - 1))
+                .map(|_| ())
+                .map_err(|e| (502, format!("could not answer the card: {e}"))),
+            (Some(_), _) => Err((400, "choice out of range".into())),
+            (None, Some(t)) => live
+                .client
+                .answer_question(req_id, QuestionAnswer::free(t))
+                .map(|_| ())
+                .map_err(|e| (502, format!("could not answer the card: {e}"))),
+            (None, None) => Err((400, "`choice` or `text` is required".into())),
+        }
+    } else {
+        match (choice, text) {
+            (Some(n), _) if n >= 1 && (n as usize) <= d.options.len() => {
+                let opt = &d.options[n as usize - 1];
+                if is_allow_always_parts(&opt.option_id, &kind_word(opt.kind)) {
+                    Err((
+                        400,
+                        "allow_always can only be answered from a TUI head".into(),
+                    ))
+                } else {
+                    let option_id = opt.option_id.clone();
+                    live.client
+                        .answer_with(req_id, &option_id, None, None)
+                        .map(|_| ())
+                        .map_err(|e| (502, format!("could not answer the card: {e}")))
+                }
+            }
+            (Some(_), _) => Err((400, "choice out of range".into())),
+            (None, Some(_)) => Err((400, "a permission card takes `choice`, not `text`".into())),
+            (None, None) => Err((400, "`choice` is required".into())),
+        }
+    };
+    live.detach();
+    match answered {
+        Ok(()) => crate::browser::http::json(stream, 200, None, &json!({ "answered": true })),
+        Err((status, why)) => card_error(stream, status, &why),
+    }
+}
+
+fn card_error(stream: &mut TcpStream, status: u16, why: &str) {
+    crate::browser::http::json(stream, status, None, &json!({ "error": why }));
+}
+
+fn query_param(path_and_query: &str, name: &str) -> Option<String> {
+    let query = path_and_query.split_once('?')?.1;
+    for pair in query.split('&') {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        if percent_decode(k) == name {
+            return Some(percent_decode(v));
+        }
+    }
+    None
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'%' if i + 2 < b.len() => {
+                let hex = std::str::from_utf8(&b[i + 1..i + 3]).ok();
+                match hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                    Some(byte) => {
+                        out.push(byte);
+                        i += 3;
+                    }
+                    None => {
+                        out.push(b[i]);
+                        i += 1;
+                    }
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn stop_route(stream: &mut TcpStream, row: &Exposed, live: &mut Live, streaming: bool) {
@@ -2367,114 +2594,13 @@ fn stop_route(stream: &mut TcpStream, row: &Exposed, live: &mut Live, streaming:
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn card_route(
-    stream: &mut TcpStream,
-    server: &Server,
-    row: &Exposed,
-    live: &mut Live,
-    streaming: bool,
-    card: &PendingCard,
-    text: &str,
-) {
-    match card_move(text, card) {
-        CardMove::AllowAlwaysRefused { label } => {
-            // Shown on the card, never answered from this head: a durable rule is the operator's
-            // at a TUI head. The frame is not sent and the card stays open.
-            let body = {
-                let mut e = Emitter::new(stream, streaming, &row.model_id);
-                let _ = e.content(&format!(
-                    "`{label}` (allow_always) can only be answered from a TUI head. The card is \
-                     still open: answer it from `leticode` or choose another option here."
-                ));
-                e.conclude("stop")
-            };
-            if let Some(body) = body {
-                crate::browser::http::json(stream, 200, None, &body);
-            }
-        }
-        CardMove::NoAnswer => {
-            let body = {
-                let mut e = Emitter::new(stream, streaming, &row.model_id);
-                let _ = e.content(&format!(
-                    "This session is waiting on a permission card, and that reply is not one of \
-                     its options.\n\n{}",
-                    card_block(card)
-                ));
-                e.conclude("stop")
-            };
-            if let Some(body) = body {
-                crate::browser::http::json(stream, 200, None, &body);
-            }
-        }
-        CardMove::Permission { option_id, .. } => {
-            if let Err(e) = live
-                .client
-                .answer_with(&card.req_id, &option_id, None, None)
-            {
-                return openai_error(stream, 502, &format!("could not answer the card: {e}"));
-            }
-            server.clear_pending(&row.session_id, &card.req_id);
-            finish_after_answer(stream, server, row, live, streaming);
-        }
-        CardMove::Question(answer) => {
-            if let Err(e) = live.client.answer_question(&card.req_id, answer) {
-                return openai_error(stream, 502, &format!("could not answer the card: {e}"));
-            }
-            server.clear_pending(&row.session_id, &card.req_id);
-            finish_after_answer(stream, server, row, live, streaming);
-        }
-    }
-}
-
-fn finish_after_answer(
-    stream: &mut TcpStream,
-    server: &Server,
-    row: &Exposed,
-    live: &mut Live,
-    streaming: bool,
-) {
-    let body = {
-        let mut emitter = Emitter::new(stream, streaming, &row.model_id);
-        let end = follow_turn(&mut emitter, live, server, &row.session_id, WaitFor::None);
-        match end {
-            FollowEnd::Card(card) => {
-                server.set_pending(&row.session_id, card);
-            }
-            FollowEnd::Failed(why) => {
-                let said = format!("⚠ {why}");
-                let _ = emitter.content(&said);
-            }
-            FollowEnd::Timeout => {
-                let said = "⚠ the answer was sent, and the turn has not ended within the \
-                            stream's deadline; this head detached without interrupting it";
-                let _ = emitter.content(said);
-            }
-            FollowEnd::Ended | FollowEnd::ClientGone => {}
-        }
-        emitter.conclude("stop")
-    };
-    live.detach();
-    if let Some(body) = body {
-        crate::browser::http::json(stream, 200, None, &body);
-    }
-}
-
-enum WaitFor {
-    /// Wait until the prompt's own user row is appended before streaming the turn's events.
-    PromptRow {
-        text: String,
-        client_request_id: Option<String>,
-    },
-    /// The turn is already continuing (a card was answered): stream its events at once.
-    None,
-}
-
 enum FollowEnd {
     Ended,
-    Card(PendingCard),
+    Card,
     Failed(String),
     Timeout,
+    /// R683: no first token (or the prompt's own row) before the first-token deadline.
+    NoFirstToken(Duration),
     ClientGone,
 }
 
@@ -2581,26 +2707,35 @@ fn follow_turn(
     live: &mut Live,
     server: &Server,
     session_id: &str,
-    wait: WaitFor,
+    wait: Option<(String, String)>,
 ) -> FollowEnd {
     let deadline = Instant::now() + TURN_PATIENCE;
-    let mut taken = matches!(wait, WaitFor::None);
-    let wait_text = match &wait {
-        WaitFor::PromptRow { text, .. } => Some(text.clone()),
-        WaitFor::None => None,
-    };
+    // R683: the first-token deadline. A model endpoint that is down or stuck may not hold this
+    // stream open for the whole half hour; before the first token (or the prompt's own row) the
+    // stream ends with an error instead.
+    let first_token_at = Instant::now() + server.first_token;
+    let mut spoke = false;
+    let mut taken = wait.is_none();
+    let wait_text = wait.as_ref().map(|(text, _)| text.clone());
     let mut calls: HashMap<String, (String, String)> = HashMap::new();
     let mut finished: HashMap<String, ToolOutcome> = HashMap::new();
     let mut emitted: HashSet<String> = HashSet::new();
     let mut round_text = 0usize;
     let mut round_reasoning = 0usize;
     loop {
-        let left = deadline.saturating_duration_since(Instant::now());
+        let until = if spoke {
+            deadline
+        } else {
+            deadline.min(first_token_at)
+        };
+        let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return if emitter.gone {
                 FollowEnd::ClientGone
-            } else {
+            } else if spoke {
                 FollowEnd::Timeout
+            } else {
+                FollowEnd::NoFirstToken(server.first_token)
             };
         }
         let inbound = match live.rx.recv_timeout(left.min(HEARTBEAT)) {
@@ -2628,15 +2763,14 @@ fn follow_turn(
                 });
                 // A card belongs to the session whoever's turn raised it: an open card is always
                 // the thing a head is most owed, so it streams even before this prompt's row.
-                if let Some(card) = card_from_event(&event) {
-                    server.set_pending(session_id, card.clone());
+                if let Some(card) = card_from_event(&event, session_id) {
                     let block = card_block(&card);
                     if !emitter.content(&block) {
                         return FollowEnd::ClientGone;
                     }
                     // The card is in the chat's message now: the watch must not announce it again.
                     server.mark_delivered(session_id, &card.req_id);
-                    return FollowEnd::Card(card);
+                    return FollowEnd::Card;
                 }
                 let row: Option<&TranscriptItem> = match &event {
                     SessionEvent::TranscriptAppended {
@@ -2646,6 +2780,11 @@ fn follow_turn(
                     _ => None,
                 };
                 if !taken {
+                    // R683: the turn failed before this prompt's own row was appended. Said now,
+                    // not swallowed while the stream waits for a row that is never coming.
+                    if let SessionEvent::TurnFailed { error, .. } = &event {
+                        return FollowEnd::Failed(error.clone());
+                    }
                     if let (Some(want), Some(row)) = (&wait_text, row)
                         && let Some((said, operator)) = user_text(row)
                         && operator
@@ -2657,6 +2796,7 @@ fn follow_turn(
                 }
                 match &event {
                     SessionEvent::Delta { target, text, .. } => {
+                        spoke = true;
                         use letibot_sessionlog::event::DeltaTarget;
                         match target {
                             DeltaTarget::Text => {
@@ -2694,6 +2834,7 @@ fn follow_turn(
                                 TranscriptItem::Assistant { text, .. }
                                     if round_text == 0 && !text.trim().is_empty() =>
                                 {
+                                    spoke = true;
                                     round_text = text.len();
                                     if !emitter.content(text) {
                                         return FollowEnd::ClientGone;
@@ -2702,6 +2843,7 @@ fn follow_turn(
                                 TranscriptItem::Reasoning { text, .. }
                                     if round_reasoning == 0 && !text.is_empty() =>
                                 {
+                                    spoke = true;
                                     round_reasoning = text.len();
                                     if !emitter.reasoning(text) {
                                         return FollowEnd::ClientGone;
@@ -2754,10 +2896,7 @@ fn follow_turn(
                 reason,
                 ..
             } => {
-                if let WaitFor::PromptRow {
-                    client_request_id: Some(mine),
-                    ..
-                } = &wait
+                if let Some((_, mine)) = &wait
                     && mine == &client_request_id
                 {
                     return FollowEnd::Failed(format!("the daemon refused the prompt: {reason}"));
@@ -2894,6 +3033,10 @@ pub fn run(options: Options) -> i32 {
     let base = Server::new(tokens, store, rundir, host)
         .with_token_file(&path)
         .with_operator_secret(&operator_secret);
+    let base = match options.first_token {
+        Some(p) => base.with_first_token(p),
+        None => base,
+    };
     let server = match notify {
         Some(n) => base.with_notify(n),
         None => base,
@@ -2932,6 +3075,7 @@ mod tests {
             choices: vec!["postgres".into(), "sqlite".into()],
             options_note: String::new(),
             because: "the schema depends on it".into(),
+            answerable: true,
         }
     }
 
@@ -3078,27 +3222,81 @@ mod tests {
     }
 
     #[test]
-    fn a_question_card_takes_a_number_a_label_or_its_own_reply_row() {
+    fn a_question_card_renders_its_numbered_choices_and_the_dock_hint() {
         let c = card("question");
-        assert_eq!(
-            card_move("2", &c),
-            CardMove::Question(QuestionAnswer::choosing(1))
-        );
-        assert_eq!(
-            card_move("sqlite", &c),
-            CardMove::Question(QuestionAnswer::choosing(1))
-        );
-        // R616's Reply… row: anything else is the person's own words, even a substring.
-        assert_eq!(
-            card_move("neither, use a file", &c),
-            CardMove::Question(QuestionAnswer::free("neither, use a file"))
-        );
         let block = describe_card(&c);
         assert!(
             block.contains("1. postgres") && block.contains("2. sqlite"),
             "{block}"
         );
-        assert!(block.contains("Reply…"), "{block}");
+        assert!(
+            block.contains("Reply…") && block.contains("card dock"),
+            "{block}"
+        );
+    }
+
+    /// R683: the card API lists only this session's own cards, oldest first, with the contract's
+    /// fields; a permission's `allow_always` rung is hidden from the choices.
+    #[test]
+    fn the_cards_list_is_this_sessions_own_oldest_first_and_hides_allow_always() {
+        let open = vec![
+            open_card("q-s-1-0002", "question", 200, false),
+            open_card("relay-ask:cc@x:abc", "question", 50, true),
+            open_card("adj-s-1-0001", "permission", 100, false),
+            open_card("adj-s-2-0001", "permission", 10, false),
+        ];
+        let cards = cards_json("s-1", &open);
+        let ids: Vec<&str> = cards
+            .iter()
+            .map(|c| c["req_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            vec!["adj-s-1-0001", "q-s-1-0002"],
+            "own and oldest first"
+        );
+        let permission = &cards[0];
+        assert_eq!(permission["kind"], "permission");
+        assert_eq!(permission["title"], "The session needs permission");
+        assert_eq!(permission["body"], "which database?");
+        assert_eq!(permission["free_reply"], false);
+        assert_eq!(permission["allow_always_hidden"], true);
+        assert_eq!(permission["created_ms"], 100);
+        let choices: Vec<&str> = permission["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["label"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            choices,
+            vec!["Allow this one", "Deny"],
+            "allow_always hidden"
+        );
+        assert_eq!(permission["choices"][0]["index"], 1);
+        assert_eq!(
+            permission["choices"][1]["index"], 3,
+            "the rung's own number"
+        );
+        let question = &cards[1];
+        assert_eq!(question["kind"], "question");
+        assert_eq!(question["title"], "The session asks a question");
+        assert_eq!(question["free_reply"], true);
+        assert_eq!(question["choices"][1]["index"], 2);
+        assert_eq!(question["choices"][1]["label"], "sqlite");
+    }
+
+    #[test]
+    fn a_board_question_is_never_this_sessions_to_answer() {
+        // Relayed board questions carry `relay-ask:`/`seat-ask:` and a subagent, never this
+        // session's own req_id, so the card API may answer none of them.
+        assert!(!answerable_here("s-1", "relay-ask:s-2:abc", true));
+        assert!(!answerable_here("s-1", "seat-ask:cc@proj:abc", true));
+        assert!(!answerable_here("s-1", "relay-ask:s-1:abc", false));
+        assert!(!answerable_here("s-1", "adj-s-2-0001", false));
+        assert!(!answerable_here("s-1", "q-s-2-0001", false));
+        assert!(answerable_here("s-1", "adj-s-1-0001", false));
+        assert!(answerable_here("s-1", "q-s-1-0001", false));
     }
 
     #[test]
@@ -3107,23 +3305,67 @@ mod tests {
         let block = describe_card(&c);
         assert!(block.contains("Always allow"), "{block}");
         assert!(block.contains("only answerable from a TUI head"), "{block}");
+        assert!(is_allow_always(&c.options[1]));
+        assert!(!is_allow_always(&c.options[0]));
+    }
+
+    #[test]
+    fn the_model_query_parameter_is_decoded() {
         assert_eq!(
-            card_move("2", &c),
-            CardMove::AllowAlwaysRefused {
-                label: "Always allow `read`".into()
-            }
+            query_param("/v1/cards?model=artifacts%20one%40lab2x1", "model").as_deref(),
+            Some("artifacts one@lab2x1")
         );
         assert_eq!(
-            card_move("Always allow `read`", &c),
-            CardMove::AllowAlwaysRefused {
-                label: "Always allow `read`".into()
-            }
+            query_param("/v1/cards?x=1&model=a+b", "model").as_deref(),
+            Some("a b")
         );
-        assert!(matches!(
-            card_move("1", &c),
-            CardMove::Permission { option_id, .. } if option_id == "allow_once"
-        ));
-        assert_eq!(card_move("not an option", &c), CardMove::NoAnswer);
+        assert_eq!(query_param("/v1/cards", "model"), None);
+    }
+
+    fn open_card(req_id: &str, kind: &str, asked_ts: u64, subagent: bool) -> OpenDecision {
+        use letibot_sessionlog::event::{OnTimeout, SubagentAsk};
+        OpenDecision {
+            req_id: req_id.into(),
+            kind: kind.into(),
+            call_id: None,
+            subagent: subagent.then(|| SubagentAsk {
+                handle: "cc@artifacts".into(),
+                task: "row".into(),
+                root: "s-1".into(),
+                role: String::new(),
+            }),
+            access: String::new(),
+            summary: "which database?".into(),
+            target: String::new(),
+            write_targets: Vec::new(),
+            edits: Vec::new(),
+            detail: String::new(),
+            options: vec![
+                DecisionOption {
+                    option_id: "allow_once".into(),
+                    label: "Allow this one".into(),
+                    kind: OptionKind::AllowOnce,
+                },
+                DecisionOption {
+                    option_id: "allow_always".into(),
+                    label: "Always allow `read`".into(),
+                    kind: OptionKind::AllowAlways,
+                },
+                DecisionOption {
+                    option_id: "deny".into(),
+                    label: "Deny".into(),
+                    kind: OptionKind::RejectOnce,
+                },
+            ],
+            options_note: String::new(),
+            choices: vec!["postgres".into(), "sqlite".into()],
+            because: String::new(),
+            advice: None,
+            shadow: None,
+            deadline: None,
+            on_timeout: OnTimeout::Ask,
+            asked_ts,
+        }
     }
 
     fn fenced(block: &str, tag: &str) -> serde_json::Value {

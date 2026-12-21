@@ -59,6 +59,11 @@ pub enum Script {
         rest: Vec<Value>,
         gate: Gate,
     },
+    /// R683: refuse the request outright with `status` and `body`.
+    Fail { status: u16, body: String },
+    /// R683: hold the connection open and say nothing until the gate opens - a model endpoint
+    /// that never answers.
+    Silent(Gate),
 }
 
 /// A directory that removes itself.
@@ -247,6 +252,18 @@ fn answer(mut stream: TcpStream, script: Script) -> std::io::Result<()> {
             tail.push_str("data: [DONE]\n\n");
             let _ = write!(stream, "{:X}\r\n{tail}\r\n0\r\n\r\n", tail.len());
             stream.flush()
+        }
+        Script::Fail { status, body } => {
+            write!(
+                stream,
+                "HTTP/1.1 {status} Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )?;
+            stream.flush()
+        }
+        Script::Silent(gate) => {
+            gate.wait();
+            Ok(())
         }
     }
 }

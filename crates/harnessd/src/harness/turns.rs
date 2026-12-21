@@ -13,6 +13,18 @@ use std::time::Instant;
 /// are 1, 2 and 5 minutes, enough for our own server to come back after a restart.
 pub const SELF_DOOR_ENDPOINT_WAITS: usize = 3;
 
+/// R683: how many calls an address with nothing behind it is worth before the turn ends (or
+/// moves to `[fallback]`). A refused connect (R542's rule: refused, unresolvable, no route)
+/// answers in microseconds; a self-hosted door's minute waits are for a server that is UP and
+/// failing, not for an empty port, and waiting them out is a prompt that hangs silently.
+pub const UNREACHABLE_ATTEMPTS: u32 = 3;
+
+/// The waits before the second and the last try (R683): three calls over five seconds.
+pub const UNREACHABLE_WAITS: [std::time::Duration; 2] = [
+    std::time::Duration::from_secs(1),
+    std::time::Duration::from_secs(4),
+];
+
 /// The one notice door, for every caller: the harness's sentence offered to the `notice_<kind>`
 /// layer for the facts' kind, and `None` when a layer dropped a kind that may be dropped. Free
 /// rather than a method because a `HubSteering` says its sentences where no `Harness` is behind it.
@@ -3905,6 +3917,11 @@ impl Harness {
         // reach at all. That class waits on the offline ladder, which can ask a hundred times in
         // an hour, and the sentence is said once.
         let mut refusal_said = false;
+        // R683: how many calls this round has made to an address with nothing behind it, and how
+        // long it has waited between them. This is its own brief bound, not the ladder's 31 s and
+        // not the self door's minute waits: nothing starts a listener by waiting.
+        let mut unreachable_attempts = 0u32;
+        let mut unreachable_waited = std::time::Duration::ZERO;
         // The ending a spent bound decides, said by `judge_the_round` in place of the ladder's,
         // which counted none of these attempts. Cleared here so it cannot outlive this round.
         self.first_byte_ending = None;
@@ -4241,7 +4258,30 @@ impl Harness {
                 FIRST_BYTE_ATTEMPTS
             };
             let d = self.cfg.deadlines_for(self.cfg.provider.as_ref());
-            let wait = if !first_byte_miss || first_byte_budget == 0 {
+            let wait = if refused_connection(&e) {
+                // R683: a port with nothing behind it is retried briefly and then the turn ends
+                // naming it (or moves to `[fallback]`). Every further call reaches the same empty
+                // port in microseconds, so a ladder or an endpoint wait buys nothing. A name that
+                // does not resolve or a route the box cannot reach keeps the offline budget
+                // (`[provider] offline_budget`), which is its own bounded wait.
+                unreachable_attempts += 1;
+                let cap = UNREACHABLE_ATTEMPTS.min(self.cfg.http_retries.saturating_add(1));
+                if unreachable_attempts >= cap {
+                    self.connect_ending = Some(unreachable_ending(
+                        &self.model_name(),
+                        &attempt_host,
+                        &e,
+                        unreachable_attempts,
+                        unreachable_waited,
+                    ));
+                    None
+                } else {
+                    let w = UNREACHABLE_WAITS
+                        [(unreachable_attempts as usize - 1).min(UNREACHABLE_WAITS.len() - 1)];
+                    unreachable_waited += w;
+                    Some(w)
+                }
+            } else if !first_byte_miss || first_byte_budget == 0 {
                 ladder.failed(&e)
             } else if first_byte_misses >= first_byte_budget {
                 // The bound is spent. The ladder gets no say either: a rung here is the fourth
@@ -4418,9 +4458,11 @@ impl Harness {
                         let next_wait = (endpoint_waits < wait_cap)
                             .then(|| self.cfg.endpoint_waits.get(endpoint_waits).copied())
                             .flatten();
+                        // R683: and never for an address nothing answers at, whoever hosts it: that
+                        // class takes `UNREACHABLE_ATTEMPTS` short tries and then fails or moves.
                         if next.is_none()
                             && self.first_byte_ending.is_none()
-                            && (!nothing_listens || self_door)
+                            && !nothing_listens
                             && letibot_http::retry::Policy::standard()
                                 .class(&e)
                                 .retryable()
@@ -4428,29 +4470,15 @@ impl Harness {
                         {
                             endpoint_waits += 1;
                             self.publish_trouble(&e, None);
-                            let detail = if self_door && nothing_listens {
-                                format!(
-                                    "waiting for {} to come back ({} of {}) · esc esc stops the \
-                                     turn. The model server refused the connection at {} — nothing \
-                                     listens there; the daemon waits {} and takes the round again. \
-                                     Nothing was recorded by the round that failed.",
-                                    self.model_name(),
-                                    endpoint_waits,
-                                    wait_cap,
-                                    attempt_host,
-                                    crate::restart::span(wait),
-                                )
-                            } else {
-                                format!(
-                                    "the model server kept failing ({}), so the daemon waits {} \
-                                     and takes the round again ({} of {}); esc esc stops the \
-                                     turn. Nothing was recorded by the round that failed.",
-                                    limit::said_one_line(&e.to_string(), 160),
-                                    crate::restart::span(wait),
-                                    endpoint_waits,
-                                    wait_cap,
-                                )
-                            };
+                            let detail = format!(
+                                "the model server kept failing ({}), so the daemon waits {} \
+                                 and takes the round again ({} of {}); esc esc stops the \
+                                 turn. Nothing was recorded by the round that failed.",
+                                limit::said_one_line(&e.to_string(), 160),
+                                crate::restart::span(wait),
+                                endpoint_waits,
+                                wait_cap,
+                            );
                             self.hub.warn("endpoint_wait", detail);
                             match self.wait_through_retry(wait) {
                                 Waited::Out | Waited::Reask => {
@@ -4529,6 +4557,17 @@ impl Harness {
                                     // R451's bound and not the ladder's is what ended this round, and
                                     // the sentence says which (R479).
                                     self.first_byte_ending.is_some(),
+                                    // R683: a port with nothing behind it says its own sentence,
+                                    // naming the model, the address and the cause.
+                                    refused_connection(&e).then(|| {
+                                        unreachable_ending(
+                                            &was,
+                                            &attempt_host,
+                                            &e,
+                                            unreachable_attempts,
+                                            unreachable_waited,
+                                        )
+                                    }),
                                 ),
                             };
                             self.hub.warn("model_fallback", notice);
@@ -4586,7 +4625,7 @@ impl Harness {
                         // box with no route is its sentence and not the address's.
                         let offline_ending =
                             letibot_http::retry::Policy::is_offline(&e) && ladder.out_of_network();
-                        if nothing_listens && !offline_ending {
+                        if nothing_listens && !offline_ending && self.connect_ending.is_none() {
                             self.connect_ending = Some(format!(
                                 "{}. {}",
                                 nothing_listens_sentence(&self.model_name(), &attempt_host, &e),
@@ -4971,6 +5010,9 @@ impl Harness {
                 said: e.to_string(),
                 reason: reason.clone(),
                 log: vec![stamp(&reason)],
+                // R683: the bound a refused connect is retried to, so the line says `retry n/N`.
+                unreachable_of: refused_connection(e)
+                    .then(|| UNREACHABLE_ATTEMPTS.min(self.cfg.http_retries.saturating_add(1))),
             }),
         };
         if let Some(old) = displaced {
@@ -4981,7 +5023,7 @@ impl Harness {
             self.end_outage(&old, Ended::Moved);
         }
         if let Some(o) = self.outage.as_ref()
-            && o.attempts >= 2
+            && (o.attempts >= 2 || o.unreachable_of.is_some_and(|of| of > 1))
         {
             self.publish_live(o);
         }
@@ -5179,7 +5221,12 @@ impl Harness {
             // from: the provider flips that door to `as_user` for the daemon's life, so the next
             // round on it is sent differently, and moving the session away would spend a metered
             // model on a refusal this door can now serve.
-            Some(Trouble::Stall) | None => model_refused(e) && !named_a_template_exception(e),
+            // R683: an address with nothing behind it is the model being out, whether or not the
+            // wire failure says so: `[fallback]` is the answer to a server nobody started.
+            Some(Trouble::Stall) | None => {
+                letibot_http::retry::Policy::nothing_listens(e)
+                    || (model_refused(e) && !named_a_template_exception(e))
+            }
         }
     }
 
@@ -6479,6 +6526,36 @@ fn nothing_listens_sentence(model: &str, host: &str, e: &letibot_turn::HttpError
     }
 }
 
+/// R683: a refused connect, and only that: a name that does not resolve or a route the box
+/// cannot reach has the offline budget (`Policy::is_offline`), which is a bounded wait of its own.
+fn refused_connection(e: &letibot_turn::HttpError) -> bool {
+    letibot_http::retry::Policy::what(e) == "the connection was refused"
+}
+
+/// R683: an address with nothing behind it, in the sentence a turn's ending and a `[fallback]`
+/// notice carry: the model, the address, and why nothing answered.
+fn unreachable_ending(
+    model: &str,
+    host: &str,
+    e: &letibot_turn::HttpError,
+    tries: u32,
+    waited: std::time::Duration,
+) -> String {
+    let cause = match letibot_http::retry::Policy::what(e) {
+        "name resolution failed" => {
+            "the host name does not resolve - the model server's address is wrong"
+        }
+        "the host could not be reached" => {
+            "no route to the host - the model server is not reachable from this box"
+        }
+        _ => "connection refused - the model server is not running",
+    };
+    format!(
+        "{model} at {host}: {cause}. tried {tries} times over {}, then gave up",
+        crate::restart::span(waited)
+    )
+}
+
 /// R451: the turn's ending once a door has failed to send a first byte `attempts` times: why it
 /// stopped, and the one number that would have let the prompt through. `Ladder::ending` cannot say
 /// this, because the ladder counted none of those sends; its words about a failure it never saw
@@ -6588,6 +6665,9 @@ pub(crate) struct Outage {
     /// Every failed attempt as `<clock> · <reason>`, oldest first: the popup's list, so the reader
     /// who wants the shape of the outage has it on one click and not in six rows.
     log: Vec<String>,
+    /// R683: the bound an address with nothing behind it is retried to, so the live line reads
+    /// `provider unreachable, retry n/N` rather than a count with no end in sight.
+    unreachable_of: Option<u32>,
 }
 
 impl Outage {
@@ -6595,12 +6675,19 @@ impl Outage {
     /// on purpose, since a frame at eighty columns keeps about thirty of these characters; the span
     /// is as of the attempt that closed the count, since only a publish can move a row.
     fn retrying(&self) -> String {
+        let span = outage_span(self.last_ms.saturating_sub(self.began_ms));
+        if let Some(of) = self.unreachable_of {
+            return format!(
+                "provider unreachable, retry {n}/{of}: {reason}, {span}",
+                n = self.attempts,
+                reason = self.reason,
+            );
+        }
         format!(
             "retrying: {n} {word}, {reason}, {span}",
             n = self.attempts,
             word = attempts_word(self.attempts),
             reason = self.reason,
-            span = outage_span(self.last_ms.saturating_sub(self.began_ms)),
         )
     }
 
@@ -6665,6 +6752,7 @@ fn fallback_notice(
     opens_a_turn: bool,
     outage: Option<&Outage>,
     first_byte_bound_spent: bool,
+    unreachable: Option<String>,
 ) -> String {
     // One continuation per fallback, so this branch is real: a chain whose second name is also
     // out moves the session again and opens nothing, and a sentence promising a turn nobody will
@@ -6693,15 +6781,18 @@ fn fallback_notice(
         "it has stopped answering inside its first-byte deadline, and the daemon will not send \
          this prompt to that lane again"
             .to_string()
+    } else if unreachable.is_some() {
+        format!("the daemon stopped retrying an address with nothing behind it{after}")
     } else {
         format!("the retry ladder has nothing left to wait for{after}")
     };
     // The provider's own words, and - for a refusal about money - what they mean in English: the
     // vendor's message often arrives in another language, and a row a person reads has to say whether
     // the answer is *wait* or *top up* (R509).
-    let said = match super::refusal::billing_words(e) {
-        Some(words) => format!("{e} — {words}"),
-        None => e.to_string(),
+    let said = match (unreachable, super::refusal::billing_words(e)) {
+        (Some(said), _) => said,
+        (None, Some(words)) => format!("{e} — {words}"),
+        (None, None) => e.to_string(),
     };
     format!(
         "the model at {was} is out — {said} — and {ran_out}, so this turn ends here and the session \
@@ -7564,6 +7655,7 @@ mod endpoint_retry {
             true,
             None,
             false,
+            None,
         );
         assert!(moved.contains("deepseek/deepseek-flash"), "{moved}");
         assert!(
@@ -7593,7 +7685,15 @@ mod endpoint_retry {
 
         // And the case where no turn is opened says so: the session still moves, and the
         // sentence names what actually happens next at the operator's hand.
-        let again = fallback_notice("glm/glm-4.6", "grok/grok-4", &out(), false, None, false);
+        let again = fallback_notice(
+            "glm/glm-4.6",
+            "grok/grok-4",
+            &out(),
+            false,
+            None,
+            false,
+            None,
+        );
         assert!(
             !again.contains("the daemon opens the next turn itself"),
             "a turn nobody will run was promised: {again}"
@@ -7614,6 +7714,7 @@ mod endpoint_retry {
             said: "http 429: Weekly/Monthly Limit Exhausted".into(),
             reason: "429 rate limited".into(),
             log: Vec::new(),
+            unreachable_of: None,
         };
         let counted = fallback_notice(
             "glm/glm-4.6",
@@ -7622,6 +7723,7 @@ mod endpoint_retry {
             true,
             Some(&outage),
             false,
+            None,
         );
         assert!(
             counted.contains("nothing left to wait for after 3 attempts"),
@@ -7646,6 +7748,7 @@ mod endpoint_retry {
             said: "http io: operation timed out".into(),
             reason: "timeout".into(),
             log: Vec::new(),
+            unreachable_of: None,
         };
         let moved = fallback_notice(
             "darwin/darwin-180b",
@@ -7654,6 +7757,7 @@ mod endpoint_retry {
             true,
             Some(&outage),
             true,
+            None,
         );
         assert!(
             moved.contains("stopped answering inside its first-byte deadline"),
@@ -7694,6 +7798,7 @@ mod endpoint_retry {
             said: "http 502: bad gateway".into(),
             reason: "502 server error".into(),
             log: Vec::new(),
+            unreachable_of: None,
         };
         let failed = outage.did_not_answer();
         assert!(
@@ -7723,6 +7828,7 @@ mod endpoint_retry {
                 "10:31:41 · timeout".into(),
                 "10:32:03 · 502 server error".into(),
             ],
+            unreachable_of: None,
         };
         assert_eq!(
             outage.retrying(),

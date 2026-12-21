@@ -34,6 +34,12 @@ const TOKEN_A: &str = "tok-alice-not-a-real-one";
 const TOKEN_B: &str = "tok-phone-not-a-real-one";
 
 fn start_server(world: &World) -> SocketAddr {
+    start_server_patience(world, None)
+}
+
+/// R683: the same server with a chosen first-token deadline, so a stuck turn needs no two-minute
+/// wait to be observed.
+fn start_server_patience(world: &World, first_token: Option<Duration>) -> SocketAddr {
     let path = world.dir.path().join("tokens");
     std::fs::write(&path, format!("alice {TOKEN_A}\nphone {TOKEN_B}\n")).unwrap();
     #[cfg(unix)]
@@ -42,12 +48,17 @@ fn start_server(world: &World) -> SocketAddr {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
     let tokens = head_api::read_tokens(&path).expect("two tokens");
-    let server = Arc::new(head_api::Server::new(
+    let server = head_api::Server::new(
         tokens,
         world.store_path.clone(),
         world.rundir.clone(),
         HOST.into(),
-    ));
+    );
+    let server = match first_token {
+        Some(p) => server.with_first_token(p),
+        None => server,
+    };
+    let server = Arc::new(server);
     let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
     let addr = listener.local_addr().unwrap();
     std::thread::spawn(move || head_api::serve(listener, server));
@@ -207,6 +218,61 @@ fn chat(addr: SocketAddr, model: &str, text: &str) -> (u16, String) {
 }
 
 const PATH_CHAT: &str = "/v1/chat/completions";
+const PATH_CARDS: &str = "/v1/cards";
+const PATH_CARDS_ANSWER: &str = "/v1/cards/answer";
+
+/// R683: the card dock's list.
+fn cards_of(addr: SocketAddr, model: &str) -> (u16, Value) {
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("{PATH_CARDS}?model={model}"),
+        Some(TOKEN_A),
+        None,
+    );
+    (
+        status,
+        serde_json::from_str(&body).unwrap_or_else(|e| panic!("{e}: {body}")),
+    )
+}
+
+/// R683: answer one card through the explicit card API.
+fn answer_card(addr: SocketAddr, model: &str, req_id: &str, extra: Value) -> (u16, Value) {
+    let mut body = json!({ "model": model, "req_id": req_id });
+    if let Some(obj) = extra.as_object() {
+        for (k, v) in obj {
+            body[k] = v.clone();
+        }
+    }
+    let (status, said) = call(
+        addr,
+        "POST",
+        PATH_CARDS_ANSWER,
+        Some(TOKEN_A),
+        Some(&body.to_string()),
+    );
+    (
+        status,
+        serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}")),
+    )
+}
+
+fn assistant_said(world: &World, needle: &str) -> bool {
+    world
+        .registry
+        .get(&world.session)
+        .expect("the hub")
+        .snapshot()
+        .items
+        .iter()
+        .any(|i| {
+            matches!(
+                &i.item,
+                Some(letibot_transcript::TranscriptItem::Assistant { text, .. })
+                    if text.contains(needle)
+            )
+        })
+}
 
 fn option_number_for(block: &str, needle: &str) -> Option<usize> {
     block.lines().find_map(|line| {
@@ -662,7 +728,7 @@ fn a_message_that_is_stop_interrupts_the_running_turn() {
 }
 
 #[test]
-fn a_card_streams_numbered_options_and_the_next_message_answers_it() {
+fn a_card_streams_numbered_options_and_the_cards_api_answers_it() {
     let _env = lock_env();
     let script = vec![
         Script::ToolCall {
@@ -721,40 +787,66 @@ fn a_card_streams_numbered_options_and_the_next_message_answers_it() {
     );
     assert!(first.contains("data: [DONE]"), "{first}");
 
-    // The next message is the option label: it answers the card through the head's own frame.
-    let (status, second) = chat(addr, &model, "2");
-    assert_eq!(status, 200, "{second}");
-    let content = streamed_content(&sse_chunks(&second));
-    assert!(content.contains("using-sqlite-marker"), "{content}");
-    let requests = world.fake.requests();
-    assert_eq!(
-        requests.len(),
-        2,
-        "the tool's result reached a second round"
-    );
-    assert!(
-        requests[1].contains("sqlite"),
-        "the choice reached the model: {}",
-        requests[1]
-    );
+    // R683: the card is listed by the card API, and the choice answers it there - a chat
+    // message is always a prompt, never an answer guessed from its text.
+    let (status, listed) = cards_of(addr, &model);
+    assert_eq!(status, 200, "{listed}");
+    let list = listed["cards"].as_array().expect("cards");
+    assert_eq!(list.len(), 1, "{listed}");
+    let req_id = list[0]["req_id"].as_str().expect("a req id").to_string();
+    assert!(req_id.starts_with("q-"), "{req_id}");
+    assert_eq!(list[0]["kind"], "question", "{listed}");
+    assert_eq!(list[0]["free_reply"], true, "{listed}");
+    assert_eq!(list[0]["choices"][1]["index"], 2, "{listed}");
+    assert_eq!(list[0]["choices"][1]["label"], "sqlite", "{listed}");
 
-    // A second card, answered with text that is none of the options: R616's Reply… row, the
-    // person's own words, no option index.
+    let (status, answered) = answer_card(addr, &model, &req_id, json!({"choice": 2}));
+    assert_eq!(status, 200, "{answered}");
+    assert_eq!(answered["answered"], true, "{answered}");
+    wait_until("the tool's result reached a second round", || {
+        world.fake.requests().len() == 2
+    });
+    assert!(
+        world.fake.requests()[1].contains("sqlite"),
+        "the choice reached the model: {}",
+        world.fake.requests()[1]
+    );
+    wait_until("the answered turn continued", || {
+        assistant_said(&world, "using-sqlite-marker")
+    });
+    // The same card again is stale.
+    let (status, stale) = answer_card(addr, &model, &req_id, json!({"choice": 1}));
+    assert_eq!(status, 409, "{stale}");
+    assert_eq!(stale["error"], "stale", "{stale}");
+
+    // A second card, answered with free text through the card API: R616's Reply… row.
     let (status, third) = chat(addr, &model, "ask again");
     assert_eq!(status, 200, "{third}");
     let content = streamed_content(&sse_chunks(&third));
     assert!(content.contains("1. alpha"), "{content}");
-    let (status, fourth) = chat(addr, &model, "neither, call it gamma");
-    assert_eq!(status, 200, "{fourth}");
-    let content = streamed_content(&sse_chunks(&fourth));
-    assert!(content.contains("custom-answer-marker"), "{content}");
-    let requests = world.fake.requests();
-    assert_eq!(requests.len(), 4);
-    assert!(
-        requests[3].contains("neither, call it gamma"),
-        "Reply… reached the model as the person's own words: {}",
-        requests[3]
+    let (status, listed) = cards_of(addr, &model);
+    assert_eq!(status, 200, "{listed}");
+    let list = listed["cards"].as_array().expect("cards");
+    assert_eq!(list.len(), 1, "{listed}");
+    let req_id = list[0]["req_id"].as_str().expect("a req id").to_string();
+    let (status, answered) = answer_card(
+        addr,
+        &model,
+        &req_id,
+        json!({"text": "neither, call it gamma"}),
     );
+    assert_eq!(status, 200, "{answered}");
+    wait_until("the reply reached the model", || {
+        world.fake.requests().len() == 4
+    });
+    assert!(
+        world.fake.requests()[3].contains("neither, call it gamma"),
+        "Reply… reached the model as the person's own words: {}",
+        world.fake.requests()[3]
+    );
+    wait_until("the second card's turn continued", || {
+        assistant_said(&world, "custom-answer-marker")
+    });
 }
 
 #[test]
@@ -799,14 +891,45 @@ fn allow_always_is_shown_but_not_answerable_from_the_api() {
         "the permission card is up and the model has not run a second round"
     );
 
-    // Choosing allow_always is refused here and no Answer frame is sent: the card stays open.
-    let (status, refused) = chat(addr, &model, &n.to_string());
-    assert_eq!(status, 200, "{refused}");
-    let said = streamed_content(&sse_chunks(&refused));
-    assert!(
-        said.contains("can only be answered from a TUI head"),
-        "the API refuses allow_always: {said}"
+    // R683: the card API lists the permission card with `allow_always` hidden from its choices
+    // (keeping the rung's own number) and `free_reply` false.
+    let (status, listed) = cards_of(addr, &model);
+    assert_eq!(status, 200, "{listed}");
+    let list = listed["cards"].as_array().expect("cards");
+    assert_eq!(list.len(), 1, "{listed}");
+    let req_id = list[0]["req_id"].as_str().expect("a req id").to_string();
+    assert!(req_id.starts_with("adj-"), "{req_id}");
+    assert_eq!(list[0]["kind"], "permission", "{listed}");
+    assert_eq!(list[0]["free_reply"], false, "{listed}");
+    assert_eq!(list[0]["allow_always_hidden"], true, "{listed}");
+    let labels: Vec<&str> = list[0]["choices"]
+        .as_array()
+        .expect("choices")
+        .iter()
+        .map(|c| c["label"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        labels,
+        vec!["Allow this one", "Deny", "Deny, and tell the model why"],
+        "{listed}"
     );
+    assert_eq!(list[0]["choices"][1]["index"], 3, "{listed}");
+    assert_eq!(list[0]["choices"][2]["index"], 4, "{listed}");
+
+    // Choosing allow_always is refused here and no Answer frame is sent: the card stays open.
+    let (status, refused) = answer_card(addr, &model, &req_id, json!({"choice": n}));
+    assert_eq!(status, 400, "{refused}");
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("TUI head"),
+        "the API refuses allow_always: {refused}"
+    );
+    let (status, out_of_range) = answer_card(addr, &model, &req_id, json!({"choice": 9}));
+    assert_eq!(status, 400, "{out_of_range}");
+    let (status, bad_text) = answer_card(addr, &model, &req_id, json!({"text": "hello"}));
+    assert_eq!(status, 400, "{bad_text}");
     assert_eq!(
         world.fake.requests().len(),
         1,
@@ -814,11 +937,11 @@ fn allow_always_is_shown_but_not_answerable_from_the_api() {
     );
 
     // The card is still open: allow_once answers it and the turn carries on.
-    let (status, second) = chat(addr, &model, "1");
-    assert_eq!(status, 200, "{second}");
-    let content = streamed_content(&sse_chunks(&second));
-    assert!(content.contains("after-answer-marker"), "{content}");
-    assert_eq!(world.fake.requests().len(), 2);
+    let (status, answered) = answer_card(addr, &model, &req_id, json!({"choice": 1}));
+    assert_eq!(status, 200, "{answered}");
+    wait_until("the granted turn continues", || {
+        world.fake.requests().len() == 2 && assistant_said(&world, "after-answer-marker")
+    });
 }
 
 #[test]
@@ -1330,7 +1453,18 @@ fn a_card_answered_at_a_tui_head_sends_a_resolved_notice() {
         "{}",
         resolved.body
     );
+    assert_eq!(
+        card.body["req_id"], card.body["decision_id"],
+        "{}",
+        card.body
+    );
     assert_eq!(resolved.body["decision_id"], decision_id.as_str());
+    assert_eq!(
+        resolved.body["req_id"],
+        decision_id.as_str(),
+        "the pushed payload carries req_id so the dock can refetch: {}",
+        resolved.body
+    );
     assert_eq!(
         resolved.body["note"], "answered in a terminal head",
         "{}",
@@ -1339,7 +1473,7 @@ fn a_card_answered_at_a_tui_head_sends_a_resolved_notice() {
 }
 
 #[test]
-fn a_notified_card_is_answered_by_the_next_message_in_the_chat() {
+fn a_notified_card_is_answered_by_the_cards_api_without_a_resolved_notice() {
     use letibot_sessionlog::client::HeadClient;
     use letibot_sessionlog::protocol::PromptDelivery;
 
@@ -1377,22 +1511,44 @@ fn a_notified_card_is_answered_by_the_next_message_in_the_chat() {
     )
     .expect("prompt");
     wait_until("the card notice", || stub.seen().len() == 1);
-
-    // The notification's message is in the chat; the next message answers the open card through
-    // the same head-api path the streamed card used.
-    let (status, said) = chat(addr, &current_model_id(&world), "2");
-    assert_eq!(status, 200, "{said}");
-    let content = streamed_content(&sse_chunks(&said));
-    assert!(content.contains("using-sqlite-marker"), "{content}");
-    let requests = world.fake.requests();
-    assert_eq!(requests.len(), 2, "the choice reached a second round");
-    assert!(requests[1].contains("sqlite"), "{}", requests[1]);
-    std::thread::sleep(Duration::from_millis(500));
+    let noticed = stub.seen();
+    let req_id = noticed[0].body["req_id"]
+        .as_str()
+        .expect("req_id in the push")
+        .to_string();
     assert_eq!(
-        stub.seen().len(),
+        noticed[0].body["decision_id"],
+        req_id.as_str(),
+        "{}",
+        noticed[0].body
+    );
+
+    // The notification's message is in the chat; the card is answered through the card API,
+    // under this same LibreChat account, so no resolved notice is posted back.
+    let (status, answered) = answer_card(
+        addr,
+        &current_model_id(&world),
+        &req_id,
+        json!({"choice": 2}),
+    );
+    assert_eq!(status, 200, "{answered}");
+    wait_until("the choice reached a second round", || {
+        world.fake.requests().len() == 2
+    });
+    assert!(
+        world.fake.requests()[1].contains("sqlite"),
+        "{}",
+        world.fake.requests()[1]
+    );
+    wait_until("the answered turn continued", || {
+        assistant_said(&world, "using-sqlite-marker")
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let after = stub.seen();
+    assert_eq!(
+        after.len(),
         1,
-        "an answer from that LibreChat account sends no resolved notice: {:?}",
-        stub.seen()
+        "an answer from that LibreChat account sends no resolved notice: {after:?}"
     );
 }
 
@@ -1780,4 +1936,284 @@ fn bad_pairing_requests_are_refused() {
         limited = status;
     }
     assert_eq!(limited, 429, "the start route is not rate-limited");
+}
+
+/// R683: a turn that fails in the daemon reaches LibreChat as an OpenAI-style error rather than
+/// as text or as a stream left open.
+#[test]
+fn a_failed_turn_reaches_librechat_as_an_openai_error() {
+    let _env = lock_env();
+    let world = World::start(
+        "turnfailed",
+        vec![Script::Fail {
+            status: 400,
+            body: r#"{"error":{"message":"the endpoint cannot answer this"}}"#.into(),
+        }],
+    );
+    let addr = start_server(&world);
+    expose(&world);
+    let (status, body) = chat(addr, &model_id(&world), "say hello");
+    assert_eq!(status, 502, "a failed turn was not an error: {body}");
+    let v: Value = serde_json::from_str(&body).expect("an OpenAI error body");
+    assert_eq!(v["error"]["type"], "server_error", "{body}");
+    let msg = v["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        msg.contains("the endpoint cannot answer this"),
+        "the failure's own words are the message: {body}"
+    );
+}
+
+/// R683: a daemon whose model endpoint never answers ends the completion with an error at the
+/// first-token deadline instead of holding the stream open for half an hour.
+#[test]
+fn a_turn_with_no_first_token_ends_at_the_deadline_with_an_error() {
+    let _env = lock_env();
+    let gate = Gate::new();
+    let world = World::start("nft", vec![Script::Silent(gate.clone())]);
+    let addr = start_server_patience(&world, Some(Duration::from_millis(800)));
+    expose(&world);
+    let started = std::time::Instant::now();
+    let (status, body) = chat(addr, &model_id(&world), "say hello");
+    let took = started.elapsed();
+    assert_eq!(status, 502, "a silent turn was not an error: {body}");
+    let v: Value = serde_json::from_str(&body).expect("an OpenAI error body");
+    let msg = v["error"]["message"].as_str().unwrap_or_default();
+    assert!(msg.contains("first-token deadline"), "{body}");
+    assert!(
+        took >= Duration::from_millis(700),
+        "returned before the deadline: {took:?}"
+    );
+    assert!(
+        took < Duration::from_secs(10),
+        "sat {took:?} past a short deadline"
+    );
+    gate.release();
+}
+
+/// R683: a board-wide operator question as `queue_asks`/`seat_asks` relay it onto a session -
+/// another board's req_id and a `subagent` naming who asks.
+fn board_question(
+    req_id: &str,
+    session: &str,
+    choices: &[&str],
+) -> letibot_sessionlog::event::SessionEvent {
+    use letibot_sessionlog::event::{OnTimeout, SessionEvent, SubagentAsk};
+    SessionEvent::DecisionRequested {
+        req_id: req_id.into(),
+        subagent: Some(SubagentAsk {
+            handle: "cc@artifacts".into(),
+            task: "artifacts row".into(),
+            root: session.into(),
+            role: String::new(),
+        }),
+        kind: "question".into(),
+        call_id: None,
+        access: String::new(),
+        summary: "which toolchain should the artifacts build use?".into(),
+        target: String::new(),
+        write_targets: Vec::new(),
+        edits: Vec::new(),
+        detail: "its board row: artifacts".into(),
+        options: Vec::new(),
+        options_note: String::new(),
+        choices: choices.iter().map(|s| s.to_string()).collect(),
+        because: "the seat asks you on its board".into(),
+        advice: None,
+        shadow: None,
+        deadline: None,
+        on_timeout: OnTimeout::Ask,
+    }
+}
+
+/// R683: a board-wide operator question is never answered by a chat message nor by the card API -
+/// the operator's "test" once landed on two seats' boards as an answer to questions that had fixed
+/// options.
+#[test]
+fn a_board_question_is_never_answered_by_a_chat_message() {
+    let _env = lock_env();
+    let world = World::start(
+        "boardq",
+        vec![
+            Script::Text("the-prompt-answered".into()),
+            Script::Text("the-choice-is-a-prompt-too".into()),
+        ],
+    );
+    expose(&world);
+    let hub = world.registry.get(&world.session).expect("the hub");
+    let req_id = "relay-ask:cc@artifacts:0123456789abcdef";
+    hub.publish(board_question(req_id, &world.session, &["cargo", "go"]));
+    let addr = start_server(&world);
+    let model = model_id(&world);
+
+    // The dock's list excludes it: another board's question is not this session's to answer.
+    let (status, listed) = cards_of(addr, &model);
+    assert_eq!(status, 200, "{listed}");
+    assert!(
+        listed["cards"].as_array().is_some_and(|c| c.is_empty()),
+        "a board question was listed for the dock: {listed}"
+    );
+    let (status, refused) = answer_card(addr, &model, req_id, json!({"choice": 1}));
+    assert_eq!(status, 409, "{refused}");
+    assert_eq!(refused["error"], "stale", "{refused}");
+
+    // "test", and even a choice of the board question, are prompts.
+    let (status, body) = chat(addr, &model, "test");
+    assert_eq!(status, 200, "the prompt did not run: {body}");
+    assert!(
+        streamed_content(&sse_chunks(&body)).contains("the-prompt-answered"),
+        "the message was delivered as a prompt: {body}"
+    );
+    let (status, body) = chat(addr, &model, "1");
+    assert_eq!(status, 200, "the prompt did not run: {body}");
+    assert!(
+        streamed_content(&sse_chunks(&body)).contains("the-choice-is-a-prompt-too"),
+        "a choice of a board question is still the operator's prompt: {body}"
+    );
+    assert!(
+        world.fake.requests()[0].contains("test") && world.fake.requests()[1].contains("1"),
+        "the model read the operator's words: {:?}",
+        world.fake.requests()
+    );
+    assert!(
+        hub.snapshot()
+            .open_decisions
+            .iter()
+            .any(|d| d.req_id == req_id),
+        "the board question was answered from the chat: {:?}",
+        hub.snapshot().open_decisions
+    );
+    assert!(
+        !hub.retained().iter().any(|e| matches!(
+            &e.event,
+            letibot_sessionlog::event::SessionEvent::DecisionAnswered { req_id: r, .. } if r == req_id
+        )),
+        "a DecisionAnswered went out for the board question"
+    );
+}
+
+/// R683: plain text is the operator's next prompt, never a silent free answer to the session's
+/// own question card; a choice number answers it, and the queued prompt runs after.
+#[test]
+fn own_question_plain_text_is_the_next_prompt() {
+    let _env = lock_env();
+    let script = vec![
+        Script::ToolCall {
+            id: "call_ask_1".into(),
+            name: "ask_user_question".into(),
+            arguments: json!({
+                "question": "which database should the migration target?",
+                "options": ["postgres", "sqlite"],
+            }),
+        },
+        Script::Text("first-answer".into()),
+        Script::Text("hello-answer".into()),
+    ];
+    let world = World::start("ownq", script);
+    expose(&world);
+    let addr = start_server_patience(&world, Some(Duration::from_millis(700)));
+    let model = model_id(&world);
+    let (status, first) = chat(addr, &model, "start a question");
+    assert_eq!(status, 200, "{first}");
+    let open: Vec<String> = world
+        .registry
+        .get(&world.session)
+        .expect("the hub")
+        .snapshot()
+        .open_decisions
+        .iter()
+        .map(|d| d.req_id.clone())
+        .collect();
+    let req_id = open
+        .first()
+        .cloned()
+        .expect("the own question card is open");
+    assert!(req_id.starts_with("q-"), "an own question's id: {req_id}");
+
+    // Plain text is no answer: the card stays open and the text is queued as a prompt.
+    let (status, body) = chat(addr, &model, "hello");
+    assert_eq!(
+        status, 502,
+        "a prompt queued behind an open card waits past the first-token deadline: {body}"
+    );
+    let hub = world.registry.get(&world.session).expect("the hub");
+    assert!(
+        hub.snapshot()
+            .open_decisions
+            .iter()
+            .any(|d| d.req_id == req_id),
+        "the question was answered by plain text: {:?}",
+        hub.snapshot().open_decisions
+    );
+
+    // The card API answers it; the queued prompt then runs as a turn of its own.
+    let (status, answered) = answer_card(addr, &model, &req_id, json!({"choice": 2}));
+    assert_eq!(status, 200, "{answered}");
+    wait_until("the answered turn continued", || {
+        assistant_said(&world, "first-answer")
+    });
+    wait_until("the queued prompt runs", || {
+        world.fake.requests().iter().any(|r| r.contains("hello"))
+    });
+}
+
+/// R683: text that names no option of a permission card is the operator's next prompt, not a
+/// chat reply about the card that is dropped on the floor.
+#[test]
+fn own_permission_plain_text_is_the_next_prompt() {
+    let _env = lock_env();
+    let script = vec![
+        Script::ToolCall {
+            id: "call_write_1".into(),
+            name: "write".into(),
+            arguments: json!({"path": "out.txt", "content": "hello\n"}),
+        },
+        Script::Text("after-permission".into()),
+        Script::Text("hello-answer".into()),
+    ];
+    let world = World::start("ownp", script);
+    expose(&world);
+    let addr = start_server_patience(&world, Some(Duration::from_millis(700)));
+    let model = model_id(&world);
+    let (status, first) = chat(addr, &model, "write the file");
+    assert_eq!(status, 200, "{first}");
+    let card = streamed_content(&sse_chunks(&first));
+    assert!(card.contains("The session needs permission"), "{card}");
+    let req_id = world
+        .registry
+        .get(&world.session)
+        .expect("the hub")
+        .snapshot()
+        .open_decisions
+        .first()
+        .map(|d| d.req_id.clone())
+        .expect("the permission card is open");
+
+    // Not an option: delivered as a prompt (queued behind the card), never a chat reply.
+    let (status, body) = chat(addr, &model, "hello");
+    assert_eq!(
+        status, 502,
+        "a prompt queued behind an open card waits past the first-token deadline: {body}"
+    );
+    assert!(
+        !body.contains("waiting on a permission card"),
+        "the message was dropped as a chat reply about the card: {body}"
+    );
+    let hub = world.registry.get(&world.session).expect("the hub");
+    assert!(
+        hub.snapshot()
+            .open_decisions
+            .iter()
+            .any(|d| d.req_id == req_id),
+        "the card was answered by text that named no option"
+    );
+
+    // Grant the card through the card API; the queued prompt runs after the turn it waited on.
+    let (status, answered) = answer_card(addr, &model, &req_id, json!({"choice": 1}));
+    assert_eq!(status, 200, "{answered}");
+    wait_until("the granted turn continued", || {
+        assistant_said(&world, "after-permission")
+    });
+    wait_until("the queued prompt runs", || {
+        world.fake.requests().iter().any(|r| r.contains("hello"))
+    });
 }

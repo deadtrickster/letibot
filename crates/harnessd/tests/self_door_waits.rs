@@ -1,6 +1,6 @@
 //! R568: a `hosting = "self"` door that refuses a connection is usually our own server restarting,
-//! so a refused connection takes the long endpoint waits (capped at 1, 2, 5 minutes) instead of
-//! R542's fail-fast. A cloud door keeps the fail-fast.
+//! so a refused connection is retried briefly (R683: three tries over five seconds) and answers
+//! when the door comes back inside that bound. A cloud door keeps the fail-fast.
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
@@ -118,10 +118,10 @@ fn a_self_door_that_refuses_for_longer_than_the_short_ladder_waits_and_answers()
         ),
     )
     .expect("providers.toml");
-    // The door is down for longer than the short http ladder (about two calls here), and comes
-    // back inside the endpoint wait.
+    // The door is down for longer than the first short retry, and comes back inside the brief
+    // bound R683 put on an address with nothing behind it.
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(1800));
+        std::thread::sleep(Duration::from_millis(300));
         serve_on(port);
     });
 
@@ -140,10 +140,12 @@ fn a_self_door_that_refuses_for_longer_than_the_short_ladder_waits_and_answers()
          warnings: {said:?}"
     );
     assert!(
-        said.iter().any(|s| s.starts_with("endpoint_wait:")
-            && s.contains("waiting for selfy/m to come back (1 of 1)")
-            && s.contains("esc esc stops")),
-        "the head did not say it was waiting for the self door to come back: {said:?}"
+        said.iter().any(|s| s.starts_with("endpoint_refused:")),
+        "the head was not told the connection was refused: {said:?}"
+    );
+    assert!(
+        !said.iter().any(|s| s.starts_with("endpoint_wait:")),
+        "a self door with nothing behind it sat on the minute endpoint waits (R683): {said:?}"
     );
 }
 
