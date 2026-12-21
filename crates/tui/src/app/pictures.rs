@@ -48,6 +48,27 @@ impl App {
         for bytes in self.pictures.set_proto(proto) {
             self.image_uploads.push(bytes);
         }
+        // Cards and a viewer placed in the old protocol's terms are deleted in those terms, and
+        // placed again on the frame after the change.
+        let old = self.proto;
+        for card in self.media_cards.cards.values_mut() {
+            if card.presented.is_some() {
+                if let Some(c) = &card.canvas {
+                    let del = c.delete(old);
+                    if !del.is_empty() {
+                        self.image_uploads.push(del);
+                    }
+                }
+                card.presented = None;
+            }
+        }
+        if let Some(v) = self.media_viewer.as_mut() {
+            let del = v.canvas.delete(old);
+            if !del.is_empty() {
+                self.image_uploads.push(del);
+            }
+            v.presented = None;
+        }
         self.proto = proto;
         // Another protocol is another terminal for the questions asked of it: the cell-size report
         // is worth asking again, and a placement written at the cursor belongs to the terminal that

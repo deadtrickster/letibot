@@ -102,11 +102,20 @@ impl App {
                     && !self.card_in_front()
                     && self.prompt.is_none()
                     && self.drawn() == Drawn::Conversation
-                    && (!self.picture_rows.is_empty() || !self.mermaid_rows.is_empty()) =>
+                    && (!self.picture_rows.is_empty()
+                        || !self.mermaid_rows.is_empty()
+                        || !self.media_rows.is_empty()) =>
             {
                 let picture = self.picture_rows.iter().map(|(y, _)| *y).max();
                 let mermaid = self.mermaid_rows.iter().map(|(y, _)| *y).max();
-                if mermaid > picture {
+                let media = self.media_rows.iter().map(|(y, _)| *y).max();
+                if media > picture && media > mermaid {
+                    if let Some((_, k)) = self.media_rows.iter().max_by_key(|(y, _)| *y)
+                        && let Some(key) = self.media_refs.get(*k).cloned()
+                    {
+                        self.open_media_viewer(&key);
+                    }
+                } else if mermaid > picture {
                     if let Some((id, index)) = self.newest_mermaid_ref() {
                         self.open_mermaid(&id, index);
                     }

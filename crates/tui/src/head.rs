@@ -1576,6 +1576,32 @@ pub(crate) fn cell_report(bytes: &[u8]) -> Option<(u32, u32)> {
     Some((w, h))
 }
 
+/// Wait up to `timeout` for the terminal or a decoder's wake descriptor; true when the terminal
+/// itself has input to read.
+fn poll_media(
+    term: &Terminal,
+    wake: Option<std::os::fd::RawFd>,
+    timeout: std::time::Duration,
+) -> bool {
+    let mut fds = [
+        libc::pollfd {
+            fd: term.raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+        libc::pollfd {
+            fd: wake.unwrap_or(-1),
+            events: libc::POLLIN,
+            revents: 0,
+        },
+    ];
+    let n = if wake.is_some() { 2 } else { 1 };
+    let ms = timeout.as_millis().min(i32::MAX as u128) as i32;
+    // SAFETY: `fds` is a live initialised array of `n` pollfds and its count is passed.
+    let r = unsafe { libc::poll(fds.as_mut_ptr(), n, ms) };
+    r > 0 && fds[0].revents & libc::POLLIN != 0
+}
+
 /// One read of the terminal, as this head's keys: whatever `Terminal::events` returns  -
 /// at most ~100 ms of quiet, the `VMIN=0 VTIME=1` read the loops above are paced by - mapped
 /// through [`crate::app::key_of`]. The bytes that read consumed are `Terminal::raw_input`.
@@ -1597,6 +1623,16 @@ fn read_routed(term: &Terminal, app: &mut App) -> (Vec<crate::app::Key>, Vec<u8>
         let (keys, _) = app.route(rano::term::decode(&injected));
         app.editor_tick(Instant::now());
         return (keys, Vec::new());
+    }
+    // A viewer that needs a tick before the next terminal read - a model spinning, a video
+    // waiting on its decoder - polls the decoder's wake descriptor beside the terminal, for no
+    // longer than its own deadline. Nothing readable means nothing to read.
+    if let Some((wake, wait)) = app.media_wait()
+        && wait < crate::app::READ_PACE
+        && !poll_media(term, wake, wait)
+    {
+        app.editor_tick(Instant::now());
+        return (Vec::new(), Vec::new());
     }
     let (events, raw) = match app.editor_wait() {
         Some(wait) if wait < crate::app::READ_PACE && !term.poll(wait) => (Vec::new(), Vec::new()),

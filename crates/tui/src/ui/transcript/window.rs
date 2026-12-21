@@ -829,6 +829,15 @@ impl App {
             .enumerate()
             .map(|(k, (y, _))| (*y, k))
             .collect();
+        // And which of them are a model or video card's rows, for a click or Enter to open the
+        // viewer (`app::media`): the same spans read back, the same row a click lands on.
+        let medias = self.media_rows_in(start, end);
+        self.media_refs = medias.iter().map(|(_, k)| k.clone()).collect();
+        self.media_rows = medias
+            .iter()
+            .enumerate()
+            .map(|(k, (y, _))| (*y, k))
+            .collect();
         // And the clause that says a call's whole text is somewhere other than its header - a child's
         // brief, a message sent to a child. The predicate is the drawing's own (`call_brief`), asked of
         // the same row, so a clause cannot be drawn with no door and a door cannot stand on a row that
@@ -855,6 +864,7 @@ impl App {
             self.picture_rows.retain(|(r, _)| *r != 0);
             self.document_rows.retain(|(r, _)| *r != 0);
             self.mermaid_rows.retain(|(r, _)| *r != 0);
+            self.media_rows.retain(|(r, _)| *r != 0);
             self.brief_rows.retain(|(r, _)| *r != 0);
             self.payload_rows.retain(|(r, _)| *r != 0);
         }
@@ -896,6 +906,9 @@ impl App {
                 *r += pad;
             }
             for (r, _) in self.mermaid_rows.iter_mut() {
+                *r += pad;
+            }
+            for (r, _) in self.media_rows.iter_mut() {
                 *r += pad;
             }
             for (r, _) in self.brief_rows.iter_mut() {
@@ -1227,6 +1240,7 @@ impl App {
                             pdf: &self.pdf,
                             preview: &self.preview,
                             mermaid: &self.mermaid,
+                            media: &self.media_cards,
                             cfg: &row_cfg,
                             pending: &self.pending_rows,
                             think: if open_run {

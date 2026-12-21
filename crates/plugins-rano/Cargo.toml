@@ -18,7 +18,7 @@ letibot-transcript.workspace = true
 sha2 = "0.10"
 
 # The one reason a binary links a JIT, and the price of running a plugin at all.
-rano = { git = "https://github.com/deadtrickster/rano", rev = "11a03ca32ecf81328d0f2927129dfb386551e721" }
+rano = { git = "https://github.com/deadtrickster/rano", rev = "f36545db4ebe34dbfc62e902836484b2d9c046e0" }
 
 [dev-dependencies]
 # A test that proves the second host build compiles nothing has to install a real host's layers,

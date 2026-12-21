@@ -438,6 +438,16 @@ pub(crate) fn tool_result_row_lines(
             ctx,
         ));
     }
+    // A model or video this call read: the card rano draws under the tool row. The call's target
+    // names the file, or its media names the type.
+    {
+        let at = rendered.len();
+        rendered.extend(crate::ui::transcript::media::tool_card(
+            &it.item_id,
+            at,
+            ctx,
+        ));
+    }
     // The whole of a call whose arguments are prose the header cut short - a child's brief, a
     // message sent to a child. The clause says the words exist and names both doors onto them. Under
     // the row's card and never instead of it (`asked_card`'s rule), and LAST: `App::brief_rows_in`

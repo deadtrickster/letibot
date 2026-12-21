@@ -29,6 +29,7 @@ impl App {
             return out;
         }
         let mut out = self.compose_framed(term_w, h);
+        self.media_frame = false;
         // Every key hint on this frame is a button, read back off the frame itself - see
         // `app::keyhints`. Before the links pass, which only adds escapes.
         self.scan_hints(&out);
@@ -180,6 +181,9 @@ impl App {
         if self.cfg.images {
             self.queue_image_uploads();
         }
+        // Every model or video row gets its card entry before the walk draws: the drawing side
+        // only reads, and the clock is what loads and renders. See `app::media`.
+        self.prepare_media_cards();
         // The terminal's width beside the frame's: `cfg.width` is the inner one, the gutter already taken off,
         // so anything re-rendering from a stored size has to start from this one.
         self.term_cols = term_w;
@@ -1082,6 +1086,9 @@ impl App {
         // And a mermaid card's rows, for the same reason: no conversation, no card.
         self.mermaid_rows.clear();
         self.mermaid_refs.clear();
+        // And a model or video card's rows: no conversation, no card.
+        self.media_rows.clear();
+        self.media_refs.clear();
         // And the open payload window's lines go with them - a frame with no conversation on
         // it draws no window, and a click measured against the last frame's lines would scroll a
         // window under whatever is covering it now.
@@ -1328,6 +1335,9 @@ impl App {
                     *row += y;
                 }
                 for (row, _) in &mut self.brief_rows {
+                    *row += y;
+                }
+                for (row, _) in &mut self.media_rows {
                     *row += y;
                 }
                 // And the turn's own call cards, which live below the history and are rows of

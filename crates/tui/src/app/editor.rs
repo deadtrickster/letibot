@@ -758,6 +758,13 @@ impl App {
         let mut keys = Vec::new();
         let mut took = false;
         for e in events {
+            // An open model or video viewer takes every raw event, modified mouse reports
+            // included: the head's own key map drops those and the viewer wants their buttons.
+            if self.media_popup_open() {
+                self.media_event(&e);
+                took = true;
+                continue;
+            }
             if self.editor_takes_input()
                 && let Some(p) = self.edit_pane.as_mut()
             {

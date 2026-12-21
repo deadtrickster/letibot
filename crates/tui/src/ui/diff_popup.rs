@@ -47,7 +47,7 @@ impl App {
         // The summary view's text MOVES under it - that is the whole of what it is for - so its
         // layout is taken again every frame. What it lays out is one bounded tail or one record, and
         // a cache keyed on the width would draw the tail the view opened on for a whole minute.
-        let live = matches!(&what, PopupBody::Summary);
+        let live = matches!(&what, PopupBody::Summary | PopupBody::Media { .. });
         let stale =
             laid_before.is_none_or(|l| l.width != inner || l.split != split) || outgrown || live;
         if stale {
@@ -61,6 +61,7 @@ impl App {
                 PopupBody::Picture { id, png, px, .. } => {
                     self.picture_popup_layout(*id, png, *px, view, inner, room.saturating_sub(2))
                 }
+                PopupBody::Media { key } => self.media_popup_layout(key, inner),
             };
             if let Some(p) = self.diff_popup.as_mut() {
                 p.laid = Some(laid);
@@ -131,6 +132,18 @@ impl App {
                 ));
                 self.sync_picture_popup(want);
             }
+        }
+        // Where the viewer's picture goes: the body's top-left cell and its box. The clock lays
+        // the canvas out to it and places the picture there at the cursor.
+        if matches!(&what, PopupBody::Media { .. })
+            && let Some(v) = self.media_viewer.as_mut()
+        {
+            v.area = Some(crate::app::media::ViewerArea {
+                row: y as u32 + 1,
+                col: x as u32 + 2,
+                cols: inner as u32,
+                rows: body as u32,
+            });
         }
         // The file's path, as a link the terminal opens (OSC 8) where it speaks it: this edge names
         // the file the change is in, and a printed path that cannot be clicked is the report this
@@ -235,6 +248,22 @@ impl App {
                     keys,
                 )
             }
+            // A model or video viewer names itself on the top edge and its own keys on the foot,
+            // read off the viewer so the two cannot disagree about what the keys do.
+            PopupBody::Media { .. } => {
+                let [head, keys] = self
+                    .media_viewer
+                    .as_ref()
+                    .map(|v| v.status(inner))
+                    .unwrap_or_else(|| [String::new(), "esc closes".to_string()]);
+                (
+                    Line::new(vec![Span::styled(
+                        head.trim_start().to_string(),
+                        Style::of(Role::Strong),
+                    )]),
+                    keys,
+                )
+            }
             // A markdown preview names its file, the way a change does, and says how much of it
             // this frame holds: the count is the card's own, so the two readings cannot disagree.
             PopupBody::Preview { path, lines, .. } => (
@@ -297,5 +326,39 @@ impl App {
         ));
         out.truncate(room);
         out
+    }
+
+    /// The rows a model or video viewer's body carries before any picture: nothing while the
+    /// picture is drawn at the cursor (the blank body is the canvas's own), and the card's chip
+    /// with the reason when the terminal has no kitty graphics or the source failed.
+    pub(crate) fn media_popup_layout(
+        &self,
+        key: &crate::app::media::MediaKey,
+        width: usize,
+    ) -> crate::app::diff_popup::Layout {
+        let mut rows = Vec::new();
+        let chip = self.media_cards.cards.get(key).map(|c| c.chip_line());
+        let failed = self.media_viewer.as_ref().and_then(|v| v.failed.clone());
+        if !self.cfg.images || failed.is_some() || self.media_viewer.is_none() {
+            if let Some(why) = failed {
+                rows.push(Line::new(vec![Span::raw(format!(" {why}"))]));
+            }
+            if let Some(chip) = chip {
+                rows.push(Line::new(vec![Span::raw(format!(" {chip}"))]));
+            }
+            if !self.cfg.images {
+                rows.push(Line::new(vec![Span::raw(
+                    " this terminal draws no pictures - set images on in a kitty-protocol one"
+                        .to_string(),
+                )]));
+            }
+        }
+        crate::app::diff_popup::Layout {
+            width,
+            split: false,
+            rows,
+            first: 0,
+            note: None,
+        }
     }
 }

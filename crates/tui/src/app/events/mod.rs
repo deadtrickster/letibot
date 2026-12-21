@@ -731,6 +731,14 @@ impl App {
         // its picture in.
         self.mermaid
             .retain_rows(&held.iter().map(|id| id.to_string()).collect());
+        // And a model or video card's canvas: a row the window let go has nothing left to draw
+        // its picture in, and the terminal's copy of it goes too.
+        let held_owned: std::collections::HashSet<String> =
+            held.iter().map(|id| id.to_string()).collect();
+        for id in self.media_cards.retain_rows(&held_owned) {
+            let del = rano::term::graphics::image_delete(id);
+            self.image_uploads.push(self.wrap_picture(&del));
+        }
     }
 
     /// The header's context after a fork: the new base, sized by the daemon. No round has run on it, so

@@ -326,6 +326,7 @@ impl App {
             | Target::Picture
             | Target::Document
             | Target::Mermaid
+            | Target::Media
             | Target::CallArgs => {
                 let k = hit.stop_at(row)?;
                 let of = match hit.target {
@@ -333,6 +334,7 @@ impl App {
                     Target::NoteCard => &self.card_rows,
                     Target::Document => &self.document_rows,
                     Target::Mermaid => &self.mermaid_rows,
+                    Target::Media => &self.media_rows,
                     Target::CallArgs => &self.brief_rows,
                     _ => &self.picture_rows,
                 };

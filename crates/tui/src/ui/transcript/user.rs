@@ -45,6 +45,15 @@ pub(crate) fn user_row_lines(
                 base,
                 ctx,
             ));
+            // A model or video this prompt attached: a card under the chips, the terminal filling
+            // its placeholders from the card's canvas (see `app::media`).
+            let base = rows.len();
+            rows.extend(crate::ui::transcript::media::user_cards(
+                &it.item_id,
+                parts,
+                base,
+                ctx,
+            ));
             // An answer names the question it answers: a faint line under their words, which stay
             // verbatim (the trail cites them); see `asked_card`.
             if let Some(re) = replied_to.and_then(crate::ui::transcript::asked_card::replied_to) {

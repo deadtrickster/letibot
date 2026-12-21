@@ -121,6 +121,9 @@ pub(crate) enum Target {
     /// A mermaid picture card's rows in the conversation (`app::mermaid`): the header and the
     /// picture. A click - or Enter over the newest - opens the raw mermaid source in the popup.
     Mermaid,
+    /// A model or video card's rows in the conversation (`app::media`): the picture and its two
+    /// status lines. A click - or Enter over the newest - opens the viewer popup.
+    Media,
     /// The clause at the foot of a call's row saying the whole of its arguments are somewhere other than
     /// its header - a child's brief, a message sent to one. Its stop is the index in `items` of the call's
     /// OWN row, the number the clause was drawn from, and the door opens what the clause promised
@@ -480,6 +483,19 @@ impl App {
                             h: 1,
                         },
                         target: Target::Mermaid,
+                        stops: vec![(y, k)],
+                    });
+                }
+                // A model or video card's rows: the whole card opens its viewer.
+                for (y, k) in self.media_rows.clone() {
+                    self.hits.push(Hit {
+                        rect: Rect {
+                            x: 0,
+                            y,
+                            w: term_w,
+                            h: 1,
+                        },
+                        target: Target::Media,
                         stops: vec![(y, k)],
                     });
                 }

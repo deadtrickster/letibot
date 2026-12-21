@@ -34,6 +34,9 @@ ignore = "0.4"
 # A filter's `re:` tier: the pattern a person types is a real regular expression, and one that does
 # not compile says so in the filter line rather than being spelled by hand here.
 regex = "1.13"
+# A 3MF model is a zip of XML and vertices: the reader is the archive already in the tree
+# through candle (`zip`), with flate2's own backend for its deflated entries.
+zip = { version = "7", default-features = false, features = ["deflate-flate2"] }
 # The daemon's pid off the socket (`getsockopt`, in the driver) and the local clock
 # (`localtime_r`). Raw mode and the window size are rano's now (`rano::term`). `libc` is
 # already in the tree via the token core.
@@ -55,7 +58,7 @@ letibot-config-ref.workspace = true
 # **And the terminal** (`rano::term`): raw mode, the row-diffing painter, the input decoder,
 # the kitty graphics and OSC 8 protocols. rano reads the bytes into what was *pressed*; what a
 # key *means* stays here, in `app::key_of`.
-rano = { git = "https://github.com/deadtrickster/rano", rev = "11a03ca32ecf81328d0f2927129dfb386551e721" }
+rano = { git = "https://github.com/deadtrickster/rano", rev = "f36545db4ebe34dbfc62e902836484b2d9c046e0" }
 # **The layer stack, the plugin SDK and the layers this binary carries** — for ONE pane: the
 # session list, whose policy is a plugin now (`docs/plugins-plan.md` §7 step 10,
 # `src/app/sessions_pane.rs`). The stack carries no engine, the SDK is serde, and `builtins` is the

@@ -12,6 +12,7 @@ pub mod line_cards;
 pub mod live;
 pub mod markdown_card;
 pub mod markers;
+pub mod media;
 pub mod mermaid;
 pub mod notice_card;
 pub mod offer_card;

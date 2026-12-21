@@ -102,6 +102,9 @@ pub(crate) enum PopupBody {
         /// shrink a tall picture into the pane: a diagram is read at its width, not at its fit.
         whole: bool,
     },
+    /// A model or a video in its viewer: the canvas is `App::media_viewer`'s, drawn at the cursor
+    /// over the body's blank rows, and the edges carry the viewer's own status and keys.
+    Media { key: crate::app::media::MediaKey },
     /// A markdown file a call read, as rano renders markdown: the whole of what the conversation's
     /// card could only show the first lines of. The text is the row's own payload, so this is what
     /// the tool returned and never a second read of the disk.
@@ -210,6 +213,16 @@ impl App {
     /// placed again and the bytes stay. A picture no row draws is deleted - memory with no owner.
     pub(crate) fn close_popup(&mut self) {
         let body = self.diff_popup.as_ref().map(|p| p.body.clone());
+        // A viewer canvas is the popup's own, at its own id: the picture it placed at the cursor
+        // goes with the popup, and the card's own id is untouched.
+        if matches!(body, Some(PopupBody::Media { .. }))
+            && let Some(v) = self.media_viewer.take()
+        {
+            let del = v.canvas.delete(self.proto);
+            if !del.is_empty() {
+                self.image_uploads.push(del);
+            }
+        }
         // A mermaid card's box is the cropped one its rows draw (`ui::transcript::mermaid::card`),
         // which rano's `Picture` cannot state: put it back with the card's own placement.
         if let Some(PopupBody::Picture { id, .. }) = &body
