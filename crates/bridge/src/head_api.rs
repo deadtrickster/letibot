@@ -815,8 +815,13 @@ pub enum CardOwner {
     Session,
     /// A board question relayed here (`relay-ask:`, `seat-ask:`): the dock lists it and answers it,
     /// a completion never streams it. The daemon's relay names who asks (`queue_asks::card`,
-    /// `seat_asks::card`): `seat` is the asking seat's handle, `board_row` its row's title.
-    Board { seat: String, board_row: String },
+    /// `seat_asks::card`): `seat` is that seat's printed handle `name@box`, `seat_id` the raw id
+    /// the board is keyed by, `board_row` its row's title.
+    Board {
+        seat: String,
+        seat_id: String,
+        board_row: String,
+    },
     /// A child's card or a peer's: the TUI draws it as a subagent's call, and a chat never sees it.
     Elsewhere,
 }
@@ -836,8 +841,14 @@ impl CardOwner {
                 CardOwner::Elsewhere => "elsewhere",
             }),
         );
-        if let CardOwner::Board { seat, board_row } = self {
+        if let CardOwner::Board {
+            seat,
+            seat_id,
+            board_row,
+        } = self
+        {
             o.insert("seat".into(), json!(seat));
+            o.insert("seat_id".into(), json!(seat_id));
             o.insert("board_row".into(), json!(board_row));
         }
     }
@@ -862,7 +873,7 @@ fn kind_word(k: OptionKind) -> String {
 }
 
 /// R693: the card an event raised, unless a chat never shows it (a child's card, a peer's).
-fn card_from_event(e: &SessionEvent, session: &str) -> Option<PendingCard> {
+fn card_from_event(e: &SessionEvent, session: &str, host: &str) -> Option<PendingCard> {
     let SessionEvent::DecisionRequested {
         req_id,
         kind,
@@ -878,7 +889,7 @@ fn card_from_event(e: &SessionEvent, session: &str) -> Option<PendingCard> {
     else {
         return None;
     };
-    let owner = owner_of(session, req_id, subagent.as_ref());
+    let owner = owner_of(host, session, req_id, subagent.as_ref());
     if owner == CardOwner::Elsewhere {
         return None;
     }
@@ -904,8 +915,8 @@ fn card_from_event(e: &SessionEvent, session: &str) -> Option<PendingCard> {
 
 /// R693: the same for a card already open when a head attached - the watch's snapshot, the dock's
 /// list, the answer's lookup.
-fn card_from_open(d: &OpenDecision, session: &str) -> Option<PendingCard> {
-    let owner = owner_of(session, &d.req_id, d.subagent.as_ref());
+fn card_from_open(d: &OpenDecision, session: &str, host: &str) -> Option<PendingCard> {
+    let owner = owner_of(host, session, &d.req_id, d.subagent.as_ref());
     if owner == CardOwner::Elsewhere {
         return None;
     }
@@ -932,13 +943,15 @@ fn card_from_open(d: &OpenDecision, session: &str) -> Option<PendingCard> {
 
 /// R693: whose card this is. A board question is known by the daemon's id for it and carries the
 /// asker in its `subagent`; a child's card carries a `subagent` under the child's own id.
-fn owner_of(session: &str, req_id: &str, subagent: Option<&SubagentAsk>) -> CardOwner {
+fn owner_of(host: &str, session: &str, req_id: &str, subagent: Option<&SubagentAsk>) -> CardOwner {
     if is_board_ask(req_id) {
+        let seat_id = subagent
+            .map(|s| s.handle.trim())
+            .unwrap_or_default()
+            .to_string();
         return CardOwner::Board {
-            seat: subagent
-                .map(|s| s.handle.as_str())
-                .unwrap_or_default()
-                .to_string(),
+            seat: printed_seat(host, &seat_id),
+            seat_id,
             board_row: subagent
                 .map(|s| s.task.as_str())
                 .unwrap_or_default()
@@ -953,6 +966,20 @@ fn owner_of(session: &str, req_id: &str, subagent: Option<&SubagentAsk>) -> Card
     } else {
         CardOwner::Elsewhere
     }
+}
+
+/// The printed handle `name@box` of a board question's seat, by the one drawing the room's `who`
+/// rows use: a seat id becomes its short id at its box, an existing handle stays as it is. A seat
+/// no handle resolves for is named by its box instead of leaking the id a reader cannot use.
+fn printed_seat(host: &str, seat_id: &str) -> String {
+    let raw = seat_id.trim();
+    if !raw.is_empty() {
+        let drawn = letibot_room::chat::drawn(letibot_room::SeatId::parse(raw), None, raw);
+        if drawn.contains('@') {
+            return drawn;
+        }
+    }
+    format!("a seat on {host}")
 }
 
 /// The daemon's id for a board question relayed onto a session (`queue_asks::Ask::req_id`,
@@ -1962,7 +1989,7 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
         return;
     }
     for d in &open {
-        if let Some(card) = card_from_open(d, session) {
+        if let Some(card) = card_from_open(d, session, &server.host) {
             server.watch_card(session, card);
         }
     }
@@ -1979,7 +2006,7 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
                 });
                 match &event {
                     SessionEvent::DecisionRequested { .. } => {
-                        if let Some(card) = card_from_event(&event, session) {
+                        if let Some(card) = card_from_event(&event, session, &server.host) {
                             server.watch_card(session, card);
                         }
                     }
@@ -2536,7 +2563,7 @@ fn cards_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
         Ok(l) => l,
         Err(why) => return openai_error(stream, 502, &why),
     };
-    let cards = cards_json(&row.session_id, &live.open);
+    let cards = cards_json(&server.host, &row.session_id, &live.open);
     live.detach();
     crate::browser::http::json(stream, 200, None, &json!({ "cards": cards }));
 }
@@ -2550,18 +2577,21 @@ fn no_session_said(model: &str) -> String {
 
 /// The cards a LibreChat dock may show and answer (R693): this session's own and the board
 /// questions relayed here, oldest first. A child's card and a peer's stay out.
-fn cards_json(session: &str, open: &[OpenDecision]) -> Vec<Value> {
+fn cards_json(host: &str, session: &str, open: &[OpenDecision]) -> Vec<Value> {
     let mut shown: Vec<&OpenDecision> = open
         .iter()
-        .filter(|d| owner_of(session, &d.req_id, d.subagent.as_ref()).the_dock_shows())
+        .filter(|d| owner_of(host, session, &d.req_id, d.subagent.as_ref()).the_dock_shows())
         .collect();
     shown.sort_by_key(|d| d.asked_ts);
-    shown.into_iter().map(|d| card_json(d, session)).collect()
+    shown
+        .into_iter()
+        .map(|d| card_json(host, d, session))
+        .collect()
 }
 
-fn card_json(d: &OpenDecision, session: &str) -> Value {
+fn card_json(host: &str, d: &OpenDecision, session: &str) -> Value {
     let question = d.kind == "question";
-    let owner = owner_of(session, &d.req_id, d.subagent.as_ref());
+    let owner = owner_of(host, session, &d.req_id, d.subagent.as_ref());
     let choices: Vec<Value> = if question {
         d.choices
             .iter()
@@ -2641,7 +2671,13 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
     };
     let Some(d) = live.open.iter().find(|d| {
         d.req_id == req_id
-            && owner_of(&row.session_id, &d.req_id, d.subagent.as_ref()).the_dock_shows()
+            && owner_of(
+                &server.host,
+                &row.session_id,
+                &d.req_id,
+                d.subagent.as_ref(),
+            )
+            .the_dock_shows()
     }) else {
         live.detach();
         return card_error(stream, 409, "stale");
@@ -2976,7 +3012,7 @@ fn follow_turn(
                 // Only this session's OWN card streams (R693): a board question relayed here is the
                 // dock's - listed, answered, pushed - never the text's. An own card is owed even
                 // before this prompt's row.
-                if let Some(card) = card_from_event(&event, session_id)
+                if let Some(card) = card_from_event(&event, session_id, &server.host)
                     && card.owner.streams_into_chat()
                 {
                     let block = card_block(&card);
@@ -3494,7 +3530,7 @@ mod tests {
             open_card("adj-s-1-0001", "permission", 100, false),
             open_card("adj-s-2-0001", "permission", 10, false),
         ];
-        let cards = cards_json("s-1", &open);
+        let cards = cards_json("testbox", "s-1", &open);
         let ids: Vec<&str> = cards
             .iter()
             .map(|c| c["req_id"].as_str().unwrap())
@@ -3548,15 +3584,19 @@ mod tests {
     /// a peer's are nowhere in a chat.
     #[test]
     fn a_card_is_known_by_its_id_and_its_subagent() {
-        let own = owner_of("s-1", "adj-s-1-0001", None);
+        let own = owner_of("testbox", "s-1", "adj-s-1-0001", None);
         assert_eq!(own, CardOwner::Session);
         assert!(own.streams_into_chat() && own.the_dock_shows());
-        assert_eq!(owner_of("s-1", "q-s-1-0001", None), CardOwner::Session);
-        let board = owner_of("s-1", "seat-ask:cc@proj:abc", None);
+        assert_eq!(
+            owner_of("testbox", "s-1", "q-s-1-0001", None),
+            CardOwner::Session
+        );
+        let board = owner_of("testbox", "s-1", "seat-ask:cc@proj:abc", None);
         assert_eq!(
             board,
             CardOwner::Board {
-                seat: String::new(),
+                seat: "a seat on testbox".into(),
+                seat_id: String::new(),
                 board_row: String::new(),
             }
         );
@@ -3565,15 +3605,22 @@ mod tests {
             handle: "cc@child".into(),
             ..Default::default()
         };
-        let elsewhere = owner_of("s-1", "q-s-1-0001", Some(&child));
+        let elsewhere = owner_of("testbox", "s-1", "q-s-1-0001", Some(&child));
         assert_eq!(elsewhere, CardOwner::Elsewhere);
         assert!(!elsewhere.streams_into_chat() && !elsewhere.the_dock_shows());
-        assert_eq!(owner_of("s-1", "adj-s-2-0001", None), CardOwner::Elsewhere);
-        assert_eq!(owner_of("s-1", "q-s-2-0001", None), CardOwner::Elsewhere);
         assert_eq!(
-            owner_of("s-1", "relay-ask:s-2:abc", Some(&child)),
+            owner_of("testbox", "s-1", "adj-s-2-0001", None),
+            CardOwner::Elsewhere
+        );
+        assert_eq!(
+            owner_of("testbox", "s-1", "q-s-2-0001", None),
+            CardOwner::Elsewhere
+        );
+        assert_eq!(
+            owner_of("testbox", "s-1", "relay-ask:s-2:abc", Some(&child)),
             CardOwner::Board {
                 seat: "cc@child".into(),
+                seat_id: "cc@child".into(),
                 board_row: String::new(),
             }
         );
@@ -3590,21 +3637,26 @@ mod tests {
             decision_event("adj-s-2-0001", false),
         ] {
             assert!(
-                card_from_event(&e, "s-1").is_none(),
+                card_from_event(&e, "s-1", "testbox").is_none(),
                 "somebody else's card became pending: {e:?}"
             );
         }
-        let board = card_from_event(&decision_event("seat-ask:cc@proj:abc", true), "s-1")
-            .expect("a board question is the dock's");
+        let board = card_from_event(
+            &decision_event("seat-ask:cc@proj:abc", true),
+            "s-1",
+            "testbox",
+        )
+        .expect("a board question is the dock's");
         assert_eq!(
             board.owner,
             CardOwner::Board {
                 seat: "cc@artifacts".into(),
+                seat_id: "cc@artifacts".into(),
                 board_row: "row".into(),
             }
         );
         assert!(!board.owner.streams_into_chat());
-        let own = card_from_event(&decision_event("q-s-1-0001", false), "s-1")
+        let own = card_from_event(&decision_event("q-s-1-0001", false), "s-1", "testbox")
             .expect("this session's own question");
         assert_eq!(own.owner, CardOwner::Session);
         assert!(own.owner.streams_into_chat());
@@ -3613,6 +3665,7 @@ mod tests {
         let v = fenced(&block, CARD_FENCE);
         assert_eq!(v["owner"], "board");
         assert_eq!(v["seat"], "cc@artifacts");
+        assert_eq!(v["seat_id"], "cc@artifacts");
         assert_eq!(v["board_row"], "row");
         assert_eq!(v["title"], "Board question from cc@artifacts");
         assert!(
@@ -3625,7 +3678,12 @@ mod tests {
         assert!(own.get("seat").is_none());
         // The watch's snapshot half: a card open when it attached.
         assert!(
-            card_from_open(&open_card("adj-s-2-0001", "permission", 10, false), "s-1").is_none(),
+            card_from_open(
+                &open_card("adj-s-2-0001", "permission", 10, false),
+                "s-1",
+                "testbox"
+            )
+            .is_none(),
             "a peer's card open at attach was announced"
         );
         let owners: Vec<CardOwner> = [
@@ -3633,7 +3691,7 @@ mod tests {
             open_card("adj-s-1-0001", "permission", 10, false),
         ]
         .into_iter()
-        .filter_map(|d| card_from_open(&d, "s-1"))
+        .filter_map(|d| card_from_open(&d, "s-1", "testbox"))
         .map(|c| c.owner)
         .collect();
         assert_eq!(
@@ -3641,6 +3699,7 @@ mod tests {
             vec![
                 CardOwner::Board {
                     seat: "cc@artifacts".into(),
+                    seat_id: "cc@artifacts".into(),
                     board_row: "row".into(),
                 },
                 CardOwner::Session,

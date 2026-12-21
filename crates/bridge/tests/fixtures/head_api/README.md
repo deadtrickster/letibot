@@ -8,12 +8,14 @@ next byte that differs.
 Rules the set pins:
 
 - Every card says whose it is: `"owner": "session"` for one this session raised, `"owner": "board"`
-  with `seat` (the asking seat's handle) and `board_row` (its row's title) for a board question
+  with `seat` (the asking seat's printed handle `name@box`, as the room's `who` draws it), `seat_id`
+  (the raw seat id its board is keyed by) and `board_row` (its row's title) for a board question
   relayed onto the session (`relay-ask:`, `seat-ask:`).
 - Only an own card is written into a completion's text, as one `letibot-card` fence that ends the
   stream there. A board question raised mid-turn never enters the text: the stream carries on.
 - `GET /v1/cards` lists both kinds. `POST /v1/cards/answer` answers both, by the card's `req_id`.
-- The notify push carries both, the card and its resolution, with the same `owner`/`seat`.
+- The notify push carries both, the card and its resolution, with the same `owner`/`seat`/
+  `seat_id`.
 - A chat message answers nothing.
 - `GET /v1/sessions`, `/v1/hosts` and `/v1/folders` are owner-only: a valid non-owner token is
   `403` `{"error":{"code":"not_owner",...}}`. A session the daemon does not hold is `stopped`

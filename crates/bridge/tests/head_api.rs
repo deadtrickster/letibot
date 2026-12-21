@@ -2686,6 +2686,54 @@ fn the_cards_list_shows_the_own_cards_and_the_board_question_with_its_seat() {
     );
 }
 
+/// R694: a board question names its seat by the printed handle `name@box` the room draws it by;
+/// the raw seat id stays in `seat_id` (and in the daemon's own `because` sentence), and the title
+/// and the fence agree on the handle.
+#[test]
+fn a_board_question_names_its_seat_by_its_printed_handle() {
+    let _env = lock_env();
+    const CC_SEAT: &str = "lab2x1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab";
+    let world = World::start_with_seat_board(
+        "ccseat",
+        vec![Script::Text("unused".into())],
+        CC_SEAT,
+        vec![asking_row()],
+    );
+    expose(&world);
+    let req_id = wait_for_seat_ask(&world);
+    let stub = NotifyStub::start();
+    let addr = start_server_notifying(
+        &world,
+        &stub,
+        &format!("alice {TOKEN_A} 2026-12-21 owner\n"),
+        "notify-secret-six",
+    );
+    let model = model_id(&world);
+    let (status, listed) = cards_of(addr, &model);
+    assert_eq!(status, 200, "{listed}");
+    let card = &listed["cards"][0];
+    assert_eq!(card["req_id"], req_id.as_str(), "{listed}");
+    assert_eq!(card["seat"], "…456789ab@lab2x1", "{listed}");
+    assert_eq!(card["seat_id"], CC_SEAT, "{listed}");
+    let title = card["title"].as_str().expect("a title");
+    assert_eq!(title, "Board question from …456789ab@lab2x1", "{listed}");
+    assert!(
+        !title.contains("cc-2e4a9c1b"),
+        "the raw seat id reached the title: {title}"
+    );
+    // The push and its fence carry the same handle, and the raw id only in `seat_id`.
+    wait_until("one notify POST", || stub.seen().len() == 1);
+    let got = stub.seen().remove(0);
+    assert_eq!(got.body["seat"], "…456789ab@lab2x1", "{}", got.body);
+    assert_eq!(got.body["seat_id"], CC_SEAT, "{}", got.body);
+    let markdown = got.body["markdown"].as_str().expect("card markdown");
+    assert!(
+        markdown.contains("Board question from `…456789ab@lab2x1`")
+            && markdown.contains("\"seat\":\"…456789ab@lab2x1\""),
+        "{markdown}"
+    );
+}
+
 /// R693: `POST /v1/cards/answer` as the mock replays it: a choice out of range is 400 and the card
 /// stays open, the right choice is 200 and the turn carries on, and the same card again is 409.
 #[test]
