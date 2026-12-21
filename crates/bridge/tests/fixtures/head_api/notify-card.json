@@ -1,0 +1,15 @@
+{
+  "type": "card",
+  "label": "alice",
+  "session_id": "<session>",
+  "model_id": "<model_id>",
+  "title": "<title>",
+  "decision_id": "q-<req_id>",
+  "req_id": "q-<req_id>",
+  "markdown": "```letibot-card\n{\"version\":1,\"kind\":\"question\",\"title\":\"The session asks a question\",\"body\":\"which database should the migration target?\",\"because\":\"the schema depends on it\",\"target\":\"\",\"options\":[{\"number\":1,\"label\":\"postgres\",\"option_id\":null,\"kind\":\"choice\",\"disabled\":false},{\"number\":2,\"label\":\"sqlite\",\"option_id\":null,\"kind\":\"choice\",\"disabled\":false}],\"options_note\":\"\",\"reply\":true,\"free_text\":true,\"settled\":false,\"note\":\"\",\"owner\":\"session\"}\n```\n<!-- letibot:fallback:start -->\n**The session asks a question**\nwhich database should the migration target?\n_the schema depends on it_\n1. postgres\n2. sqlite\n\nAnswer from the card dock: an option number or its label, or your own words (Reply…).\n<!-- letibot:fallback:end -->\n",
+  "aliases": [
+    "<model>",
+    "<session>"
+  ],
+  "owner": "session"
+}

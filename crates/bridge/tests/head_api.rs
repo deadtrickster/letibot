@@ -6,8 +6,13 @@
 //! compact tool lines in order then `[DONE]`, a disconnect leaves the turn running, `/stop`
 //! interrupts, a card streams its numbered options and the next message answers it (both a
 //! choice and the `Reply…` free row), `allow_always` is shown but not answerable from the API,
-//! and `/remote-control` survives a daemon restart.
+//! and `/remote-control` survives a daemon restart. R693: only the session's OWN card is written into
+//! a completion's text, the dock and the push carry it and the board questions relayed here, and
+//! head-api's real answers are pinned as goldens under `tests/fixtures/head_api/` - the contract
+//! LibreChat's staging mock replays.
 
+#[path = "support/golden.rs"]
+mod golden;
 #[path = "support/world_scripted.rs"]
 mod world;
 
@@ -16,9 +21,10 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use golden::{Volatile, assert_golden, normalise, pretty, reply};
 use letibot_bridge::head_api;
 use letibot_sessionlog::protocol::{Caps, ServerFrame};
-use letibot_tokencore::store::Store;
+use letibot_tokencore::store::{Store, TodoBy, TodoItem, TodoNeed, TodoStatus};
 use serde_json::{Value, json};
 use world::{Gate, Script, World};
 
@@ -238,22 +244,27 @@ fn cards_of(addr: SocketAddr, model: &str) -> (u16, Value) {
 
 /// R683: answer one card through the explicit card API.
 fn answer_card(addr: SocketAddr, model: &str, req_id: &str, extra: Value) -> (u16, Value) {
+    let (status, said) = answer_card_raw(addr, model, req_id, extra);
+    (
+        status,
+        serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}")),
+    )
+}
+
+/// The same, as the bytes answered: R693's goldens are the real output, not a re-serialisation.
+fn answer_card_raw(addr: SocketAddr, model: &str, req_id: &str, extra: Value) -> (u16, String) {
     let mut body = json!({ "model": model, "req_id": req_id });
     if let Some(obj) = extra.as_object() {
         for (k, v) in obj {
             body[k] = v.clone();
         }
     }
-    let (status, said) = call(
+    call(
         addr,
         "POST",
         PATH_CARDS_ANSWER,
         Some(TOKEN_A),
         Some(&body.to_string()),
-    );
-    (
-        status,
-        serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}")),
     )
 }
 
@@ -786,6 +797,12 @@ fn a_card_streams_numbered_options_and_the_cards_api_answers_it() {
         "the contract fence comes before the markdown fallback: {content}"
     );
     assert!(first.contains("data: [DONE]"), "{first}");
+    // R693: this stream is the contract the LibreChat staging mock replays: the card in ONE
+    // content delta, then `stop` and `[DONE]` - nothing after the card.
+    assert_golden(
+        "completion-own-question.sse",
+        &normalise(&first, &volatile(&world)),
+    );
 
     // R683: the card is listed by the card API, and the choice answers it there - a chat
     // message is always a prompt, never an answer guessed from its text.
@@ -1059,6 +1076,8 @@ struct Captured {
     path: String,
     headers: Vec<(String, String)>,
     body: Value,
+    /// The bytes as posted: a golden is the real output, not a re-serialisation.
+    raw: String,
 }
 
 /// The LibreChat side's stub: records every notify POST and answers the status set on it.
@@ -1088,6 +1107,7 @@ impl NotifyStub {
                         method,
                         path,
                         headers,
+                        raw: body.clone(),
                         body: parsed,
                     });
                 let code = st.load(Ordering::SeqCst);
@@ -1214,6 +1234,26 @@ fn current_model_id(world: &World) -> String {
         .find(|r| r.session_id == world.session)
         .map(|r| r.model_id)
         .expect("the session is exposed")
+}
+
+/// R693: the volatile facts of one run, for the goldens: the session's id, and its title where
+/// the output carries one (the notify payloads do).
+fn volatile(world: &World) -> Volatile {
+    Volatile {
+        session: world.session.clone(),
+        title: String::new(),
+    }
+}
+
+fn volatile_titled(world: &World) -> Volatile {
+    Volatile {
+        session: world.session.clone(),
+        title: current_model_id(world)
+            .split('@')
+            .next()
+            .unwrap_or_default()
+            .to_string(),
+    }
 }
 
 fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
@@ -1469,6 +1509,13 @@ fn a_card_answered_at_a_tui_head_sends_a_resolved_notice() {
         resolved.body["note"], "answered in a terminal head",
         "{}",
         resolved.body
+    );
+    // R693: the two pushes are the contract the LibreChat staging mock replays.
+    let v = volatile_titled(&world);
+    assert_golden("notify-card.json", &pretty(&normalise(&card.raw, &v)));
+    assert_golden(
+        "notify-resolved.json",
+        &pretty(&normalise(&resolved.raw, &v)),
     );
 }
 
@@ -1990,17 +2037,19 @@ fn a_turn_with_no_first_token_ends_at_the_deadline_with_an_error() {
     gate.release();
 }
 
-/// R683: a board-wide operator question as `queue_asks`/`seat_asks` relay it onto a session -
-/// another board's req_id and a `subagent` naming who asks.
-fn board_question(
+/// R683/R693: a question's `DecisionRequested` as a head sees it. `relayed` is what `queue_asks`
+/// and `seat_asks` publish onto a session - another board's req_id and a `subagent` naming who
+/// asks; otherwise it reads as this session's own (`q-<session>-…`, no `subagent`).
+fn question_event(
     req_id: &str,
     session: &str,
     choices: &[&str],
+    relayed: bool,
 ) -> letibot_sessionlog::event::SessionEvent {
     use letibot_sessionlog::event::{OnTimeout, SessionEvent, SubagentAsk};
     SessionEvent::DecisionRequested {
         req_id: req_id.into(),
-        subagent: Some(SubagentAsk {
+        subagent: relayed.then(|| SubagentAsk {
             handle: "cc@artifacts".into(),
             task: "artifacts row".into(),
             root: session.into(),
@@ -2013,11 +2062,21 @@ fn board_question(
         target: String::new(),
         write_targets: Vec::new(),
         edits: Vec::new(),
-        detail: "its board row: artifacts".into(),
+        detail: if relayed {
+            "its board row: artifacts"
+        } else {
+            "the migration targets one"
+        }
+        .into(),
         options: Vec::new(),
         options_note: String::new(),
         choices: choices.iter().map(|s| s.to_string()).collect(),
-        because: "the seat asks you on its board".into(),
+        because: if relayed {
+            "the seat asks you on its board"
+        } else {
+            "the schema depends on it"
+        }
+        .into(),
         advice: None,
         shadow: None,
         deadline: None,
@@ -2025,38 +2084,56 @@ fn board_question(
     }
 }
 
-/// R683: a board-wide operator question is never answered by a chat message nor by the card API -
-/// the operator's "test" once landed on two seats' boards as an answer to questions that had fixed
-/// options.
+/// R683: a board-wide operator question as `queue_asks`/`seat_asks` relay it onto a session.
+fn board_question(
+    req_id: &str,
+    session: &str,
+    choices: &[&str],
+) -> letibot_sessionlog::event::SessionEvent {
+    question_event(req_id, session, choices, true)
+}
+
+/// R693: this session's own question, as the dock lists it.
+fn own_question(
+    req_id: &str,
+    session: &str,
+    choices: &[&str],
+) -> letibot_sessionlog::event::SessionEvent {
+    question_event(req_id, session, choices, false)
+}
+
+/// R683/R693: a board question relayed here is never answered by a chat message - "test", and
+/// even a choice of it, are prompts - and is the dock's: listed with who asks, answered through the
+/// card API, the same `Answer` frame a TUI head sends, which settles the asking seat's row.
 #[test]
 fn a_board_question_is_never_answered_by_a_chat_message() {
     let _env = lock_env();
-    let world = World::start(
+    let world = World::start_with_seat_board(
         "boardq",
         vec![
             Script::Text("the-prompt-answered".into()),
             Script::Text("the-choice-is-a-prompt-too".into()),
         ],
+        SEAT,
+        vec![asking_row()],
     );
     expose(&world);
-    let hub = world.registry.get(&world.session).expect("the hub");
-    let req_id = "relay-ask:cc@artifacts:0123456789abcdef";
-    hub.publish(board_question(req_id, &world.session, &["cargo", "go"]));
+    let req_id = wait_for_seat_ask(&world);
     let addr = start_server(&world);
     let model = model_id(&world);
 
-    // The dock's list excludes it: another board's question is not this session's to answer.
+    // The dock lists it as the board's, naming who asks and on which row.
     let (status, listed) = cards_of(addr, &model);
     assert_eq!(status, 200, "{listed}");
-    assert!(
-        listed["cards"].as_array().is_some_and(|c| c.is_empty()),
-        "a board question was listed for the dock: {listed}"
-    );
-    let (status, refused) = answer_card(addr, &model, req_id, json!({"choice": 1}));
-    assert_eq!(status, 409, "{refused}");
-    assert_eq!(refused["error"], "stale", "{refused}");
+    let list = listed["cards"].as_array().expect("cards");
+    assert_eq!(list.len(), 1, "{listed}");
+    assert_eq!(list[0]["req_id"], req_id.as_str(), "{listed}");
+    assert_eq!(list[0]["owner"], "board", "{listed}");
+    assert_eq!(list[0]["seat"], SEAT, "{listed}");
+    assert_eq!(list[0]["board_row"], ROW, "{listed}");
+    assert_eq!(list[0]["choices"][1]["label"], OPTIONS[1], "{listed}");
 
-    // "test", and even a choice of the board question, are prompts.
+    // "test", and even a choice of the board question, are prompts: the row still waits.
     let (status, body) = chat(addr, &model, "test");
     assert_eq!(status, 200, "the prompt did not run: {body}");
     assert!(
@@ -2075,20 +2152,40 @@ fn a_board_question_is_never_answered_by_a_chat_message() {
         world.fake.requests()
     );
     assert!(
-        hub.snapshot()
-            .open_decisions
-            .iter()
-            .any(|d| d.req_id == req_id),
-        "the board question was answered from the chat: {:?}",
-        hub.snapshot().open_decisions
+        seat_row_answer(&world).is_none(),
+        "a chat message answered the seat's question: {:?}",
+        Store::open(&world.store_path)
+            .unwrap()
+            .seat_todos(SEAT)
+            .unwrap()
     );
+
+    // The card API answers it, and the answer lands on the asking seat's row.
+    let (status, answered) = answer_card_raw(addr, &model, &req_id, json!({"choice": 1}));
+    assert_eq!(status, 200, "{answered}");
+    assert_golden(
+        "cards-answer-board-200.json",
+        &normalise(&reply(status, &answered), &volatile(&world)),
+    );
+    wait_until("the seat's row carries the answer", || {
+        seat_row_answer(&world).is_some()
+    });
+    let want = format!("the operator chose \"{}\"", OPTIONS[0]);
+    assert_eq!(
+        seat_row_answer(&world).as_deref(),
+        Some(want.as_str()),
+        "the choice, by its words, is what the row keeps"
+    );
+    let (status, listed) = cards_of(addr, &model);
+    assert_eq!(status, 200, "{listed}");
     assert!(
-        !hub.retained().iter().any(|e| matches!(
-            &e.event,
-            letibot_sessionlog::event::SessionEvent::DecisionAnswered { req_id: r, .. } if r == req_id
-        )),
-        "a DecisionAnswered went out for the board question"
+        listed["cards"].as_array().is_none_or(|c| c.is_empty()),
+        "an answered board question is still listed: {listed}"
     );
+    // The same card again is stale.
+    let (status, stale) = answer_card(addr, &model, &req_id, json!({"choice": 2}));
+    assert_eq!(status, 409, "{stale}");
+    assert_eq!(stale["error"], "stale", "{stale}");
 }
 
 /// R683: plain text is the operator's next prompt, never a silent free answer to the session's
@@ -2216,4 +2313,289 @@ fn own_permission_plain_text_is_the_next_prompt() {
     wait_until("the queued prompt runs", || {
         world.fake.requests().iter().any(|r| r.contains("hello"))
     });
+}
+
+// ---------------------------------------------------------------------------
+// R693: only an own card is written into a completion; the dock and the push carry more
+// ---------------------------------------------------------------------------
+
+/// A seat whose board asks the operator, as the bridge's `todo_write` leaves it in the store: the
+/// daemon's first idle pass relays the question onto its main session (`seat_asks`).
+const SEAT: &str = "lab2x1@lab2x1";
+const ROW: &str = "Ship the card dock";
+const QUESTION: &str = "Ship the card dock: pin board questions too?";
+const OPTIONS: [&str; 2] = ["pin them", "stream them"];
+
+fn asking_row() -> TodoItem {
+    TodoItem {
+        content: ROW.into(),
+        status: TodoStatus::InProgress,
+        by: TodoBy::Model,
+        when: None,
+        needs: vec![TodoNeed::Operator {
+            question: QUESTION.into(),
+            options: OPTIONS.iter().map(|s| s.to_string()).collect(),
+        }],
+    }
+}
+
+/// The relayed card's id, once the daemon's first idle pass has posted it.
+fn wait_for_seat_ask(world: &World) -> String {
+    let hub = world.registry.get(&world.session).expect("the hub");
+    wait_until("the daemon relays the seat's question", || {
+        hub.snapshot()
+            .open_decisions
+            .iter()
+            .any(|d| d.req_id.starts_with("seat-ask:"))
+    });
+    hub.snapshot()
+        .open_decisions
+        .into_iter()
+        .find(|d| d.req_id.starts_with("seat-ask:"))
+        .expect("the relayed card")
+        .req_id
+}
+
+/// What the seat's row keeps of the operator's answer, `None` while it still waits.
+fn seat_row_answer(world: &World) -> Option<String> {
+    Store::open(&world.store_path)
+        .expect("the store")
+        .seat_todos(SEAT)
+        .expect("the seat's board")
+        .into_iter()
+        .filter(|row| row.content == ROW)
+        .flat_map(|row| row.needs)
+        .find_map(|need| match need {
+            TodoNeed::Answered {
+                question, reply, ..
+            } if question == QUESTION => Some(reply),
+            _ => None,
+        })
+}
+
+/// R693: a board question relayed onto the session mid-turn never enters the completion's text -
+/// it is the dock's - and the stream carries on to the turn's reply.
+#[test]
+fn a_board_question_raised_mid_turn_never_enters_the_completion() {
+    let _env = lock_env();
+    let gate = Gate::new();
+    let script = vec![Script::HoldAfterFirst {
+        first: "before-the-relay".into(),
+        rest: vec![
+            json!({"choices":[{"delta":{"content":"after-the-relay"}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+        ],
+        gate: gate.clone(),
+    }];
+    let world = World::start("bmid", script);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let body = json!({
+        "model": model,
+        "stream": true,
+        "messages": [{"role": "user", "content": "start a long turn"}],
+    })
+    .to_string();
+    let mut stream = request(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&body));
+    let head = read_until(&mut stream, "before-the-relay");
+    assert!(head.contains("before-the-relay"), "{head}");
+    let hub = world.registry.get(&world.session).expect("the hub");
+    let board = "seat-ask:cc@artifacts:0123456789abcdef";
+    hub.publish(board_question(board, &world.session, &["cargo", "go"]));
+    gate.release();
+    let mut rest = Vec::new();
+    stream
+        .read_to_end(&mut rest)
+        .expect("the rest of the stream");
+    let all = format!("{head}{}", String::from_utf8_lossy(&rest));
+    // The stream's body, as `read_all` would hand it back: the golden is the body, no headers.
+    let (_, body) = all
+        .split_once("\r\n\r\n")
+        .expect("the headers, then the stream");
+    let body = body.to_string();
+
+    assert!(
+        !body.contains("letibot-card"),
+        "a board question entered the completion: {body}"
+    );
+    let chunks = sse_chunks(&body);
+    assert_eq!(
+        streamed_content(&chunks),
+        "before-the-relayafter-the-relay",
+        "the turn's reply never reached the chat: {body}"
+    );
+    assert_eq!(
+        chunks.last().expect("a final chunk")["choices"][0]["finish_reason"],
+        "stop",
+        "{body}"
+    );
+    assert!(body.contains("data: [DONE]"), "{body}");
+    assert!(
+        hub.snapshot()
+            .open_decisions
+            .iter()
+            .any(|d| d.req_id == board),
+        "the board question was answered from the chat: {:?}",
+        hub.snapshot().open_decisions
+    );
+    assert_golden(
+        "completion-board-seat-ask.sse",
+        &normalise(&body, &volatile(&world)),
+    );
+}
+
+/// R693: a board question is pushed to LibreChat as a board card - the same payload as an own
+/// card plus `owner`, `seat` and `board_row` - so the dock and its notifications see it; the card
+/// was open when the watch attached, which is the snapshot's half of the push.
+#[test]
+fn a_board_question_is_pushed_as_a_board_card() {
+    let _env = lock_env();
+    let world = World::start_with_seat_board(
+        "bpush",
+        vec![Script::Text("unused".into())],
+        SEAT,
+        vec![asking_row()],
+    );
+    expose(&world);
+    let stub = NotifyStub::start();
+    start_server_notifying(
+        &world,
+        &stub,
+        &format!("alice {TOKEN_A}\n"),
+        "notify-secret-six",
+    );
+    wait_until("one notify POST", || stub.seen().len() == 1);
+    let got = stub.seen().remove(0);
+    assert_eq!(got.body["type"], "card", "{}", got.body);
+    assert_eq!(got.body["owner"], "board", "{}", got.body);
+    assert_eq!(got.body["seat"], SEAT, "{}", got.body);
+    assert_eq!(got.body["board_row"], ROW, "{}", got.body);
+    let markdown = got.body["markdown"].as_str().expect("card markdown");
+    assert!(
+        markdown.contains(&format!("**Board question from `{SEAT}`**"))
+            && markdown.contains("1. pin them"),
+        "the pushed card is headed by whose it is: {markdown}"
+    );
+    let card = fence_json(markdown, "card").expect("a letibot-card fence in the notice");
+    assert_eq!(card["owner"], "board", "{card}");
+    assert_eq!(card["seat"], SEAT, "{card}");
+    assert_eq!(
+        card["title"],
+        format!("Board question from {SEAT}"),
+        "{card}"
+    );
+    assert_golden(
+        "notify-board-card.json",
+        &pretty(&normalise(&got.raw, &volatile_titled(&world))),
+    );
+}
+
+/// R693: `GET /v1/cards` with one board question, one own permission and one own question open:
+/// all three, oldest first, each saying whose it is - the list the dock's mock replays.
+#[test]
+fn the_cards_list_shows_the_own_cards_and_the_board_question_with_its_seat() {
+    let _env = lock_env();
+    let script = vec![
+        Script::ToolCall {
+            id: "call_write_1".into(),
+            name: "write".into(),
+            arguments: json!({"path": "out.txt", "content": "hello\n"}),
+        },
+        Script::Text("after-grant".into()),
+    ];
+    let world = World::start_with_seat_board("list", script, SEAT, vec![asking_row()]);
+    expose(&world);
+    let board = wait_for_seat_ask(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, first) = chat(addr, &model, "write the file");
+    assert_eq!(status, 200, "{first}");
+    let content = streamed_content(&sse_chunks(&first));
+    assert!(content.contains("The session needs permission"), "{first}");
+    // The board card was open when the stream attached, and is still not the text's.
+    assert!(
+        !content.contains(QUESTION),
+        "a board question entered the completion: {content}"
+    );
+
+    // The blocked turn cannot raise a second card: the own question is published onto the hub
+    // as this session's (`q-<session>-…`, no `subagent`), so the dock has all three to list.
+    let hub = world.registry.get(&world.session).expect("the hub");
+    hub.publish(own_question(
+        &format!("q-{}-0007", world.session),
+        &world.session,
+        &["postgres", "sqlite"],
+    ));
+
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("{PATH_CARDS}?model={model}"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let listed: Value = serde_json::from_str(&body).unwrap();
+    let cards = listed["cards"].as_array().unwrap();
+    assert_eq!(cards.len(), 3, "{body}");
+    assert_eq!(cards[0]["req_id"], board.as_str(), "{body}");
+    assert_eq!(cards[0]["owner"], "board", "{body}");
+    assert_eq!(cards[0]["seat"], SEAT, "{body}");
+    assert_eq!(cards[0]["board_row"], ROW, "{body}");
+    assert_eq!(cards[1]["kind"], "permission", "{body}");
+    assert_eq!(cards[1]["owner"], "session", "{body}");
+    assert_eq!(cards[2]["kind"], "question", "{body}");
+    assert_eq!(cards[2]["owner"], "session", "{body}");
+    assert_golden(
+        "cards-list.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+}
+
+/// R693: `POST /v1/cards/answer` as the mock replays it: a choice out of range is 400 and the card
+/// stays open, the right choice is 200 and the turn carries on, and the same card again is 409.
+#[test]
+fn the_cards_api_answers_out_of_range_right_then_stale() {
+    let _env = lock_env();
+    let world = World::start(
+        "answ",
+        vec![ask_tool_call(), Script::Text("after-answer".into())],
+    );
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, first) = chat(addr, &model, "start a question");
+    assert_eq!(status, 200, "{first}");
+    let (status, listed) = cards_of(addr, &model);
+    assert_eq!(status, 200, "{listed}");
+    let req_id = listed["cards"][0]["req_id"]
+        .as_str()
+        .expect("the open question")
+        .to_string();
+    let v = volatile(&world);
+
+    let (status, body) = answer_card_raw(addr, &model, &req_id, json!({"choice": 9}));
+    assert_eq!(status, 400, "{body}");
+    assert_golden(
+        "cards-answer-400-out-of-range.json",
+        &normalise(&reply(status, &body), &v),
+    );
+
+    let (status, body) = answer_card_raw(addr, &model, &req_id, json!({"choice": 1}));
+    assert_eq!(status, 200, "{body}");
+    assert_golden(
+        "cards-answer-200.json",
+        &normalise(&reply(status, &body), &v),
+    );
+    wait_until("the answered turn continued", || {
+        assistant_said(&world, "after-answer")
+    });
+
+    let (status, body) = answer_card_raw(addr, &model, &req_id, json!({"choice": 1}));
+    assert_eq!(status, 409, "{body}");
+    assert_golden(
+        "cards-answer-409-stale.json",
+        &normalise(&reply(status, &body), &v),
+    );
 }

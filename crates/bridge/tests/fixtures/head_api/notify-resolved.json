@@ -1,0 +1,15 @@
+{
+  "type": "resolved",
+  "label": "alice",
+  "session_id": "<session>",
+  "model_id": "<model_id>",
+  "title": "<title>",
+  "decision_id": "q-<req_id>",
+  "req_id": "q-<req_id>",
+  "note": "answered in a terminal head",
+  "aliases": [
+    "<model>",
+    "<session>"
+  ],
+  "owner": "session"
+}

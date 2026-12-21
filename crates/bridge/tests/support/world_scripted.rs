@@ -13,6 +13,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use letibot_harnessd::config::{Config, ProviderConfig, Seat};
 use letibot_harnessd::{Daemon, Dialect, Parts, Sessions};
 use letibot_sessionlog::registry::Registry;
+use letibot_tokencore::store::Store;
 use serde_json::{Value, json};
 
 /// A gate one scripted answer waits on: the test holds a stream open, or releases the rest of it.
@@ -283,6 +284,26 @@ pub struct World {
 
 impl World {
     pub fn start(tag: &str, script: Vec<Script>) -> World {
+        World::start_with(tag, script, None)
+    }
+
+    /// R693: the same, over a store that already holds `seat`'s board: the daemon's first idle
+    /// pass relays its operator question onto the main session as a `seat-ask:` card
+    /// (`seat_asks`), whose answer settles the row where it was asked.
+    pub fn start_with_seat_board(
+        tag: &str,
+        script: Vec<Script>,
+        seat: &str,
+        todos: Vec<letibot_tokencore::store::TodoItem>,
+    ) -> World {
+        World::start_with(tag, script, Some((seat, todos)))
+    }
+
+    fn start_with(
+        tag: &str,
+        script: Vec<Script>,
+        seat_board: Option<(&str, Vec<letibot_tokencore::store::TodoItem>)>,
+    ) -> World {
         let dir = TempDir::new(tag);
         let root = dir.path().to_path_buf();
         std::fs::create_dir_all(root.join("config/letibot")).expect("config dir");
@@ -313,6 +334,14 @@ impl World {
         let socket = rundir.join(format!("{}.sock", letibot_bridge::daemon::key(&worktree)));
         let store_path = root.join("sessions.db");
         let session = format!("s-head-{tag}");
+        // The seat's board before the daemon opens, as the bridge's `todo_write` leaves it in the
+        // store; the daemon then opens the same file.
+        if let Some((seat, todos)) = seat_board {
+            Store::open(&store_path)
+                .expect("the store, as a first start makes it")
+                .put_seat_todos(seat, &todos)
+                .expect("the seat's board");
+        }
         let registry = Registry::new();
         registry
             .create(
