@@ -169,6 +169,18 @@ one empty `delta.content` and `stop`. A follow-on with `stream` false is `400` w
 the answered card was this session's own and its turn is still running, telling the client to open
 a follow-on completion; `follow` is `false` otherwise.
 
+### `POST /v1/sessions/{model}/interrupt`
+
+The Stop button. `{model}` is what a chat addresses - the `<title>@<box>` id, percent-encoded or
+not, or the session id - and every token that may chat with the session may call it; it is not an
+owner's alone. With a turn running it sends the same `Interrupt` frame a `/stop` message does and
+waits, as long as 60 s, for the turn to report its end: `202 {"interrupting":true,"turn_id":"…"}`.
+With nothing running it is `200 {"interrupting":false}`, a model no exposed session answers to
+is `404`, and a daemon that refuses the frame is `409 {"error":{"code":"refused",...}}`. A
+completion stream following the interrupted turn ends with one last `delta.content` of
+`\n\n_Stopped._`, then `finish_reason: "stop"` and `data: [DONE]`. Aborting the HTTP stream is
+still only a detach - the turn carries on - so a client's Stop button has to call this route.
+
 ### Cards
 
 A permission or question card raised during the turn is streamed as a markdown block with
@@ -246,11 +258,12 @@ its buttons. The next message in the chat answers the card through the ordinary 
 - `crates/bridge/tests/head_api.rs`: wrong/missing token 401; `/v1/models` lists only
   `/remote-control on` sessions; a completion sends only the last user message and streams
   text/reasoning/tool lines in order then `[DONE]`; a disconnect leaves the turn running;
-  `/stop` interrupts; a card streams numbered options and the next message answers it (a choice
-  and the `Reply…` free row); `allow_always` is listed with its rule and answered with an optional
-  `pattern`; the `/remote-control` toggle survives a daemon restart; pairing start/poll/approve/expire/reuse/
-  deny/cancel, the live token-file reload and revoke, the operator secret and the start rate
-  limit.
+  `/stop` interrupts; `POST /v1/sessions/{model}/interrupt` stops the turn for any token that
+  may chat and the completion following it ends on `_Stopped._`; a card streams numbered
+  options and the next message answers it (a choice and the `Reply…` free row); `allow_always`
+  is listed with its rule and answered with an optional `pattern`; the `/remote-control` toggle
+  survives a daemon restart; pairing start/poll/approve/expire/reuse/deny/cancel, the live
+  token-file reload and revoke, the operator secret and the start rate limit.
 - `crates/bridge/src/head_api.rs` unit tests: token-file parsing and auth (with the optional
   date), the pairing state machine, the token book's reload, card moves and the `Reply…` row,
   `allow_always` with its rule, the notify flags, secret-file mode, backoff and no secret in a refusal.

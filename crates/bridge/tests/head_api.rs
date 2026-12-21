@@ -3,8 +3,9 @@
 //! A real daemon in this process over a scripted fake provider; the head-api server in another
 //! thread on loopback. What is asserted: auth, `/v1/models` exposes only `/remote-control on`
 //! sessions, one completion sends only the last user message and streams text, reasoning and
-//! compact tool lines in order then `[DONE]`, a disconnect leaves the turn running, `/stop`
-//! interrupts, a card streams its numbered options and the next message answers it (both a
+//! compact tool lines in order then `[DONE]`, a disconnect leaves the turn running, `/stop` and
+//! `POST /v1/sessions/{model}/interrupt` interrupt (the completion following the turn ends on
+//! `_Stopped._`), a card streams its numbered options and the next message answers it (both a
 //! choice and the `Reply…` free row), `allow_always` is listed with its rule and answered here
 //! (an optional `pattern`, else the rule), and `/remote-control` survives a daemon restart. R693: only the session's OWN card is written into
 //! a completion's text, the dock and the push carry it and the board questions relayed here, and
@@ -881,6 +882,155 @@ fn a_message_that_is_stop_interrupts_the_running_turn() {
         )
     });
     assert!(!never, "the interrupted turn produced the held answer");
+}
+
+/// `POST /v1/sessions/<model>/interrupt`, by the id a chat addresses.
+fn interrupt(addr: SocketAddr, token: &str, model: &str) -> (u16, String) {
+    call(
+        addr,
+        "POST",
+        &format!("/v1/sessions/{model}/interrupt"),
+        Some(token),
+        None,
+    )
+}
+
+fn turn_state(hub: &letibot_sessionlog::hub::Hub) -> Option<letibot_sessionlog::view::TurnState> {
+    hub.snapshot().turn.map(|t| t.state)
+}
+
+/// The Stop button: the route sends the interrupt a `/stop` message does, any token that may
+/// chat may call it, and the completion following that turn ends with one `_Stopped._` line.
+#[test]
+fn the_interrupt_route_stops_the_turn_a_completion_is_following() {
+    let _env = lock_env();
+    let gate = Gate::new();
+    let script = vec![Script::HoldAfterFirst {
+        first: "working-marker".into(),
+        rest: vec![
+            json!({"choices":[{"delta":{"content":"never-marker"}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+        ],
+        gate: gate.clone(),
+    }];
+    let world = World::start("interrupt", script);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let body = json!({
+        "model": model,
+        "stream": true,
+        "messages": [{"role": "user", "content": "start a long turn"}],
+    })
+    .to_string();
+    let mut stream = request(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&body));
+    let head = read_until(&mut stream, "working-marker");
+    assert!(head.contains("working-marker"), "{head}");
+
+    // The phone's token is not an owner line, and stopping is not an owner's alone.
+    let (status, said) = interrupt(addr, TOKEN_B, &model);
+    assert_eq!(status, 202, "{said}");
+    let v: Value = serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}"));
+    assert_eq!(v["interrupting"], true, "{said}");
+    let hub = world.registry.get(&world.session).expect("the hub");
+    // The engine's interrupt: `TurnInterrupted`, then a `steering_urgent` failure - as for `/stop`.
+    assert!(
+        matches!(
+            turn_state(&hub),
+            Some(
+                letibot_sessionlog::view::TurnState::Interrupted { .. }
+                    | letibot_sessionlog::view::TurnState::Failed { .. }
+            )
+        ),
+        "the 202 came before the turn reported its interrupt: {:?}",
+        turn_state(&hub)
+    );
+    assert_eq!(
+        v["turn_id"].as_str(),
+        hub.snapshot().turn.as_ref().map(|t| t.turn_id.as_str()),
+        "the id is the interrupted turn's: {said}"
+    );
+    assert_golden(
+        "interrupt-202.json",
+        &normalise(&reply(status, &said), &volatile(&world)),
+    );
+
+    // The stream that was following the turn ends on one short line.
+    let mut rest = Vec::new();
+    stream
+        .read_to_end(&mut rest)
+        .expect("the rest of the stream");
+    let all = format!("{head}{}", String::from_utf8_lossy(&rest));
+    let (_, sse) = all
+        .split_once("\r\n\r\n")
+        .expect("the headers, then the stream");
+    let chunks = sse_chunks(sse);
+    let last_delta = chunks
+        .iter()
+        .rev()
+        .find_map(|c| delta_field(c, "content"))
+        .expect("a last content delta");
+    assert_eq!(last_delta, "\n\n_Stopped._", "{sse}");
+    assert_eq!(
+        chunks.last().expect("a final chunk")["choices"][0]["finish_reason"],
+        "stop",
+        "{sse}"
+    );
+    assert!(sse.ends_with("data: [DONE]\n\n"), "{sse}");
+    assert!(!sse.contains("never-marker"), "{sse}");
+    assert_golden(
+        "completion-interrupted.sse",
+        &normalise(sse, &volatile(&world)),
+    );
+
+    gate.release();
+    std::thread::sleep(Duration::from_millis(300));
+    let never = hub.snapshot().items.iter().any(|i| {
+        matches!(
+            &i.item,
+            Some(letibot_transcript::TranscriptItem::Assistant { text, .. })
+                if text.contains("never-marker")
+        )
+    });
+    assert!(!never, "the interrupted turn produced the held answer");
+}
+
+/// Idle is `200 {"interrupting":false}` by the model id or the session id; an unknown model is
+/// `404`; the route is a POST.
+#[test]
+fn the_interrupt_route_answers_idle_and_404() {
+    let _env = lock_env();
+    let world = World::start("idle", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, body) = interrupt(addr, TOKEN_B, &world.session);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body, r#"{"interrupting":false}"#, "{body}");
+    assert_golden(
+        "interrupt-200-idle.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+    // A client that encodes the `@` still names the session.
+    let encoded = model.replace('@', "%40");
+    let (status, body) = interrupt(addr, TOKEN_A, &encoded);
+    assert_eq!(status, 200, "{encoded}: {body}");
+    assert_eq!(body, r#"{"interrupting":false}"#, "{body}");
+
+    let (status, body) = interrupt(addr, TOKEN_A, "nobody@testbox");
+    assert_eq!(status, 404, "{body}");
+    assert_golden(
+        "interrupt-404.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/sessions/{model}/interrupt"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 405, "{body}");
 }
 
 #[test]

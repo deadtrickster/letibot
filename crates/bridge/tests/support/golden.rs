@@ -41,6 +41,8 @@ pub const WORKSPACE: &str = "<workspace>";
 /// A card's id keeps its kind's prefix (`q-`, `adj-`, `relay-ask:`, `seat-ask:`) and loses the
 /// rest: a question's number is a sequence over the whole daemon, a relay's hash its ask's.
 pub const REQ_ID: &str = "<req_id>";
+/// The turn an interrupt stopped: the daemon's id for it.
+pub const TURN_ID: &str = "<turn_id>";
 
 fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(DIR)
@@ -63,6 +65,7 @@ pub fn normalise(text: &str, v: &Volatile) -> String {
     for key in ["req_id", "decision_id"] {
         s = map_json_string(&s, key, id_placeholder);
     }
+    s = map_json_string(&s, "turn_id", |_| Some(TURN_ID.to_string()));
     s = mask_runs(&s, "\"chatcmpl-", |c| c.is_ascii_hexdigit(), ID);
     s = mask_runs(&s, "\"created\":", |c| c.is_ascii_digit(), CREATED);
     s = mask_runs(&s, "\"created_ms\":", |c| c.is_ascii_digit(), CREATED_MS);

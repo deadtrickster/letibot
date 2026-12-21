@@ -1,0 +1,2 @@
+HTTP/1.1 404
+{"error":{"message":"no exposed session `nobody@testbox`; `GET /v1/models` lists the sessions with `/remote-control on`","type":"invalid_request_error"}}

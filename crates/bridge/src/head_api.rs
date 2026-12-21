@@ -8,8 +8,12 @@
 //! Every completion is an EPHEMERAL HEAD: it attaches over the head protocol, sends the user's
 //! line as a `Prompt` frame (queued if a turn is running), renders the session's own events as
 //! OpenAI SSE, sends `/stop` as an `Interrupt`, and detaches when the turn ends or the client goes
-//! away - never interrupting on a disconnect. A chat message is ALWAYS a prompt: this server never
-//! guesses that a message answers a card.
+//! away - never interrupting on a disconnect: a stream LibreChat aborts is a detach and the turn
+//! carries on, so its Stop button calls `POST /v1/sessions/{model}/interrupt`, the same `Interrupt`
+//! by the id a chat addresses (202 `{"interrupting":true,"turn_id":…}` while a turn runs, 200
+//! `{"interrupting":false}` idle, 404 unknown), open to every token that may chat. A completion
+//! following the interrupted turn ends on one `_Stopped._` line. A chat message is ALWAYS a
+//! prompt: this server never guesses that a message answers a card.
 //!
 //! Cards are answered only through the explicit card API, because LibreChat draws them in a dock
 //! above the composer:
@@ -725,9 +729,10 @@ struct Live {
     client: HeadClient,
     rx: Receiver<Inbound>,
     open: Vec<OpenDecision>,
-    turn_running: bool,
     /// R695: a turn still in flight, including a round's tool calls (the hub's rule).
     turn_in_flight: bool,
+    /// The turn running as of the attach, by the daemon's id for it: what an interrupt stops.
+    running: Option<String>,
     detached: bool,
 }
 
@@ -762,13 +767,13 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
             "attach to {session} answered {hello:?}, not a Hello"
         ));
     };
-    let (open, turn_running, turn_in_flight) = match snapshot {
+    let (open, turn_in_flight, running) = match snapshot {
         Some(s) => (
             s.open_decisions.clone(),
-            s.turn.as_ref().is_some_and(|t| t.state.is_running()),
             turn_in_flight(&s),
+            s.turn.filter(|t| t.state.is_running()).map(|t| t.turn_id),
         ),
-        None => (Vec::new(), false, false),
+        None => (Vec::new(), false, None),
     };
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
@@ -779,8 +784,8 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
         client,
         rx,
         open,
-        turn_running,
         turn_in_flight,
+        running,
         detached: false,
     })
 }
@@ -1977,6 +1982,16 @@ impl<'a> Emitter<'a> {
         self.chunk(json!({ "reasoning_content": text }), None)
     }
 
+    /// The one line an interrupted turn ends on, alone in its paragraph: the last content delta.
+    fn stopped(&mut self) -> bool {
+        let prefix = match self.content.as_str() {
+            s if s.is_empty() || s.ends_with("\n\n") => "",
+            s if s.ends_with('\n') => "\n",
+            _ => "\n\n",
+        };
+        self.content(&format!("{prefix}_Stopped._"))
+    }
+
     fn heartbeat(&mut self) -> bool {
         if !self.streaming || !self.opened || self.gone {
             return !self.gone;
@@ -2252,6 +2267,14 @@ fn handle(stream: &mut TcpStream, server: &Server) {
             },
         );
     };
+    // The Stop button is the one route under `/v1/sessions/` that is not an owner's alone: any
+    // token that may chat may stop, so it is answered before the owner gate.
+    if let Some(model) = interrupt_target(path) {
+        if req.method != "POST" {
+            return openai_error(stream, 405, "wrong method");
+        }
+        return interrupt_route(stream, server, &label, &model);
+    }
     let owner_path = matches!(path, PATH_SESSIONS | PATH_HOSTS | PATH_FOLDERS)
         || path.starts_with("/v1/sessions/");
     if owner_path && !require_owner(stream, owner) {
@@ -2748,6 +2771,10 @@ fn run_completion(
         let end = follow_turn(&mut emitter, live, server, &row.session_id, wait);
         match end {
             FollowEnd::Card => Ok(emitter.conclude("stop")),
+            FollowEnd::Interrupted => {
+                let _ = emitter.stopped();
+                Ok(emitter.conclude("stop"))
+            }
             FollowEnd::Ended | FollowEnd::ClientGone => Ok(emitter.conclude("stop")),
             FollowEnd::Failed(why) => Err((emitter, why)),
             FollowEnd::Timeout => Err((
@@ -3055,27 +3082,103 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// A path segment as the client encoded it: `%XX` is decoded and `+` stays a plus - a path is
+/// not a form.
+fn decode_segment(s: &str) -> String {
+    percent_decode(&s.replace('+', "%2B"))
+}
+
+/// The `{model}` of `/v1/sessions/{model}/interrupt`, decoded: what a chat addresses.
+fn interrupt_target(path: &str) -> Option<String> {
+    let model = path
+        .strip_prefix(PATH_SESSIONS)?
+        .strip_prefix('/')?
+        .strip_suffix("/interrupt")?;
+    (!model.is_empty()).then(|| decode_segment(model))
+}
+
+/// A chat message that is exactly `/stop`: the interrupt, said in the chat's own words.
 fn stop_route(stream: &mut TcpStream, row: &Exposed, live: &mut Live, streaming: bool) {
-    if !live.turn_running {
-        let body = {
-            let mut e = Emitter::new(stream, streaming, &row.model_id);
-            let _ = e.content("nothing is running in this session, so there is nothing to stop");
-            e.conclude("stop")
-        };
-        if let Some(body) = body {
-            crate::browser::http::json(stream, 200, None, &body);
-        }
-        return;
+    let said = match live.running.as_ref() {
+        None => "nothing is running in this session, so there is nothing to stop".to_string(),
+        Some(_) => match interrupt_turn(live, "librechat /stop") {
+            Ok(Stopped::Ended) => "stopped".to_string(),
+            Ok(Stopped::Pending) => {
+                "the stop was sent; the turn has not reported its end yet".to_string()
+            }
+            Ok(Stopped::Refused(reason)) => format!("the stop was refused: {reason}"),
+            Err(why) => return openai_error(stream, 502, &why),
+        },
+    };
+    let body = {
+        let mut e = Emitter::new(stream, streaming, &row.model_id);
+        let _ = e.content(&said);
+        e.conclude("stop")
+    };
+    if let Some(body) = body {
+        crate::browser::http::json(stream, 200, None, &body);
     }
-    if let Err(e) = live.client.interrupt(0, "librechat /stop") {
-        return openai_error(stream, 502, &format!("could not send the interrupt: {e}"));
+}
+
+/// `POST /v1/sessions/{model}/interrupt`: the Stop button. `model` is what a chat addresses, the
+/// `<title>@<box>` id or the session id ([`resolve_exposed`]), and every token that may chat may
+/// call it. The answer waits for the turn to report its end, as long as STOP_PATIENCE.
+fn interrupt_route(stream: &mut TcpStream, server: &Server, label: &str, model: &str) {
+    let row = match resolve_exposed(server, model) {
+        Ok(Some(r)) => r,
+        Ok(None) => return openai_error(stream, 404, &no_session_said(model)),
+        Err(why) => return openai_error(stream, 500, &why),
+    };
+    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
+        Ok(l) => l,
+        Err(why) => return openai_error(stream, 502, &why),
+    };
+    let Some(turn_id) = live.running.clone() else {
+        live.detach();
+        return crate::browser::http::json(stream, 200, None, &json!({ "interrupting": false }));
+    };
+    let stopped = interrupt_turn(&mut live, "librechat stop button");
+    live.detach();
+    match stopped {
+        Ok(Stopped::Ended | Stopped::Pending) => crate::browser::http::json(
+            stream,
+            202,
+            None,
+            &json!({ "interrupting": true, "turn_id": turn_id }),
+        ),
+        Ok(Stopped::Refused(reason)) => api_error(
+            stream,
+            409,
+            "refused",
+            &format!("the daemon refused the interrupt: {reason}"),
+        ),
+        Err(why) => openai_error(stream, 502, &why),
     }
+}
+
+/// What became of an `Interrupt` sent to the session's running turn.
+enum Stopped {
+    /// The turn reported its end: `TurnInterrupted`, `TurnEnded` or `TurnFailed`.
+    Ended,
+    /// STOP_PATIENCE passed with no end reported: the interrupt is still on its way.
+    Pending,
+    /// The daemon refused the frame.
+    Refused(String),
+}
+
+/// The interrupt every stop goes through - a `/stop` chat message and the Stop button's
+/// `POST /v1/sessions/{model}/interrupt` - then the wait, as long as STOP_PATIENCE, for the turn
+/// to report its end. A client gone never reaches this: that is a detach, not an interrupt.
+fn interrupt_turn(live: &mut Live, reason: &str) -> Result<Stopped, String> {
+    live.client
+        .interrupt(0, reason)
+        .map_err(|e| format!("could not send the interrupt: {e}"))?;
     let deadline = Instant::now() + STOP_PATIENCE;
-    let mut stopped = false;
     loop {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            break;
+            return Ok(Stopped::Pending);
         }
         match live.rx.recv_timeout(left.min(HEARTBEAT)) {
             Ok(Inbound::Frame(ServerFrame::Event(env))) => {
@@ -3084,48 +3187,29 @@ fn stop_route(stream: &mut TcpStream, row: &Exposed, live: &mut Live, streaming:
                     rendered: 1,
                     filtered: 0,
                 });
-                match &env.event {
+                if matches!(
+                    &env.event,
                     SessionEvent::TurnInterrupted { .. }
-                    | SessionEvent::TurnEnded { .. }
-                    | SessionEvent::TurnFailed { .. } => {
-                        stopped = true;
-                        break;
-                    }
-                    _ => {}
+                        | SessionEvent::TurnEnded { .. }
+                        | SessionEvent::TurnFailed { .. }
+                ) {
+                    return Ok(Stopped::Ended);
                 }
             }
             Ok(Inbound::Frame(ServerFrame::Rejected { reason, .. })) => {
-                let body = {
-                    let mut e = Emitter::new(stream, streaming, &row.model_id);
-                    let _ = e.content(&format!("the stop was refused: {reason}"));
-                    e.conclude("stop")
-                };
-                if let Some(body) = body {
-                    crate::browser::http::json(stream, 200, None, &body);
-                }
-                return;
+                return Ok(Stopped::Refused(reason));
             }
             Ok(_) => {}
             Err(RecvTimeoutError::Timeout) => continue,
-            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Disconnected) => return Ok(Stopped::Pending),
         }
-    }
-    let body = {
-        let mut e = Emitter::new(stream, streaming, &row.model_id);
-        let _ = e.content(if stopped {
-            "stopped"
-        } else {
-            "the stop was sent; the turn has not reported its end yet"
-        });
-        e.conclude("stop")
-    };
-    if let Some(body) = body {
-        crate::browser::http::json(stream, 200, None, &body);
     }
 }
 
 enum FollowEnd {
     Ended,
+    /// The turn was interrupted while this stream followed it: the stream ends on `_Stopped._`.
+    Interrupted,
     Card,
     Failed(String),
     Timeout,
@@ -3415,7 +3499,8 @@ fn follow_turn(
                         return FollowEnd::Ended;
                     }
                     SessionEvent::TurnInterrupted { .. } => {
-                        return FollowEnd::Ended;
+                        flush_tool_lines(emitter, &calls, &finished, &mut emitted);
+                        return FollowEnd::Interrupted;
                     }
                     SessionEvent::TurnFailed { error, .. } => {
                         return FollowEnd::Failed(error.clone());

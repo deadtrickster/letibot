@@ -32,6 +32,10 @@ Rules the set pins:
 - `GET /v1/sessions`, `/v1/hosts` and `/v1/folders` are owner-only: a valid non-owner token is
   `403` `{"error":{"code":"not_owner",...}}`. A session the daemon does not hold is `stopped`
   and `live: false`; rows are newest activity first.
+- The Stop button is `POST /v1/sessions/<model>/interrupt`, open to every valid token: `202`
+  `{"interrupting":true,"turn_id":...}` when a turn was running, `200 {"interrupting":false}`
+  when idle, `404` for an unknown model. A completion following the interrupted turn ends on one
+  `_Stopped._` line; an aborted stream is still only a detach.
 
 ## Files
 
@@ -55,6 +59,10 @@ Rules the set pins:
 | `hosts.json` | `GET /v1/hosts` for an owner: `local` then every `hosts.toml` name. |
 | `folders.json` | `GET /v1/folders` for an owner: distinct workspace roots, newest first, at most 20. |
 | `sessions-403-not-owner.json` | `GET /v1/sessions` with a valid token not marked `owner`. |
+| `interrupt-202.json` | `POST /v1/sessions/<model>/interrupt` while a turn runs, with a non-owner token: the interrupt was sent and the turn reported its end. |
+| `interrupt-200-idle.json` | the same with no turn running, addressed by the session id. |
+| `interrupt-404.json` | the same for a model no exposed session answers to. |
+| `completion-interrupted.sse` | the completion following the turn when the interrupt arrived: the last content delta is `\n\n_Stopped._`, then `finish_reason: "stop"`, `[DONE]`. |
 
 ## Formats
 
@@ -79,6 +87,7 @@ Rules the set pins:
 | `<last_activity_ms>` | a session row's last activity in milliseconds |
 | `<llm>` | a session row's `llm`: its provider choice, else its model id - a session started on the box default carries that default, which differs between boxes |
 | `q-<req_id>`, `adj-<req_id>`, `relay-ask:<req_id>`, `seat-ask:<req_id>` | a card's id: a question's number is a sequence over the whole daemon, a relay's hash is its ask's |
+| `<turn_id>` | the turn an interrupt stopped: the daemon's id for it |
 
 ## Regenerate
 
