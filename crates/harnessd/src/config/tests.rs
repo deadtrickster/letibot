@@ -1360,6 +1360,62 @@ fn compose_for_seat_uses_the_session_model_name() {
     );
 }
 
+/// The one prompt line that says where the session works names the tree its TOOLS read. A session
+/// placed on another machine reads the checkout there, as its own tools spell it - never the placing
+/// box's path, which does not exist where its commands run. On this box the line is what it was.
+#[test]
+fn a_placed_session_is_told_where_its_tools_work_not_where_it_was_placed() {
+    use letibot_tools::builtins::task::Placement;
+    let here = "/home/dead/.cache/letibot/gc/lab2x1.home.khaprov.com/s-01abcdef/wt/par-wake";
+    let there = "/home/dead/letibot-remote/par-wake/01abcdef";
+    let line = |cfg: &Config| -> String {
+        cfg.system_late
+            .lines()
+            .find(|l| l.starts_with("Session `s-01abcdef` works in"))
+            .unwrap_or_else(|| panic!("no workspace line in:\n{}", cfg.system_late))
+            .to_string()
+    };
+
+    // This box: the workspace, and nothing else.
+    let mut cfg = Config::for_this_box(here);
+    cfg.session_id = "s-01abcdef".into();
+    cfg.compose_for_seat(&seat(), &SeatOverlay::default(), None);
+    assert_eq!(
+        line(&cfg),
+        format!("Session `s-01abcdef` works in `{here}`."),
+        "a session on this box is told its workspace, as before"
+    );
+
+    // Placed on a host: the checkout there, the host named, and the placing box's path in no line.
+    let mut cfg = Config::for_this_box(here);
+    cfg.session_id = "s-01abcdef".into();
+    cfg.placement = Placement::Remote("lab1x2".into());
+    cfg.tools_workspace = Some(there.into());
+    cfg.compose_for_seat(&seat(), &SeatOverlay::default(), None);
+    let said = line(&cfg);
+    assert!(
+        said.contains(&format!("`{there}`")) && said.contains("`lab1x2`"),
+        "{said}"
+    );
+    assert!(
+        !cfg.system_late.contains(here),
+        "the placing box's path is nowhere the model reads it back:\n{}",
+        cfg.system_late
+    );
+
+    // A VM placement on this box is also elsewhere: the guest's tree, named the same way.
+    let mut cfg = Config::for_this_box(here);
+    cfg.session_id = "s-01abcdef".into();
+    cfg.placement = Placement::Firecode;
+    cfg.tools_workspace = Some(there.into());
+    cfg.compose_for_seat(&seat(), &SeatOverlay::default(), None);
+    let said = line(&cfg);
+    assert!(
+        said.contains(&format!("`{there}`")) && said.contains("VM"),
+        "{said}"
+    );
+}
+
 /// The model row names the provider when there is one. The daemon's half of : the operator's
 /// turns went to deepseek while the head's header said `qwen-3.8-27b`, because the header prefers
 /// this row and falls back to `Hello`'s `wiring.model`.

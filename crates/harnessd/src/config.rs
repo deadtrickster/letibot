@@ -755,6 +755,10 @@ pub struct Config {
     /// scratch. The daemon's scratch root is not bound into the view, because job output lives
     /// there; set when the tools are placed, `None` for a seat with no boundary.
     pub session_scratch: Option<std::path::PathBuf>,
+    /// Where this session's tools READ and run when that is not `workspace` as this box spells it: the
+    /// checkout on a host, or a guest's tree, in the backend's own spelling, set when the tools are
+    /// placed. The prompt's workspace line names this, or the model `cd`s where no directory is.
+    pub tools_workspace: Option<String>,
     /// Where a review's own checkout is made - `<temp>/letibot-review-clones` on the daemon, a
     /// fixture's own directory when it drives reviews. One tree per ATTEMPT, so a re-seat can never
     /// touch the tree its previous reviewer is reading. `None` in every other fixture.
@@ -2160,6 +2164,16 @@ impl Config {
     pub fn in_a_guest(&self) -> bool {
         self.placement.is_vm() || self.vm_attach.is_some()
     }
+
+    /// The clause that says where the tools run, for a session whose workspace line names their tree.
+    fn where_the_tools_run(&self) -> String {
+        match (self.in_a_guest(), self.placement.host()) {
+            (true, Some(host)) => format!(", inside a firecode VM on `{host}`"),
+            (true, None) => ", inside a firecode VM".to_string(),
+            (false, Some(host)) => format!(", on `{host}`"),
+            (false, None) => String::new(),
+        }
+    }
 }
 
 /// Which search provider `web_search` gets, when the operator has not said. A configured key is
@@ -2336,6 +2350,7 @@ impl Config {
             notes_home: None,
             notes_home_env: false,
             session_scratch: None,
+            tools_workspace: None,
             // `None` is the daemon's own `<temp>/letibot-review-clones`; a fixture that serves
             // reviews sets its own directory. See the field.
             review_clones: None,
@@ -2912,11 +2927,22 @@ impl Config {
             late.push(scratch);
         }
         if !self.workspace.as_os_str().is_empty() {
-            late.push(format!(
-                "Session `{}` works in `{}`.",
-                self.session_id,
-                self.workspace.display()
-            ));
+            // The tree the TOOLS read, where they run: a session placed elsewhere is told the path that
+            // exists there, never the placing box's.
+            late.push(match self.tools_workspace.as_deref() {
+                Some(there) => format!(
+                    "Session `{}` works in `{}`{}: every tool call of this session runs there and reads \
+                     that tree, so spell paths relative to it.",
+                    self.session_id,
+                    there,
+                    self.where_the_tools_run()
+                ),
+                None => format!(
+                    "Session `{}` works in `{}`.",
+                    self.session_id,
+                    self.workspace.display()
+                ),
+            });
         }
         if let Some(notes) = late_notes.filter(|n| !n.trim().is_empty()) {
             late.push(notes.to_string());

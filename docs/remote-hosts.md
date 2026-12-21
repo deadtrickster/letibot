@@ -142,6 +142,39 @@ The mirror is made by one placement and the bundle belongs to one: the mirror st
 `incoming-<pid>-<counter>-<short>.bundle` - a shared name hands a placement that loses the race a checkout of
 somebody else's commit, silently.
 
+### One tree, three spellings
+
+| spelling | who uses it |
+|---|---|
+| the placing box's workspace | the daemon: the store row, `leticode_start`'s `worktree`, the branch that comes home |
+| the checkout on the host | every read, write, listing and `git fetch`, and every command's `cd` |
+| the fixed name, on a `stable_paths` host | the session's own tools inside the view |
+
+A relative path has always meant the last of these, else the one before it. An absolute path is the host's
+filesystem, whichever spelling it carries - and the first is what a model is TOLD by the box that placed
+the session. A first turn that took it literally ran `cd <the placing box's worktree>` on the host.
+
+* **The prompt names the tree the tools read**, and the machine:
+
+      Session `s-…` works in `/home/dead/letibot-remote/par-wake/14351059`, on `lab1x2`: every tool call of
+      this session runs there and reads that tree, so spell paths relative to it.
+
+  That is `Config::tools_workspace`, set when the tools are placed.
+* **A path under the placing box's spelling means the checkout.** `SshBackend::spelled_here` is told that
+  workspace once, in both its names where one directory is reached through two (`lab2x1.h.khaprov.com` ->
+  `.home.`), and a `cwd`, `read`, `write`, `list` or `stat` under it is translated before the call leaves.
+  It is not one of the gate's owned roots: those name directories that exist on the host, and a directory
+  of that name there is the host's own tree.
+* **A command's own words are never rewritten.** `cd <the placing box's path> && …` runs as spelled and
+  fails as spelled.
+
+The ordering needs none of this. The daemon binds its socket *before* it opens its first session, which is
+where the placement happens, so `leticode_start` queues model, mode and brief while the checkout is still
+being made - and nothing of the session runs until the harness exists. When the checkout cannot be made the
+open fails, and the daemon's goodbye to a head on that socket carries the placement's own refusal, step by
+step (`Hub::close_saying`), not `daemon shutting down`. `crates/harnessd/tests/remote_first_turn.rs` holds a
+fake host at the checkout step and pins both.
+
 ## Jobs and processes
 
 A command is `ssh host 'cd <worktree> && bash -lc …'`. A background job runs remotely under `setsid`, with a

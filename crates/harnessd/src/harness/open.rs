@@ -1646,7 +1646,10 @@ impl Harness {
             // The spawn's stop rides the connection: a child killed while its checkout is being
             // sent stops at the next step rather than after the whole placement (R519).
             let sb = letibot_tools::remote::SshBackend::place_until(&spec, cfg.stop.clone())
-                .map_err(|e| HarnessError::Setup(e.to_string()))?;
+                .map_err(|e| HarnessError::Setup(e.to_string()))?
+                // The workspace as this box spells it is the same tree: the prompt and a brief name
+                // it, and a tool call under it is read as the checkout.
+                .spelled_here(&cfg.workspace);
             // A stalled host call is on the head while it stalls, not only when it fails.
             {
                 let hub = hub.clone();
@@ -2517,6 +2520,13 @@ impl Harness {
             whole_host: backend_whole_host,
             mcp_spawn,
         } = Self::place_the_tools(&mut cfg, &hub, &session_registry)?;
+        // What the model is told about where it works, and what a path means to its tools: the tree as
+        // it is spelled there, whenever the tools run elsewhere. On this box the workspace itself.
+        cfg.tools_workspace = if cfg.in_a_guest() || cfg.placement.host().is_some() {
+            surroundings.workspace.clone()
+        } else {
+            None
+        };
         // The owner's home on that machine is a holding of this owner, on that host: the row this
         // box marks `lost` when the host stops answering, and the one the plan shows. The host's
         // own reaper reads the `owner.json` the placement wrote beside it.

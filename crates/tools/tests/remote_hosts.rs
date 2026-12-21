@@ -414,6 +414,113 @@ fn a_command_runs_in_the_checkout_and_names_the_host() {
     );
 }
 
+/// A model spells its tree the way the box that PLACED the session told it - a `cwd`, an absolute
+/// `read` - and that path does not exist on the host. The backend is told the placing box's spelling
+/// once, and reads it as the checkout.
+#[test]
+fn a_path_spelled_the_way_the_placing_box_does_is_the_checkout() {
+    let rig = Rig::new("spelled-here");
+    let spec = rig.spec();
+    let b = SshBackend::place(&spec).expect("the placement is arranged");
+    let worktree = b.worktree_path().to_string();
+    // The workspace as the placing box has it: a package worktree under a box id that is one
+    // directory reached through two names. It is real HERE with a file of its own, so a read that
+    // reached it would show these bytes and not the checkout's.
+    let real = rig
+        .dir
+        .join("gc")
+        .join("box.home.example")
+        .join("s-01abcdef")
+        .join("wt");
+    std::fs::create_dir_all(real.join("par-wake")).expect("the package worktree");
+    std::fs::write(real.join("par-wake/README"), b"the placing box's copy\n").expect("a file");
+    let linked = rig.dir.join("gc").join("box.h.example");
+    std::os::unix::fs::symlink("box.home.example", &linked).expect("the other name");
+    let here = linked.join("s-01abcdef").join("wt").join("par-wake");
+    let b = b.spelled_here(&here);
+
+    // The workspace the tools answer with is still the checkout: the placement's own spelling is
+    // the one every relative path is joined to, and nothing moved it.
+    assert_eq!(b.workspace_path().as_deref(), Some(worktree.as_str()));
+    // And the placing box's spelling, under either name, is the same tree.
+    for said in [
+        here.display().to_string(),
+        real.join("par-wake").display().to_string(),
+    ] {
+        assert_eq!(
+            b.workdir(&said).expect("it is the session's own tree"),
+            worktree,
+            "`{said}`"
+        );
+        assert_eq!(
+            b.workdir(&format!("{said}/crates"))
+                .expect("a directory under it"),
+            format!("{worktree}/crates"),
+            "`{said}/crates`"
+        );
+        // The gate is NOT told this name: `workspace_aliases` are roots it treats as the session's own
+        // work, and a directory of this name on the host is the host's tree. Command words are never
+        // rewritten, so only the path arguments are translated.
+        assert!(
+            b.workspace_aliases().is_empty(),
+            "the placing box's spelling is not a root on the host: {:?}",
+            b.workspace_aliases()
+        );
+        // A read through that spelling reaches the checkout's file, not the copy on this box.
+        let read = b
+            .read(&format!("{said}/README"))
+            .expect("the checkout has the file");
+        assert_eq!(
+            String::from_utf8_lossy(&read),
+            "the first commit\n",
+            "read through `{said}`"
+        );
+    }
+    // A command whose `cwd` is that spelling runs in the checkout.
+    let out = b
+        .run(&Command {
+            argv: vec!["pwd".into()],
+            cwd: here.display().to_string(),
+            env: Vec::new(),
+        })
+        .expect("it runs");
+    assert_eq!(out.exit, 0, "{}", String::from_utf8_lossy(&out.stdout));
+    assert_eq!(
+        Path::new(String::from_utf8_lossy(&out.stdout).trim()),
+        Path::new(&worktree),
+        "the cwd the far shell was given is the checkout, not the placing box's path"
+    );
+    // A path that merely SHARES a prefix with it is not the session's tree: `/gc/box` is not
+    // under `/gc/box.home.example`, and stays the remote's own path.
+    assert_eq!(
+        b.workdir(
+            linked
+                .join("s-01abcdee")
+                .join("wt")
+                .display()
+                .to_string()
+                .as_str()
+        )
+        .expect("it is a path"),
+        linked.join("s-01abcdee").join("wt").display().to_string(),
+        "another session's worktree is nobody's to translate"
+    );
+    // Nothing of the placing box's is in the checkout, so a write lands there and not here.
+    b.write(
+        &format!("{}/written-there", here.display()),
+        b"from the model\n",
+    )
+    .expect("the write lands");
+    assert!(
+        Path::new(&worktree).join("written-there").is_file(),
+        "the write went to the checkout"
+    );
+    assert!(
+        !real.join("par-wake/written-there").exists(),
+        "nothing was written on the placing box"
+    );
+}
+
 /// The fixture's secret: token-shaped, and nobody's token. Searched for verbatim in what the ssh of
 /// this box was handed, which is what `ps` shows here.
 const TOKEN: &str = "ghs_r130fixtureSECRETvalue0123456789";

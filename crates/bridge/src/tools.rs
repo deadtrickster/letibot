@@ -2352,9 +2352,11 @@ fn tools_run(placement: Option<&Placement>) -> String {
         ),
         _ => match placement.and_then(Placement::host) {
             Some(host) => format!(
-                "on `{host}`: this session's bash, read, write, edit and jobs run there; its \
-                 model, the store and the gate stay here. What it commits comes back as the \
-                 branch `remote/{host}/<short id>` when the session ends"
+                "on `{host}`: this session's bash, read, write, edit and jobs run there, in a \
+                 checkout of `worktree` on that machine — `worktree` is where the branch was cut and \
+                 where it comes home, not a path its tools can read; the session is told the \
+                 checkout's own path. Its model, the store and the gate stay here. What it commits \
+                 comes back as the branch `remote/{host}/<short id>` when the session ends"
             ),
             None => "on this box".to_string(),
         },
@@ -3592,6 +3594,9 @@ mod tests {
         let remote = tools_run(Some(&Placement::Remote("lab2x1".into())));
         assert!(remote.contains("on `lab2x1`"), "{remote}");
         assert!(remote.contains("stay here"), "{remote}");
+        // And that `worktree` is no path the tools can read: a caller that quoted it into the next
+        // brief had its package `cd` into it on the host, where it does not exist.
+        assert!(remote.contains("not a path its tools can read"), "{remote}");
         assert_eq!(tools_run(Some(&Placement::Host)), "on this box");
         let vm = tools_run(Some(&Placement::Firecode));
         assert!(vm.contains("inside a firecode VM"), "{vm}");

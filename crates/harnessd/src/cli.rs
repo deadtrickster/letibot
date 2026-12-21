@@ -2117,17 +2117,15 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             Ok(s) => s,
             Err(e) => {
                 let why = boot.failed(e.to_string());
-                // And a head on its way to this socket is owed the reason rather than the fact:
-                // this daemon was started for a session another live process holds, and the
-                // sentence names that process, its folder and the command that opens it there.
-                // Said before the shutdown, because the hub's goodbye is what the head reads.
-                if let Some(held) = store_at
+                // A head on its way to this socket is owed the reason rather than the fact: the socket
+                // is bound before the session opens, so a brief can already be queued behind an open
+                // that failed. Said before the shutdown, which is the goodbye the head reads.
+                let held = store_at
                     .as_ref()
                     .and_then(|at| at.open_existing().ok())
-                    .and_then(|s| crate::writer::held_elsewhere(&s, &session_id))
-                    && let Some(hub) = registry.get(&session_id)
-                {
-                    hub.close_saying(held);
+                    .and_then(|s| crate::writer::held_elsewhere(&s, &session_id));
+                if let Some(hub) = registry.get(&session_id) {
+                    hub.close_saying(held.unwrap_or_else(|| e.to_string()));
                 }
                 daemon.shutdown();
                 // A start that failed is a stop too: the next daemon reads it as one, not a crash.

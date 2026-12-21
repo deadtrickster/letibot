@@ -4306,6 +4306,9 @@ pub struct SshBackend {
     /// found nothing. A second close reports what the first found rather than a machine it has
     /// already emptied.
     swept: Mutex<Option<String>>,
+    /// The session's workspace as the PLACING box spells it, and its other name where a symlink is one:
+    /// the model is told that path, so a tool call under it means the checkout. See `spelled_here`.
+    spelled_here: Vec<String>,
     /// The compile cache's server this session started inside its own view, when it needed one of
     /// its own: the close is the only thing that ends it, because nothing else knows the port.
     cache_server: Option<CacheServer>,
@@ -4978,6 +4981,7 @@ impl SshBackend {
             brought_back: Mutex::new(None),
             swept: Mutex::new(None),
             cache_server,
+            spelled_here: Vec::new(),
         };
         // What is running here is a session's work until somebody ends it, and the daemon's exit
         // closes no backend: the last act sweeps this list, and fetches what it holds, for exactly
@@ -5266,6 +5270,44 @@ impl SshBackend {
         &self.notes
     }
 
+    /// A path a tool is given under the placing box's spelling of the workspace means the checkout:
+    /// the prompt and a brief name that path, and on the host it does not exist. Both names of one
+    /// directory, so a symlinked box id reads the same. Command words are never rewritten.
+    pub fn spelled_here(mut self, workspace: &std::path::Path) -> Self {
+        self.spelled_here = Self::names_of(workspace);
+        self
+    }
+
+    /// One directory's names on the placing box: as given, and resolved where that is a second.
+    /// A root is nobody's workspace: every path on the box would be under it.
+    fn names_of(workspace: &std::path::Path) -> Vec<String> {
+        let given = workspace.display().to_string();
+        let given = given.trim_end_matches('/').to_string();
+        if given.len() < 2 {
+            return Vec::new();
+        }
+        let mut names = vec![given];
+        if let Ok(real) = std::fs::canonicalize(workspace) {
+            let real = real.display().to_string().trim_end_matches('/').to_string();
+            if real.len() >= 2 && !names.contains(&real) {
+                names.push(real);
+            }
+        }
+        names
+    }
+
+    /// The same path in the host's spelling: a path under a name the placing box gives the workspace
+    /// is the checkout, and every other path is handed on as it came.
+    fn spelled_there(&self, path: &str) -> String {
+        let p = path.trim_end_matches('/');
+        for here in &self.spelled_here {
+            if let Some(rest) = below(p, here) {
+                return join(&self.worktree, rest);
+            }
+        }
+        path.to_string()
+    }
+
     /// Is this path in the view at all: the question a command's own sandbox answers, asked of a
     /// path the session's own tools spell. `Ok(abs)` when there is no view or the path is inside it,
     /// [`BackendError::Outside`] when not - which is how the never-write list holds on a path this
@@ -5282,10 +5324,11 @@ impl SshBackend {
     /// every read, write, listing and stat - has to be given, because a fixed name means nothing to
     /// the host. Refused the same way [`Self::in_view`] refuses it.
     fn on_the_host(&self, path: &str) -> Result<String, BackendError> {
+        let path = self.spelled_there(path);
         let real = self
             .stable
             .as_ref()
-            .map_or_else(|| self.as_the_session_says(path), |s| s.on_the_host(path));
+            .map_or_else(|| self.abs(&path), |s| s.on_the_host(&path));
         match &self.view {
             Some(v) if v.outside(std::path::Path::new(&real)) => Err(BackendError::Outside(real)),
             _ => Ok(real),
@@ -5295,9 +5338,10 @@ impl SshBackend {
     /// A path as this session's own commands must spell it, which is what a `cwd` and a job's
     /// launcher are handed. On a host that rebinds its tree, that is the fixed name.
     fn as_the_session_says(&self, path: &str) -> String {
+        let path = self.spelled_there(path);
         match &self.stable {
-            Some(s) => s.for_a_command(path),
-            None => self.abs(path),
+            Some(s) => s.for_a_command(&path),
+            None => self.abs(&path),
         }
     }
 
