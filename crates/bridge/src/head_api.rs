@@ -2049,10 +2049,15 @@ fn handle(stream: &mut TcpStream, server: &Server) {
     }
     match (req.method.as_str(), path) {
         ("GET", PATH_MODELS) => models_route(stream, server),
+        ("GET", PATH_SESSIONS) => sessions_route(stream, server, &req.path),
+        ("GET", PATH_HOSTS) => hosts_route(stream),
+        ("GET", PATH_FOLDERS) => folders_route(stream, server),
         ("GET", PATH_CARDS) => cards_route(stream, server, &req.path),
         ("POST", PATH_CARDS_ANSWER) => cards_answer_route(stream, server, &label, &req.body),
         ("POST", PATH_CHAT) => chat_route(stream, server, &label, &req.body),
-        (_, PATH_MODELS | PATH_CARDS) => openai_error(stream, 405, "wrong method"),
+        (_, PATH_MODELS | PATH_CARDS | PATH_SESSIONS | PATH_HOSTS | PATH_FOLDERS) => {
+            openai_error(stream, 405, "wrong method")
+        }
         (_, PATH_CHAT | PATH_CARDS_ANSWER) => openai_error(stream, 405, "wrong method"),
         _ => openai_error(stream, 404, &format!("no route {}", req.path)),
     }
@@ -2379,6 +2384,39 @@ fn models_route(stream: &mut TcpStream, server: &Server) {
             );
         }
         Err(why) => openai_error(stream, 500, &why),
+    }
+}
+
+fn sessions_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
+    let archived = query_param(path_and_query, "archived").is_some_and(|v| v == "1");
+    match crate::fleet::head_rows(
+        &server.store,
+        &server.rundir,
+        &server.host,
+        archived,
+        crate::fleet::ATTACH_TIMEOUT,
+    ) {
+        Ok(rows) => {
+            let sessions: Vec<Value> = rows.iter().map(|r| r.to_json()).collect();
+            crate::browser::http::json(stream, 200, None, &json!({ "sessions": sessions }));
+        }
+        Err(why) => api_error(stream, 500, "store_unreadable", &why),
+    }
+}
+
+fn hosts_route(stream: &mut TcpStream) {
+    let hosts = letibot_tools::remote::Hosts::load();
+    let mut names = vec!["local".to_string()];
+    names.extend(hosts.names());
+    crate::browser::http::json(stream, 200, None, &json!({ "hosts": names }));
+}
+
+fn folders_route(stream: &mut TcpStream, server: &Server) {
+    match crate::fleet::recent_folders(&server.store) {
+        Ok(folders) => {
+            crate::browser::http::json(stream, 200, None, &json!({ "folders": folders }));
+        }
+        Err(why) => api_error(stream, 500, "store_unreadable", &why),
     }
 }
 

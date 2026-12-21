@@ -19,6 +19,8 @@ pub struct Volatile {
     /// The session's display title right now (its model id without `@box`): the first prompt's
     /// slug, and a titling change is not part of this contract. Empty: nothing is masked.
     pub title: String,
+    /// The workspace path of the session rows and folders: a temp dir per test.
+    pub workspace: String,
 }
 
 /// The placeholders, as the mock reads them.
@@ -31,6 +33,8 @@ pub const MODEL_ID: &str = "<model_id>";
 pub const ID: &str = "<id>";
 pub const CREATED: &str = "<created>";
 pub const CREATED_MS: &str = "<created_ms>";
+pub const LAST_ACTIVITY_MS: &str = "<last_activity_ms>";
+pub const WORKSPACE: &str = "<workspace>";
 /// A card's id keeps its kind's prefix (`q-`, `adj-`, `relay-ask:`, `seat-ask:`) and loses the
 /// rest: a question's number is a sequence over the whole daemon, a relay's hash its ask's.
 pub const REQ_ID: &str = "<req_id>";
@@ -43,6 +47,9 @@ fn dir() -> PathBuf {
 /// A keepalive comment is dropped: it comes on a timer, not from the contract.
 pub fn normalise(text: &str, v: &Volatile) -> String {
     let mut s = text.replace(v.session.as_str(), SESSION);
+    if !v.workspace.is_empty() {
+        s = s.replace(v.workspace.as_str(), WORKSPACE);
+    }
     s = mask_strings_ending_with(&s, "@testbox", MODEL);
     s = map_json_string(&s, "model_id", |_| Some(MODEL_ID.to_string()));
     if !v.title.is_empty() {
@@ -55,6 +62,12 @@ pub fn normalise(text: &str, v: &Volatile) -> String {
     s = mask_runs(&s, "\"chatcmpl-", |c| c.is_ascii_hexdigit(), ID);
     s = mask_runs(&s, "\"created\":", |c| c.is_ascii_digit(), CREATED);
     s = mask_runs(&s, "\"created_ms\":", |c| c.is_ascii_digit(), CREATED_MS);
+    s = mask_runs(
+        &s,
+        "\"last_activity_ms\":",
+        |c| c.is_ascii_digit(),
+        LAST_ACTIVITY_MS,
+    );
     s.replace(": keepalive\n\n", "")
 }
 

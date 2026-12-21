@@ -1,7 +1,7 @@
 //! Every package session on this box, from any daemon: the sessions come from the shared store,
 //! the live state from each folder's own daemon. Nothing here starts a daemon.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -10,6 +10,8 @@ use letibot_sessionlog::client::HeadClient;
 use letibot_sessionlog::protocol::{Caps, PromptDelivery, ServerFrame};
 use letibot_sessionlog::registry::SessionBrief;
 use letibot_sessionlog::{Fleet, FleetRow, FleetState, SessionOrigin};
+use letibot_tools::builtins::task::Placement;
+use serde_json::{Value, json};
 
 use crate::daemon::{is_up, key, rundir, socket_in};
 
@@ -140,6 +142,153 @@ pub fn scan_in(
         mine: operators,
         unlisted,
     })
+}
+
+/// One row of `GET /v1/sessions`, as LibreChat's picker reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadRow {
+    pub id: String,
+    pub title: String,
+    pub model_id: String,
+    pub llm: String,
+    pub workspace: String,
+    pub host: String,
+    pub state: &'static str,
+    pub live: bool,
+    pub remote_control: bool,
+    pub last_activity_ms: i64,
+    pub open_cards: usize,
+}
+
+impl HeadRow {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "title": self.title,
+            "model_id": self.model_id,
+            "llm": self.llm,
+            "workspace": self.workspace,
+            "host": self.host,
+            "state": self.state,
+            "live": self.live,
+            "remote_control": self.remote_control,
+            "last_activity_ms": self.last_activity_ms,
+            "open_cards": self.open_cards,
+        })
+    }
+}
+
+/// Every top-level session of this box the store knows, newest activity first: live rows get the
+/// daemon's state and open card count, stored rows the daemon does not hold are `stopped`.
+pub fn head_rows(
+    store_path: &Path,
+    rundir: &Path,
+    box_host: &str,
+    archived: bool,
+    timeout: Duration,
+) -> Result<Vec<HeadRow>, String> {
+    if !crate::store::exists(store_path) {
+        return Ok(Vec::new());
+    }
+    let store = crate::store::open_read(store_path, "session", None).map_err(|e| e.to_string())?;
+    let rows = store
+        .list_sessions_archived(if archived {
+            letibot_tokencore::store::Archived::Any
+        } else {
+            letibot_tokencore::store::Archived::No
+        })
+        .map_err(|e| e.to_string())?;
+    let remote: std::collections::HashSet<String> = store
+        .remote_control_sessions()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    let mut by_ws: BTreeMap<String, Vec<letibot_tokencore::store::StoredSession>> = BTreeMap::new();
+    for s in rows {
+        if s.parent_session_id.is_some() {
+            continue;
+        }
+        by_ws.entry(s.workspace_root.clone()).or_default().push(s);
+    }
+    let mut out = Vec::new();
+    for (workspace, members) in by_ws {
+        let socket = socket_in(rundir, &key(Path::new(&workspace)));
+        let host = letibot_sessionlog::placement::read(&socket)
+            .and_then(|s| Placement::parse(&s).ok())
+            .and_then(|p| p.host().map(str::to_string))
+            .unwrap_or_else(|| "local".to_string());
+        let live: HashMap<String, SessionBrief> = if is_up(&socket) {
+            briefs(&socket, "", timeout)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|b| b.live)
+                .map(|b| (b.session_id.clone(), b))
+                .collect()
+        } else {
+            HashMap::new()
+        };
+        for s in members {
+            let brief = live.get(&s.id);
+            let (state, open_cards) = match brief {
+                Some(b) if b.waits_on_operator > 0 || !b.pending.is_empty() => {
+                    ("asking", b.pending.len())
+                }
+                Some(b) if b.status.running => ("running", b.pending.len()),
+                Some(b) => ("idle", b.pending.len()),
+                None => ("stopped", 0),
+            };
+            let title = s.title.clone().unwrap_or_default();
+            let name = if title.trim().is_empty() {
+                letibot_sessionlog::registry::short_id(&s.id)
+            } else {
+                title.trim().to_string()
+            };
+            out.push(HeadRow {
+                id: s.id.clone(),
+                title,
+                model_id: format!("{name}@{box_host}"),
+                llm: s
+                    .provider_choice
+                    .clone()
+                    .filter(|p| !p.trim().is_empty())
+                    .unwrap_or_else(|| s.model_id.clone()),
+                workspace: workspace.clone(),
+                host: host.clone(),
+                state,
+                live: brief.is_some(),
+                remote_control: remote.contains(&s.id),
+                last_activity_ms: s.last_activity_ms,
+                open_cards,
+            });
+        }
+    }
+    out.sort_by(|a, b| {
+        b.last_activity_ms
+            .cmp(&a.last_activity_ms)
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    Ok(out)
+}
+
+/// The distinct workspace roots of recent sessions, newest activity first, at most 20.
+pub fn recent_folders(store_path: &Path) -> Result<Vec<String>, String> {
+    if !crate::store::exists(store_path) {
+        return Ok(Vec::new());
+    }
+    let store = crate::store::open_read(store_path, "session", None).map_err(|e| e.to_string())?;
+    let mut rows = store.list_sessions().map_err(|e| e.to_string())?;
+    rows.sort_by_key(|s| std::cmp::Reverse(s.last_activity_ms));
+    let mut out: Vec<String> = Vec::new();
+    for s in rows {
+        if !out.iter().any(|w| w == &s.workspace_root) {
+            out.push(s.workspace_root.clone());
+        }
+        if out.len() == 20 {
+            break;
+        }
+    }
+    Ok(out)
 }
 
 /// What the daemon at `socket` says it holds, from the `Hello` of one attach to `session`.

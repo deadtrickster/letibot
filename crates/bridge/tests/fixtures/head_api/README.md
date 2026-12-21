@@ -15,6 +15,9 @@ Rules the set pins:
 - `GET /v1/cards` lists both kinds. `POST /v1/cards/answer` answers both, by the card's `req_id`.
 - The notify push carries both, the card and its resolution, with the same `owner`/`seat`.
 - A chat message answers nothing.
+- `GET /v1/sessions`, `/v1/hosts` and `/v1/folders` are owner-only: a valid non-owner token is
+  `403` `{"error":{"code":"not_owner",...}}`. A session the daemon does not hold is `stopped`
+  and `live: false`; rows are newest activity first.
 
 ## Files
 
@@ -30,6 +33,10 @@ Rules the set pins:
 | `notify-card.json` | the POST body to `/api/letibot/notify` when an own card is raised with no completion attached. |
 | `notify-board-card.json` | the same for a board question relayed onto the session. |
 | `notify-resolved.json` | the POST body when an own card is answered at a terminal head. |
+| `sessions-list.json` | `GET /v1/sessions` for an owner with one live session and one stored session the daemon does not hold. |
+| `hosts.json` | `GET /v1/hosts` for an owner: `local` then every `hosts.toml` name. |
+| `folders.json` | `GET /v1/folders` for an owner: distinct workspace roots, newest first, at most 20. |
+| `sessions-403-not-owner.json` | `GET /v1/sessions` with a valid token not marked `owner`. |
 
 ## Formats
 
@@ -50,6 +57,8 @@ Rules the set pins:
 | `<model_id>` | the session's current model id in a push |
 | `<title>` | the session's display title in a push |
 | `<session>` | the session id |
+| `<workspace>` | a session's workspace root, and the same path in a folder list |
+| `<last_activity_ms>` | a session row's last activity in milliseconds |
 | `q-<req_id>`, `adj-<req_id>`, `relay-ask:<req_id>`, `seat-ask:<req_id>` | a card's id: a question's number is a sequence over the whole daemon, a relay's hash is its ask's |
 
 ## Regenerate

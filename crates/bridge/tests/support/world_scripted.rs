@@ -330,6 +330,16 @@ impl World {
             ),
         )
         .expect("providers.toml");
+        let hosts = root.join("config/letibot/hosts.toml");
+        std::fs::write(
+            &hosts,
+            "[host.lab2x1]\nhostname = \"lab2x1\"\n\n[host.lab3x1]\nhostname = \"lab3x1\"\n",
+        )
+        .expect("hosts.toml");
+        // SAFETY: tests in this binary hold one lock and this runs before any thread reads env.
+        unsafe {
+            std::env::set_var("LETIBOT_HOSTS", &hosts);
+        }
         let rundir = root.join("run/letibot");
         let socket = rundir.join(format!("{}.sock", letibot_bridge::daemon::key(&worktree)));
         let store_path = root.join("sessions.db");

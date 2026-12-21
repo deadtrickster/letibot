@@ -346,10 +346,92 @@ fn a_non_owner_token_is_403_not_owner_on_the_session_routes() {
     let _env = lock_env();
     let world = World::start("own", vec![Script::Text("ok".into())]);
     let addr = start_server(&world);
-    let (status, body) = call(addr, "GET", "/v1/sessions", Some(TOKEN_B), None);
-    assert_eq!(status, 403, "{body}");
+    for path in ["/v1/sessions", "/v1/hosts", "/v1/folders"] {
+        let (status, body) = call(addr, "GET", path, Some(TOKEN_B), None);
+        assert_eq!(status, 403, "{path}: {body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["error"]["code"], "not_owner", "{path}: {body}");
+        if path == "/v1/sessions" {
+            assert_golden(
+                "sessions-403-not-owner.json",
+                &normalise(&reply(status, &body), &volatile(&world)),
+            );
+        }
+    }
+}
+
+#[test]
+fn the_sessions_list_shows_a_stopped_session_and_the_live_one() {
+    let _env = lock_env();
+    let world = World::start("lst", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let stopped = "s-head-stopped";
+    let store = Store::open(&world.store_path).expect("the store");
+    store
+        .put_session(&SessionRecord {
+            id: stopped.into(),
+            title: Some("stopped one".into()),
+            model_id: "glm".into(),
+            dialect_sha: String::new(),
+            workspace_root: world.worktree(),
+            owner: "operator".into(),
+            approvers: Vec::new(),
+            role: None,
+            parent_session_id: None,
+        })
+        .expect("a stopped stored session");
+    let addr = start_server(&world);
+    let (status, body) = call(addr, "GET", "/v1/sessions", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
     let v: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(v["error"]["code"], "not_owner", "{body}");
+    let sessions = v["sessions"].as_array().unwrap();
+    let stopped_row = sessions
+        .iter()
+        .find(|r| r["id"] == stopped)
+        .expect("the stopped row");
+    assert_eq!(stopped_row["state"], "stopped", "{body}");
+    assert_eq!(stopped_row["live"], false, "{body}");
+    assert_eq!(stopped_row["open_cards"], 0, "{body}");
+    assert_eq!(stopped_row["title"], "stopped one", "{body}");
+    assert_eq!(stopped_row["llm"], "glm", "{body}");
+    assert_eq!(stopped_row["host"], "local", "{body}");
+    assert_eq!(stopped_row["workspace"], world.worktree(), "{body}");
+    assert_eq!(stopped_row["remote_control"], false, "{body}");
+    let live_row = sessions
+        .iter()
+        .find(|r| r["id"] == world.session.as_str())
+        .expect("the live row");
+    assert_eq!(live_row["live"], true, "{body}");
+    assert_eq!(live_row["remote_control"], true, "{body}");
+    assert_eq!(live_row["state"], "idle", "{body}");
+    assert_golden(
+        "sessions-list.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+}
+
+#[test]
+fn hosts_and_folders_are_listed_for_an_owner() {
+    let _env = lock_env();
+    let world = World::start("hf", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let (status, body) = call(addr, "GET", "/v1/hosts", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["hosts"], json!(["local", "lab2x1", "lab3x1"]), "{body}");
+    assert_golden(
+        "hosts.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+    let (status, body) = call(addr, "GET", "/v1/folders", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["folders"], json!([world.worktree()]), "{body}");
+    assert_golden(
+        "folders.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
 }
 
 #[test]
@@ -1291,6 +1373,7 @@ fn volatile(world: &World) -> Volatile {
     Volatile {
         session: world.session.clone(),
         title: String::new(),
+        workspace: world.worktree(),
     }
 }
 
@@ -1302,6 +1385,7 @@ fn volatile_titled(world: &World) -> Volatile {
             .next()
             .unwrap_or_default()
             .to_string(),
+        workspace: world.worktree(),
     }
 }
 
