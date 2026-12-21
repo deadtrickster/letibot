@@ -1,0 +1,2 @@
+HTTP/1.1 400
+{"error":{"code":"verb_not_allowed","message":"`/login` is the operator's own command, not one a chat may run; `GET /v1/sessions/<model>/verbs` lists the ones a chat may run"}}

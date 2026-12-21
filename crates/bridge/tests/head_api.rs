@@ -450,6 +450,169 @@ fn hosts_and_folders_are_listed_for_an_owner() {
 }
 
 #[test]
+fn the_verb_routes_list_and_run_only_the_allowed_verbs() {
+    let _env = lock_env();
+    let world = World::start("verb", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let list = format!("/v1/sessions/{model}/verbs");
+    let run = format!("/v1/sessions/{model}/verb");
+
+    // Owner-only, like every route under /v1/sessions/.
+    let (status, body) = call(addr, "GET", &list, Some(TOKEN_B), None);
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["error"]["code"],
+        "not_owner"
+    );
+
+    let (status, body) = call(addr, "GET", &list, Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let verbs: Vec<&str> = v["verbs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["verb"].as_str().unwrap())
+        .collect();
+    assert_eq!(verbs.first(), Some(&"compact"), "{body}");
+    for (verb, args) in [
+        ("models", "[NAME"),
+        ("effort", "[off|low"),
+        ("remote-control", "[on|off|status]"),
+    ] {
+        let row = v["verbs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["verb"] == verb)
+            .unwrap_or_else(|| panic!("{verb} is listed: {body}"));
+        assert!(
+            row["args"].as_str().unwrap().starts_with(args),
+            "{verb}: {row}"
+        );
+        assert!(!row["about"].as_str().unwrap().is_empty(), "{verb}: {row}");
+    }
+    for absent in [
+        "login",
+        "logout",
+        "gate",
+        "supervise",
+        "shadow",
+        "log-level",
+        "restart",
+    ] {
+        assert!(!verbs.contains(&absent), "{absent} is not listed: {body}");
+    }
+    assert_golden(
+        "verbs.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+
+    // A daemon verb: the daemon's own reply, whole.
+    let (status, body) = call(
+        addr,
+        "POST",
+        &run,
+        Some(TOKEN_A),
+        Some(r#"{"line":"/effort"}"#),
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["verb"], "effort", "{body}");
+    assert_eq!(v["ok"], true, "{body}");
+    assert!(v["text"].as_str().unwrap().contains("effort"), "{body}");
+    assert_golden(
+        "verb-200-effort.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+
+    // `/compact` is the head's own verb: the TUI's keystroke sends `CompactSession`, and the
+    // daemon has no slash reply for it, so head-api answers with what it asked for.
+    let (status, body) = call(
+        addr,
+        "POST",
+        &run,
+        Some(TOKEN_A),
+        Some(r#"{"line":"/compact"}"#),
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["verb"], "compact", "{body}");
+    assert_eq!(v["ok"], true, "{body}");
+    assert_golden(
+        "verb-200-compact.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+
+    // A person's verb: known to the daemon, not for a chat.
+    let (status, body) = call(
+        addr,
+        "POST",
+        &run,
+        Some(TOKEN_A),
+        Some(r#"{"line":"/login chat"}"#),
+    );
+    assert_eq!(status, 400, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], "verb_not_allowed", "{body}");
+    assert_golden(
+        "verb-400-not-allowed.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+    let (status, body) = call(
+        addr,
+        "POST",
+        &run,
+        Some(TOKEN_A),
+        Some(r#"{"line":"/restart"}"#),
+    );
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("launcher"), "{body}");
+
+    // A word nobody knows, and a line that is not a verb at all.
+    let (status, body) = call(
+        addr,
+        "POST",
+        &run,
+        Some(TOKEN_A),
+        Some(r#"{"line":"/frobnicate"}"#),
+    );
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["error"]["code"],
+        "unknown_verb"
+    );
+    let (status, body) = call(
+        addr,
+        "POST",
+        &run,
+        Some(TOKEN_A),
+        Some(r#"{"line":"compact"}"#),
+    );
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["error"]["code"],
+        "unknown_verb"
+    );
+
+    // Wrong method and an unknown model answer as the other routes do.
+    let (status, _) = call(addr, "POST", &list, Some(TOKEN_A), Some("{}"));
+    assert_eq!(status, 405);
+    let (status, body) = call(addr, "GET", &run, Some(TOKEN_A), None);
+    assert_eq!(status, 405, "{body}");
+    let (status, _) = call(
+        addr,
+        "POST",
+        "/v1/sessions/nobody@testbox/verb",
+        Some(TOKEN_A),
+        Some(r#"{"line":"/effort"}"#),
+    );
+    assert_eq!(status, 404);
+}
+
+#[test]
 fn exposed_drops_a_session_that_is_not_live_in_an_up_daemon() {
     let _env = lock_env();
     let world = World::start("exp", vec![Script::Text("ok".into())]);

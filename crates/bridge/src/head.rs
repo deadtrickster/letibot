@@ -528,7 +528,7 @@ pub struct SlashSaid {
 impl SlashSaid {
     /// Split the daemon's `detail` (`/<line>\n<the answer>`) into its two halves, with the verdict
     /// taken from the event's own code.
-    fn of(detail: &str, ok: bool) -> SlashSaid {
+    pub fn of(detail: &str, ok: bool) -> SlashSaid {
         let (echo, said) = detail.split_once('\n').unwrap_or((detail, ""));
         SlashSaid {
             line: echo.trim().trim_start_matches('/').to_string(),

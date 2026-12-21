@@ -36,6 +36,10 @@ Rules the set pins:
   `{"interrupting":true,"turn_id":...}` when a turn was running, `200 {"interrupting":false}`
   when idle, `404` for an unknown model. A completion following the interrupted turn ends on one
   `_Stopped._` line; an aborted stream is still only a detach.
+- A verb is explicit, never parsed out of a chat message (R683): `GET /v1/sessions/{model}/verbs`
+  lists what a chat may run and `POST /v1/sessions/{model}/verb` runs one line of it, both
+  owner-only. The daemon's own reply comes back as `text`; a verb it knows and a chat may not run
+  is `400 verb_not_allowed`, a word nobody knows `400 unknown_verb`.
 
 ## Files
 
@@ -63,6 +67,10 @@ Rules the set pins:
 | `interrupt-200-idle.json` | the same with no turn running, addressed by the session id. |
 | `interrupt-404.json` | the same for a model no exposed session answers to. |
 | `completion-interrupted.sse` | the completion following the turn when the interrupt arrived: the last content delta is `\n\n_Stopped._`, then `finish_reason: "stop"`, `[DONE]`. |
+| `verbs.json` | `GET /v1/sessions/{model}/verbs` for an owner: the verbs a chat may run through the verb route, head-side ones first. |
+| `verb-200-compact.json` | `POST /v1/sessions/{model}/verb` with `{"line":"/compact"}`: head-api's own verb, answered with what it asked the daemon for. |
+| `verb-200-effort.json` | `POST /v1/sessions/{model}/verb` with `{"line":"/effort"}`: a daemon verb, the daemon's own reply relayed as `text`. |
+| `verb-400-not-allowed.json` | the same route with `{"line":"/login chat"}`: a verb the daemon knows and a chat may not run. |
 
 ## Formats
 

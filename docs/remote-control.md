@@ -181,6 +181,20 @@ completion stream following the interrupted turn ends with one last `delta.conte
 `\n\n_Stopped._`, then `finish_reason: "stop"` and `data: [DONE]`. Aborting the HTTP stream is
 still only a detach - the turn carries on - so a client's Stop button has to call this route.
 
+### `GET /v1/sessions/{model}/verbs` and `POST /v1/sessions/{model}/verb`
+
+A verb is explicit, never parsed out of a chat message: a completion's text is always a prompt
+(R683), so `/compact` typed into LibreChat reaches the model as words. These two owner-only routes
+are the separate door. `GET …/verbs` lists the verbs a chat may run, each as
+`{"verb":"effort","args":"[off|low|medium|high|max]","about":"one line"}`; `POST …/verb`
+with `{"line":"/effort low"}` runs one and answers
+`{"verb":"effort","ok":true,"text":"<what the daemon answered>"}` (`ok:false` when the daemon
+refused the line, with its sentence). A verb the daemon knows but a chat may not run - `/login`,
+`/gate`, `/supervise`, anything that moves another seat - is `400 verb_not_allowed`; a word nobody
+knows is `400 unknown_verb`. `/restart` is not on the list: it ends in a new daemon process and
+needs the launcher. `/compact`, `/rename`, `/archive` and `/close` are answered here with the same
+frames the TUI's keystrokes send, because the daemon has no slash reply for them.
+
 ### Cards
 
 A permission or question card raised during the turn is streamed as a markdown block with

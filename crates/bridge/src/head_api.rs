@@ -38,6 +38,17 @@
 //!   there. The dock lists and answers both, the push carries both; a child's card and a peer's are
 //!   the TUI's alone.
 //!
+//! A verb is explicit, never parsed out of a chat message: a completion's text is always a prompt,
+//! so `/compact` typed into LibreChat reaches the model as words. The separate door is owner-only:
+//!
+//! * `GET /v1/sessions/{model}/verbs` lists the verbs a chat may run, each `{verb, args, about}`:
+//!   the ones this server answers itself with the TUI's own frames (`compact`, `rename`, `archive`,
+//!   `close`), then the daemon's (`tools::CHAT_VERBS`).
+//! * `POST /v1/sessions/{model}/verb` with `{"line":"/effort low"}` runs one: 200
+//!   `{verb, ok, text}`, `text` being the daemon's own reply and `ok` its verdict; 400
+//!   `verb_not_allowed` for a verb the daemon knows and a chat may not run (`/login`, `/gate`), and
+//!   for `/restart`, which needs the launcher; 400 `unknown_verb` for a word nobody knows.
+//!
 //! Auth is a bearer token file (0600) with one `<label> <token>` per line. The label is the
 //! source recorded on the head this request attaches as (`librechat:<label>`), and the words stay
 //! the operator's (`Voice::Operator`) - a LibreChat account is an operator's own head, not an
@@ -53,6 +64,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::head::SlashSaid;
+use crate::tools::{CHAT_HEAD_VERBS, CHAT_VERBS};
 use letibot_sessionlog::client::{HeadClient, Inbound, pump};
 use letibot_sessionlog::event::{
     Decider, DecisionOption, Envelope, OptionKind, SessionEvent, SubagentAsk,
@@ -75,6 +88,9 @@ pub const PATH_CARDS_ANSWER: &str = "/v1/cards/answer";
 pub const PATH_SESSIONS: &str = "/v1/sessions";
 pub const PATH_HOSTS: &str = "/v1/hosts";
 pub const PATH_FOLDERS: &str = "/v1/folders";
+/// The two verb routes, each `PATH_SESSIONS/<model id>/` + this tail.
+pub const SESSION_VERBS_TAIL: &str = "verbs";
+pub const SESSION_VERB_TAIL: &str = "verb";
 
 pub mod pair;
 
@@ -125,6 +141,8 @@ pub const FIRST_TOKEN_PATIENCE: Duration = Duration::from_secs(120);
 
 /// How long `/stop` waits for the turn's terminal event.
 pub const STOP_PATIENCE: Duration = Duration::from_secs(60);
+/// How long the verb route waits for the daemon's reply to a line before it says so.
+pub const VERB_PATIENCE: Duration = Duration::from_secs(30);
 
 /// One bearer token and the label that names its source.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2280,6 +2298,13 @@ fn handle(stream: &mut TcpStream, server: &Server) {
     if owner_path && !require_owner(stream, owner) {
         return;
     }
+    if let Some((model, tail)) = session_verb_path(path) {
+        return match (req.method.as_str(), tail) {
+            ("GET", SESSION_VERBS_TAIL) => verbs_route(stream, server, model),
+            ("POST", SESSION_VERB_TAIL) => verb_route(stream, server, &label, model, &req.body),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
+    }
     match (req.method.as_str(), path) {
         ("GET", PATH_MODELS) => models_route(stream, server),
         ("GET", PATH_SESSIONS) => sessions_route(stream, server, &req.path),
@@ -2650,6 +2675,318 @@ fn folders_route(stream: &mut TcpStream, server: &Server) {
             crate::browser::http::json(stream, 200, None, &json!({ "folders": folders }));
         }
         Err(why) => api_error(stream, 500, "store_unreadable", &why),
+    }
+}
+
+/// One verb as `GET /v1/sessions/{model}/verbs` lists it: its name, its arguments as a head types
+/// them, and one line on what it does.
+struct VerbDoc {
+    verb: &'static str,
+    args: &'static str,
+    about: &'static str,
+}
+
+/// The verbs a chat may run, in the order the list answers: head-api's own first, then the
+/// daemon's. Every name is on [`CHAT_HEAD_VERBS`] or [`CHAT_VERBS`] and nothing else is (pinned
+/// below, both ways).
+const VERB_DOCS: &[VerbDoc] = &[
+    VerbDoc {
+        verb: "compact",
+        args: "",
+        about: "one summary turn over the history replaces it; the summary streams on the session's \
+                 own log",
+    },
+    VerbDoc {
+        verb: "rename",
+        args: "TITLE",
+        about: "the session's title, as a picker's `/rename`",
+    },
+    VerbDoc {
+        verb: "archive",
+        args: "",
+        about: "the session out of sight, as a picker's `/archive`",
+    },
+    VerbDoc {
+        verb: "close",
+        args: "",
+        about: "the session's holds released, as a picker's `/close`",
+    },
+    VerbDoc {
+        verb: "retry",
+        args: "",
+        about: "the failed turn's last request again, as it was",
+    },
+    VerbDoc {
+        verb: "models",
+        args: "[NAME [turn-end|next-round|on-compaction|now]]",
+        about: "the models this box holds; with a name, this session moves to it",
+    },
+    VerbDoc {
+        verb: "effort",
+        args: "[off|low|medium|high|max]",
+        about: "this session's reasoning effort; bare reports it",
+    },
+    VerbDoc {
+        verb: "auto-compact",
+        args: "[on|status]",
+        about: "the compaction wall's controller; bare reports it",
+    },
+    VerbDoc {
+        verb: "clear",
+        args: "[what to do next]",
+        about: "a fresh conversation for the same session: the board, jobs and settings carry on, \
+                 the history does not",
+    },
+    VerbDoc {
+        verb: "fork",
+        args: "[N|ROW]",
+        about: "a new session that is this conversation up to message N; bare lists the messages",
+    },
+    VerbDoc {
+        verb: "note",
+        args: "accept [N] | decline [N]",
+        about: "the operator's answer to the shadow's note on a turn",
+    },
+    VerbDoc {
+        verb: "permissions",
+        args: "[revoke ID]",
+        about: "the grants kept for this session and its review queue",
+    },
+    VerbDoc {
+        verb: "subagents",
+        args: "[N|default]",
+        about: "how many subagents this session's tree runs at once; bare reports it",
+    },
+    VerbDoc {
+        verb: "tools",
+        args: "",
+        about: "what this conversation can call, and what it only looks like it can",
+    },
+    VerbDoc {
+        verb: "queue",
+        args: "/PATH VERB …",
+        about: "the merge queue of the repository at PATH; bare is this project's",
+    },
+    VerbDoc {
+        verb: "remote-control",
+        args: "[on|off|status]",
+        about: "whether this session is exposed to the head API; bare toggles it",
+    },
+];
+
+/// What `/compact` is told: the daemon answers it with a summary turn, never a slash reply.
+const COMPACT_ASKED: &str = "compacting this conversation: one summary turn over the history replaces \
+     it, and the summary streams on the session's own log";
+
+/// `PATH_SESSIONS/<model>/<tail>` for the two verb routes: the model id and the tail. Any other
+/// path under `/v1/sessions/` is `None`, and falls through to the 404.
+fn session_verb_path(path: &str) -> Option<(&str, &str)> {
+    let rest = path.strip_prefix(PATH_SESSIONS)?.strip_prefix('/')?;
+    let (model, tail) = rest.rsplit_once('/')?;
+    matches!(tail, SESSION_VERBS_TAIL | SESSION_VERB_TAIL).then_some((model, tail))
+}
+
+/// The session a verb route is addressed by, or the status and sentence the other routes answer
+/// for a model that is not exposed.
+fn addressed(server: &Server, model: &str) -> Result<Exposed, (u16, String)> {
+    match resolve_exposed(server, model) {
+        Ok(Some(row)) => Ok(row),
+        Ok(None) => Err((404, no_session_said(model))),
+        Err(why) => Err((500, why)),
+    }
+}
+
+/// `GET /v1/sessions/{model}/verbs`: what a chat may run on that session. The model is only
+/// checked to exist; the list is every session's.
+fn verbs_route(stream: &mut TcpStream, server: &Server, model: &str) {
+    if let Err((status, why)) = addressed(server, model) {
+        return openai_error(stream, status, &why);
+    }
+    let verbs: Vec<Value> = VERB_DOCS
+        .iter()
+        .map(|d| json!({ "verb": d.verb, "args": d.args, "about": d.about }))
+        .collect();
+    crate::browser::http::json(stream, 200, None, &json!({ "verbs": verbs }));
+}
+
+/// Whether `verb` is a chat's to run, and whose it is: `true` for one head-api answers itself,
+/// `false` for one the daemon answers. The error is the `(code, sentence)` for a verb that is not.
+fn verb_allowed(verb: &str) -> Result<bool, (&'static str, String)> {
+    if CHAT_VERBS.contains(&verb) {
+        return Ok(false);
+    }
+    if CHAT_HEAD_VERBS.contains(&verb) {
+        return Ok(true);
+    }
+    let list = "`GET /v1/sessions/<model>/verbs` lists the ones a chat may run";
+    if verb == "restart" {
+        return Err((
+            "verb_not_allowed",
+            format!(
+                "`/restart` ends this daemon and starts a new one, which needs the launcher; {list}"
+            ),
+        ));
+    }
+    if letibot_harnessd::slash::VERBS.contains(&verb) {
+        return Err((
+            "verb_not_allowed",
+            format!("`/{verb}` is the operator's own command, not one a chat may run; {list}"),
+        ));
+    }
+    Err((
+        "unknown_verb",
+        format!("`/{verb}` is not a verb the daemon or this server knows; {list}"),
+    ))
+}
+
+/// `POST /v1/sessions/{model}/verb` with `{"line":"/effort low"}`: one verb, asked for by name -
+/// never a guess about a chat message (R683). Everything decidable from the line is decided before
+/// the session is reached, so a refusal costs no attach.
+fn verb_route(stream: &mut TcpStream, server: &Server, label: &str, model: &str, body: &[u8]) {
+    let v = match json_body(body) {
+        Ok(v) => v,
+        Err(why) => return openai_error(stream, 400, &why),
+    };
+    let Some(line) = v.get("line").and_then(Value::as_str).map(str::trim) else {
+        return api_error(
+            stream,
+            400,
+            "no_line",
+            "`line` is required: the verb as a head types it, `/effort low`",
+        );
+    };
+    let Some(rest) = line
+        .strip_prefix('/')
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+    else {
+        return api_error(
+            stream,
+            400,
+            "unknown_verb",
+            &format!(
+                "`{line}` is not a verb: the line begins with `/` and a verb's name, `/effort low`"
+            ),
+        );
+    };
+    let (verb, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    let head_side = match verb_allowed(verb) {
+        Ok(head_side) => head_side,
+        Err((code, why)) => return api_error(stream, 400, code, &why),
+    };
+    if verb == "rename" && args.trim().is_empty() {
+        return api_error(
+            stream,
+            400,
+            "no_title",
+            "`/rename TITLE` takes the new title on the line",
+        );
+    }
+    let row = match addressed(server, model) {
+        Ok(row) => row,
+        Err((status, why)) => return openai_error(stream, status, &why),
+    };
+    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
+        Ok(l) => l,
+        Err(why) => return openai_error(stream, 502, &why),
+    };
+    let answer = if head_side {
+        head_verb(&mut live, &row, verb, args)
+    } else {
+        daemon_verb(&mut live, rest)
+    };
+    live.detach();
+    match answer {
+        Ok((ok, text)) => crate::browser::http::json(
+            stream,
+            200,
+            None,
+            &json!({ "verb": verb, "ok": ok, "text": text }),
+        ),
+        Err(why) => openai_error(stream, 502, &why),
+    }
+}
+
+/// The verbs head-api answers itself, each with the frame the TUI's keystroke sends. The daemon
+/// answers none of them with a slash reply, so `text` is this server's account of what it asked.
+fn head_verb(
+    live: &mut Live,
+    row: &Exposed,
+    verb: &str,
+    args: &str,
+) -> Result<(bool, String), String> {
+    let title = args.trim();
+    let said = match verb {
+        "compact" => live.client.compact(0).map(|_| COMPACT_ASKED.to_string()),
+        "rename" => live
+            .client
+            .rename_session(&row.session_id, title)
+            .map(|_| format!("the session is titled `{title}`")),
+        "archive" => live
+            .client
+            .archive_session(&row.session_id, "archived from the head API")
+            .map(|_| "the session is archived".to_string()),
+        "close" => {
+            let who = live.client.head_id().to_string();
+            live.client
+                .close_named(&row.session_id, &who, "closed from the head API")
+                .map(|_| "the session's holds are released".to_string())
+        }
+        other => {
+            return Err(format!(
+                "`/{other}` is not a verb this server answers itself"
+            ));
+        }
+    };
+    said.map(|text| (true, text))
+        .map_err(|e| format!("could not send the verb: {e}"))
+}
+
+/// Send a daemon verb through `Slash` - the door `leticode_send` opens for `/models` - and wait
+/// for THIS line's reply: a `slash`/`slash_refused` warning whose echo is the line. The verdict is
+/// the daemon's own, so a refusal comes back as `ok: false` with its sentence.
+fn daemon_verb(live: &mut Live, rest: &str) -> Result<(bool, String), String> {
+    live.client
+        .slash(0, rest)
+        .map_err(|e| format!("could not send the verb: {e}"))?;
+    let deadline = Instant::now() + VERB_PATIENCE;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(format!(
+                "the session did not answer `/{rest}` within {VERB_PATIENCE:?}: the verb was sent \
+                 once and may still apply"
+            ));
+        }
+        match live.rx.recv_timeout(left.min(HEARTBEAT)) {
+            Ok(Inbound::Frame(ServerFrame::Event(env))) => {
+                let _ = live.client.ack(Ack {
+                    seq: env.seq,
+                    rendered: 1,
+                    filtered: 0,
+                });
+                if let SessionEvent::Warning { code, detail, .. } = &env.event
+                    && let Some(ok) = letibot_sessionlog::slash_verdict(code)
+                {
+                    let said = SlashSaid::of(detail, ok);
+                    if said.line == rest {
+                        return Ok((ok, said.said));
+                    }
+                }
+            }
+            Ok(Inbound::Frame(ServerFrame::Rejected { reason, .. })) => {
+                return Err(format!("the daemon refused the verb frame: {reason}"));
+            }
+            Ok(Inbound::Frame(ServerFrame::Bye { reason, .. })) => {
+                return Err(format!("the daemon closed this connection: {reason}"));
+            }
+            Ok(_) => {}
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err("the head's event feed stopped".into());
+            }
+        }
     }
 }
 
@@ -3667,6 +4004,54 @@ pub fn run(options: Options) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The list a chat reads and the two allow-lists say the same names, head-api's own first.
+    #[test]
+    fn the_verb_list_is_the_two_allow_lists_and_nothing_else() {
+        let listed: Vec<&str> = VERB_DOCS.iter().map(|d| d.verb).collect();
+        let mut allowed: Vec<&str> = CHAT_HEAD_VERBS
+            .iter()
+            .copied()
+            .chain(CHAT_VERBS.iter().copied())
+            .collect();
+        allowed.sort_unstable();
+        let mut sorted = listed.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, allowed);
+        let mut own = listed[..CHAT_HEAD_VERBS.len()].to_vec();
+        own.sort_unstable();
+        assert_eq!(own, CHAT_HEAD_VERBS);
+        assert_eq!(listed.first(), Some(&"compact"));
+        for d in VERB_DOCS {
+            assert!(!d.about.is_empty() && !d.about.contains('\n'), "{}", d.verb);
+        }
+    }
+
+    /// A verb is the daemon's, head-api's own, or refused by name; any other path under the
+    /// sessions prefix is not a verb route.
+    #[test]
+    fn a_verb_is_the_daemon_s_head_api_s_or_refused_by_name() {
+        assert_eq!(verb_allowed("effort"), Ok(false));
+        assert_eq!(verb_allowed("compact"), Ok(true));
+        for (verb, code) in [
+            ("login", "verb_not_allowed"),
+            ("gate", "verb_not_allowed"),
+            ("restart", "verb_not_allowed"),
+            ("frobnicate", "unknown_verb"),
+        ] {
+            assert_eq!(verb_allowed(verb).unwrap_err().0, code, "{verb}");
+        }
+        assert_eq!(
+            session_verb_path("/v1/sessions/m@testbox/verbs"),
+            Some(("m@testbox", "verbs"))
+        );
+        assert_eq!(
+            session_verb_path("/v1/sessions/m@testbox/verb"),
+            Some(("m@testbox", "verb"))
+        );
+        assert_eq!(session_verb_path(PATH_SESSIONS), None);
+        assert_eq!(session_verb_path("/v1/sessions/m@testbox/other"), None);
+    }
 
     fn card(kind: &str) -> PendingCard {
         PendingCard {

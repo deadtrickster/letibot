@@ -1,0 +1,2 @@
+HTTP/1.1 200
+{"verb":"compact","ok":true,"text":"compacting this conversation: one summary turn over the history replaces it, and the summary streams on the session's own log"}

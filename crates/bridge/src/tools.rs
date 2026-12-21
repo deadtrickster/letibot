@@ -2846,6 +2846,29 @@ fn slash_line(text: &str) -> SendLine<'_> {
     SendLine::Prompt
 }
 
+/// The daemon verbs a chat may run through head-api's verb route: an allow-list, because the
+/// daemon's own `VERBS` holds a person's commands too (a login, a grant, a log level) and a chat's
+/// typed text is always a prompt (R683). `/restart` stays out: it needs the launcher.
+pub const CHAT_VERBS: &[&str] = &[
+    "auto-compact",
+    "clear",
+    "effort",
+    "fork",
+    "models",
+    "note",
+    "permissions",
+    "queue",
+    "remote-control",
+    "retry",
+    "subagents",
+    "tools",
+];
+
+/// The verbs head-api answers itself, because the daemon has no slash reply for them: `/compact`
+/// is the `CompactSession` frame the TUI's keystroke sends, and `rename`/`archive`/`close` are the
+/// session frames a picker draws from.
+pub const CHAT_HEAD_VERBS: &[&str] = &["archive", "close", "compact", "rename"];
+
 /// The lane a send took, as the answer spells it back to the caller.
 fn lane_word(delivery: PromptDelivery) -> &'static str {
     match delivery {
@@ -3892,5 +3915,36 @@ mod tests {
         assert!(matches!(slash_line("//notes"), SendLine::Prompt));
         assert!(matches!(slash_line("/"), SendLine::Prompt));
         assert!(matches!(slash_line("glm please"), SendLine::Prompt));
+    }
+
+    /// A chat's allow-list is the daemon's verbs minus the person's own, and the head-side verbs
+    /// are the ones the daemon does not list: the two lists never meet, and nothing on either is
+    /// invented.
+    #[test]
+    fn the_chat_verbs_are_daemon_verbs_and_the_head_verbs_are_not() {
+        for verb in CHAT_VERBS {
+            assert!(
+                letibot_harnessd::slash::VERBS.contains(verb),
+                "{verb} is a daemon verb"
+            );
+        }
+        for verb in CHAT_HEAD_VERBS {
+            assert!(
+                !letibot_harnessd::slash::VERBS.contains(verb),
+                "{verb} is head-side"
+            );
+        }
+        for (verb, why) in [
+            ("login", "a person's own login"),
+            ("logout", "a person's own logout"),
+            ("gate", "a grant"),
+            ("supervise", "the guard model"),
+            ("shadow", "the shadow's door"),
+            ("log-level", "the daemon's log"),
+            ("restart", "needs the launcher"),
+        ] {
+            assert!(!CHAT_VERBS.contains(&verb), "{verb} is out: {why}");
+            assert!(!CHAT_HEAD_VERBS.contains(&verb), "{verb} is out: {why}");
+        }
     }
 }
