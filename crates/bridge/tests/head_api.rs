@@ -24,7 +24,7 @@ use std::time::Duration;
 use golden::{Volatile, assert_golden, normalise, pretty, reply};
 use letibot_bridge::head_api;
 use letibot_sessionlog::protocol::{Caps, ServerFrame};
-use letibot_tokencore::store::{Store, TodoBy, TodoItem, TodoNeed, TodoStatus};
+use letibot_tokencore::store::{SessionRecord, Store, TodoBy, TodoItem, TodoNeed, TodoStatus};
 use serde_json::{Value, json};
 use world::{Gate, Script, World};
 
@@ -335,6 +335,40 @@ fn wrong_or_missing_token_is_401() {
     let (status, body) = call(addr, "GET", "/v1/models", Some(TOKEN_A), None);
     assert_eq!(status, 200, "{body}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn exposed_drops_a_session_that_is_not_live_in_an_up_daemon() {
+    let _env = lock_env();
+    let world = World::start("exp", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let stopped = "s-head-stopped";
+    let store = Store::open(&world.store_path).expect("the store");
+    store
+        .put_session(&SessionRecord {
+            id: stopped.into(),
+            title: Some("stopped one".into()),
+            model_id: "glm".into(),
+            dialect_sha: String::new(),
+            workspace_root: world.worktree(),
+            owner: "operator".into(),
+            approvers: Vec::new(),
+            role: None,
+            parent_session_id: None,
+        })
+        .expect("a stored session the daemon does not hold");
+    store
+        .set_remote_control(stopped, true)
+        .expect("remote control on the stopped row");
+    let rows = head_api::exposed(&world.store_path, &world.rundir, HOST).expect("exposed rows");
+    assert!(
+        rows.iter().any(|r| r.session_id == world.session),
+        "the live session is exposed: {rows:?}"
+    );
+    assert!(
+        rows.iter().all(|r| r.session_id != stopped),
+        "a stored session the daemon does not hold must not be exposed: {rows:?}"
+    );
 }
 
 #[test]

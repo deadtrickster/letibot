@@ -1513,27 +1513,46 @@ pub fn exposed(store_path: &Path, rundir: &Path, host: &str) -> Result<Vec<Expos
     let rows = store
         .remote_control_sessions()
         .map_err(|e| format!("{}: {e}", store_path.display()))?;
-    let mut out = Vec::new();
+    let mut by_ws: std::collections::BTreeMap<String, Vec<_>> = std::collections::BTreeMap::new();
     for s in rows {
-        let socket =
-            crate::daemon::socket_in(rundir, &crate::daemon::key(Path::new(&s.workspace_root)));
+        by_ws.entry(s.workspace_root.clone()).or_default().push(s);
+    }
+    let mut out = Vec::new();
+    for (workspace, members) in by_ws {
+        let socket = crate::daemon::socket_in(rundir, &crate::daemon::key(Path::new(&workspace)));
         if !crate::daemon::is_up(&socket) {
             continue;
         }
-        let title = s.title.clone().unwrap_or_default();
-        let name = if title.trim().is_empty() {
-            letibot_sessionlog::registry::short_id(&s.id)
-        } else {
-            title.trim().to_string()
-        };
-        out.push(Exposed {
-            model_id: format!("{name}@{host}"),
-            session_id: s.id.clone(),
-            title,
-            workspace: s.workspace_root.clone(),
-            socket,
-            created_ms: s.created_ms,
-        });
+        // One attach answers for every row of the folder; a row the daemon does not hold is
+        // on disk only and must not be exposed as a model that would 502 on chat.
+        let live: HashSet<String> =
+            match crate::fleet::briefs(&socket, "", crate::fleet::ATTACH_TIMEOUT) {
+                Ok(all) => all
+                    .into_iter()
+                    .filter(|b| b.live)
+                    .map(|b| b.session_id)
+                    .collect(),
+                Err(_) => continue,
+            };
+        for s in members {
+            if !live.contains(&s.id) {
+                continue;
+            }
+            let title = s.title.clone().unwrap_or_default();
+            let name = if title.trim().is_empty() {
+                letibot_sessionlog::registry::short_id(&s.id)
+            } else {
+                title.trim().to_string()
+            };
+            out.push(Exposed {
+                model_id: format!("{name}@{host}"),
+                session_id: s.id.clone(),
+                title,
+                workspace: s.workspace_root.clone(),
+                socket: socket.clone(),
+                created_ms: s.created_ms,
+            });
+        }
     }
     out.sort_by_key(|e| std::cmp::Reverse(e.created_ms));
     Ok(out)
