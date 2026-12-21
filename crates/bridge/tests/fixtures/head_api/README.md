@@ -20,6 +20,12 @@ Rules the set pins:
 - `POST /v1/cards/answer` says `"follow": true` only for an own card whose turn is still running;
   a follow-on completion (`letibot.follow`) streams that turn from now on and ends at its next own
   card.
+- An own permission card lists its `allow_always` rung as a normal choice with `"kind": "allow_always"`
+  and `"rule"` (the glob its label backticks), and carries no `allow_always_hidden`. A board card
+  keeps `allow_always_hidden: true` and never offers the rung.
+- `POST /v1/cards/answer` accepts `pattern` only on an own card's `allow_always` choice: the trimmed
+  glob becomes the rule (absent or empty takes the choice's `rule`). A `pattern` on any other
+  choice is 400 `{"error":"pattern_not_allowed"}`.
 - The notify push carries both, the card and its resolution, with the same `owner`/`seat`/
   `seat_id`.
 - A chat message answers nothing.
@@ -35,9 +41,11 @@ Rules the set pins:
 | `completion-board-seat-ask.sse` | the same, with a board `seat-ask:` question raised onto the session mid-turn: no card in the text, the stream carries on to the turn's reply. |
 | `completion-follow-after-answer.sse` | `POST /v1/chat/completions` with `"letibot": {"follow": true}` after an own card was answered mid-turn: no prompt, the rest of the running turn, then `finish_reason: "stop"`, `[DONE]`. |
 | `completion-follow-idle.sse` | the same follow-on on an idle session: one empty `delta.content`, then `stop`, `[DONE]`. |
-| `cards-list.json` | `GET /v1/cards` with one board question, one own permission and one own question open: all three, oldest first. The board's seat is one the room knows as `letibot`, so `seat` is `letibot@lab2x1`. |
+| `cards-list.json` | `GET /v1/cards` with one board question, one own permission and one own question open: all three, oldest first. The board's seat is one the room knows as `letibot`, so `seat` is `letibot@lab2x1`. The own permission's `allow_always` choice carries `kind` and `rule`; only the board card has `allow_always_hidden`. |
 | `cards-answer-400-out-of-range.json` | `POST /v1/cards/answer` with `choice: 9` on a two-choice question: the card stays open. |
 | `cards-answer-200.json` | the right choice on an own question mid-turn: the turn carries on, and `follow: true` tells the client to open a follow-on completion. |
+| `cards-answer-always-200.json` | `allow_always` with a `pattern` on an own permission card: the trimmed glob becomes the rule. |
+| `cards-answer-pattern-400.json` | `pattern` sent with any other choice: 400 `pattern_not_allowed`, the card stays open. |
 | `cards-answer-409-stale.json` | the same card answered again. |
 | `cards-answer-board-200.json` | the right choice on a board question: the answer lands on the asking seat's row, with `follow: false` (not an own card's turn). |
 | `notify-card.json` | the POST body to `/api/letibot/notify` when an own card is raised with no completion attached. |

@@ -5,8 +5,8 @@
 //! sessions, one completion sends only the last user message and streams text, reasoning and
 //! compact tool lines in order then `[DONE]`, a disconnect leaves the turn running, `/stop`
 //! interrupts, a card streams its numbered options and the next message answers it (both a
-//! choice and the `Reply…` free row), `allow_always` is shown but not answerable from the API,
-//! and `/remote-control` survives a daemon restart. R693: only the session's OWN card is written into
+//! choice and the `Reply…` free row), `allow_always` is listed with its rule and answered here
+//! (an optional `pattern`, else the rule), and `/remote-control` survives a daemon restart. R693: only the session's OWN card is written into
 //! a completion's text, the dock and the push carry it and the board questions relayed here, and
 //! head-api's real answers are pinned as goldens under `tests/fixtures/head_api/` - the contract
 //! LibreChat's staging mock replays.
@@ -1012,13 +1012,18 @@ fn a_card_streams_numbered_options_and_the_cards_api_answers_it() {
 }
 
 #[test]
-fn allow_always_is_shown_but_not_answerable_from_the_api() {
+fn allow_always_is_listed_and_answered_with_a_rule() {
     let _env = lock_env();
     let script = vec![
         Script::ToolCall {
             id: "call_write_1".into(),
             name: "write".into(),
             arguments: json!({"path": "out.txt", "content": "hello\n"}),
+        },
+        Script::ToolCall {
+            id: "call_write_2".into(),
+            name: "write".into(),
+            arguments: json!({"path": "other.txt", "content": "hello\n"}),
         },
         Script::Text("after-answer-marker".into()),
     ];
@@ -1032,8 +1037,8 @@ fn allow_always_is_shown_but_not_answerable_from_the_api() {
     let card = streamed_content(&sse_chunks(&first));
     assert!(card.contains("Always allow"), "{card}");
     assert!(
-        card.contains("only answerable from a TUI head"),
-        "the card says the rung is the operator's: {card}"
+        !card.contains("only answerable from a TUI head"),
+        "an own card's allow_always is a normal choice here: {card}"
     );
     let fence = fence_json(&card, "card").expect("a letibot-card fence");
     assert_eq!(fence["kind"], "permission", "{fence}");
@@ -1042,19 +1047,21 @@ fn allow_always_is_shown_but_not_answerable_from_the_api() {
     assert_eq!(fence["reply"], false, "{fence}");
     assert_eq!(fence["options"][0]["option_id"], "allow_once", "{fence}");
     assert_eq!(fence["options"][1]["option_id"], "allow_always", "{fence}");
-    assert_eq!(fence["options"][1]["disabled"], true, "{fence}");
+    assert_eq!(fence["options"][1]["disabled"], false, "{fence}");
+    assert_eq!(fence["options"][1]["rule"], "out.txt", "{fence}");
     assert_eq!(fence["options"][2]["option_id"], "deny", "{fence}");
     assert_eq!(fence["options"][2]["kind"], "reject_once", "{fence}");
     assert_eq!(fence["options"][2]["disabled"], false, "{fence}");
     let n = option_number_for(&card, "Always allow").expect("the always-allow option is numbered");
+    assert_eq!(n, 2, "the rung keeps its own number: {card}");
     assert_eq!(
         world.fake.requests().len(),
         1,
         "the permission card is up and the model has not run a second round"
     );
 
-    // R683: the card API lists the permission card with `allow_always` hidden from its choices
-    // (keeping the rung's own number) and `free_reply` false.
+    // The card API lists the permission card's allow_always as a normal choice carrying its
+    // default rule, and an own card no longer carries `allow_always_hidden`.
     let (status, listed) = cards_of(addr, &model);
     assert_eq!(status, 200, "{listed}");
     let list = listed["cards"].as_array().expect("cards");
@@ -1063,46 +1070,92 @@ fn allow_always_is_shown_but_not_answerable_from_the_api() {
     assert!(req_id.starts_with("adj-"), "{req_id}");
     assert_eq!(list[0]["kind"], "permission", "{listed}");
     assert_eq!(list[0]["free_reply"], false, "{listed}");
-    assert_eq!(list[0]["allow_always_hidden"], true, "{listed}");
-    let labels: Vec<&str> = list[0]["choices"]
-        .as_array()
-        .expect("choices")
+    assert!(list[0].get("allow_always_hidden").is_none(), "{listed}");
+    let choices = list[0]["choices"].as_array().expect("choices");
+    let labels: Vec<&str> = choices
         .iter()
         .map(|c| c["label"].as_str().unwrap_or_default())
         .collect();
     assert_eq!(
         labels,
-        vec!["Allow this one", "Deny", "Deny, and tell the model why"],
+        vec![
+            "Allow this one",
+            "Always allow `out.txt` (written to ~/.config/letibot/permission.json)",
+            "Deny",
+            "Deny, and tell the model why",
+        ],
         "{listed}"
     );
-    assert_eq!(list[0]["choices"][1]["index"], 3, "{listed}");
-    assert_eq!(list[0]["choices"][2]["index"], 4, "{listed}");
+    assert_eq!(choices[1]["index"], 2, "{listed}");
+    assert_eq!(choices[1]["kind"], "allow_always", "{listed}");
+    assert_eq!(choices[1]["rule"], "out.txt", "{listed}");
+    assert_eq!(choices[2]["index"], 3, "{listed}");
+    assert_eq!(choices[3]["index"], 4, "{listed}");
 
-    // Choosing allow_always is refused here and no Answer frame is sent: the card stays open.
-    let (status, refused) = answer_card(addr, &model, &req_id, json!({"choice": n}));
-    assert_eq!(status, 400, "{refused}");
-    assert!(
-        refused["error"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("TUI head"),
-        "the API refuses allow_always: {refused}"
+    // A pattern on any other choice is refused by name and leaves the card open.
+    let (status, body) = answer_card_raw(
+        addr,
+        &model,
+        &req_id,
+        json!({"choice": 1, "pattern": "out.txt"}),
     );
-    let (status, out_of_range) = answer_card(addr, &model, &req_id, json!({"choice": 9}));
-    assert_eq!(status, 400, "{out_of_range}");
-    let (status, bad_text) = answer_card(addr, &model, &req_id, json!({"text": "hello"}));
-    assert_eq!(status, 400, "{bad_text}");
+    assert_eq!(status, 400, "{body}");
+    assert_golden(
+        "cards-answer-pattern-400.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
     assert_eq!(
         world.fake.requests().len(),
         1,
-        "no answer was sent and the card is still waiting"
+        "a refused pattern answered nothing"
     );
 
-    // The card is still open: allow_once answers it and the turn carries on.
-    let (status, answered) = answer_card(addr, &model, &req_id, json!({"choice": 1}));
-    assert_eq!(status, 200, "{answered}");
+    // allow_always on the own card answers it with the trimmed pattern, which becomes the rule.
+    let (status, body) = answer_card_raw(
+        addr,
+        &model,
+        &req_id,
+        json!({"choice": 2, "pattern": "  out*.txt  "}),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_golden(
+        "cards-answer-always-200.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+    let permission = world.dir.path().join("config/letibot/permission.json");
+    wait_until("the rule was written", || permission.exists());
+    let rules = std::fs::read_to_string(&permission).expect("the permission file");
+    assert!(
+        rules.contains("\"out*.txt\""),
+        "the trimmed pattern became the rule: {rules}"
+    );
+
+    // The turn runs on to a second permission card; an absent pattern writes the default rule.
+    let mut second_id = String::new();
+    wait_until("a second permission card", || {
+        let (status, listed) = cards_of(addr, &model);
+        if status != 200 {
+            return false;
+        }
+        let Some(card) = listed["cards"].as_array().and_then(|cards| {
+            cards
+                .iter()
+                .find(|c| c["req_id"].as_str() != Some(req_id.as_str()))
+        }) else {
+            return false;
+        };
+        second_id = card["req_id"].as_str().unwrap_or_default().to_string();
+        true
+    });
+    let (status, body) = answer_card_raw(addr, &model, &second_id, json!({"choice": 2}));
+    assert_eq!(status, 200, "{body}");
+    wait_until("the default rule was written", || {
+        std::fs::read_to_string(&permission)
+            .map(|r| r.contains("\"other.txt\""))
+            .unwrap_or(false)
+    });
     wait_until("the granted turn continues", || {
-        world.fake.requests().len() == 2 && assistant_said(&world, "after-answer-marker")
+        assistant_said(&world, "after-answer-marker")
     });
 }
 

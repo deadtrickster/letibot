@@ -180,9 +180,11 @@ that session answers it through the same frame a TUI head sends:
 - any other text on a **question** is the head's `Reply…` row (R616): the words go back as the
   person's own answer, with no option index.
 
-A permission card shows `allow_always` with the note that it is only answerable from a TUI head.
-This server never sends `Answer` for it: the message is answered with that refusal and the card
-stays open for a TUI head or another option here.
+A permission card lists its `allow_always` rung as a normal choice, carrying `"kind": "allow_always"`
+and the `"rule"` its label backticks (the default glob), and its fence option is enabled with that
+rule. Answering it sends the same `Answer` frame a TUI head sends, with `pattern` (trimmed; absent or
+empty takes the choice's `rule`) as the glob the durable rule writes. A `pattern` on any other choice
+is 400 `pattern_not_allowed`; a board card never offers the rung and keeps refusing it.
 
 ## The record
 
@@ -225,8 +227,8 @@ picker into the exposed-session picker: each `GET /v1/models` entry is one sessi
 `/remote-control on`. `titleConvo: false` and `summarize: false` keep LibreChat from making its
 own model calls against `/v1/chat/completions`; the session's title and history stay the
 session's. In the letibot LibreChat fork a card block also draws its numbered options as buttons
-under the message; a click sends the option's number as the next message, and `allow_always` is
-disabled there too.
+under the message; a click sends the option's number as the next message, and an `allow_always`
+choice carries the rule it writes.
 
 A session's waiting cards are posted by head-api to `POST /api/letibot/notify`, authenticated with
 the shared secret in `Authorization: Bearer $LETIBOT_NOTIFY_TOKEN`. LibreChat maps the token label
@@ -245,13 +247,13 @@ its buttons. The next message in the chat answers the card through the ordinary 
   `/remote-control on` sessions; a completion sends only the last user message and streams
   text/reasoning/tool lines in order then `[DONE]`; a disconnect leaves the turn running;
   `/stop` interrupts; a card streams numbered options and the next message answers it (a choice
-  and the `Reply…` free row); `allow_always` is shown but not answerable from the API; the
-  `/remote-control` toggle survives a daemon restart; pairing start/poll/approve/expire/reuse/
+  and the `Reply…` free row); `allow_always` is listed with its rule and answered with an optional
+  `pattern`; the `/remote-control` toggle survives a daemon restart; pairing start/poll/approve/expire/reuse/
   deny/cancel, the live token-file reload and revoke, the operator secret and the start rate
   limit.
 - `crates/bridge/src/head_api.rs` unit tests: token-file parsing and auth (with the optional
   date), the pairing state machine, the token book's reload, card moves and the `Reply…` row,
-  `allow_always` refusal, the notify flags, secret-file mode, backoff and no secret in a refusal.
+  `allow_always` with its rule, the notify flags, secret-file mode, backoff and no secret in a refusal.
 - `crates/harnessd/src/harness/tests/login_chat.rs`: `/login chat [CODE|deny CODE]` and
   `/logout chat LABEL` against a stub head API: lookup then approve, deny, list, revoke, the
   operator-only refusal, the missing-server sentence and the busy-turn gate.

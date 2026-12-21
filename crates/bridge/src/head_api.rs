@@ -17,12 +17,15 @@
 //! * `GET /v1/cards?model=<model id>` lists the open cards THIS session raised itself (own
 //!   permission and question cards, never board/todo operator questions and never another
 //!   seat's ask), oldest first. Each card is `{req_id, kind, title, body, choices: [{index,
-//!   label}], free_reply, allow_always_hidden, created_ms}` with 1-based choice indexes.
-//! * `POST /v1/cards/answer` with `{"model","req_id","choice":<index>}` or
+//!   label}], free_reply, created_ms}` with 1-based choice indexes; an own permission card's
+//!   `allow_always` choice also carries `kind: "allow_always"` and `rule` (its default glob), and
+//!   a board card keeps `allow_always_hidden: true`.
+//! * `POST /v1/cards/answer` with `{"model","req_id","choice":<index>,"pattern"?: "<glob>"}` or
 //!   `{"model","req_id","text":"..."}` (text only on a `free_reply` card) answers one
 //!   card: 200 `{"answered":true}`, 409 `{"error":"stale"}` when the card is gone or already
-//!   answered, 400 for an out-of-range choice, text on a permission card, or the `allow_always`
-//!   rung (a durable rule is the operator's at a TUI head and stays refused here).
+//!   answered, 400 for an out-of-range choice, text on a permission card, `pattern` on any choice
+//!   but an own `allow_always` (`pattern_not_allowed`), or the `allow_always` rung of a board
+//!   card. An own `allow_always` writes the rule: `pattern` trimmed, else the choice's `rule`.
 //! * Card changes still reach LibreChat through the notify push, whose payloads carry `req_id` so
 //!   the client can refetch `GET /v1/cards`.
 //! * Every card is this session's own (`"owner": "session"`) or a board question relayed onto it
@@ -1135,6 +1138,15 @@ fn is_allow_always_parts(option_id: &str, kind: &str) -> bool {
     option_id == "allow_always" || kind == "allow_always"
 }
 
+/// The rule an `allow_always` rung carries by default: the glob the daemon put in its label's
+/// backticks (`Always allow `read` (written to …)`).
+fn default_rule(label: &str) -> Option<String> {
+    let open = label.find('`')? + 1;
+    let close = label[open..].find('`')? + open;
+    let rule = label[open..close].trim();
+    (!rule.is_empty()).then(|| rule.to_string())
+}
+
 /// The markdown block a card becomes in the chat: a permission's numbered ladder, or a question's
 /// numbered choices with the head's own `Reply…` row named last. A board question is headed by
 /// whose it is, as the TUI heads it.
@@ -1169,8 +1181,9 @@ pub fn describe_card(card: &PendingCard) -> String {
         if !card.target.trim().is_empty() {
             s.push_str(&format!("`{}`\n", card.target.trim()));
         }
+        let own = matches!(card.owner, CardOwner::Session);
         for (i, o) in card.options.iter().enumerate() {
-            if is_allow_always(o) {
+            if is_allow_always(o) && !own {
                 s.push_str(&format!(
                     "{}. {} _(shown; only answerable from a TUI head)_\n",
                     i + 1,
@@ -1215,17 +1228,26 @@ pub fn card_contract(card: &PendingCard) -> serde_json::Value {
             })
             .collect()
     } else {
+        let own = matches!(card.owner, CardOwner::Session);
         card.options
             .iter()
             .enumerate()
             .map(|(i, o)| {
-                json!({
+                let always = is_allow_always(o);
+                let mut opt = json!({
                     "number": i + 1,
                     "label": o.label.trim(),
                     "option_id": o.option_id,
                     "kind": o.kind,
-                    "disabled": is_allow_always(o),
-                })
+                    "disabled": always && !own,
+                });
+                if always
+                    && own
+                    && let Some(rule) = default_rule(&o.label)
+                {
+                    opt["rule"] = json!(rule);
+                }
+                opt
             })
             .collect()
     };
@@ -2801,6 +2823,7 @@ fn cards_json(names: &SeatNames, session: &str, open: &[OpenDecision]) -> Vec<Va
 fn card_json(names: &SeatNames, d: &OpenDecision, session: &str) -> Value {
     let question = d.kind == "question";
     let owner = owner_of(names, session, &d.req_id, d.subagent.as_ref());
+    let own = matches!(owner, CardOwner::Session);
     let choices: Vec<Value> = if question {
         d.choices
             .iter()
@@ -2811,20 +2834,34 @@ fn card_json(names: &SeatNames, d: &OpenDecision, session: &str) -> Value {
         d.options
             .iter()
             .enumerate()
-            .filter(|(_, o)| !is_allow_always_parts(&o.option_id, &kind_word(o.kind)))
-            .map(|(i, o)| json!({ "index": i + 1, "label": o.label.trim() }))
+            .filter(|(_, o)| own || !is_allow_always_parts(&o.option_id, &kind_word(o.kind)))
+            .map(|(i, o)| {
+                let mut choice = json!({ "index": i + 1, "label": o.label.trim() });
+                if own && is_allow_always_parts(&o.option_id, &kind_word(o.kind)) {
+                    choice["kind"] = json!("allow_always");
+                    if let Some(rule) = default_rule(&o.label) {
+                        choice["rule"] = json!(rule);
+                    }
+                }
+                choice
+            })
             .collect()
     };
-    let mut v = json!({
-        "req_id": d.req_id,
-        "kind": if question { "question" } else { "permission" },
-        "title": card_title(&owner, question),
-        "body": d.summary.trim(),
-        "choices": choices,
-        "free_reply": question,
-        "allow_always_hidden": true,
-        "created_ms": d.asked_ts,
-    });
+    let mut v = serde_json::Map::new();
+    v.insert("req_id".into(), json!(d.req_id));
+    v.insert(
+        "kind".into(),
+        json!(if question { "question" } else { "permission" }),
+    );
+    v.insert("title".into(), json!(card_title(&owner, question)));
+    v.insert("body".into(), json!(d.summary.trim()));
+    v.insert("choices".into(), json!(choices));
+    v.insert("free_reply".into(), json!(question));
+    if matches!(owner, CardOwner::Board { .. }) {
+        v.insert("allow_always_hidden".into(), json!(true));
+    }
+    v.insert("created_ms".into(), json!(d.asked_ts));
+    let mut v = Value::Object(v);
     owner.add_to(&mut v);
     v
 }
@@ -2838,9 +2875,10 @@ fn card_title(owner: &CardOwner, question: bool) -> String {
     }
 }
 
-/// `POST /v1/cards/answer`: `{"model","req_id","choice":<1-based index>}` or
+/// `POST /v1/cards/answer`: `{"model","req_id","choice":<1-based index>,"pattern"?}` or
 /// `{"model","req_id","text":"..."}` (text only on a `free_reply` card). An own card and a
-/// relayed board question both answer here, by the same `Answer` frame a TUI head sends.
+/// relayed board question both answer here, by the same `Answer` frame a TUI head sends; an own
+/// `allow_always` carries the operator's glob, or the rung's default rule when none was typed.
 fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8]) {
     let v = match json_body(body) {
         Ok(v) => v,
@@ -2868,6 +2906,11 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
     if choice.is_some() && text.is_some() {
         return card_error(stream, 400, "send `choice` or `text`, not both");
     }
+    let pattern: Option<String> = match v.get("pattern") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.trim().to_string()),
+        Some(_) => return card_error(stream, 400, "pattern_not_allowed"),
+    };
     let row = match resolve_exposed(server, model) {
         Ok(Some(r)) => r,
         Ok(None) => return card_error(stream, 409, "stale"),
@@ -2896,29 +2939,50 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
     };
     let follow = owner.streams_into_chat() && live.turn_in_flight;
     let answered: Result<(), (u16, String)> = if d.kind == "question" {
-        match (choice, text) {
-            (Some(n), _) if n >= 1 && (n as usize) <= d.choices.len() => live
-                .client
-                .answer_question(req_id, QuestionAnswer::choosing(n as usize - 1))
-                .map(|_| ())
-                .map_err(|e| (502, format!("could not answer the card: {e}"))),
-            (Some(_), _) => Err((400, "choice out of range".into())),
-            (None, Some(t)) => live
-                .client
-                .answer_question(req_id, QuestionAnswer::free(t))
-                .map(|_| ())
-                .map_err(|e| (502, format!("could not answer the card: {e}"))),
-            (None, None) => Err((400, "`choice` or `text` is required".into())),
+        if pattern.is_some() {
+            Err((400, "pattern_not_allowed".into()))
+        } else {
+            match (choice, text) {
+                (Some(n), _) if n >= 1 && (n as usize) <= d.choices.len() => live
+                    .client
+                    .answer_question(req_id, QuestionAnswer::choosing(n as usize - 1))
+                    .map(|_| ())
+                    .map_err(|e| (502, format!("could not answer the card: {e}"))),
+                (Some(_), _) => Err((400, "choice out of range".into())),
+                (None, Some(t)) => live
+                    .client
+                    .answer_question(req_id, QuestionAnswer::free(t))
+                    .map(|_| ())
+                    .map_err(|e| (502, format!("could not answer the card: {e}"))),
+                (None, None) => Err((400, "`choice` or `text` is required".into())),
+            }
         }
     } else {
+        let own = matches!(
+            owner_of(&row.session_id, &d.req_id, d.subagent.as_ref()),
+            CardOwner::Session
+        );
         match (choice, text) {
             (Some(n), _) if n >= 1 && (n as usize) <= d.options.len() => {
                 let opt = &d.options[n as usize - 1];
-                if is_allow_always_parts(&opt.option_id, &kind_word(opt.kind)) {
+                let always = is_allow_always_parts(&opt.option_id, &kind_word(opt.kind));
+                if always && !own {
                     Err((
                         400,
                         "allow_always can only be answered from a TUI head".into(),
                     ))
+                } else if always {
+                    let rule = match pattern.as_deref() {
+                        Some(p) if !p.is_empty() => Some(p.to_string()),
+                        _ => default_rule(&opt.label),
+                    };
+                    let option_id = opt.option_id.clone();
+                    live.client
+                        .answer_with(req_id, &option_id, rule.as_deref(), None)
+                        .map(|_| ())
+                        .map_err(|e| (502, format!("could not answer the card: {e}")))
+                } else if pattern.is_some() {
+                    Err((400, "pattern_not_allowed".into()))
                 } else {
                     let option_id = opt.option_id.clone();
                     live.client
@@ -3739,8 +3803,9 @@ mod tests {
     }
 
     /// R693: the dock lists this session's own cards and the board question relayed here, oldest
-    /// first, each saying whose it is; a peer's card stays out, and a permission's `allow_always`
-    /// rung is hidden from the choices.
+    /// first, each saying whose it is; a peer's card stays out. An own permission card lists its
+    /// `allow_always` rung with `kind` and `rule` and carries no `allow_always_hidden`; a board card
+    /// keeps the field.
     #[test]
     fn the_cards_list_is_the_own_cards_and_the_board_question_oldest_first() {
         let open = vec![
@@ -3764,6 +3829,7 @@ mod tests {
         assert_eq!(board["seat"], "cc@artifacts");
         assert_eq!(board["board_row"], "row");
         assert_eq!(board["title"], "Board question from cc@artifacts");
+        assert_eq!(board["allow_always_hidden"], true);
         let permission = &cards[1];
         assert_eq!(permission["kind"], "permission");
         assert_eq!(permission["title"], "The session needs permission");
@@ -3771,7 +3837,7 @@ mod tests {
         assert!(permission.get("seat").is_none());
         assert_eq!(permission["body"], "which database?");
         assert_eq!(permission["free_reply"], false);
-        assert_eq!(permission["allow_always_hidden"], true);
+        assert!(permission.get("allow_always_hidden").is_none());
         assert_eq!(permission["created_ms"], 100);
         let choices: Vec<&str> = permission["choices"]
             .as_array()
@@ -3781,21 +3847,54 @@ mod tests {
             .collect();
         assert_eq!(
             choices,
-            vec!["Allow this one", "Deny"],
-            "allow_always hidden"
+            vec!["Allow this one", "Always allow `read`", "Deny"],
+            "the allow_always rung is a normal choice"
         );
         assert_eq!(permission["choices"][0]["index"], 1);
         assert_eq!(
-            permission["choices"][1]["index"], 3,
+            permission["choices"][1]["index"], 2,
             "the rung's own number"
         );
+        assert_eq!(permission["choices"][1]["kind"], "allow_always");
+        assert_eq!(permission["choices"][1]["rule"], "read");
+        assert!(permission["choices"][0].get("kind").is_none());
+        assert_eq!(permission["choices"][2]["index"], 3);
         let question = &cards[2];
         assert_eq!(question["kind"], "question");
         assert_eq!(question["title"], "The session asks a question");
         assert_eq!(question["owner"], "session");
         assert_eq!(question["free_reply"], true);
+        assert!(question.get("allow_always_hidden").is_none());
         assert_eq!(question["choices"][1]["index"], 2);
         assert_eq!(question["choices"][1]["label"], "sqlite");
+    }
+
+    /// A board card keeps the old shape: `allow_always` stays hidden from the list and disabled in
+    /// the fence, and its markdown still says the rung is a TUI head's.
+    #[test]
+    fn a_board_permission_card_keeps_allow_always_hidden() {
+        let d = open_card("relay-ask:cc@x:abc", "permission", 50, true);
+        let cards = cards_json("s-1", std::slice::from_ref(&d));
+        let card = &cards[0];
+        assert_eq!(card["owner"], "board");
+        assert_eq!(card["allow_always_hidden"], true);
+        let labels: Vec<&str> = card["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["label"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            labels,
+            vec!["Allow this one", "Deny"],
+            "allow_always hidden"
+        );
+        let board = card_from_open(&d, "s-1").expect("a board card");
+        let fence = fenced(&card_block(&board), CARD_FENCE);
+        assert_eq!(fence["options"][1]["option_id"], "allow_always");
+        assert_eq!(fence["options"][1]["disabled"], true);
+        assert!(fence["options"][1].get("rule").is_none());
+        assert!(describe_card(&board).contains("only answerable from a TUI head"));
     }
 
     /// R693: whose card it is, one reading. Only this session's own (`adj-<session>-`, `q-<session>-`,
@@ -4072,13 +4171,17 @@ mod tests {
     }
 
     #[test]
-    fn allow_always_is_shown_and_never_answered_from_this_api() {
+    fn allow_always_carries_its_rule_and_is_not_a_tui_only_rung() {
         let c = card("permission");
         let block = describe_card(&c);
         assert!(block.contains("Always allow"), "{block}");
-        assert!(block.contains("only answerable from a TUI head"), "{block}");
+        assert!(
+            !block.contains("only answerable from a TUI head"),
+            "an own card's allow_always is a normal choice here: {block}"
+        );
         assert!(is_allow_always(&c.options[1]));
         assert!(!is_allow_always(&c.options[0]));
+        assert_eq!(default_rule(&c.options[1].label).as_deref(), Some("read"));
     }
 
     #[test]
@@ -4187,8 +4290,10 @@ mod tests {
         assert_eq!(v["free_text"], false);
         assert_eq!(v["reply"], false);
         assert_eq!(v["options"][1]["option_id"], "allow_always");
-        assert_eq!(v["options"][1]["disabled"], true);
+        assert_eq!(v["options"][1]["disabled"], false);
+        assert_eq!(v["options"][1]["rule"], "read");
         assert_eq!(v["options"][0]["disabled"], false);
+        assert!(v["options"][0].get("rule").is_none());
     }
 
     #[test]
