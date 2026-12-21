@@ -34,7 +34,8 @@
 //! Auth is a bearer token file (0600) with one `<label> <token>` per line. The label is the
 //! source recorded on the head this request attaches as (`librechat:<label>`), and the words stay
 //! the operator's (`Voice::Operator`) - a LibreChat account is an operator's own head, not an
-//! agent.
+//! agent. A line may also carry its `YYYY-MM-DD` date and the `owner` marker, in that order:
+//! `<label> <token> [YYYY-MM-DD] [owner]`. Only an `owner` line may list, start or wake sessions.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -64,6 +65,9 @@ pub const PATH_MODELS: &str = "/v1/models";
 pub const PATH_CHAT: &str = "/v1/chat/completions";
 pub const PATH_CARDS: &str = "/v1/cards";
 pub const PATH_CARDS_ANSWER: &str = "/v1/cards/answer";
+pub const PATH_SESSIONS: &str = "/v1/sessions";
+pub const PATH_HOSTS: &str = "/v1/hosts";
+pub const PATH_FOLDERS: &str = "/v1/folders";
 
 pub mod pair;
 
@@ -123,6 +127,8 @@ pub struct Token {
     /// The `YYYY-MM-DD` date the line was written, when it carries one: `/login chat` writes it so
     /// the listing has dates to show. A hand-written line has none.
     pub created: Option<String>,
+    /// The operator's `owner` marker: only a line that carries it may list, start or wake sessions.
+    pub owner: bool,
 }
 
 /// Where `letibot-mcp head-api` binds and where its bearer tokens come from.
@@ -379,8 +385,9 @@ fn valid_day(s: &str) -> bool {
         && b[8..].iter().all(u8::is_ascii_digit)
 }
 
-/// Parse a token file's text: one `<label> <token>` per line, an optional `YYYY-MM-DD` date third,
-/// `#` comments and blank lines skipped. Every message names the line and never the token.
+/// Parse a token file's text: one `<label> <token>` per line, optional `YYYY-MM-DD` and `owner`
+/// fields after it, `#` comments and blank lines skipped. Every message names the line and never
+/// the token.
 fn parse_tokens(path: &Path, text: &str, empty_ok: bool) -> Result<Vec<Token>, String> {
     let mut out: Vec<Token> = Vec::new();
     for (at, raw) in text.lines().enumerate() {
@@ -390,17 +397,19 @@ fn parse_tokens(path: &Path, text: &str, empty_ok: bool) -> Result<Vec<Token>, S
         }
         let n = at + 1;
         let words: Vec<&str> = line.split_whitespace().collect();
-        let parsed: Option<(&str, &str, Option<&str>)> = match words.as_slice() {
-            [label, token] => Some((label, token, None)),
-            [label, token, day] if valid_day(day) => Some((label, token, Some(day))),
+        let parsed: Option<(&str, &str, Option<&str>, bool)> = match words.as_slice() {
+            [label, token] => Some((label, token, None, false)),
+            [label, token, "owner"] => Some((label, token, None, true)),
+            [label, token, day] if valid_day(day) => Some((label, token, Some(day), false)),
+            [label, token, day, "owner"] if valid_day(day) => Some((label, token, Some(day), true)),
             // `label:token` is one field: a colon is the other spelling of the separator.
-            [one] => one.split_once(':').map(|(a, b)| (a, b, None)),
+            [one] => one.split_once(':').map(|(a, b)| (a, b, None, false)),
             _ => None,
         };
-        let Some((first, second, created)) = parsed else {
+        let Some((first, second, created, owner)) = parsed else {
             return Err(format!(
-                "{}:{n}: a token line is `<label> <token>` with an optional `YYYY-MM-DD` date (one \
-                 label, one token, no spaces)",
+                "{}:{n}: a token line is `<label> <token>` with an optional `YYYY-MM-DD` date and \
+                 then `owner` (one label, one token, no spaces)",
                 path.display()
             ));
         };
@@ -421,6 +430,7 @@ fn parse_tokens(path: &Path, text: &str, empty_ok: bool) -> Result<Vec<Token>, S
             label,
             token: second.to_string(),
             created: created.map(str::to_string),
+            owner,
         });
     }
     if out.is_empty() && !empty_ok {
@@ -532,16 +542,16 @@ impl TokenBook {
     }
 
     /// The label of the token `given` equals, in constant time per entry, as the file reads now.
-    fn authorize(&self, given: &str) -> Option<String> {
+    fn authorize(&self, given: &str) -> Option<(String, bool)> {
         if given.is_empty() {
             return None;
         }
         let mut g = self.lock();
         self.refresh(&mut g);
-        let mut found: Option<String> = None;
+        let mut found: Option<(String, bool)> = None;
         for t in &g.tokens {
             if crate::browser::same(given.as_bytes(), t.token.as_bytes()) {
-                found = Some(t.label.clone());
+                found = Some((t.label.clone(), t.owner));
             }
         }
         found
@@ -567,6 +577,7 @@ impl TokenBook {
             label: label.to_string(),
             token: token.to_string(),
             created: Some(created.to_string()),
+            owner: false,
         });
         write_token_file(path, &next)?;
         g.tokens = next;
@@ -638,9 +649,11 @@ impl TokenBook {
 fn write_token_file(path: &Path, tokens: &[Token]) -> Result<(), String> {
     let mut text = String::new();
     for t in tokens {
-        match &t.created {
-            Some(day) => text.push_str(&format!("{} {} {day}\n", t.label, t.token)),
-            None => text.push_str(&format!("{} {}\n", t.label, t.token)),
+        match (&t.created, t.owner) {
+            (Some(day), true) => text.push_str(&format!("{} {} {day} owner\n", t.label, t.token)),
+            (Some(day), false) => text.push_str(&format!("{} {} {day}\n", t.label, t.token)),
+            (None, true) => text.push_str(&format!("{} {} owner\n", t.label, t.token)),
+            (None, false) => text.push_str(&format!("{} {}\n", t.label, t.token)),
         }
     }
     write_private(path, &text)
@@ -1488,6 +1501,11 @@ impl Server {
 
     /// The label of the token `given` equals, in constant time per entry, as the file reads now.
     pub fn authorize(&self, given: &str) -> Option<String> {
+        self.tokens.authorize(given).map(|(label, _)| label)
+    }
+
+    /// The label and whether the line carries the `owner` marker.
+    pub fn authorize_with_owner(&self, given: &str) -> Option<(String, bool)> {
         self.tokens.authorize(given)
     }
 }
@@ -2013,7 +2031,7 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         _ => {}
     }
     let given = crate::web::bearer(req.header("authorization")).unwrap_or_default();
-    let Some(label) = server.authorize(given) else {
+    let Some((label, owner)) = server.authorize_with_owner(given) else {
         return openai_error(
             stream,
             401,
@@ -2024,6 +2042,11 @@ fn handle(stream: &mut TcpStream, server: &Server) {
             },
         );
     };
+    let owner_path = matches!(path, PATH_SESSIONS | PATH_HOSTS | PATH_FOLDERS)
+        || path.starts_with("/v1/sessions/");
+    if owner_path && !require_owner(stream, owner) {
+        return;
+    }
     match (req.method.as_str(), path) {
         ("GET", PATH_MODELS) => models_route(stream, server),
         ("GET", PATH_CARDS) => cards_route(stream, server, &req.path),
@@ -2038,6 +2061,30 @@ fn handle(stream: &mut TcpStream, server: &Server) {
 /// The JSON body of a pairing request, or the sentence saying it is not one.
 fn json_body(body: &[u8]) -> Result<Value, String> {
     serde_json::from_slice(body).map_err(|e| format!("the body is not JSON: {e}"))
+}
+
+/// The `{error:{code,message}}` shape the session routes answer with.
+fn api_error(stream: &mut TcpStream, status: u16, code: &str, message: &str) {
+    crate::browser::http::json(
+        stream,
+        status,
+        None,
+        &json!({ "error": { "code": code, "message": message } }),
+    );
+}
+
+/// Refuse a valid token that is not marked `owner`; true when the caller may go on.
+fn require_owner(stream: &mut TcpStream, owner: bool) -> bool {
+    if owner {
+        return true;
+    }
+    api_error(
+        stream,
+        403,
+        "not_owner",
+        "this token is not marked owner: only an owner line may list, start or wake sessions",
+    );
+    false
 }
 
 /// The `code` field of an operator request, trimmed and required.
@@ -3257,11 +3304,44 @@ mod tests {
         assert_eq!(tokens[0].created.as_deref(), Some("2026-12-21"));
         assert_eq!(tokens[1].label, "alice");
         assert_eq!(tokens[1].created, None);
-        // A fourth word is not a token line, and the refusal names the line, never the token.
+        // A fourth word other than `owner` is not a token line, and the refusal names the line,
+        // never the token.
         std::fs::write(&path, "alice tok-b 2026-12-21 extra\n").unwrap();
-        let why = read_tokens(&path).expect_err("four fields is not a line");
+        let why = read_tokens(&path).expect_err("a fourth word that is not owner is not a line");
         assert!(why.contains(":1:"), "{why}");
         assert!(!why.contains("tok-b"), "a token reached an error: {why}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A line may carry the `owner` marker after the optional date; the file is written back with
+    /// it, and a line without it is not an owner.
+    #[test]
+    fn a_token_line_may_carry_the_owner_marker() {
+        let dir = std::env::temp_dir().join(format!("head-api-owner-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tokens");
+        std::fs::write(
+            &path,
+            "alice tok-a 2026-12-21 owner\nphone tok-b\nalex tok-c owner\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let tokens = read_tokens(&path).expect("three tokens");
+        assert!(tokens[0].owner);
+        assert_eq!(tokens[0].created.as_deref(), Some("2026-12-21"));
+        assert!(!tokens[1].owner);
+        assert!(tokens[2].owner);
+        assert_eq!(tokens[2].created, None);
+        write_token_file(&path, &tokens).expect("write the token file");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("alice tok-a 2026-12-21 owner\n"), "{text}");
+        assert!(text.contains("phone tok-b\n"), "{text}");
+        assert!(text.contains("alex tok-c owner\n"), "{text}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

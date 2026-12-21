@@ -47,7 +47,11 @@ fn start_server(world: &World) -> SocketAddr {
 /// wait to be observed.
 fn start_server_patience(world: &World, first_token: Option<Duration>) -> SocketAddr {
     let path = world.dir.path().join("tokens");
-    std::fs::write(&path, format!("alice {TOKEN_A}\nphone {TOKEN_B}\n")).unwrap();
+    std::fs::write(
+        &path,
+        format!("alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B}\n"),
+    )
+    .unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -335,6 +339,17 @@ fn wrong_or_missing_token_is_401() {
     let (status, body) = call(addr, "GET", "/v1/models", Some(TOKEN_A), None);
     assert_eq!(status, 200, "{body}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_non_owner_token_is_403_not_owner_on_the_session_routes() {
+    let _env = lock_env();
+    let world = World::start("own", vec![Script::Text("ok".into())]);
+    let addr = start_server(&world);
+    let (status, body) = call(addr, "GET", "/v1/sessions", Some(TOKEN_B), None);
+    assert_eq!(status, 403, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], "not_owner", "{body}");
 }
 
 #[test]
