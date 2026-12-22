@@ -2850,3 +2850,235 @@ fn the_cards_api_answers_out_of_range_right_then_stale() {
         &normalise(&reply(status, &body), &v),
     );
 }
+
+/// R695: answering an own card mid-turn leaves the rest of the turn to a follow-on completion:
+/// no prompt, the turn from now on, `stop` and `[DONE]` at its end.
+#[test]
+fn a_follow_completion_streams_the_rest_of_an_answered_turn() {
+    let _env = lock_env();
+    let gate = Gate::new();
+    let script = vec![Script::HoldAfterFirst {
+        first: "before-the-card".into(),
+        rest: vec![
+            json!({"choices":[{"delta":{"content":"after-the-card"}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+        ],
+        gate: gate.clone(),
+    }];
+    let world = World::start("follow", script);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let body = json!({
+        "model": model,
+        "stream": true,
+        "messages": [{"role": "user", "content": "start a long turn"}],
+    })
+    .to_string();
+    let mut stream = request(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&body));
+    let head = read_until(&mut stream, "before-the-card");
+    assert!(head.contains("before-the-card"), "{head}");
+    let hub = world.registry.get(&world.session).expect("the hub");
+    let req_id = format!("q-{}-0001", world.session);
+    hub.publish(own_question(
+        &req_id,
+        &world.session,
+        &["postgres", "sqlite"],
+    ));
+    let mut card = Vec::new();
+    stream
+        .read_to_end(&mut card)
+        .expect("the card ends the completion");
+    let card = String::from_utf8_lossy(&card);
+    assert!(
+        card.contains("letibot-card"),
+        "the own card was not streamed: {card}"
+    );
+    wait_until("the first completion to detach", || {
+        hub.attached_heads() == 0
+    });
+
+    let (status, answered) = answer_card(addr, &model, &req_id, json!({"choice": 1}));
+    assert_eq!(status, 200, "{answered}");
+    assert_eq!(answered["answered"], true, "{answered}");
+    assert_eq!(
+        answered["follow"], true,
+        "an own card mid-turn opens a follow-on: {answered}"
+    );
+
+    let follow = json!({
+        "model": model,
+        "stream": true,
+        "letibot": {"follow": true},
+    })
+    .to_string();
+    let follow = request(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&follow));
+    wait_until("the follow completion to attach", || {
+        hub.attached_heads() == 1
+    });
+    gate.release();
+    let (status, body) = read_all(follow);
+    assert_eq!(status, 200, "{body}");
+    let chunks = sse_chunks(&body);
+    assert_eq!(streamed_content(&chunks), "after-the-card", "{body}");
+    assert_eq!(
+        chunks.last().expect("a final chunk")["choices"][0]["finish_reason"],
+        "stop",
+        "{body}"
+    );
+    assert!(body.contains("data: [DONE]"), "{body}");
+    assert_golden(
+        "completion-follow-after-answer.sse",
+        &normalise(&body, &volatile(&world)),
+    );
+}
+
+/// R695: a follow-on completion on an idle session answers at once with one empty content delta
+/// and `stop`; `messages` is ignored and no prompt reaches the model.
+#[test]
+fn a_follow_completion_on_an_idle_session_answers_at_once() {
+    let _env = lock_env();
+    let world = World::start("fidle", vec![Script::Text("never-sent".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let body = json!({
+        "model": model,
+        "stream": true,
+        "messages": [{"role": "user", "content": "ignored-in-follow"}],
+        "letibot": {"follow": true},
+    })
+    .to_string();
+    let started = std::time::Instant::now();
+    let (status, body) = call(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&body));
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "follow waited on an idle session: {:?}",
+        started.elapsed()
+    );
+    let chunks = sse_chunks(&body);
+    assert_eq!(chunks.len(), 2, "one empty content delta then stop: {body}");
+    assert_eq!(
+        delta_field(&chunks[0], "content").as_deref(),
+        Some(""),
+        "{body}"
+    );
+    assert_eq!(chunks[1]["choices"][0]["finish_reason"], "stop", "{body}");
+    assert!(body.contains("data: [DONE]"), "{body}");
+    assert!(
+        world.fake.requests().is_empty(),
+        "a follow sent a prompt: {:?}",
+        world.fake.requests()
+    );
+    assert_golden(
+        "completion-follow-idle.sse",
+        &normalise(&body, &volatile(&world)),
+    );
+}
+
+/// R695: a follow-on completion that meets another own card ends at it with the card fence, as
+/// any completion does, and never streams past it.
+#[test]
+fn a_follow_completion_ends_at_the_next_own_card() {
+    let _env = lock_env();
+    let gate = Gate::new();
+    let world = World::start(
+        "fcard",
+        vec![
+            ask_tool_call(),
+            Script::HoldAfterFirst {
+                first: "after-the-first-answer".into(),
+                rest: vec![
+                    json!({"choices":[{"delta":{"content":"after-the-second-card"}}]}),
+                    json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+                ],
+                gate: gate.clone(),
+            },
+        ],
+    );
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, first) = chat(addr, &model, "start a question");
+    assert_eq!(status, 200, "{first}");
+    let hub = world.registry.get(&world.session).expect("the hub");
+    let req_id = hub
+        .snapshot()
+        .open_decisions
+        .first()
+        .map(|d| d.req_id.clone())
+        .expect("the first own card");
+    let (status, answered) = answer_card(addr, &model, &req_id, json!({"choice": 1}));
+    assert_eq!(status, 200, "{answered}");
+    assert_eq!(answered["follow"], true, "{answered}");
+
+    let follow = json!({
+        "model": model,
+        "stream": true,
+        "letibot": {"follow": true},
+    })
+    .to_string();
+    let follow = request(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&follow));
+    wait_until("the follow completion to attach", || {
+        hub.attached_heads() == 1
+    });
+    let second = format!("q-{}-0002", world.session);
+    hub.publish(own_question(&second, &world.session, &["alpha", "beta"]));
+    let (status, body) = read_all(follow);
+    assert_eq!(status, 200, "{body}");
+    let chunks = sse_chunks(&body);
+    let content = streamed_content(&chunks);
+    let card = fence_json(&content, "card").expect("the second own card's fence");
+    assert_eq!(card["kind"], "question", "{card}");
+    assert_eq!(
+        card["body"], "which toolchain should the artifacts build use?",
+        "{card}"
+    );
+    assert_eq!(
+        chunks.last().expect("a final chunk")["choices"][0]["finish_reason"],
+        "stop",
+        "{body}"
+    );
+    assert!(body.contains("data: [DONE]"), "{body}");
+    assert!(
+        !content.contains("after-the-second-card"),
+        "the follow stream carried on past the card: {body}"
+    );
+
+    let (status, _) = answer_card(addr, &model, &second, json!({"choice": 1}));
+    assert_eq!(status, 200);
+    gate.release();
+    wait_until("the turn to end", || !hub.turn_in_flight());
+}
+
+/// R695: a follow-on completion without `stream: true` is refused with `follow_needs_stream`.
+#[test]
+fn a_follow_completion_needs_a_stream() {
+    let _env = lock_env();
+    let world = World::start("fns", vec![Script::Text("unused".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    for stream in [Some(false), None] {
+        let mut body = json!({ "model": model, "letibot": {"follow": true} });
+        if let Some(s) = stream {
+            body["stream"] = json!(s);
+        }
+        let (status, said) = call(
+            addr,
+            "POST",
+            PATH_CHAT,
+            Some(TOKEN_A),
+            Some(&body.to_string()),
+        );
+        assert_eq!(status, 400, "{said}");
+        let v: Value = serde_json::from_str(&said).expect("an OpenAI error body");
+        assert_eq!(v["error"]["code"], "follow_needs_stream", "{said}");
+    }
+    assert!(
+        world.fake.requests().is_empty(),
+        "a refused follow sent a prompt: {:?}",
+        world.fake.requests()
+    );
+}

@@ -52,7 +52,7 @@ use letibot_sessionlog::event::{
 };
 use letibot_sessionlog::protocol::{Ack, Caps, FEATURE_QUEUE_PROMPT, PromptDelivery, ServerFrame};
 use letibot_sessionlog::question::QuestionAnswer;
-use letibot_sessionlog::view::OpenDecision;
+use letibot_sessionlog::view::{CallState, OpenDecision, Snapshot, TurnState};
 use letibot_transcript::{ToolOutcome, TranscriptItem, UserPart};
 use serde_json::{Value, json};
 
@@ -723,6 +723,8 @@ struct Live {
     rx: Receiver<Inbound>,
     open: Vec<OpenDecision>,
     turn_running: bool,
+    /// R695: a turn still in flight, including a round's tool calls (the hub's rule).
+    turn_in_flight: bool,
     detached: bool,
 }
 
@@ -757,12 +759,13 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
             "attach to {session} answered {hello:?}, not a Hello"
         ));
     };
-    let (open, turn_running) = match snapshot {
+    let (open, turn_running, turn_in_flight) = match snapshot {
         Some(s) => (
             s.open_decisions.clone(),
             s.turn.as_ref().is_some_and(|t| t.state.is_running()),
+            turn_in_flight(&s),
         ),
-        None => (Vec::new(), false),
+        None => (Vec::new(), false, false),
     };
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
@@ -774,7 +777,25 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
         rx,
         open,
         turn_running,
+        turn_in_flight,
         detached: false,
+    })
+}
+
+/// Whether a turn is still in flight: a round generating, or a prompt that has not ended with
+/// its calls - the hub's `turn_in_flight` rule, read off a snapshot (R695).
+fn turn_in_flight(s: &Snapshot) -> bool {
+    s.turn.as_ref().is_some_and(|t| match &t.state {
+        TurnState::Running => true,
+        TurnState::Finished { ends_turn, .. } => {
+            !ends_turn
+                || t.calls
+                    .iter()
+                    .any(|c| !matches!(c.state, CallState::Finished { .. }))
+        }
+        TurnState::Interrupted { .. } | TurnState::Parked { .. } | TurnState::Failed { .. } => {
+            false
+        }
     })
 }
 
@@ -1794,6 +1815,18 @@ fn openai_error(stream: &mut TcpStream, status: u16, why: &str) {
     crate::browser::http::json(stream, status, None, &body);
 }
 
+/// An OpenAI error with a machine `code`, for a client that branches on it (R695).
+fn openai_error_code(stream: &mut TcpStream, status: u16, code: &str, why: &str) {
+    let body = json!({
+        "error": {
+            "message": why,
+            "type": "invalid_request_error",
+            "code": code,
+        }
+    });
+    crate::browser::http::json(stream, status, None, &body);
+}
+
 /// R683: a turn that failed or timed out, as an OpenAI-style error. The same body an opened
 /// stream carries as its error chunk; headers+502 is what a caller that has not streamed yet gets.
 fn turn_error(why: &str) -> Value {
@@ -2587,12 +2620,30 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8])
         .trim()
         .to_string();
     let streaming = v.get("stream").and_then(Value::as_bool).unwrap_or(false);
-    let Some(text) = last_user_message(&v) else {
-        return openai_error(
+    let follow = v
+        .get("letibot")
+        .and_then(|l| l.get("follow"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if follow && !streaming {
+        return openai_error_code(
             stream,
             400,
-            "no user message: send `messages` with at least one role `user` and non-empty content",
+            "follow_needs_stream",
+            "a follow completion needs `stream: true`",
         );
+    }
+    let text = if follow {
+        None
+    } else {
+        let Some(text) = last_user_message(&v) else {
+            return openai_error(
+                stream,
+                400,
+                "no user message: send `messages` with at least one role `user` and non-empty content",
+            );
+        };
+        Some(text)
     };
     let row = match resolve_exposed(server, &model) {
         Ok(Some(r)) => r,
@@ -2620,6 +2671,22 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8])
         Err(why) => return openai_error(stream, 502, &why),
     };
 
+    if follow {
+        if !live.turn_in_flight {
+            let body = {
+                let mut e = Emitter::new(stream, streaming, &row.model_id);
+                let _ = e.chunk(json!({ "content": "" }), None);
+                e.conclude("stop")
+            };
+            live.detach();
+            if let Some(body) = body {
+                crate::browser::http::json(stream, 200, None, &body);
+            }
+            return;
+        }
+        return run_completion(stream, server, &row, &mut live, streaming, None);
+    }
+    let text = text.expect("a non-follow completion has a user message");
     if text == "/stop" {
         return stop_route(stream, &row, &mut live, streaming);
     }
@@ -2634,15 +2701,29 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8])
             Ok(id) => id,
             Err(e) => return openai_error(stream, 502, &format!("could not send the prompt: {e}")),
         };
+    run_completion(
+        stream,
+        server,
+        &row,
+        &mut live,
+        streaming,
+        Some((text.clone(), client_request_id)),
+    );
+}
+
+/// Follow the attached turn as a completion and write its answer, then detach. `wait` is the
+/// prompt's own row to skip past; `None` follows the turn already running from now on (R695).
+fn run_completion(
+    stream: &mut TcpStream,
+    server: &Server,
+    row: &Exposed,
+    live: &mut Live,
+    streaming: bool,
+    wait: Option<(String, String)>,
+) {
     let outcome = {
         let mut emitter = Emitter::new(stream, streaming, &row.model_id);
-        let end = follow_turn(
-            &mut emitter,
-            &mut live,
-            server,
-            &row.session_id,
-            Some((text.clone(), client_request_id)),
-        );
+        let end = follow_turn(&mut emitter, live, server, &row.session_id, wait);
         match end {
             FollowEnd::Card => Ok(emitter.conclude("stop")),
             FollowEnd::Ended | FollowEnd::ClientGone => Ok(emitter.conclude("stop")),
@@ -2797,19 +2878,23 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
         Ok(l) => l,
         Err(why) => return card_error(stream, 502, &why),
     };
-    let Some(d) = live.open.iter().find(|d| {
-        d.req_id == req_id
-            && owner_of(
-                &server.seat_names,
-                &row.session_id,
-                &d.req_id,
-                d.subagent.as_ref(),
-            )
-            .the_dock_shows()
-    }) else {
+    let found = live.open.iter().find_map(|d| {
+        if d.req_id != req_id {
+            return None;
+        }
+        let owner = owner_of(
+            &server.seat_names,
+            &row.session_id,
+            &d.req_id,
+            d.subagent.as_ref(),
+        );
+        owner.the_dock_shows().then_some((d, owner))
+    });
+    let Some((d, owner)) = found else {
         live.detach();
         return card_error(stream, 409, "stale");
     };
+    let follow = owner.streams_into_chat() && live.turn_in_flight;
     let answered: Result<(), (u16, String)> = if d.kind == "question" {
         match (choice, text) {
             (Some(n), _) if n >= 1 && (n as usize) <= d.choices.len() => live
@@ -2849,7 +2934,12 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
     };
     live.detach();
     match answered {
-        Ok(()) => crate::browser::http::json(stream, 200, None, &json!({ "answered": true })),
+        Ok(()) => crate::browser::http::json(
+            stream,
+            200,
+            None,
+            &json!({ "answered": true, "follow": follow }),
+        ),
         Err((status, why)) => card_error(stream, status, &why),
     }
 }

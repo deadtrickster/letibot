@@ -160,6 +160,15 @@ A disconnect never interrupts the turn: the streaming head notices the client is
 `Detach`, and the session finishes its turn on its own. A message that is exactly `/stop` sends
 an `Interrupt` frame and the stream ends when the turn reports its end.
 
+`"letibot": {"follow": true}` in a `stream: true` body makes the completion a follow-on: it sends
+no prompt (`messages` is ignored), attaches to the addressed session, and streams the turn already
+running from that moment on - text, reasoning, tool lines, ending at the next own card as above -
+with `finish_reason: "stop"` and `[DONE]` at turn end. On an idle session it answers at once with
+one empty `delta.content` and `stop`. A follow-on with `stream` false is `400` with code
+`follow_needs_stream`. `POST /v1/cards/answer` answers `{"answered": true, "follow": true}` when
+the answered card was this session's own and its turn is still running, telling the client to open
+a follow-on completion; `follow` is `false` otherwise.
+
 ### Cards
 
 A permission or question card raised during the turn is streamed as a markdown block with

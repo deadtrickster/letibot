@@ -17,6 +17,9 @@ Rules the set pins:
 - Only an own card is written into a completion's text, as one `letibot-card` fence that ends the
   stream there. A board question raised mid-turn never enters the text: the stream carries on.
 - `GET /v1/cards` lists both kinds. `POST /v1/cards/answer` answers both, by the card's `req_id`.
+- `POST /v1/cards/answer` says `"follow": true` only for an own card whose turn is still running;
+  a follow-on completion (`letibot.follow`) streams that turn from now on and ends at its next own
+  card.
 - The notify push carries both, the card and its resolution, with the same `owner`/`seat`/
   `seat_id`.
 - A chat message answers nothing.
@@ -30,11 +33,13 @@ Rules the set pins:
 |---|---|
 | `completion-own-question.sse` | `POST /v1/chat/completions` (stream): the session raises its own question mid-turn. The card - fence, then the markdown fallback - is ONE content delta; then `finish_reason: "stop"`, `[DONE]`. Nothing after the card. |
 | `completion-board-seat-ask.sse` | the same, with a board `seat-ask:` question raised onto the session mid-turn: no card in the text, the stream carries on to the turn's reply. |
+| `completion-follow-after-answer.sse` | `POST /v1/chat/completions` with `"letibot": {"follow": true}` after an own card was answered mid-turn: no prompt, the rest of the running turn, then `finish_reason: "stop"`, `[DONE]`. |
+| `completion-follow-idle.sse` | the same follow-on on an idle session: one empty `delta.content`, then `stop`, `[DONE]`. |
 | `cards-list.json` | `GET /v1/cards` with one board question, one own permission and one own question open: all three, oldest first. The board's seat is one the room knows as `letibot`, so `seat` is `letibot@lab2x1`. |
 | `cards-answer-400-out-of-range.json` | `POST /v1/cards/answer` with `choice: 9` on a two-choice question: the card stays open. |
-| `cards-answer-200.json` | the right choice on an own question: the turn carries on. |
+| `cards-answer-200.json` | the right choice on an own question mid-turn: the turn carries on, and `follow: true` tells the client to open a follow-on completion. |
 | `cards-answer-409-stale.json` | the same card answered again. |
-| `cards-answer-board-200.json` | the right choice on a board question: the answer lands on the asking seat's row. |
+| `cards-answer-board-200.json` | the right choice on a board question: the answer lands on the asking seat's row, with `follow: false` (not an own card's turn). |
 | `notify-card.json` | the POST body to `/api/letibot/notify` when an own card is raised with no completion attached. |
 | `notify-board-card.json` | the same for a board question relayed onto the session, from a seat the room knows as `letibot`. |
 | `notify-resolved.json` | the POST body when an own card is answered at a terminal head. |
