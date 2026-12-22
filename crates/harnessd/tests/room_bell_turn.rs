@@ -362,6 +362,11 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
             while let Some(dir) = dirs.pop() {
                 for entry in std::fs::read_dir(&dir).expect("crate src") {
                     let path = entry.expect("an entry").path();
+                    // The head API's room door (P20) is the operator's own room client, not a
+                    // head: it never reaches `Head::wait`, so the rule below does not judge it.
+                    if path.ends_with("head_api/rooms.rs") {
+                        continue;
+                    }
                     if path.is_dir() {
                         dirs.push(path);
                     } else if path.extension().is_some_and(|e| e == "rs") {
@@ -421,6 +426,8 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
                     "letibot_room::chat::handle_of(",
                     "letibot_room::chat::NICK)",
                     "letibot_room::chat::SAY\n",
+                    // The kind a chat posts with when it names none (P20).
+                    "letibot_room::SayKind::",
                 ],
             };
             let allowed: usize = items.iter().map(|item| used.matches(item).count()).sum();
