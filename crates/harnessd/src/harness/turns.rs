@@ -5316,6 +5316,21 @@ impl Harness {
                 self.fallback_skip(&name, &why);
                 continue;
             }
+            // R705: and one whose window the conversation no longer fits. The field moved a
+            // session holding 526k tokens onto a 262144-token door and every turn after died at
+            // the wall: a fallback into that wall is not a way out. With no name left that fits,
+            // the session stays where it is, which is `after_the_ladder`'s own answer - parked on
+            // the limited model until it lifts, said once.
+            if let Some((resident, window)) = self.too_small_for_it_by_name(&name) {
+                self.fallback_skip(
+                    &name,
+                    &format!(
+                        "this conversation holds about {resident} tokens and that door's window \
+                         is {window}, which cannot hold it and the turn after"
+                    ),
+                );
+                continue;
+            }
             tried.push(name.clone());
             match self.switch_on_a_refusal(&name, e) {
                 Ok(target) => return Some(target),

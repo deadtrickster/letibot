@@ -246,6 +246,8 @@ mod shadow_during;
 mod shadow_turn_end;
 // The shown-lines gate across a fold and a reopen (R529).
 mod shown_lines;
+// R705: a door whose window cannot hold the conversation is no fallback and no switch.
+mod smaller_window;
 mod spawn_model_words;
 mod stable_prefix_order;
 mod status_model;

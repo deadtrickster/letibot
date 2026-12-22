@@ -1038,11 +1038,35 @@ impl Harness {
     }
 
     pub fn compact(&mut self) -> Result<CompactReport, HarnessError> {
+        // R705: said before the `compacting` line below - a refusal to attempt is not a fold
+        // that started.
+        if let Some(e) = self.no_window_to_fold_in() {
+            return Err(e);
+        }
         // The running phase, said before the summary turn starts: a head draws it as the progress
         // line with its clock, and the `compacted` row ends it.
         self.hub
             .warn("compacting", compacting_said(&self.model_name()));
         self.compact_with(crate::wall::Fold::Ordinary)
+    }
+
+    /// R705: why a fold cannot be planned here at all, if it cannot. `fold_budget` is
+    /// `u64::MAX` with no planning window, which plans a fold that fits any door - and a METERED
+    /// door always has a window, whether the catalogue named it or not: the first ask of the
+    /// whole history is more than it can read, and the bill is not where to learn the number.
+    /// The daemon's own server keeps the old path: there the server's `n_ctx` refuses with its
+    /// own numbers and the re-plan below (R560) sizes the next ask by them.
+    fn no_window_to_fold_in(&self) -> Option<HarnessError> {
+        if self.cfg.provider.is_some() && self.cfg.planning_window().is_none() {
+            return Some(HarnessError::Setup(format!(
+                "no context window is known for {}, so a fold cannot be planned inside it and \
+                 none was attempted: the first ask would be the whole conversation. Give the \
+                 model a window - `window = ...` on its door in providers.toml, or \
+                 `--context-window` - and ask again.",
+                self.model_name()
+            )));
+        }
+        None
     }
 
     /// A summary that proposed tool calls is not a record, so the turn is refused and what it
@@ -1066,6 +1090,10 @@ impl Harness {
     /// controller names a harder one when a measured count said the last did not make room. Every fold that lands
     /// is reported to the controller HERE, whoever asked, so a `/compact` on a stuck session restarts the ladder.
     pub fn compact_with(&mut self, fold: crate::wall::Fold) -> Result<CompactReport, HarnessError> {
+        // R705: the same refusal on the wall controller's door, which never passes `compact`.
+        if let Some(e) = self.no_window_to_fold_in() {
+            return Err(e);
+        }
         let before = self.measure_resident().tokens;
         self.compacting = true;
         // A compaction forks, so the turn that follows begins on a record: the `steer_` input's

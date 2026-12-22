@@ -1081,6 +1081,23 @@ impl Harness {
             // window and vocabulary, re-seated, not a provider clear. `set_own_server` is this arm.
             None => self.set_own_server(true),
             Some(pc) => {
+                // R705: a door whose window cannot hold the conversation is refused, with both
+                // numbers, before anything moves. The fold the move would need is not applied on
+                // the quiet: it is lossy, and the usual reason for the move is a door that is
+                // dying, where a pre-fold could not run at all. The field switched 526k resident
+                // onto a 262144-token model and every turn died at the wall for hours. The manual
+                // path stays open and is named: `/compact` first, or `on-compaction`, which
+                // switches at the next fold and re-checks this with the post-fold count.
+                if let Some((resident, window)) = self.too_small_for_it(&pc) {
+                    let target = model_name_of(&Some(pc.clone()));
+                    return Err(HarnessError::Setup(format!(
+                        "{target} is not switched to: this conversation holds about {resident} \
+                         tokens and that model's window is {window}, which cannot hold it and \
+                         the turn after. Nothing changed. Compact first on the model that still \
+                         fits (`/compact`), then switch; or `/models {target} on-compaction` \
+                         makes the switch at the next fold."
+                    )));
+                }
                 let p = build_provider(
                     &pc,
                     self.cfg.providers_file.as_deref(),
@@ -1815,6 +1832,40 @@ impl Harness {
         })?;
         self.adopt_reseat(Some((next, next_id)));
         Ok(())
+    }
+
+    /// R705: why the door `pc` cannot hold this conversation as it stands, if it cannot: the
+    /// resident count and the target's window. The catalogue figure, or the door file's own
+    /// `window =`, is the only number to ask BEFORE a move; a door whose window nobody named is
+    /// not refused for a number nobody has, and neither is the model already on, where this is a
+    /// rebuild and not a move. Units: the resident is the wall's own measure, the window the
+    /// catalogue's — provider counts of the same conversation, which is what the wall compares.
+    pub(crate) fn too_small_for_it(
+        &mut self,
+        pc: &crate::config::ProviderConfig,
+    ) -> Option<(u64, u64)> {
+        if model_name_of(&Some(pc.clone())) == self.model_name() {
+            return None;
+        }
+        let preset =
+            letibot_provider::registry::lookup(&pc.name, self.cfg.providers_file.as_deref())
+                .ok()?;
+        let window = preset.window(
+            pc.model.as_deref(),
+            &letibot_provider::catalogue::Catalogue::load(),
+        )?;
+        let resident = self.measure_resident().tokens;
+        (resident + crate::config::headroom_of(window) > window).then_some((resident, window))
+    }
+
+    /// The same question in the form a `[fallback]` list spells it: a `/models` name, no door yet.
+    pub(crate) fn too_small_for_it_by_name(&mut self, name: &str) -> Option<(u64, u64)> {
+        let (provider, model) = crate::slash::split_model_name(name);
+        self.too_small_for_it(&crate::config::ProviderConfig {
+            name: provider,
+            model,
+            ..Default::default()
+        })
     }
 
     /// Point `context_window` at the model that will answer, and say what moved: the sentence to append to the
