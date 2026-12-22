@@ -181,3 +181,41 @@ fn a_providers_file_that_will_not_parse_keeps_the_last_rows_and_says_why_once() 
     assert_eq!(warnings(&h, "providers_file_refused").len(), 2);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// R716, the same seam: a key this build has never heard of is NOT a refusal. The file is read and
+/// the door the operator added is on the picker either way; the key is said on its own warning row,
+/// once, rather than as the file being refused.
+#[test]
+fn a_key_this_build_does_not_read_is_said_and_the_file_is_still_followed() {
+    let dir = letibot_sessionlog::testing::scratch_root().join(format!(
+        "follow-providers-unknown-key-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the scratch directory");
+    let file = dir.join("providers.toml");
+    std::fs::write(&file, GOOD).unwrap();
+    let (h, registry) = open(&dir, &file);
+    let before = models(&registry);
+    assert!(
+        !before.iter().any(|m| m.starts_with("x/")),
+        "the premise: {before:?}"
+    );
+
+    std::fs::write(&file, format!("{GOOD}{ADDED}quantum_tunnel = \"yes\"\n")).unwrap();
+    touch_later(&file);
+    assert_eq!(h.follow_providers(), Followed::Written, "the file is read");
+    assert!(
+        models(&registry).contains(&"x/x-model".to_string()),
+        "the door loads with a key this build does not read: {:?}",
+        models(&registry)
+    );
+    assert!(warnings(&h, "providers_file_refused").is_empty());
+    let said = warnings(&h, "provider_keys_ignored");
+    assert_eq!(said.len(), 1, "said once: {said:?}");
+    assert!(said[0].contains("quantum_tunnel"), "{}", said[0]);
+    // And once is once: the unmoved file is not read again, so nothing is said again.
+    assert_eq!(h.follow_providers(), Followed::Unchanged);
+    assert_eq!(warnings(&h, "provider_keys_ignored").len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

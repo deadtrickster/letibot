@@ -1008,8 +1008,17 @@ fn parse_file(path: &Path) -> Result<ProvidersFile, String> {
 /// Judge bytes rather than a path: what `config propose` holds a proposed `providers.toml` to, so
 /// a file the daemon would refuse is refused there, in this parser's own words. The file's shape
 /// stays private — a caller learns whether it parses and nothing else.
+///
+/// This is also the one place a `[provider.<name>]` key this build does not read is still refused:
+/// a running daemon says it and ignores it (R716), so a typo has to be caught where a person is
+/// checking the file on purpose.
 pub fn validate_text(text: &str) -> Result<(), String> {
-    parse_text(text).map(|_| ())
+    let parsed = parse_text(text)?;
+    let unread = crate::registry::unread_in(&parsed.sections);
+    if unread.is_empty() {
+        return Ok(());
+    }
+    Err(unread.join("\n"))
 }
 
 fn parse_text(text: &str) -> Result<ProvidersFile, String> {

@@ -2066,11 +2066,26 @@ impl Harness {
             &self.providers_seen,
             &file,
             || {
-                letibot_provider::registry::refused(self.cfg.providers_file.as_deref())
-                    .map_or(Ok(()), Err)
+                let (faults, unsaid) = letibot_provider::registry::refused_and_ignored(
+                    self.cfg.providers_file.as_deref(),
+                );
+                faults.map_or(Ok(unsaid), Err)
             },
-            |_| {
+            |unsaid| {
                 self.publish_settings();
+                // A key this build has never heard of is NOT a refusal (R716): the rows followed the
+                // file and the key is dropped. The read said it on the daemon's log; here it is said
+                // on the session's own warning row, once per process per key, so a key the operator
+                // just wrote and nothing reads is visible without opening a log.
+                if !unsaid.is_empty() {
+                    self.hub.warn(
+                        "provider_keys_ignored",
+                        format!(
+                            "{} — the file is read, these keys are not",
+                            unsaid.join("; ")
+                        ),
+                    );
+                }
                 Ok(())
             },
         )

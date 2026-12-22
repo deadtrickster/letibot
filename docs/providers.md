@@ -101,9 +101,18 @@ does not already end in it.
 Which wins: an entry named for a built-in (`[provider.deepseek]`) changes that built-in field by
 field and leaves the rest. An env door has its own name, `env-anthropic` or `env-openai`, and
 without a base URL the variables mean what they always did: the built-in `anthropic` and `openai`
-keys. A new entry needs `protocol`, `url` and `model`. An unknown protocol, a key the entry does
-not take or a `fixed` word that is not a sampling key refuses the daemon at start, naming the file,
-the entry and the key. A door with no catalogue lists its models from the endpoint's own
+keys. A new entry needs `protocol`, `url` and `model`. An unknown protocol, or a `fixed` word that is
+not a sampling key, refuses the entry naming the file, the entry and the key — as does any key it
+does read with a value it cannot read.
+
+A key this build has never heard of is the one thing that does not refuse it (R716): a fleet runs
+several builds at once and a daemon runs for days, so the file a newer build wrote has to stay
+readable by an older one. It says the key once per process — on the daemon's log, and on the
+session's warning row when the file moves under an open session — and uses the rest of the file.
+Where a person checks the file on purpose it is still refused by name: `letibot doctor` lists it, and
+a `config propose` that would write it is refused.
+
+A door with no catalogue lists its models from the endpoint's own
 `GET …/models`, fetched once per daemon, and its window and prices come from `window` and
 `[prices."<model>"]` or are shown as unknown.
 

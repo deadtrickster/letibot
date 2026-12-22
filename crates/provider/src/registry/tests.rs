@@ -76,9 +76,147 @@ fn refused_names_why_a_file_cannot_be_read_or_nothing() {
     assert!(why.contains("[provider.myproxy] protocol"), "{why}");
 }
 
-/// A new door takes the four facts a request needs, and a typo'd key is refused rather than ignored.
+/// R716: a fleet runs several builds at once, so the file a NEWER build writes must stay readable
+/// by an older daemon. A key this build has never heard of, in a known `[provider.<name>]`, is
+/// said and ignored; the door and every key it does read are used.
 #[test]
-fn a_new_door_is_built_from_its_entry_and_a_stray_key_is_refused() {
+fn an_unknown_key_in_a_known_section_is_ignored_and_said_once() {
+    let f = file(
+        "future-key",
+        "[provider.darwin-spark1]\nprotocol = \"chat-completions\"\n\
+         url = \"http://127.0.0.1:9/v1/chat/completions\"\nmodel = \"darwin\"\nwindow = 262144\n\
+         max_concurrent = 3\nquantum_tunnel = \"yes\"\n",
+    );
+    let r = Registry::read_with(Some(&f), &no_env);
+    let p = r
+        .find("darwin-spark1")
+        .expect("the door loads with a key this build does not read");
+    assert_eq!(p.url, "http://127.0.0.1:9/v1/chat/completions");
+    assert_eq!(
+        p.window(None, &crate::catalogue::Catalogue::default()),
+        Some(262144),
+        "the keys this build reads are used"
+    );
+    assert_eq!(
+        r.max_concurrent("darwin-spark1"),
+        Some(3),
+        "a key this build DOES read is honoured beside the one it does not"
+    );
+    assert!(r.faults().is_empty(), "{:?}", r.faults());
+    // One sentence, for the one key this build has never heard of.
+    assert_eq!(
+        r.warnings().join("\n"),
+        format!(
+            "{}: [provider.darwin-spark1] quantum_tunnel: {IGNORED}",
+            f.display()
+        ),
+        "{:?}",
+        r.warnings()
+    );
+    // Said once: a model switch and every between-rounds follow read this file again, and the
+    // second read says nothing new.
+    let said = r.said().to_vec();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains(&f.display().to_string()), "{}", said[0]);
+    assert!(
+        said[0].contains("[provider.darwin-spark1] quantum_tunnel"),
+        "{}",
+        said[0]
+    );
+    let again = Registry::read_with(Some(&f), &no_env);
+    assert_eq!(again.warnings(), &said[..], "the fact is still known");
+    assert!(
+        again.said().is_empty(),
+        "and is not said twice: {:?}",
+        again.said()
+    );
+    // The same question asked of the file rather than of one read of it: nothing to refuse, and
+    // nothing this read has not already said - the fresh-only half of `refused_and_ignored`, which
+    // is what makes the session's warning row one per key rather than one per edit.
+    let (faults, unsaid) = refused_and_ignored(Some(&f));
+    assert_eq!(faults, None, "{faults:?}");
+    assert!(
+        unsaid.is_empty(),
+        "the process has said them already: {unsaid:?}"
+    );
+}
+
+/// The strict half of the same rule: a person checking the file on purpose is refused a key this
+/// build does not read, in the words the runtime refusal used - so a typo is still caught.
+#[test]
+fn the_explicit_check_refuses_a_key_this_build_does_not_read() {
+    let f = file(
+        "check-unknown",
+        "[provider.myproxy]\nprotocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9\"\n\
+         model = \"m\"\nquantum_tunnel = \"yes\"\n",
+    );
+    // The daemon reads the file; the check does not.
+    assert!(lookup("myproxy", Some(&f)).is_ok());
+    assert_eq!(refused(Some(&f)), None, "a runtime read is not refused");
+    let why = check_with(Some(&f), &no_env).expect("the check refuses it");
+    assert!(why.contains("[provider.myproxy] quantum_tunnel"), "{why}");
+    assert!(why.contains("not a key this reads"), "{why}");
+    // And through the door a person's check comes through: `config propose` holds a proposed
+    // `providers.toml` to `keys::validate_text`.
+    let text = std::fs::read_to_string(&f).unwrap();
+    let why = crate::keys::validate_text(&text).expect_err("the key is refused there too");
+    assert!(why.contains("[provider.myproxy] quantum_tunnel"), "{why}");
+    // A file with nothing wrong passes the check.
+    let clean = file(
+        "check-clean",
+        "[provider.clean]\nprotocol = \"responses\"\nurl = \"http://x\"\nmodel = \"m\"\n",
+    );
+    assert_eq!(check_with(Some(&clean), &no_env), None);
+}
+
+/// Leniency is for a key this build has never heard of and nothing else: a key it knows with a
+/// value it cannot read is refused by name at runtime, exactly as before, and warned about as
+/// nothing.
+#[test]
+fn a_value_this_build_cannot_read_for_a_known_key_is_still_refused() {
+    let f = file(
+        "wrong-type",
+        "[provider.badflag]\nprotocol = \"chat-completions\"\nurl = \"http://x\"\nmodel = \"m\"\ncache_key = \"yes\"\n\n\
+         [provider.badwindow]\nprotocol = \"chat-completions\"\nurl = \"http://x\"\nmodel = \"m\"\nwindow = \"wide\"\n",
+    );
+    let r = Registry::read_with(Some(&f), &no_env);
+    for (name, key) in [("badflag", "cache_key"), ("badwindow", "window")] {
+        let why = r.find(name).unwrap_err();
+        assert!(why.contains(&format!("[provider.{name}] {key}")), "{why}");
+    }
+    assert!(r.warnings().is_empty(), "{:?}", r.warnings());
+    assert_eq!(
+        check_with(Some(&f), &no_env).expect("the check refuses them too"),
+        r.faults().join("\n"),
+        "the check refuses the same doors and nothing more"
+    );
+}
+
+/// What leniency does NOT reach: a section that is not a `[provider.<name>]` is not read as a door
+/// at all, and a `[provider.<name>]` with no preset behind it is a NEW door that still has to name
+/// its wire - both today's behaviour.
+#[test]
+fn an_unknown_section_is_no_door_and_a_new_door_still_names_its_wire() {
+    let f = file(
+        "unknown-section",
+        "[fleet.spark]\nquantum_tunnel = \"yes\"\n\n[provider.unbuilt]\nurl = \"http://x\"\n",
+    );
+    let r = Registry::read_with(Some(&f), &no_env);
+    assert!(
+        r.warnings().is_empty(),
+        "a section that is no door says nothing about its keys: {:?}",
+        r.warnings()
+    );
+    assert!(r.find("spark").is_err(), "a stray section is no door");
+    let why = r.find("unbuilt").unwrap_err();
+    assert!(why.contains("[provider.unbuilt] protocol"), "{why}");
+}
+
+/// A new door takes the four facts a request needs. A key this build does not read is no longer
+/// one of the things that refuses it (R716) - see
+/// `an_unknown_key_in_a_known_section_is_ignored_and_said_once`.
+#[test]
+fn a_new_door_is_built_from_its_entry_and_its_listed_keys() {
     let f = file(
         "new-door",
         "[provider.myproxy]\nprotocol = \"anthropic-messages\"\nurl = \"https://proxy.lan/v1/messages\"\n\
@@ -101,8 +239,10 @@ fn a_new_door_is_built_from_its_entry_and_a_stray_key_is_refused() {
         p.window(None, &crate::catalogue::Catalogue::default()),
         Some(262144)
     );
+    // The entry that used to be refused for `modle` is refused for what it never said: no `model`.
     let why = r.find("typo").unwrap_err();
-    assert!(why.contains("[provider.typo] modle"), "{why}");
+    assert!(why.contains("[provider.typo] model"), "{why}");
+    assert!(r.warnings().iter().any(|w| w.contains("modle")), "{r:?}");
     // Read again, the same facts are the same door: interning, not a second leak.
     let again = Registry::read_with(Some(&f), &no_env)
         .find("myproxy")

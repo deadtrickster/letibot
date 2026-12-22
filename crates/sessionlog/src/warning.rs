@@ -472,6 +472,15 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("fix the file; the list follows at the next /models"),
     ),
+    // A `[provider.<name>]` key this build has never heard of: the file a NEWER build wrote, read by
+    // an older daemon (R716). Nothing was refused - the door loads and every key this build reads is
+    // used, only this one is not - so it is routine beside the red one above, said by the same
+    // follow, once per edit.
+    (
+        "provider_keys_ignored",
+        Class::Routine,
+        Action::Do("update letibot, or drop the key; the door loads without it"),
+    ),
     // A `leticode.toml` level that will not parse: the read keeps the last clean copy, or the
     // built-in defaults when there is none, so the session runs on settings the file no longer
     // says. The copy standing in is a degradation the operator has to see and fix, not housekeeping.
@@ -2234,12 +2243,15 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_136_routine_18_refused_and_135_failures() {
+    fn the_table_is_137_routine_18_refused_and_135_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 289, "the table's size");
-        // 136: housekeeping, a command's own answer, and a hiccup already being handled. The newest
-        // are R711's `model_seat_wait`, `model_seat_unknown` and `model_seat_overrun` (a round that
+        assert_eq!(TABLE.len(), 290, "the table's size");
+        // 137: housekeeping, a command's own answer, and a hiccup already being handled. The newest
+        // is R716's `provider_keys_ignored` (a `[provider.<name>]` key this build has never heard
+        // of: the file is read and the key is not, which is what keeps a daemon older than the key
+        // working); before them R711's `model_seat_wait`, `model_seat_unknown` and
+        // `model_seat_overrun` (a round that
         // waits for one of a server's seats, the server that says nothing about them, and the wait
         // that spent its bound and sent anyway); before them R702's `model_stream_stalled` (a door
         // that stopped sending mid-stream, the request still open); before it R590's
@@ -2255,9 +2267,9 @@ mod the_register_census {
         // a longer deadline),
         // `reseat_prompts_kept` (R442: the prompt came back), `endpoint_wait`, `mode_restored` and
         // `breaker_reopened`.
-        assert_eq!(count(Class::Routine), 136, "the limits are routine");
+        assert_eq!(count(Class::Routine), 137, "the limits are routine");
         assert_eq!(count(Class::Refused), 18, "the eighteen in READER_INPUT");
-        // 135, and 136 + 18 + 135 is the 289 above: every row sits in exactly one register.
+        // 135, and 137 + 18 + 135 is the 290 above: every row sits in exactly one register.
         // The newest failure is R708's `config_fallback` - a `leticode.toml` that will not parse,
         // with the last clean copy standing in, so the settings in force are not the file's; before
         // it R560's `fold_refused_no_room` - a door whose whole window cannot

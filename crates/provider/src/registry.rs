@@ -39,7 +39,9 @@ use crate::presets::{
     ReasoningEcho, ReasoningRequired, ThinkingOff, ToolSchema,
 };
 
-/// Every key a `[provider.<name>]` entry may set.
+/// Every key a `[provider.<name>]` entry may set. A key a NEWER build added is by definition not
+/// here, and an older daemon reading it ignores it rather than refusing the file (R716); only an
+/// explicit check refuses one, so a typo is still caught where a person is looking.
 const KEYS: &[&str] = &[
     "protocol",
     "url",
@@ -91,6 +93,49 @@ const PROTOCOLS: &[(&str, Protocol)] = &[
     ("genai", Protocol::GenAi),
 ];
 
+/// Who is reading `providers.toml`. A fleet runs several builds at once and a daemon runs for days,
+/// so a file a NEWER build wrote has to stay readable by an older one (R711 added
+/// `max_concurrent` and an older daemon then refused the whole file at its next model switch).
+/// What this build has never heard of is therefore not a refusal for a running daemon; the
+/// refusal stays where a person checks the file on purpose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reading {
+    /// The daemon's own read: an unknown key in a known `[provider.<name>]` is said once per
+    /// process and ignored, and the rest of the file is used.
+    Runtime,
+    /// An explicit check - `letibot_provider::registry::check`, and `config propose` through
+    /// `keys::validate_text`: an unknown key is refused by name.
+    Check,
+}
+
+/// What an explicit check says about a key this build does not read: the sentence the runtime
+/// refusal said before R716, so a typo is named the same way where it is still refused.
+fn unread_key() -> String {
+    format!("not a key this reads; it takes {}", KEYS.join(", "))
+}
+
+/// A running daemon's answer to the same key: said, ignored, and the rest of the entry read.
+const IGNORED: &str = "not a key this build reads; ignored, the rest of the entry is read";
+
+/// Which of these sentences this process has not said yet: they are recorded, and only the new
+/// ones come back. The file is read again for every model switch and every between-rounds follow,
+/// so without this the same line lands in the daemon's log once per switch.
+fn first_said(lines: &[String]) -> Vec<String> {
+    static SAID: std::sync::OnceLock<Mutex<std::collections::BTreeSet<String>>> =
+        std::sync::OnceLock::new();
+    let mut said = SAID
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut fresh = Vec::new();
+    for line in lines {
+        if said.insert(line.clone()) {
+            fresh.push(line.clone());
+        }
+    }
+    fresh
+}
+
 /// One door, or the sentence refusing its entry, with the extra names it answers to.
 #[derive(Debug, Clone)]
 struct Entry {
@@ -122,19 +167,38 @@ pub struct Registry {
     /// The file these entries were read from, so a sentence about an ambiguous alias can name each
     /// entry's own model without reading a DIFFERENT file.
     path: Option<std::path::PathBuf>,
+    /// The keys a known `[provider.<name>]` set that this build does not read, one sentence each:
+    /// the file, the door, the key. Ignored rather than refused - `check` is the door that refuses
+    /// them (R716).
+    warnings: Vec<String>,
+    /// Of those, the ones this read said on the daemon's log. Once per process, because the file is
+    /// read again for every model switch and the same line each time says nothing new.
+    said: Vec<String>,
 }
 
 impl Registry {
-    /// Read the file (`None` is `~/.config/letibot/providers.toml`) and the process environment.
+    /// Read the file (`None` is `~/.config/letibot/providers.toml`) and the process environment,
+    /// as a running daemon does: a key this build has never heard of is said once and ignored.
     pub fn read(file: Option<&Path>) -> Registry {
-        Registry::read_with(file, &|v| std::env::var(v).ok())
+        Registry::read_as(file, &|v| std::env::var(v).ok(), Reading::Runtime)
     }
 
     /// [`Registry::read`] with the environment as a function, so a test need not set variables.
     pub fn read_with(file: Option<&Path>, env: &dyn Fn(&str) -> Option<String>) -> Registry {
+        Registry::read_as(file, env, Reading::Runtime)
+    }
+
+    /// The read both doors go through. Under [`Reading::Check`] nothing is said: a check answers
+    /// with its faults, and the daemon's log is not the place a card's answer is written.
+    fn read_as(
+        file: Option<&Path>,
+        env: &dyn Fn(&str) -> Option<String>,
+        reading: Reading,
+    ) -> Registry {
         // An unreadable file is the built-ins: the readers of its other sections report it.
         let (path, sections) = crate::keys::provider_sections(file).unwrap_or_default();
         let mut entries = Vec::new();
+        let mut warnings: Vec<String> = Vec::new();
         let mut used = vec![false; sections.len()];
         let mut entry_for = |name: &str| -> Option<&BTreeMap<String, String>> {
             let i = sections
@@ -148,7 +212,15 @@ impl Registry {
             let self_hosted = kv.is_some_and(hosting_self);
             let mid_system = kv.and_then(stated_mid_system);
             let door = match kv {
-                Some(kv) => build(&path, base.name, Some(Spec::of(base)), kv, Origin::Changed),
+                Some(kv) => build(
+                    &path,
+                    base.name,
+                    Some(Spec::of(base)),
+                    kv,
+                    Origin::Changed,
+                    reading,
+                    &mut warnings,
+                ),
                 None => Ok(*base),
             };
             entries.push(Entry {
@@ -166,7 +238,15 @@ impl Registry {
             let self_hosted = kv.is_some_and(hosting_self);
             let mid_system = kv.and_then(stated_mid_system);
             let door = match (spec, kv) {
-                (Ok(spec), Some(kv)) => build(&path, &name, Some(spec), kv, Origin::Changed),
+                (Ok(spec), Some(kv)) => build(
+                    &path,
+                    &name,
+                    Some(spec),
+                    kv,
+                    Origin::Changed,
+                    reading,
+                    &mut warnings,
+                ),
                 (Ok(spec), None) => Ok(intern(spec)),
                 (Err(why), _) => Err(why),
             };
@@ -186,7 +266,15 @@ impl Registry {
             }
             entries.push(Entry {
                 name: name.clone(),
-                door: build(&path, name, None, kv, Origin::Config),
+                door: build(
+                    &path,
+                    name,
+                    None,
+                    kv,
+                    Origin::Config,
+                    reading,
+                    &mut warnings,
+                ),
                 aliases: kv
                     .get("aliases")
                     .map(|a| crate::keys::word_list(a))
@@ -197,10 +285,33 @@ impl Registry {
                 max_concurrent: stated_max_concurrent(kv),
             });
         }
+        // A running daemon says each new sentence once and moves on with the file it can read; a
+        // check keeps them for its own answer and writes nothing to the log.
+        let said = match reading {
+            Reading::Runtime => first_said(&warnings),
+            Reading::Check => Vec::new(),
+        };
+        for line in &said {
+            eprintln!("  {line}");
+        }
         Registry {
             entries,
             path: Some(path),
+            warnings,
+            said,
         }
+    }
+
+    /// The keys a known `[provider.<name>]` set that this build does not read, one sentence each.
+    /// They are ignored, not refused: `check` is the door that refuses them (R716).
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    /// Of those, the ones this read said on the daemon's log: empty once the process has said
+    /// them, which is every read after the first of an unchanged file.
+    pub fn said(&self) -> &[String] {
+        &self.said
     }
 
     /// Every entry this word names, by its own name or by one of its aliases.
@@ -403,12 +514,60 @@ pub fn all(file: Option<&Path>) -> Vec<&'static Preset> {
 /// Why `file` cannot be read as doors, or `None` when it can: the parser's sentence for a file that
 /// will not parse, every refused entry for one that does. A reader keeping its last good answer asks
 /// this first - [`Registry::read`] folds a file that will not parse into the built-ins, unsaid.
+/// A key this build has never heard of is not one of its answers: the daemon reads the file and
+/// ignores the key (R716); [`check`] is the door that refuses it.
 pub fn refused(file: Option<&Path>) -> Option<String> {
+    refused_and_ignored(file).0
+}
+
+/// Both halves of a running daemon's read, in the ONE read that answers them: why the file cannot be
+/// read at all, and the keys it sets that this build does not read and this process has not said yet
+/// (`refused` is the first half alone, for a reader with nowhere to put the second). The second half
+/// is what a session reports on its own warning row, and it is fresh-only so the row is one per key
+/// rather than one per edit of the file.
+pub fn refused_and_ignored(file: Option<&Path>) -> (Option<String>, Vec<String>) {
+    if let Err(why) = crate::keys::provider_sections(file) {
+        return (Some(why), Vec::new());
+    }
+    let read = Registry::read(file);
+    let faults = read.faults();
+    (
+        (!faults.is_empty()).then(|| faults.join("\n")),
+        read.said().to_vec(),
+    )
+}
+
+/// `file` judged as an explicit check: every fault [`refused`] gives, plus a key this build does not
+/// read named by the entry that sets it. This is what a person gets when they check a config on
+/// purpose, and it is where a typo is still caught now that a running daemon only says it (R716).
+pub fn check(file: Option<&Path>) -> Option<String> {
+    check_with(file, &|v| std::env::var(v).ok())
+}
+
+/// [`check`] with the environment as a function, so a test need not set variables.
+pub fn check_with(file: Option<&Path>, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     if let Err(why) = crate::keys::provider_sections(file) {
         return Some(why);
     }
-    let faults = Registry::read(file).faults();
+    let faults = Registry::read_as(file, env, Reading::Check).faults();
     (!faults.is_empty()).then(|| faults.join("\n"))
+}
+
+/// Every key of a `[provider.<name>]` section in an already-parsed file that this build does not
+/// read, in the refusal's own words and naming the entry. `keys::validate_text` asks this: a whole
+/// file's bytes are judged there, and that is the door `config propose` holds a proposed
+/// `providers.toml` to.
+pub(crate) fn unread_in(sections: &BTreeMap<String, BTreeMap<String, String>>) -> Vec<String> {
+    let mut out = Vec::new();
+    for (sec, kv) in sections {
+        let Some(name) = sec.strip_prefix("provider.").map(|n| n.trim_matches('"')) else {
+            continue;
+        };
+        for k in kv.keys().filter(|k| !KEYS.contains(&k.as_str())) {
+            out.push(format!("[provider.{name}] {k}: {}", unread_key()));
+        }
+    }
+    out
 }
 
 /// A preset's facts in owned form: what an entry changes, and what interning compares.
@@ -521,19 +680,28 @@ fn stated_mid_system(kv: &BTreeMap<String, String>) -> Option<crate::mid_system:
 }
 
 /// One `[provider.<name>]` entry over `base` (a built-in or env door), or a door of its own.
+///
+/// A key this build does not read is refused by name under `Reading::Check` and pushed to
+/// `warnings` under `Reading::Runtime` (R716): the file a newer build writes must stay readable by
+/// an older daemon. A key this build DOES read with a value it cannot read is refused either way -
+/// half-honouring an instruction the door cannot carry is worse than saying so.
 fn build(
     file: &Path,
     name: &str,
     base: Option<Spec>,
     kv: &BTreeMap<String, String>,
     origin: Origin,
+    reading: Reading,
+    warnings: &mut Vec<String>,
 ) -> Result<&'static Preset, String> {
     let at = |key: &str, why: String| format!("{}: [provider.{name}] {key}: {why}", file.display());
-    if let Some(k) = kv.keys().find(|k| !KEYS.contains(&k.as_str())) {
-        return Err(at(
-            k,
-            format!("not a key this reads; it takes {}", KEYS.join(", ")),
-        ));
+    let unread: Vec<&String> = kv.keys().filter(|k| !KEYS.contains(&k.as_str())).collect();
+    match (reading, unread.first()) {
+        (Reading::Check, Some(k)) => return Err(at(k, unread_key())),
+        (Reading::Runtime, _) => {
+            warnings.extend(unread.iter().map(|k| at(k, IGNORED.to_string())));
+        }
+        _ => {}
     }
     let own = base.is_none();
     let mut s = base.unwrap_or_else(|| Spec {
