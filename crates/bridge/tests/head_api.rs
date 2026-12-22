@@ -46,6 +46,16 @@ fn start_server(world: &World) -> SocketAddr {
 /// R683: the same server with a chosen first-token deadline, so a stuck turn needs no two-minute
 /// wait to be observed.
 fn start_server_patience(world: &World, first_token: Option<Duration>) -> SocketAddr {
+    start_server_with(world, first_token, None)
+}
+
+/// The same server, naming a board question's seat through `roster` when it has one: without one
+/// a seat is drawn from its id alone, which is what the goldens without a room pin.
+fn start_server_with(
+    world: &World,
+    first_token: Option<Duration>,
+    roster: Option<Arc<dyn head_api::SeatRoster>>,
+) -> SocketAddr {
     let path = world.dir.path().join("tokens");
     std::fs::write(
         &path,
@@ -66,6 +76,10 @@ fn start_server_patience(world: &World, first_token: Option<Duration>) -> Socket
     );
     let server = match first_token {
         Some(p) => server.with_first_token(p),
+        None => server,
+    };
+    let server = match roster {
+        Some(r) => server.with_seat_roster(r),
         None => server,
     };
     let server = Arc::new(server);
@@ -1331,6 +1345,17 @@ fn start_server_notifying(
     tokens_text: &str,
     secret: &str,
 ) -> SocketAddr {
+    start_server_notifying_with(world, stub, tokens_text, secret, None)
+}
+
+/// [`start_server_notifying`], naming a board question's seat through `roster` when it has one.
+fn start_server_notifying_with(
+    world: &World,
+    stub: &NotifyStub,
+    tokens_text: &str,
+    secret: &str,
+    roster: Option<Arc<dyn head_api::SeatRoster>>,
+) -> SocketAddr {
     let tokens_path = world.dir.path().join("tokens");
     std::fs::write(&tokens_path, tokens_text).unwrap();
     chmod600(&tokens_path);
@@ -1342,15 +1367,18 @@ fn start_server_notifying(
     let notify = head_api::Notifier::new(&stub.url, &secret_read)
         .expect("a notify url")
         .with_backoff(Duration::from_millis(20));
-    let server = Arc::new(
-        head_api::Server::new(
-            tokens,
-            world.store_path.clone(),
-            world.rundir.clone(),
-            HOST.into(),
-        )
-        .with_notify(notify),
-    );
+    let server = head_api::Server::new(
+        tokens,
+        world.store_path.clone(),
+        world.rundir.clone(),
+        HOST.into(),
+    )
+    .with_notify(notify);
+    let server = match roster {
+        Some(r) => server.with_seat_roster(r),
+        None => server,
+    };
+    let server = Arc::new(server);
     let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
     let addr = listener.local_addr().unwrap();
     std::thread::spawn(move || head_api::serve(listener, server));
@@ -2252,17 +2280,19 @@ fn a_board_question_is_never_answered_by_a_chat_message() {
     );
     expose(&world);
     let req_id = wait_for_seat_ask(&world);
-    let addr = start_server(&world);
+    let (roster, _room, _asker) = asking_room(&world);
+    let addr = start_server_with(&world, None, Some(roster));
     let model = model_id(&world);
 
-    // The dock lists it as the board's, naming who asks and on which row.
+    // The dock lists it as the board's, naming who asks - as the room does - and on which row.
     let (status, listed) = cards_of(addr, &model);
     assert_eq!(status, 200, "{listed}");
     let list = listed["cards"].as_array().expect("cards");
     assert_eq!(list.len(), 1, "{listed}");
     assert_eq!(list[0]["req_id"], req_id.as_str(), "{listed}");
     assert_eq!(list[0]["owner"], "board", "{listed}");
-    assert_eq!(list[0]["seat"], SEAT, "{listed}");
+    assert_eq!(list[0]["seat"], NAMED, "{listed}");
+    assert_eq!(list[0]["seat_id"], SEAT, "{listed}");
     assert_eq!(list[0]["board_row"], ROW, "{listed}");
     assert_eq!(list[0]["choices"][1]["label"], OPTIONS[1], "{listed}");
 
@@ -2453,11 +2483,47 @@ fn own_permission_plain_text_is_the_next_prompt() {
 // ---------------------------------------------------------------------------
 
 /// A seat whose board asks the operator, as the bridge's `todo_write` leaves it in the store: the
-/// daemon's first idle pass relays the question onto its main session (`seat_asks`).
-const SEAT: &str = "lab2x1@lab2x1";
+/// daemon's first idle pass relays the question onto its main session (`seat_asks`). The id is raw,
+/// which is what a board is keyed by; a chat must never be shown it.
+const SEAT: &str = "lab2x1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab";
+/// What the room calls that seat, and what a card must say without the room's answer.
+const NAMED: &str = "letibot@lab2x1";
+const DRAWN: &str = "…456789ab@lab2x1";
 const ROW: &str = "Ship the card dock";
 const QUESTION: &str = "Ship the card dock: pin board questions too?";
 const OPTIONS: [&str; 2] = ["pin them", "stream them"];
+
+/// A room coordinator that knows `SEAT` by its nick `letibot`, as a live Claude Code bridge's
+/// seat is known: the roster head-api is given, so a card names the seat as `room_who` would.
+/// The coordinator and the asking seat's connection stay alive as long as the test holds them.
+fn asking_room(
+    world: &World,
+) -> (
+    Arc<dyn head_api::SeatRoster>,
+    letibot_room::server::Server,
+    letibot_room::client::Client,
+) {
+    use letibot_room::{Event, Room, Seat, Speaker, room_name};
+    let coordinator =
+        letibot_room::server::Server::serve(&world.dir.path().join("room.sock"), Room::new())
+            .expect("a coordinator");
+    let _ = coordinator.with_seat_host("lab2x1");
+    let asker = letibot_room::client::Client::connect_seated(
+        coordinator.path(),
+        Speaker::top_level("cc@boardq"),
+        room_name(&coordinator.name(), ""),
+        Seat::External,
+        SEAT,
+        "letibot",
+        Arc::new(|_: &Event| {}),
+    )
+    .expect("the asking seat");
+    (
+        Arc::new(head_api::RoomRoster::at(coordinator.path())),
+        coordinator,
+        asker,
+    )
+}
 
 fn asking_row() -> TodoItem {
     TodoItem {
@@ -2592,30 +2658,33 @@ fn a_board_question_is_pushed_as_a_board_card() {
     );
     expose(&world);
     let stub = NotifyStub::start();
-    start_server_notifying(
+    let (roster, _room, _asker) = asking_room(&world);
+    start_server_notifying_with(
         &world,
         &stub,
         &format!("alice {TOKEN_A}\n"),
         "notify-secret-six",
+        Some(roster),
     );
     wait_until("one notify POST", || stub.seen().len() == 1);
     let got = stub.seen().remove(0);
     assert_eq!(got.body["type"], "card", "{}", got.body);
     assert_eq!(got.body["owner"], "board", "{}", got.body);
-    assert_eq!(got.body["seat"], SEAT, "{}", got.body);
+    assert_eq!(got.body["seat"], NAMED, "{}", got.body);
+    assert_eq!(got.body["seat_id"], SEAT, "{}", got.body);
     assert_eq!(got.body["board_row"], ROW, "{}", got.body);
     let markdown = got.body["markdown"].as_str().expect("card markdown");
     assert!(
-        markdown.contains(&format!("**Board question from `{SEAT}`**"))
+        markdown.contains(&format!("**Board question from `{NAMED}`**"))
             && markdown.contains("1. pin them"),
         "the pushed card is headed by whose it is: {markdown}"
     );
     let card = fence_json(markdown, "card").expect("a letibot-card fence in the notice");
     assert_eq!(card["owner"], "board", "{card}");
-    assert_eq!(card["seat"], SEAT, "{card}");
+    assert_eq!(card["seat"], NAMED, "{card}");
     assert_eq!(
         card["title"],
-        format!("Board question from {SEAT}"),
+        format!("Board question from {NAMED}"),
         "{card}"
     );
     assert_golden(
@@ -2640,7 +2709,8 @@ fn the_cards_list_shows_the_own_cards_and_the_board_question_with_its_seat() {
     let world = World::start_with_seat_board("list", script, SEAT, vec![asking_row()]);
     expose(&world);
     let board = wait_for_seat_ask(&world);
-    let addr = start_server(&world);
+    let (roster, _room, _asker) = asking_room(&world);
+    let addr = start_server_with(&world, None, Some(roster));
     let model = model_id(&world);
     let (status, first) = chat(addr, &model, "write the file");
     assert_eq!(status, 200, "{first}");
@@ -2674,7 +2744,8 @@ fn the_cards_list_shows_the_own_cards_and_the_board_question_with_its_seat() {
     assert_eq!(cards.len(), 3, "{body}");
     assert_eq!(cards[0]["req_id"], board.as_str(), "{body}");
     assert_eq!(cards[0]["owner"], "board", "{body}");
-    assert_eq!(cards[0]["seat"], SEAT, "{body}");
+    assert_eq!(cards[0]["seat"], NAMED, "{body}");
+    assert_eq!(cards[0]["seat_id"], SEAT, "{body}");
     assert_eq!(cards[0]["board_row"], ROW, "{body}");
     assert_eq!(cards[1]["kind"], "permission", "{body}");
     assert_eq!(cards[1]["owner"], "session", "{body}");
@@ -2686,17 +2757,16 @@ fn the_cards_list_shows_the_own_cards_and_the_board_question_with_its_seat() {
     );
 }
 
-/// R694: a board question names its seat by the printed handle `name@box` the room draws it by;
-/// the raw seat id stays in `seat_id` (and in the daemon's own `because` sentence), and the title
-/// and the fence agree on the handle.
+/// R694: without a room's answer a board question names its seat by the printed handle `name@box`
+/// the id alone draws - the short id at its box; the raw seat id stays in `seat_id` (and in the
+/// daemon's own `because` sentence), and the title and the fence agree on the handle.
 #[test]
 fn a_board_question_names_its_seat_by_its_printed_handle() {
     let _env = lock_env();
-    const CC_SEAT: &str = "lab2x1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab";
     let world = World::start_with_seat_board(
         "ccseat",
         vec![Script::Text("unused".into())],
-        CC_SEAT,
+        SEAT,
         vec![asking_row()],
     );
     expose(&world);
@@ -2713,10 +2783,10 @@ fn a_board_question_names_its_seat_by_its_printed_handle() {
     assert_eq!(status, 200, "{listed}");
     let card = &listed["cards"][0];
     assert_eq!(card["req_id"], req_id.as_str(), "{listed}");
-    assert_eq!(card["seat"], "…456789ab@lab2x1", "{listed}");
-    assert_eq!(card["seat_id"], CC_SEAT, "{listed}");
+    assert_eq!(card["seat"], DRAWN, "{listed}");
+    assert_eq!(card["seat_id"], SEAT, "{listed}");
     let title = card["title"].as_str().expect("a title");
-    assert_eq!(title, "Board question from …456789ab@lab2x1", "{listed}");
+    assert_eq!(title, format!("Board question from {DRAWN}"), "{listed}");
     assert!(
         !title.contains("cc-2e4a9c1b"),
         "the raw seat id reached the title: {title}"
@@ -2724,12 +2794,12 @@ fn a_board_question_names_its_seat_by_its_printed_handle() {
     // The push and its fence carry the same handle, and the raw id only in `seat_id`.
     wait_until("one notify POST", || stub.seen().len() == 1);
     let got = stub.seen().remove(0);
-    assert_eq!(got.body["seat"], "…456789ab@lab2x1", "{}", got.body);
-    assert_eq!(got.body["seat_id"], CC_SEAT, "{}", got.body);
+    assert_eq!(got.body["seat"], DRAWN, "{}", got.body);
+    assert_eq!(got.body["seat_id"], SEAT, "{}", got.body);
     let markdown = got.body["markdown"].as_str().expect("card markdown");
     assert!(
-        markdown.contains("Board question from `…456789ab@lab2x1`")
-            && markdown.contains("\"seat\":\"…456789ab@lab2x1\""),
+        markdown.contains(&format!("Board question from `{DRAWN}`"))
+            && markdown.contains(&format!("\"seat\":\"{DRAWN}\"")),
         "{markdown}"
     );
 }

@@ -8,9 +8,12 @@ next byte that differs.
 Rules the set pins:
 
 - Every card says whose it is: `"owner": "session"` for one this session raised, `"owner": "board"`
-  with `seat` (the asking seat's printed handle `name@box`, as the room's `who` draws it), `seat_id`
-  (the raw seat id its board is keyed by) and `board_row` (its row's title) for a board question
-  relayed onto the session (`relay-ask:`, `seat-ask:`).
+  with `seat` (how `room_who` prints the asking seat: its nick, else its title, else its short id,
+  then `@box` - asked of the room once per seat a minute), `seat_id` (the raw seat id its board is
+  keyed by) and `board_row` (its row's title) for a board question relayed onto the session
+  (`relay-ask:`, `seat-ask:`). Without the room's answer `seat` is the id drawn short at its box
+  (`…456789ab@lab2x1`), never the raw id; the raw id is in `seat_id` and in the daemon's own
+  `because` sentence, nowhere else.
 - Only an own card is written into a completion's text, as one `letibot-card` fence that ends the
   stream there. A board question raised mid-turn never enters the text: the stream carries on.
 - `GET /v1/cards` lists both kinds. `POST /v1/cards/answer` answers both, by the card's `req_id`.
@@ -27,13 +30,13 @@ Rules the set pins:
 |---|---|
 | `completion-own-question.sse` | `POST /v1/chat/completions` (stream): the session raises its own question mid-turn. The card - fence, then the markdown fallback - is ONE content delta; then `finish_reason: "stop"`, `[DONE]`. Nothing after the card. |
 | `completion-board-seat-ask.sse` | the same, with a board `seat-ask:` question raised onto the session mid-turn: no card in the text, the stream carries on to the turn's reply. |
-| `cards-list.json` | `GET /v1/cards` with one board question, one own permission and one own question open: all three, oldest first. |
+| `cards-list.json` | `GET /v1/cards` with one board question, one own permission and one own question open: all three, oldest first. The board's seat is one the room knows as `letibot`, so `seat` is `letibot@lab2x1`. |
 | `cards-answer-400-out-of-range.json` | `POST /v1/cards/answer` with `choice: 9` on a two-choice question: the card stays open. |
 | `cards-answer-200.json` | the right choice on an own question: the turn carries on. |
 | `cards-answer-409-stale.json` | the same card answered again. |
 | `cards-answer-board-200.json` | the right choice on a board question: the answer lands on the asking seat's row. |
 | `notify-card.json` | the POST body to `/api/letibot/notify` when an own card is raised with no completion attached. |
-| `notify-board-card.json` | the same for a board question relayed onto the session. |
+| `notify-board-card.json` | the same for a board question relayed onto the session, from a seat the room knows as `letibot`. |
 | `notify-resolved.json` | the POST body when an own card is answered at a terminal head. |
 | `sessions-list.json` | `GET /v1/sessions` for an owner with one live session and one stored session the daemon does not hold. |
 | `hosts.json` | `GET /v1/hosts` for an owner: `local` then every `hosts.toml` name. |

@@ -6,13 +6,13 @@
   "title": "<title>",
   "decision_id": "seat-ask:<req_id>",
   "req_id": "seat-ask:<req_id>",
-  "markdown": "```letibot-card\n{\"version\":1,\"kind\":\"question\",\"title\":\"Board question from lab2x1@lab2x1\",\"body\":\"Ship the card dock: pin board questions too?\",\"because\":\"the Claude Code seat `lab2x1@lab2x1` asks you on its board; a seat has no head of its own, so the ask is here and the answer goes to its row\",\"target\":\"\",\"options\":[{\"number\":1,\"label\":\"pin them\",\"option_id\":null,\"kind\":\"choice\",\"disabled\":false},{\"number\":2,\"label\":\"stream them\",\"option_id\":null,\"kind\":\"choice\",\"disabled\":false}],\"options_note\":\"\",\"reply\":true,\"free_text\":true,\"settled\":false,\"note\":\"\",\"owner\":\"board\",\"seat\":\"lab2x1@lab2x1\",\"seat_id\":\"lab2x1@lab2x1\",\"board_row\":\"Ship the card dock\"}\n```\n<!-- letibot:fallback:start -->\n**Board question from `lab2x1@lab2x1`**\nShip the card dock: pin board questions too?\n_the Claude Code seat `lab2x1@lab2x1` asks you on its board; a seat has no head of its own, so the ask is here and the answer goes to its row_\n1. pin them\n2. stream them\n\nAnswer from the card dock: an option number or its label, or your own words (Reply…).\n<!-- letibot:fallback:end -->\n",
+  "markdown": "```letibot-card\n{\"version\":1,\"kind\":\"question\",\"title\":\"Board question from letibot@lab2x1\",\"body\":\"Ship the card dock: pin board questions too?\",\"because\":\"the Claude Code seat `lab2x1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab` asks you on its board; a seat has no head of its own, so the ask is here and the answer goes to its row\",\"target\":\"\",\"options\":[{\"number\":1,\"label\":\"pin them\",\"option_id\":null,\"kind\":\"choice\",\"disabled\":false},{\"number\":2,\"label\":\"stream them\",\"option_id\":null,\"kind\":\"choice\",\"disabled\":false}],\"options_note\":\"\",\"reply\":true,\"free_text\":true,\"settled\":false,\"note\":\"\",\"owner\":\"board\",\"seat\":\"letibot@lab2x1\",\"seat_id\":\"lab2x1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab\",\"board_row\":\"Ship the card dock\"}\n```\n<!-- letibot:fallback:start -->\n**Board question from `letibot@lab2x1`**\nShip the card dock: pin board questions too?\n_the Claude Code seat `lab2x1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab` asks you on its board; a seat has no head of its own, so the ask is here and the answer goes to its row_\n1. pin them\n2. stream them\n\nAnswer from the card dock: an option number or its label, or your own words (Reply…).\n<!-- letibot:fallback:end -->\n",
   "aliases": [
     "<model>",
     "<session>"
   ],
   "owner": "board",
-  "seat": "lab2x1@lab2x1",
-  "seat_id": "lab2x1@lab2x1",
+  "seat": "letibot@lab2x1",
+  "seat_id": "lab2x1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab",
   "board_row": "Ship the card dock"
 }

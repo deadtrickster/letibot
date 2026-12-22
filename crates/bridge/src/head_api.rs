@@ -873,7 +873,7 @@ fn kind_word(k: OptionKind) -> String {
 }
 
 /// R693: the card an event raised, unless a chat never shows it (a child's card, a peer's).
-fn card_from_event(e: &SessionEvent, session: &str, host: &str) -> Option<PendingCard> {
+fn card_from_event(e: &SessionEvent, session: &str, names: &SeatNames) -> Option<PendingCard> {
     let SessionEvent::DecisionRequested {
         req_id,
         kind,
@@ -889,7 +889,7 @@ fn card_from_event(e: &SessionEvent, session: &str, host: &str) -> Option<Pendin
     else {
         return None;
     };
-    let owner = owner_of(host, session, req_id, subagent.as_ref());
+    let owner = owner_of(names, session, req_id, subagent.as_ref());
     if owner == CardOwner::Elsewhere {
         return None;
     }
@@ -915,8 +915,8 @@ fn card_from_event(e: &SessionEvent, session: &str, host: &str) -> Option<Pendin
 
 /// R693: the same for a card already open when a head attached - the watch's snapshot, the dock's
 /// list, the answer's lookup.
-fn card_from_open(d: &OpenDecision, session: &str, host: &str) -> Option<PendingCard> {
-    let owner = owner_of(host, session, &d.req_id, d.subagent.as_ref());
+fn card_from_open(d: &OpenDecision, session: &str, names: &SeatNames) -> Option<PendingCard> {
+    let owner = owner_of(names, session, &d.req_id, d.subagent.as_ref());
     if owner == CardOwner::Elsewhere {
         return None;
     }
@@ -943,14 +943,19 @@ fn card_from_open(d: &OpenDecision, session: &str, host: &str) -> Option<Pending
 
 /// R693: whose card this is. A board question is known by the daemon's id for it and carries the
 /// asker in its `subagent`; a child's card carries a `subagent` under the child's own id.
-fn owner_of(host: &str, session: &str, req_id: &str, subagent: Option<&SubagentAsk>) -> CardOwner {
+fn owner_of(
+    names: &SeatNames,
+    session: &str,
+    req_id: &str,
+    subagent: Option<&SubagentAsk>,
+) -> CardOwner {
     if is_board_ask(req_id) {
         let seat_id = subagent
             .map(|s| s.handle.trim())
             .unwrap_or_default()
             .to_string();
         return CardOwner::Board {
-            seat: printed_seat(host, &seat_id),
+            seat: names.printed(&seat_id),
             seat_id,
             board_row: subagent
                 .map(|s| s.task.as_str())
@@ -968,18 +973,131 @@ fn owner_of(host: &str, session: &str, req_id: &str, subagent: Option<&SubagentA
     }
 }
 
-/// The printed handle `name@box` of a board question's seat, by the one drawing the room's `who`
-/// rows use: a seat id becomes its short id at its box, an existing handle stays as it is. A seat
-/// no handle resolves for is named by its box instead of leaking the id a reader cannot use.
-fn printed_seat(host: &str, seat_id: &str) -> String {
-    let raw = seat_id.trim();
-    if !raw.is_empty() {
+/// What the room calls a seat: the one name `room_who` prints a live seat by - its nick, else its
+/// title, else its short id, then `@box`. head-api asks it for the seat a board question came from.
+pub trait SeatRoster: Send + Sync {
+    /// The name the room's `who` answer draws the seat this id is by; `None` when the room does not
+    /// answer or holds no such seat.
+    fn name_of(&self, seat_id: &str) -> Option<String>;
+}
+
+/// The room's own answer, over the bridge's connection to the coordinator: `who` with every seat,
+/// since a Claude Code bridge is a row only `all` lists. A reader of a name, so the room mints no
+/// seat for it; the connection opens on the first question and stays up.
+pub struct RoomRoster {
+    socket: PathBuf,
+    link: std::sync::OnceLock<crate::rooms::RoomLink>,
+}
+
+impl RoomRoster {
+    /// This box's coordinator (`LETIBOT_ROOM_SOCKET`, else the data directory's socket).
+    pub fn new() -> RoomRoster {
+        RoomRoster::at(crate::rooms::socket_path())
+    }
+
+    pub fn at(socket: impl Into<PathBuf>) -> RoomRoster {
+        RoomRoster {
+            socket: socket.into(),
+            link: std::sync::OnceLock::new(),
+        }
+    }
+}
+
+impl Default for RoomRoster {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SeatRoster for RoomRoster {
+    fn name_of(&self, seat_id: &str) -> Option<String> {
+        let link = self.link.get_or_init(|| {
+            let link = crate::rooms::RoomLink::at(&self.socket);
+            link.as_reader();
+            link
+        });
+        let reply = link.request(&json!({ "type": "who", "all": true })).ok()?;
+        let row = reply["rows"].as_array()?.iter().find(|r| {
+            r["seat_id"].as_str() == Some(seat_id) || r["id"].as_str() == Some(seat_id)
+        })?;
+        row["name"].as_str().map(|name| name.trim().to_string())
+    }
+}
+
+/// How long one roster answer stands: the dock re-reads every open card on each poll, and the room
+/// is asked once per seat a minute, not once per card.
+const SEAT_NAME_TTL: Duration = Duration::from_secs(60);
+
+/// What a board card calls the seat that asked: the room's name for the seat's id when a roster is
+/// at hand, else the id drawn short at its box. A seat neither names is named by its box.
+pub struct SeatNames {
+    host: String,
+    roster: Option<Arc<dyn SeatRoster>>,
+    known: std::sync::Mutex<HashMap<String, (Instant, Option<String>)>>,
+}
+
+impl SeatNames {
+    /// No roster: every seat is drawn from its id alone.
+    pub fn new(host: impl Into<String>) -> SeatNames {
+        SeatNames::with_roster(host, None)
+    }
+
+    pub fn with_roster(host: impl Into<String>, roster: Option<Arc<dyn SeatRoster>>) -> SeatNames {
+        SeatNames {
+            host: host.into(),
+            roster,
+            known: std::sync::Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The printed handle `name@box` of a seat, the way `room_who` prints a live seat: the room's
+    /// answer stands for a minute per seat; without one a seat id becomes its short id at its box,
+    /// an existing handle stays as it is, and what resolves to neither is a seat on this box.
+    pub fn printed(&self, seat_id: &str) -> String {
+        let raw = seat_id.trim();
+        if raw.is_empty() {
+            return format!("a seat on {}", self.host);
+        }
+        if let Some(named) = self.named(raw) {
+            return named;
+        }
         let drawn = letibot_room::chat::drawn(letibot_room::SeatId::parse(raw), None, raw);
         if drawn.contains('@') {
             return drawn;
         }
+        format!("a seat on {}", self.host)
     }
-    format!("a seat on {host}")
+
+    /// The roster's answer for one seat, and the same answer for a minute after: the lock is held
+    /// across the room's round trip, so a seat is asked for once however many cards name it.
+    fn named(&self, seat_id: &str) -> Option<String> {
+        let roster = self.roster.as_ref()?;
+        let mut known = self.known.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, name)) = known.get(seat_id)
+            && at.elapsed() < SEAT_NAME_TTL
+        {
+            return name.clone();
+        }
+        let name = roster
+            .name_of(seat_id)
+            .and_then(|n| Self::handle(&n, seat_id));
+        known.insert(seat_id.to_string(), (Instant::now(), name.clone()));
+        name
+    }
+
+    /// The room's name for a seat as a printed handle: one already at its box stays, a bare nick
+    /// takes its box from the id; a name that still is the id says nothing a reader can use.
+    fn handle(name: &str, seat_id: &str) -> Option<String> {
+        let name = name.trim();
+        if name.is_empty() || name.contains('/') || name == seat_id {
+            return None;
+        }
+        match (name.contains('@'), letibot_room::SeatId::parse(seat_id)) {
+            (true, _) => Some(name.to_string()),
+            (false, Some(id)) => Some(letibot_room::chat::handle_of(name, id.host())),
+            (false, None) => None,
+        }
+    }
 }
 
 /// The daemon's id for a board question relayed onto a session (`queue_asks::Ask::req_id`,
@@ -1149,6 +1267,8 @@ pub struct Server {
     pub store: PathBuf,
     pub rundir: PathBuf,
     pub host: String,
+    /// What a board card calls the seat that asked: the room's roster when one is at hand.
+    pub seat_names: SeatNames,
     /// The pairing table: codes waiting for `/login chat`, and the polls that may claim them.
     pairing: std::sync::Mutex<pair::Pairing>,
     /// The secret the operator-side pairing routes require; `None` refuses them all.
@@ -1188,6 +1308,7 @@ pub struct Server {
 impl Server {
     pub fn new(tokens: Vec<Token>, store: PathBuf, rundir: PathBuf, host: String) -> Server {
         Server {
+            seat_names: SeatNames::new(host.clone()),
             tokens: TokenBook::new(tokens, None),
             store,
             rundir,
@@ -1220,6 +1341,13 @@ impl Server {
     /// The same server, announcing waiting cards to LibreChat at `notify`.
     pub fn with_notify(mut self, notify: Notifier) -> Server {
         self.notify = Some(notify);
+        self
+    }
+
+    /// The same server, naming a board question's seat as `roster` says the room does; without
+    /// one every seat is drawn from its id alone.
+    pub fn with_seat_roster(mut self, roster: Arc<dyn SeatRoster>) -> Server {
+        self.seat_names = SeatNames::with_roster(self.host.clone(), Some(roster));
         self
     }
 
@@ -1989,7 +2117,7 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
         return;
     }
     for d in &open {
-        if let Some(card) = card_from_open(d, session, &server.host) {
+        if let Some(card) = card_from_open(d, session, &server.seat_names) {
             server.watch_card(session, card);
         }
     }
@@ -2006,7 +2134,7 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
                 });
                 match &event {
                     SessionEvent::DecisionRequested { .. } => {
-                        if let Some(card) = card_from_event(&event, session, &server.host) {
+                        if let Some(card) = card_from_event(&event, session, &server.seat_names) {
                             server.watch_card(session, card);
                         }
                     }
@@ -2563,7 +2691,7 @@ fn cards_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
         Ok(l) => l,
         Err(why) => return openai_error(stream, 502, &why),
     };
-    let cards = cards_json(&server.host, &row.session_id, &live.open);
+    let cards = cards_json(&server.seat_names, &row.session_id, &live.open);
     live.detach();
     crate::browser::http::json(stream, 200, None, &json!({ "cards": cards }));
 }
@@ -2577,21 +2705,21 @@ fn no_session_said(model: &str) -> String {
 
 /// The cards a LibreChat dock may show and answer (R693): this session's own and the board
 /// questions relayed here, oldest first. A child's card and a peer's stay out.
-fn cards_json(host: &str, session: &str, open: &[OpenDecision]) -> Vec<Value> {
+fn cards_json(names: &SeatNames, session: &str, open: &[OpenDecision]) -> Vec<Value> {
     let mut shown: Vec<&OpenDecision> = open
         .iter()
-        .filter(|d| owner_of(host, session, &d.req_id, d.subagent.as_ref()).the_dock_shows())
+        .filter(|d| owner_of(names, session, &d.req_id, d.subagent.as_ref()).the_dock_shows())
         .collect();
     shown.sort_by_key(|d| d.asked_ts);
     shown
         .into_iter()
-        .map(|d| card_json(host, d, session))
+        .map(|d| card_json(names, d, session))
         .collect()
 }
 
-fn card_json(host: &str, d: &OpenDecision, session: &str) -> Value {
+fn card_json(names: &SeatNames, d: &OpenDecision, session: &str) -> Value {
     let question = d.kind == "question";
-    let owner = owner_of(host, session, &d.req_id, d.subagent.as_ref());
+    let owner = owner_of(names, session, &d.req_id, d.subagent.as_ref());
     let choices: Vec<Value> = if question {
         d.choices
             .iter()
@@ -2672,7 +2800,7 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
     let Some(d) = live.open.iter().find(|d| {
         d.req_id == req_id
             && owner_of(
-                &server.host,
+                &server.seat_names,
                 &row.session_id,
                 &d.req_id,
                 d.subagent.as_ref(),
@@ -3012,7 +3140,7 @@ fn follow_turn(
                 // Only this session's OWN card streams (R693): a board question relayed here is the
                 // dock's - listed, answered, pushed - never the text's. An own card is owed even
                 // before this prompt's row.
-                if let Some(card) = card_from_event(&event, session_id, &server.host)
+                if let Some(card) = card_from_event(&event, session_id, &server.seat_names)
                     && card.owner.streams_into_chat()
                 {
                     let block = card_block(&card);
@@ -3283,7 +3411,8 @@ pub fn run(options: Options) -> i32 {
     );
     let base = Server::new(tokens, store, rundir, host)
         .with_token_file(&path)
-        .with_operator_secret(&operator_secret);
+        .with_operator_secret(&operator_secret)
+        .with_seat_roster(Arc::new(RoomRoster::new()));
     let base = match options.first_token {
         Some(p) => base.with_first_token(p),
         None => base,
@@ -3530,7 +3659,7 @@ mod tests {
             open_card("adj-s-1-0001", "permission", 100, false),
             open_card("adj-s-2-0001", "permission", 10, false),
         ];
-        let cards = cards_json("testbox", "s-1", &open);
+        let cards = cards_json(&SeatNames::new("testbox"), "s-1", &open);
         let ids: Vec<&str> = cards
             .iter()
             .map(|c| c["req_id"].as_str().unwrap())
@@ -3584,14 +3713,19 @@ mod tests {
     /// a peer's are nowhere in a chat.
     #[test]
     fn a_card_is_known_by_its_id_and_its_subagent() {
-        let own = owner_of("testbox", "s-1", "adj-s-1-0001", None);
+        let own = owner_of(&SeatNames::new("testbox"), "s-1", "adj-s-1-0001", None);
         assert_eq!(own, CardOwner::Session);
         assert!(own.streams_into_chat() && own.the_dock_shows());
         assert_eq!(
-            owner_of("testbox", "s-1", "q-s-1-0001", None),
+            owner_of(&SeatNames::new("testbox"), "s-1", "q-s-1-0001", None),
             CardOwner::Session
         );
-        let board = owner_of("testbox", "s-1", "seat-ask:cc@proj:abc", None);
+        let board = owner_of(
+            &SeatNames::new("testbox"),
+            "s-1",
+            "seat-ask:cc@proj:abc",
+            None,
+        );
         assert_eq!(
             board,
             CardOwner::Board {
@@ -3605,25 +3739,131 @@ mod tests {
             handle: "cc@child".into(),
             ..Default::default()
         };
-        let elsewhere = owner_of("testbox", "s-1", "q-s-1-0001", Some(&child));
+        let elsewhere = owner_of(
+            &SeatNames::new("testbox"),
+            "s-1",
+            "q-s-1-0001",
+            Some(&child),
+        );
         assert_eq!(elsewhere, CardOwner::Elsewhere);
         assert!(!elsewhere.streams_into_chat() && !elsewhere.the_dock_shows());
         assert_eq!(
-            owner_of("testbox", "s-1", "adj-s-2-0001", None),
+            owner_of(&SeatNames::new("testbox"), "s-1", "adj-s-2-0001", None),
             CardOwner::Elsewhere
         );
         assert_eq!(
-            owner_of("testbox", "s-1", "q-s-2-0001", None),
+            owner_of(&SeatNames::new("testbox"), "s-1", "q-s-2-0001", None),
             CardOwner::Elsewhere
         );
         assert_eq!(
-            owner_of("testbox", "s-1", "relay-ask:s-2:abc", Some(&child)),
+            owner_of(
+                &SeatNames::new("testbox"),
+                "s-1",
+                "relay-ask:s-2:abc",
+                Some(&child)
+            ),
             CardOwner::Board {
                 seat: "cc@child".into(),
                 seat_id: "cc@child".into(),
                 board_row: String::new(),
             }
         );
+    }
+
+    /// A roster that knows some seats and counts its asks: what the room's `who` answer says.
+    struct TestRoster {
+        names: Vec<(&'static str, &'static str)>,
+        asks: std::sync::atomic::AtomicUsize,
+    }
+
+    impl SeatRoster for TestRoster {
+        fn name_of(&self, seat_id: &str) -> Option<String> {
+            self.asks.fetch_add(1, Ordering::SeqCst);
+            self.names
+                .iter()
+                .find(|(id, _)| *id == seat_id)
+                .map(|(_, name)| name.to_string())
+        }
+    }
+
+    /// A board question's card, open as the daemon's relay left it: the asking seat's id in its
+    /// `subagent`, as `seat_asks::card` writes it.
+    fn board_card(req_id: &str, seat: &str, asked_ts: u64) -> OpenDecision {
+        let mut d = open_card(req_id, "question", asked_ts, true);
+        d.subagent
+            .as_mut()
+            .expect("a board ask names its seat")
+            .handle = seat.into();
+        d
+    }
+
+    /// A board card's `seat` reads the way `room_who` prints the seat - its nick at its box - and
+    /// the title, the fence and the fallback agree; the raw id stays in `seat_id`. The room is asked
+    /// once per seat however many cards name it, and without a roster the id is drawn short at its box.
+    #[test]
+    fn a_board_cards_seat_is_what_the_room_calls_it_and_the_id_drawn_short_without_one() {
+        const SEAT: &str = "box1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab";
+        const UNKNOWN: &str = "box1/cc-bbbb-0000-0000-0000-000000000000";
+        let roster = Arc::new(TestRoster {
+            names: vec![(SEAT, "letibot@box1"), ("box1/s-1", "worker@box1")],
+            asks: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let names = SeatNames::with_roster("here", Some(roster.clone() as Arc<dyn SeatRoster>));
+        let open = vec![
+            open_card("adj-s-1-0001", "permission", 10, false),
+            board_card("seat-ask:box1/cc-aaaa:1", SEAT, 50),
+            board_card("relay-ask:box1/cc-bbbb:2", UNKNOWN, 60),
+        ];
+        let cards = cards_json(&names, "s-1", &open);
+        assert_eq!(cards.len(), 3, "{cards:?}");
+        assert_eq!(cards[0]["owner"], "session", "oldest first: {cards:?}");
+        assert_eq!(cards[1]["owner"], "board");
+        assert_eq!(cards[1]["seat"], "letibot@box1", "{}", cards[1]);
+        assert_eq!(cards[1]["seat_id"], SEAT, "{}", cards[1]);
+        assert_eq!(cards[1]["title"], "Board question from letibot@box1");
+        // A seat the roster does not hold keeps its id's short form, never a raw one.
+        assert_eq!(cards[2]["seat"], "…00000000@box1", "{}", cards[2]);
+        assert_eq!(cards[2]["seat_id"], UNKNOWN);
+        assert_eq!(cards[2]["title"], "Board question from …00000000@box1");
+        // The push's fence and fallback say the same; the raw id is in `seat_id` and nowhere else.
+        let card = card_from_open(&open[1], "s-1", &names).expect("the dock's");
+        let block = card_block(&card);
+        let fenced = fenced(&block, CARD_FENCE);
+        assert_eq!(fenced["seat"], "letibot@box1");
+        assert_eq!(fenced["seat_id"], SEAT);
+        assert_eq!(fenced["title"], "Board question from letibot@box1");
+        let fallback = block.split(FALLBACK_START).nth(1).unwrap_or("");
+        assert!(
+            fallback.contains("**Board question from `letibot@box1`**"),
+            "{fallback}"
+        );
+        assert!(
+            !fallback.contains("cc-2e4a9c1b") && !fallback.contains(SEAT),
+            "the raw seat id reached the fallback: {fallback}"
+        );
+        // One ask per seat: the list's filter, its row and the push read the same answer.
+        assert_eq!(
+            roster.asks.load(Ordering::SeqCst),
+            2,
+            "asked once per seat, not once per card"
+        );
+        // A bare nick from the room gets its box from the id; a name that still is the id, or a
+        // room that does not answer, says nothing.
+        let bare = Arc::new(TestRoster {
+            names: vec![(SEAT, "letibot"), (UNKNOWN, UNKNOWN), ("box1/s-1", "")],
+            asks: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let names = SeatNames::with_roster("here", Some(bare as Arc<dyn SeatRoster>));
+        assert_eq!(names.printed(SEAT), "letibot@box1");
+        assert_eq!(names.printed(UNKNOWN), "…00000000@box1");
+        assert_eq!(names.printed("box1/s-1"), "s-1@box1");
+        // Without a roster: the id drawn short at its box, a handle as it is, the rest by its box.
+        let none = SeatNames::new("here");
+        assert_eq!(none.printed(SEAT), "…456789ab@box1");
+        assert_eq!(none.printed("cc@artifacts"), "cc@artifacts");
+        assert_eq!(none.printed("lab2x1@lab2x1"), "lab2x1@lab2x1");
+        assert_eq!(none.printed("operator"), "a seat on here");
+        assert_eq!(none.printed("  "), "a seat on here");
     }
 
     /// R693: a board question is a `PendingCard` for the dock and the push, carrying who asks, and
@@ -3637,14 +3877,14 @@ mod tests {
             decision_event("adj-s-2-0001", false),
         ] {
             assert!(
-                card_from_event(&e, "s-1", "testbox").is_none(),
+                card_from_event(&e, "s-1", &SeatNames::new("testbox")).is_none(),
                 "somebody else's card became pending: {e:?}"
             );
         }
         let board = card_from_event(
             &decision_event("seat-ask:cc@proj:abc", true),
             "s-1",
-            "testbox",
+            &SeatNames::new("testbox"),
         )
         .expect("a board question is the dock's");
         assert_eq!(
@@ -3656,8 +3896,12 @@ mod tests {
             }
         );
         assert!(!board.owner.streams_into_chat());
-        let own = card_from_event(&decision_event("q-s-1-0001", false), "s-1", "testbox")
-            .expect("this session's own question");
+        let own = card_from_event(
+            &decision_event("q-s-1-0001", false),
+            "s-1",
+            &SeatNames::new("testbox"),
+        )
+        .expect("this session's own question");
         assert_eq!(own.owner, CardOwner::Session);
         assert!(own.owner.streams_into_chat());
         // The fence and the fallback say whose it is, the same keys a push carries.
@@ -3681,7 +3925,7 @@ mod tests {
             card_from_open(
                 &open_card("adj-s-2-0001", "permission", 10, false),
                 "s-1",
-                "testbox"
+                &SeatNames::new("testbox"),
             )
             .is_none(),
             "a peer's card open at attach was announced"
@@ -3691,7 +3935,7 @@ mod tests {
             open_card("adj-s-1-0001", "permission", 10, false),
         ]
         .into_iter()
-        .filter_map(|d| card_from_open(&d, "s-1", "testbox"))
+        .filter_map(|d| card_from_open(&d, "s-1", &SeatNames::new("testbox")))
         .map(|c| c.owner)
         .collect();
         assert_eq!(
