@@ -1030,6 +1030,141 @@ fn a_stale_lease_takes_a_clean_checkout_once_the_bundle_holds_it() {
     );
 }
 
+/// **Done when** a session a daemon on this box still serves is left alone by the host's own pass,
+/// however stale its lease reads. A lease is renewed while a job of the session is open
+/// (`supervise::tick` takes its sessions from the open process records), so a live session that runs
+/// its builds in the foreground lets its stamp age past `idle_ttl + 1 h` with its working copy
+/// sitting there. The owner row's own daemon answers whether the session is live, keyed on the
+/// session id, and a live one is nobody's to sweep, bundle or remove.
+#[test]
+fn a_session_a_live_daemon_holds_is_never_reaped_however_stale_its_lease() {
+    let f = Fixture::new("remote-live-session");
+    let mut places = f.places();
+    places.box_id = "lab2x1".into();
+    let store = f.store();
+    let root = f.at("host");
+    let repo = f.at("repo");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    f.file("repo/a.txt", 16);
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "one"]);
+
+    // Two placements of one worktree on one host, both with a lease two hours past its TTL: one
+    // session's daemon is running, the other's is not.
+    let live = "s-1797891217776340598";
+    let gone = "s-1797894995784953624";
+    let stale = now_ms() - 7_200_000;
+    for (id, daemon) in [
+        (live, Some(std::process::id())),
+        // A pid no process is at: this owner's daemon is gone, and the lease keeps judging.
+        (gone, Some(u32::MAX)),
+    ] {
+        let checkout = host_checkout(&f, id);
+        let home = remote::owner_root(&root, id);
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join(OWNER_JSON),
+            remote::RemoteOwner {
+                owner: id.into(),
+                box_id: "lab2x1".into(),
+                kind: "session".into(),
+                created_ms: stale,
+                lease_ms: stale,
+                idle_ttl_ms: Some(super::PACKAGE_IDLE_TTL_MS),
+                work: Some(checkout.display().to_string()),
+                ledger: Some(format!("host/.letibot-jobs/{id}")),
+            }
+            .line(),
+        )
+        .unwrap();
+        f.file(&format!("host/.letibot-home/{id}/target/debug/blob"), 8192);
+        // Past the floor an orphan pass waits, so the only thing that may keep this tree is the
+        // session being live here. The tree is clean at its commit, as the report's was: what a
+        // pass takes then is the whole checkout, not only its build output.
+        backdate(&checkout);
+        store
+            .put_holding(
+                &HoldingRow::new(
+                    id,
+                    REMOTE_HOME,
+                    HoldingClass::Cache,
+                    home.display().to_string(),
+                    "owner.json there names the owner",
+                    now_ms(),
+                )
+                .on_host(Some("lubuntu2".into())),
+            )
+            .unwrap();
+        let mut owner = OwnerRow::live(
+            id,
+            OwnerKind::Session,
+            Some(repo.display().to_string()),
+            stale,
+        );
+        owner.daemon_pid = daemon;
+        owner.daemon_start = daemon.and_then(|p| crate::exec::procs::read(p).map(|p| p.start));
+        store.put_owner(&owner).unwrap();
+    }
+
+    let hands = Arc::new(StubHands::new(|_| Err("no firecode".into())));
+    let report = pass(&store, &places, &hands, now_ms(), None).expect("a pass");
+
+    let live_tree = host_checkout_path(&f, live);
+    let live_home = remote::owner_root(&root, live);
+    assert!(
+        live_tree.exists(),
+        "a live session's working copy was removed: {:#?}",
+        report.acts
+    );
+    assert!(
+        live_tree.join("a.txt").is_file(),
+        "and its tracked sources: {}",
+        live_tree.display()
+    );
+    assert!(
+        live_home.join("target").exists(),
+        "and its home's: {:#?}",
+        report.acts
+    );
+    let live_short = crate::remote::short_branch_id(live);
+    assert!(
+        !report.acts.iter().any(|a| a.owner == live
+            || a.owner == live_short
+            || a.handle.contains(live_short.as_str())),
+        "nothing of a live session is an act of this pass: {:#?}",
+        report.acts
+    );
+    assert!(
+        !root
+            .join(".letibot-archive")
+            .join(format!("{live}.bundle"))
+            .exists(),
+        "a live session's work is not bundled away behind it"
+    );
+    let kept = report.kept.join("\n");
+    assert!(
+        kept.contains(live) && kept.contains("live"),
+        "the pass says why it kept it: {kept}"
+    );
+
+    // The same pass still does its job for the owner whose daemon is gone.
+    assert!(
+        !host_checkout_path(&f, gone).exists(),
+        "the gone owner's tree should have gone with its bundle: {kept}"
+    );
+    assert!(
+        !remote::owner_root(&root, gone).join("target").exists(),
+        "and its build output"
+    );
+    assert!(
+        !root
+            .join(".letibot-archive")
+            .join(format!("{gone}.bundle"))
+            .exists(),
+        "and its bundle came home"
+    );
+}
+
 /// **Done when** a pass with the remote unreachable marks its holdings `lost`, removes nothing local
 /// that belongs to it, and succeeds on the next pass.
 #[test]
@@ -1861,6 +1996,8 @@ fn a_hand_made_trees_build_output_is_reaped_by_name() {
         &*hands as &dyn Hands,
         &[],
         Some(&owners),
+        // Nobody's session runs here: this pass judges every home by its lease.
+        &[],
         now_ms(),
     )
     .expect("a host that answers");

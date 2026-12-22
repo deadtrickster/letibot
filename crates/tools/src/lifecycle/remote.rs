@@ -715,12 +715,18 @@ pub fn reap_script(root: &Path, home: &str, owner: &RemoteOwner, now: i64) -> St
 /// and the orphan half never touches one. `owners` is the store's owner rows, or `None` on a pass
 /// that is one owner's - a checkout's branch can only be proved home against a row, so a one-owner
 /// pass names none and sweeps nothing of nobody's.
+///
+/// `held` names the owners whose session is running on this box right now. Theirs is taken by
+/// nothing on that host, however stale its lease stamp reads: the stamp is refreshed by a run of
+/// jobs, so a session that works and waits between its jobs looks, to this pass, like an abandoned
+/// checkout.
 pub fn host_pass(
     host: &str,
     root: &Path,
     hands: &dyn Hands,
     known: &[String],
     owners: Option<&[OwnerRow]>,
+    held: &[String],
     now: i64,
 ) -> Result<HostPass, String> {
     let mut pass = HostPass {
@@ -731,6 +737,14 @@ pub fn host_pass(
     let homes = parse_listing(&listed);
     for (home, owner) in &homes {
         let age = now.saturating_sub(owner.lease_ms);
+        if held.iter().any(|h| h == &owner.owner) {
+            pass.kept.push(format!(
+                "{}: a live session of this box runs there, so nothing on that host is taken from \
+                 it, however stale its lease stamp reads",
+                owner.owner
+            ));
+            continue;
+        }
         if lease_fresh(owner, now) {
             pass.kept.push(format!(
                 "{}: its lease was renewed {} ago, so the home box is alive and this is its business",
@@ -756,7 +770,9 @@ pub fn host_pass(
         // the rows are: a directory nobody owns is still not the machine's cache to lose.
         let mut refused = known.to_vec();
         refused.extend(hands.shared_paths(host));
-        let orphans = orphan_dirs(&homes, &listed, &refused, owners, host, now, &mut pass);
+        let orphans = orphan_dirs(
+            &homes, &listed, &refused, owners, held, host, now, &mut pass,
+        );
         sweep_orphans(host, root, hands, &orphans, &mut pass);
     }
     Ok(pass)
@@ -765,11 +781,13 @@ pub fn host_pass(
 /// What a host root holds that no owner home explains, and that nothing here records: a checkout
 /// whose home is gone or whose lease is stale, and a fanout call's work dir with no row. A dir a
 /// home's fresh lease covers is kept with the reason, and so is a checkout this box cannot prove.
+#[allow(clippy::too_many_arguments)]
 fn orphan_dirs(
     homes: &[(String, RemoteOwner)],
     listed: &str,
     known: &[String],
     owners: &[OwnerRow],
+    held: &[String],
     host: &str,
     now: i64,
     pass: &mut HostPass,
@@ -786,6 +804,19 @@ fn orphan_dirs(
         match dir.shape {
             DirShape::Work => out.push(Orphan::Work { path: dir.path }),
             DirShape::Checkout => {
+                // A live session's working copy is nobody's orphan, whatever its home's stamp
+                // says. The tree's name is the session's short id, which is all a checkout leaves
+                // to ask with once its home is gone.
+                if held
+                    .iter()
+                    .any(|h| crate::remote::short_branch_id(h) == label)
+                {
+                    pass.kept.push(format!(
+                        "{label}: the checkout at {} stays, a live session of this box works in it",
+                        dir.path
+                    ));
+                    continue;
+                }
                 // A home explains a checkout by the tree its stamp NAMES, and by its name: a
                 // placement names the home after the short id, and an older one may not.
                 let home = homes.iter().find(|(h, owner)| {
@@ -1284,6 +1315,13 @@ pub fn is_shared(path: &str, shared: &[String]) -> bool {
 
 /// The far side's liveness check for one owner: a process carrying its session mark, or a pid in
 /// one of its ledgers whose launcher is still running. Prints `LIVE <pids>` when there is one.
+///
+/// The mark an entry carries is the session id with the placement's `-<pid>-<n>` on the end, so the
+/// entry is matched exactly or at that dash: a bare substring would read a longer id as this owner,
+/// and a whole-line match alone sees none of a placement's processes. It is matched per entry, so a
+/// `LETIBOT_COMMAND` that quotes the mark is not a process of it. Nothing above this script, and
+/// nothing it starts, is the session; a sibling - another command of the same session running now -
+/// is exactly the session working there.
 fn live_check(owner: &str, ledgers: &[String]) -> String {
     let ledgers: Vec<String> = ledgers
         .iter()
@@ -1291,8 +1329,27 @@ fn live_check(owner: &str, ledgers: &[String]) -> String {
         .collect();
     format!(
         "mark={mark}\n\
+         chain=\" $$ \"\n\
+         a=$PPID; i=0\n\
+         while [ -n \"$a\" ] && [ \"$a\" != 0 ] && [ \"$i\" -lt 24 ]; do\n\
+         \x20 chain=\"$chain$a \"\n\
+         \x20 a=$(awk '{{print $4}}' \"/proc/$a/stat\" 2>/dev/null)\n\
+         \x20 i=$((i + 1))\n\
+         done\n\
          live=$(grep -lF -- \"$mark\" /proc/[0-9]*/environ 2>/dev/null | while read -r f; do\n\
-         \x20 tr '\\0' '\\n' < \"$f\" 2>/dev/null | grep -qxF -- \"$mark\" && {{ p=${{f#/proc/}}; echo \"${{p%/environ}}\"; }}\n\
+         \x20 got=$( {{ tr '\\0' '\\n' < \"$f\"; }} 2>/dev/null | while IFS= read -r e; do\n\
+         \x20   case \"$e\" in \"$mark\"|\"$mark\"-*) echo y; break ;; esac\n\
+         \x20 done)\n\
+         \x20 [ \"$got\" = y ] || continue\n\
+         \x20 p=${{f#/proc/}}; p=${{p%/environ}}\n\
+         \x20 case \"$chain\" in *\" $p \"*) continue ;; esac\n\
+         \x20 d=\"\"; a=$p; i=0\n\
+         \x20 while [ -n \"$a\" ] && [ \"$a\" != 0 ] && [ \"$i\" -lt 24 ]; do\n\
+         \x20   if [ \"$a\" = \"$$\" ]; then d=1; break; fi\n\
+         \x20   a=$(awk '{{print $4}}' \"/proc/$a/stat\" 2>/dev/null)\n\
+         \x20   i=$((i + 1))\n\
+         \x20 done\n\
+         \x20 [ -z \"$d\" ] && echo \"$p\"\n\
          done | tr '\\n' ' ')\n\
          for l in {ledgers}; do\n\
          \x20 for f in \"$l\"/*.pid; do\n\
@@ -1653,6 +1710,47 @@ mod tests {
         assert!(is_shared("/build/sccache/", &shared));
         assert!(!is_shared("/home/dead/.cargo-home", &shared));
         assert!(!is_shared("/r/.letibot-home/s-1", &shared));
+    }
+
+    /// The mark a placement puts on every command it runs is `<session>-<pid>-<n>`
+    /// (`SshBackend::place_until`), because two daemons can place one session id on one host. A
+    /// liveness check that matches the bare session id as a WHOLE environment line finds none of
+    /// them, and a sweep that finds nothing removes what it was told to keep.
+    #[test]
+    fn a_sweep_refuses_while_a_process_carries_the_placements_mark() {
+        let dir = std::env::temp_dir().join(format!("letibot-live-mark-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let home = dir.join("root/.letibot-home/s-9");
+        std::fs::create_dir_all(home.join("target")).unwrap();
+        std::fs::write(home.join("target/blob"), "x".repeat(4096)).unwrap();
+        std::fs::write(home.join("owner.json"), "{}").unwrap();
+        let mark = format!("s-9-{}-0", std::process::id());
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .env(crate::remote::SESSION_MARK, &mark)
+            .spawn()
+            .expect("a process carrying the placement's mark");
+        let pid = child.id().to_string();
+
+        let script = sweep_script("s-9", &home.display().to_string(), &[], None);
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&script)
+            .output()
+            .expect("a shell");
+        let _ = child.kill();
+        let _ = child.wait();
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+
+        assert!(
+            matches!(parse_sweep(&said), Err(pids) if pids.contains(&pid)),
+            "the sweep of `s-9` did not see the process marked `{mark}`: {said:?}"
+        );
+        assert!(
+            home.join("target").exists(),
+            "a live owner's build output stays: {said:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The renewal changes the one field and leaves the rest of the stamp where it was.

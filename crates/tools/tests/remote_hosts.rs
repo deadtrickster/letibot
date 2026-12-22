@@ -892,6 +892,103 @@ fn the_head_goes_out_and_the_branch_comes_back() {
     assert_eq!(b.close().expect("the second close"), said);
 }
 
+/// A close settles the session it was asked for and nothing else. Two checkouts of one repository
+/// on one host are siblings under one directory and share one mirror, so a sweep keyed on the host,
+/// the repository or the parent dir would take the neighbour's working copy with it.
+#[test]
+fn closing_one_of_two_sessions_on_one_host_leaves_the_other_running() {
+    let rig = Rig::new("two-sessions");
+    let mut spec = rig.spec();
+    spec.name = "s-1797891217776340598".into();
+    let kept = SshBackend::place(&spec).expect("the first placement is arranged");
+    let kept_tree = PathBuf::from(kept.worktree_path());
+
+    spec.name = "s-1797894995784953624".into();
+    let closing = SshBackend::place(&spec).expect("the second placement is arranged");
+    let closing_tree = PathBuf::from(closing.worktree_path());
+    assert_ne!(kept_tree, closing_tree, "two sessions, two checkouts");
+    assert!(kept_tree.is_dir() && closing_tree.is_dir());
+
+    // A commit on the one that closes, so its branch comes home and its own tree may go.
+    std::fs::write(closing_tree.join("work.rs"), b"// its own work\n").expect("a file");
+    git(&closing_tree, &["add", "work.rs"]);
+    git(
+        &closing_tree,
+        &["commit", "-q", "-m", "the work of the session closing"],
+    );
+
+    let said = closing.close().expect("a close says where its work went");
+    assert!(
+        kept_tree.is_dir(),
+        "closing one session removed its neighbour's checkout: {said}"
+    );
+    assert!(
+        kept_tree.join("README").is_file(),
+        "the neighbour's tree is still its working copy: {}",
+        kept_tree.display()
+    );
+    // And it is still a session: its next tool call runs where it has always run.
+    let out = kept
+        .run(&Command {
+            argv: vec!["pwd".into()],
+            cwd: String::new(),
+            env: Vec::new(),
+        })
+        .expect("the neighbour's next command runs");
+    assert_eq!(out.exit, 0, "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("76340598"),
+        "its command did not run in its own checkout: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    kept.close();
+}
+
+/// A collect names the session from its caller and has no proof beside it that the session is
+/// stopped: its fetch is a read, but the sweep that follows frees the checkout the session works in.
+/// The far side's own liveness check, keyed on the session's mark, is what refuses.
+#[test]
+fn a_collect_of_a_session_still_running_there_leaves_its_checkout() {
+    let mut rig = Rig::new("collect-live");
+    let b = rig.place();
+    let host = b.processes().expect("a placed session can start processes");
+    let id = host
+        .spawn(&SpawnRequest {
+            command: "sleep 300".into(),
+            slug: Some("the-sessions-build".into()),
+            cwd: String::new(),
+            scope: ScopeKind::Session,
+            scope_name: None,
+            background: true,
+            env: Vec::new(),
+            tty: false,
+            memory: None,
+            env_trailer: false,
+        })
+        .expect("the job starts");
+    assert!(rig.worktree.is_dir(), "the checkout is there to collect");
+
+    let said = letibot_tools::remote::collect(&letibot_tools::remote::CollectSpec {
+        host: rig.host.clone(),
+        session: "s-01abcdef".into(),
+        repo: rig.repo.clone(),
+        ssh: Some(rig.ssh.clone()),
+        paths: rig.paths.clone(),
+        vm: false,
+    })
+    .expect("the collect reached the host");
+
+    assert!(
+        rig.worktree.is_dir(),
+        "a collect removed the checkout of a session still running there: {said}"
+    );
+    assert!(
+        said.contains("still runs there"),
+        "the collect says a process of the session held it: {said}"
+    );
+    let _ = host.kill_job(&id);
+}
+
 /// A folder that is not a repository is refused, and the refusal names the fix.
 #[test]
 fn a_plain_folder_is_refused_for_remote_placement() {

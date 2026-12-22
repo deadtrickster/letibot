@@ -642,6 +642,15 @@ pub(super) fn remote_hosts(
     } else {
         None
     };
+    // The owners whose session is running here: the row is not past compute, and the daemon pid and
+    // start time written when it opened are a live process. A lease stamp is no proof either way -
+    // the renewer walks open job records, so a session that runs its builds in the foreground and
+    // thinks between them never refreshes one, and this pass would read that as an abandoned tree.
+    let held: Vec<String> = owners
+        .iter()
+        .filter(|o| !o.state.compute_gone() && super::daemon_state(o, places) == Some(true))
+        .map(|o| o.id.clone())
+        .collect();
     for (host, rows) in by_host {
         let root = remote::root_of(&rows).unwrap_or_default();
         // What this host shares with every session on it: `cargo_home`, `sccache_dir` and the
@@ -650,7 +659,7 @@ pub(super) fn remote_hosts(
         // What this store already records there: a recorded dir is its owner's business, and the
         // orphan half of the pass leaves it to that owner.
         let known: Vec<String> = rows.iter().map(|r| r.handle.clone()).collect();
-        match remote::host_pass(&host, &root, &*ops.hands, &known, provable, now) {
+        match remote::host_pass(&host, &root, &*ops.hands, &known, provable, &held, now) {
             Ok(pass) => {
                 absorb(store, &pass, now, report)?;
                 // The bundle comes home in the same pass when the owner's repository is known
