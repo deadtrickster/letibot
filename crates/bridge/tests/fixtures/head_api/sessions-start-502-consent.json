@@ -1,0 +1,2 @@
+HTTP/1.1 502
+{"error":{"code":"start_failed","message":"`<session>` was opened, and its mode could not be set to `allow-all`, so the brief was not sent: no head to confirm on: `allow-all` needs the operator's confirmation in a head, and none is attached to `<session>` besides the one that asked. Nothing was changed: attach one - `leticode --session <session>` from the folder it was started in, or `letibot --attach` - or ask the operator to, and call this again"}}

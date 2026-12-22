@@ -313,15 +313,36 @@ fn daemon_binary() -> Result<PathBuf, String> {
     Err("no harnessd: set $LETIBOT_BIN to the directory holding it, or put it on PATH".into())
 }
 
-/// The daemon's flags, as the `leticode` wrapper passes them. A seat, an approval point and
-/// a shell are what make a session answerable at all. `--no-queue` because a package worker is
-/// not the repository's queue holder, and without it the daemon runs the queue itself.
+/// [`daemon_args_for`] for a bridge's package: the daemon's first session is this process's
+/// seat's child. The flag tests' door; a start goes through `ensure_here_with`.
+#[cfg(test)]
 fn daemon_args(
     d: &Daemon,
     model: Option<&str>,
     mode: &str,
     placement: &Placement,
     session: Option<&str>,
+) -> Vec<String> {
+    daemon_args_for(
+        d,
+        model,
+        mode,
+        placement,
+        session,
+        Some(&crate::rooms::seat()),
+    )
+}
+
+/// The daemon's flags, as the `leticode` wrapper passes them: a seat, an approval point and a
+/// shell, `--no-queue` because a package worker is not the queue holder, and `--parent-seat` for
+/// `parent_seat` - a bridge's package. `None` starts the daemon as a person's own session: a root.
+fn daemon_args_for(
+    d: &Daemon,
+    model: Option<&str>,
+    mode: &str,
+    placement: &Placement,
+    session: Option<&str>,
+    parent_seat: Option<&str>,
 ) -> Vec<String> {
     let mut args: Vec<String> = vec![
         "--workspace".into(),
@@ -342,13 +363,15 @@ fn daemon_args(
         "--bash".into(),
         // See this function's doc: a package's daemon serves no queue.
         "--no-queue".into(),
-        // A package is this seat's child, not a top-level service. The value is the SEAT'S ID and
-        // not the label it is drawn by: a session that seat started joins its starter's SUBTREE
-        // room, and the id is the one identity both halves of a start agree on - `lab2x1/cc-<conv>`
-        // here, and `cc-<conv>` as the parent edge of a session created later in a running daemon.
-        "--parent-seat".into(),
-        crate::rooms::seat(),
     ];
+    // A package is this seat's child, not a top-level service. The value is the SEAT'S ID and
+    // not the label it is drawn by: a session that seat started joins its starter's SUBTREE
+    // room, and the id is the one identity both halves of a start agree on - `lab2x1/cc-<conv>`
+    // here, and `cc-<conv>` as the parent edge of a session created later in a running daemon.
+    if let Some(seat) = parent_seat.filter(|s| !s.trim().is_empty()) {
+        args.push("--parent-seat".into());
+        args.push(seat.into());
+    }
     // The id the daemon's own first session must have. A package's owner row, its worktree and the
     // branch `pk/<sid8>/<name>` are all named by it, and all three exist before the session does, so
     // the daemon is told which id to open rather than minting one of its own.
@@ -517,9 +540,19 @@ fn start(
     mode: &str,
     placement: &Placement,
     session: Option<&str>,
+    parent_seat: Option<&str>,
 ) -> Result<std::process::Child, String> {
     let scope = systemd_run().filter(|run| scope_takes_bound(run));
-    start_with(scope.as_deref(), binary, d, model, mode, placement, session)
+    start_with(
+        scope.as_deref(),
+        binary,
+        d,
+        model,
+        mode,
+        placement,
+        session,
+        parent_seat,
+    )
 }
 
 /// [`start`], in the bounded scope `systemd_run` makes when there is one. A scope runs the
@@ -533,6 +566,7 @@ fn start_with(
     mode: &str,
     placement: &Placement,
     session: Option<&str>,
+    parent_seat: Option<&str>,
 ) -> Result<std::process::Child, String> {
     if let Some(dir) = d.log.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -556,14 +590,21 @@ fn start_with(
         }
         None => Command::new(binary),
     };
-    cmd.args(daemon_args(d, model, mode, placement, session))
-        // The daemon links libllama for its TOKENIZER, and ggml registers every backend at
-        // load - 1.1 GB of a card for ops it never runs. `scripts/letibot` blindfolds it
-        // with the same variable, for the same reason and for harnessd only.
-        .env("CUDA_VISIBLE_DEVICES", "")
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(log))
-        .stderr(Stdio::from(log2));
+    cmd.args(daemon_args_for(
+        d,
+        model,
+        mode,
+        placement,
+        session,
+        parent_seat,
+    ))
+    // The daemon links libllama for its TOKENIZER, and ggml registers every backend at
+    // load - 1.1 GB of a card for ops it never runs. `scripts/letibot` blindfolds it
+    // with the same variable, for the same reason and for harnessd only.
+    .env("CUDA_VISIBLE_DEVICES", "")
+    .stdin(Stdio::null())
+    .stdout(Stdio::from(log))
+    .stderr(Stdio::from(log2));
     // SAFETY: `setsid` is async-signal-safe and touches nothing the child's own state
     // needs; it runs between fork and exec, which is what `pre_exec` is for.
     unsafe {
@@ -618,8 +659,9 @@ fn spawn(
     mode: &str,
     placement: &Placement,
     session: Option<&str>,
+    parent_seat: Option<&str>,
 ) -> Result<(u32, Ended), String> {
-    let child = start(binary, d, model, mode, placement, session)?;
+    let child = start(binary, d, model, mode, placement, session, parent_seat)?;
     let pid = child.id();
     let ended = reap(child);
     Ok((pid, ended))
@@ -946,6 +988,26 @@ pub fn ensure_with(
     ensure_here_with(d, model, mode, placement, session)
 }
 
+/// [`ensure_with`], saying whose child the daemon's first session is: `parent_seat` is a
+/// bridge's package, and `None` starts the daemon as the launcher starts a person's own session.
+#[allow(clippy::too_many_arguments)]
+pub fn ensure_as(
+    worktree: &Path,
+    model: Option<&str>,
+    mode: &str,
+    placement: &Placement,
+    session: Option<&str>,
+    parent_seat: Option<&str>,
+) -> Result<Daemon, String> {
+    let d = resolve(worktree)?;
+    // Not in `ensure_here`: that is the shape a test drives with a stub binary, and it must not
+    // start a real coordinator.
+    if !is_up(&d.socket) {
+        ensure_host_room();
+    }
+    ensure_here_for(d, model, mode, placement, session, parent_seat)
+}
+
 /// [`ensure`] for a daemon already resolved - the shape a test drives, with a socket it bound
 /// itself and no folder to hash.
 pub fn ensure_here(
@@ -957,13 +1019,34 @@ pub fn ensure_here(
     ensure_here_with(d, model, mode, placement, None)
 }
 
-/// [`ensure_here`] with the id the daemon's first session must carry - see [`ensure_with`].
+/// [`ensure_here`] with the id the daemon's first session must carry - see [`ensure_with`] - for
+/// a bridge's package: the daemon's first session is this process's seat's child.
 pub fn ensure_here_with(
+    d: Daemon,
+    model: Option<&str>,
+    mode: &str,
+    placement: &Placement,
+    session: Option<&str>,
+) -> Result<Daemon, String> {
+    ensure_here_for(
+        d,
+        model,
+        mode,
+        placement,
+        session,
+        Some(&crate::rooms::seat()),
+    )
+}
+
+/// [`ensure_here_with`], saying whose child the daemon's first session is - see [`ensure_as`].
+#[allow(clippy::too_many_arguments)]
+fn ensure_here_for(
     mut d: Daemon,
     model: Option<&str>,
     mode: &str,
     placement: &Placement,
     session: Option<&str>,
+    parent_seat: Option<&str>,
 ) -> Result<Daemon, String> {
     if is_up(&d.socket) {
         if d.placement.as_ref() == Some(placement) {
@@ -981,7 +1064,15 @@ pub fn ensure_here_with(
         .filter(|s| !s.trim().is_empty())
         .map(|s| for_a_session(&mut d, s))
         .unwrap_or_default();
-    let (pid, ended) = spawn(&daemon_binary()?, &d, model, mode, placement, session)?;
+    let (pid, ended) = spawn(
+        &daemon_binary()?,
+        &d,
+        model,
+        mode,
+        placement,
+        session,
+        parent_seat,
+    )?;
     note_started(&d, pid, record.clone(), &ended);
     let came = wait_up(
         || is_up(&d.socket),
@@ -1096,7 +1187,7 @@ fn join_winner(mut d: Daemon, placement: &Placement) -> Result<Daemon, String> {
 /// The refusal for a daemon that is already up and placed somewhere else. It says three
 /// things, because a refusal a caller cannot act on costs an hour: where the running daemon's
 /// tools run, that this bridge will not change it, and the one command that ends it.
-fn placed_elsewhere(d: &Daemon, asked: &Placement) -> String {
+pub(crate) fn placed_elsewhere(d: &Daemon, asked: &Placement) -> String {
     let running = match d.placement.as_ref().and_then(Placement::host) {
         Some(host) => format!("its tools run on `{host}`"),
         None => match d.placement {
@@ -1219,6 +1310,7 @@ mod tests {
             None,
             "writes-allowed",
             &Placement::Host,
+            None,
             None,
         )
         .expect("the stub starts");
@@ -1455,8 +1547,16 @@ mod tests {
             placement: None,
             started: false,
         };
-        let (pid, _) = spawn(&script, &d, None, "writes-allowed", &Placement::Host, None)
-            .expect("the script starts");
+        let (pid, _) = spawn(
+            &script,
+            &d,
+            None,
+            "writes-allowed",
+            &Placement::Host,
+            None,
+            None,
+        )
+        .expect("the script starts");
         let pid = pid as libc::pid_t;
 
         // Its own session, so nothing the bridge's process group is sent reaches it: a bridge
@@ -1540,6 +1640,7 @@ mod tests {
             "writes-allowed",
             &Placement::Host,
             None,
+            Some(&super::super::rooms::seat()),
         )
         .expect("the daemon starts");
         assert!(

@@ -1,0 +1,2 @@
+HTTP/1.1 400
+{"error":{"code":"unknown_folder","message":"`/nowhere/at-all` is not a folder `GET /v1/folders` lists: name one of that list"}}

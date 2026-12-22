@@ -251,6 +251,40 @@ completion stream following the interrupted turn ends with one last `delta.conte
 `\n\n_Stopped._`, then `finish_reason: "stop"` and `data: [DONE]`. Aborting the HTTP stream is
 still only a detach - the turn carries on - so a client's Stop button has to call this route.
 
+### `POST /v1/sessions`: start a session from the chat
+
+An owner-only route (a token line marked `owner`) that opens a NEW session for the chat, the way
+`leticode_start` opens one - the same start path, not a second one: the placement, the folder's
+daemon, the session, its model, its approval point and the first prompt.
+
+```json
+{
+  "folder": "<one of GET /v1/folders>",
+  "host": "<one of GET /v1/hosts>",
+  "model": "<provider/model>",
+  "mode": "read-only",
+  "prompt": "the first turn"
+}
+```
+
+`folder` and `host` are required and must be exactly what `GET /v1/folders` and `GET /v1/hosts`
+list (`local` is this box); anything else is `400 unknown_folder` or `400 unknown_host`, and
+nothing is started. `model`, `mode` and `prompt` are optional: `mode` defaults to
+`writes-allowed`, the point `leticode_start` opens at; `prompt`, when given, is sent as the
+session's first turn exactly as a completion sends one - the operator's own row, recorded under
+`librechat:<label>` - and without it the session opens idle. The session is the operator's own:
+a root of origin `operator`, never a seat's package, and no head is held once the request ends.
+`/remote-control` is turned on, so `/v1/models` lists it at once.
+
+`201` answers the row `GET /v1/sessions` spells for it, live: `{id, title, model_id, llm,
+workspace, host, state, live, remote_control, last_activity_ms, open_cards}`, `model_id` being
+what a completion addresses it by. A start the chain refuses is `502 {"error":{"code":
+"start_failed","message":<the start's own sentence>}}`: a mode or model name this box cannot
+answer to, a host whose daemon already holds the folder on another machine, or `allow-all`, which
+needs a person's yes in a head and is refused by the daemon in its own words (the session it had
+opened stays at the daemon's own point, unexposed, and nothing ran). A valid token not marked
+`owner` is `403 not_owner`.
+
 ### `GET /v1/sessions/{model}/verbs` and `POST /v1/sessions/{model}/verb`
 
 A verb is explicit, never parsed out of a chat message: a completion's text is always a prompt
@@ -383,7 +417,9 @@ its buttons. The next message in the chat answers the card through the ordinary 
   may chat and the completion following it ends on `_Stopped._`; a card streams numbered
   options and the next message answers it (a choice and the `Reply…` free row); `allow_always`
   is listed with its rule and answered with an optional `pattern`; the `/remote-control` toggle
-  survives a daemon restart; pairing start/poll/approve/expire/reuse/deny/cancel, the live
+  survives a daemon restart; `POST /v1/sessions` opens a session for an owner through the
+  `leticode_start` chain (idle or with its first prompt, exposed and addressable at once) and
+  refuses a folder or host off the lists, a non-owner, and what the chain refuses; pairing start/poll/approve/expire/reuse/deny/cancel, the live
   token-file reload and revoke, the operator secret and the start rate limit; `GET
   /v1/sessions/{model}/status` answers `state`/`llm`/`mode`/`ctx`/`turn_id`/`notice` for a live
   session and says `stopped` for a stored one, `GET …/modes` lists the three points and says where

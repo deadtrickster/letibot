@@ -1,0 +1,2 @@
+HTTP/1.1 400
+{"error":{"code":"unknown_host","message":"`nowhere` is not a host `GET /v1/hosts` lists: name one of that list (`local` is this box)"}}

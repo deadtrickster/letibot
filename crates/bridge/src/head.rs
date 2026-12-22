@@ -1882,6 +1882,13 @@ impl Head {
         Head::attach_with(d, session, true)
     }
 
+    /// [`Head::attach`] under a named identity: the same head - it may prompt, decide and set -
+    /// and its prompts are stored as the person's own lines rather than as an agent's, which is
+    /// what a chat's words are. The bridge's own identity files them as the bridge's.
+    pub fn attach_named(d: &Daemon, session: &str, identity: &str) -> Result<Head, String> {
+        Head::attach_as(d, session, false, true, identity, None)
+    }
+
     fn attach_with(d: &Daemon, session: &str, watch_only: bool) -> Result<Head, String> {
         Head::attach_as(d, session, watch_only, !watch_only, IDENTITY, None)
     }
@@ -2162,6 +2169,26 @@ impl Head {
     pub fn is_over(&self) -> bool {
         let g = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
         g.closed.is_some() || g.boot_failed.is_some()
+    }
+
+    /// Let go of the daemon the way a completion does, with `Detach`, and wait as long as
+    /// `patience` for the connection to end: a socket merely shut down is a broken pipe to the
+    /// daemon, and it says so on its stderr.
+    pub fn let_go_within(&self, patience: Duration) {
+        if let Ok(mut c) = self.client.lock() {
+            let _ = c.detach();
+        }
+        let deadline = Instant::now() + patience;
+        loop {
+            let closed = {
+                let g = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
+                g.closed.is_some()
+            };
+            if closed || Instant::now() >= deadline {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// Run `f` once the connection has ended (`Bye` or EOF), on a thread of its own when it
@@ -3253,7 +3280,23 @@ pub fn create_session_under(
     what: &str,
     parent: Option<&str>,
 ) -> Result<String, String> {
-    let (mut client, rx) = control_client(d, "create")?;
+    create_session_named(d, IDENTITY, title, workspace, id, what, parent)
+}
+
+/// [`create_session_under`] under a named identity, which is what the daemon files as the new
+/// session's ORIGIN: the bridge's own makes a package, and any other - head-api's `librechat:` -
+/// makes it the operator's own (`SessionOrigin::of_opener`).
+#[allow(clippy::too_many_arguments)]
+pub fn create_session_named(
+    d: &Daemon,
+    identity: &str,
+    title: &str,
+    workspace: &str,
+    id: Option<&str>,
+    what: &str,
+    parent: Option<&str>,
+) -> Result<String, String> {
+    let (mut client, rx) = control_client(d, "create", identity)?;
     client
         .new_session_under(title, workspace, id, parent)
         .map_err(|e| e.to_string())?;
@@ -3264,7 +3307,7 @@ pub fn create_session_under(
 /// control connection [`create_session_under`] makes, then `ResumeSession`. A rejection is the
 /// daemon's own sentence, prefixed with `what` when the caller named one.
 pub fn resume_session_under(d: &Daemon, session: &str, what: &str) -> Result<String, String> {
-    let (mut client, rx) = control_client(d, "resume")?;
+    let (mut client, rx) = control_client(d, "resume", IDENTITY)?;
     client.resume_session(session).map_err(|e| e.to_string())?;
     await_created(&mut client, &rx, what)
 }
@@ -3275,13 +3318,14 @@ pub fn resume_session_under(d: &Daemon, session: &str, what: &str) -> Result<Str
 fn control_client(
     d: &Daemon,
     tag: &str,
+    identity: &str,
 ) -> Result<(HeadClient, std::sync::mpsc::Receiver<Inbound>), String> {
     let (mut client, hello, reader) = HeadClient::attach(
         &d.socket,
         "",
         0,
         HEAD_KIND,
-        IDENTITY,
+        identity,
         Caps {
             can_decide: false,
             ..Caps::default()

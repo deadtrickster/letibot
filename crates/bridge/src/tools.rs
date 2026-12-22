@@ -521,28 +521,8 @@ impl Bridge {
         if brief.trim().is_empty() {
             return Err("`brief` is empty: a session with no brief runs no turn".into());
         }
-        // Before any daemon or session: an unknown mode would leave the brief running at the
-        // daemon's own point, which can be wider than the caller asked for.
-        letibot_tools::mode::Mode::parse(mode)
-            .map_err(|why| format!("nothing was started and no brief was sent: {why}"))?;
-        // And before any daemon: a provider whose ACCOUNT cannot serve answers its first real call
-        // with `1113`, and that call is a whole turn spent learning a fact one GET knows. A probe
-        // that cannot answer itself refuses nothing.
-        if let Some(model) = model
-            && let Some(said) = Self::account_refusal(model)
-        {
-            return Err(format!("nothing was started: {said}"));
-        }
-        // And the NAME, before any daemon or session either: a word this box cannot answer to used
-        // to open the session and only then fail to set its model, leaving it OPEN and briefless. So
-        // it is refused here, through the daemon's own `/models` door, while nothing needs cleaning.
-        let model = match model.filter(|m| !m.trim().is_empty()) {
-            Some(want) => Some(
-                letibot_harnessd::slash::resolved_model_name(want, None)
-                    .map_err(|why| format!("nothing was started and no brief was sent: {why}"))?,
-            ),
-            None => None,
-        };
+        // The point, the account and the NAME, before any daemon or session: see `check_start`.
+        let model = check_start(mode, model)?;
         // A package is its own worktree and its own branch, made HERE and row first: the owner row
         // and its root are written before anything exists to leak, and the session is opened on
         // the id already written down.
@@ -560,13 +540,7 @@ impl Bridge {
         // for it. And where this session runs comes with it: a package has no head, so
         // `[seat] default` places it - a VM unless the file says otherwise - with this machine
         // as the fallback and one warning saying why.
-        let (placement, fell_back) = seat_placement(
-            &worktree,
-            host,
-            vm,
-            &Hosts::load(),
-            &letibot_harnessd::seat_default::Doctor,
-        )?;
+        let (placement, fell_back) = place_start(Path::new(&worktree), host, vm)?;
         let d = daemon::ensure_with(
             Path::new(&worktree),
             model.as_deref(),
@@ -578,27 +552,16 @@ impl Bridge {
         // session the daemon opens, and no other line of this answer carries it. A level that
         // did not parse and kept its last good copy is the same kind of fact: the session runs
         // on settings the file no longer says, and the caller is owed the warning once.
-        let loaded_user = letibot_harnessd::leticode_config::load_user_keeping_last_good();
-        let skipped = loaded_user.config.skipped_sections;
-        let mut config_fallbacks = loaded_user.warnings;
-        if let Some(path) =
-            letibot_harnessd::leticode_config::LeticodeConfig::discover(Path::new(&worktree))
-        {
-            config_fallbacks.extend(
-                letibot_harnessd::leticode_config::LeticodeConfig::load_keeping_last_good(
-                    &path,
-                    letibot_harnessd::leticode_config::Level::Project,
-                )
-                .warnings,
-            );
-        }
+        let (skipped, config_fallbacks) = config_notes(Path::new(&worktree));
         // From here on, a failure is the daemon's doing when it has ended in the meantime, and
         // is said with how it ended.
-        self.start_on(
+        Self::start_on(
+            &For::Bridge(self),
             &d,
             prepared.as_ref(),
             &worktree,
-            brief,
+            "",
+            Some(brief),
             model.as_deref(),
             mode,
             &placement,
@@ -609,18 +572,17 @@ impl Bridge {
         .map_err(|why| daemon::saying_how_it_ended(&d.socket, why))
     }
 
-    /// The rest of [`Bridge::start`] once the daemon is up: open or join its session, set the
-    /// model and the mode, and send the brief. `prepared` is the package this call made when it
-    /// made one; `fell_back` is the warning the seat's default placement left, when it left one,
-    /// `skipped` are the `leticode.toml` sections this build did not read, and `fallbacks` the
-    /// levels that failed to parse and kept a last good copy (or fell back to defaults).
+    /// The second half of a start, once the daemon is up, for `leticode_start` ([`For::Bridge`])
+    /// and head-api's `POST /v1/sessions` ([`For::Chat`]) alike: open or join the session, set its
+    /// model and its point, and send the brief when there is one.
     #[allow(clippy::too_many_arguments)]
     fn start_on(
-        &self,
+        who: &For<'_>,
         d: &daemon::Daemon,
         prepared: Option<&Prepared>,
         worktree: &str,
-        brief: &str,
+        title: &str,
+        brief: Option<&str>,
         model: Option<&str>,
         mode: &str,
         placement: &Placement,
@@ -629,18 +591,27 @@ impl Bridge {
         fallbacks: &[String],
     ) -> Result<Value, String> {
         let id = prepared.map(|p| p.id.as_str());
-        // WHOSE WORK THIS IS: the session that asked for it, which is this bridge's own seat - a
-        // Claude Code conversation. A daemon this call STARTED opened its own first session from its
-        // command line, and that one is the seat's package (`--parent-seat`), not a child; nothing
-        // here is told, so the parent is claimed only for a session this call made.
-        let parent = if d.started { None } else { self.caller() };
+        // WHOSE WORK THIS IS: a bridge's session has the caller's conversation for its parent, and
+        // only when this call made it - a daemon this call STARTED opened the seat's own package
+        // from its command line. head-api's is the operator's own: a root either way.
+        let parent = who.parent(d);
         let (session, opened) = if d.started {
             // The daemon opened its own first session, and a package's was told which id to use.
             (head::open_default(d)?, "daemon")
         } else {
-            let title = prepared.map(|p| p.name.clone()).unwrap_or_default();
+            let title = prepared
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| title.to_string());
             (
-                head::create_session_under(d, &title, worktree, id, "", parent.as_deref())?,
+                head::create_session_named(
+                    d,
+                    who.identity(),
+                    &title,
+                    worktree,
+                    id,
+                    "",
+                    parent.as_deref(),
+                )?,
                 "new",
             )
         };
@@ -661,18 +632,14 @@ impl Bridge {
                 d.log.display()
             ));
         }
-        let h = Arc::new(Head::attach(d, &session)?);
-        self.leased
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(session.clone());
-        // WHOSE HOLD THIS IS, in the store and not only in this process's map: the seat id, beside
-        // the session, so the next process under the same seat re-derives the hold (`reclaim`).
-        // Written off this thread: the row it goes on is the daemon's worker's, seconds away.
-        self.record_starter(&session);
+        let h = Arc::new(Head::attach_named(d, &session, who.identity())?);
+        // WHOSE HOLD THIS IS, for a bridge: the lease here and the starter on the store's row, which
+        // is the daemon worker's to write seconds later and so goes off this thread. head-api holds
+        // nothing: the session is the operator's and outlives the request.
+        who.opened(&h);
         if let Err(why) = placed_as_asked(placement, h.placement.as_ref()) {
             // Held and briefless: a VM session whose tools would run here must not start work.
-            self.hold(&h);
+            who.done(&h);
             return Err(format!(
                 "`{session}` was opened and no brief was sent: {why}"
             ));
@@ -722,9 +689,9 @@ impl Bridge {
         if !warnings.is_empty() {
             answer["warnings"] = json!(warnings);
         }
-        // The seat this session is filed under, said back: a caller that reconnects is the same
+        // Who this session is filed under, said back: a caller that reconnects is the same
         // seat, and this is the id it can look itself up by.
-        answer["started_by"] = json!(self.seat_id());
+        answer["started_by"] = json!(who.starter());
         // Each session's model is its own: the daemon's `--provider` is only the default. A session
         // whose tools run elsewhere is QUEUED, not waited for; model, mode and brief go in that
         // order, which the daemon applies in arrival order.
@@ -752,7 +719,7 @@ impl Bridge {
                     // Held: the session exists and a caller that wants to ask why must be able to
                     // reach it by the id it was told, and no brief was sent, so nothing ran on a
                     // model nobody asked for.
-                    self.hold(&h);
+                    who.done(&h);
                     return Err(format!(
                         "`{session}` was opened, and its model could not be set to `{m}`, so the \
                          brief was not sent: {why}. \nThe model is a fact of the SESSION, so this \
@@ -769,7 +736,7 @@ impl Bridge {
         // conversation), so the daemon may set its mode at start - including the literal
         // `allow-all` - without a head. The seat claim rides `ModeConfirm`; a VM or a remote
         // worker still opening takes it queued behind the model and ahead of the brief.
-        let seat = self.seat_id();
+        let seat = who.starter();
         let set = if d.started || placement.is_vm() {
             h.set_mode(mode)
         } else if placement.host().is_some() {
@@ -785,7 +752,7 @@ impl Bridge {
         };
         if let Err(why) = set {
             // Held and briefless, as for the model: the daemon's own point may be wider.
-            self.hold(&h);
+            who.done(&h);
             return Err(format!(
                 "`{session}` was opened, and its mode could not be set to `{mode}`, so the \
                  brief was not sent: {why}"
@@ -795,12 +762,19 @@ impl Bridge {
         if placed {
             queued.push("mode");
         }
-        let sent = h.prompt(brief);
-        // Held even when the send failed: the session exists, and a caller that wants to
-        // ask why must be able to reach it by the id it was told.
-        self.hold(&h);
-        sent?;
-        if placed {
+        // A chat's prompt goes on the lane a completion sends one on: queued behind a running
+        // turn, exactly as another head's line is.
+        let sent = brief.map(|b| match who {
+            For::Bridge(_) => h.prompt(b),
+            For::Chat { .. } => h.prompt_on(b, PromptDelivery::Queue),
+        });
+        // Held even when there was no send or it failed: the session exists, and a caller that
+        // wants to ask why must be able to reach it by the id it was told.
+        who.done(&h);
+        if let Some(Err(why)) = sent {
+            return Err(why);
+        }
+        if placed && brief.is_some() {
             queued.push("brief");
             answer["queued"] = json!(queued);
             // The sentence a caller reads instead of polling: the three went out in the order the
@@ -1821,7 +1795,6 @@ impl Bridge {
     /// A hold does not depend on this landing before a reconnect, either: [`Bridge::started`] reads
     /// the seat's own half of the parent edge as well, which the daemon writes with the row.
     fn record_starter(&self, session: &str) {
-        use letibot_tokencore::store::StoreError;
         let seat = self.seat_id();
         let store_at = match crate::holds::store_of(self) {
             Ok(p) => p,
@@ -1850,21 +1823,11 @@ impl Bridge {
                         return;
                     }
                 };
-                let deadline = Instant::now() + STARTER_PATIENCE;
-                loop {
-                    match store.set_session_starter(&session, &seat) {
-                        Ok(()) => return,
-                        Err(StoreError::NotFound(_)) if Instant::now() < deadline => {
-                            std::thread::sleep(STARTER_STEP);
-                        }
-                        Err(why) => {
-                            eprintln!(
-                                "letibot-mcp: `{session}` is not recorded as `{seat}`'s: {why}, \
-                                 so a bridge that starts again finds it only by the parent edge"
-                            );
-                            return;
-                        }
-                    }
+                if let Err(why) = record_starter_in(&store, &session, &seat, STARTER_PATIENCE) {
+                    eprintln!(
+                        "letibot-mcp: `{session}` is not recorded as `{seat}`'s: {why}, \
+                         so a bridge that starts again finds it only by the parent edge"
+                    );
                 }
             });
         if let Err(e) = spawned {
@@ -2209,6 +2172,190 @@ fn first_line(text: &str) -> String {
         .chars()
         .take(160)
         .collect()
+}
+
+/// The checks a start makes before anything exists, so nothing is left open or runs at a point
+/// nobody asked for: an unknown point, an account that cannot serve, a model name this box
+/// cannot answer to. The model comes back resolved.
+fn check_start(mode: &str, model: Option<&str>) -> Result<Option<String>, String> {
+    letibot_tools::mode::Mode::parse(mode)
+        .map_err(|why| format!("nothing was started and no brief was sent: {why}"))?;
+    if let Some(model) = model
+        && let Some(said) = Bridge::account_refusal(model)
+    {
+        return Err(format!("nothing was started: {said}"));
+    }
+    Ok(match model.filter(|m| !m.trim().is_empty()) {
+        Some(want) => Some(
+            letibot_harnessd::slash::resolved_model_name(want, None)
+                .map_err(|why| format!("nothing was started and no brief was sent: {why}"))?,
+        ),
+        None => None,
+    })
+}
+
+/// The placement a start runs at, and the daemon already holding the folder with its tools
+/// elsewhere: refused here, before anything is spawned, in the daemon module's own sentence.
+fn place_start(
+    worktree: &Path,
+    host: Option<&str>,
+    vm: Option<bool>,
+) -> Result<(Placement, Option<(String, String)>), String> {
+    let (placement, fell_back) = seat_placement(
+        &worktree.display().to_string(),
+        host,
+        vm,
+        &Hosts::load(),
+        &letibot_harnessd::seat_default::Doctor,
+    )?;
+    if let Ok(d) = daemon::resolve(worktree)
+        && daemon::is_up(&d.socket)
+        && d.placement.as_ref() != Some(&placement)
+    {
+        return Err(daemon::placed_elsewhere(&d, &placement));
+    }
+    Ok((placement, fell_back))
+}
+
+/// The `leticode.toml` sections this build skipped, then the levels that kept a last good copy:
+/// facts about every session the daemon opens that no other line of an answer carries.
+fn config_notes(worktree: &Path) -> (Vec<String>, Vec<String>) {
+    let loaded_user = letibot_harnessd::leticode_config::load_user_keeping_last_good();
+    let mut fallbacks = loaded_user.warnings;
+    if let Some(path) = letibot_harnessd::leticode_config::LeticodeConfig::discover(worktree) {
+        fallbacks.extend(
+            letibot_harnessd::leticode_config::LeticodeConfig::load_keeping_last_good(
+                &path,
+                letibot_harnessd::leticode_config::Level::Project,
+            )
+            .warnings,
+        );
+    }
+    (loaded_user.config.skipped_sections, fallbacks)
+}
+
+/// Whose session a start opens - the one thing `leticode_start` and head-api answer differently.
+pub(crate) enum For<'a> {
+    /// `leticode_start`: the bridge's caller's child, filed under the bridge's seat and held by
+    /// the bridge for the caller.
+    Bridge(&'a Bridge),
+    /// head-api: the operator's own session, a root opened under `librechat:<label>` and held by
+    /// nobody, because it must outlive the request that opened it.
+    Chat { identity: &'a str },
+}
+
+impl For<'_> {
+    /// The identity the opening head attaches under, which the daemon files as the new session's
+    /// ORIGIN: the bridge's own makes a package, any other the operator's own.
+    fn identity(&self) -> &str {
+        match self {
+            For::Bridge(_) => crate::daemon::IDENTITY,
+            For::Chat { identity } => identity,
+        }
+    }
+
+    /// Who the store says started the session, and the seat a mode ask rides.
+    fn starter(&self) -> String {
+        match self {
+            For::Bridge(b) => b.seat_id(),
+            For::Chat { identity } => identity.to_string(),
+        }
+    }
+
+    /// The session that asked for this one, when one did.
+    fn parent(&self, d: &daemon::Daemon) -> Option<String> {
+        match self {
+            For::Bridge(b) if !d.started => b.caller(),
+            _ => None,
+        }
+    }
+
+    /// The session exists: a bridge takes its lease and records its starter off the caller's
+    /// thread; head-api holds nothing and records its starter once the row is there.
+    fn opened(&self, h: &Arc<Head>) {
+        if let For::Bridge(b) = self {
+            b.leased
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(h.session.clone());
+            b.record_starter(&h.session);
+        }
+    }
+
+    /// The start is done with the head: a bridge keeps holding it for its caller, and a chat's
+    /// lets go as a completion does, because the session must outlive the request.
+    fn done(&self, h: &Arc<Head>) {
+        match self {
+            For::Bridge(b) => b.hold(h),
+            For::Chat { .. } => h.let_go_within(Duration::from_secs(5)),
+        }
+    }
+}
+
+/// Write `who` as the session's starter on its own row, waiting for the row the daemon's worker
+/// writes - up to `patience`, in [`STARTER_STEP`]s. The bridge runs this off the caller's thread
+/// ([`Bridge::record_starter`]); head-api waits for the row anyway and runs it in line.
+pub(crate) fn record_starter_in(
+    store: &letibot_tokencore::store::Store,
+    session: &str,
+    who: &str,
+    patience: Duration,
+) -> Result<(), String> {
+    use letibot_tokencore::store::StoreError;
+    let deadline = Instant::now() + patience;
+    loop {
+        match store.set_session_starter(session, who) {
+            Ok(()) => return Ok(()),
+            Err(StoreError::NotFound(_)) if Instant::now() < deadline => {
+                std::thread::sleep(STARTER_STEP);
+            }
+            Err(why) => return Err(why.to_string()),
+        }
+    }
+}
+
+/// A session started for a chat through head-api's `POST /v1/sessions`: `leticode_start`'s own
+/// chain with [`For::Chat`] - no package, the session the operator's own (so a daemon this start
+/// opens is given no parent seat), and the first prompt optional. Answers the session's id.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn start_from_chat(
+    worktree: &str,
+    model: Option<&str>,
+    mode: &str,
+    host: Option<&str>,
+    vm: Option<bool>,
+    prompt: Option<&str>,
+    identity: &str,
+) -> Result<String, String> {
+    crate::exe_stamp::refuse_if_replaced()?;
+    let model = check_start(mode, model)?;
+    let (placement, fell_back) = place_start(Path::new(worktree), host, vm)?;
+    let d = daemon::ensure_as(
+        Path::new(worktree),
+        model.as_deref(),
+        mode,
+        &placement,
+        None,
+        None,
+    )?;
+    let (skipped, config_fallbacks) = config_notes(Path::new(worktree));
+    // Past here a failure is the daemon's doing when it has ended in the meantime.
+    let answer = Bridge::start_on(
+        &For::Chat { identity },
+        &d,
+        None,
+        worktree,
+        "",
+        prompt,
+        model.as_deref(),
+        mode,
+        &placement,
+        fell_back,
+        &skipped,
+        &config_fallbacks,
+    )
+    .map_err(|why| daemon::saying_how_it_ended(&d.socket, why))?;
+    Ok(answer["session"].as_str().unwrap_or_default().to_string())
 }
 
 /// The `host` argument, as a placement, checked before anything is started. A name is checked

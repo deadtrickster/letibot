@@ -1,0 +1,2 @@
+HTTP/1.1 502
+{"error":{"code":"start_failed","message":"nothing was started and no brief was sent: unknown mode `yolo`; this build has read-only, always-ask, writes allowed, automode, automode-edits, allow-all"}}

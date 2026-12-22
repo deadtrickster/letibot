@@ -56,6 +56,13 @@ Rules the set pins:
   first, so a word this box cannot answer to is `400` `invalid_model` and wakes nothing). A session
   the store does not hold is `404` `not_in_store`, one another live process holds is `409`
   `held_elsewhere`, and anything else is `502` `wake_failed`.
+- `POST /v1/sessions {"folder","host","model"?,"mode"?,"prompt"?}` is owner-only like those
+  lists, and opens a NEW session through the chain `leticode_start` runs. `folder` must be one of
+  `GET /v1/folders` and `host` one of `GET /v1/hosts`, or the answer is `400` `unknown_folder` /
+  `unknown_host` and nothing is started. `201` is the row `GET /v1/sessions` spells for the new
+  session - live, `remote_control: true`, `model_id` its short id until it is titled. A start the
+  chain refuses - an unknown mode, a host whose daemon holds the folder elsewhere, `allow-all`
+  with no person's head to confirm on - is `502` `start_failed` with the chain's own sentence.
 - The Stop button is `POST /v1/sessions/<model>/interrupt`, open to every valid token: `202`
   `{"interrupting":true,"turn_id":...}` when a turn was running, `200 {"interrupting":false}`
   when idle, `404` for an unknown model. A completion following the interrupted turn ends on one
@@ -105,9 +112,14 @@ Rules the set pins:
 | `sessions-list.json` | `GET /v1/sessions` for an owner with one live session and one stored session the daemon does not hold. |
 | `hosts.json` | `GET /v1/hosts` for an owner: `local` then every `hosts.toml` name. |
 | `folders.json` | `GET /v1/folders` for an owner: distinct workspace roots, newest first, at most 20. |
-| `sessions-403-not-owner.json` | `GET /v1/sessions` with a valid token not marked `owner`. |
+| `sessions-403-not-owner.json` | `GET /v1/sessions`, and `POST /v1/sessions`, with a valid token not marked `owner`: the same refusal to the byte. |
 | `sessions-wake-200.json` | `POST /v1/sessions/<id>/wake` on a stored session: resumed, `/remote-control on`, the row `GET /v1/sessions` spells. |
 | `sessions-wake-404.json` | the same for a session id the store does not hold: `not_in_store`. |
+| `sessions-start-201.json` | `POST /v1/sessions` with `{"folder":"<workspace>","host":"local"}`: the new session's row as `GET /v1/sessions` spells it - live, idle, `remote_control: true`. |
+| `sessions-start-400-folder.json` | the same with a folder `GET /v1/folders` does not list: `unknown_folder`, nothing started. |
+| `sessions-start-400-host.json` | the same with a host `GET /v1/hosts` does not list: `unknown_host`, nothing started. |
+| `sessions-start-502.json` | the same with a mode this build does not have: `502` `start_failed`, the start chain's own sentence. |
+| `sessions-start-502-consent.json` | the same asking for `allow-all`: the daemon's own refusal - no person's head is attached to confirm on - naming the session it opened. |
 | `interrupt-202.json` | `POST /v1/sessions/<model>/interrupt` while a turn runs, with a non-owner token: the interrupt was sent and the turn reported its end. |
 | `interrupt-200-idle.json` | the same with no turn running, addressed by the session id. |
 | `interrupt-404.json` | the same for a model no exposed session answers to. |

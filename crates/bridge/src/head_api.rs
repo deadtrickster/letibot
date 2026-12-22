@@ -79,6 +79,11 @@
 //! * `GET /v1/sessions/{model}/modes` answers `{modes: [{mode, about}], current}`: the three
 //!   points a chat has words for, and where this session stands among them.
 //!
+//! `POST /v1/sessions {"folder","host","model"?,"mode"?,"prompt"?}` is owner-only too: it opens a
+//! NEW session for the chat through the chain `leticode_start` runs, in a folder `GET /v1/folders`
+//! lists and on a host `GET /v1/hosts` lists, turns `/remote-control on`, and answers `201` with
+//! the row `GET /v1/sessions` spells for it. A start the chain refuses is `502 start_failed`.
+//!
 //! Auth is a bearer token file (0600) with one `<label> <token>` per line. The label is the
 //! source recorded on the head this request attaches as (`librechat:<label>`), and the words stay
 //! the operator's (`Voice::Operator`) - a LibreChat account is an operator's own head, not an
@@ -107,7 +112,7 @@ use letibot_sessionlog::protocol::{
 use letibot_sessionlog::question::QuestionAnswer;
 use letibot_sessionlog::registry::SessionBrief;
 use letibot_sessionlog::view::{CallState, OpenDecision, OpenSecretAsk, Snapshot, TurnState};
-use letibot_tokencore::store::StoredSession;
+use letibot_tokencore::store::{StoreError, StoredSession};
 use letibot_transcript::{ToolOutcome, TranscriptItem, UserPart};
 use notices::{Notice, notice_block, notice_of};
 use serde_json::{Value, json};
@@ -2598,6 +2603,7 @@ fn handle(stream: &mut TcpStream, server: &Server) {
     match (req.method.as_str(), path) {
         ("GET", PATH_MODELS) => models_route(stream, server),
         ("GET", PATH_SESSIONS) => sessions_route(stream, server, &req.path),
+        ("POST", PATH_SESSIONS) => sessions_start_route(stream, server, &label, &req.body),
         ("GET", PATH_HOSTS) => hosts_route(stream),
         ("GET", PATH_FOLDERS) => folders_route(stream, server),
         ("GET", PATH_CARDS) => cards_route(stream, server, &req.path),
@@ -3379,11 +3385,181 @@ fn probe_once(
     }
 }
 
-fn hosts_route(stream: &mut TcpStream) {
-    let hosts = letibot_tools::remote::Hosts::load();
+/// R694: `POST /v1/sessions {"folder","host","model"?,"mode"?,"prompt"?}` - open a NEW session
+/// for the chat through the chain `leticode_start` runs, in a folder `GET /v1/folders` lists and on
+/// a host `GET /v1/hosts` lists. The answer is the row `GET /v1/sessions` spells for it, live.
+fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8]) {
+    let want = match start_want(body) {
+        Ok(w) => w,
+        Err((code, why)) => return api_error(stream, 400, code, &why),
+    };
+    // Both lists are the route's own: what a chat may pick from is what it may name here.
+    let folders = match crate::fleet::recent_folders(&server.store) {
+        Ok(f) => f,
+        Err(why) => return api_error(stream, 500, "store_unreadable", &why),
+    };
+    if !folders.contains(&want.folder) {
+        return api_error(
+            stream,
+            400,
+            "unknown_folder",
+            &format!(
+                "`{}` is not a folder `GET /v1/folders` lists: name one of that list",
+                want.folder
+            ),
+        );
+    }
+    if !host_names().contains(&want.host) {
+        return api_error(
+            stream,
+            400,
+            "unknown_host",
+            &format!(
+                "`{}` is not a host `GET /v1/hosts` lists: name one of that list (`local` is this \
+                 box)",
+                want.host
+            ),
+        );
+    }
+    // `local` is this box, which is a start's `vm: false` and no host.
+    let (host, vm) = if want.host == "local" {
+        (None, Some(false))
+    } else {
+        (Some(want.host.as_str()), None)
+    };
+    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let id = match crate::tools::start_from_chat(
+        &want.folder,
+        want.model.as_deref(),
+        &want.mode,
+        host,
+        vm,
+        want.prompt.as_deref(),
+        &identity,
+    ) {
+        Ok(id) => id,
+        Err(why) => return api_error(stream, 502, "start_failed", &why),
+    };
+    match started_row(server, &id, &identity) {
+        Ok(row) => crate::browser::http::json(stream, 201, None, &row),
+        Err(why) => api_error(stream, 502, "start_failed", &why),
+    }
+}
+
+/// What a start asks for: a folder and a host by the lists' own spellings, the point `leticode_start`
+/// opens at when none is named, and no prompt when the one given is blank.
+struct StartWant {
+    folder: String,
+    host: String,
+    model: Option<String>,
+    mode: String,
+    prompt: Option<String>,
+}
+
+/// The body of a start, or the 400's code and sentence: a body that is not one JSON object, a
+/// folder or host that is missing or not a string, and an optional field that is not a string.
+fn start_want(body: &[u8]) -> Result<StartWant, (&'static str, String)> {
+    let v = json_body(body).map_err(|why| ("invalid_request", why))?;
+    if !v.is_object() {
+        return Err((
+            "invalid_request",
+            "the body must be a JSON object, e.g. {\"folder\":\"/work/repo\",\"host\":\"local\"}"
+                .into(),
+        ));
+    }
+    let named = |key: &str, code: &'static str, list: &str| match v.get(key) {
+        Some(Value::String(s)) if !s.trim().is_empty() => Ok(s.trim().to_string()),
+        _ => Err((
+            code,
+            format!("`{key}` is required: one of the names `{list}` lists"),
+        )),
+    };
+    let folder = named("folder", "unknown_folder", "GET /v1/folders")?;
+    let host = named("host", "unknown_host", "GET /v1/hosts")?;
+    let optional = |key: &str| match v.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(_) => Err(("invalid_request", format!("`{key}` must be a string"))),
+    };
+    let model = optional("model")?;
+    let mode = optional("mode")?
+        .filter(|m| !m.trim().is_empty())
+        .unwrap_or_else(|| crate::tools::DEFAULT_MODE.to_string());
+    let prompt = optional("prompt")?.filter(|p| !p.trim().is_empty());
+    Ok(StartWant {
+        folder,
+        host,
+        model,
+        mode,
+        prompt,
+    })
+}
+
+/// How long a start waits for the session's row and for its daemon to hold it live.
+const START_PATIENCE: Duration = Duration::from_secs(30);
+
+/// The row `GET /v1/sessions` spells for the session a start opened, once its daemon holds it
+/// live - with `/remote-control` on for it and the chat that asked recorded as its starter.
+fn started_row(server: &Server, id: &str, identity: &str) -> Result<Value, String> {
+    let store = crate::store::open(&server.store, "session", None).map_err(|why| {
+        format!("`{id}` was started and the store could not be opened to expose it: {why}")
+    })?;
+    // The row is the daemon worker's to write, a moment after the id is the registry's.
+    let deadline = Instant::now() + START_PATIENCE;
+    loop {
+        match store.set_remote_control(id, true) {
+            Ok(()) => break,
+            Err(StoreError::NotFound(_)) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(why) => {
+                return Err(format!(
+                    "`{id}` was started and could not be exposed to chat: {why}"
+                ));
+            }
+        }
+    }
+    // Who opened it is a record on the row, not a condition of the session's being usable.
+    if let Err(why) = crate::tools::record_starter_in(&store, id, identity, Duration::from_secs(5))
+    {
+        eprintln!("head-api: `{id}` is not recorded as `{identity}`'s: {why}");
+    }
+    let deadline = Instant::now() + START_PATIENCE;
+    loop {
+        let live = crate::fleet::head_rows(
+            &server.store,
+            &server.rundir,
+            &server.host,
+            false,
+            crate::fleet::ATTACH_TIMEOUT,
+        )
+        .map_err(|why| {
+            format!("`{id}` was started and `GET /v1/sessions` could not read it: {why}")
+        })?
+        .into_iter()
+        .find(|r| r.id == id)
+        .filter(|r| r.live);
+        if let Some(row) = live {
+            return Ok(row.to_json());
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "`{id}` was started and its daemon does not hold it live within {START_PATIENCE:?}"
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// `local`, then every `hosts.toml` name: what `GET /v1/hosts` lists and a start may name.
+fn host_names() -> Vec<String> {
     let mut names = vec!["local".to_string()];
-    names.extend(hosts.names());
-    crate::browser::http::json(stream, 200, None, &json!({ "hosts": names }));
+    names.extend(letibot_tools::remote::Hosts::load().names());
+    names
+}
+
+fn hosts_route(stream: &mut TcpStream) {
+    crate::browser::http::json(stream, 200, None, &json!({ "hosts": host_names() }));
 }
 
 fn folders_route(stream: &mut TcpStream, server: &Server) {

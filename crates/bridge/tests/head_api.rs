@@ -4875,3 +4875,572 @@ fn a_limit_park_stands_as_the_notice_and_its_lift_takes_it_down() {
         "the lift did not take the notice down: {body}"
     );
 }
+
+// R694: `POST /v1/sessions` opens a NEW session for the chat, in a folder `GET /v1/folders` lists
+// and on a host `GET /v1/hosts` lists, through the chain `leticode_start` runs. The operator's
+// own: a root under `librechat:<label>`, not a seat's package, and held by nobody.
+
+/// `POST /v1/sessions` with a JSON body; the status and the parsed body.
+fn start_session(addr: SocketAddr, token: &str, body: Value) -> (u16, Value) {
+    let (status, text) = call(
+        addr,
+        "POST",
+        head_api::PATH_SESSIONS,
+        Some(token),
+        Some(&body.to_string()),
+    );
+    let v: Value = serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("{status} is not JSON ({e}): {text}"));
+    (status, v)
+}
+
+/// The body of a start in the world's own folder on this box, with `more` over it.
+fn start_body(world: &World, more: Value) -> Value {
+    let mut body = json!({ "folder": world.worktree(), "host": "local" });
+    for (key, value) in more.as_object().expect("an object of additions") {
+        body[key] = value.clone();
+    }
+    body
+}
+
+/// The point a session was put at: the daemon's own `mode` settings row, read through a head of
+/// its own. The store's `session_mode` row is no witness here - the scripted daemon's mode store
+/// has no session db to write one to.
+fn daemon_mode(world: &World, id: &str) -> String {
+    use letibot_sessionlog::client::HeadClient;
+    let (mut client, _hello, mut reader) = HeadClient::attach(
+        &world.socket,
+        id,
+        0,
+        "remote",
+        "head-api-test",
+        Caps::default(),
+    )
+    .expect("attach");
+    client.settings().expect("ask for settings");
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        match reader.read::<ServerFrame>() {
+            Ok(ServerFrame::Settings { rows }) => {
+                if let Some(mode) = rows.iter().find(|r| r.key == "mode") {
+                    let _ = client.detach();
+                    return mode.value.clone();
+                }
+            }
+            Ok(_) => {}
+            Err(why) => {
+                panic!("the daemon closed the connection before `settings` for `{id}`: {why}")
+            }
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the daemon never answered `settings` for `{id}`"
+        );
+    }
+}
+
+/// Whether the session's transcript holds an assistant line containing `needle`.
+fn session_assistant_said(world: &World, id: &str, needle: &str) -> bool {
+    world.registry.get(id).is_some_and(|hub| {
+        hub.snapshot().items.iter().any(|i| {
+            matches!(
+                &i.item,
+                Some(letibot_transcript::TranscriptItem::Assistant { text, .. })
+                    if text.contains(needle)
+            )
+        })
+    })
+}
+
+/// The speaker the session's record gives a user line of exactly `text`.
+fn speaker_of(world: &World, id: &str, text: &str) -> Option<letibot_transcript::Speaker> {
+    world
+        .registry
+        .get(id)?
+        .snapshot()
+        .items
+        .iter()
+        .find_map(|i| match &i.item {
+            Some(letibot_transcript::TranscriptItem::User { parts, speaker }) => {
+                let said = parts
+                    .iter()
+                    .filter_map(|p| match p {
+                        letibot_transcript::UserPart::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                (said == text).then(|| speaker.clone())
+            }
+            _ => None,
+        })
+}
+
+/// The id of the one session the store holds besides the world's own: what a start opened.
+fn opened_besides(world: &World) -> String {
+    let ids: Vec<String> = Store::open(&world.store_path)
+        .expect("the store")
+        .list_sessions()
+        .expect("the rows")
+        .into_iter()
+        .map(|s| s.id)
+        .filter(|id| id != &world.session)
+        .collect();
+    assert_eq!(ids.len(), 1, "one session was opened: {ids:?}");
+    ids[0].clone()
+}
+
+#[test]
+fn a_session_is_started_from_the_chat_idle_exposed_and_addressable() {
+    let _env = lock_env();
+    let world = World::start("start", vec![Script::Text("started ok".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let (status, row) = start_session(addr, TOKEN_A, start_body(&world, json!({})));
+    assert_eq!(status, 201, "{row}");
+    let id = row["id"].as_str().expect("the id").to_string();
+    assert_ne!(
+        id, world.session,
+        "a session of its own, not the daemon's first"
+    );
+    // The row as `GET /v1/sessions` spells one, and live: the answer is not a promise.
+    assert_eq!(row["workspace"], world.worktree(), "{row}");
+    assert_eq!(row["host"], "local", "{row}");
+    assert_eq!(row["live"], true, "{row}");
+    assert_eq!(row["state"], "idle", "no prompt, so nothing runs: {row}");
+    assert_eq!(row["open_cards"], 0, "{row}");
+    assert_eq!(
+        row["model_id"],
+        format!("{}@{HOST}", letibot_sessionlog::registry::short_id(&id)),
+        "the row as `/v1/models` names it: {row}"
+    );
+    assert_eq!(row["remote_control"], true, "a chat may talk to it: {row}");
+    // With no point named, the session opens at `leticode_start`'s own default.
+    assert_eq!(
+        daemon_mode(&world, &id),
+        "writes allowed",
+        "the point a start opens at when none is named"
+    );
+    assert_golden(
+        "sessions-start-201.json",
+        &normalise(
+            &reply(status, &row.to_string()),
+            &Volatile {
+                session: id.clone(),
+                title: String::new(),
+                workspace: world.worktree(),
+            },
+        ),
+    );
+
+    // Chat-addressable at once: `/v1/models` lists it, and `GET /v1/sessions` spells the same row.
+    let (status, body) = call(addr, "GET", "/v1/models", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let listed: Vec<&str> = v["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["session_id"].as_str())
+        .collect();
+    assert!(listed.contains(&id.as_str()), "{body}");
+    let (status, body) = call(addr, "GET", "/v1/sessions", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let same = v["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == id)
+        .expect("the started session is listed");
+    for key in [
+        "title",
+        "llm",
+        "model_id",
+        "workspace",
+        "host",
+        "live",
+        "remote_control",
+        "open_cards",
+    ] {
+        assert_eq!(same[key], row[key], "{key}: {same} against {row}");
+    }
+
+    // A completion addresses it by the model id the row gave, and reads the session's answer.
+    let (status, body) = call(
+        addr,
+        "POST",
+        PATH_CHAT,
+        Some(TOKEN_A),
+        Some(
+            &json!({
+                "model": row["model_id"],
+                "messages": [{"role": "user", "content": "hello new one"}],
+            })
+            .to_string(),
+        ),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("started ok"), "{body}");
+    // The start itself sent nothing: the completion's line is the session's first turn.
+    let requests = world.fake.requests();
+    let first = requests.first().expect("a provider request");
+    assert!(
+        first.contains("hello new one"),
+        "the start with no prompt ran no turn: {requests:?}"
+    );
+
+    // The operator's own: a root, of origin `operator`, that nobody's seat holds - and the row
+    // says which chat opened it.
+    let store = Store::open(&world.store_path).expect("the store");
+    let stored = store.session(&id).unwrap().unwrap();
+    assert_eq!(stored.parent_session_id, None, "{stored:?}");
+    assert_eq!(stored.origin.as_deref(), Some("operator"), "{stored:?}");
+    assert_eq!(
+        store.session_starter(&id).unwrap().as_deref(),
+        Some("librechat:alice"),
+        "the starter is the chat that asked"
+    );
+}
+
+#[test]
+fn a_started_session_takes_its_prompt_as_a_turn_and_its_point() {
+    let _env = lock_env();
+    let world = World::start(
+        // A short tag: the socket's path must stay under SUN_LEN.
+        "stprompt",
+        vec![
+            Script::Text("prompted ok".into()),
+            Script::Text("second ok".into()),
+        ],
+    );
+    expose(&world);
+    let addr = start_server(&world);
+    let (status, row) = start_session(
+        addr,
+        TOKEN_A,
+        start_body(
+            &world,
+            json!({ "mode": "read-only", "prompt": "say prompted ok" }),
+        ),
+    );
+    assert_eq!(status, 201, "{row}");
+    let id = row["id"].as_str().expect("the id").to_string();
+    assert_ne!(id, world.session, "{row}");
+    assert_eq!(row["live"], true, "{row}");
+    assert_eq!(row["remote_control"], true, "{row}");
+    assert_eq!(
+        row["workspace"],
+        world.worktree(),
+        "the session is in the folder the chat chose: {row}"
+    );
+
+    // The prompt is the session's first turn, sent as a completion sends one: the operator's own
+    // row under the chat's identity, and a turn on the provider.
+    wait_until("the prompt reached the provider", || {
+        world
+            .fake
+            .requests()
+            .iter()
+            .any(|r| r.contains("say prompted ok"))
+    });
+    assert_eq!(
+        speaker_of(&world, &id, "say prompted ok"),
+        Some(letibot_transcript::Speaker::Operator),
+        "a chat's prompt is the operator's row, not an agent's"
+    );
+    // The point was put on the session before the prompt, as a start does.
+    assert_eq!(
+        daemon_mode(&world, &id),
+        "read-only",
+        "the point asked for: {row}"
+    );
+
+    // A completion reaches the new session by the model id the row gave, and reads its answer.
+    wait_until("the first turn answered", || {
+        session_assistant_said(&world, &id, "prompted ok")
+    });
+    let (status, body) = call(
+        addr,
+        "POST",
+        PATH_CHAT,
+        Some(TOKEN_A),
+        Some(
+            &json!({
+                "model": row["model_id"],
+                "messages": [{"role": "user", "content": "and now?"}],
+            })
+            .to_string(),
+        ),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("second ok"), "{body}");
+    assert!(
+        world.fake.requests().iter().any(|r| r.contains("and now?")),
+        "the completion reached the new session: {:?}",
+        world.fake.requests()
+    );
+}
+
+#[test]
+fn a_start_refuses_a_folder_or_host_not_on_the_lists() {
+    let _env = lock_env();
+    let world = World::start("startbad", vec![Script::Text("never sent".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let rows = || {
+        Store::open(&world.store_path)
+            .expect("the store")
+            .list_sessions()
+            .expect("the rows")
+            .len()
+    };
+    let before = rows();
+
+    // A folder `GET /v1/folders` does not list, and one that is on disk but holds no session.
+    let (status, v) = start_session(
+        addr,
+        TOKEN_A,
+        json!({ "folder": "/nowhere/at-all", "host": "local" }),
+    );
+    assert_eq!(status, 400, "{v}");
+    assert_eq!(v["error"]["code"], "unknown_folder", "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("/nowhere/at-all"),
+        "{v}"
+    );
+    assert_golden(
+        "sessions-start-400-folder.json",
+        &normalise(&reply(status, &v.to_string()), &volatile(&world)),
+    );
+    let elsewhere = world.dir.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let (status, v) = start_session(
+        addr,
+        TOKEN_A,
+        json!({ "folder": elsewhere.display().to_string(), "host": "local" }),
+    );
+    assert_eq!(status, 400, "{v}");
+    assert_eq!(v["error"]["code"], "unknown_folder", "{v}");
+    let (status, v) = start_session(addr, TOKEN_A, json!({ "host": "local" }));
+    assert_eq!(status, 400, "a start names its folder: {v}");
+    assert_eq!(v["error"]["code"], "unknown_folder", "{v}");
+
+    // A host `GET /v1/hosts` does not list: the operator's file declares lab2x1 and lab3x1.
+    let (status, v) = start_session(
+        addr,
+        TOKEN_A,
+        json!({ "folder": world.worktree(), "host": "nowhere" }),
+    );
+    assert_eq!(status, 400, "{v}");
+    assert_eq!(v["error"]["code"], "unknown_host", "{v}");
+    assert!(
+        v["error"]["message"].as_str().unwrap().contains("nowhere"),
+        "{v}"
+    );
+    assert_golden(
+        "sessions-start-400-host.json",
+        &normalise(&reply(status, &v.to_string()), &volatile(&world)),
+    );
+    let (status, v) = start_session(addr, TOKEN_A, json!({ "folder": world.worktree() }));
+    assert_eq!(status, 400, "a start names its host: {v}");
+    assert_eq!(v["error"]["code"], "unknown_host", "{v}");
+
+    // Bodies that cannot be read, refused before anything is looked up.
+    let (status, body) = call(
+        addr,
+        "POST",
+        head_api::PATH_SESSIONS,
+        Some(TOKEN_A),
+        Some("not json"),
+    );
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["error"]["code"],
+        "invalid_request",
+        "{body}"
+    );
+    let (status, v) = start_session(addr, TOKEN_A, json!([]));
+    assert_eq!(status, 400, "{v}");
+    assert_eq!(v["error"]["code"], "invalid_request", "{v}");
+    let (status, v) = start_session(
+        addr,
+        TOKEN_A,
+        json!({ "folder": world.worktree(), "host": "local", "prompt": 7 }),
+    );
+    assert_eq!(status, 400, "{v}");
+    assert_eq!(v["error"]["code"], "invalid_request", "{v}");
+
+    assert_eq!(before, rows(), "nothing was started");
+    assert!(
+        world.fake.requests().is_empty(),
+        "no prompt was sent: {:?}",
+        world.fake.requests()
+    );
+}
+
+#[test]
+fn a_non_owner_cannot_start_a_session() {
+    let _env = lock_env();
+    let world = World::start("startown", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let (status, v) = start_session(addr, TOKEN_B, start_body(&world, json!({})));
+    assert_eq!(status, 403, "{v}");
+    assert_eq!(v["error"]["code"], "not_owner", "{v}");
+    // The refusal the lists answer, to the byte.
+    assert_golden(
+        "sessions-403-not-owner.json",
+        &normalise(&reply(status, &v.to_string()), &volatile(&world)),
+    );
+    let (status, _) = call(addr, "POST", head_api::PATH_SESSIONS, None, Some("{}"));
+    assert_eq!(status, 401, "no token");
+    let (status, _) = call(
+        addr,
+        "PUT",
+        head_api::PATH_SESSIONS,
+        Some(TOKEN_A),
+        Some("{}"),
+    );
+    assert_eq!(
+        status, 405,
+        "a session is started by POST and listed by GET"
+    );
+    let rows = Store::open(&world.store_path)
+        .expect("the store")
+        .list_sessions()
+        .expect("the rows")
+        .len();
+    assert_eq!(rows, 1, "nothing was started");
+}
+
+#[test]
+fn a_start_the_chain_refuses_is_502_with_its_own_sentence() {
+    let _env = lock_env();
+    let world = World::start("startfail", vec![Script::Text("never sent".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let rows = || {
+        Store::open(&world.store_path)
+            .expect("the store")
+            .list_sessions()
+            .expect("the rows")
+            .len()
+    };
+
+    // A point this build does not have: refused by the start chain before anything exists, and
+    // said in its own words under one code.
+    let (status, v) = start_session(addr, TOKEN_A, start_body(&world, json!({ "mode": "yolo" })));
+    assert_eq!(status, 502, "{v}");
+    assert_eq!(v["error"]["code"], "start_failed", "{v}");
+    let said = v["error"]["message"].as_str().unwrap();
+    assert!(
+        said.contains("nothing was started") && said.contains("yolo"),
+        "{said}"
+    );
+    assert_golden(
+        "sessions-start-502.json",
+        &normalise(&reply(status, &v.to_string()), &volatile(&world)),
+    );
+    assert_eq!(rows(), 1, "nothing was opened");
+
+    // A host another machine is: the folder's daemon runs here and says so itself - where its
+    // tools run, that nothing was joined, and what was asked for.
+    let (status, v) = start_session(
+        addr,
+        TOKEN_A,
+        json!({ "folder": world.worktree(), "host": "lab2x1" }),
+    );
+    assert_eq!(status, 502, "{v}");
+    assert_eq!(v["error"]["code"], "start_failed", "{v}");
+    let said = v["error"]["message"].as_str().unwrap();
+    assert!(
+        said.contains("its tools run on this box")
+            && said.contains("lab2x1")
+            && said.contains("Nothing was started"),
+        "{said}"
+    );
+    assert_eq!(rows(), 1, "nothing was joined");
+
+    // A model this box cannot answer to.
+    let (status, v) = start_session(
+        addr,
+        TOKEN_A,
+        start_body(&world, json!({ "model": "no-such-door/nope" })),
+    );
+    assert_eq!(status, 502, "{v}");
+    assert_eq!(v["error"]["code"], "start_failed", "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no-such-door"),
+        "{v}"
+    );
+    assert_eq!(rows(), 1, "nothing was opened");
+    assert!(
+        world.fake.requests().is_empty(),
+        "no prompt was sent: {:?}",
+        world.fake.requests()
+    );
+}
+
+/// `allow-all` is the one point a start cannot put on a session for a chat: it needs a person's
+/// yes in a head, and the daemon's own sentence says so. The session it opened stays at the
+/// daemon's own point, unexposed, and nothing ran.
+#[test]
+fn allow_all_from_a_chat_is_refused_by_the_daemon() {
+    let _env = lock_env();
+    let world = World::start("stallow", vec![Script::Text("never sent".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let (status, v) = start_session(
+        addr,
+        TOKEN_A,
+        start_body(
+            &world,
+            json!({ "mode": "allow-all", "prompt": "do everything" }),
+        ),
+    );
+    assert_eq!(status, 502, "{v}");
+    assert_eq!(v["error"]["code"], "start_failed", "{v}");
+    let said = v["error"]["message"].as_str().unwrap();
+    assert!(
+        said.contains("no head to confirm on") && said.contains("allow-all"),
+        "{said}"
+    );
+    // The daemon's sentence names the session it opened, which the caller is owed.
+    let id = opened_besides(&world);
+    assert!(said.contains(&id), "{said}");
+    assert_golden(
+        "sessions-start-502-consent.json",
+        &normalise(
+            &reply(status, &v.to_string()),
+            &Volatile {
+                session: id.clone(),
+                title: String::new(),
+                workspace: world.worktree(),
+            },
+        ),
+    );
+    assert_ne!(
+        daemon_mode(&world, &id),
+        "allow-all",
+        "the point nobody consented to was not applied"
+    );
+    assert!(
+        head_api::exposed(&world.store_path, &world.rundir, HOST)
+            .expect("exposed rows")
+            .iter()
+            .all(|r| r.session_id != id),
+        "a start that failed exposed nothing"
+    );
+    assert!(
+        world.fake.requests().is_empty(),
+        "no prompt was sent: {:?}",
+        world.fake.requests()
+    );
+}
