@@ -5,7 +5,9 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use letibot_tokencore::store::{ProcState, ProcessRecord, Store};
+use letibot_tokencore::store::{
+    HoldingClass, HoldingRow, OwnerKind, OwnerRow, ProcState, ProcessRecord, Store,
+};
 use letibot_tools::exec::{ProcessHost as _, Waited};
 
 use super::*;
@@ -1022,5 +1024,153 @@ fn a_local_record_with_no_list_is_not_refused() {
     let sup = Supervisor::new(store_with(&[r.clone()]), Fake::new(vec![])).with_hosts(file);
     sup.may_touch(&r)
         .expect("a box with no `[local]` table declares nothing to protect");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The hands of a host that is this machine's own shell, so a renewal's `sed` runs against a
+/// fixture root and the stamp the far side keeps is a file the test reads back.
+struct ShHost;
+
+impl letibot_tools::lifecycle::Hands for ShHost {
+    fn firecode(&self, _: &[String]) -> Result<String, String> {
+        Err("no firecode here".into())
+    }
+    fn lock_held(&self, _: &std::path::Path) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn host_command(&self, _: &str, script: &str) -> Result<String, String> {
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(script)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if out.status.success() {
+            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        }
+    }
+    fn host_read(&self, _: &str, path: &str) -> Result<Vec<u8>, String> {
+        std::fs::read(path).map_err(|e| format!("{path}: {e}"))
+    }
+}
+
+/// The stamp as it stands on the fixture host right now.
+fn stamp(home: &std::path::Path) -> letibot_tools::lifecycle::RemoteOwner {
+    let text = std::fs::read_to_string(home.join("owner.json")).expect("the host's stamp");
+    serde_json::from_str(&text).expect("a stamp that reads")
+}
+
+/// **Done when** a placed session that runs every command in the foreground — no open process
+/// record in the store at all — still renews the lease on that host while its daemon is alive, and
+/// a minute of ticks costs one round trip per host. The renewal used to walk `open_processes()` and
+/// nothing else, so such a session's `owner.json` stamp aged past `idle_ttl + 1 h` with its working
+/// copy sitting on the host, and that host's own pass read the checkout as abandoned. An owner
+/// whose daemon is gone still renews nothing: an abandoned home has to age out.
+#[test]
+fn a_session_with_no_open_job_still_renews_the_lease_on_its_host() {
+    let dir = std::env::temp_dir().join(format!(
+        "letibot-supervise-renew-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let root = dir.join("host");
+    let live = "s-179700000000000abcd1234";
+    let gone = "s-179700000000000dead5678";
+    let mut homes: BTreeMap<&str, std::path::PathBuf> = BTreeMap::new();
+    let store = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+    for (id, pid) in [
+        (live, Some(std::process::id())),
+        // A pid no process is at: this owner's daemon is gone, and the lease keeps judging.
+        (gone, Some(u32::MAX)),
+    ] {
+        let home = root.join(".letibot-home").join(&id[id.len() - 8..]);
+        std::fs::create_dir_all(&home).expect("the owner's home on the host");
+        std::fs::write(
+            home.join("owner.json"),
+            letibot_tools::lifecycle::RemoteOwner {
+                owner: id.into(),
+                box_id: "lab2x1".into(),
+                kind: "session".into(),
+                created_ms: 1,
+                lease_ms: 1,
+                idle_ttl_ms: Some(30 * 60 * 1000),
+                work: None,
+                ledger: None,
+            }
+            .line(),
+        )
+        .expect("the stamp the placement writes");
+        homes.insert(id, home);
+        let mut owner = OwnerRow::live(id, OwnerKind::Session, None, 1);
+        owner.daemon_pid = pid;
+        owner.daemon_start = pid.and_then(|p| letibot_tools::exec::procs::read(p).map(|p| p.start));
+        store.lock().unwrap().put_owner(&owner).unwrap();
+        store
+            .lock()
+            .unwrap()
+            .put_holding(
+                &HoldingRow::new(
+                    id,
+                    letibot_tools::lifecycle::REMOTE_HOME,
+                    HoldingClass::Cache,
+                    homes[id].display().to_string(),
+                    "owner.json there names the owner",
+                    1,
+                )
+                .on_host(Some("fixture".into())),
+            )
+            .unwrap();
+    }
+
+    let mut roots = BTreeMap::new();
+    roots.insert("fixture".to_string(), root.display().to_string());
+    let leases = Arc::new(letibot_tools::lifecycle::LeaseRenewer::with_roots(
+        Arc::new(ShHost),
+        roots,
+    ));
+    let at = Arc::new(std::sync::atomic::AtomicI64::new(50_000));
+    let sup = Supervisor::with_clock(
+        Arc::clone(&store),
+        Fake::new(vec![]),
+        Box::new({
+            let at = Arc::clone(&at);
+            move || at.load(Ordering::SeqCst)
+        }),
+    )
+    .with_leases(leases);
+
+    // No open record at all: the probe is not asked about a single job this tick.
+    let tick = sup.tick();
+    assert!(tick.errors.is_empty(), "{:?}", tick.errors);
+    assert_eq!(tick.hosts, 0, "nothing was probed: {tick:?}");
+    assert_eq!(
+        stamp(&homes[live]).lease_ms,
+        50_000,
+        "a session with no open job still says it is alive there"
+    );
+    assert_eq!(
+        stamp(&homes[gone]).lease_ms,
+        1,
+        "an owner whose daemon is gone renews nothing: its home is the host's to reap"
+    );
+
+    // Inside the minute: no second call, so the stamp stays where it was.
+    at.store(50_500, Ordering::SeqCst);
+    sup.tick();
+    assert_eq!(stamp(&homes[live]).lease_ms, 50_000);
+    at.store(
+        50_000 + letibot_tools::lifecycle::RENEW_MS,
+        Ordering::SeqCst,
+    );
+    sup.tick();
+    assert_eq!(
+        stamp(&homes[live]).lease_ms,
+        50_000 + letibot_tools::lifecycle::RENEW_MS,
+        "a minute later it is due again"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

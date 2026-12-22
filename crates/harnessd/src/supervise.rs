@@ -132,6 +132,9 @@ pub struct Supervisor {
     hosts: Option<std::path::PathBuf>,
     /// How long each session named by a held lease has been unseen, for the reaper's grace.
     lease_seen: std::sync::Mutex<BTreeMap<String, i64>>,
+    /// When the store was last walked for owners whose home is on another machine. The walk is a
+    /// minute, like the renewal it feeds; a tick is a second.
+    lease_scan: std::sync::Mutex<Option<i64>>,
     /// The home box's side of a remote owner's lease (`docs/lifecycle.md` d.3): renewed once a
     /// minute per host, so the host's own reaper can tell a live home box from one that stopped.
     /// `None` on a box with no remote session, and in a test that drives the tick by hand.
@@ -147,6 +150,7 @@ impl Supervisor {
             owner: None,
             hosts: None,
             lease_seen: std::sync::Mutex::new(BTreeMap::new()),
+            lease_scan: std::sync::Mutex::new(None),
             leases: None,
         }
     }
@@ -164,6 +168,7 @@ impl Supervisor {
             owner: None,
             hosts: None,
             lease_seen: std::sync::Mutex::new(BTreeMap::new()),
+            lease_scan: std::sync::Mutex::new(None),
             leases: None,
         }
     }
@@ -246,18 +251,12 @@ impl Supervisor {
                 return report;
             }
         };
-        for (host, recs) in group(open) {
+        let groups = group(open);
+        // The home box's half of a remote owner's lease, once a minute per host, before the probe:
+        // a probe that fails still leaves the placement there.
+        self.renew_leases(&groups, &mut report);
+        for (host, recs) in groups {
             report.hosts += 1;
-            // The home box's half of a remote owner's lease, once a minute per host: the host's own
-            // reaper closes an owner nobody renews, so a live home box has to say it is alive. Done
-            // before the probe, because a probe that fails still leaves the placement there.
-            if let (Some(leases), Some(named)) = (&self.leases, host.as_deref()) {
-                let mut sessions: Vec<String> = recs.iter().map(|r| r.session.clone()).collect();
-                sessions.sort();
-                sessions.dedup();
-                let now = (self.now_ms)();
-                report.renewed.extend(leases.renew(named, &sessions, now));
-            }
             let wants: Vec<Want> = recs
                 .iter()
                 .map(|r| Want {
@@ -355,6 +354,87 @@ impl Supervisor {
         // across an ssh round trip would stall every other writer on the box.
         self.reap_leases(&mut report);
         report
+    }
+
+    /// Renew the remote home's stamp on every host this box has a live owner on - whether or not
+    /// a job of that owner is open there. The open records are half the story: a session whose
+    /// commands all ran in the foreground leaves none, and a stamp only a job renews ages past
+    /// `idle_ttl + 1 h` while the session is still working, which the host reads as abandoned.
+    fn renew_leases(
+        &self,
+        groups: &BTreeMap<Option<String>, Vec<ProcessRecord>>,
+        report: &mut Tick,
+    ) {
+        let Some(leases) = &self.leases else {
+            return;
+        };
+        let at = (self.now_ms)();
+        let mut renew: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (host, recs) in groups {
+            let Some(named) = host.as_deref() else {
+                continue;
+            };
+            renew
+                .entry(named.to_string())
+                .or_default()
+                .extend(recs.iter().map(|r| r.session.clone()));
+        }
+        for (host, sessions) in self.live_host_homes(at) {
+            renew.entry(host).or_default().extend(sessions);
+        }
+        for (host, mut sessions) in renew {
+            sessions.sort();
+            sessions.dedup();
+            report.renewed.extend(leases.renew(&host, &sessions, at));
+        }
+    }
+
+    /// The hosts each owner this box still serves has a home on, once a minute: the owner row's
+    /// own daemon answers whether the session is live here, and a `home` holding says which host
+    /// it is working on. An owner whose daemon is gone renews nothing - its home is the host's to
+    /// reap, which is what the lease is for.
+    fn live_host_homes(&self, at: i64) -> BTreeMap<String, Vec<String>> {
+        let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        {
+            let mut last = self.lease_scan.lock().unwrap_or_else(|e| e.into_inner());
+            if last.is_some_and(|t| at.saturating_sub(t) < letibot_tools::lifecycle::RENEW_MS) {
+                return out;
+            }
+            *last = Some(at);
+        }
+        let places = letibot_tools::lifecycle::Places::here();
+        let store = self.store.lock().expect("the supervisor's store");
+        let live: Vec<String> = store
+            .owners()
+            .unwrap_or_default()
+            .iter()
+            .filter(|o| {
+                !o.state.compute_gone()
+                    && letibot_tools::lifecycle::daemon_state(o, &places) == Some(true)
+            })
+            .map(|o| o.id.clone())
+            .collect();
+        if live.is_empty() {
+            return out;
+        }
+        for row in store.holdings().unwrap_or_default() {
+            if row.kind != letibot_tools::lifecycle::REMOTE_HOME
+                || row.state == letibot_tokencore::store::HoldingState::Gone
+                || row.host.as_deref() == Some(places.box_id.as_str())
+            {
+                continue;
+            }
+            if !live.iter().any(|id| *id == row.owner_id) {
+                continue;
+            }
+            let Some(host) = row.host.as_deref() else {
+                continue;
+            };
+            out.entry(host.to_string())
+                .or_default()
+                .push(row.owner_id.clone());
+        }
+        out
     }
 
     /// The leases whose owner nobody serves, after the grace. See `crate::leases::due` for the

@@ -52,7 +52,7 @@ pub use plan::{
 };
 pub use reap::{
     Act, Activity, BoxHands, COPY_OUT_DEADLINE_MS, Ended, Hands, NOTICE_LEAD_MS, Ops, Pass, busy,
-    close_due, notice_at, pass, pass_halves,
+    close_due, daemon_state, notice_at, pass, pass_halves,
 };
 pub use remote::{
     BUNDLE_RETRY_MAX_MS, BUNDLE_RETRY_MS, Bundle, Checkout, HostPass, LeaseKeeper, LeaseRenewer,
