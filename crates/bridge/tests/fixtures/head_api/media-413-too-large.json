@@ -1,0 +1,2 @@
+HTTP/1.1 413
+{"error":{"code":"too_large","message":"the file is 67108865 bytes and head-api answers at most 67108864; the tool fence names the path so it can be fetched another way"}}

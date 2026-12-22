@@ -1,0 +1,2 @@
+HTTP/1.1 403
+{"error":{"code":"outside_workspace","message":"that file is outside the session's workspace: head-api answers media from the session's own tree only"}}

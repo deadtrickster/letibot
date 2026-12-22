@@ -150,6 +150,23 @@ Rules the set pins:
   a chat has no line for - reasoning, an assistant row carrying only calls, anything this build does
   not read - are not replayed at all. `total` counts every row, including those that render as
   nothing. Owner-only: a non-owner token is `403` `not_owner`.
+- A call that made something a person can look at puts ONE `letibot-media` fence right after its own
+  tool fence: `{"version":1,"call_id":"…","items":[{"id","kind","mime","name","bytes","width?",
+  "height?"}]}`, `kind` one of `image`, `model`, `video`, `file`. It carries **no byte** of the media
+  and no path: `name` is the file's last component. An item is the bytes the row carries in its own
+  `media` (a picture or a PDF), or - when the row carries none - the file the call's ARGUMENTS name
+  whose extension is one of the media kinds; a model or a video is never in the row's `media`, so for
+  those two the path in the arguments is all the session keeps. `bytes` is absent when it could not be
+  measured, and `width`/`height` are a picture's pixels only. A name whose extension is none of them
+  makes no fence at all, and a call that did not end `ok` makes none.
+- `GET /v1/sessions/{model}/media/{id}` answers the bytes one media fence names, owner-only like every
+  route under `/v1/sessions/`: the file as it is, with the item's own `Content-Type`, `Content-Length`,
+  `Cache-Control: no-store` and an `inline` `Content-Disposition` carrying its name - so it is the one
+  answer that is not JSON, and no golden can hold it. `id` is `m-` and a hash of the session, the call
+  and the slot, never a path. A file is read from the session's workspace: one that resolves outside it
+  is `403` `outside_workspace` and is not read at all, one that is gone is `404` `no_media`, one over
+  **64 MiB** is `413` `too_large` naming both numbers (the cap is the file's size at that moment, not
+  what the fence measured), and an id the session's rows hold no media for is `404` `no_media`.
 
 ## Files
 
@@ -223,6 +240,11 @@ Rules the set pins:
 | `history-turn.json` | `GET /v1/sessions/{model}/history` after one turn with a question answered mid-way: prompt, tool row, settled card, reply - the four items those eight rows hold, oldest first, `before` null. The tool row's fence is the one the completion of that turn streamed. |
 | `history-page.json` | the same with `?limit=3` over ten rows: the three newest, `before` 7, `total` 10. |
 | `history-403-not-owner.json` | the same GET with a valid token not marked `owner`. |
+| `completion-tool-media-image.sse` | a turn whose `read` of a PNG made a picture: the tool fence, then the `letibot-media` fence naming the item (`kind: "image"`, `mime`, `name`, `bytes`, `width`, `height`) with no byte of it inline, then the turn's reply. |
+| `completion-tool-media-file.sse` | a turn that wrote a `.stl` and a `.mp4`: two media fences, each after its own call's tool fence and in call order, with `kind` `model` and `video` from the names and no `width` to claim. |
+| `media-403-outside.json` | `GET /v1/sessions/{model}/media/{id}` for a file the call named OUTSIDE its workspace: `403` `outside_workspace`, and the refusal does not echo the path. |
+| `media-404-no-media.json` | the same route with an id the session's rows hold no media for: `404` `no_media`. |
+| `media-413-too-large.json` | the same route for a file that grew past 64 MiB: `413` `too_large`, naming the size and the cap. |
 
 ## Formats
 
@@ -255,6 +277,7 @@ Rules the set pins:
 | `<queue_id>` | a queued prompt's row id `h<head>-<n>`: the head's counter over this session's prompts, in the list, in `withdrawn`, and in the take-back's refusal sentence |
 | `<ts>` | a queue row's `ts` (the millisecond it joined the queue), a room message's (when its line was said), or a child transcript row's (its wall clock, as the daemon wrote it) |
 | `<started_ms>` | a child row's `started_ms`: when that subagent was spawned |
+| `m-<media_id>` | a media item's id: the hash of the session, the call and the slot, so another session holds another one and the mock must build it, not replay it |
 
 ## Regenerate
 

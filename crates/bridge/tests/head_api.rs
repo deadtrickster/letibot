@@ -7583,3 +7583,272 @@ fn a_non_owner_is_403_on_the_children_and_board_routes() {
         assert_eq!(v["error"]["code"], "not_owner", "{method} {path}: {v}");
     }
 }
+
+// ── What a tool made that is not text ───────────────────────────────────────
+
+/// A GET whose answer is bytes rather than text. `call` hands back a `String`, which a PNG is
+/// not: this keeps the header block and the body apart without decoding either.
+fn get_bytes(addr: SocketAddr, path: &str, token: &str) -> (u16, String, Vec<u8>) {
+    let mut stream = request(addr, "GET", path, Some(token), None);
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).expect("read the answer");
+    let at = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("a header end");
+    let head = String::from_utf8_lossy(&raw[..at]).to_ascii_lowercase();
+    let status = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
+    (status, head, raw[at + 4..].to_vec())
+}
+
+/// The media id one fence names, or the panic a chat without it is.
+fn media_id(fence: &Value, item: usize) -> String {
+    fence["items"][item]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("every media item has an id: {fence}"))
+        .to_string()
+}
+
+/// A tetrahedron as ASCII STL: small enough to pin in a test, real enough for `model/stl`.
+const CUBE_STL: &str = "solid tetra\n facet normal 0 0 1\n  outer loop\n   vertex 0 0 1\n   vertex 0 1 0\n   vertex 1 0 0\n  endloop\n endfacet\nendsolid tetra\n";
+
+/// A picture a tool read is a `letibot-media` fence after that call's own tool fence: it names
+/// the item and carries no byte of it, and the bytes come from the media route as the mime the
+/// row sniffed them as. The owner alone may ask, and an id this session does not hold is no route.
+#[test]
+fn a_picture_a_tool_read_lands_in_a_media_fence_and_the_route_streams_its_bytes() {
+    let _env = lock_env();
+    let png = letibot_transcript::testing::png(8, 8);
+    let world = World::start(
+        "mediaimage",
+        vec![
+            Script::ToolCall {
+                id: "call_read_pic".into(),
+                name: "read".into(),
+                arguments: json!({"path": "shot.png"}),
+            },
+            Script::Text("done-marker".into()),
+        ],
+    );
+    std::fs::write(world.worktree.join("shot.png"), &png).expect("write the picture");
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, body) = chat(addr, &model, "what is in shot.png");
+    assert_eq!(status, 200, "{body}");
+    let content = streamed_content(&sse_chunks(&body));
+
+    let fences = fence_jsons(&content, "media");
+    assert_eq!(
+        fences.len(),
+        1,
+        "one media fence for the one picture: {content}"
+    );
+    let fence = &fences[0];
+    assert_eq!(fence["version"], 1, "{fence}");
+    assert_eq!(fence["call_id"], "call_read_pic", "{fence}");
+    let item = &fence["items"][0];
+    assert_eq!(item["kind"], "image", "{item}");
+    assert_eq!(item["mime"], "image/png", "{item}");
+    assert_eq!(item["name"], "shot.png", "{item}");
+    assert_eq!(item["bytes"], png.len() as u64, "{item}");
+    assert_eq!(item["width"], 8, "{item}");
+    assert_eq!(item["height"], 8, "{item}");
+    let id = media_id(fence, 0);
+    assert!(id.starts_with("m-") && id.len() >= 12, "an opaque id: {id}");
+    assert!(
+        !id.contains('/') && !id.contains(".png"),
+        "an id is not a path: {id}"
+    );
+    // The fence is a pointer, never a payload: the base64 stays in the row.
+    assert!(
+        !content.contains("data:image") && !content.contains("base64"),
+        "the fence carried bytes inline: {content}"
+    );
+    // It follows the tool fence of the call that produced it.
+    let tool_at = content
+        .find("\"id\":\"call_read_pic\"")
+        .expect("the tool fence of the read");
+    let media_at = content
+        .find("\"call_id\":\"call_read_pic\"")
+        .expect("the media fence of the read");
+    assert!(media_at > tool_at, "the media fence came first: {content}");
+    assert!(
+        content.contains("> media: shot.png"),
+        "the plain-text fallback says it too: {content}"
+    );
+    assert_golden(
+        "completion-tool-media-image.sse",
+        &normalise(&body, &volatile(&world)),
+    );
+
+    let route = format!("/v1/sessions/{model}/media/{id}");
+    let (status, head, got) = get_bytes(addr, &route, TOKEN_A);
+    assert_eq!(status, 200, "{head}");
+    assert!(head.contains("content-type: image/png"), "{head}");
+    assert_eq!(
+        got, png,
+        "the route streamed other bytes than the tool read"
+    );
+
+    // A token that is not the owner's never sees the bytes.
+    let (status, body) = call(addr, "GET", &route, Some(TOKEN_B), None);
+    assert_eq!(status, 403, "{body}");
+    assert!(body.contains("not_owner"), "{body}");
+    // An id this session holds no media for is not here.
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/sessions/{model}/media/m-000000000000000000000000"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 404, "{body}");
+    assert!(body.contains("no_media"), "{body}");
+    assert_golden("media-404-no-media.json", &reply(status, &body));
+}
+
+/// A file a tool wrote that a chat can look at — a model, a clip — is an item of the kind its
+/// name says, and the route streams the file out of the session's own workspace. A file that
+/// outgrew the cap is a 413 that names it, and says nothing about the clip beside it.
+#[test]
+fn a_model_and_a_video_a_tool_wrote_are_items_of_their_kind_and_the_route_streams_their_files() {
+    let _env = lock_env();
+    let mp4 = "ftypisom a clip a test wrote\n";
+    let world = World::start_with_rules(
+        "mediamodel",
+        vec![
+            Script::ToolCall {
+                id: "call_write_stl".into(),
+                name: "write".into(),
+                arguments: json!({"path": "cube.stl", "content": CUBE_STL}),
+            },
+            Script::ToolCall {
+                id: "call_write_mp4".into(),
+                name: "write".into(),
+                arguments: json!({"path": "clip.mp4", "content": mp4}),
+            },
+            Script::Text("done-marker".into()),
+        ],
+        write_allowed(),
+    );
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, body) = chat(addr, &model, "model a tetrahedron and film it");
+    assert_eq!(status, 200, "{body}");
+    let content = streamed_content(&sse_chunks(&body));
+
+    let fences = fence_jsons(&content, "media");
+    assert_eq!(
+        fences.len(),
+        2,
+        "one fence per call that named a file: {content}"
+    );
+    let stl = &fences[0];
+    assert_eq!(stl["call_id"], "call_write_stl", "{stl}");
+    assert_eq!(stl["items"][0]["kind"], "model", "{stl}");
+    assert_eq!(stl["items"][0]["mime"], "model/stl", "{stl}");
+    assert_eq!(stl["items"][0]["name"], "cube.stl", "{stl}");
+    assert_eq!(stl["items"][0]["bytes"], CUBE_STL.len() as u64, "{stl}");
+    assert!(
+        stl["items"][0].get("width").is_none(),
+        "a model has no pixels to claim: {stl}"
+    );
+    let video = &fences[1];
+    assert_eq!(video["call_id"], "call_write_mp4", "{video}");
+    assert_eq!(video["items"][0]["kind"], "video", "{video}");
+    assert_eq!(video["items"][0]["mime"], "video/mp4", "{video}");
+    assert_eq!(video["items"][0]["name"], "clip.mp4", "{video}");
+    // Each fence follows its own call's tool fence, and the two come in call order.
+    let stl_tool = content
+        .find("\"id\":\"call_write_stl\"")
+        .expect("the stl tool fence");
+    let stl_media = content
+        .find("\"call_id\":\"call_write_stl\"")
+        .expect("the stl media fence");
+    let mp4_tool = content
+        .find("\"id\":\"call_write_mp4\"")
+        .expect("the mp4 tool fence");
+    let mp4_media = content
+        .find("\"call_id\":\"call_write_mp4\"")
+        .expect("the mp4 media fence");
+    assert!(
+        stl_tool < stl_media && stl_media < mp4_tool && mp4_tool < mp4_media,
+        "{content}"
+    );
+    assert_golden(
+        "completion-tool-media-file.sse",
+        &normalise(&body, &volatile(&world)),
+    );
+
+    let stl_route = format!("/v1/sessions/{model}/media/{}", media_id(stl, 0));
+    let (status, head, got) = get_bytes(addr, &stl_route, TOKEN_A);
+    assert_eq!(status, 200, "{head}");
+    assert!(head.contains("content-type: model/stl"), "{head}");
+    assert_eq!(got, CUBE_STL.as_bytes());
+    let mp4_route = format!("/v1/sessions/{model}/media/{}", media_id(video, 0));
+    let (status, head, got) = get_bytes(addr, &mp4_route, TOKEN_A);
+    assert_eq!(status, 200, "{head}");
+    assert!(head.contains("content-type: video/mp4"), "{head}");
+    assert_eq!(got, mp4.as_bytes());
+
+    // The cap is on the file as it is when the route is asked, not as the fence measured it.
+    std::fs::File::options()
+        .write(true)
+        .open(world.worktree.join("cube.stl"))
+        .and_then(|f| f.set_len(64 * 1024 * 1024 + 1))
+        .expect("grow the stl past the cap");
+    let (status, body) = call(addr, "GET", &stl_route, Some(TOKEN_A), None);
+    assert_eq!(status, 413, "{body}");
+    assert!(body.contains("too_large"), "{body}");
+    assert_golden("media-413-too-large.json", &reply(status, &body));
+    let (status, _, got) = get_bytes(addr, &mp4_route, TOKEN_A);
+    assert_eq!(status, 200);
+    assert_eq!(
+        got,
+        mp4.as_bytes(),
+        "one file over the cap says nothing about another"
+    );
+}
+
+/// The workspace is the boundary the route holds: a call that named a file outside it gets an
+/// item in the fence — that is what the tool really touched — and no bytes from the route.
+#[test]
+fn a_media_file_outside_the_sessions_workspace_is_named_but_never_streamed() {
+    let _env = lock_env();
+    let world = World::start("moutside", vec![]);
+    // A sibling of the worktree, so the session's own root does not contain it.
+    let outside = world.dir.path().join("outside.stl");
+    std::fs::write(&outside, CUBE_STL).expect("write the file outside the workspace");
+    world.fake.push(Script::ToolCall {
+        id: "call_read_outside".into(),
+        name: "read".into(),
+        arguments: json!({"path": outside.to_string_lossy()}),
+    });
+    world.fake.push(Script::Text("done-marker".into()));
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, body) = chat(addr, &model, "read the stl next to my workspace");
+    assert_eq!(status, 200, "{body}");
+    let content = streamed_content(&sse_chunks(&body));
+
+    let fences = fence_jsons(&content, "media");
+    assert_eq!(fences.len(), 1, "the call named a media file: {content}");
+    assert_eq!(fences[0]["items"][0]["kind"], "model", "{:?}", fences[0]);
+    assert_eq!(
+        fences[0]["items"][0]["name"], "outside.stl",
+        "{:?}",
+        fences[0]
+    );
+    let route = format!("/v1/sessions/{model}/media/{}", media_id(&fences[0], 0));
+    let (status, body) = call(addr, "GET", &route, Some(TOKEN_A), None);
+    assert_eq!(status, 403, "{body}");
+    assert!(body.contains("outside_workspace"), "{body}");
+    assert_golden("media-403-outside.json", &reply(status, &body));
+}

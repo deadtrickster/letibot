@@ -118,6 +118,7 @@ fn reason(status: u16) -> &'static str {
         409 => "Conflict",
         413 => "Payload Too Large",
         431 => "Request Header Fields Too Large",
+        502 => "Bad Gateway",
         _ => "Error",
     }
 }
@@ -144,6 +145,36 @@ pub fn json(stream: &mut TcpStream, status: u16, origin: Option<&str>, body: &se
 
 pub fn error(stream: &mut TcpStream, status: u16, origin: Option<&str>, why: &str) {
     json(stream, status, origin, &serde_json::json!({ "error": why }));
+}
+
+/// One whole file, with the type its row gave it. The bytes go out as they are: a PNG is not UTF-8
+/// and `json` would make a wall of `U+FFFD` of it. `name`, when the caller has one, becomes an
+/// `inline` `Content-Disposition` - a chat shows the picture, it does not download a report.
+pub fn file(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    name: Option<&str>,
+    body: &[u8],
+) {
+    let disposition = name.map(|name| {
+        let clean: String = name
+            .chars()
+            .filter(|c| *c != '"' && *c != '\\' && !c.is_control())
+            .take(128)
+            .collect();
+        format!("Content-Disposition: inline; filename=\"{clean}\"\r\n")
+    });
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status} {}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{}{}Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+        reason(status),
+        body.len(),
+        cors(None),
+        disposition.unwrap_or_default(),
+    );
+    let _ = stream.write_all(body);
+    let _ = stream.flush();
 }
 
 /// The preflight answer for the one origin allowed.

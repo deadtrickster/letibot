@@ -59,6 +59,9 @@ pub const TS_MS: &str = "<ts>";
 /// A child's own start (P18): the daemon's clock at the moment it was spawned, which no two runs
 /// share.
 pub const STARTED_MS: &str = "<started_ms>";
+/// The hex part of a media id, after its `m-`: a hash of the session, so another run holds another
+/// string, and a mock that pinned one could never fetch the other.
+pub const MEDIA_ID: &str = "<media_id>";
 
 fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(DIR)
@@ -125,6 +128,10 @@ pub fn normalise(text: &str, v: &Volatile) -> String {
         ("\\\"ts\\\":", TS),
     ] {
         s = mask_runs(&s, needle, |c| c.is_ascii_digit(), placeholder);
+    }
+    // A media id, in the fence and in the same fence escaped inside a message's text.
+    for needle in ["\"id\":\"m-", "\\\"id\\\":\\\"m-"] {
+        s = mask_runs(&s, needle, |c| c.is_ascii_hexdigit(), MEDIA_ID);
     }
     s.replace(": keepalive\n\n", "")
 }

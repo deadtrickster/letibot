@@ -545,6 +545,59 @@ oldest first:
 - A model no exposed session answers to is `404`; a session with no rows yet is
   `{"items":[],"before":null,"total":0}`. The route is read-only: `POST` is `405`.
 
+### The media fence
+
+A call that made something a person can look at - the picture a `read` or a `screen` returned, the
+STL a CAD server wrote, the clip one rendered - puts a second fence (`letibot-media`) right after
+the tool fence of the same call, with the plain-text line between the same comment markers:
+
+```json
+{"version":1,"call_id":"call_…","items":[{"id":"m-3f1a2b4c5d6e7f8091a2b3c4","kind":"image",
+ "mime":"image/png","name":"shot.png","bytes":18412,"width":1024,"height":768}]}
+```
+
+The fence carries **no byte** of the media. A base64 picture written into a completion goes through
+every renderer, every log line and every scrollback between the daemon and the browser, and the
+session's row already holds it once: the fence names the item and the route below brings it.
+
+* `kind` is `image`, `model`, `video` or `file`.
+* `mime` is the type the row sniffed from the bytes, or - for a file the call only named - the type
+  its extension claims. `name` is the file's own name and never its path: a completion is readable
+  by every token that may chat, and the workspace layout is not a fact for it.
+* `bytes` is the file's size, and is absent when it could not be measured. Absent is not 0.
+  `width`/`height` are a picture's pixels, and only a picture's - a model has none to claim.
+* The fallback line says the same in one line: `> media: shot.png - image image/png, 1024×768, 17 KiB`.
+
+An item is made of one of two things, in this order: the bytes the call's row carries in its own
+`media` field - what `read`, `screen` and an attached file put there, a picture or a PDF - or, when
+the row carries none, the file the call's **arguments** name whose extension is one of the media
+kinds. A model or a video is never in the row's `media`: that field rides the model's multimodal
+payload, so a CAD server's STL reaches the session as a path and nothing else (the same rule the
+TUI's viewer follows, [docs/media-viewer.md](media-viewer.md)), and the path in the arguments is
+what the fence is drawn from. A name whose extension is none of them makes no item at all - the tool
+fence already names that file, and its diff.
+
+`id` is `m-` and the front of a SHA-256 over the session id, the call id and the item's slot. It is
+not a path and carries none of one, and it is another string in every session.
+
+### `GET /v1/sessions/{model}/media/{id}`
+
+The bytes one media fence names, owner-only like every route under `/v1/sessions/`: the answer is
+the file as it is, with the item's own `Content-Type`, a `Content-Length`, `Cache-Control: no-store`
+and an `inline` `Content-Disposition` carrying its name. A PNG comes back as a PNG.
+
+* A row's own media is answered out of the row, so it does not depend on the file still being there.
+* A file is read from the session's workspace. One that resolves outside it - an absolute path that
+  is not under the workspace, a `..` that walks out of it, a symlink that points there - is `403`
+  `outside_workspace`, and is not read at all. The fence still names it, because naming what the
+  tool touched is the fence's job and holding the boundary is the route's.
+* A file over **64 MiB** is `413` `too_large` naming both numbers. The cap is checked against the
+  file as it stands when the route is asked, not as the fence measured it.
+* An id the session's rows hold no media for is `404` `no_media`: the id is re-derived from those
+  rows rather than kept in a table, so another session's id is simply not here. A file the fence
+  named that is gone is `404` `no_media` too. A model no exposed session answers to is `404`
+  `no_session`; a daemon that will not answer the read is `502` `no_daemon`.
+
 ### Cards
 
 A permission or question card raised during the turn is streamed as a markdown block with

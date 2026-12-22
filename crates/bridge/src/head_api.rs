@@ -109,6 +109,17 @@
 //! `operator`, the room's own refusals come back as the room's own code and sentence, and reading
 //! moves no cursor. [`rooms`] has the shapes.
 //!
+//! What a call made that is not text reaches the chat as a PAIR of fences and one route. After the
+//! `letibot-tool` fence of the call that made it comes one `letibot-media` fence -
+//! `{version, call_id, items:[{id, kind, mime, name, bytes, width?, height?}]}`, `kind` one of
+//! `image`, `model`, `video`, `file`, and never a byte of the media itself - and `GET
+//! /v1/sessions/{model}/media/{id}`, owner-only like every route under `/v1/sessions/`, answers
+//! those bytes with the item's own `Content-Type`. The id is `m-` and a hash of the session, the
+//! call and the slot, so it is not a path and another session's id is no route here. A file is
+//! answered from inside the session's workspace only (`403 outside_workspace` for one outside it,
+//! `404 no_media` for one gone) and up to 64 MiB (`413 too_large`). The contract is `mod media`;
+//! `docs/remote-control.md` has the section.
+//!
 //! Auth is a bearer token file (0600) with one `<label> <token>` per line. The label is the
 //! source recorded on the head this request attaches as (`librechat:<label>`), and the words stay
 //! the operator's (`Voice::Operator`) - a LibreChat account is an operator's own head, not an
@@ -1508,10 +1519,14 @@ pub const CARD_FENCE: &str = "letibot-card";
 pub const TOOL_FENCE: &str = "letibot-tool";
 /// The fence a turn that changed files ends with: every file it changed, once, with its counts.
 pub const FILES_FENCE: &str = "letibot-files";
+/// The fence naming what a call made that is not text - a picture, a model, a clip. It follows the
+/// tool fence of the call it belongs to and carries no byte: `media` is the contract and the route.
+pub const MEDIA_FENCE: &str = "letibot-media";
 pub const FALLBACK_START: &str = "<!-- letibot:fallback:start -->";
 pub const FALLBACK_END: &str = "<!-- letibot:fallback:end -->";
 
 mod diffs;
+mod media;
 
 /// The JSON contract of one card: the chat client draws buttons from it, and the markdown
 /// fallback stays readable where the fence is not understood.
@@ -2761,6 +2776,20 @@ fn handle(stream: &mut TcpStream, server: &Server) {
     {
         return match req.method.as_str() {
             "GET" => tool_payload_route(stream, server, &decode_segment(model), call_id, &label),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
+    }
+    // `/v1/sessions/<model>/media/<id>`: the bytes one `letibot-media` fence named. The owner gate
+    // above already covers every path under `/v1/sessions/`, so they are an owner's alone, and a
+    // media id is one path segment like a call id.
+    if let Some(rest) = path.strip_prefix("/v1/sessions/")
+        && let Some((model, media_id)) = rest.split_once("/media/")
+        && !model.is_empty()
+        && !media_id.is_empty()
+        && !media_id.contains('/')
+    {
+        return match req.method.as_str() {
+            "GET" => media_route(stream, server, &decode_segment(model), media_id, &label),
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
@@ -5006,7 +5035,14 @@ fn run_completion(
         let mut emitter = Emitter::new(stream, streaming, &row.model_id);
         let end = match &steer_notice {
             Some(block) if !emit_notice(&mut emitter, block) => FollowEnd::ClientGone,
-            _ => follow_turn(&mut emitter, live, server, &row.session_id, wait),
+            _ => follow_turn(
+                &mut emitter,
+                live,
+                server,
+                &row.session_id,
+                Path::new(&row.workspace),
+                wait,
+            ),
         };
         match end {
             FollowEnd::Card => Ok(emitter.conclude("stop")),
@@ -5161,6 +5197,43 @@ fn tool_payload_route(
         body["spill"] = json!(seam.hash);
     }
     crate::browser::http::json(stream, 200, None, &body);
+}
+
+/// `GET /v1/sessions/{model}/media/{id}`: the bytes one `letibot-media` fence named. The owner gate
+/// covers the path, so they are the owner's alone. The id is re-derived from the session's own rows
+/// rather than looked up in a table, which is what makes another session's id simply not here; a
+/// file is answered only from inside the session's workspace, and only up to the cap `media` names.
+fn media_route(stream: &mut TcpStream, server: &Server, model: &str, media_id: &str, label: &str) {
+    let row = match addressed(server, model) {
+        Ok(row) => row,
+        Err((404, why)) => return api_error(stream, 404, "no_session", &why),
+        Err((status, why)) => return api_error(stream, status, "no_store", &why),
+    };
+    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
+        Ok(live) => live,
+        Err(why) => return api_error(stream, 502, "no_daemon", &why),
+    };
+    let snap = match read_rows(&mut live, &row.session_id) {
+        Ok(snap) => snap,
+        Err(why) => return api_error(stream, 502, "no_daemon", &why),
+    };
+    let workspace = Path::new(&row.workspace);
+    let Some(item) = media::find(&snap, &row.session_id, media_id, workspace) else {
+        return api_error(
+            stream,
+            404,
+            "no_media",
+            &format!("session `{model}` holds no media `{media_id}`"),
+        );
+    };
+    match media::read(&item, workspace) {
+        Ok(bytes) => crate::browser::http::file(stream, 200, &item.mime, Some(&item.name), &bytes),
+        Err(why) => {
+            let (status, code) = why.status();
+            api_error(stream, status, code, &why.message())
+        }
+    }
 }
 
 /// Ask this head's daemon for the session's rows and wait for the answer on the same feed the pump
@@ -6766,11 +6839,14 @@ fn emit_notice(emitter: &mut Emitter<'_>, block: &str) -> bool {
 
 /// Follow the session's events until the turn ends or raises a card. `wait` says whether the
 /// user's own row must be seen first (a prompt that may be waiting behind a running turn).
+/// `workspace` is the session's own tree, which is what a media item that names a file is
+/// measured against.
 fn follow_turn(
     emitter: &mut Emitter<'_>,
     live: &mut Live,
     server: &Server,
     session_id: &str,
+    workspace: &Path,
     wait: Option<(String, String)>,
 ) -> FollowEnd {
     let deadline = Instant::now() + TURN_PATIENCE;
@@ -6944,6 +7020,7 @@ fn follow_turn(
                                     outcome,
                                     payload,
                                     edits,
+                                    media,
                                     ..
                                 } if emitted.insert(call_id.clone()) => {
                                     let target = calls
@@ -6961,6 +7038,26 @@ fn follow_turn(
                                     files.add(&contracts);
                                     if !emit_fenced_block(emitter, &block) {
                                         return FollowEnd::ClientGone;
+                                    }
+                                    // What the call made that is not text is a fence of its own,
+                                    // right after the one that names the call: a card is drawn from
+                                    // the pair, and the bytes stay one GET away.
+                                    if matches!(outcome, ToolOutcome::Ok) {
+                                        let made = media::items(
+                                            session_id,
+                                            call_id,
+                                            &facts.args,
+                                            workspace,
+                                            media.as_ref(),
+                                        );
+                                        if !made.is_empty()
+                                            && !emit_fenced_block(
+                                                emitter,
+                                                &media::block(call_id, &made),
+                                            )
+                                        {
+                                            return FollowEnd::ClientGone;
+                                        }
                                     }
                                 }
                                 // The arguments live here and nowhere else on the wire: the row of
@@ -7032,7 +7129,9 @@ fn follow_turn(
     }
 }
 
-/// Emit the lines of calls that finished without a tool result row this head could see.
+/// Emit the lines of calls that finished without a tool result row this head could see. No media
+/// fence with them: a call with no row carries no media, and the media route answers an id out of
+/// those same rows, so a fence here would name one nothing can answer for.
 fn flush_tool_lines(
     emitter: &mut Emitter<'_>,
     calls: &HashMap<String, (String, String)>,
