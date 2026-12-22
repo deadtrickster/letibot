@@ -19,7 +19,9 @@ use crate::beat::{BEAT, lines_off_thread, off_thread, silent_body};
 use crate::catalogue::Catalogue;
 use crate::keys::Credentials;
 use crate::messages::Withheld;
-use crate::openai::{DEFAULT_ANSWER_TIMEOUT, DEFAULT_FIRST_BYTE, Heard, Notes};
+use crate::openai::{
+    DEFAULT_ANSWER_TIMEOUT, DEFAULT_FIRST_BYTE, DEFAULT_STREAM_SILENCE, Heard, Notes,
+};
 use crate::presets::Preset;
 
 /// The version every model and every compatible endpoint reads, and the last one where the
@@ -56,6 +58,8 @@ pub struct AnthropicProvider {
     /// The two deadlines `agent` was built from, kept so setting one never resets the other.
     first_byte: Duration,
     answer: Duration,
+    /// The gap an OPEN stream may go quiet for - the third deadline, and not the first byte's.
+    stream_silence: Duration,
     /// Ask the provider to think out loud, where it has a switch for it.
     pub thinking: bool,
     /// `temperature` and friends, passed through where the API still has the field.
@@ -90,6 +94,7 @@ impl AnthropicProvider {
             agent: Self::agent(DEFAULT_FIRST_BYTE, DEFAULT_ANSWER_TIMEOUT),
             first_byte: DEFAULT_FIRST_BYTE,
             answer: DEFAULT_ANSWER_TIMEOUT,
+            stream_silence: DEFAULT_STREAM_SILENCE,
             thinking: false,
             sampling: json!({}),
             notes: None,
@@ -148,6 +153,13 @@ impl AnthropicProvider {
     pub fn with_first_byte(mut self, first_byte: Duration) -> Self {
         self.first_byte = first_byte;
         self.agent = Self::agent(first_byte.min(self.answer), self.answer);
+        self
+    }
+
+    /// How long an OPEN stream may go without a byte. Its own knob, so widening the wait for a
+    /// first byte does not widen the patience for a stalled answer.
+    pub fn with_stream_silence(mut self, silence: Duration) -> Self {
+        self.stream_silence = silence;
         self
     }
 
@@ -382,11 +394,11 @@ impl AnthropicProvider {
         }
         // The lines come off a thread of their own for the same reason as the post: a door that has
         // sent its headers and is thinking sends no line at all, and the beat is the only place the
-        // round can hear a stop while that goes on. The door's silence deadline bounds every gap on
-        // the stream, not only the one in front of the first byte.
+        // round can hear a stop while that goes on. An open stream has its own silence bound,
+        // which is not the wait for the first byte's.
         let lines = lines_off_thread(silent_body(
             resp.into_body().into_reader(),
-            self.first_byte.min(self.answer),
+            self.stream_silence.min(self.answer),
         ));
         let mut acc = stream::Accumulator::default();
         let mut aborted = false;

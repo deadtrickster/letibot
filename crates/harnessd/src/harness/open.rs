@@ -5726,6 +5726,7 @@ pub fn build_provider(
                 // `interactive` or `batch`: which of the replica's queues this request joins.
                 .with_waiting(waiting)
                 .with_first_byte(deadlines.first_byte)
+                .with_stream_silence(deadlines.stream_silence)
                 .with_response_timeout(deadlines.answer)
                 .with_image_budget(budget);
             p.thinking = pc.thinking;
@@ -5741,6 +5742,7 @@ pub fn build_provider(
                     .with_notes(notes)
                     .with_effort(effort)
                     .with_first_byte(deadlines.first_byte)
+                    .with_stream_silence(deadlines.stream_silence)
                     .with_response_timeout(deadlines.answer);
             p.thinking = pc.thinking;
             p.sampling = sampling;
@@ -5755,6 +5757,7 @@ pub fn build_provider(
                     .with_notes(notes)
                     .with_effort(effort)
                     .with_first_byte(deadlines.first_byte)
+                    .with_stream_silence(deadlines.stream_silence)
                     .with_response_timeout(deadlines.answer);
             p.thinking = pc.thinking;
             p.sampling = sampling;
@@ -5768,6 +5771,7 @@ pub fn build_provider(
                 letibot_provider::gemini::GeminiProvider::new(preset, pc.model.as_deref(), creds)
                     .with_notes(notes)
                     .with_first_byte(deadlines.first_byte)
+                    .with_stream_silence(deadlines.stream_silence)
                     .with_response_timeout(deadlines.answer)
                     .with_effort(effort);
             p.thinking = pc.thinking;

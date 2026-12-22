@@ -54,6 +54,7 @@ pub const LETICODE: File = File {
                 k("fallback", "list of models", "none", "as fallback", "the top-level fallback list; both set to different lists is refused", "[\"deepseek/deepseek-flash\"]"),
                 k("slow_notice_seconds", "int >= 1", "15", PW, "silence before the \"model slow\" notice", "15"),
                 k("first_byte_seconds", "int >= 1", "60", PW, "silence before the first byte that fails the round", "60"),
+                k("stream_silence_seconds", "int >= 1", "60", PW, "silence on an OPEN stream that ends it. Not the first byte's number: a door we host is given longer for its first byte by the prompt's size, and a stalled answer is still judged in a minute", "60"),
                 k("answer_seconds", "int >= 1", "600", PW, "budget for the whole answer", "600"),
                 k("prefill_poll_seconds", "int >= 1", "1", PW, "how often a provider on this box is asked for prefill progress, when its stream does not carry it (its /slots or its /metrics.json)", "2"),
                 k("max_images", "int >= 1", "none", PW, "the most pictures one request may carry; the newest are sent and the rest are named in place", "40"),
@@ -67,6 +68,7 @@ pub const LETICODE: File = File {
             keys: &[
                 k("slow_notice_seconds", "int >= 1", "[provider]'s", PW, "as [provider], for this preset or model", "90"),
                 k("first_byte_seconds", "int >= 1", "[provider]'s", PW, "as [provider], for this preset or model", "120"),
+                k("stream_silence_seconds", "int >= 1", "[provider]'s", PW, "as [provider], for this preset or model", "30"),
                 k("answer_seconds", "int >= 1", "[provider]'s", PW, "as [provider], for this preset or model", "900"),
                 k("prefill_poll_seconds", "int >= 1", "[provider]'s", PW, "as [provider], for this preset or model", "2"),
                 k("max_images", "int >= 1", "[provider]'s", PW, "as [provider], for this preset or model", "20"),

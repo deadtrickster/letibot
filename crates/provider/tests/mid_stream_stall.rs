@@ -55,8 +55,10 @@ fn door(hold: bool) -> String {
     url
 }
 
-/// The door's silence given 600 ms and the stream's whole budget ten times that: a round that ends
-/// at the first is the bound working, and one that ends at the second is the bug.
+/// The door's silence on an open stream given 600 ms and the stream's whole budget ten times that:
+/// a round that ends at the first is the bound working, and one that ends at the second is the bug.
+/// The gap is its own number, not the wait for the first byte's - which is the other half of what
+/// this file pins.
 fn provider(url: &str) -> OpenAiProvider {
     OpenAiProvider::new(
         &presets::DEEPSEEK,
@@ -72,12 +74,12 @@ fn provider(url: &str) -> OpenAiProvider {
     // the machine.
     .with_catalogue(Arc::new(letibot_provider::catalogue::Catalogue::default()))
     .with_first_byte(Duration::from_millis(600))
+    .with_stream_silence(Duration::from_millis(600))
     .with_response_timeout(Duration::from_secs(30))
 }
 
-/// One round, and how long it took.
-fn round(url: &str) -> (Result<(), BackendError>, Duration) {
-    let p = provider(url);
+/// One round on this provider, and how long it took.
+fn round_with(p: OpenAiProvider) -> (Result<(), BackendError>, Duration) {
     let items = [TranscriptItem::User {
         speaker: Default::default(),
         parts: vec![UserPart::Text {
@@ -96,6 +98,11 @@ fn round(url: &str) -> (Result<(), BackendError>, Duration) {
     let started = Instant::now();
     let done = p.complete(&req, &mut |_| StreamFlow::Continue).map(|_| ());
     (done, started.elapsed())
+}
+
+/// One round, and how long it took.
+fn round(url: &str) -> (Result<(), BackendError>, Duration) {
+    round_with(provider(url))
 }
 
 #[test]
@@ -149,5 +156,24 @@ fn a_door_that_closes_the_socket_mid_stream_fails_without_waiting() {
     assert!(
         err.to_string().contains("mid-stream") || err.to_string().contains("[DONE]"),
         "and it says where the stream ended: {err}"
+    );
+}
+
+/// A door we host is given longer for its first byte by the prompt it carries, and that generosity
+/// stops at the headers: a stream that went quiet mid-answer is dead at its own bound, however
+/// patient the wait for its first byte was.
+#[test]
+fn a_generous_first_byte_does_not_widen_the_gap_bound() {
+    let p = provider(&door(true))
+        .with_first_byte(Duration::from_secs(30))
+        .with_stream_silence(Duration::from_millis(600));
+    let (done, took) = round_with(p);
+    assert!(
+        done.is_err(),
+        "a door that stopped sending answered as if it had finished"
+    );
+    assert!(
+        took < Duration::from_secs(10),
+        "the gap bound took the 30 s first byte's number instead of its own: {took:?}"
     );
 }

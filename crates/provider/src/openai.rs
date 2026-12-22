@@ -20,6 +20,21 @@ pub const DEFAULT_FIRST_BYTE: Duration = Duration::from_secs(60);
 /// The budget for the whole stream once bytes are arriving: a long answer is progress, not a hang.
 pub const DEFAULT_ANSWER_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// How long an OPEN stream may go without a byte. Its own number, deliberately not
+/// [`DEFAULT_FIRST_BYTE`]: a door we host may take minutes to answer the first time and still be
+/// dead a minute into its answer.
+pub const DEFAULT_STREAM_SILENCE: Duration = Duration::from_secs(60);
+
+/// Request-JSON bytes per token of prompt, for sizing a cold prefill: a chat body is close to its
+/// text, and the whole prompt is the COLD case - a warm prefix only answers sooner.
+const PROMPT_BYTES_PER_TOKEN: u64 = 4;
+
+/// Tokens a door we host is assumed to prefill at when its first byte is bounded. Well under what
+/// the fastest box measured (~1.4k tok/s), because the bound has to cover a slower box, a queued
+/// request behind another's prefill, and a swap of KV cache - and a door reading a prompt it was
+/// given is slow, not dead.
+const LOCAL_PREFILL_TPS: u64 = 400;
+
 /// The words a picture carries in a body built for the prompt-cache probe instead of in the body
 /// itself: the probe's endpoint measures text and refuses a prompt that carries media. A constant,
 /// like every other reason a picture is named — these bytes are prompt prefix, and a sentence that
@@ -37,6 +52,9 @@ pub struct OpenAiProvider {
     /// The two deadlines `agent` was built from, kept so setting one never resets the other.
     first_byte: Duration,
     answer: Duration,
+    /// The gap an OPEN stream may go quiet for - a third deadline, not the first byte's: on a door
+    /// we host the wait for a first byte is minutes and a stalled answer is a minute.
+    stream_silence: Duration,
     /// Ask the provider to think out loud, where it has a switch for it.
     pub thinking: bool,
     /// `temperature` and friends, passed through verbatim.
@@ -133,6 +151,7 @@ impl OpenAiProvider {
             agent: Self::agent(DEFAULT_FIRST_BYTE, DEFAULT_ANSWER_TIMEOUT),
             first_byte: DEFAULT_FIRST_BYTE,
             answer: DEFAULT_ANSWER_TIMEOUT,
+            stream_silence: DEFAULT_STREAM_SILENCE,
             thinking: false,
             sampling: json!({}),
             notes: None,
@@ -303,6 +322,28 @@ impl OpenAiProvider {
         self.first_byte = first_byte;
         self.agent = Self::agent(first_byte.min(self.answer), self.answer);
         self
+    }
+
+    /// How long an OPEN stream may go without a byte, over the default of
+    /// [`DEFAULT_STREAM_SILENCE`]. Its own knob: widening the wait for a first byte - what a door
+    /// we host needs for a cold prefill - must not widen the patience for a stalled answer.
+    pub fn with_stream_silence(mut self, silence: Duration) -> Self {
+        self.stream_silence = silence;
+        self
+    }
+
+    /// The response-head deadline for THIS request. On a door we host it grows with the prompt the
+    /// body carries: a cold prefill cannot answer before it has read it, and a door reading a
+    /// prompt it was given is slow rather than dead. Never below the configured first byte, never
+    /// above the answer budget.
+    fn head_deadline(&self, prompt_bytes: usize) -> Duration {
+        let base = self.first_byte.min(self.answer);
+        if !self.self_hosted {
+            return base;
+        }
+        let tokens = (prompt_bytes as u64) / PROMPT_BYTES_PER_TOKEN;
+        base.max(Duration::from_secs(tokens / LOCAL_PREFILL_TPS))
+            .min(self.answer)
     }
 
     /// The first-byte and answer deadlines in force.
@@ -1063,6 +1104,10 @@ impl OpenAiProvider {
         // Read once per request, so a retry carries the claim it began with: which of a replica's
         // queues this joins - a person is waiting on it, or nobody is.
         let claim = self.priority_claim();
+        // A door we host may need far longer for its first byte than the number `agent` was built
+        // with, and the request says so itself: the server can be reading a prompt it has taken.
+        let agent_head = self.first_byte.min(self.answer);
+        let head = self.head_deadline(payload.len());
         let sent = payload.clone();
         let resp = off_thread(on_delta, move || {
             let mut retried = 0u32;
@@ -1094,6 +1139,13 @@ impl OpenAiProvider {
                 if let Some(p) = claim {
                     posted = posted.header("X-Llama-Priority", p.word());
                 }
+                // The one case a request carries its own deadline: a cold prefill of a long prompt
+                // is slow, and expiring on it re-posts the prompt and starts that work again.
+                let posted = if head > agent_head {
+                    posted.config().timeout_recv_response(Some(head)).build()
+                } else {
+                    posted
+                };
                 match posted.send(sent.as_bytes()) {
                     Ok(resp) => break Ok(resp),
                     Err(e) if ask_again(&e, &mut retried) => {}
@@ -1196,11 +1248,11 @@ impl OpenAiProvider {
                 retry_after,
             });
         }
-        // The door's silence deadline bounds every gap in the stream, not only the one in front of
-        // its first byte.
+        // An OPEN stream's own silence bound, not the first byte's: the wait for a first byte on a
+        // door we host is minutes, and a stream that stopped mid-answer is dead in a minute.
         let lines = lines_off_thread(silent_body(
             resp.into_body().into_reader(),
-            self.first_byte.min(self.answer),
+            self.stream_silence.min(self.answer),
         ));
         let mut acc = Accumulator::default();
         let mut aborted = false;
@@ -1554,6 +1606,50 @@ mod tests {
         let down = ureq::Error::Io(std::io::Error::other("connection refused"));
         let mut fresh = 0;
         assert!(!ask_again(&down, &mut fresh));
+    }
+
+    /// A door with the given hosting and nowhere to call: this is about the bound, not a request.
+    fn door(hosted: bool) -> OpenAiProvider {
+        OpenAiProvider::new(
+            &crate::presets::OPENAI,
+            Some("darwin-180b"),
+            Credentials {
+                key: "k".into(),
+                from: "test".into(),
+                prices: Default::default(),
+                url: None,
+            },
+        )
+        .with_self_hosted(hosted)
+        .with_first_byte(Duration::from_secs(60))
+    }
+
+    /// The head bound for a door we host grows with the prompt the request carries, is capped by
+    /// the answer's budget, and is the operator's number and nothing else on a metered door.
+    #[test]
+    fn a_cold_prefill_on_a_door_we_host_is_bounded_by_its_prompt() {
+        let hosted = door(true);
+        let cold = hosted.head_deadline(92_000 * PROMPT_BYTES_PER_TOKEN as usize);
+        assert!(
+            cold >= Duration::from_secs(200) && cold <= Duration::from_secs(240),
+            "a 92k-token prompt on a door we host is bounded at {cold:?}: that is minutes, and a \
+             cold prefill measured tonight is 65 s of it"
+        );
+        assert_eq!(
+            hosted.head_deadline(1024),
+            Duration::from_secs(60),
+            "a short prompt keeps the configured first byte - the bound only ever grows"
+        );
+        assert_eq!(
+            hosted.head_deadline(4_000_000),
+            Duration::from_secs(600),
+            "and never past the answer's own budget"
+        );
+        assert_eq!(
+            door(false).head_deadline(4_000_000),
+            Duration::from_secs(60),
+            "a door we do not host is not held to our box's speed"
+        );
     }
 
     /// The refused-request dump says what a diagnosis needs and leaks nothing: the distinctions a

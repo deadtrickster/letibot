@@ -253,6 +253,9 @@ pub fn build_timed(
         let deadlines = crate::leticode_config::Deadlines {
             slow_notice: deadline,
             first_byte: deadline,
+            stream_silence: std::time::Duration::from_secs(
+                crate::leticode_config::DEFAULT_STREAM_SILENCE_SECS,
+            ),
             answer: deadline,
             prefill_poll: std::time::Duration::from_secs(
                 crate::leticode_config::DEFAULT_PREFILL_POLL_SECS,

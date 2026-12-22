@@ -38,10 +38,13 @@
 //! on the first timeout is written `1`.
 //!
 //! `[provider]` also holds the model API deadlines: `slow_notice_seconds` (15, the red "model
-//! slow" notice), `first_byte_seconds` (60) and `answer_seconds` (600), as defaults for every
-//! provider, and the same three keys in `[provider.glm]` (a preset) or `[provider."glm-coding/glm-5.3"]`
-//! (one model) for a slow one. The model's table wins over the preset's, the preset's over
-//! `[provider]`, that over the built-in number. See [`ProviderKeys`].
+//! slow" notice), `first_byte_seconds` (60), `stream_silence_seconds` (60) and `answer_seconds`
+//! (600), as defaults for every provider, and the same keys in `[provider.glm]` (a preset) or
+//! `[provider."glm-coding/glm-5.3"]` (one model) for a slow one. A door we host is not held to the
+//! first two the way a metered one is: its first byte waits for its prefill, so that bound grows
+//! with the prompt (see `head_deadline` in `letibot_provider::openai`), while a stalled answer is
+//! still judged by `stream_silence_seconds`. The model's table wins over the preset's, the preset's
+//! over `[provider]`, that over the built-in number. See [`ProviderKeys`].
 //!
 //! An absent key means the daemon's own default, and the startup disclosure says which models
 //! the file set.
@@ -661,13 +664,16 @@ pub fn span_words(d: std::time::Duration) -> String {
     out
 }
 
-/// The three model API deadlines, as the file wrote them: each is absent until some level says it.
+/// The model API deadlines, as the file wrote them: each is absent until some level says it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DeadlineKeys {
     /// Silence before the "model slow" notice. A notice, never a failure.
     pub slow_notice_seconds: Option<u64>,
     /// Silence before the first byte that fails the round as a timeout.
     pub first_byte_seconds: Option<u64>,
+    /// Silence on an OPEN stream that ends it. Its own key: a door we host needs minutes for a cold
+    /// prefill and a minute for a stalled answer.
+    pub stream_silence_seconds: Option<u64>,
     /// The whole answer's budget.
     pub answer_seconds: Option<u64>,
     /// How often a server on this box is asked for its prefill progress.
@@ -680,6 +686,7 @@ impl DeadlineKeys {
         DeadlineKeys {
             slow_notice_seconds: other.slow_notice_seconds.or(self.slow_notice_seconds),
             first_byte_seconds: other.first_byte_seconds.or(self.first_byte_seconds),
+            stream_silence_seconds: other.stream_silence_seconds.or(self.stream_silence_seconds),
             answer_seconds: other.answer_seconds.or(self.answer_seconds),
             prefill_poll_seconds: other.prefill_poll_seconds.or(self.prefill_poll_seconds),
         }
@@ -712,6 +719,7 @@ impl TableKeys {
 pub struct Deadlines {
     pub slow_notice: std::time::Duration,
     pub first_byte: std::time::Duration,
+    pub stream_silence: std::time::Duration,
     pub answer: std::time::Duration,
     pub prefill_poll: std::time::Duration,
 }
@@ -727,7 +735,7 @@ pub struct PictureKeys {
     pub image_bytes: Option<u64>,
 }
 
-/// One `[provider]` table as the file wrote it: the model API's three deadlines and its two picture
+/// One `[provider]` table as the file wrote it: the model API's deadlines and its two picture
 /// caps. They travel together because they resolve the same three ways - the model's table, then
 /// the preset's, then `[provider]` - so one map holds both rather than two that can disagree.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -741,6 +749,7 @@ pub struct TableKeys {
 pub const DEFAULT_SLOW_NOTICE_SECS: u64 = 15;
 pub const DEFAULT_PREFILL_POLL_SECS: u64 = 1;
 pub const DEFAULT_FIRST_BYTE_SECS: u64 = 60;
+pub const DEFAULT_STREAM_SILENCE_SECS: u64 = 60;
 pub const DEFAULT_ANSWER_SECS: u64 = 600;
 
 /// `[provider]` in a `leticode.toml`.
@@ -754,12 +763,13 @@ pub const DEFAULT_ANSWER_SECS: u64 = 600;
 /// fallback = ["deepseek", "glm-coding/glm-5.3"]  # where a switch goes, in order
 /// slow_notice_seconds = 15                       # silence before the "model slow" notice
 /// first_byte_seconds = 60                        # silence before the round fails
+/// stream_silence_seconds = 60                    # silence on an open stream that ends it
 /// answer_seconds = 600                           # the whole answer's budget
 /// prefill_poll_seconds = 1                       # a local server's prefill progress is read this often
 /// max_images = 40                                # the most pictures one request may carry
 /// max_image_bytes = "8M"                         # the most picture bytes one request may carry
 ///
-/// [provider.glm-coding]                          # one preset: the same five keys
+/// [provider.glm-coding]                          # one preset: the same keys
 /// max_images = 20
 ///
 /// [provider."glm-coding/glm-5.3"]                # one model: wins over its preset
@@ -787,10 +797,12 @@ pub const DEFAULT_ANSWER_SECS: u64 = 600;
 /// Those waits spend no retry. Absent means the daemon's own hour; `0` and a negative span are
 /// refused, since either is a turn that claims to be patient and gives up before the first retry.
 ///
-/// The three deadline keys resolve per key: the `provider/model` table, then the preset's table,
-/// then the keys here, then the built-in 15 / 60 / 600 - see [`LeticodeConfig::deadlines`]. A
+/// The deadline keys resolve per key: the `provider/model` table, then the preset's table,
+/// then the keys here, then the built-in 15 / 60 / 60 / 600 - see [`LeticodeConfig::deadlines`]. A
 /// level's key wins over the same key at the other level. `0` and a `first_byte_seconds` above
-/// `answer_seconds` in one table are refused by file and line.
+/// `answer_seconds` in one table are refused by file and line. `stream_silence_seconds` bounds an
+/// OPEN stream and is not the first byte's number: a door we host is given longer for its first
+/// byte by the prompt's size, not by this key.
 ///
 /// `max_images` and `max_image_bytes` resolve the same three ways and have NO default: a request
 /// carries every picture it is given until the operator caps it, because no provider documents a
@@ -892,8 +904,8 @@ fn line_after(text: &str, after: &str, key: &str) -> usize {
         .map_or(start, |(i, _)| i + 1)
 }
 
-/// The five model API keys of one table (`scope` is its name in a refusal, `after` where to start
-/// looking for its lines): three deadlines and two picture caps.
+/// The six model API keys of one table (`scope` is its name in a refusal, `after` where to start
+/// looking for its lines): four deadlines and two picture caps.
 fn table_keys(
     table: &toml::Table,
     path: &Path,
@@ -906,6 +918,7 @@ fn table_keys(
     for key in [
         "slow_notice_seconds",
         "first_byte_seconds",
+        "stream_silence_seconds",
         "answer_seconds",
         "prefill_poll_seconds",
         "max_images",
@@ -925,6 +938,7 @@ fn table_keys(
                 match key {
                     "slow_notice_seconds" => out.deadlines.slow_notice_seconds = Some(n),
                     "first_byte_seconds" => out.deadlines.first_byte_seconds = Some(n),
+                    "stream_silence_seconds" => out.deadlines.stream_silence_seconds = Some(n),
                     "prefill_poll_seconds" => out.deadlines.prefill_poll_seconds = Some(n),
                     _ => out.deadlines.answer_seconds = Some(n),
                 }
@@ -1013,10 +1027,10 @@ fn provider_keys(
 ) -> Result<ProviderKeys, String> {
     let keys = "the keys are `on_limit` (\"wait\" or \"switch\"), `wait_if_within` (\"45m\"), \
                 `limit_probe` ([\"2m\", \"5m\"]), `offline_budget` (\"1h\"), `fallback`, \
-                `slow_notice_seconds`, `first_byte_seconds`, `answer_seconds`, \
-                `prefill_poll_seconds`, `max_images`, `max_image_bytes`, `[provider.usage_warn]`, \
-                and `[provider.NAME]` tables (a preset or `provider/model`) holding the last six \
-                and a preset's `usage_warn`";
+                `slow_notice_seconds`, `first_byte_seconds`, `stream_silence_seconds`, \
+                `answer_seconds`, `prefill_poll_seconds`, `max_images`, `max_image_bytes`, \
+                `[provider.usage_warn]`, and `[provider.NAME]` tables (a preset or `provider/model`) \
+                holding the last seven and a preset's `usage_warn`";
     let table = table_at(value, path, text, "provider", keys)?;
     let mut out = ProviderKeys::default();
     for (key, v) in table {
@@ -1084,6 +1098,7 @@ fn provider_keys(
             }
             "slow_notice_seconds"
             | "first_byte_seconds"
+            | "stream_silence_seconds"
             | "answer_seconds"
             | "prefill_poll_seconds"
             | "max_images"
@@ -1101,6 +1116,7 @@ fn provider_keys(
                         k.as_str(),
                         "slow_notice_seconds"
                             | "first_byte_seconds"
+                            | "stream_silence_seconds"
                             | "answer_seconds"
                             | "prefill_poll_seconds"
                             | "max_images"
@@ -1110,8 +1126,8 @@ fn provider_keys(
                         return Err(format!(
                             "{}:{}: [provider.{name}] `{k}` is not a key here; a preset or model \
                              table holds `slow_notice_seconds`, `first_byte_seconds`, \
-                             `answer_seconds`, `prefill_poll_seconds`, `max_images`, `max_image_bytes` and a preset's \
-                             `usage_warn`",
+                             `stream_silence_seconds`, `answer_seconds`, `prefill_poll_seconds`, \
+                             `max_images`, `max_image_bytes` and a preset's `usage_warn`",
                             path.display(),
                             line_after(text, name, k)
                         ));
@@ -4675,6 +4691,11 @@ impl LeticodeConfig {
         Deadlines {
             slow_notice: secs(pick(|k| k.slow_notice_seconds, DEFAULT_SLOW_NOTICE_SECS)),
             first_byte: secs(pick(|k| k.first_byte_seconds, DEFAULT_FIRST_BYTE_SECS)).min(answer),
+            stream_silence: secs(pick(
+                |k| k.stream_silence_seconds,
+                DEFAULT_STREAM_SILENCE_SECS,
+            ))
+            .min(answer),
             answer,
             prefill_poll: secs(pick(|k| k.prefill_poll_seconds, DEFAULT_PREFILL_POLL_SECS)),
         }

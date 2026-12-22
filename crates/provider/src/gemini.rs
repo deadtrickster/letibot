@@ -15,7 +15,9 @@ use serde_json::{Map, Value, json};
 
 use crate::keys::Credentials;
 use crate::messages::{self, Eyes, Withheld};
-use crate::openai::{DEFAULT_ANSWER_TIMEOUT, DEFAULT_FIRST_BYTE, Heard, Notes};
+use crate::openai::{
+    DEFAULT_ANSWER_TIMEOUT, DEFAULT_FIRST_BYTE, DEFAULT_STREAM_SILENCE, Heard, Notes,
+};
 use crate::presets::Preset;
 
 /// `Schema` keywords that are dropped: they describe rather than constrain. `additionalProperties`
@@ -97,6 +99,8 @@ pub struct GeminiProvider {
     agent: ureq::Agent,
     first_byte: Duration,
     answer: Duration,
+    /// The gap an OPEN stream may go quiet for - the third deadline, and not the first byte's.
+    stream_silence: Duration,
     /// Ask the model to say what it is thinking (`thinkingConfig.includeThoughts`).
     pub thinking: bool,
     /// `--effort` on the daemon's scale (off, low, medium, high, max), as Gemini's thinking level.
@@ -197,6 +201,7 @@ impl GeminiProvider {
             agent: Self::agent(DEFAULT_FIRST_BYTE, DEFAULT_ANSWER_TIMEOUT),
             first_byte: DEFAULT_FIRST_BYTE,
             answer: DEFAULT_ANSWER_TIMEOUT,
+            stream_silence: DEFAULT_STREAM_SILENCE,
             thinking: false,
             effort: None,
             sampling: json!({}),
@@ -236,6 +241,13 @@ impl GeminiProvider {
     pub fn with_first_byte(mut self, first_byte: Duration) -> Self {
         self.first_byte = first_byte;
         self.agent = Self::agent(first_byte.min(self.answer), self.answer);
+        self
+    }
+
+    /// How long an OPEN stream may go without a byte. Its own knob, so widening the wait for a
+    /// first byte does not widen the patience for a stalled answer.
+    pub fn with_stream_silence(mut self, silence: Duration) -> Self {
+        self.stream_silence = silence;
         self
     }
 
@@ -444,11 +456,10 @@ impl GeminiProvider {
         let mut acc = Accumulator::default();
         let mut aborted = false;
         let mut ended = false;
-        // The door's silence deadline bounds every gap on the stream, not only the one in front of
-        // the first byte.
+        // An OPEN stream's own silence bound, not the wait for the first byte's.
         let body = crate::beat::silent_body(
             resp.into_body().into_reader(),
-            self.first_byte.min(self.answer),
+            self.stream_silence.min(self.answer),
         );
         for line in BufReader::new(body).lines() {
             let line = line.map_err(|e| {

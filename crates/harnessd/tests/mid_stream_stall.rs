@@ -28,10 +28,10 @@ use support::stub::{answer_probe, is_probe, read_request};
 /// The question the session asks.
 const PROMPT: &str = "say hello";
 
-/// The door's silence deadline: 2 s. The stream's whole budget is set far above it
-/// (`answer_seconds`), so a round that ends at 2 s is bounded by the silence and one that ends at
-/// the answer budget is the bug this file reports.
-const FIRST_BYTE_SECS: u64 = 2;
+/// The door's silence on an OPEN stream: 2 s, its own key. The wait for a first byte stays at its
+/// default, so a round that ends at 2 s is bounded by the gap and one that ends at the stream's
+/// whole budget (`answer_seconds`) is the bug this file reports.
+const SILENCE_SECS: u64 = 2;
 
 /// What the door sends before it stops: two chunks of a longer answer, and no `[DONE]`.
 const HEAD: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\n\
@@ -139,9 +139,9 @@ fn watch(rx: &Receiver<Inbound>, rec: &mut Rec) {
     );
 }
 
-/// A provider session with the door's silence given [`FIRST_BYTE_SECS`], its stream's whole budget
-/// given a minute, and the silence notice given a second, so the stall is read while the round is
-/// still waiting.
+/// A provider session with the door's silence on an open stream given [`SILENCE_SECS`], its
+/// stream's whole budget given a minute, and the silence notice given a second, so the stall is
+/// read while the round is still waiting.
 fn config(scratch: &std::path::Path, tag: &str) -> Config {
     let ws = scratch.join(format!("ws-{tag}"));
     std::fs::create_dir_all(&ws).expect("the workspace");
@@ -245,7 +245,7 @@ fn a_door_that_goes_quiet_mid_stream_is_said_as_a_stall_and_the_round_ends() {
         scratch.join("leticode.toml"),
         format!(
             "# Written by mid_stream_stall.rs. The silence on an OPEN stream is the subject.\n\
-             [provider.deepseek]\nfirst_byte_seconds = {FIRST_BYTE_SECS}\n\
+             [provider.deepseek]\nstream_silence_seconds = {SILENCE_SECS}\n\
              answer_seconds = 60\nslow_notice_seconds = 1\n"
         ),
     )
@@ -294,7 +294,7 @@ fn a_door_that_goes_quiet_mid_stream_is_said_as_a_stall_and_the_round_ends() {
     assert!(
         took < Duration::from_secs(30),
         "the turn took {took:?}: a door silent mid-stream was waited out past its silence \
-         deadline (first_byte_seconds = {FIRST_BYTE_SECS}, answer_seconds = 60)"
+         deadline (stream_silence_seconds = {SILENCE_SECS}, answer_seconds = 60)"
     );
     assert!(
         sent >= 2,

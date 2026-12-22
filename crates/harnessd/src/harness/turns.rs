@@ -8146,6 +8146,7 @@ mod endpoint_retry {
             crate::leticode_config::Deadlines {
                 slow_notice: std::time::Duration::from_secs(15),
                 first_byte: std::time::Duration::from_secs(60),
+                stream_silence: std::time::Duration::from_secs(60),
                 answer: std::time::Duration::from_secs(600),
                 prefill_poll: std::time::Duration::from_secs(1),
             },

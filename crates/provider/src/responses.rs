@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::keys::Credentials;
 use crate::messages::{Eyes, Withheld, document_said, not_sent_said, picture_fate};
+use crate::openai::DEFAULT_STREAM_SILENCE;
 use crate::presets::Preset;
 
 /// How long the provider may take to send its first byte. The headers go out with the
@@ -47,6 +48,8 @@ pub struct ResponsesProvider {
     /// The two deadlines `agent` was built from, kept so setting one never resets the other.
     first_byte: Duration,
     answer: Duration,
+    /// The gap an OPEN stream may go quiet for - the third deadline, and not the first byte's.
+    stream_silence: Duration,
     /// Ask the provider to think, where the operator has not said otherwise per request.
     pub thinking: bool,
     /// `--effort`, in this protocol's words: `reasoning.effort`. `None` leaves the
@@ -88,6 +91,7 @@ impl ResponsesProvider {
             agent: Self::agent(DEFAULT_FIRST_BYTE, DEFAULT_ANSWER_TIMEOUT),
             first_byte: DEFAULT_FIRST_BYTE,
             answer: DEFAULT_ANSWER_TIMEOUT,
+            stream_silence: DEFAULT_STREAM_SILENCE,
             thinking: false,
             effort: None,
             sampling: json!({}),
@@ -129,6 +133,13 @@ impl ResponsesProvider {
     pub fn with_first_byte(mut self, first_byte: Duration) -> Self {
         self.first_byte = first_byte;
         self.agent = Self::agent(first_byte.min(self.answer), self.answer);
+        self
+    }
+
+    /// How long an OPEN stream may go without a byte. Its own knob, so widening the wait for a
+    /// first byte does not widen the patience for a stalled answer.
+    pub fn with_stream_silence(mut self, silence: Duration) -> Self {
+        self.stream_silence = silence;
         self
     }
 
@@ -1421,11 +1432,10 @@ impl ResponsesProvider {
                 retry_after,
             });
         }
-        // The door's silence deadline bounds every gap on the stream, not only the one in front of
-        // the first byte.
+        // An open stream has its own silence bound, which is not the wait for the first byte's.
         let reader = BufReader::new(crate::beat::silent_body(
             resp.into_body().into_reader(),
-            self.first_byte.min(self.answer),
+            self.stream_silence.min(self.answer),
         ));
         let mut acc = Accumulator::default();
         let mut aborted = false;

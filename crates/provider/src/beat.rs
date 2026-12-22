@@ -15,9 +15,10 @@
 //! - a request already queued at a single-slot door is SERVED and thrown away, so the next one
 //!   queues behind it - a wasted prefill, never a lock;
 //! - the thread and its socket live until the agent's own deadlines end them, and they are the
-//!   ones the round was going to spend anyway: `timeout_recv_response` (the first byte) for the
-//!   POST half, `timeout_recv_body` - a total, not per read - for the body. Both are set from the
-//!   session's config where the agent is built, so an abandoned exchange ends there, not at Esc.
+//!   ones the round was going to spend anyway: `timeout_recv_response` (the first byte, grown by
+//!   the prompt's size on a door we host) for the POST half, `timeout_recv_body` - a total, not per
+//!   read - for the body. Both are set from the session's config where the agent is built, so an
+//!   abandoned exchange ends there, not at Esc.
 //!
 //! [`silent_body`] bounds the SILENCE INSIDE a body: a total is not a bound on silence, so a door
 //! that opened its stream and then stopped sending would otherwise hold the round for that total.
@@ -126,7 +127,7 @@ struct SilentBody {
 impl std::io::Read for SilentBody {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         if self.held.is_empty() {
-            // No silence deadline given (`first_byte_seconds = 0`): the stream's own budget alone.
+            // No silence deadline given (`stream_silence_seconds = 0`): the stream's own budget alone.
             let next = if self.idle.is_zero() {
                 self.rx.recv().ok()
             } else {

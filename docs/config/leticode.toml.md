@@ -43,6 +43,7 @@ Usage limits and model API deadlines. A plugin layer answering `limit_decide` de
 | `fallback` | list of models | none | as fallback | the top-level fallback list; both set to different lists is refused |
 | `slow_notice_seconds` | int >= 1 | 15 | both, project wins | silence before the "model slow" notice |
 | `first_byte_seconds` | int >= 1 | 60 | both, project wins | silence before the first byte that fails the round |
+| `stream_silence_seconds` | int >= 1 | 60 | both, project wins | silence on an OPEN stream that ends it. Not the first byte's number: a door we host is given longer for its first byte by the prompt's size, and a stalled answer is still judged in a minute |
 | `answer_seconds` | int >= 1 | 600 | both, project wins | budget for the whole answer |
 | `prefill_poll_seconds` | int >= 1 | 1 | both, project wins | how often a provider on this box is asked for prefill progress, when its stream does not carry it (its /slots or its /metrics.json) |
 | `max_images` | int >= 1 | none | both, project wins | the most pictures one request may carry; the newest are sent and the rest are named in place |
@@ -56,6 +57,7 @@ NAME is a preset or `provider/model`. Resolves per key: model, preset, [provider
 |---|---|---|---|---|
 | `slow_notice_seconds` | int >= 1 | [provider]'s | both, project wins | as [provider], for this preset or model |
 | `first_byte_seconds` | int >= 1 | [provider]'s | both, project wins | as [provider], for this preset or model |
+| `stream_silence_seconds` | int >= 1 | [provider]'s | both, project wins | as [provider], for this preset or model |
 | `answer_seconds` | int >= 1 | [provider]'s | both, project wins | as [provider], for this preset or model |
 | `prefill_poll_seconds` | int >= 1 | [provider]'s | both, project wins | as [provider], for this preset or model |
 | `max_images` | int >= 1 | [provider]'s | both, project wins | as [provider], for this preset or model |

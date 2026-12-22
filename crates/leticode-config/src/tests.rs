@@ -1808,14 +1808,15 @@ fn provider_deadlines_resolve_by_model_then_preset_then_table_then_builtin() {
         (
             none.slow_notice.as_secs(),
             none.first_byte.as_secs(),
+            none.stream_silence.as_secs(),
             none.answer.as_secs()
         ),
-        (15, 60, 600)
+        (15, 60, 60, 600)
     );
     let user = write_file(
         &sub(&dir, "user"),
-        "[provider]\nslow_notice_seconds = 20\nanswer_seconds = 900\n\
-             [provider.glm]\nslow_notice_seconds = 90\nfirst_byte_seconds = 100\n\
+        "[provider]\nslow_notice_seconds = 20\nstream_silence_seconds = 45\nanswer_seconds = 900\n\
+             [provider.glm]\nslow_notice_seconds = 90\nstream_silence_seconds = 75\nfirst_byte_seconds = 100\n\
              [provider.\"glm/glm-5.3\"]\nfirst_byte_seconds = 120\n",
     );
     let project = write_file(
@@ -1830,18 +1831,23 @@ fn provider_deadlines_resolve_by_model_then_preset_then_table_then_builtin() {
         (
             d.slow_notice.as_secs(),
             d.first_byte.as_secs(),
+            d.stream_silence.as_secs(),
             d.answer.as_secs(),
         )
     };
     assert_eq!(
         d("glm", Some("glm-5.3")),
-        (45, 120, 900),
+        (45, 120, 75, 900),
         "model, preset, table"
     );
-    assert_eq!(d("glm", Some("other")), (45, 100, 900), "the preset only");
+    assert_eq!(
+        d("glm", Some("other")),
+        (45, 100, 75, 900),
+        "the preset only"
+    );
     assert_eq!(
         d("deepseek", None),
-        (20, 60, 900),
+        (20, 60, 45, 900),
         "the table, then built-in"
     );
 }
