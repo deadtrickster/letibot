@@ -424,7 +424,7 @@ impl Supervisor {
             {
                 continue;
             }
-            if !live.iter().any(|id| *id == row.owner_id) {
+            if !live.contains(&row.owner_id) {
                 continue;
             }
             let Some(host) = row.host.as_deref() else {

@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use letibot_tokencore::store::{OwnerKind, OwnerRow, OwnerState, Store};
 use letibot_tools::backend::{BackendError, Command, ExecBackend};
 use letibot_tools::builtins::hosts::HostsTool;
 use letibot_tools::exec::{Egress, JobId, JobState, ScopeKind, SpawnRequest, Waited};
@@ -975,6 +976,9 @@ fn a_collect_of_a_session_still_running_there_leaves_its_checkout() {
         ssh: Some(rig.ssh.clone()),
         paths: rig.paths.clone(),
         vm: false,
+        // A store this rig does not have: the refusal here is the far side's own mark check, and
+        // reading the box's real store would make the answer whoever's machine ran the suite.
+        store: Some(rig.dir.join("no-store.db")),
     })
     .expect("the collect reached the host");
 
@@ -987,6 +991,81 @@ fn a_collect_of_a_session_still_running_there_leaves_its_checkout() {
         "the collect says a process of the session held it: {said}"
     );
     let _ = host.kill_job(&id);
+}
+
+/// The other lock, and the one the far side cannot see: this box's own row for the id the collect
+/// names. Nothing runs on the host, so its mark check lets the sweep through - and a `live` row is
+/// what stops it. The fetch is a read and still runs; what follows it does not.
+#[test]
+fn a_collect_of_a_session_the_store_still_holds_live_frees_nothing() {
+    let mut rig = Rig::new("collect-live-row");
+    let b = rig.place();
+    std::fs::write(rig.worktree.join("late.rs"), b"// the work\n").expect("a file");
+    git(&rig.worktree, &["add", "late.rs"]);
+    git(
+        &rig.worktree,
+        &["commit", "-q", "-m", "the work of a session still working"],
+    );
+    let store = rig.dir.join("sessions.db");
+    let row = |state: OwnerState| OwnerRow {
+        state,
+        ..OwnerRow::live(
+            "s-01abcdef",
+            OwnerKind::Package,
+            Some(rig.repo.display().to_string()),
+            1_700_000_000_000,
+        )
+    };
+    Store::open(&store)
+        .expect("a store of this rig's own")
+        .put_owner(&row(OwnerState::Live))
+        .expect("the owner row lands");
+    // The daemon is gone and no process is left on the host: the row is the only thing that knows.
+    drop(b);
+
+    let said = letibot_tools::remote::collect(&letibot_tools::remote::CollectSpec {
+        host: rig.host.clone(),
+        session: "s-01abcdef".into(),
+        repo: rig.repo.clone(),
+        ssh: Some(rig.ssh.clone()),
+        paths: rig.paths.clone(),
+        vm: false,
+        store: Some(store.clone()),
+    })
+    .expect("the collect reached the host");
+
+    assert!(
+        rig.worktree.is_dir(),
+        "a collect swept the checkout of a session this box still holds live: {said}"
+    );
+    assert!(
+        said.contains("nothing was freed") && said.contains("`live`"),
+        "the refusal names the row that held the sweep, and the door that settles it: {said}"
+    );
+    assert!(
+        said.contains("came back"),
+        "the fetch is a read and brought the branch home all the same: {said}"
+    );
+
+    // The same collect with the row past compute: the row was the refusal, and nothing else is.
+    Store::open(&store)
+        .expect("the store is still there")
+        .put_owner(&row(OwnerState::Closed))
+        .expect("the settled row lands");
+    let said = letibot_tools::remote::collect(&letibot_tools::remote::CollectSpec {
+        host: rig.host.clone(),
+        session: "s-01abcdef".into(),
+        repo: rig.repo.clone(),
+        ssh: Some(rig.ssh.clone()),
+        paths: rig.paths.clone(),
+        vm: false,
+        store: Some(store),
+    })
+    .expect("the collect reached the host again");
+    assert!(
+        !said.contains("this box's own record"),
+        "a settled session is still refused by the record of a live one: {said}"
+    );
 }
 
 /// A folder that is not a repository is refused, and the refusal names the fix.
@@ -3032,6 +3111,7 @@ fn a_stopped_session_is_collected_by_the_names_its_placement_used() {
         ssh: Some(rig.ssh.clone()),
         paths: rig.paths.clone(),
         vm: false,
+        store: Some(rig.dir.join("no-store.db")),
     })
     .expect("the collect reached the host");
     assert!(
@@ -3063,6 +3143,7 @@ fn a_collect_of_nothing_names_the_host_and_the_path_it_looked_for() {
         ssh: Some(rig.ssh.clone()),
         paths: rig.paths.clone(),
         vm: false,
+        store: Some(rig.dir.join("no-store.db")),
     })
     .expect_err("there is nothing to collect");
     let said = refused.to_string();

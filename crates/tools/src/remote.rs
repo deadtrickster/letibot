@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
+use letibot_tokencore::store::OwnerState;
 use letibot_transcript::Backgrounding;
 
 use crate::backend::{BackendError, Command, DirEntry, ExecBackend, Output};
@@ -5753,6 +5754,37 @@ pub struct CollectSpec {
     pub paths: Paths,
     /// The placement ran in a firecode guest, so its branch is in the checkout and not the mirror.
     pub vm: bool,
+    /// Where this box keeps its own record of the session: `None` is `$LETIBOT_STORE`, else this
+    /// box's data directory. The row there is the one fact here that says whether the session the
+    /// collect names still has its compute on the host.
+    pub store: Option<PathBuf>,
+}
+
+/// Where this box's own store file is: `$LETIBOT_STORE`, else the data directory, resolved through
+/// the split the same way `letibot gc` and the daemon resolve it. A path, never a handle: a collect
+/// reads it and must not create it.
+pub fn box_store() -> PathBuf {
+    let target = std::env::var_os("LETIBOT_STORE")
+        .map(PathBuf::from)
+        .unwrap_or_else(crate::lifecycle::data_dir);
+    if target.is_dir() {
+        letibot_tokencore::store::split::shared_path(&target)
+    } else {
+        target
+    }
+}
+
+/// What this box's own record says about one session id: its state, or `None` when no store here
+/// names it. Read-only and never created - a collect that could write is a collect that could
+/// settle a session nobody asked it to settle.
+pub fn owner_state_here(store: Option<&Path>, session: &str) -> Option<OwnerState> {
+    let file = store.map(PathBuf::from).unwrap_or_else(box_store);
+    letibot_tokencore::store::Store::open_reader(&file)
+        .ok()?
+        .owner(session)
+        .ok()
+        .flatten()
+        .map(|o| o.state)
 }
 
 /// Fetch a stopped session's branch home as `remote/<host>/<short id>`, or say why not. Every name
@@ -5816,9 +5848,24 @@ pub fn collect(spec: &CollectSpec) -> Result<String, BackendError> {
         base,
     };
     let fetched = home.fetch(&ssh, &format!("the session on {host} was collected"));
+    // A collect names its session from its caller and holds no proof beside that name that the
+    // session stopped. The fetch above is a read; what follows removes, so this box's own row is
+    // asked first - the rule `gc --settle` and the reaper's `held` both use - and a session still
+    // standing keeps its tree. The far side's liveness check stays as the second lock.
+    if let Some(state) = owner_state_here(spec.store.as_deref(), &spec.session)
+        && matches!(state, OwnerState::Live | OwnerState::Closing)
+    {
+        return Ok(format!(
+            "{}; nothing was freed of {worktree}: this box's own record has `{}` as `{}`, so its \
+             compute is still there - `leticode_stop` it first, then collect",
+            fetched.said,
+            spec.session,
+            state.word()
+        ));
+    }
+    let mut said = vec![fetched.said];
     // A stopped session's build output is bytes nobody needs once its branch is here, and this is
     // the door a session stopped without a close reaches.
-    let mut said = vec![fetched.said];
     said.extend(free_the_build(
         &ssh,
         &spec.session,

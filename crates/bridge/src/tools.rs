@@ -1642,6 +1642,9 @@ impl Bridge {
                     ssh: None,
                     paths: letibot_tools::remote::Paths::from_env(),
                     vm,
+                    // The box's own store: this collect runs right after a stop, and the row says
+                    // whether that stop has actually settled the session's compute.
+                    store: None,
                 })
                 .map_err(|e| e.to_string())
             };
@@ -1696,6 +1699,23 @@ impl Bridge {
         {
             return firecode_collect(session);
         }
+        // The id is the caller's, and this box's own row is the one fact here that says whether that
+        // session's compute is standing. Asked before anything else, because a collect of a session
+        // still running is the wrong order and the sweep it ends in takes the checkout it works in.
+        if let Some(state) = letibot_tools::remote::owner_state_here(None, session)
+            && matches!(
+                state,
+                letibot_tokencore::store::OwnerState::Live
+                    | letibot_tokencore::store::OwnerState::Closing
+            )
+        {
+            return Err(format!(
+                "`{session}` is `{}` in this box's own record, so its compute is still on the \
+                 host: a collect would sweep the checkout it works in. `leticode_stop` it first, \
+                 then collect - nothing was fetched.",
+                state.word()
+            ));
+        }
         let hosts = Hosts::load();
         let name = host.trim();
         let Some(declared) = hosts.get(name) else {
@@ -1724,6 +1744,9 @@ impl Bridge {
             ssh: None,
             paths: letibot_tools::remote::Paths::from_env(),
             vm,
+            // The box's own store. The id is the caller's, so this row is the only proof here that
+            // the session it names has stopped: `collect` frees nothing while it says otherwise.
+            store: None,
         })
         .map_err(|e| e.to_string())?;
         Ok(json!({

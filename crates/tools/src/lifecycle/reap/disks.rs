@@ -1003,7 +1003,7 @@ fn remove_remote(
     // stays as it was and the journal says the host has nothing there - which is not a free, and
     // is not measured away either.
     for row in absent {
-        if let Some(said) = ops
+        let said = ops
             .hands
             .host_removal(
                 host,
@@ -1011,9 +1011,10 @@ fn remove_remote(
             )
             .ok()
             .and_then(|s| remote::parse_paths(&s).ok())
-            .and_then(|m| m.get(&0).cloned())
-        {
-            if let remote::PathSaid::Gone { bytes } = said {
+            .and_then(|m| m.get(&0).cloned());
+        match said {
+            // The second look found it and took it: that is the free the first one only claimed.
+            Some(remote::PathSaid::Gone { bytes }) => {
                 let line = format!("removed from {host} on the second look: {why}");
                 report.acts.push(Act {
                     owner: owner.clone(),
@@ -1031,23 +1032,26 @@ fn remove_remote(
                     checked_ms: Some(now),
                     ..row
                 })?;
-                continue;
+            }
+            // Silence or a refusal is the same answer: the host has nothing at that path, and
+            // nothing was freed of it.
+            _ => {
+                let why = format!(
+                    "the host has nothing at {}, so nothing was freed of it",
+                    row.handle
+                );
+                if row.why.as_deref() != Some(why.as_str()) {
+                    report.kept.push(format!("{owner} on {host}: {why}"));
+                    journal(store, ops, &owner, &row, ReapAct::Keep, &why, now)?;
+                }
+                store.put_holding(&HoldingRow {
+                    why: Some(why),
+                    checked_ms: Some(now),
+                    attempts: row.attempts + 1,
+                    ..row
+                })?;
             }
         }
-        let why = format!(
-            "the host has nothing at {}, so nothing was freed of it",
-            row.handle
-        );
-        if row.why.as_deref() != Some(why.as_str()) {
-            report.kept.push(format!("{owner} on {host}: {why}"));
-            journal(store, ops, &owner, &row, ReapAct::Keep, &why, now)?;
-        }
-        store.put_holding(&HoldingRow {
-            why: Some(why),
-            checked_ms: Some(now),
-            attempts: row.attempts + 1,
-            ..row
-        })?;
     }
     Ok(left)
 }
