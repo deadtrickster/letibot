@@ -79,6 +79,24 @@
 //! * `GET /v1/sessions/{model}/modes` answers `{modes: [{mode, about}], current}`: the three
 //!   points a chat has words for, and where this session stands among them.
 //!
+//! A chat may also look sideways at what the session is running and at what its person is tracking,
+//! both owner-only and both read from the daemon's own answers rather than a second source:
+//!
+//! * `GET /v1/sessions/{model}/children` answers `{children: [{id, title, state, model,
+//!   started_ms, last_message_preview}]}`: the subagents this session spawned, by the subagent
+//!   pane's own rule for who is whose child. `state` is `running`, `done`, `stopped mid-turn`,
+//!   `idle` or `stopped`.
+//! * `GET /v1/sessions/{model}/children/{child}/transcript?limit=&before=&reasoning=1` answers
+//!   `{child, rows, total, dropped, next_before, open_cards?}`: a read-only page of that child's
+//!   rows, newest `limit` below `before`, each row `{i, ts, kind, text|block|calls}`. `next_before`
+//!   is the cursor for the page one row older, `null` at the top. 404 `no_child` for a session that
+//!   is not this one's to read.
+//! * `GET /v1/sessions/{model}/todos` answers `{todos: [{content, status, by, needs}]}`, and
+//!   `POST` / `PATCH` it with `{"content","status"}` adds or moves the person's OWN row. Both
+//!   writes answer 202 `{"accepted":true,…}` because the frame is queued and `GET` is where it is
+//!   read back; a row another author wrote is 403 `not_yours`, one the board does not hold is 404
+//!   `no_row`, and a row said twice is 409 `already_there`.
+//!
 //! `POST /v1/sessions {"folder","host","model"?,"mode"?,"prompt"?}` is owner-only too: it opens a
 //! NEW session for the chat through the chain `leticode_start` runs, in a folder `GET /v1/folders`
 //! lists and on a host `GET /v1/hosts` lists, turns `/remote-control on`, and answers `201` with
@@ -110,15 +128,18 @@ use crate::head::SlashSaid;
 use crate::tools::{CHAT_HEAD_VERBS, CHAT_VERBS};
 use letibot_sessionlog::client::{HeadClient, Inbound, pump};
 use letibot_sessionlog::event::{
-    Decider, DecisionOption, Envelope, OptionKind, SessionEvent, SubagentAsk, display_target,
+    Decider, DecisionOption, Envelope, OptionKind, SessionEvent, SubagentAsk, TodoBy, TodoEntry,
+    TodoStatus, display_target,
 };
 use letibot_sessionlog::protocol::{
     Ack, Caps, FEATURE_QUEUE_PROMPT, PeekShape, PromptDelivery, QUEUE_READ_SINCE,
     REJECT_HELD_ELSEWHERE, REJECT_NOT_IN_STORE, ServerFrame,
 };
 use letibot_sessionlog::question::QuestionAnswer;
-use letibot_sessionlog::registry::SessionBrief;
-use letibot_sessionlog::view::{CallState, OpenDecision, OpenSecretAsk, Snapshot, TurnState};
+use letibot_sessionlog::registry::{SessionBrief, StoredEnd};
+use letibot_sessionlog::view::{
+    CallState, OpenDecision, OpenSecretAsk, Snapshot, SnapshotItem, TurnState,
+};
 use letibot_tokencore::store::{RowJson, StoreError, StoredSession};
 use letibot_transcript::{ToolCall, ToolEditExcerpt, ToolOutcome, TranscriptItem, UserPart};
 use notices::{Notice, notice_block, notice_of};
@@ -164,6 +185,26 @@ pub const SESSION_HISTORY_TAIL: &str = "history";
 /// screenful above a composer is the unit; the ceiling bounds one store read and one response.
 pub const HISTORY_LIMIT_DEFAULT: u32 = 50;
 pub const HISTORY_LIMIT_MAX: u32 = 200;
+/// P18: the children list, and one child's page hung under it: `children/<child id>/transcript`.
+pub const SESSION_CHILDREN_TAIL: &str = "children";
+pub const CHILD_TRANSCRIPT_TAIL: &str = "transcript";
+/// P19: the session's todo board, read and written by the person who owns the session.
+pub const SESSION_TODOS_TAIL: &str = "todos";
+
+/// How many rows one page of a child's conversation carries when the caller names no `limit`, and
+/// the most it may ask for: a child that ran an hour has thousands of rows, and this server holds
+/// the daemon's whole read in memory to cut the page from it.
+pub const CHILD_PAGE_DEFAULT: usize = 50;
+pub const CHILD_PAGE_MAX: usize = 200;
+/// How much text one row of a child's page carries. A tool call's own output is bounded by
+/// [`TOOL_OUTPUT_LIMIT`]; this is the bound on the words around it.
+pub const CHILD_TEXT_LIMIT: usize = 4000;
+/// How much of a child's last answer the list keeps: the pane's subtitle is one line.
+pub const CHILD_PREVIEW_CHARS: usize = 200;
+
+/// How long the board routes wait for the daemon's answer to a read or a write. Both are answered
+/// off the queue, so this is a round trip and not a person's pause.
+pub const BOARD_PATIENCE: Duration = Duration::from_secs(10);
 
 pub mod notices;
 pub mod pair;
@@ -833,6 +874,9 @@ pub fn write_state_file(
 
 /// One attached head and the snapshot the attach answered with.
 struct Live {
+    /// The session this head is in. The daemon answers a board read for the connection's own
+    /// session and names it back, which is the only check that it is the one that was asked for.
+    session: String,
     client: HeadClient,
     rx: Receiver<Inbound>,
     open: Vec<OpenDecision>,
@@ -903,6 +947,7 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
         .spawn(move || pump(reader, tx))
         .map_err(|e| format!("no thread to read {session}'s frames: {e}"))?;
     Ok(Live {
+        session: session.to_string(),
         client,
         rx,
         open,
@@ -2681,6 +2726,28 @@ fn handle(stream: &mut TcpStream, server: &Server) {
     if let Some((model, id)) = session_queue_id_path(path) {
         return match req.method.as_str() {
             "DELETE" => queue_withdraw_route(stream, server, model, id),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
+    }
+    // The children routes and the board sit behind the same owner gate: a chat sees the subagents
+    // the session it addresses spawned, and the board its person keeps.
+    if let Some((model, deep)) = session_deep_path(path) {
+        let model = decode_segment(model);
+        return match (req.method.as_str(), deep) {
+            ("GET", Deep::Children) => session_children_route(stream, server, &model),
+            ("GET", Deep::Child(child)) => child_transcript_route(
+                stream,
+                server,
+                &model,
+                &decode_segment(child),
+                &req.path,
+                &label,
+            ),
+            ("GET", Deep::Todos) => board_read_route(stream, server, &model, &label),
+            ("POST", Deep::Todos) => board_add_row_route(stream, server, &model, &label, &req.body),
+            ("PATCH", Deep::Todos) => {
+                board_move_row_route(stream, server, &model, &label, &req.body)
+            }
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
@@ -5209,6 +5276,725 @@ fn spilled_bytes(row: &Exposed, hash: &str) -> Option<Vec<u8>> {
     let store = DirStore::new(root.join(project), None)
         .with_legacy(root.join(content_hash(row.session_id.as_bytes())));
     letibot_tools::SpillStore::get(&store, hash, None).ok()
+}
+
+// ---------------------------------------------------------------------------
+// P18/P19: a chat's window on a session's children and on its todo board.
+// ---------------------------------------------------------------------------
+
+/// What a path under `/v1/sessions/` asks for beyond the routes above it. A model id, a child id
+/// and each tail are one segment, so anything deeper is no route here.
+enum Deep<'a> {
+    Children,
+    Child(&'a str),
+    Todos,
+}
+
+/// `PATH_SESSIONS/<model id>/…` for the children routes and the board. The two-segment tail is
+/// `children/<child id>/transcript`; a child id is one segment.
+fn session_deep_path(path: &str) -> Option<(&str, Deep<'_>)> {
+    let rest = path.strip_prefix(PATH_SESSIONS)?.strip_prefix('/')?;
+    let (model, tail) = rest.split_once('/')?;
+    if model.is_empty() || model.contains('/') {
+        return None;
+    }
+    if tail == SESSION_CHILDREN_TAIL {
+        return Some((model, Deep::Children));
+    }
+    if tail == SESSION_TODOS_TAIL {
+        return Some((model, Deep::Todos));
+    }
+    // `children/<child id>/transcript`: the child id is the one segment between the two.
+    let rest = tail
+        .strip_prefix(SESSION_CHILDREN_TAIL)?
+        .strip_prefix('/')?;
+    let (child, last) = rest.rsplit_once('/')?;
+    if last == CHILD_TRANSCRIPT_TAIL && !child.is_empty() && !child.contains('/') {
+        return Some((model, Deep::Child(child)));
+    }
+    None
+}
+
+/// The daemon's own session list for the session a chat addressed: the same `Hello` the TUI's
+/// subagent pane folds, so a chat and a head cannot disagree about who is whose child. A session
+/// the store holds and no daemon answers for has no list to read.
+fn session_briefs(model: &str, row: &Target) -> Result<Vec<SessionBrief>, (u16, String)> {
+    let socket = row.socket.as_ref().ok_or_else(|| {
+        (
+            502u16,
+            format!("`{model}` has no daemon standing, so its children cannot be read"),
+        )
+    })?;
+    probe_session(socket, &row.session_id)
+        .map(|(briefs, _)| briefs)
+        .map_err(|why| (502, why))
+}
+
+/// `GET /v1/sessions/{model}/children`: the subagents this session spawned, as the subagent pane
+/// lists them - the pane's own `is_child_of` rule over the same list it folds, so a fork, a
+/// shadow and a queue review are not children here either.
+fn session_children_route(stream: &mut TcpStream, server: &Server, model: &str) {
+    let row = match target(server, model) {
+        Ok(row) => row,
+        Err((status, why)) => return api_error(stream, status, "no_session", &why),
+    };
+    let briefs = match session_briefs(model, &row) {
+        Ok(briefs) => briefs,
+        Err((status, why)) => return api_error(stream, status, "no_daemon", &why),
+    };
+    let children: Vec<Value> = briefs
+        .iter()
+        .filter(|b| b.is_child_of(&row.session_id))
+        .map(child_json)
+        .collect();
+    crate::browser::http::json(stream, 200, None, &json!({ "children": children }));
+}
+
+/// One child as the pane's row reads it: the name it draws (the short id until it is titled), the
+/// state its mark is made of, what answers it, when it started, and the line the pane's subtitle
+/// is - the first line of its last answer, empty while it has said none.
+fn child_json(b: &SessionBrief) -> Value {
+    let title = if b.title.trim().is_empty() {
+        letibot_sessionlog::registry::short_id(&b.session_id)
+    } else {
+        b.title.clone()
+    };
+    let preview = match &b.stored_end {
+        Some(StoredEnd::Answered { first_line }) if !b.status.running => {
+            bound_chars(first_line, CHILD_PREVIEW_CHARS).0
+        }
+        _ => String::new(),
+    };
+    json!({
+        "id": b.session_id,
+        "title": title,
+        "state": child_state(b),
+        "model": if b.status.model.is_empty() {
+            b.wiring.model.clone()
+        } else {
+            b.status.model.clone()
+        },
+        "started_ms": b.created_ms,
+        "last_message_preview": preview,
+    })
+}
+
+/// The state word, by the pane's own rule: a turn generating now is `running`, a stored
+/// conversation that ends on its answer is `done`, one cut mid-turn and not live is
+/// `stopped mid-turn`. Where the pane leaves the mark blank this says what the blank means, in the
+/// two words `GET /v1/sessions` already uses for the same pair of facts.
+fn child_state(b: &SessionBrief) -> &'static str {
+    if b.status.running {
+        return "running";
+    }
+    match (&b.stored_end, b.live) {
+        (Some(StoredEnd::Answered { .. }), _) => "done",
+        (_, true) => "idle",
+        (Some(StoredEnd::MidTurn), false) => "stopped mid-turn",
+        (None, false) => "stopped",
+    }
+}
+
+/// `GET /v1/sessions/{model}/children/{child}/transcript?limit=&before=&reasoning=1`: a read-only
+/// page of one child's rows. The rows come from the daemon's own read (`Peek` with
+/// [`PeekShape::Rows`], which answers a child this daemon holds from its hub and one it does not
+/// from the store), so a chat reads the same rows a head's pane draws.
+fn child_transcript_route(
+    stream: &mut TcpStream,
+    server: &Server,
+    model: &str,
+    child: &str,
+    path: &str,
+    label: &str,
+) {
+    let row = match target(server, model) {
+        Ok(row) => row,
+        Err((status, why)) => return api_error(stream, status, "no_session", &why),
+    };
+    let briefs = match session_briefs(model, &row) {
+        Ok(briefs) => briefs,
+        Err((status, why)) => return api_error(stream, status, "no_daemon", &why),
+    };
+    if !briefs
+        .iter()
+        .any(|b| b.session_id == child && b.is_child_of(&row.session_id))
+    {
+        return api_error(
+            stream,
+            404,
+            "no_child",
+            &format!(
+                "`{child}` is not a child of `{model}`; `GET /v1/sessions/{model}/children` lists \
+                 the ones this session may read"
+            ),
+        );
+    }
+    let Some(socket) = row.socket else {
+        return api_error(
+            stream,
+            502,
+            "no_daemon",
+            &format!("`{model}` has no daemon standing, so its children cannot be read"),
+        );
+    };
+    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let mut live = match attach_live(&socket, &row.session_id, &identity) {
+        Ok(live) => live,
+        Err(why) => return api_error(stream, 502, "no_daemon", &why),
+    };
+    let snap = match read_rows(&mut live, child) {
+        Ok(snap) => snap,
+        Err(why) => {
+            live.detach();
+            return api_error(stream, 502, "no_daemon", &why);
+        }
+    };
+    live.detach();
+    let page = child_page(
+        child,
+        &snap,
+        query_usize(path, "before"),
+        query_usize(path, "limit")
+            .unwrap_or(CHILD_PAGE_DEFAULT)
+            .clamp(1, CHILD_PAGE_MAX),
+        query_flag(path, "reasoning"),
+        &server.seat_names,
+    );
+    crate::browser::http::json(stream, 200, None, &page);
+}
+
+/// One page of a child's conversation, newest `limit` rows below `before`, in transcript order.
+/// Each row is rendered the way the completion stream renders it: the model's words as text and a
+/// call as one [`tool_block`] fence, with the arguments the assistant's row carries and the size
+/// the seam names. `next_before` is the cursor: ask with it and the next page ends one row older.
+fn child_page(
+    child: &str,
+    snap: &Snapshot,
+    before: Option<usize>,
+    limit: usize,
+    reasoning: bool,
+    names: &SeatNames,
+) -> Value {
+    let total = snap.items.len();
+    let end = before.unwrap_or(total).min(total);
+    let start = end.saturating_sub(limit);
+    // The arguments live on the assistant's row and nowhere else, so they are collected over the
+    // whole conversation: a page that opens on a tool result still says what was called with.
+    let mut facts: HashMap<String, ToolFacts> = HashMap::new();
+    for item in &snap.items {
+        if let Some(TranscriptItem::Assistant { tool_calls, .. }) = &item.item {
+            for call in tool_calls {
+                facts.entry(call.id.clone()).or_default().args = call.arguments.clone();
+            }
+        }
+    }
+    let rows: Vec<Value> = snap
+        .items
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(end - start)
+        .filter_map(|(i, item)| child_row_json(i as u64, item, snap, &facts, reasoning))
+        .collect();
+    let mut out = json!({
+        "child": child,
+        "rows": rows,
+        "total": total,
+        "dropped": snap.items_dropped,
+        "next_before": if start > 0 { json!(start) } else { Value::Null },
+    });
+    // A live child's cards are its own to answer and belong beside the rows that wait on them; a
+    // stored one has none, and an empty list would read as a fact it is not.
+    let cards = dock_cards(names, child, &snap.open_decisions, &snap.open_secrets);
+    if !cards.is_empty() {
+        out["open_cards"] = Value::Array(cards);
+    }
+    out
+}
+
+/// One row of a child's page, in the completion stream's shapes. What the stream does not render
+/// (a system row, an offer, a segment mark) is not a row here either. `i` is the row's place in
+/// the transcript, so a skipped kind is a hole the cursor walks over, never a renumbering.
+fn child_row_json(
+    i: u64,
+    item: &SnapshotItem,
+    snap: &Snapshot,
+    facts: &HashMap<String, ToolFacts>,
+    reasoning: bool,
+) -> Option<Value> {
+    let mut row = match item.item.as_ref()? {
+        TranscriptItem::User { parts, speaker } => json!({
+            "kind": "user",
+            "speaker": speaker.as_str(),
+            "text": bound_chars(&parts_text(parts), CHILD_TEXT_LIMIT).0,
+        }),
+        TranscriptItem::Notice { kind, text, .. } => json!({
+            "kind": "notice",
+            "of": match kind {
+                letibot_transcript::NoticeKind::Monitor => "monitor",
+            },
+            "text": bound_chars(text, CHILD_TEXT_LIMIT).0,
+        }),
+        TranscriptItem::Reasoning { text, .. } if reasoning => json!({
+            "kind": "reasoning",
+            "text": bound_chars(text, CHILD_TEXT_LIMIT).0,
+        }),
+        TranscriptItem::Assistant {
+            text,
+            tool_calls,
+            truncated,
+        } => {
+            let mut row = json!({
+                "kind": "assistant",
+                "text": bound_chars(text, CHILD_TEXT_LIMIT).0,
+                "truncated": truncated,
+            });
+            if !tool_calls.is_empty() {
+                row["calls"] = Value::Array(
+                    tool_calls
+                        .iter()
+                        .map(|c| json!({ "id": c.id, "name": c.name }))
+                        .collect(),
+                );
+            }
+            row
+        }
+        TranscriptItem::ToolResult {
+            call_id,
+            name,
+            outcome,
+            payload,
+            edits,
+            ..
+        } => {
+            let facts = call_facts(call_id, payload, facts);
+            json!({
+                "kind": "tool",
+                "call_id": call_id,
+                // The same builder the live stream and the history replay go through: a child's
+                // call cannot draw differently from the parent's own.
+                "block": tool_fence(
+                    call_id,
+                    name,
+                    &call_target(snap, call_id),
+                    outcome,
+                    payload,
+                    edits,
+                    &facts,
+                )
+                .0,
+            })
+        }
+        _ => return None,
+    };
+    row["i"] = json!(i);
+    // Zero is *no clock on this row*, the same rule `rows::row` follows: a wall clock of 1970 is a
+    // lie a chat would draw as a time.
+    if item.ts > 0 {
+        row["ts"] = json!(item.ts);
+    }
+    Some(row)
+}
+
+/// What one call's fence needs beyond its row: the arguments from the assistant's row, and - for
+/// a result that spilled and whose row is a seam of it - the size the seam names and its locator.
+/// The seam is read by `stored_facts`, the same reading the history replay makes of the same row.
+fn call_facts(call_id: &str, payload: &str, facts: &HashMap<String, ToolFacts>) -> ToolFacts {
+    let mut facts = facts.get(call_id).cloned().unwrap_or_default();
+    if facts.full_bytes.is_none() {
+        let seam = stored_facts("", payload);
+        facts.full_bytes = seam.full_bytes;
+        facts.spill = seam.spill;
+    }
+    facts
+}
+
+/// The text of a user row: its text parts, joined. A picture is not text and is not handed over
+/// here - the row's `text` is what a reader of the conversation asked for.
+fn parts_text(parts: &[UserPart]) -> String {
+    parts
+        .iter()
+        .filter_map(|p| match p {
+            UserPart::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// One `?key=value` of the request's own query, as a number when it is one.
+fn query_usize(path: &str, key: &str) -> Option<usize> {
+    query_param(path, key).and_then(|v| v.trim().parse().ok())
+}
+
+/// Whether `?key` is on the query at all, or on it with a truthy value: a chat sends
+/// `?reasoning=1`, a person typing the URL may send it bare.
+fn query_flag(path: &str, key: &str) -> bool {
+    match query_param(path, key) {
+        None => false,
+        Some(v) => matches!(v.trim(), "" | "1" | "true"),
+    }
+}
+
+/// `GET /v1/sessions/{model}/todos`: the session's board as its pane draws it - the daemon's own
+/// bootstrap read (`ListTodos`), the same one Ctrl-T takes, and the same words for state and
+/// author.
+fn board_read_route(stream: &mut TcpStream, server: &Server, model: &str, label: &str) {
+    let mut live = match open_board_session(stream, server, model, label) {
+        Some(live) => live,
+        None => return,
+    };
+    let answer = read_board(&mut live);
+    live.detach();
+    match answer {
+        Ok(rows) => {
+            let todos: Vec<Value> = rows.iter().map(board_row_json).collect();
+            crate::browser::http::json(stream, 200, None, &json!({ "todos": todos }));
+        }
+        Err(why) => api_error(stream, 502, "no_daemon", &why),
+    }
+}
+
+/// One board row as the pane reads it. `when` - a head's own timer on a row - is not carried: a
+/// chat acts on a row's words and state, and `needs` is the edge that means something to it.
+fn board_row_json(e: &TodoEntry) -> Value {
+    json!({
+        "content": e.content,
+        "status": e.status,
+        "by": e.by,
+        "needs": e.needs,
+    })
+}
+
+/// `POST /v1/sessions/{model}/todos {"content","status"?}`: the person's own row on the session's
+/// board. `SetOperatorTodos` replaces the operator's half wholesale - the frame the TUI's board
+/// sends - so the rows already there are read first and handed back with the new one appended.
+fn board_add_row_route(
+    stream: &mut TcpStream,
+    server: &Server,
+    model: &str,
+    label: &str,
+    body: &[u8],
+) {
+    let v = match json_body(body) {
+        Ok(v) => v,
+        Err(why) => return openai_error(stream, 400, &why),
+    };
+    let content = match row_words(&v) {
+        Ok(content) => content,
+        Err(why) => return api_error(stream, 400, "no_content", &why),
+    };
+    let status = match row_status(&v) {
+        Ok(status) => status,
+        Err(why) => return api_error(stream, 400, "bad_status", &why),
+    };
+    let mut live = match open_board_session(stream, server, model, label) {
+        Some(live) => live,
+        None => return,
+    };
+    let answer = add_operator_row(&mut live, content.clone(), status);
+    live.detach();
+    match answer {
+        Ok(()) => accepted_row(stream, &content, status),
+        Err((status, code, why)) => api_error(stream, status, &code, &why),
+    }
+}
+
+/// `PATCH /v1/sessions/{model}/todos {"content","status"}`: the state of the person's own row.
+/// A row another author wrote is not this door's to move: the daemon has a separate half of the
+/// frame for that (`moved`), and the TUI is where a person moves a model's row.
+fn board_move_row_route(
+    stream: &mut TcpStream,
+    server: &Server,
+    model: &str,
+    label: &str,
+    body: &[u8],
+) {
+    let v = match json_body(body) {
+        Ok(v) => v,
+        Err(why) => return openai_error(stream, 400, &why),
+    };
+    let content = match row_words(&v) {
+        Ok(content) => content,
+        Err(why) => return api_error(stream, 400, "no_content", &why),
+    };
+    let status = match row_status(&v) {
+        Ok(status) => status,
+        Err(why) => return api_error(stream, 400, "bad_status", &why),
+    };
+    let mut live = match open_board_session(stream, server, model, label) {
+        Some(live) => live,
+        None => return,
+    };
+    let answer = move_operator_row(&mut live, &content, status);
+    live.detach();
+    match answer {
+        Ok(()) => accepted_row(stream, &content, status),
+        Err((status, code, why)) => api_error(stream, status, &code, &why),
+    }
+}
+
+/// The row went: `202`, because the frame is queued behind whatever the session is doing, and
+/// `GET …/todos` is where it is read back. Echoing the row is the answer's whole content.
+fn accepted_row(stream: &mut TcpStream, content: &str, status: TodoStatus) {
+    crate::browser::http::json(
+        stream,
+        202,
+        None,
+        &json!({
+            "accepted": true,
+            "content": content,
+            "status": status,
+            "by": "operator",
+        }),
+    );
+}
+
+/// The new row on the operator's half, and the half written back whole.
+fn add_operator_row(
+    live: &mut Live,
+    content: String,
+    status: TodoStatus,
+) -> Result<(), (u16, String, String)> {
+    let rows = read_board(live).map_err(|why| (502, "no_daemon".into(), why))?;
+    if rows.iter().any(|e| e.content == content) {
+        return Err((
+            409,
+            "already_there".into(),
+            "the board already holds a row with those exact words: its words are its key, so one \
+             row cannot be said twice"
+                .into(),
+        ));
+    }
+    let mut items: Vec<TodoEntry> = rows
+        .into_iter()
+        .filter(|e| e.by == TodoBy::Operator)
+        .collect();
+    items.push(TodoEntry {
+        content,
+        status,
+        by: TodoBy::Operator,
+        when: None,
+        needs: Vec::new(),
+    });
+    write_board(live, items)
+}
+
+/// The state moved on the one row with those words, when the person wrote it.
+fn move_operator_row(
+    live: &mut Live,
+    content: &str,
+    status: TodoStatus,
+) -> Result<(), (u16, String, String)> {
+    let rows = read_board(live).map_err(|why| (502, "no_daemon".into(), why))?;
+    let author = match rows.iter().find(|e| e.content == content) {
+        Some(row) => row.by.clone(),
+        None => {
+            return Err((
+                404,
+                "no_row".into(),
+                "the board holds no row with those exact words: `GET …/todos` lists the ones it \
+                 does"
+                    .into(),
+            ));
+        }
+    };
+    if author != TodoBy::Operator {
+        return Err((
+            403,
+            "not_yours".into(),
+            format!(
+                "that row was written by `{}`: only a row `by: \"operator\"` is moved from here",
+                author_word(&author)
+            ),
+        ));
+    }
+    let mut items: Vec<TodoEntry> = rows
+        .into_iter()
+        .filter(|e| e.by == TodoBy::Operator)
+        .collect();
+    for row in &mut items {
+        if row.content == content {
+            row.status = status;
+        }
+    }
+    write_board(live, items)
+}
+
+/// Attach to the session a chat addressed, for a route that reads or writes its board: the same
+/// `target` gate the status routes stand behind. `None` means the answer is already on the wire.
+fn open_board_session(
+    stream: &mut TcpStream,
+    server: &Server,
+    model: &str,
+    label: &str,
+) -> Option<Live> {
+    let row = match target(server, model) {
+        Ok(row) => row,
+        Err((status, why)) => {
+            api_error(stream, status, "no_session", &why);
+            return None;
+        }
+    };
+    let Some(socket) = row.socket else {
+        api_error(
+            stream,
+            502,
+            "no_daemon",
+            &format!("`{model}` has no daemon standing, so its board cannot be read"),
+        );
+        return None;
+    };
+    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    match attach_live(&socket, &row.session_id, &identity) {
+        Ok(live) => Some(live),
+        Err(why) => {
+            api_error(stream, 502, "no_daemon", &why);
+            None
+        }
+    }
+}
+
+/// The board as `ListTodos` answers it. The daemon answers for the connection's own session and
+/// names it back, which is the only check that this is the board that was asked for.
+fn read_board(live: &mut Live) -> Result<Vec<TodoEntry>, String> {
+    live.client
+        .list_todos()
+        .map_err(|e| format!("asking for the board: {e}"))?;
+    let until = Instant::now() + BOARD_PATIENCE;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(format!(
+                "the daemon did not answer the board read in {BOARD_PATIENCE:?}"
+            ));
+        }
+        match live.rx.recv_timeout(left) {
+            Ok(Inbound::Frame(ServerFrame::Todos {
+                session_id, todos, ..
+            })) if session_id == live.session => return Ok(todos),
+            Ok(Inbound::Frame(ServerFrame::Rejected { reason, .. })) => {
+                return Err(format!("the daemon refused the board read: {reason}"));
+            }
+            Ok(_) => continue,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err("the daemon went away mid-read".into());
+            }
+        }
+    }
+}
+
+/// Hand the operator's half of the board to the daemon and wait for its answer to THIS frame. The
+/// row is queued, not applied: `202` is the honest code, and `GET …/todos` reads it back.
+fn write_board(live: &mut Live, items: Vec<TodoEntry>) -> Result<(), (u16, String, String)> {
+    let req = live
+        .client
+        .set_operator_todos(0, items, Vec::new())
+        .map_err(|e| {
+            (
+                502,
+                "no_daemon".to_string(),
+                format!("sending the row: {e}"),
+            )
+        })?;
+    let until = Instant::now() + BOARD_PATIENCE;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err((
+                504,
+                "no_answer".to_string(),
+                format!(
+                    "the session did not answer the board write within {BOARD_PATIENCE:?}; the \
+                     frame was sent once and may still apply"
+                ),
+            ));
+        }
+        match live.rx.recv_timeout(left) {
+            Ok(Inbound::Frame(ServerFrame::Accepted {
+                client_request_id, ..
+            })) if client_request_id == req => return Ok(()),
+            Ok(Inbound::Frame(ServerFrame::Rejected {
+                client_request_id,
+                reason,
+                ..
+            })) if client_request_id == req => {
+                return Err((
+                    502,
+                    "refused".to_string(),
+                    format!("the daemon refused the row: {reason}"),
+                ));
+            }
+            Ok(_) => continue,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err((
+                    502,
+                    "no_daemon".to_string(),
+                    "the daemon went away mid-write".into(),
+                ));
+            }
+        }
+    }
+}
+
+/// The row's words: required, trimmed, and inside the board's own bound. Its own sentence says
+/// which of the three it failed, because a chat reads the message and not the code.
+fn row_words(v: &Value) -> Result<String, String> {
+    let raw = match v.get("content") {
+        Some(Value::String(text)) => text,
+        Some(_) => return Err("`content` is a string of the row's words".into()),
+        None => return Err("the body names no `content`: a row is its words".into()),
+    };
+    let text = raw.trim();
+    if text.is_empty() {
+        return Err("`content` is empty: a row of no words is no row".into());
+    }
+    if text.len() > letibot_sessionlog::event::TODO_ROW_MAX_BYTES {
+        return Err(format!(
+            "`content` is {} bytes; the board keeps a row of at most {}",
+            text.len(),
+            letibot_sessionlog::event::TODO_ROW_MAX_BYTES
+        ));
+    }
+    Ok(text.to_string())
+}
+
+/// The status the body asked for, or the sentence naming the five words the board keeps.
+fn row_status(v: &Value) -> Result<TodoStatus, String> {
+    match v.get("status") {
+        None | Some(Value::Null) => Ok(TodoStatus::Pending),
+        Some(Value::String(word)) => parse_status(word),
+        Some(_) => {
+            Err("`status` is a word: pending, in_progress, completed, postponed, cancelled".into())
+        }
+    }
+}
+
+fn parse_status(word: &str) -> Result<TodoStatus, String> {
+    let status = match word.trim() {
+        "pending" => TodoStatus::Pending,
+        "in_progress" => TodoStatus::InProgress,
+        "completed" => TodoStatus::Completed,
+        "postponed" => TodoStatus::Postponed,
+        "cancelled" => TodoStatus::Cancelled,
+        _ => {
+            return Err(format!(
+                "`{word}` is not a state the board keeps: pending, in_progress, completed, \
+                 postponed, cancelled"
+            ));
+        }
+    };
+    Ok(status)
+}
+
+/// Who wrote a row, in the words the answer uses: `by` is the wire's own word for the author.
+fn author_word(by: &TodoBy) -> String {
+    serde_json::to_value(by)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_else(|| "someone else".to_string())
 }
 
 /// The cards a LibreChat dock may show and answer (R693): this session's own and the board

@@ -363,6 +363,78 @@ differ on that one axis, so `automode` - which asks for every write - reads as `
 `automode-edits` as `writes-allowed`. `current` is the session's own recorded point, or its
 project's, which is where the daemon opened it when nobody moved it.
 
+### `GET /v1/sessions/{model}/children` and `GET …/children/{child}/transcript`
+
+Owner-only, and addressed by the same `{model}` a chat completes against. A chat that watches a
+session usually wants what that session is *running* rather than what it is saying: the subagents it
+spawned, and one of their conversations.
+
+```json
+{"children":[{"id":"s-1797…","title":"fix the fence","state":"running","model":"glm/glm-5.4",
+  "started_ms":1797947423000,"last_message_preview":""}]}
+```
+
+The list is the daemon's own session list filtered by the rule the TUI's subagent pane folds with
+(`SessionBrief::is_child_of`), so a chat and a head cannot disagree about who is whose child: a
+fork, a shadow and a queue review are not children here either. `title` is the session's title, or
+its short id while it has none. `state` is `running` while a turn generates, `done` when its stored
+conversation ends on an answer, `stopped mid-turn` when it was cut and no daemon holds it, `idle`
+when a daemon holds it and nothing runs, and `stopped` when the store holds it and nothing answers
+for it. `last_message_preview` is the first line of its last answer, bounded to 200 characters, and
+empty while it has said none. A session the store holds with no daemon standing is `502`
+`no_daemon`: there is no list to read.
+
+`…/children/{child}/transcript` is read-only - a chat never prompts a subagent - and answers one
+page of the child's rows:
+
+```json
+{"child":"s-1797…","total":14,"dropped":0,"next_before":4,
+ "rows":[
+   {"i":4,"kind":"user","speaker":"operator","text":"fix the fence","ts":1797947401000},
+   {"i":6,"kind":"assistant","text":"Reading it now.","truncated":false,
+    "calls":[{"id":"call_…","name":"read"}]},
+   {"i":7,"kind":"tool","call_id":"call_…","block":"<the letibot-tool fence, version 2>"}]}
+```
+
+`?limit=` is how many rows (default 50, at most 200) and `?before=` the ordinal to stop at: a page
+is the newest `limit` rows below `before`, kept in transcript order, and `next_before` is the
+ordinal to ask with for the page one row older - `null` when the page reaches the top. `total` is
+every row the read handed over and `dropped` the ones its view no longer carries. `i` is the row's
+place in the transcript, so a kind the page does not draw - a system row, an offer, a segment mark,
+and reasoning unless `?reasoning=1` - is a hole the cursor walks over, never a renumbering. A tool
+row's `block` is the same version 2 fence [the completion stream](#the-tool-fence) sends, so it is a
+preview; `open_cards`, when the child has any, is the dock list `GET /v1/cards` answers for it. A
+`{child}` that is not this session's child is `404 no_child`, and the rows come from the daemon's
+own read (`Peek` with `PeekShape::Rows`), which answers a child this daemon holds from its hub and
+one it does not from the store.
+
+### `GET`, `POST` and `PATCH /v1/sessions/{model}/todos`
+
+The session's todo board - the rows its own board pane draws - read, and written where the person
+writes. Owner-only.
+
+```json
+{"todos":[{"content":"land the fence - one row per call","status":"in_progress","by":"model",
+  "needs":[{"kind":"row","content":"write the goldens"}]}]}
+```
+
+The read is the daemon's own bootstrap read (`ListTodos`), so the words are the wire's and nothing
+is added: `status` is `pending`, `in_progress`, `completed`, `postponed` or `cancelled`, and `by` is
+`model`, `operator`, `queue`, `Parent <id>` or `Peer <handle>`. `needs` is the row's edges as the
+daemon holds them. `when` - a head's own timer on a row - is not carried: a chat acts on a row's
+words and state.
+
+`POST` with `{"content":"…","status"?:"…"}` adds a row; `PATCH` with `{"content":"…",
+"status":"…"}` moves the state of the one row with exactly those words. Both answer
+`202 {"accepted":true,"content":"…","status":"…","by":"operator"}`: the frame is queued behind
+whatever the session is doing, and `GET …/todos` is where it is read back. A row written from here
+is the person's own (`by: "operator"`), which is also the only kind these doors move: a row
+`by: "model"` is `403 not_yours`, because the daemon keeps a separate half of the frame for moving a
+model's row and the TUI is where a person uses it. Words the board does not hold are `404 no_row`,
+the same words said twice are `409 already_there` - a row's words are its key - a body with no
+`content`, an empty one or one over the board's 4 KiB is `400 no_content`, and a `status` outside
+the five words is `400 bad_status`.
+
 ### The tool fence
 
 Each tool call arrives in the assistant's content as a fenced JSON block (`letibot-tool`) followed

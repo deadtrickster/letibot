@@ -1,0 +1,2 @@
+HTTP/1.1 202
+{"accepted":true,"content":"Pin the card dock","status":"pending","by":"operator"}

@@ -84,6 +84,28 @@ Rules the set pins:
   sentence; a room no derivation would have written is `404` `unknown_chat_room`, a word `kind` does
   not name is `400` `invalid_kind`, and no coordinator at the socket is `503` `room_unreachable`.
   Reading moves no cursor: the room's `unread` does not fall because a chat looked.
+- `GET /v1/sessions/{model}/children` and
+  `GET /v1/sessions/{model}/children/{child}/transcript` are owner-only like those lists, and read
+  a session's subagents the way the TUI's subagent pane folds them - the same `is_child_of` rule
+  over the same session list, so a fork, a shadow and a queue review are not children here either.
+  A child is `{id, title, state, model, started_ms, last_message_preview}` and its `state` is one
+  of `running`, `done`, `stopped mid-turn`, `idle`, `stopped`. The transcript is one page of that
+  child's rows rendered the way the completion stream renders them - a call is the same
+  `letibot-tool` fence, from the one builder the stream and the history replay use - the newest
+  `limit` (50, at most 200) rows below `?before`, each with the `i` it has
+  in the transcript, so a kind the page does not draw is a hole the cursor walks over and never a
+  renumbering. `next_before` is the cursor that reads on and `dropped` how many rows of the
+  transcript the read no longer carries; `?reasoning=1` adds the thinking rows, which are left out
+  by default. A child of another session is `404` `no_child`, never somebody else's transcript.
+- `GET`, `POST` and `PATCH /v1/sessions/{model}/todos` are the board Ctrl-T draws, read and written
+  through the daemon's own two doors: the read answers every row with its `status`, the author `by`
+  and the `needs` it waits on; `POST {"content","status"?}` adds a row to the OPERATOR's half and
+  `PATCH {"content","status"}` moves the state of a row a chat wrote. Both writes are
+  `202 {"accepted":true,…}` - the row lands when the daemon takes it, and `GET` is how it is read
+  back. A row the model wrote is the model's: `403` `not_yours`. Words no row carries are not a row
+  and not an invitation to add one (`404` `no_row`); words the board already holds are `409`
+  `already_there`; no content is `400` `no_content` and a state outside the five words is `400`
+  `bad_status`. A daemon that takes the write and never answers for it is `504` `no_answer`.
 - A provider trouble published mid-turn rides the completion as one `letibot-notice` fence, on its
   own paragraph, and never ends the stream; it never reaches the model's next read. A limit park is
   what `status` answers as `notice` until its lift takes it down, and a name the ladder skipped is
@@ -180,6 +202,12 @@ Rules the set pins:
 | `status-200.json` | `GET /v1/sessions/{model}/status` for an owner on a live session with no turn running: `idle`, its model and point, and `ctx` zeros where nothing is measured yet. |
 | `status-stopped.json` | the same for a session the store exposes and no daemon answers with: `stopped`, and `ctx` all zeros. |
 | `modes-200.json` | `GET /v1/sessions/{model}/modes`: the three points narrowest first, each with what it lets through unasked, and `current`. |
+| `children-200.json` | `GET /v1/sessions/{model}/children` for an owner whose session spawned one child the daemon no longer holds: the pane's row for it, `state: "done"` because its last row is an answer. |
+| `child-transcript-200.json` | `GET /v1/sessions/{model}/children/{child}/transcript`: the child's four rows - the ask, the assistant's call, the `letibot-tool` fence, the answer - each with its `i`, and `next_before: null` because nothing is older. |
+| `child-transcript-404.json` | the same route with a child of ANOTHER session: `404` `no_child`, naming where the readable ones are listed. |
+| `todos-200.json` | `GET /v1/sessions/{model}/todos` for an owner: the model's row with the edge it waits on, and the operator's row under it. |
+| `todos-post-202.json` | `POST /v1/sessions/{model}/todos` with `{"content":"Pin the card dock"}`: accepted, the operator's, `pending` because the body said no state. |
+| `todos-patch-403-not-yours.json` | `PATCH` moving the state of the model's row: `not_yours`, and the row stands where the model left it. |
 | `completion-trouble.sse` | a completion with a provider stall published while it ran: the fence sits between two text deltas on its own paragraph; `finish_reason: "stop"` and `[DONE]` still close it. |
 | `tool-missing-spill-200.json` | `GET /v1/sessions/{model}/tool/{call_id}` on a call whose output spilled and whose spill file is gone: `full: false`, `spill` named, `output_bytes` the size the seam gives, and `output` what the row keeps. |
 | `tool-404-no-call.json` | the same route with a call id the session does not hold: `404` `no_call`, and it never says what the call held. |
@@ -225,7 +253,8 @@ Rules the set pins:
 | `<turn_id>` | the turn an interrupt stopped: the daemon's id for it. In a history item it is the transcript row that opened the turn (`<session>#t0#<seq>`): any string stable per turn replays it |
 | `<since_ms>` | how long a `letibot-notice` has been standing, in the fence and in a `status` body - a timer, never the same twice |
 | `<queue_id>` | a queued prompt's row id `h<head>-<n>`: the head's counter over this session's prompts, in the list, in `withdrawn`, and in the take-back's refusal sentence |
-| `<ts>` | a queue row's `ts` (the millisecond it joined the queue), or a room message's (when its line was said) |
+| `<ts>` | a queue row's `ts` (the millisecond it joined the queue), a room message's (when its line was said), or a child transcript row's (its wall clock, as the daemon wrote it) |
+| `<started_ms>` | a child row's `started_ms`: when that subagent was spawned |
 
 ## Regenerate
 

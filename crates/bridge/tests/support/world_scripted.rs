@@ -404,6 +404,9 @@ impl World {
             spill_inline,
         );
         if let Some(src) = letibot_harnessd::sessions::StoreSessions::open(&cfg) {
+            // The row source too, because that is what harnessd's `cli` sets: a `Peek` of a session
+            // the daemon is not holding answers from the store's ROWS, not only from the listing.
+            registry.set_row_source(src.clone());
             registry.set_source(src);
         }
         let daemon = Daemon::serve(registry.clone(), &socket).expect("the socket binds");
@@ -465,6 +468,7 @@ impl World {
             .create(self.session.clone(), "", Sessions::wiring(&cfg))
             .expect("a fresh registry takes the session");
         if let Some(src) = letibot_harnessd::sessions::StoreSessions::open(&cfg) {
+            registry.set_row_source(src.clone());
             registry.set_source(src);
         }
         let daemon = Daemon::serve(registry.clone(), &self.socket).expect("the socket binds");

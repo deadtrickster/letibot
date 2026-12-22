@@ -1,0 +1,2 @@
+HTTP/1.1 200
+{"children":[{"id":"s-head-child","title":"survey the tree","state":"done","model":"glm","started_ms":<started_ms>,"last_message_preview":"eleven crates, three seams."}]}

@@ -51,10 +51,14 @@ pub const TURN_ID: &str = "<turn_id>";
 pub const SINCE_MS: &str = "<since_ms>";
 /// A queued prompt's row id: `h<head>-<n>`, the head's counter over this session's prompts.
 pub const QUEUE_ID: &str = "<queue_id>";
-/// The moment a prompt joined the queue, or a room message was said, in milliseconds.
+/// The moment a prompt joined the queue, a room message was said, or a child's row was written,
+/// in milliseconds.
 pub const TS: &str = "<ts>";
 /// A transcript row's own creation time, in ms: every history item carries one (R714).
 pub const TS_MS: &str = "<ts>";
+/// A child's own start (P18): the daemon's clock at the moment it was spawned, which no two runs
+/// share.
+pub const STARTED_MS: &str = "<started_ms>";
 
 fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(DIR)
@@ -114,6 +118,13 @@ pub fn normalise(text: &str, v: &Volatile) -> String {
     // A notice fence inside a message's text is JSON escaped, so its `since_ms` is spelled `\"…\"`.
     for needle in ["\"since_ms\":", "\\\"since_ms\\\":"] {
         s = mask_runs(&s, needle, |c| c.is_ascii_digit(), SINCE_MS);
+    }
+    for (needle, placeholder) in [
+        ("\"started_ms\":", STARTED_MS),
+        // A row's clock inside a fence a message's text carries as an escaped string (P18).
+        ("\\\"ts\\\":", TS),
+    ] {
+        s = mask_runs(&s, needle, |c| c.is_ascii_digit(), placeholder);
     }
     s.replace(": keepalive\n\n", "")
 }

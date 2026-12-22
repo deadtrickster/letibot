@@ -1,0 +1,2 @@
+HTTP/1.1 404
+{"error":{"code":"no_child","message":"`s-head-foreign` is not a child of `…d-kid404@testbox`; `GET /v1/sessions/…d-kid404@testbox/children` lists the ones this session may read"}}

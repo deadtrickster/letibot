@@ -26,6 +26,7 @@ use golden::{Volatile, assert_golden, normalise, pretty, reply};
 use letibot_bridge::head_api;
 use letibot_sessionlog::protocol::{Caps, ServerFrame};
 use letibot_tokencore::store::{SessionRecord, Store, TodoBy, TodoItem, TodoNeed, TodoStatus};
+use letibot_transcript::{TranscriptItem, UserPart};
 use serde_json::{Value, json};
 use world::{Gate, Script, World};
 
@@ -7044,4 +7045,541 @@ fn the_history_is_the_owner_s_and_reads_its_query_by_name() {
     assert_eq!(status, 405, "{body}");
     let (status, body) = history_raw(addr, "one/two", "");
     assert_eq!(status, 404, "{body}");
+}
+
+// ---------------------------------------------------------------------------
+// P18/P19: a chat sees a session's subagents and its todo board.
+// ---------------------------------------------------------------------------
+
+/// The dialect a stored child's transcript is written under: the store only asks that the row's
+/// prefix names one.
+const CHILD_DIALECT: &str = "d";
+
+/// One JSON reply, parsed: these routes answer JSON and no SSE.
+fn json_call(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    body: Option<&str>,
+) -> (u16, Value) {
+    let (status, text) = call(addr, method, path, token, body);
+    (
+        status,
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}")),
+    )
+}
+
+/// A child session this daemon does not hold: its row names `parent`, and `rows` are its
+/// conversation. Written the way the ledger's own restore reads them back, so a `Peek` of the
+/// child answers the same rows a live hub would.
+fn stored_child(world: &World, parent: &str, id: &str, title: &str, rows: &[TranscriptItem]) {
+    use letibot_tokencore::ledger::{LedgerRow, chain, hash_tokens};
+    use letibot_tokencore::store::StablePrefixRecord;
+    let store = Store::open(&world.store_path).expect("the store");
+    store
+        .put_session(&SessionRecord {
+            id: id.into(),
+            title: Some(title.into()),
+            model_id: "glm".into(),
+            dialect_sha: CHILD_DIALECT.into(),
+            workspace_root: world.worktree(),
+            owner: "operator".into(),
+            approvers: Vec::new(),
+            role: None,
+            parent_session_id: Some(parent.into()),
+        })
+        .expect("the child's session row");
+    let tokens = vec![7u32, 8, 9];
+    let prefix_id = store
+        .put_stable_prefix(&StablePrefixRecord {
+            dialect_sha: CHILD_DIALECT.into(),
+            system: "you are letibot".into(),
+            tools_json: Vec::new(),
+            tokens: tokens.clone(),
+            h_init: hash_tokens(&tokens),
+            vocab_source: "test".into(),
+            effort: None,
+        })
+        .expect("the child's prefix");
+    let transcript = format!("{id}#t0");
+    store
+        .put_transcript(&transcript, id, &prefix_id)
+        .expect("the child's transcript");
+    let mut h = hash_tokens(&tokens);
+    let mut offset = tokens.len() as u32;
+    for (i, item) in rows.iter().enumerate() {
+        let row_tokens = vec![100 + i as u32, 200 + i as u32];
+        h = chain(&h, &row_tokens);
+        store
+            .append_item(
+                &transcript,
+                i as u32,
+                item,
+                &LedgerRow {
+                    item_id: format!("{transcript}.{i}"),
+                    tok_offset: offset,
+                    tok_len: row_tokens.len() as u32,
+                    h_k: h,
+                },
+                &row_tokens,
+            )
+            .expect("a row on the child's transcript");
+        offset += row_tokens.len() as u32;
+    }
+}
+
+fn child_user(text: &str) -> TranscriptItem {
+    TranscriptItem::User {
+        speaker: Default::default(),
+        parts: vec![UserPart::Text { text: text.into() }],
+    }
+}
+
+fn child_said(text: &str) -> TranscriptItem {
+    TranscriptItem::Assistant {
+        text: text.into(),
+        tool_calls: Vec::new(),
+        truncated: false,
+    }
+}
+
+/// The board the daemon answers `ListTodos` from is the store's, so the rows are seeded there.
+fn put_board(world: &World, rows: &[TodoItem]) {
+    Store::open(&world.store_path)
+        .expect("the store")
+        .put_todos(&world.session, rows)
+        .expect("the session's board");
+}
+
+fn board_row(content: &str, status: TodoStatus, by: TodoBy) -> TodoItem {
+    TodoItem {
+        content: content.into(),
+        status,
+        by,
+        when: None,
+        needs: Vec::new(),
+    }
+}
+
+fn board(world: &World) -> Vec<TodoItem> {
+    Store::open(&world.store_path)
+        .expect("the store")
+        .todos(&world.session)
+        .expect("the session's board")
+}
+
+/// P18: the children a session spawned, as the subagent pane lists them - the same session list
+/// the pane folds, so the two cannot disagree about who is a child.
+#[test]
+fn the_children_route_lists_the_sessions_subagents() {
+    let _env = lock_env();
+    let world = World::start("kids", vec![Script::Text("ok".into())]);
+    expose(&world);
+    stored_child(
+        &world,
+        &world.session,
+        "s-head-child",
+        "survey the tree",
+        &[
+            child_user("map the crates"),
+            child_said("eleven crates, three seams."),
+        ],
+    );
+    stored_child(
+        &world,
+        "s-somebody-elses-session",
+        "s-head-foreign",
+        "another session's child",
+        &[child_said("not yours")],
+    );
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, v) = json_call(
+        addr,
+        "GET",
+        &format!("/v1/sessions/{model}/children"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{v}");
+    let kids = v["children"].as_array().expect("a children list");
+    assert_eq!(
+        kids.iter()
+            .map(|c| c["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["s-head-child"],
+        "only this session's own children: {v}"
+    );
+    let kid = &kids[0];
+    assert_eq!(kid["title"], "survey the tree", "{v}");
+    assert_eq!(kid["state"], "done", "its last row is an answer: {v}");
+    assert!(
+        kid["started_ms"].as_u64().unwrap_or(0) > 0,
+        "the pane's row is stamped: {v}"
+    );
+    assert_eq!(
+        kid["last_message_preview"], "eleven crates, three seams.",
+        "{v}"
+    );
+    assert_golden(
+        "children-200.json",
+        &normalise(&reply(status, &v.to_string()), &volatile(&world)),
+    );
+
+    // An unknown model is the same 404 every other session route gives.
+    let (status, v) = json_call(
+        addr,
+        "GET",
+        "/v1/sessions/nobody@host/children",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 404, "{v}");
+    assert_eq!(v["error"]["code"], "no_session", "{v}");
+}
+
+/// P18: one child's rows, rendered the way the completion stream renders them - the same
+/// `tool_block` fence for a call - newest page first, with the cursor that reads on.
+#[test]
+fn the_child_page_route_renders_rows_and_pages_back() {
+    let _env = lock_env();
+    let world = World::start("kidpage", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let rows = vec![
+        child_user("read the readme"),
+        TranscriptItem::Assistant {
+            text: String::new(),
+            tool_calls: vec![letibot_transcript::ToolCall {
+                id: "call_kid_read".into(),
+                name: "read".into(),
+                arguments: r#"{"path":"README.md"}"#.into(),
+            }],
+            truncated: false,
+        },
+        TranscriptItem::ToolResult {
+            call_id: "call_kid_read".into(),
+            name: "read".into(),
+            outcome: letibot_transcript::ToolOutcome::Ok,
+            payload: "the readme, whole".into(),
+            edits: Vec::new(),
+            origin: None,
+            media: None,
+            ran_ms: None,
+            decision: None,
+        },
+        child_said("it says: run the gate."),
+    ];
+    stored_child(
+        &world,
+        &world.session,
+        "s-head-pagekid",
+        "read the readme",
+        &rows,
+    );
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let page = |query: &str| {
+        json_call(
+            addr,
+            "GET",
+            &format!("/v1/sessions/{model}/children/s-head-pagekid/transcript{query}"),
+            Some(TOKEN_A),
+            None,
+        )
+    };
+    let (status, v) = page("");
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["child"], "s-head-pagekid", "{v}");
+    let got = v["rows"].as_array().expect("a page of rows");
+    assert_eq!(got.len(), 4, "{v}");
+    assert_eq!(got[0]["kind"], "user", "{v}");
+    assert_eq!(got[0]["text"], "read the readme", "{v}");
+    assert_eq!(got[1]["kind"], "assistant", "{v}");
+    assert_eq!(got[2]["kind"], "tool", "{v}");
+    assert_eq!(got[2]["call_id"], "call_kid_read", "{v}");
+    let block = got[2]["block"].as_str().unwrap();
+    assert!(block.starts_with("```letibot-tool\n"), "{block}");
+    let fence = fence_json(block, "tool").expect("the tool fence");
+    assert_eq!(fence["name"], "read", "{fence}");
+    assert_eq!(fence["outcome"], "ok", "{fence}");
+    assert_eq!(fence["output"], "the readme, whole", "{fence}");
+    assert_eq!(
+        fence["args"]["path"], "README.md",
+        "the arguments ride along: {fence}"
+    );
+    assert_eq!(got[3]["text"], "it says: run the gate.", "{v}");
+    assert_eq!(v["next_before"], Value::Null, "nothing older: {v}");
+    assert_eq!(v["total"], 4, "{v}");
+    assert_golden(
+        "child-transcript-200.json",
+        &normalise(&reply(status, &v.to_string()), &volatile(&world)),
+    );
+
+    // The newest page first, then the cursor back to the rows before it.
+    let (status, v) = page("?limit=2");
+    assert_eq!(status, 200, "{v}");
+    let got = v["rows"].as_array().expect("a page of rows");
+    assert_eq!(got.len(), 2, "{v}");
+    assert_eq!(got[0]["kind"], "tool", "{v}");
+    assert_eq!(got[1]["text"], "it says: run the gate.", "{v}");
+    assert_eq!(v["next_before"], 2, "row 2 is the oldest on this page: {v}");
+    let (status, v) = page("?limit=2&before=2");
+    assert_eq!(status, 200, "{v}");
+    let got = v["rows"].as_array().expect("a page of rows");
+    assert_eq!(got.len(), 2, "{v}");
+    assert_eq!(got[0]["text"], "read the readme", "{v}");
+    assert_eq!(
+        v["next_before"],
+        Value::Null,
+        "the top of the transcript: {v}"
+    );
+}
+
+/// P18: a child is read through the session that spawned it, and no other.
+#[test]
+fn a_child_that_is_not_this_sessions_is_404() {
+    let _env = lock_env();
+    let world = World::start("kid404", vec![Script::Text("ok".into())]);
+    expose(&world);
+    stored_child(
+        &world,
+        "s-somebody-elses-session",
+        "s-head-foreign",
+        "another session's child",
+        &[child_said("not yours")],
+    );
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    for child in ["s-head-foreign", "s-never-spawned"] {
+        let (status, v) = json_call(
+            addr,
+            "GET",
+            &format!("/v1/sessions/{model}/children/{child}/transcript"),
+            Some(TOKEN_A),
+            None,
+        );
+        assert_eq!(status, 404, "{child}: {v}");
+        assert_eq!(v["error"]["code"], "no_child", "{child}: {v}");
+    }
+    let (_, v) = json_call(
+        addr,
+        "GET",
+        &format!("/v1/sessions/{model}/children/s-head-foreign/transcript"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_golden(
+        "child-transcript-404.json",
+        &normalise(&reply(404, &v.to_string()), &volatile(&world)),
+    );
+}
+
+/// P19: the board as the pane draws it - the row's words, its state, its author, what waits on it.
+#[test]
+fn the_todos_route_reads_the_boards_rows() {
+    let _env = lock_env();
+    let world = World::start("boardrd", vec![Script::Text("ok".into())]);
+    expose(&world);
+    put_board(
+        &world,
+        &[
+            TodoItem {
+                needs: vec![TodoNeed::Row {
+                    content: "Write the golden".into(),
+                }],
+                ..board_row("Draft the route", TodoStatus::InProgress, TodoBy::Model)
+            },
+            board_row("Write the golden", TodoStatus::Pending, TodoBy::Operator),
+        ],
+    );
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, v) = json_call(
+        addr,
+        "GET",
+        &format!("/v1/sessions/{model}/todos"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{v}");
+    let rows = v["todos"].as_array().expect("a board");
+    assert_eq!(rows.len(), 2, "{v}");
+    assert_eq!(rows[0]["content"], "Draft the route", "{v}");
+    assert_eq!(rows[0]["status"], "in_progress", "{v}");
+    assert_eq!(rows[0]["by"], "model", "{v}");
+    assert_eq!(rows[0]["needs"][0]["kind"], "row", "{v}");
+    assert_eq!(rows[1]["by"], "operator", "{v}");
+    assert_golden(
+        "todos-200.json",
+        &normalise(&reply(status, &v.to_string()), &volatile(&world)),
+    );
+}
+
+/// P19: a chat's own row is the operator's half of the board, and `PATCH` moves its state - the
+/// same two doors the TUI's board uses, and no other author's rows are touched.
+#[test]
+fn a_chat_adds_its_own_row_and_moves_its_status() {
+    let _env = lock_env();
+    // The model writes its own row with its own tool: the half the chat's write must not disturb is
+    // the board the DAEMON holds, not one the test drew into the store behind its back - a write
+    // flushes the whole board, and a model row only it never held would be erased by it.
+    let world = World::start(
+        "boardrw",
+        vec![
+            Script::ToolCall {
+                id: "call_plan".into(),
+                name: "todo_write".into(),
+                arguments: json!({
+                    "todos": [{"content": "The model's own plan", "status": "pending"}]
+                }),
+            },
+            Script::Text("planned".into()),
+        ],
+    );
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, body) = chat(addr, &model, "plan the work");
+    assert_eq!(status, 200, "{body}");
+    wait_until("the model's row is on the board", || {
+        board(&world)
+            .iter()
+            .any(|t| t.content == "The model's own plan" && t.by == TodoBy::Model)
+    });
+    let (status, v) = json_call(
+        addr,
+        "POST",
+        &format!("/v1/sessions/{model}/todos"),
+        Some(TOKEN_A),
+        Some(r#"{"content":"Pin the card dock"}"#),
+    );
+    assert_eq!(status, 202, "{v}");
+    assert_eq!(v["accepted"], true, "{v}");
+    assert_eq!(v["by"], "operator", "{v}");
+    assert_eq!(v["status"], "pending", "the default is an undone row: {v}");
+    assert_golden(
+        "todos-post-202.json",
+        &normalise(&reply(status, &v.to_string()), &volatile(&world)),
+    );
+    wait_until("the row reaches the board", || {
+        board(&world).iter().any(|t| {
+            t.content == "Pin the card dock"
+                && t.by == TodoBy::Operator
+                && t.status == TodoStatus::Pending
+        })
+    });
+
+    let (status, v) = json_call(
+        addr,
+        "PATCH",
+        &format!("/v1/sessions/{model}/todos"),
+        Some(TOKEN_A),
+        Some(r#"{"content":"Pin the card dock","status":"completed"}"#),
+    );
+    assert_eq!(status, 202, "{v}");
+    assert_eq!(v["status"], "completed", "{v}");
+    wait_until("the row's state reaches the board", || {
+        board(&world)
+            .iter()
+            .any(|t| t.content == "Pin the card dock" && t.status == TodoStatus::Completed)
+    });
+    let (status, v) = json_call(
+        addr,
+        "GET",
+        &format!("/v1/sessions/{model}/todos"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{v}");
+    let rows = v["todos"].as_array().expect("a board");
+    assert_eq!(rows.len(), 2, "the model's row survived the write: {v}");
+    assert_eq!(rows[0]["content"], "The model's own plan", "{v}");
+}
+
+/// P19: a model row is the model's. The chat may read it and may not move it.
+#[test]
+fn a_models_todo_row_is_not_the_chats_to_move() {
+    let _env = lock_env();
+    let world = World::start("board403", vec![Script::Text("ok".into())]);
+    expose(&world);
+    put_board(
+        &world,
+        &[board_row(
+            "The model's own plan",
+            TodoStatus::Pending,
+            TodoBy::Model,
+        )],
+    );
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, v) = json_call(
+        addr,
+        "PATCH",
+        &format!("/v1/sessions/{model}/todos"),
+        Some(TOKEN_A),
+        Some(r#"{"content":"The model's own plan","status":"completed"}"#),
+    );
+    assert_eq!(status, 403, "{v}");
+    assert_eq!(v["error"]["code"], "not_yours", "{v}");
+    assert_golden(
+        "todos-patch-403-not-yours.json",
+        &normalise(&reply(status, &v.to_string()), &volatile(&world)),
+    );
+    assert_eq!(
+        board(&world)[0].status,
+        TodoStatus::Pending,
+        "a refused write moved nothing"
+    );
+
+    // Words no row carries are not a row, and not an invitation to add one.
+    let (status, v) = json_call(
+        addr,
+        "PATCH",
+        &format!("/v1/sessions/{model}/todos"),
+        Some(TOKEN_A),
+        Some(r#"{"content":"No such row","status":"completed"}"#),
+    );
+    assert_eq!(status, 404, "{v}");
+    assert_eq!(v["error"]["code"], "no_row", "{v}");
+}
+
+/// Every route under `/v1/sessions/` is the owner's alone, the Stop button excepted.
+#[test]
+fn a_non_owner_is_403_on_the_children_and_board_routes() {
+    let _env = lock_env();
+    let world = World::start("kidown", vec![Script::Text("ok".into())]);
+    expose(&world);
+    stored_child(
+        &world,
+        &world.session,
+        "s-head-child",
+        "survey the tree",
+        &[child_said("done")],
+    );
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    for (method, path, body) in [
+        ("GET", format!("/v1/sessions/{model}/children"), None),
+        (
+            "GET",
+            format!("/v1/sessions/{model}/children/s-head-child/transcript"),
+            None,
+        ),
+        ("GET", format!("/v1/sessions/{model}/todos"), None),
+        (
+            "POST",
+            format!("/v1/sessions/{model}/todos"),
+            Some(r#"{"content":"not yours"}"#),
+        ),
+        (
+            "PATCH",
+            format!("/v1/sessions/{model}/todos"),
+            Some(r#"{"content":"x","status":"completed"}"#),
+        ),
+    ] {
+        let (status, v) = json_call(addr, method, &path, Some(TOKEN_B), body);
+        assert_eq!(status, 403, "{method} {path}: {v}");
+        assert_eq!(v["error"]["code"], "not_owner", "{method} {path}: {v}");
+    }
 }
