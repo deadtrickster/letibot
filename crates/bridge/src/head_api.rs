@@ -1397,8 +1397,12 @@ pub fn describe_card(card: &PendingCard) -> String {
 /// structured block.
 pub const CARD_FENCE: &str = "letibot-card";
 pub const TOOL_FENCE: &str = "letibot-tool";
+/// The fence a turn that changed files ends with: every file it changed, once, with its counts.
+pub const FILES_FENCE: &str = "letibot-files";
 pub const FALLBACK_START: &str = "<!-- letibot:fallback:start -->";
 pub const FALLBACK_END: &str = "<!-- letibot:fallback:end -->";
+
+mod diffs;
 
 /// The JSON contract of one card: the chat client draws buttons from it, and the markdown
 /// fallback stays readable where the fence is not understood.
@@ -4154,12 +4158,17 @@ fn tool_summary(payload: &str) -> String {
 pub const TOOL_OUTPUT_LIMIT: usize = 4000;
 
 /// The JSON contract of one tool call, followed by the blockquote fallback in comment markers.
+///
+/// `edits` is the array `diffs::file_diffs` built from the row's excerpts; empty for a call that
+/// changed no file, which leaves the key out rather than assert an empty list. The plain-text
+/// fallback line says the same thing a non-parser can read: the payload's own first line.
 pub fn tool_block(
     call_id: &str,
     name: &str,
     target: &str,
     outcome: &ToolOutcome,
     payload: &str,
+    edits: &[Value],
 ) -> String {
     let output: String = payload.chars().take(TOOL_OUTPUT_LIMIT).collect();
     let output = if payload.chars().count() > TOOL_OUTPUT_LIMIT {
@@ -4167,7 +4176,7 @@ pub fn tool_block(
     } else {
         output
     };
-    let json = json!({
+    let mut json = json!({
         "version": 1,
         "id": call_id,
         "name": name,
@@ -4176,12 +4185,15 @@ pub fn tool_block(
         "summary": tool_summary(payload),
         "output": output,
     });
+    if !edits.is_empty() {
+        json["edits"] = Value::Array(edits.to_vec());
+    }
     let fallback = tool_line(name, target, outcome, payload);
     format!("```{TOOL_FENCE}\n{json}\n```\n{FALLBACK_START}\n{fallback}\n{FALLBACK_END}")
 }
 
-/// Append a tool block to the content, keeping it on its own markdown line.
-fn emit_tool_block(emitter: &mut Emitter<'_>, block: &str) -> bool {
+/// Append a fenced block to the content, keeping it on its own markdown line.
+fn emit_fenced_block(emitter: &mut Emitter<'_>, block: &str) -> bool {
     let prefix = if emitter.content.is_empty() || emitter.content.ends_with('\n') {
         String::new()
     } else {
@@ -4210,6 +4222,8 @@ fn follow_turn(
     let mut calls: HashMap<String, (String, String)> = HashMap::new();
     let mut finished: HashMap<String, ToolOutcome> = HashMap::new();
     let mut emitted: HashSet<String> = HashSet::new();
+    // Every file this turn changed, so the stream can close with the summary the card draws.
+    let mut files = diffs::TurnFiles::default();
     let mut round_text = 0usize;
     let mut round_reasoning = 0usize;
     loop {
@@ -4347,14 +4361,23 @@ fn follow_turn(
                                     name,
                                     outcome,
                                     payload,
+                                    edits,
                                     ..
                                 } if emitted.insert(call_id.clone()) => {
                                     let target = calls
                                         .get(call_id)
                                         .map(|c| c.1.as_str())
                                         .unwrap_or_default();
-                                    let block = tool_block(call_id, name, target, outcome, payload);
-                                    if !emit_tool_block(emitter, &block) {
+                                    // The diff is built once: the card draws these contracts and
+                                    // the turn's summary adds up the same numbers, so the two
+                                    // cannot disagree about one change.
+                                    let contracts =
+                                        diffs::file_diffs(edits, &mut diffs::Budget::default());
+                                    files.add(&contracts);
+                                    let block = tool_block(
+                                        call_id, name, target, outcome, payload, &contracts,
+                                    );
+                                    if !emit_fenced_block(emitter, &block) {
                                         return FollowEnd::ClientGone;
                                     }
                                 }
@@ -4365,6 +4388,9 @@ fn follow_turn(
                     SessionEvent::TurnFinished { ends_turn, .. } => {
                         if *ends_turn {
                             flush_tool_lines(emitter, &calls, &finished, &mut emitted);
+                            if !emit_files_block(emitter, &files) {
+                                return FollowEnd::ClientGone;
+                            }
                             return FollowEnd::Ended;
                         }
                         round_text = 0;
@@ -4372,10 +4398,18 @@ fn follow_turn(
                     }
                     SessionEvent::TurnEnded { .. } => {
                         flush_tool_lines(emitter, &calls, &finished, &mut emitted);
+                        if !emit_files_block(emitter, &files) {
+                            return FollowEnd::ClientGone;
+                        }
                         return FollowEnd::Ended;
                     }
                     SessionEvent::TurnInterrupted { .. } => {
                         flush_tool_lines(emitter, &calls, &finished, &mut emitted);
+                        // An interrupted turn changed what it changed: the summary says which files
+                        // and how far, which is exactly what a stopped turn's reader wants.
+                        if !emit_files_block(emitter, &files) {
+                            return FollowEnd::ClientGone;
+                        }
                         return FollowEnd::Interrupted;
                     }
                     SessionEvent::TurnFailed { error, .. } => {
@@ -4423,9 +4457,18 @@ fn flush_tool_lines(
             if name.is_empty() {
                 continue;
             }
-            let block = tool_block(call_id, &name, &target, outcome, "");
-            let _ = emit_tool_block(emitter, &block);
+            let block = tool_block(call_id, &name, &target, outcome, "", &[]);
+            let _ = emit_fenced_block(emitter, &block);
         }
+    }
+}
+
+/// The turn's changed files as one fence, written where the turn ends. A turn that changed nothing
+/// writes nothing: an empty card is not a fact.
+fn emit_files_block(emitter: &mut Emitter<'_>, files: &diffs::TurnFiles) -> bool {
+    match files.contract() {
+        Some(v) => emit_fenced_block(emitter, &diffs::files_block(&v)),
+        None => true,
     }
 }
 
@@ -5314,6 +5357,7 @@ mod tests {
             "notes.txt",
             &ToolOutcome::Ok,
             "412 passed\n",
+            &[],
         );
         let v = fenced(&block, TOOL_FENCE);
         assert_eq!(v["version"], 1);
@@ -5323,6 +5367,10 @@ mod tests {
         assert_eq!(v["outcome"], "ok");
         assert_eq!(v["summary"], "412 passed");
         assert_eq!(v["output"], "412 passed\n");
+        assert!(
+            v.get("edits").is_none(),
+            "a call that changed no file carries no edits: {v}"
+        );
         assert!(
             block.contains("> read: notes.txt - ok, 412 passed"),
             "{block}"
@@ -5337,6 +5385,7 @@ mod tests {
                 reason: "boom".into(),
             },
             &big,
+            &[],
         );
         let v = fenced(&block, TOOL_FENCE);
         assert_eq!(v["outcome"], "failed");

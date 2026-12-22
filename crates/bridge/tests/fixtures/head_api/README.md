@@ -39,6 +39,14 @@ Rules the set pins:
 - The notify push carries both, the card and its resolution, with the same `owner`/`seat`/
   `seat_id`.
 - A chat message answers nothing.
+- A tool fence whose call changed a file carries `edits`: one entry per file, each with `path`,
+  `created`, `added`, `removed`, `truncated` and `hunks`, and every line of a hunk with `op` one of
+  `context`, `add`, `del` plus the 1-based line it sits at on each side (`null` on the side that has
+  none). The key is absent when the call changed no file. `added`/`removed` are the whole change's
+  even when `truncated` says the hunks are not.
+- A turn that changed files ends with ONE `letibot-files` fence after its last text:
+  `{"version":1,"files":[{"path","added","removed","created"}]}`, each file once with the counts its
+  card showed. A turn that changed nothing writes no fence and no tool fence carries `edits`.
 - `GET /v1/sessions`, `/v1/hosts` and `/v1/folders` are owner-only: a valid non-owner token is
   `403` `{"error":{"code":"not_owner",...}}`. A session the daemon does not hold is `stopped`
   and `live: false`; rows are newest activity first.
@@ -64,6 +72,8 @@ Rules the set pins:
 | `completion-own-question.sse` | `POST /v1/chat/completions` (stream): the session raises its own question mid-turn. The card - fence, then the markdown fallback - is ONE content delta; then `finish_reason: "stop"`, `[DONE]`. Nothing after the card. |
 | `completion-board-seat-ask.sse` | the same, with a board `seat-ask:` question raised onto the session mid-turn: no card in the text, the stream carries on to the turn's reply. |
 | `completion-follow-after-answer.sse` | `POST /v1/chat/completions` with `"letibot": {"follow": true}` after an own card was answered mid-turn: no prompt, the rest of the running turn, then `finish_reason: "stop"`, `[DONE]`. |
+| `completion-edit-diff.sse` | A turn that edits a file: its `letibot-tool` fence carries the change as `edits` - one hunk, each line with the number it has in the file - and the message ends with the `letibot-files` fence naming the file and its `+2 -1`. |
+| `completion-write-new-file.sse` | A turn that creates a file: the diff has no old side (`-0,0 +1,2`), every line is an `add`, and the summary says `created: true`. |
 | `completion-follow-idle.sse` | the same follow-on on an idle session: one empty `delta.content`, then `stop`, `[DONE]`. |
 | `cards-list.json` | `GET /v1/cards` with one board question, one own permission and one own question open: all three, oldest first. The board's seat is one the room knows as `letibot`, so `seat` is `letibot@lab2x1`. The own permission's `allow_always` choice carries `kind` and `rule`; only the board card has `allow_always_hidden`. |
 | `cards-list-secret.json` | `GET /v1/cards` with one value ask open (R706): `kind: "sudo"`, `masked: true`, no choices, `owner: "session"`, and no value under any key. |

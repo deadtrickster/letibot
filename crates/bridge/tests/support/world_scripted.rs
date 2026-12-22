@@ -279,12 +279,25 @@ pub struct World {
     pub session: String,
     pub registry: Arc<Registry>,
     pub fake: Fake,
+    /// The `permission` ruleset the session started with, so a `restart` opens the same one.
+    rules: letibot_tools::permission::Ruleset,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
 impl World {
     pub fn start(tag: &str, script: Vec<Script>) -> World {
-        World::start_with(tag, script, None)
+        World::start_with(tag, script, None, Vec::new())
+    }
+
+    /// The same, over a session whose `permission` ruleset starts as `rules`. A test whose tool
+    /// call must RUN - a file edit whose diff the head renders - needs an `allow` rule: with no
+    /// rule at all the call raises a permission card and the stream ends there.
+    pub fn start_with_rules(
+        tag: &str,
+        script: Vec<Script>,
+        rules: letibot_tools::permission::Ruleset,
+    ) -> World {
+        World::start_with(tag, script, None, rules)
     }
 
     /// R693: the same, over a store that already holds `seat`'s board: the daemon's first idle
@@ -296,13 +309,14 @@ impl World {
         seat: &str,
         todos: Vec<letibot_tokencore::store::TodoItem>,
     ) -> World {
-        World::start_with(tag, script, Some((seat, todos)))
+        World::start_with(tag, script, Some((seat, todos)), Vec::new())
     }
 
     fn start_with(
         tag: &str,
         script: Vec<Script>,
         seat_board: Option<(&str, Vec<letibot_tokencore::store::TodoItem>)>,
+        rules: letibot_tools::permission::Ruleset,
     ) -> World {
         let dir = TempDir::new(tag);
         let root = dir.path().to_path_buf();
@@ -357,23 +371,20 @@ impl World {
                 .expect("the seat's board");
         }
         let registry = Registry::new();
+        let cfg = world_cfg(&worktree, &socket, &store_path, &session, &rules);
         registry
-            .create(
-                session.clone(),
-                "",
-                Sessions::wiring(&world_cfg(&worktree, &socket, &store_path, &session)),
-            )
+            .create(session.clone(), "", Sessions::wiring(&cfg))
             .expect("a fresh registry takes the session");
         // What is on disk, so `ResumeSession` finds a stored session and `briefs` lists it as
         // stored rather than live - what harnessd's own `cli` sets on a daemon with a store.
-        let cfg = world_cfg(&worktree, &socket, &store_path, &session);
+        let cfg = world_cfg(&worktree, &socket, &store_path, &session, &rules);
         if let Some(src) = letibot_harnessd::sessions::StoreSessions::open(&cfg) {
             registry.set_source(src);
         }
         let daemon = Daemon::serve(registry.clone(), &socket).expect("the socket binds");
         letibot_sessionlog::placement::write(&socket, "host").expect("the placement record");
         let worker_registry = registry.clone();
-        let cfg = world_cfg(&worktree, &socket, &store_path, &session);
+        let cfg = world_cfg(&worktree, &socket, &store_path, &session, &rules);
         let worker = std::thread::spawn(move || {
             let parts: &'static Parts = Box::leak(Box::new(
                 Parts::load(&cfg).expect("a provider session opens on the byte vocabulary"),
@@ -393,6 +404,7 @@ impl World {
             session,
             registry,
             fake,
+            rules,
             worker: Some(worker),
         }
     }
@@ -413,6 +425,7 @@ impl World {
             &self.socket,
             &self.store_path,
             &self.session,
+            &self.rules,
         );
         registry
             .create(self.session.clone(), "", Sessions::wiring(&cfg))
@@ -442,7 +455,13 @@ impl World {
     }
 }
 
-fn world_cfg(worktree: &Path, socket: &Path, store: &Path, session: &str) -> Config {
+fn world_cfg(
+    worktree: &Path,
+    socket: &Path,
+    store: &Path,
+    session: &str,
+    rules: &letibot_tools::permission::Ruleset,
+) -> Config {
     let mut cfg = Config::for_this_box(worktree);
     cfg.dialect = Dialect::Qwen;
     cfg.seat = Seat::Leticode;
@@ -456,7 +475,7 @@ fn world_cfg(worktree: &Path, socket: &Path, store: &Path, session: &str) -> Con
         thinking: false,
     });
     cfg.web_search = None;
-    cfg.permission = Vec::new();
+    cfg.permission = rules.clone();
     cfg.http_retries = 0;
     cfg.context_window = Some(32_768);
     cfg.store = Some(store.to_path_buf());

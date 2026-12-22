@@ -1,0 +1,10 @@
+data: {"id":"chatcmpl-<id>","object":"chat.completion.chunk","created":<created>,"model":"<model>","choices":[{"index":0,"delta":{"content":"```letibot-tool\n{\"version\":1,\"id\":\"call_write_1\",\"name\":\"write\",\"target\":\"new.rs\",\"outcome\":\"ok\",\"summary\":\"created `new.rs`: 20 bytes, 2 line(s).\",\"output\":\"created `new.rs`: 20 bytes, 2 line(s).\\n\",\"edits\":[{\"path\":\"new.rs\",\"created\":true,\"added\":2,\"removed\":0,\"truncated\":false,\"hunks\":[{\"old_start\":0,\"old_lines\":0,\"new_start\":1,\"new_lines\":2,\"lines\":[{\"op\":\"add\",\"old\":null,\"new\":1,\"text\":\"fn a() {}\"},{\"op\":\"add\",\"old\":null,\"new\":2,\"text\":\"fn b() {}\"}]}]}]}\n```\n<!-- letibot:fallback:start -->\n> write: new.rs - ok, created `new.rs`: 20 bytes, 2 line(s).\n<!-- letibot:fallback:end -->\n"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-<id>","object":"chat.completion.chunk","created":<created>,"model":"<model>","choices":[{"index":0,"delta":{"content":"done-marker"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-<id>","object":"chat.completion.chunk","created":<created>,"model":"<model>","choices":[{"index":0,"delta":{"content":"\n```letibot-files\n{\"version\":1,\"files\":[{\"path\":\"new.rs\",\"added\":2,\"removed\":0,\"created\":true}]}\n```\n<!-- letibot:fallback:start -->\nFiles changed: `new.rs` (+2 -0)\n<!-- letibot:fallback:end -->\n"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-<id>","object":"chat.completion.chunk","created":<created>,"model":"<model>","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+

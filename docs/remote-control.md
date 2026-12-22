@@ -156,6 +156,57 @@ Each chunk has one of:
 - `delta.reasoning_content` - the model's reasoning;
 - a final `delta: {}` with `finish_reason: "stop"`, then `data: [DONE]`.
 
+#### The files a turn changed
+
+A tool call that changed a file carries the change on its `letibot-tool` fence, so a client draws a
+diff card instead of a line of prose. The block's JSON gains `edits` besides `version`, `id`, `name`,
+`target`, `outcome`, `summary` and `output`; the key is absent when the call changed no file.
+
+```json
+{"path": "src/lib.rs", "created": false, "added": 2, "removed": 1, "truncated": false,
+ "hunks": [{"old_start": 41, "old_lines": 5, "new_start": 41, "new_lines": 6,
+            "lines": [{"op": "context", "old": 41, "new": 41, "text": "let x = 1;"},
+                      {"op": "del", "old": 42, "new": null, "text": "let x = 0;"},
+                      {"op": "add", "old": null, "new": 42, "text": "let x = 2;"}]}]}
+```
+
+- `op` is `context`, `add` or `del`. `old` and `new` are the 1-based file lines the text sits at on
+  each side - `null` on the side with no line there, which is what an addition and a deletion are -
+  so a card has the gutter the TUI prints. A hunk's `old_start` / `new_start` are that same
+  numbering, and `0` means the side has no lines at all: a created file reads `-0,0 +1,N`, the way
+  `diff -u /dev/null f` does.
+- `added` and `removed` are the whole change's, counted off the edit script before anything is cut.
+  `truncated` says the hunks are not the whole change - because a bound here dropped them, or
+  because the tool's own excerpt of the file was cut and the row carries no more than that. A file
+  whose hunks were dropped is still listed, still with its counts: which forty files changed is a
+  fact even when only eight diffs fit.
+- `note` is present when the call did not apply and the two sides are what it proposed (a refused
+  edit); a card says so above the diff rather than drawing it as a change.
+- Three lines of context per hunk, from the same `rano::diff` call and window the TUI's edit card
+  re-diffs its excerpt with, so the two heads break at the same lines and number them the same.
+  The bounds are size, not meaning: 8 files of one call carry hunks, 120 lines per file, 400
+  characters per line (a cut line ends with `…`), 20 000 characters of line text per fence. The
+  lines are the transcript's own sanitised text - terminal instructions taken out - before the two
+  sides are compared, so what is drawn is what the card's text says.
+
+A turn that changed files ends with one `letibot-files` fence, after its last text and before the
+`stop` chunk:
+
+```json
+{"version": 1, "files": [{"path": "src/lib.rs", "added": 2, "removed": 1, "created": false}]}
+```
+
+Each file once, in the order the turn first changed it, with the counts the cards showed - a file two
+calls touched has the two changes added up - and `created` true if any call made it. A turn that
+changed nothing writes no fence: an empty card is not a fact. An interrupted turn's summary is
+written too, because what a stopped turn did change is exactly what its reader wants to know. A
+follow-on completion (`letibot.follow`) streams the turn from the moment it attaches, so a turn
+whose edits happened before that moment has nothing to summarise.
+
+Both fences carry the same `<!-- letibot:fallback:start -->` markdown as every other block, so a
+client that parses no JSON still reads `> edit: src/lib.rs - ok, …` and
+``Files changed: `src/lib.rs` (+2 -1)``.
+
 A disconnect never interrupts the turn: the streaming head notices the client is gone, sends
 `Detach`, and the session finishes its turn on its own. A message that is exactly `/stop` sends
 an `Interrupt` frame and the stream ends when the turn reports its end.

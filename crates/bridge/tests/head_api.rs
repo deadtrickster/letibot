@@ -232,6 +232,31 @@ fn fence_json(body: &str, tag: &str) -> Option<Value> {
     None
 }
 
+/// The JSON bodies of every fenced `letibot-<tag>` block in a message, in the order they came.
+/// A block whose body is not JSON is not a fence and is left out.
+fn fence_jsons(body: &str, tag: &str) -> Vec<Value> {
+    let open = format!("```letibot-{tag}");
+    let mut out: Vec<Value> = Vec::new();
+    let mut lines = body.lines();
+    while let Some(line) = lines.next() {
+        if line.trim() != open {
+            continue;
+        }
+        let mut json = String::new();
+        for inner in lines.by_ref() {
+            if inner.trim() == "```" {
+                if let Ok(v) = serde_json::from_str(&json) {
+                    out.push(v);
+                }
+                break;
+            }
+            json.push_str(inner);
+            json.push('\n');
+        }
+    }
+    out
+}
+
 fn chat(addr: SocketAddr, model: &str, text: &str) -> (u16, String) {
     let body = json!({
         "model": model,
@@ -1060,6 +1085,187 @@ fn a_tool_fence_bounds_a_large_output() {
         tool["summary"].as_str().is_some(),
         "the summary is the first line: {tool}"
     );
+}
+
+/// The rules a session needs so a file-editing call RUNS: a diff is only on the wire once the
+/// tool has changed a file, and with no rule the call raises a permission card and the stream
+/// ends there.
+fn write_allowed() -> letibot_tools::permission::Ruleset {
+    use letibot_tools::permission::{Action, Rule};
+    vec![
+        Rule::new("write", "*", Action::Allow),
+        Rule::new("edit", "*", Action::Allow),
+    ]
+}
+
+/// The parity with the TUI's edit card: a file-editing tool result carries the change as a
+/// bounded unified diff, and the turn that changed files ends with one `letibot-files` fence.
+#[test]
+fn an_edit_fence_carries_the_diff_and_the_turn_ends_with_the_files_fence() {
+    let _env = lock_env();
+    let script = vec![
+        // `edit` refuses a file this session has not read, so the turn reads it first.
+        Script::ToolCall {
+            id: "call_read_1".into(),
+            name: "read".into(),
+            arguments: json!({"path": "notes.txt"}),
+        },
+        Script::ToolCall {
+            id: "call_edit_1".into(),
+            name: "edit".into(),
+            arguments: json!({
+                "path": "notes.txt",
+                "old_string": "two\n",
+                "new_string": "TWO\nthree\n",
+            }),
+        },
+        Script::Text("done-marker".into()),
+    ];
+    let world = World::start_with_rules("editdiff", script, write_allowed());
+    std::fs::write(world.worktree.join("notes.txt"), "one\ntwo\nfour\n").unwrap();
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, body) = chat(addr, &model, "change the notes");
+    assert_eq!(status, 200, "{body}");
+    let chunks = sse_chunks(&body);
+    let content = streamed_content(&chunks);
+
+    let tool = fence_jsons(&content, "tool")
+        .into_iter()
+        .find(|v| v["id"] == "call_edit_1")
+        .unwrap_or_else(|| panic!("the edit call's fence: {content}"));
+    let edits = tool["edits"]
+        .as_array()
+        .unwrap_or_else(|| panic!("an edit fence carries its file diffs: {tool}"));
+    assert_eq!(edits.len(), 1, "{tool}");
+    let file = &edits[0];
+    assert_eq!(file["path"], "notes.txt", "{file}");
+    assert_eq!(file["created"], false, "{file}");
+    assert_eq!(file["added"], 2, "{file}");
+    assert_eq!(file["removed"], 1, "{file}");
+    assert_eq!(file["truncated"], false, "{file}");
+    let hunks = file["hunks"].as_array().expect("the file's hunks");
+    assert_eq!(hunks.len(), 1, "{file}");
+    let h = &hunks[0];
+    // The excerpt is the whole three-line file, so the hunk is the whole file: @@ -1,3 +1,4 @@.
+    assert_eq!(h["old_start"], 1, "{h}");
+    assert_eq!(h["old_lines"], 3, "{h}");
+    assert_eq!(h["new_start"], 1, "{h}");
+    assert_eq!(h["new_lines"], 4, "{h}");
+    let lines: Vec<(&str, Value, Value, &str)> = h["lines"]
+        .as_array()
+        .expect("the hunk's lines")
+        .iter()
+        .map(|l| {
+            (
+                l["op"].as_str().unwrap_or_default(),
+                l["old"].clone(),
+                l["new"].clone(),
+                l["text"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            ("context", json!(1), json!(1), "one"),
+            ("del", json!(2), Value::Null, "two"),
+            ("add", Value::Null, json!(2), "TWO"),
+            ("add", Value::Null, json!(3), "three"),
+            ("context", json!(3), json!(4), "four"),
+        ],
+        "{h}"
+    );
+
+    // The turn's own summary: every file it changed, once, with the counts the card showed.
+    let files = fence_json(&content, "files").expect("a letibot-files fence at the turn's end");
+    assert_eq!(files["version"], 1, "{files}");
+    assert_eq!(
+        files["files"],
+        json!([{"path": "notes.txt", "added": 2, "removed": 1, "created": false}]),
+        "{files}"
+    );
+    assert!(
+        content.contains("Files changed: `notes.txt` (+2 -1)"),
+        "the plain-text fallback says it too: {content}"
+    );
+    // The summary is the LAST thing in the message: it closes the turn.
+    let done_at = content.find("done-marker").expect("the turn's reply");
+    let files_at = content.find("```letibot-files").expect("the files fence");
+    assert!(files_at > done_at, "{content}");
+    assert_golden(
+        "completion-edit-diff.sse",
+        &normalise(&body, &volatile(&world)),
+    );
+}
+
+/// A created file has no old side: every line is an addition, and the summary says the turn made
+/// the file.
+#[test]
+fn a_created_file_is_all_additions_in_the_fence_and_created_in_the_summary() {
+    let _env = lock_env();
+    let script = vec![
+        Script::ToolCall {
+            id: "call_write_1".into(),
+            name: "write".into(),
+            arguments: json!({"path": "new.rs", "content": "fn a() {}\nfn b() {}\n"}),
+        },
+        Script::Text("done-marker".into()),
+    ];
+    let world = World::start_with_rules("newdiff", script, write_allowed());
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, body) = chat(addr, &model, "write the file");
+    assert_eq!(status, 200, "{body}");
+    let content = streamed_content(&sse_chunks(&body));
+
+    let tool = fence_json(&content, "tool").expect("a letibot-tool fence");
+    let file = &tool["edits"][0];
+    assert_eq!(file["path"], "new.rs", "{file}");
+    assert_eq!(file["created"], true, "{file}");
+    assert_eq!(file["added"], 2, "{file}");
+    assert_eq!(file["removed"], 0, "{file}");
+    let h = &file["hunks"][0];
+    assert_eq!(h["old_start"], 0, "a new file has no old side: {h}");
+    assert_eq!(h["old_lines"], 0, "{h}");
+    assert_eq!(h["new_start"], 1, "{h}");
+    assert_eq!(h["new_lines"], 2, "{h}");
+    let ops: Vec<&str> = h["lines"]
+        .as_array()
+        .expect("hunk lines")
+        .iter()
+        .map(|l| l["op"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(ops, vec!["add", "add"], "{h}");
+
+    let files = fence_json(&content, "files").expect("the turn's files fence");
+    assert_eq!(
+        files["files"],
+        json!([{"path": "new.rs", "added": 2, "removed": 0, "created": true}]),
+        "{files}"
+    );
+    assert_golden(
+        "completion-write-new-file.sse",
+        &normalise(&body, &volatile(&world)),
+    );
+}
+
+/// A call that changed no file says so with nothing: no `edits` key, and a turn that changed
+/// nothing ends with no files fence - an empty card is not a fact.
+#[test]
+fn a_turn_that_changed_no_files_carries_neither_edits_nor_a_files_fence() {
+    let _env = lock_env();
+    let world = World::start("nofiles", vec![Script::Text("nothing to change".into())]);
+    std::fs::write(world.worktree.join("notes.txt"), "412 passed\n").unwrap();
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, body) = chat(addr, &model, "say it");
+    assert_eq!(status, 200, "{body}");
+    let content = streamed_content(&sse_chunks(&body));
+    assert!(!content.contains("letibot-files"), "{content}");
 }
 
 #[test]
