@@ -90,43 +90,12 @@ fn demote(door: &str) {
     }
 }
 
-/// llama.cpp's `/metrics` gauges: `(requests_processing, requests_deferred)`. Prometheus text in
-/// the server's own spelling, or the same two names in a JSON body.
+/// llama.cpp's `/metrics` gauges: `(requests_processing, requests_deferred)`. The one reading of
+/// those two numbers lives with the seat count (R715); this is the same call in the widths the
+/// queue's own arithmetic uses.
 pub(crate) fn llama_metrics(text: &str) -> Option<(u64, u64)> {
-    if let Ok(v) = serde_json::from_str::<serde_json::Value>(text) {
-        let g = v.get("gauges").unwrap_or(&v);
-        let n = |k: &str| {
-            g.get(k)
-                .and_then(|x| x.as_u64().or_else(|| x.as_f64().map(|f| f as u64)))
-        };
-        let processing = n("requests_processing");
-        let deferred = n("requests_deferred");
-        if processing.is_some() || deferred.is_some() {
-            return Some((processing.unwrap_or(0), deferred.unwrap_or(0)));
-        }
-        return None;
-    }
-    let (mut processing, mut deferred) = (None, None);
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let mut parts = line.split_whitespace();
-        let Some(name) = parts.next() else { continue };
-        let name = name.split('{').next().unwrap_or("");
-        let Some(value) = parts.next().and_then(|v| v.parse::<f64>().ok()) else {
-            continue;
-        };
-        let value = value as u64;
-        match name {
-            "llamacpp:requests_processing" => processing = Some(value),
-            "llamacpp:requests_deferred" => deferred = Some(value),
-            _ => {}
-        }
-    }
-    (processing.is_some() || deferred.is_some())
-        .then_some((processing.unwrap_or(0), deferred.unwrap_or(0)))
+    letibot_provider::seats::parse_metrics(text)
+        .map(|(processing, deferred)| (processing as u64, deferred as u64))
 }
 
 /// How many requests are ahead of ours: processing slots plus the deferred line, less our own

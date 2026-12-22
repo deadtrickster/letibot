@@ -2,10 +2,11 @@
 //!
 //! `max_concurrent = N` on a `[provider.<name>]` is a promise about a MACHINE, not about this
 //! daemon: a fleet is several hosts driving one llama-server, and only the server knows how many of
-//! its slots are working. The reading, its cache and the `/slots` shapes are
-//! [`letibot_provider::seats`]; this is the three decisions a session takes from it — a MOVE onto a
-//! full door is refused with the numbers, a full door is skipped as a `[fallback]` candidate, and a
-//! round already on one waits, said, until a seat frees or the bound is spent.
+//! its requests are working. The reading — the `/metrics` gauges, the `/props` cap, the `/slots`
+//! fallback — its cache and the said-once rule are [`letibot_provider::seats`]; this is the three
+//! decisions a session takes from it — a MOVE onto a full door is refused with the numbers, a full
+//! door is skipped as a `[fallback]` candidate, and a round already on one waits, said, until a
+//! seat frees or the bound is spent.
 //!
 //! `Harness::open` is deliberately NOT guarded: that path is also the resume path, and refusing a
 //! resume would strand a stored session that nothing can move. A spawn onto a full box reaches the
@@ -19,8 +20,8 @@ use super::*;
 use letibot_provider::seats::Reading;
 
 /// How long a round waits for a seat before it goes into a full server anyway: long enough for a
-/// fold's prefill to clear a small box, short enough that one stale `/slots` answer cannot hold a
-/// session for an hour.
+/// fold's prefill to clear a small box, short enough that one stale reading cannot hold a session
+/// for an hour.
 const WAIT_BOUND: Duration = Duration::from_secs(600);
 
 /// The beat the wait asks on. It must be LONGER than the provider module's cache window (2 s), or
@@ -42,7 +43,7 @@ pub(crate) enum SeatWait {
 
 impl Harness {
     /// The seat limit `pc`'s door states and the address to ask for it. `None` when the door states
-    /// no limit — today's behaviour — or has no http address a `/slots` could be asked at.
+    /// no limit — today's behaviour — or has no http address the server could be asked at.
     fn seat_limit_of(&self, pc: &crate::config::ProviderConfig) -> Option<(String, usize)> {
         let file = self.cfg.providers_file.as_deref();
         let limit = letibot_provider::registry::max_concurrent(&pc.name, file)?;
@@ -61,16 +62,18 @@ impl Harness {
             self.hub.warn(
                 "model_seat_unknown",
                 format!(
-                    "`{door}` states `max_concurrent = {limit}` but answers no `/slots`, so its \
-                     seats are not counted and rounds go to it as they always did"
+                    "`{door}` states `max_concurrent = {limit}` but answers neither its `/metrics` \
+                     gauges nor its `/slots`, so its seats are not counted and rounds go to it as \
+                     they always did"
                 ),
             );
         }
         reading
     }
 
-    /// Why a round would find every seat on `pc` working, if it would: `(busy, capacity)`, where
-    /// capacity is the smaller of the key and the slots the server lists.
+    /// Why a round would find every seat on `pc` working, if it would: `(taken, capacity)`, where
+    /// capacity is the key capped by `/props` `parallel_max` when the server publishes one, and the
+    /// smaller of the key and the slot list on the `/slots` fallback (R715).
     fn full_reading(&self, pc: &crate::config::ProviderConfig) -> Option<(usize, usize)> {
         let (url, limit) = self.seat_limit_of(pc)?;
         let reading = self.seat_reading(&url, &pc.name, limit);

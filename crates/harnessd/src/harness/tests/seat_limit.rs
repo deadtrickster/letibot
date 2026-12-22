@@ -1,9 +1,12 @@
 //! R711: a door that states `max_concurrent` is not entered when the server behind it says every
 //! seat is working. The count is read at the SERVER, so the sessions other hosts are running there
-//! hold a seat in it too; the capacity is the smaller of the key and the slot list, so a `3` on a
-//! one-slot box is one seat and not three sessions thrashing one prefix cache. A door with no key is
-//! today's door, however busy its server, and a server that answers no `/slots` is said once and let
-//! through — a limit nobody will answer questions about is not enforced.
+//! hold a seat in it too. R715: the count is its `/metrics` gauges and the capacity is the key
+//! capped by `/props` `parallel_max`, because a server run `--parallel 1 --parallel-max 2` lists
+//! one seat until it opens the second for a request that needs one. The slot list is the fallback,
+//! and there its own count still caps the key, so a `3` on a box that says it has one slot is one
+//! seat. A door with no key is today's door, however busy its server, and a server that answers
+//! neither `/metrics` nor `/slots` is said once and let through — a limit nobody will answer
+//! questions about is not enforced.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -11,16 +14,28 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 
-/// What the stand-in server answers `GET /slots` with.
+/// What the stand-in server answers `GET /slots` with, and the gauges it answers `GET /metrics`
+/// with when it publishes them at all.
 #[derive(Clone)]
 struct Slots {
     status: u16,
     body: String,
+    metrics: Option<String>,
 }
 
 /// A stand-in model server: `/slots` answers what it is told, every other path is a 404 as a server
 /// that is not llama.cpp answers it.
 fn slots_server(status: u16, body: &str) -> (String, Arc<Mutex<Slots>>) {
+    slots_server_with_metrics(status, body, None)
+}
+
+/// The same, publishing `GET /metrics` with the given body: the box whose gauges are the only place
+/// its real capacity shows.
+fn slots_server_with_metrics(
+    status: u16,
+    body: &str,
+    metrics: Option<&str>,
+) -> (String, Arc<Mutex<Slots>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!(
         "http://{}/v1/chat/completions",
@@ -29,6 +44,7 @@ fn slots_server(status: u16, body: &str) -> (String, Arc<Mutex<Slots>>) {
     let said = Arc::new(Mutex::new(Slots {
         status,
         body: body.to_string(),
+        metrics: metrics.map(str::to_string),
     }));
     let serving = said.clone();
     std::thread::spawn(move || {
@@ -39,12 +55,16 @@ fn slots_server(status: u16, body: &str) -> (String, Arc<Mutex<Slots>>) {
             if reader.read_line(&mut first).is_err() {
                 continue;
             }
+            let asked = first.split_whitespace().nth(1).unwrap_or("").to_string();
             let (status, body) = {
                 let s = serving.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                if first.split_whitespace().nth(1) == Some("/slots") {
-                    (s.status, s.body)
-                } else {
-                    (404, String::from("not found"))
+                match asked.as_str() {
+                    "/slots" => (s.status, s.body),
+                    "/metrics" => match s.metrics {
+                        Some(body) => (200, body),
+                        None => (404, String::from("not found")),
+                    },
+                    _ => (404, String::from("not found")),
                 }
             };
             let reason = if status == 200 { "OK" } else { "Not Found" };
@@ -214,8 +234,9 @@ fn a_door_that_states_no_seats_is_entered_however_busy_its_server_is() {
     );
 }
 
-/// The capacity is the SMALLER of the key and the slot list: a `3` on a box that answers with one
-/// working slot is one seat, so the second session is refused at 1/1 rather than queued inside it.
+/// The server sets the capacity when it lists FEWER seats than the key — and only when its gauges
+/// are what this box has to go on: a `3` on a box that answers with one working slot and no
+/// `/metrics` is one seat, so the second session is refused at 1/1 rather than queued inside it.
 #[test]
 fn the_server_sets_the_capacity_when_it_lists_fewer_seats_than_the_key() {
     let (url, _) = slots_server(200, &slot_list(1, 1));
@@ -226,6 +247,65 @@ fn the_server_sets_the_capacity_when_it_lists_fewer_seats_than_the_key() {
     assert!(
         err.to_string().contains("1/1"),
         "the refusal says one seat, not three: {err}"
+    );
+}
+
+/// The two `/metrics` gauges in the server's own spelling.
+fn gauges(processing: u64, deferred: u64) -> String {
+    format!(
+        "# TYPE llamacpp:requests_processing gauge\n\
+         llamacpp:requests_processing {processing}\n\
+         # TYPE llamacpp:requests_deferred gauge\n\
+         llamacpp:requests_deferred {deferred}\n"
+    )
+}
+
+/// R715, the case R711 got wrong: `--parallel 1 --parallel-max 2` told `max_concurrent = 2`. The
+/// slot list carries the one seat that exists and says it is working, and the gauges say one
+/// request is working. The second seat opens when the next request arrives, so the door has room.
+#[test]
+fn a_door_that_opens_seats_on_demand_is_not_full_at_one_listed_slot() {
+    let (url, _) = slots_server_with_metrics(200, &slot_list(1, 1), Some(&gauges(1, 0)));
+    let (mut h, _bx) = opened_on("seat-ondemand", &doors(&url, 2));
+    h.set_provider(Some(on("capped")))
+        .expect("one working of the two the key allows");
+    assert!(h.model_name().starts_with("capped"));
+    assert!(
+        said(&h, "model_seat_full").is_empty(),
+        "the gauges are the count, not the one seat the list shows: {:?}",
+        said(&h, "model_seat_full")
+    );
+}
+
+/// The same box with both seats working: the refusal carries 2/2 — the key's two, counted from the
+/// gauges — where the slot list still holds a single entry, and one request queued in the server is
+/// the second seat taken. One fixture box: `letibot_testenv`'s env lock is not reentrant, so a test
+/// that opened a second one here would wait on it forever.
+#[test]
+fn the_gauges_carry_the_numbers_a_full_door_is_refused_with() {
+    let (url, answer) = slots_server_with_metrics(200, &slot_list(1, 1), Some(&gauges(2, 0)));
+    let (mut h, _bx) = opened_on("seat-ondemand-full", &doors(&url, 2));
+    let err = h
+        .set_provider(Some(on("capped")))
+        .expect_err("the gauges say both seats are working");
+    assert!(
+        err.to_string().contains("2/2"),
+        "the refusal says the key's two, not the list's one: {err}"
+    );
+    // One working and one queued behind it is the same full door. The reading is allowed to go
+    // stale-out first, so the next ask is the server's answer and not the cached one.
+    *answer.lock().unwrap() = Slots {
+        status: 200,
+        body: slot_list(1, 1),
+        metrics: Some(gauges(1, 1)),
+    };
+    std::thread::sleep(std::time::Duration::from_millis(2200));
+    let err = h
+        .set_provider(Some(on("capped")))
+        .expect_err("a request queued inside the server takes the second seat");
+    assert!(
+        err.to_string().contains("2/2"),
+        "one working and one queued is the door full: {err}"
     );
 }
 
@@ -243,6 +323,7 @@ fn a_rebuild_of_the_door_already_on_is_not_a_move() {
     *answer.lock().unwrap() = Slots {
         status: 200,
         body: slot_list(3, 3),
+        metrics: None,
     };
     std::thread::sleep(std::time::Duration::from_millis(2200));
     let again = h.set_provider(Some(on("capped")));
@@ -293,8 +374,8 @@ fn the_fallback_walks_past_a_full_door() {
     );
 }
 
-/// A server that answers no `/slots` is not a reason to stop working: the door is entered, and the
-/// fact is said ONCE for that address rather than every round.
+/// A server that answers neither its gauges nor its `/slots` is not a reason to stop working: the
+/// door is entered, and the fact is said ONCE for that address rather than every round.
 #[test]
 fn a_server_that_says_nothing_is_said_once_and_let_through() {
     let (url, _) = slots_server(404, "not found");
@@ -328,6 +409,7 @@ fn on_a_door_that_filled(tag: &str) -> (Harness, OwnBox, Arc<Mutex<Slots>>) {
     *answer.lock().unwrap() = Slots {
         status: 200,
         body: slot_list(3, 3),
+        metrics: None,
     };
     // Past the reading's fresh window, so what the wait reads is the server and not the move's
     // answer. The wait's own beat is longer than this window for the same reason.
@@ -346,6 +428,7 @@ fn a_round_waits_for_a_seat_and_goes_the_moment_one_frees() {
         *freeing.lock().unwrap() = Slots {
             status: 200,
             body: slot_list(3, 2),
+            metrics: None,
         };
     });
     assert_eq!(
