@@ -167,6 +167,17 @@ Rules the set pins:
   is `403` `outside_workspace` and is not read at all, one that is gone is `404` `no_media`, one over
   **64 MiB** is `413` `too_large` naming both numbers (the cap is the file's size at that moment, not
   what the fence measured), and an id the session's rows hold no media for is `404` `no_media`.
+- A session's own two settings are owner-only too (R697). `GET /v1/sessions/{model}/models` lists
+  the picker as the rows this box can take, always with exactly one `"current": true`; `window` is
+  the catalogue's count or `null`. `POST …/model` answers `{"current":…, "applies":…}`, where
+  `applies` is the moment the switch took (`now`, or the moment the daemon parked it for); a door
+  this box cannot take is `400 unknown_model`, a `when` that names no moment `400 bad_when`, and a
+  door whose window cannot hold the conversation `409 window_too_small` with `resident` and `window`
+  beside the message (R705). `POST …/mode` answers `{"mode": …}` with the point as the daemon's row
+  spells it, `400 unknown_mode` for a word that names none, and `202 {"pending_card": …}` for
+  `allow-all` - which this server may not grant on a program's word, only ask (R486/R535). The dock
+  lists that ask as a `"kind": "mode"` card of this session's, and answering it from the dock is the
+  daemon's refusal, because a `remote` head cannot give a person's consent.
 
 ## Files
 
@@ -245,6 +256,10 @@ Rules the set pins:
 | `media-403-outside.json` | `GET /v1/sessions/{model}/media/{id}` for a file the call named OUTSIDE its workspace: `403` `outside_workspace`, and the refusal does not echo the path. |
 | `media-404-no-media.json` | the same route with an id the session's rows hold no media for: `404` `no_media`. |
 | `media-413-too-large.json` | the same route for a file that grew past 64 MiB: `413` `too_large`, naming the size and the cap. |
+| `model-400.json` | `POST /v1/sessions/{model}/model` with `{"llm":"nope/not-a-model","when":"now"}`: the daemon's no to the door, relayed. |
+| `model-200.json` | the same route with a door the box holds a key for, on an idle session: the model moved, and `applies` is `now`. |
+| `mode-200.json` | `POST /v1/sessions/{model}/mode` with `{"mode":"writes-allowed"}`: the point as the daemon's `mode` row spells it. |
+| `mode-202-consent.json` | the same route with `{"mode":"allow-all"}` while a person's head is attached: nothing moved, and `pending_card` is the id the terminal was shown. |
 
 ## Formats
 
@@ -270,7 +285,7 @@ Rules the set pins:
 | `<deadline_ms>` | a value card's `deadline_ms`: when the program waiting on the value gives up |
 | `<ts>` | a history item's `ts`: the transcript row's own creation time, in ms |
 | `<llm>` | a session row's `llm`: its provider choice, else its model id - a session started on the box default carries that default, which differs between boxes |
-| `q-<req_id>`, `adj-<req_id>`, `relay-ask:<req_id>`, `seat-ask:<req_id>`, `secret-<req_id>` | a card's id: a question's number is a sequence over the whole daemon, a relay's hash is its ask's, a value ask's number is per session |
+| `q-<req_id>`, `adj-<req_id>`, `relay-ask:<req_id>`, `seat-ask:<req_id>`, `secret-<req_id>`, `<req_id>` | a card's id: a question's number is a sequence over the whole daemon, a relay's hash is its ask's, a value ask's number is per session; a bare `<req_id>` is a mode confirmation's, which is the asking head and that head's request - both one connection's counting |
 | `<turn_id>` | the turn an interrupt stopped, or a steer's fence names: the daemon's id for it |
 | `<turn_id>` | the turn an interrupt stopped: the daemon's id for it. In a history item it is the transcript row that opened the turn (`<session>#t0#<seq>`): any string stable per turn replays it |
 | `<since_ms>` | how long a `letibot-notice` has been standing, in the fence and in a `status` body - a timer, never the same twice |

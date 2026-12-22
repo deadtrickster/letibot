@@ -65,6 +65,24 @@
 //!   `verb_not_allowed` for a verb the daemon knows and a chat may not run (`/login`, `/gate`), and
 //!   for `/restart`, which needs the launcher; 400 `unknown_verb` for a word nobody knows.
 //!
+//! A session's model and mode move from the chat too, under `/v1/sessions/{model}/…`, owner-only
+//! like the verb routes (R697):
+//!
+//! * `GET /v1/sessions/{model}/models` is the TUI's model picker, read over the daemon's own
+//!   `Settings` rows: `{current, models: [{id, label, window, hosting, current}]}`. `hosting` is
+//!   `self` for a door that needs no credential and `cloud` for one a key is held for; `window` is
+//!   the count its facts line spells, or `null` for one nobody named.
+//! * `POST /v1/sessions/{model}/model` with `{"llm":"provider/model","when":"now|turn_end|on_compaction"}`
+//!   sends the daemon's `/models` line: 200 `{current, applies}`, where `applies`
+//!   is the moment the switch took. A door this box cannot take is 400 `unknown_model`, a word that
+//!   names no moment 400 `bad_when`, and R705's refusal of a door whose window cannot hold the
+//!   conversation is 409 `window_too_small` carrying both counts.
+//! * `POST /v1/sessions/{model}/mode` with `{"mode":"default|writes-allowed|allow-all"}` - the
+//!   daemon's parser's words - moves a point: 200 `{mode}`, spelled as the daemon's row spells it.
+//!   `allow-all` is a person's answer, so it is ASKED: 202 `{pending_card}`, and the daemon puts that
+//!   card in front of a terminal's head only. The dock lists it from this server's own record until
+//!   a person answers, and an answer sent from the dock is the daemon's refusal (409).
+//!
 //! `POST /v1/sessions/<id>/wake {"model"?: "<name>"}` is owner-only: it brings a stored session
 //! back into its folder's daemon (started on the id when down, resumed when the daemon holds none
 //! of it) and turns `/remote-control on`, so the session answers `/v1/models` and a completion.
@@ -143,8 +161,9 @@ use letibot_sessionlog::event::{
     TodoStatus, display_target,
 };
 use letibot_sessionlog::protocol::{
-    Ack, Caps, FEATURE_QUEUE_PROMPT, PeekShape, PromptDelivery, QUEUE_READ_SINCE,
-    REJECT_HELD_ELSEWHERE, REJECT_NOT_IN_STORE, ServerFrame,
+    Ack, Caps, FEATURE_QUEUE_PROMPT, MODEL_FACTS_KEY, MODEL_KEY, MODEL_KEYLESS_KEY, MODEL_KEYS_KEY,
+    MODELS_PENDING_KEY, PeekShape, PromptDelivery, QUEUE_READ_SINCE, REJECT_HELD_ELSEWHERE,
+    REJECT_NOT_IN_STORE, ServerFrame, SettingRow,
 };
 use letibot_sessionlog::question::QuestionAnswer;
 use letibot_sessionlog::registry::{SessionBrief, StoredEnd};
@@ -201,6 +220,10 @@ pub const SESSION_CHILDREN_TAIL: &str = "children";
 pub const CHILD_TRANSCRIPT_TAIL: &str = "transcript";
 /// P19: the session's todo board, read and written by the person who owns the session.
 pub const SESSION_TODOS_TAIL: &str = "todos";
+/// R697: a session's own model and mode routes, each `PATH_SESSIONS/<model id>/` + this tail.
+pub const SESSION_MODELS_TAIL: &str = "models";
+pub const SESSION_MODEL_TAIL: &str = "model";
+pub const SESSION_MODE_TAIL: &str = "mode";
 
 /// How many rows one page of a child's conversation carries when the caller names no `limit`, and
 /// the most it may ask for: a child that ran an hour has thousands of rows, and this server holds
@@ -284,6 +307,37 @@ pub const VERB_PATIENCE: Duration = Duration::from_secs(30);
 /// on the spot - a queue read off its own lock, a take-back at submit - so this bounds a
 /// wedged daemon, not a person's pause.
 pub const QUEUE_PATIENCE: Duration = Duration::from_secs(5);
+
+/// R697: how long the model and mode routes wait for the daemon's answer to the frame or line they
+/// sent - the patience the bridge gives a `/models` reply, so a session whose worker is still
+/// opening is waited for rather than reported silent.
+pub const SAID_PATIENCE: Duration = crate::head::MODEL_PATIENCE;
+
+/// R697: how long a consent ask waits for the daemon's refusal before it is taken as posed. The
+/// daemon says `no head to confirm on` at once; a posed ask is a person's to answer, later.
+const CONSENT_PATIENCE: Duration = Duration::from_millis(1500);
+
+/// R697: how long the settings read keeps re-asking for a frame that names the `model` row. The
+/// answer is the snapshot the harness last published and the fresh rows arrive a beat later, so an
+/// empty frame is not an answer; a session that has named nothing in this long is not going to.
+const SETTINGS_PATIENCE: Duration = Duration::from_secs(10);
+
+/// R697: how long one settings ask waits before the read asks again. A frame the daemon pushes
+/// because a file moved under the session arrives on the same channel and counts as an answer.
+const SETTINGS_ASK: Duration = Duration::from_millis(500);
+
+/// R697: how long the posed ask's own watcher waits for the daemon's settle. The daemon's own
+/// confirmation has a deadline and settles `nobody` when it passes, so this is the backstop for a
+/// session that died with the card still up.
+const CONSENT_SETTLE_PATIENCE: Duration = Duration::from_secs(150);
+
+/// R697: the head that waits out a posed confirmation is not a chat's; it answers nothing and is
+/// named so a session log says which connection held the ask.
+const CONSENT_WATCH_IDENTITY: &str = "head-api-consent";
+
+/// R697: the one point this server recognises by name, because it is the one the daemon will not
+/// move on a program's word: the literal, as the daemon's `mode` row spells it.
+const ALLOW_ALL: &str = "allow-all";
 
 /// One bearer token and the label that names its source.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -901,6 +955,12 @@ struct Live {
     /// The daemon's own protocol version, read off its `Hello`: the door the queue routes
     /// check before asking it anything they cannot ask of an older daemon (93).
     proto: u32,
+    /// R697: the hub's name for this head. A consent ask's card id is this head plus the ask's own
+    /// request id (`Harness::ask_mode_confirm`), so the route that asks can name the card.
+    head_id: String,
+    /// R697: the session's seq at the attach. An event at or below it is the log replayed to a new
+    /// head, never an answer to a frame this head sent.
+    baseline: u64,
     detached: bool,
 }
 
@@ -910,6 +970,152 @@ impl Live {
             self.detached = true;
             let _ = self.client.detach();
         }
+    }
+
+    /// R697: the session's settings rows, the ones a TUI's picker draws - asked for over the
+    /// `Settings` frame and read back off this connection. The answer is the snapshot the harness
+    /// last published, EMPTY before that publish and repushed a beat later, so this asks again
+    /// until a frame names the `model` row and keeps the last frame that did.
+    fn settings(&mut self) -> Result<Vec<SettingRow>, String> {
+        let deadline = Instant::now() + SETTINGS_PATIENCE;
+        let mut last: Option<Vec<SettingRow>> = None;
+        loop {
+            self.client
+                .settings()
+                .map_err(|e| format!("could not ask for the session's rows: {e}"))?;
+            if let Some(rows) = self.frames_until(SETTINGS_ASK, |frame| match frame {
+                ServerFrame::Settings { rows } => Some(rows.clone()),
+                _ => None,
+            })? {
+                let named = rows
+                    .iter()
+                    .any(|r| r.key == MODEL_KEY && !r.value.is_empty());
+                last = Some(rows);
+                if named {
+                    break;
+                }
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+        }
+        last.ok_or_else(|| {
+            format!("the daemon is up but answered no `Settings` within {SETTINGS_PATIENCE:?}")
+        })
+    }
+
+    /// R697: frames until `of` takes one, up to `patience`. Every frame on the way is acked or
+    /// weighed by [`Live::heard`]. `Ok(None)` is a window in which nothing answered.
+    fn frames_until<T>(
+        &mut self,
+        patience: Duration,
+        of: impl Fn(&ServerFrame) -> Option<T>,
+    ) -> Result<Option<T>, String> {
+        let deadline = Instant::now() + patience;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(None);
+            }
+            match self.rx.recv_timeout(left) {
+                Ok(Inbound::Frame(frame)) => {
+                    self.heard(&frame)?;
+                    if let Some(taken) = of(&frame) {
+                        return Ok(Some(taken));
+                    }
+                }
+                Ok(Inbound::Unreadable(_)) => {}
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err("the daemon closed this head's frame feed".into());
+                }
+            }
+        }
+    }
+
+    /// R697: one frame this head was not waiting for: an event is acked, a `Bye` ends the read.
+    fn heard(&mut self, frame: &ServerFrame) -> Result<(), String> {
+        if let ServerFrame::Event(env) = frame {
+            let _ = self.client.ack(Ack {
+                seq: env.seq,
+                rendered: 1,
+                filtered: 0,
+            });
+        }
+        if matches!(frame, ServerFrame::Bye { .. }) {
+            return Err("the daemon closed this connection".into());
+        }
+        Ok(())
+    }
+
+    /// R697: the daemon's answer to the `/` line this head sent, as `Ok(Ok(said))` for its yes and
+    /// `Ok(Err(why))` for its no. A `/models` line asked of a running turn has a SECOND answer and
+    /// no slash reply (`harness/hub_io::switch_asked`): the round in flight says the pending line,
+    /// or refuses it, and the sentence names the model the line asked for.
+    fn line_said(&mut self, line: &str, request: &str) -> Result<Result<String, String>, String> {
+        let target = line
+            .strip_prefix("models ")
+            .and_then(|rest| rest.split_whitespace().next());
+        let baseline = self.baseline;
+        self.frames_until(SAID_PATIENCE, |frame| match frame {
+            ServerFrame::Event(env) if env.seq > baseline => match &env.event {
+                SessionEvent::Warning { code, detail, .. } => {
+                    // The slash pair is the answer a line between turns gets; the switch pair is the
+                    // answer the same line gets while a round is in flight, which has no slash
+                    // reply at all. Both are the daemon's yes or no to THIS line.
+                    let ok = letibot_sessionlog::slash_verdict(code).or_else(|| switch_verdict(code))?;
+                    if code == "slash" || code == "slash_refused" {
+                        let said = SlashSaid::of(detail, ok);
+                        return (said.line == line)
+                            .then_some(if ok { Ok(said.said) } else { Err(said.said) });
+                    }
+                    let about = target.is_none_or(|t| detail.contains(t));
+                    about.then_some(if ok { Ok(detail.clone()) } else { Err(detail.clone()) })
+                }
+                _ => None,
+            },
+            ServerFrame::Rejected {
+                client_request_id,
+                reason,
+                ..
+            } if client_request_id == request => Some(Err(reason.clone())),
+            _ => None,
+        })?
+        .ok_or_else(|| {
+            format!(
+                "the daemon is up but its session did not answer `/{line}` within {SAID_PATIENCE:?}; \
+                 the line was sent once and may still apply"
+            )
+        })
+    }
+
+    /// R697: the daemon's answer to a mode frame this head sent: `mode_set` is its yes, and a
+    /// refusal is `mode_set_refused`, `mode_unknown` or the frame's own `Rejected`. The warning
+    /// carries no echo to tie it to this line, so the attach seq is what keeps a replayed one out.
+    fn mode_said(&mut self, request: &str) -> Result<Result<String, String>, String> {
+        let baseline = self.baseline;
+        self.frames_until(SAID_PATIENCE, |frame| match frame {
+            ServerFrame::Event(env) if env.seq > baseline => match &env.event {
+                SessionEvent::Warning { code, detail, .. } => match code.as_str() {
+                    "mode_set" => Some(Ok(detail.clone())),
+                    "mode_set_refused" | "mode_unknown" => Some(Err(detail.clone())),
+                    _ => None,
+                },
+                _ => None,
+            },
+            ServerFrame::Rejected {
+                client_request_id,
+                reason,
+                ..
+            } if client_request_id == request => Some(Err(reason.clone())),
+            _ => None,
+        })?
+        .ok_or_else(|| {
+            format!(
+                "the daemon is up but did not answer the mode frame within {SAID_PATIENCE:?}; the \
+                 frame was sent once and may still apply"
+            )
+        })
     }
 }
 
@@ -931,6 +1137,7 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
     let (client, hello, reader) = HeadClient::attach(socket, session, 0, HEAD_KIND, identity, caps)
         .map_err(|e| format!("could not attach to {session}: {e}"))?;
     let ServerFrame::Hello {
+        head_id,
         snapshot,
         protocol_version,
         ..
@@ -940,6 +1147,7 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
             "attach to {session} answered {hello:?}, not a Hello"
         ));
     };
+    let baseline = snapshot.as_ref().map(|s| s.seq).unwrap_or(0);
     let (open, secrets, turn_in_flight, running) = match &snapshot {
         Some(s) => (
             s.open_decisions.clone(),
@@ -966,6 +1174,8 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
         turn_in_flight,
         running,
         proto: protocol_version,
+        head_id,
+        baseline,
         detached: false,
     })
 }
@@ -1650,6 +1860,19 @@ impl Drop for Active<'_> {
     }
 }
 
+/// R697: a mode confirmation this server asked the daemon for and nobody has answered. The daemon
+/// poses that card in front of a terminal's head only (R486/R535), never the asker's, so the dock's
+/// copy is this record; the ask's own watcher takes it down when the daemon settles it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsentAsk {
+    pub session_id: String,
+    /// The daemon's id for the card: the asking head, a colon, the ask's own request id.
+    pub req_id: String,
+    /// The point asked for, as the daemon spells it.
+    pub name: String,
+    pub created_ms: u64,
+}
+
 /// What the server answers with.
 pub struct Server {
     tokens: TokenBook,
@@ -1699,6 +1922,9 @@ pub struct Server {
     /// The box's rooms, for a chat (P20): the operator's connection to the coordinator, and the
     /// live streams it feeds.
     rooms: rooms::Rooms,
+    /// R697: the consent ask open on each session, at most one - a newer ask supersedes it. An
+    /// `Arc` because the head that waits for the settle outlives the request that posed the ask.
+    consents: Arc<std::sync::Mutex<HashMap<String, ConsentAsk>>>,
 }
 
 impl Server {
@@ -1727,6 +1953,7 @@ impl Server {
             next_watch: AtomicU64::new(1),
             first_token: FIRST_TOKEN_PATIENCE,
             rooms: rooms::Rooms::at(crate::rooms::socket_path()),
+            consents: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
     }
 
@@ -1771,6 +1998,32 @@ impl Server {
     pub fn with_pair_ttl(mut self, ttl: Duration) -> Server {
         self.pairing = std::sync::Mutex::new(pair::Pairing::new().with_ttl(ttl));
         self
+    }
+
+    /// R697: the consent ask open on `session`, if this server posed one the daemon has not settled.
+    fn consent_on(&self, session: &str) -> Option<ConsentAsk> {
+        self.consents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+            .cloned()
+    }
+
+    /// R697: pose an ask: the dock lists it from here until the daemon settles it. Posed before the
+    /// daemon's refusal could arrive, so a settle landing in that window cannot leave the record up.
+    fn pose_consent(&self, ask: ConsentAsk) {
+        self.consents
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(ask.session_id.clone(), ask);
+    }
+
+    /// R697: the daemon settled `req_id` on `session`, or refused it: the dock's copy comes down.
+    fn settle_consent(&self, session: &str, req_id: &str) {
+        let mut g = self.consents.lock().unwrap_or_else(|e| e.into_inner());
+        if g.get(session).is_some_and(|a| a.req_id == req_id) {
+            g.remove(session);
+        }
     }
 
     /// Remember who drove this session and what they called it: the notification names both.
@@ -2191,6 +2444,14 @@ fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// The same clock in millis, for the `created_ms` a card carries.
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }
 
@@ -2622,6 +2883,13 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
                     _ => {}
                 }
             }
+            Ok(Inbound::Frame(ServerFrame::ModeSettled { req_id, .. })) => {
+                // R697: a mode confirmation has settled - a person's yes or no at a terminal, or a
+                // newer ask's supersede - and the dock's copy comes down with it. The settle goes to
+                // every head of the session, so a watch sees it although the card was never posed in
+                // front of it: `remote` is not a person's head.
+                server.settle_consent(session, &req_id);
+            }
             Ok(Inbound::Frame(ServerFrame::Bye { .. })) => break,
             Ok(_) => {}
             Err(RecvTimeoutError::Timeout) => continue,
@@ -2724,7 +2992,8 @@ fn handle(stream: &mut TcpStream, server: &Server) {
     // The read-only session routes sit beside the verbs menu, behind the same owner gate as
     // every other path under `/v1/sessions/`: what a session is doing right now, where it
     // stands on the ladder a chat shows as three points, what its queue is holding, and the
-    // conversation it already had.
+    // conversation it already had. R697's model and mode routes hang here too, addressed by the
+    // segment a completion's `model` names the session by.
     if let Some((model, tail)) = session_action_path(path) {
         return match (req.method.as_str(), tail) {
             ("GET", SESSION_STATUS_TAIL) => status_route(stream, server, model),
@@ -2733,6 +3002,11 @@ fn handle(stream: &mut TcpStream, server: &Server) {
             // may see, so it is behind the owner gate like the two above it.
             ("GET", SESSION_HISTORY_TAIL) => history_route(stream, server, model, &req.path),
             ("GET", SESSION_QUEUE_TAIL) => queue_route(stream, server, model),
+            ("GET", SESSION_MODELS_TAIL) => session_models_route(stream, server, model),
+            ("POST", SESSION_MODEL_TAIL) => session_model_route(stream, server, model, &req.body),
+            ("POST", SESSION_MODE_TAIL) => {
+                session_mode_route(stream, server, &label, model, &req.body)
+            }
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
@@ -4298,8 +4572,8 @@ fn session_verb_path(path: &str) -> Option<(&str, &str)> {
     matches!(tail, SESSION_VERBS_TAIL | SESSION_VERB_TAIL).then_some((model, tail))
 }
 
-/// `PATH_SESSIONS/<model>/<tail>` for the read-only routes: the model id and the tail. A model
-/// id is one segment, so a deeper path is no route here either.
+/// `PATH_SESSIONS/<model>/<tail>` for the session routes behind the owner gate: the model id and
+/// the tail. A model id is one segment, so a deeper path is no route here either.
 fn session_action_path(path: &str) -> Option<(&str, &str)> {
     let rest = path.strip_prefix(PATH_SESSIONS)?.strip_prefix('/')?;
     let (model, tail) = rest.rsplit_once('/')?;
@@ -4308,7 +4582,13 @@ fn session_action_path(path: &str) -> Option<(&str, &str)> {
     }
     matches!(
         tail,
-        SESSION_STATUS_TAIL | SESSION_MODES_TAIL | SESSION_QUEUE_TAIL | SESSION_HISTORY_TAIL
+        SESSION_STATUS_TAIL
+            | SESSION_MODES_TAIL
+            | SESSION_QUEUE_TAIL
+            | SESSION_HISTORY_TAIL
+            | SESSION_MODELS_TAIL
+            | SESSION_MODEL_TAIL
+            | SESSION_MODE_TAIL
     )
     .then_some((model, tail))
 }
@@ -4895,6 +5175,560 @@ fn daemon_verb(live: &mut Live, rest: &str) -> Result<(bool, String), String> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// R697: a session's model and mode, moved from the chat
+// ---------------------------------------------------------------------------
+
+/// Whether a warning code is the daemon's answer to a model switch whose MOMENT the round in
+/// flight reads. Such a line gets no slash reply at all (`harness/hub_io::switch_asked`), so these
+/// two and the slash pair together are the whole of what a `/models` line is answered with.
+fn switch_verdict(code: &str) -> Option<bool> {
+    match code {
+        "model_switch_pending" => Some(true),
+        "model_switch_not_applied" => Some(false),
+        _ => None,
+    }
+}
+
+/// The moments a `POST …/model` may name: the chat's spelling and the daemon's `/models` word for
+/// it. Both spellings of each are taken because `models.pending` publishes the daemon's, and a
+/// client that read the moment off that row sends it straight back.
+const WHEN_MOMENTS: &[(&str, &str)] = &[
+    ("now", "now"),
+    ("turn_end", "turn-end"),
+    ("turn-end", "turn-end"),
+    ("next_round", "next-round"),
+    ("next-round", "next-round"),
+    ("on_compaction", "on-compaction"),
+    ("on-compaction", "on-compaction"),
+];
+
+/// The moment a body with no `when` means: the one that cannot interrupt a call in flight.
+const DEFAULT_WHEN: &str = "turn-end";
+
+/// The moment a body's `when` names, in the daemon's spelling, or the sentence that says it names
+/// nothing. A word that is not a moment is never taken as the default: an unanswered `when` is the
+/// caller's typo, and the default would move the conversation at a moment they did not choose.
+fn when_word(body: &Value) -> Result<&'static str, String> {
+    let Some(w) = body.get("when") else {
+        return Ok(DEFAULT_WHEN);
+    };
+    let w = w.as_str().map(str::trim).unwrap_or_default();
+    WHEN_MOMENTS
+        .iter()
+        .find(|(api, _)| *api == w)
+        .map(|(_, daemon)| *daemon)
+        .ok_or_else(|| {
+            format!(
+                "`{w}` names no moment: `when` is `now`, `turn_end`, `next_round` or \
+                 `on_compaction`, or left off for the turn's end"
+            )
+        })
+}
+
+/// A moment as the chat reads it back: the daemon's word with its hyphens turned to the
+/// underscores every other field of this API uses.
+fn moment_of(word: &str) -> String {
+    word.replace('-', "_")
+}
+
+/// One row of the daemon's `Settings` answer by its key.
+fn settings_row<'a>(rows: &'a [SettingRow], key: &str) -> Option<&'a SettingRow> {
+    rows.iter().find(|r| r.key == key)
+}
+
+/// The doors a comma-joined row names: `models.keys` and `models.keyless` are one door per word.
+fn doors_of(rows: &[SettingRow], key: &str) -> HashSet<String> {
+    settings_row(rows, key)
+        .map(|r| {
+            r.value
+                .split(',')
+                .map(str::trim)
+                .filter(|d| !d.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The model that answers this conversation, as the daemon's `model` row spells it.
+fn current_of(rows: &[SettingRow]) -> Option<String> {
+    settings_row(rows, MODEL_KEY).map(|r| r.value.clone())
+}
+
+/// The window a facts line spells - `262k window · $0.14 in / $0.60 out per M` - or `None` where
+/// the catalogue says nothing. The count is the rounded one the TUI draws (`1M`, `393k`, `512`), so
+/// this reads back what the row carries rather than pretending to a precision it does not have.
+fn window_of(facts: &str) -> Option<u64> {
+    let mut words = facts.split_whitespace();
+    while let Some(w) = words.next() {
+        // `window unknown` and `window and price not in the catalogue` put the WORD where the count
+        // belongs. That is silence, and silence is not a zero.
+        if w == "window" {
+            return None;
+        }
+        if words.next()? == "window" {
+            return token_count(w);
+        }
+    }
+    None
+}
+
+/// A token count as [`letibot_provider::catalogue::tokens`] writes it: `1M`, `393k`, `512`.
+fn token_count(w: &str) -> Option<u64> {
+    let (digits, mult) = match w.strip_suffix('M') {
+        Some(n) => (n, 1_000_000),
+        None => match w.strip_suffix('k') {
+            Some(n) => (n, 1_000),
+            None => (w, 1),
+        },
+    };
+    digits.parse::<u64>().ok().map(|n| n * mult)
+}
+
+/// `GET …/models`'s body, off the daemon's `model`, `models.facts`, `models.keys` and
+/// `models.keyless` rows: only the rows this box can TAKE - a door a key is held for, or one that
+/// needs no credential at all - with the conversation's own row always kept, so `current` is one of
+/// `models` even on a box that has since lost the key it was started with.
+fn models_json(rows: &[SettingRow]) -> Result<Value, String> {
+    let model = settings_row(rows, MODEL_KEY)
+        .ok_or_else(|| "the daemon answered no `model` row".to_string())?;
+    let current = model.value.clone();
+    let facts = settings_row(rows, MODEL_FACTS_KEY);
+    let keyed = doors_of(rows, MODEL_KEYS_KEY);
+    let keyless = doors_of(rows, MODEL_KEYLESS_KEY);
+    let mut list: Vec<Value> = Vec::new();
+    for (i, name) in model.choices.iter().enumerate() {
+        let door = name.split('/').next().unwrap_or(name);
+        let own_server = keyless.contains(name) || keyless.contains(door);
+        if !own_server && !keyed.contains(door) && name != &current {
+            continue;
+        }
+        list.push(json!({
+            "id": name,
+            "label": name,
+            "window": facts
+                .and_then(|f| f.choices.get(i))
+                .and_then(|line| window_of(line)),
+            "hosting": if own_server { "self" } else { "cloud" },
+            "current": name == &current,
+        }));
+    }
+    Ok(json!({ "current": current, "models": list }))
+}
+
+/// `GET /v1/sessions/{model}/models`: the TUI's model picker, read over the same `Settings` frame
+/// the TUI asks for. Which doors a box holds keys for is a fact of the box, so the list is not a
+/// contract; its SHAPE is, and this is the one reading of the rows.
+fn session_models_route(stream: &mut TcpStream, server: &Server, model: &str) {
+    let row = match addressed(server, model) {
+        Ok(r) => r,
+        Err((status, why)) => return openai_error(stream, status, &why),
+    };
+    let identity = format!("{IDENTITY_PREFIX}:models");
+    let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
+        Ok(l) => l,
+        Err(why) => return openai_error(stream, 502, &why),
+    };
+    let body = live.settings().and_then(|rows| models_json(&rows));
+    live.detach();
+    match body {
+        Ok(v) => crate::browser::http::json(stream, 200, None, &v),
+        Err(why) => openai_error(stream, 502, &why),
+    }
+}
+
+/// When the switch the chat asked for takes: `now` when the row already names the model asked for,
+/// and otherwise the moment the daemon parked it for. This is what a `turn_end` asked of a running
+/// turn is for: the answer must not read as though the next request were already on the new door.
+///
+/// `models.pending` is the daemon's own account of a switch waiting for its moment, but it is the
+/// TURN that publishes it, so a line the running round has not taken up yet leaves no row. When
+/// nothing moved and the daemon said yes, the moment is the one the line named - which is what the
+/// daemon is waiting for, because it is the word it was given.
+fn applies_of(
+    before: Option<&str>,
+    current: &str,
+    want: &str,
+    when: &str,
+    rows: &[SettingRow],
+) -> String {
+    if current == want {
+        return "now".to_string();
+    }
+    if let Some(w) = settings_row(rows, MODELS_PENDING_KEY).and_then(|r| r.choices.first()) {
+        return moment_of(w);
+    }
+    if before.is_some_and(|b| b == current) {
+        return moment_of(when);
+    }
+    "now".to_string()
+}
+
+/// R705's refusal, which the daemon says as one sentence holding both counts
+/// (`harness/models.rs::too_small_for_it`), read back as the two numbers a chip compares. The
+/// sentence travels as the message; these are the same numbers in a form a client can act on.
+fn window_too_small(said: &str) -> Option<(u64, u64)> {
+    let resident = number_after(said, "holds about ")?;
+    let window = number_after(said, "window is ")?;
+    Some((resident, window))
+}
+
+/// The number written after `mark`, up to the first character that is not a digit.
+fn number_after(said: &str, mark: &str) -> Option<u64> {
+    let digits: String = said
+        .split(mark)
+        .nth(1)?
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok()
+}
+
+/// `POST /v1/sessions/{model}/model` with `{"llm": "provider/model", "when": "turn_end"}`: the
+/// daemon's own `/models` line, sent over a head and answered with what the rows say once the
+/// daemon has answered. The daemon's no to the line is this box's no to the door - 400
+/// `unknown_model`, in the daemon's words - except R705's, which is a count and not a name.
+fn session_model_route(stream: &mut TcpStream, server: &Server, model: &str, body: &[u8]) {
+    let v = match json_body(body) {
+        Ok(v) => v,
+        Err(why) => return openai_error(stream, 400, &why),
+    };
+    let want = v
+        .get("llm")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    let when = match when_word(&v) {
+        Ok(w) => w,
+        Err(why) => return api_error(stream, 400, "bad_when", &why),
+    };
+    if want.is_empty() {
+        return api_error(
+            stream,
+            400,
+            "unknown_model",
+            "`llm` is required: the door to answer this conversation on, `provider/model`, or \
+             `local` for the daemon's own server",
+        );
+    }
+    let row = match addressed(server, model) {
+        Ok(r) => r,
+        Err((status, why)) => return openai_error(stream, status, &why),
+    };
+    let identity = format!("{IDENTITY_PREFIX}:model");
+    let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
+        Ok(l) => l,
+        Err(why) => return openai_error(stream, 502, &why),
+    };
+    let line = format!("models {want} {when}");
+    // A moment that is not `now` needs to be read on both sides of the line: the row that says a
+    // switch waits is published by the turn, and a turn that has not taken the line up yet has
+    // published nothing. `now` cannot wait, so its answer is one round-trip.
+    let before = if when == "now" {
+        None
+    } else {
+        live.settings().ok().and_then(|r| current_of(&r))
+    };
+    let req = match live.client.slash(0, &line) {
+        Ok(r) => r,
+        Err(e) => {
+            live.detach();
+            return openai_error(stream, 502, &format!("could not send the switch: {e}"));
+        }
+    };
+    let said = live.line_said(&line, &req);
+    // Read after the answer, never before: `current` and `models.pending` are what say whether the
+    // line moved the session now or parked it for a moment.
+    let rows = live.settings();
+    live.detach();
+    let said = match said {
+        Err(why) => return openai_error(stream, 502, &why),
+        Ok(said) => said,
+    };
+    if let Err(why) = said {
+        if let Some((resident, window)) = window_too_small(&why) {
+            return crate::browser::http::json(
+                stream,
+                409,
+                None,
+                &json!({
+                    "error": {
+                        "code": "window_too_small",
+                        "message": why,
+                        "resident": resident,
+                        "window": window,
+                    }
+                }),
+            );
+        }
+        return api_error(stream, 400, "unknown_model", &why);
+    }
+    let rows = match rows {
+        Ok(r) => r,
+        Err(why) => return openai_error(stream, 502, &why),
+    };
+    let current = current_of(&rows).unwrap_or_default();
+    crate::browser::http::json(
+        stream,
+        200,
+        None,
+        &json!({
+            "current": current,
+            "applies": applies_of(before.as_deref(), &current, want, when, &rows),
+        }),
+    );
+}
+
+/// How a `POST …/mode` ends. `Asked` carries the card's id: the point did not move, and a person
+/// at a terminal is the one who moves it.
+enum ModeMove {
+    Moved,
+    Asked(String),
+    /// The daemon's own no, in its words.
+    Refused(String),
+    /// The frame could not be sent, or nothing answered it: the daemon's business, not the
+    /// caller's, and a 502 rather than a 4xx.
+    Broken(String),
+}
+
+/// `POST /v1/sessions/{model}/mode` with `{"mode": "default"}`: one of the session's permission
+/// points, in the words the daemon's own parser takes (`letibot_tools::mode::Mode::parse`, which
+/// is how a head types `/mode`), answered as the daemon's `mode` row spells the point - so
+/// `default` answers `always-ask` and `writes-allowed` answers `writes allowed`.
+///
+/// `allow-all` is the one point this server may not grant on a program's word. It asks (R486/R535).
+fn session_mode_route(
+    stream: &mut TcpStream,
+    server: &Server,
+    label: &str,
+    model: &str,
+    body: &[u8],
+) {
+    let v = match json_body(body) {
+        Ok(v) => v,
+        Err(why) => return openai_error(stream, 400, &why),
+    };
+    let word = v
+        .get("mode")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or_default();
+    let mode = match letibot_tools::mode::Mode::parse(word) {
+        Ok(m) => m,
+        Err(why) => return api_error(stream, 400, "unknown_mode", &why),
+    };
+    let row = match addressed(server, model) {
+        Ok(r) => r,
+        Err((status, why)) => return openai_error(stream, status, &why),
+    };
+    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
+        Ok(l) => l,
+        Err(why) => return openai_error(stream, 502, &why),
+    };
+    let moved = if mode.name == ALLOW_ALL {
+        ask_allow_all(&mut live, server, &row, mode.name)
+    } else {
+        move_a_point(&mut live, mode.name)
+    };
+    // Detaching is not withdrawing: only a session closing takes an ask back
+    // (`Sessions`' close path), so the card stands in front of the terminal that was shown it.
+    live.detach();
+    match moved {
+        ModeMove::Moved => {
+            crate::browser::http::json(stream, 200, None, &json!({ "mode": mode.name }))
+        }
+        ModeMove::Asked(pending) => {
+            crate::browser::http::json(stream, 202, None, &json!({ "pending_card": pending }))
+        }
+        ModeMove::Refused(why) => api_error(stream, 409, "refused", &why),
+        ModeMove::Broken(why) => openai_error(stream, 502, &why),
+    }
+}
+
+/// Move the session to a point that needs nobody's consent and read the daemon's answer: `mode_set`
+/// is its yes, `mode_set_refused` and `mode_unknown` its no.
+fn move_a_point(live: &mut Live, name: &str) -> ModeMove {
+    let req = match live.client.set_mode(0, name, false) {
+        Ok(r) => r,
+        Err(e) => return ModeMove::Broken(format!("could not send the mode: {e}")),
+    };
+    match live.mode_said(&req) {
+        Err(why) => ModeMove::Broken(why),
+        Ok(Ok(_said)) => ModeMove::Moved,
+        Ok(Err(why)) => ModeMove::Refused(why),
+    }
+}
+
+/// Ask a person to confirm `allow-all`. The daemon poses that card in front of a terminal's head
+/// only, never the asker's, so this head learns nothing about a card that was posed: the absence of
+/// a refusal within [`CONSENT_PATIENCE`] is what says it stands. The daemon's refusal - no head to
+/// confirm on - arrives against the request id, and is the answer to the POST.
+fn ask_allow_all(live: &mut Live, server: &Server, row: &Exposed, name: &str) -> ModeMove {
+    let req = match live.client.mode_confirm(0, name, "") {
+        Ok(r) => r,
+        Err(e) => return ModeMove::Broken(format!("could not ask for the confirmation: {e}")),
+    };
+    // The daemon's id for the card (`Harness::ask_mode_confirm`): this head, the ask's own id.
+    let pending = format!("{}:{req}", live.head_id);
+    // Posed before the answer is read: a person at a terminal could settle it inside this window,
+    // and a record written after the settle landed would stand in the dock with nothing behind it.
+    server.pose_consent(ConsentAsk {
+        session_id: row.session_id.clone(),
+        req_id: pending.clone(),
+        name: name.to_string(),
+        created_ms: now_ms(),
+    });
+    let refused = live.frames_until(CONSENT_PATIENCE, |frame| match frame {
+        ServerFrame::Rejected {
+            client_request_id,
+            reason,
+            ..
+        } if client_request_id == &req => Some(reason.clone()),
+        _ => None,
+    });
+    match refused {
+        // The card was never posed, so the dock's copy comes back down with the answer.
+        Err(why) => {
+            server.settle_consent(&row.session_id, &pending);
+            ModeMove::Broken(why)
+        }
+        Ok(Some(reason)) => {
+            server.settle_consent(&row.session_id, &pending);
+            ModeMove::Refused(reason)
+        }
+        Ok(None) => {
+            // The 202 ends this head's life and the answer is a person's, at a terminal, whenever
+            // they get to it. The watch head is only attached on a server that was told where to
+            // notify, so the ask watches over its own dock copy.
+            let consents = server.consents.clone();
+            let socket = row.socket.clone();
+            let session = row.session_id.clone();
+            let held = pending.clone();
+            let _ = std::thread::Builder::new()
+                .name("head-api-consent".into())
+                .spawn(move || settle_when_asked(&consents, &socket, &session, &held));
+            ModeMove::Asked(pending)
+        }
+    }
+}
+
+/// R697: one head on the session until the daemon settles `req_id`, and the dock's copy of the
+/// confirmation comes down with it. Only a person's head may answer, and they may do it long after
+/// the request that asked is gone; a session this head cannot attach to has no ask to settle.
+fn settle_when_asked(
+    consents: &Arc<std::sync::Mutex<HashMap<String, ConsentAsk>>>,
+    socket: &Path,
+    session: &str,
+    req_id: &str,
+) {
+    let Ok(mut live) = attach_live(socket, session, CONSENT_WATCH_IDENTITY) else {
+        return;
+    };
+    let _ = live.frames_until(CONSENT_SETTLE_PATIENCE, |frame| match frame {
+        ServerFrame::ModeSettled {
+            req_id: settled, ..
+        } if settled == req_id => Some(()),
+        _ => None,
+    });
+    let mut g = consents.lock().unwrap_or_else(|e| e.into_inner());
+    if g.get(session).is_some_and(|a| a.req_id == req_id) {
+        g.remove(session);
+    }
+}
+
+/// The dock's copy of a mode confirmation. The daemon never poses one in front of a `remote` head,
+/// so the dock cannot read it off the session's open decisions and this server's own record of the
+/// ask is the only copy left. `kind` is its own because answering it is not an `Answer` frame.
+fn consent_json(ask: &ConsentAsk) -> Value {
+    let mut v = json!({
+        "req_id": ask.req_id,
+        "kind": "mode",
+        "title": format!("Set this session to `{}`?", ask.name),
+        "body": format!(
+            "A program asked for `{}`: every write, command and network call goes through \
+             unasked. A person answers this at a terminal; the answer sent here is refused.",
+            ask.name
+        ),
+        "choices": [
+            { "index": 1, "label": format!("Yes - `{}`", ask.name) },
+            { "index": 2, "label": "No" },
+        ],
+        "free_reply": false,
+        "created_ms": ask.created_ms,
+    });
+    CardOwner::Session.add_to(&mut v);
+    v
+}
+
+/// A dock answer to a mode confirmation, forwarded as the daemon's `ModeConsent`. The daemon
+/// refuses it - a program's head is not a person and cannot give the consent (R486/R535) - and the
+/// refusal is the answer this route gives: the card stays up for the terminal that was shown it,
+/// so the record is NOT taken down here.
+fn consent_answer(
+    stream: &mut TcpStream,
+    server: &Server,
+    row: &Exposed,
+    label: &str,
+    req_id: &str,
+    choice: Option<i64>,
+    text: Option<&str>,
+) {
+    let yes = match (choice, text) {
+        (Some(n), _) => n == 1,
+        (None, Some(_)) => {
+            return card_error(stream, 400, "a mode card takes `choice`, not `text`");
+        }
+        (None, None) => return card_error(stream, 400, "`choice` is required"),
+    };
+    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
+        Ok(l) => l,
+        Err(why) => return card_error(stream, 502, &why),
+    };
+    let req = match live.client.mode_consent(0, req_id, yes) {
+        Ok(r) => r,
+        Err(e) => {
+            live.detach();
+            return card_error(stream, 502, &format!("could not send the answer: {e}"));
+        }
+    };
+    let settled = live.frames_until(VERB_PATIENCE, |frame| match frame {
+        ServerFrame::Rejected {
+            client_request_id,
+            reason,
+            ..
+        } if client_request_id == &req => Some(Err(reason.clone())),
+        ServerFrame::ModeSettled {
+            req_id: settled, ..
+        } if settled == req_id => Some(Ok(())),
+        _ => None,
+    });
+    live.detach();
+    match settled {
+        Err(why) => card_error(stream, 502, &why),
+        // The point moved after all - a daemon that let this head answer - so the dock's copy of
+        // the card is no longer anybody's question.
+        Ok(Some(Ok(()))) => {
+            server.settle_consent(&row.session_id, req_id);
+            crate::browser::http::json(
+                stream,
+                200,
+                None,
+                &json!({ "answered": true, "follow": false }),
+            )
+        }
+        // The daemon's refusal of a program's consent. The card stands.
+        Ok(Some(Err(why))) => card_error(stream, 409, &why),
+        Ok(None) => card_error(
+            stream,
+            502,
+            "the daemon did not answer the consent frame; the card is still open",
+        ),
+    }
+}
+
 fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8]) {
     let v: Value = match serde_json::from_slice(body) {
         Ok(v) => v,
@@ -5096,13 +5930,19 @@ fn cards_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
         Ok(l) => l,
         Err(why) => return openai_error(stream, 502, &why),
     };
-    let cards = dock_cards(
+    let mut cards = dock_cards(
         &server.seat_names,
         &row.session_id,
         &live.open,
         &live.secrets,
     );
     live.detach();
+    // R697: a mode confirmation is not an open decision - the daemon poses it as its own frame, in
+    // front of a terminal's head only - so the dock's copy comes from this server's record of the
+    // ask it made, not from the session.
+    if let Some(ask) = server.consent_on(&row.session_id) {
+        cards.push(consent_json(&ask));
+    }
     crate::browser::http::json(stream, 200, None, &json!({ "cards": cards }));
 }
 
@@ -6227,6 +7067,14 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
         Ok(None) => return card_error(stream, 409, "stale"),
         Err(why) => return card_error(stream, 500, &why),
     };
+    // R697: a mode confirmation answers by `ModeConsent`, not by an `Answer` frame, and it is not
+    // in the session's open decisions - the daemon never poses one in front of a `remote` head.
+    if server
+        .consent_on(&row.session_id)
+        .is_some_and(|a| a.req_id == req_id)
+    {
+        return consent_answer(stream, server, &row, label, req_id, choice, text);
+    }
     let identity = format!("{IDENTITY_PREFIX}:{label}");
     let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
         Ok(l) => l,

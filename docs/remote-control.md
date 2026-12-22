@@ -598,6 +598,45 @@ and an `inline` `Content-Disposition` carrying its name. A PNG comes back as a P
   named that is gone is `404` `no_media` too. A model no exposed session answers to is `404`
   `no_session`; a daemon that will not answer the read is `502` `no_daemon`.
 
+### `GET /v1/sessions/{model}/models`, `POST …/model` and `POST …/mode`
+
+What answers the conversation, and what it may do unasked (R697). Both are owner-only, like the
+verb routes, and `{model}` is addressed the same way.
+
+`GET …/models` is the TUI's model picker, read off the daemon's own `Settings` rows:
+`{"current":"glm/glm-4.6","models":[{"id":"local","label":"local","window":null,"hosting":"self","current":false},…]}`.
+Only the rows this box can take are listed - a door a key is held for, or one that needs no
+credential - and the conversation's own row is always among them, so exactly one row carries
+`"current": true`. `hosting` is `self` for a row that needs no credential and `cloud` for one a key
+is held for; `window` is the count the catalogue spells beside that model (`262144`), or `null`
+where it says nothing. Which doors a box holds keys for is a fact of the box, so the list itself is
+not a contract; its shape is.
+
+`POST …/model` with `{"llm":"provider/model","when":"now"}` sends the daemon's own `/models` line and
+answers `{"current":"…","applies":"now"}`. `when` is `now`, `turn_end`, `next_round` or
+`on_compaction` (the daemon's hyphenated spellings are taken too) and defaults to `turn_end`;
+`applies` says which moment the switch took, so a `turn_end` asked of a running turn answers
+`"applies":"turn_end"` with `current` still the model that turn started on, and `on_compaction`
+stands at `"on_compaction"` until a fold comes. A door this box cannot take is `400 unknown_model`
+with the daemon's own sentence; a `when` that names no moment is `400 bad_when`; and a door whose
+window cannot hold the conversation is `409 window_too_small`, carrying both counts -
+`{"error":{"code":"window_too_small","resident":526000,"window":262144,"message":"…"}}` - because the
+fix is a fold, not a retry (R705).
+
+`POST …/mode` with `{"mode":"default"}` moves a permission point, in the words the daemon's parser
+takes - `default`, `read-only`, `writes-allowed`, `automode`, `allow-all` - and answers
+`200 {"mode":"always-ask"}` with the point as the daemon's `mode` row spells it, so `writes-allowed`
+answers `writes allowed`. A word that names no point is `400 unknown_mode`, and nothing is sent.
+
+`allow-all` is the one point this server will not grant on a program's word: it asks instead
+(R486/R535), and the daemon puts that card in front of a terminal's head only - never the
+program's. With a person's head attached the route answers `202 {"pending_card":"h5:h3-1"}` and
+nothing moves until somebody answers; with none it is `409 refused` in the daemon's words, naming
+the command that opens a head. The dock lists the open ask as this session's own card -
+`{"req_id":"…","kind":"mode","owner":"session",…}` from `GET /v1/cards`, kept by this server until
+the daemon settles the ask - and answering it from the dock is the daemon's refusal (409), because
+a `remote` head cannot give a person's consent. The card leaves the dock when the terminal answers.
+
 ### Cards
 
 A permission or question card raised during the turn is streamed as a markdown block with

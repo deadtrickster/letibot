@@ -81,7 +81,7 @@ pub fn normalise(text: &str, v: &Volatile) -> String {
         let title = v.title.as_str();
         s = map_json_string(&s, "title", |t| (t == title).then(|| TITLE.to_string()));
     }
-    for key in ["req_id", "decision_id"] {
+    for key in ["req_id", "decision_id", "pending_card"] {
         s = map_json_string(&s, key, id_placeholder);
     }
     s = map_json_string(&s, "turn_id", |_| Some(TURN_ID.to_string()));
@@ -175,8 +175,17 @@ pub fn assert_golden(name: &str, text: &str) {
 }
 
 /// `q-…`, `adj-…`, `relay-ask:…`, `seat-ask:…`, `secret-…` keep their prefix; the rest is
-/// [`REQ_ID`].
+/// [`REQ_ID`]. A mode confirmation's id is `<head>:<that head's request>` (`Harness::ask_mode_confirm`)
+/// and both halves are one connection's own counting, so the whole id is the placeholder.
 fn id_placeholder(value: &str) -> Option<String> {
+    if let Some((head, rest)) = value.split_once(':')
+        && let Some(digits) = head.strip_prefix('h')
+        && !digits.is_empty()
+        && digits.chars().all(|c| c.is_ascii_digit())
+        && !rest.is_empty()
+    {
+        return Some(REQ_ID.to_string());
+    }
     ["q-", "adj-", "relay-ask:", "seat-ask:", "secret-"]
         .into_iter()
         .find(|prefix| value.starts_with(prefix))

@@ -19,11 +19,14 @@ mod world;
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::Path;
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use golden::{Volatile, assert_golden, normalise, pretty, reply};
 use letibot_bridge::head_api;
+use letibot_sessionlog::client::{HeadClient, Inbound, pump};
 use letibot_sessionlog::protocol::{Caps, ServerFrame};
 use letibot_tokencore::store::{SessionRecord, Store, TodoBy, TodoItem, TodoNeed, TodoStatus};
 use letibot_transcript::{TranscriptItem, UserPart};
@@ -7851,4 +7854,532 @@ fn a_media_file_outside_the_sessions_workspace_is_named_but_never_streamed() {
     assert_eq!(status, 403, "{body}");
     assert!(body.contains("outside_workspace"), "{body}");
     assert_golden("media-403-outside.json", &reply(status, &body));
+}
+
+// ---------------------------------------------------------------------------
+// R697: a session's model and mode, switched from the chat
+// ---------------------------------------------------------------------------
+
+/// A model the world's `glm` door serves and no list names by default: the daemon takes any model
+/// of a door this box holds a key for.
+const SWITCHED: &str = "glm/glm-switched";
+
+/// A door whose window cannot hold a conversation: R705 refuses the move onto it with both
+/// numbers, and the route has to carry them to the chat as `window_too_small`.
+const NARROW_PROVIDERS: &str = "\n[provider.narrow]\nprotocol = \"chat-completions\"\nmodel = \"narrow-model\"\nkey = \"sk-test\"\nurl = \"{url}\"\nwindow = 2048\n";
+const NARROW: &str = "narrow/narrow-model";
+
+/// The routes under `/v1/sessions/{model}/…`, addressed by the session id: `verb` is taken as it
+/// comes, so no test spells a title's percent-encoding.
+fn under(world: &World, verb: &str) -> String {
+    format!("{}/{}/{}", head_api::PATH_SESSIONS, world.session, verb)
+}
+
+/// The model the daemon says answers this session now, read back through the route.
+fn current_said(addr: SocketAddr, world: &World) -> String {
+    let (_, body) = call(addr, "GET", &under(world, "models"), Some(TOKEN_A), None);
+    serde_json::from_str::<Value>(&body).unwrap_or_else(|e| panic!("{e}: {body}"))["current"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// The session's `mode` row as the daemon serves it, through a probe that can decide nothing.
+fn mode_row_of(socket: &Path, session: &str) -> String {
+    let (mut client, _hello, reader) = HeadClient::attach(
+        socket,
+        session,
+        0,
+        "remote",
+        "probe:mode",
+        Caps {
+            can_decide: false,
+            ..Caps::default()
+        },
+    )
+    .expect("a probe attaches");
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || pump(reader, tx));
+    client.settings().expect("the rows are asked for");
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        assert!(!left.is_zero(), "the daemon never answered the rows");
+        if let Ok(Inbound::Frame(ServerFrame::Settings { rows })) = rx.recv_timeout(left)
+            && let Some(row) = rows.iter().find(|r| r.key == "mode")
+        {
+            let _ = client.detach();
+            return row.value.clone();
+        }
+    }
+}
+
+/// R697: a person at a terminal - the `tui` kind, deciding - the only head the daemon puts a mode
+/// confirmation in front of (R486/R535). A pump thread keeps its frames; the test reads them.
+struct Person {
+    client: Mutex<HeadClient>,
+    frames: Mutex<mpsc::Receiver<Inbound>>,
+}
+
+impl Person {
+    fn attach(socket: &Path, session: &str) -> Person {
+        let (client, hello, reader) =
+            HeadClient::attach(socket, session, 0, "tui", "dead@lab1x2", Caps::default())
+                .expect("a person's head attaches");
+        assert!(matches!(hello, ServerFrame::Hello { .. }), "{hello:?}");
+        let (tx, frames) = mpsc::channel();
+        std::thread::spawn(move || pump(reader, tx));
+        Person {
+            client: Mutex::new(client),
+            frames: Mutex::new(frames),
+        }
+    }
+
+    /// The confirmation card this head was shown: its id and the point it is about.
+    fn the_card(&self, within: Duration) -> (String, String) {
+        let deadline = std::time::Instant::now() + within;
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            assert!(!left.is_zero(), "no confirmation card within {within:?}");
+            match self.frames.lock().unwrap().recv_timeout(left) {
+                Ok(Inbound::Frame(ServerFrame::ModeConfirm { req_id, name, .. })) => {
+                    return (req_id, name);
+                }
+                Ok(_) => continue,
+                Err(e) => panic!("the person's head heard nothing more: {e}"),
+            }
+        }
+    }
+
+    fn consent(&self, req_id: &str, yes: bool) {
+        self.client
+            .lock()
+            .unwrap()
+            .mode_consent(0, req_id, yes)
+            .expect("the answer goes out on the person's own socket");
+    }
+}
+
+/// R697: `GET /v1/sessions/{model}/models` is the TUI's model picker - the daemon's `model` row
+/// with the facts beside it, read over the same `Settings` frame - as the rows this box can take.
+/// The list itself is not pinned as a golden: which doors a box holds keys for, and how many
+/// models the catalogue behind them names, are facts of the machine, not of this contract.
+#[test]
+fn the_models_route_lists_the_rows_the_picker_offers() {
+    let _env = lock_env();
+    let world = World::start("models", vec![Script::Text("unused".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let path = under(&world, "models");
+
+    let (status, body) = call(addr, "GET", &path, Some(TOKEN_B), None);
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["error"]["code"],
+        "not_owner"
+    );
+
+    let (status, body) = call(addr, "GET", &path, Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let current = v["current"].as_str().expect("`current` is a string");
+    assert!(current.starts_with("glm/"), "{body}");
+    let rows = v["models"].as_array().expect("`models` is a list");
+    assert!(
+        rows.iter()
+            .any(|r| r["id"] == "local" && r["hosting"] == "self"),
+        "the daemon's own server needs no key: {body}"
+    );
+    let now = rows
+        .iter()
+        .find(|r| r["id"] == current)
+        .expect("the current model is a row");
+    assert_eq!(now["hosting"], "cloud", "{body}");
+    assert_eq!(now["label"], current, "{now}");
+    let marked: Vec<&Value> = rows.iter().filter(|r| r["current"] == true).collect();
+    assert_eq!(
+        marked.len(),
+        1,
+        "exactly one row is what answers now: {body}"
+    );
+    assert_eq!(marked[0]["id"], current, "{body}");
+    for row in rows {
+        assert!(row["label"].is_string(), "every row is labelled: {row}");
+        assert!(
+            row["window"].is_number() || row["window"].is_null(),
+            "a window is the catalogue's count or its silence: {row}"
+        );
+        assert!(
+            row["hosting"] == "self" || row["hosting"] == "cloud",
+            "a row says whether a key is held for it: {row}"
+        );
+    }
+}
+
+/// R697: `POST /v1/sessions/{model}/model` - a door this box cannot take is `unknown_model`, and a
+/// switch on an idle session stands now: the row says so when it is read back.
+#[test]
+fn the_model_route_switches_the_session_and_refuses_an_unknown_model() {
+    let _env = lock_env();
+    let world = World::start("switch", vec![Script::Text("unused".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let v = volatile(&world);
+
+    let (status, body) = call(
+        addr,
+        "POST",
+        &under(&world, "model"),
+        Some(TOKEN_A),
+        Some(&json!({"llm": "nope/not-a-model", "when": "now"}).to_string()),
+    );
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["error"]["code"],
+        "unknown_model"
+    );
+    assert_golden("model-400.json", &normalise(&reply(status, &body), &v));
+
+    let (status, body) = call(
+        addr,
+        "POST",
+        &under(&world, "model"),
+        Some(TOKEN_A),
+        Some(&json!({"llm": SWITCHED, "when": "turn_end"}).to_string()),
+    );
+    assert_eq!(status, 200, "{body}");
+    let said: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(said["current"], SWITCHED, "{body}");
+    assert_eq!(
+        said["applies"], "now",
+        "nothing runs, so the moment is the next request: {body}"
+    );
+    assert_golden("model-200.json", &normalise(&reply(status, &body), &v));
+
+    let (status, body) = call(addr, "GET", &under(&world, "models"), Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["current"],
+        SWITCHED,
+        "{body}"
+    );
+}
+
+/// R697: a `when` that names no moment, and a body that names no model, are the chat's mistakes:
+/// 400, and nothing is sent to the daemon.
+#[test]
+fn a_model_switch_names_its_model_and_its_moment() {
+    let _env = lock_env();
+    let world = World::start("badwhen", vec![Script::Text("unused".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let before = current_said(addr, &world);
+
+    let (status, said) = call(
+        addr,
+        "POST",
+        &under(&world, "model"),
+        Some(TOKEN_A),
+        Some(&json!({"llm": SWITCHED, "when": "someday"}).to_string()),
+    );
+    assert_eq!(status, 400, "{said}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&said).unwrap()["error"]["code"],
+        "bad_when",
+        "{said}"
+    );
+
+    let (status, said) = call(
+        addr,
+        "POST",
+        &under(&world, "model"),
+        Some(TOKEN_A),
+        Some(&json!({ "when": "now" }).to_string()),
+    );
+    assert_eq!(status, 400, "{said}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&said).unwrap()["error"]["code"],
+        "unknown_model",
+        "{said}"
+    );
+    assert_eq!(current_said(addr, &world), before, "nothing moved");
+    assert!(
+        world.fake.requests().is_empty(),
+        "a refused switch asked the door something: {:?}",
+        world.fake.requests()
+    );
+}
+
+/// R697: asked while a turn runs, `turn_end` waits for it - the turn finishes on the model it
+/// started on - and the row moves when the turn ends.
+#[test]
+fn a_turn_end_switch_waits_for_the_turn() {
+    let _env = lock_env();
+    let gate = Gate::new();
+    let world = World::start(
+        "turnend",
+        vec![Script::HoldAfterFirst {
+            first: "held".into(),
+            rest: Vec::new(),
+            gate: gate.clone(),
+        }],
+    );
+    expose(&world);
+    let addr = start_server(&world);
+    let before = current_said(addr, &world);
+    let body = json!({
+        "model": world.session,
+        "stream": true,
+        "messages": [{"role": "user", "content": "hold this"}],
+    })
+    .to_string();
+    let mut s = request(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&body));
+    let first = read_until(&mut s, "held");
+    assert!(first.contains("held"), "{first}");
+
+    let (status, said) = call(
+        addr,
+        "POST",
+        &under(&world, "model"),
+        Some(TOKEN_A),
+        Some(&json!({"llm": SWITCHED, "when": "turn_end"}).to_string()),
+    );
+    assert_eq!(status, 200, "{said}");
+    let said: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(said["applies"], "turn_end", "{said}");
+    assert_eq!(said["current"], before, "{said}");
+    assert_ne!(
+        said["current"], SWITCHED,
+        "the turn in flight is still on the model it started on: {said}"
+    );
+
+    gate.release();
+    let _ = read_all(s);
+    wait_until("the switch lands when the turn ends", || {
+        current_said(addr, &world) == SWITCHED
+    });
+}
+
+/// R697: `on_compaction` is the fourth moment and the daemon keeps it as one: the session does not
+/// move now, and the answer says a fold is what it waits for.
+#[test]
+fn an_on_compaction_switch_waits_for_a_fold() {
+    let _env = lock_env();
+    let world = World::start("onfold", vec![Script::Text("unused".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let before = current_said(addr, &world);
+
+    let (status, said) = call(
+        addr,
+        "POST",
+        &under(&world, "model"),
+        Some(TOKEN_A),
+        Some(&json!({"llm": SWITCHED, "when": "on_compaction"}).to_string()),
+    );
+    assert_eq!(status, 200, "{said}");
+    let v: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(v["applies"], "on_compaction", "{said}");
+    assert_eq!(v["current"], before, "a fold has not come: {said}");
+}
+
+/// R705: a door whose window cannot hold the conversation is refused by the daemon with both
+/// numbers, and the route carries them as `window_too_small` so a chip can say the counts.
+#[test]
+fn a_switch_onto_a_door_too_small_for_the_conversation_says_both_numbers() {
+    let _env = lock_env();
+    let world = World::start_with_providers(
+        "toosmall",
+        vec![Script::Text("unused".into())],
+        NARROW_PROVIDERS,
+    );
+    expose(&world);
+    let addr = start_server(&world);
+    let before = current_said(addr, &world);
+
+    let (status, said) = call(
+        addr,
+        "POST",
+        &under(&world, "model"),
+        Some(TOKEN_A),
+        Some(&json!({"llm": NARROW, "when": "now"}).to_string()),
+    );
+    assert_eq!(status, 409, "{said}");
+    let v: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(v["error"]["code"], "window_too_small", "{said}");
+    let window = v["error"]["window"].as_u64().expect("`window` is a count");
+    let resident = v["error"]["resident"]
+        .as_u64()
+        .expect("`resident` is a count");
+    assert_eq!(window, 2048, "the door's own window: {said}");
+    assert!(resident > window, "and the conversation over it: {said}");
+    assert_eq!(
+        current_said(addr, &world),
+        before,
+        "a refused switch moved nothing"
+    );
+}
+
+/// R697: `POST /v1/sessions/{model}/mode` moves a point the session offers, in the spellings the
+/// daemon's own parser takes, and answers with the point as the daemon spells it.
+#[test]
+fn the_mode_route_moves_a_mode_and_refuses_a_point_that_is_not_offered() {
+    let _env = lock_env();
+    let world = World::start("mode", vec![Script::Text("unused".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let post = |mode: &str| {
+        let (status, raw) = call(
+            addr,
+            "POST",
+            &under(&world, "mode"),
+            Some(TOKEN_A),
+            Some(&json!({ "mode": mode }).to_string()),
+        );
+        let said = serde_json::from_str::<Value>(&raw).unwrap_or_else(|e| panic!("{e}: {raw}"));
+        (status, said, raw)
+    };
+
+    let (status, said, _) = post("no-such-point");
+    assert_eq!(status, 400, "{said}");
+    assert_eq!(said["error"]["code"], "unknown_mode", "{said}");
+
+    let (status, said, _) = post("");
+    assert_eq!(status, 400, "{said}");
+    assert_eq!(said["error"]["code"], "unknown_mode", "{said}");
+
+    // `default` is the point the daemon calls `always-ask`, and `writes-allowed` the one it spells
+    // with a space: the chat's words are the daemon's parser's words, and the answer is the row's.
+    let (status, said, _) = post("default");
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(said["mode"], "always-ask", "{said}");
+    assert_eq!(
+        mode_row_of(&world.socket, &world.session),
+        "always-ask",
+        "the daemon's row moved"
+    );
+
+    let (status, said, raw) = post("writes-allowed");
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(said["mode"], "writes allowed", "{said}");
+    assert_eq!(
+        mode_row_of(&world.socket, &world.session),
+        "writes allowed",
+        "the daemon's row moved"
+    );
+    assert_golden(
+        "mode-200.json",
+        &normalise(&reply(status, &raw), &volatile(&world)),
+    );
+}
+
+/// R697: `allow-all` is a person's answer, so it is ASKED: the daemon puts the card in front of a
+/// terminal's head only, the dock lists it from head-api's own record as the session's own `mode`
+/// card, and an answer sent from the dock is refused by the daemon - a `remote` head cannot consent
+/// (R486/R535) - in the words saying so.
+#[test]
+fn the_mode_route_asks_for_allow_all_as_a_card_a_person_answers() {
+    let _env = lock_env();
+    let world = World::start("modeask", vec![Script::Text("unused".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let v = volatile(&world);
+    // The point the world starts at is the one that must still stand after a refused ask and an
+    // unanswered one: the assertion is that nothing moved, not which point a box defaults to.
+    let start = mode_row_of(&world.socket, &world.session);
+    let post = |mode: &str| {
+        let (status, raw) = call(
+            addr,
+            "POST",
+            &under(&world, "mode"),
+            Some(TOKEN_A),
+            Some(&json!({ "mode": mode }).to_string()),
+        );
+        let said = serde_json::from_str::<Value>(&raw).unwrap_or_else(|e| panic!("{e}: {raw}"));
+        (status, said, raw)
+    };
+
+    // Nobody at a terminal: the daemon has no head to put the card in front of, and says so.
+    let (status, said, _) = post("allow-all");
+    assert_eq!(status, 409, "{said}");
+    assert_eq!(said["error"]["code"], "refused", "{said}");
+    assert!(
+        said["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no head to confirm on"),
+        "{said}"
+    );
+    assert_eq!(
+        mode_row_of(&world.socket, &world.session),
+        start,
+        "nothing moved"
+    );
+
+    let person = Person::attach(&world.socket, &world.session);
+    let (status, said, raw) = post("allow-all");
+    assert_eq!(status, 202, "{said}");
+    let pending = said["pending_card"].as_str().expect("the card's id");
+    assert_golden(
+        "mode-202-consent.json",
+        &normalise(&reply(status, &raw), &v),
+    );
+    let (card, asked) = person.the_card(Duration::from_secs(20));
+    assert_eq!(
+        card, pending,
+        "the id is the one the terminal's head was shown"
+    );
+    assert_eq!(asked, "allow-all");
+    assert_eq!(
+        mode_row_of(&world.socket, &world.session),
+        start,
+        "asked, not switched"
+    );
+
+    let (status, listed) = cards_of(addr, &world.session);
+    assert_eq!(status, 200, "{listed}");
+    let card = listed["cards"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|c| c["req_id"] == pending)
+        .expect("the dock lists the confirmation as this session's own");
+    assert_eq!(card["kind"], "mode", "{card}");
+    assert_eq!(card["owner"], "session", "{card}");
+    assert_eq!(card["choices"].as_array().unwrap().len(), 2, "{card}");
+
+    // The dock's answer is a program's, and the daemon refuses it: the card stays open.
+    let (status, answered) = answer_card(addr, &world.session, pending, json!({"choice": 1}));
+    assert_eq!(status, 409, "{answered}");
+    assert!(
+        !answered["error"].as_str().unwrap_or("").is_empty(),
+        "{answered}"
+    );
+    let (_, listed) = cards_of(addr, &world.session);
+    assert!(
+        listed["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["req_id"] == pending),
+        "a refused answer took the card down: {listed}"
+    );
+
+    person.consent(pending, true);
+    wait_until(
+        "the confirmation leaves the dock once the person answered",
+        || {
+            let (_, listed) = cards_of(addr, &world.session);
+            !listed["cards"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["req_id"] == pending)
+        },
+    );
+    let row = mode_row_of(&world.socket, &world.session);
+    assert!(
+        row.starts_with("allow-all"),
+        "the consented point is in force: {row}"
+    );
 }

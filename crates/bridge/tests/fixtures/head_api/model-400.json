@@ -1,0 +1,2 @@
+HTTP/1.1 400
+{"error":{"code":"unknown_model","message":"`nope` is not a provider this box knows; there are 13: deepseek, glm, glm-coding, glm-coding-cn, grok, anthropic, deepseek-anthropic, glm-anthropic, openai, gemini, kimi-code, kimi-code-global, kimi-coding"}}

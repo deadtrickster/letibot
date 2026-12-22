@@ -288,7 +288,14 @@ pub struct World {
 
 impl World {
     pub fn start(tag: &str, script: Vec<Script>) -> World {
-        World::start_with(tag, script, None, Vec::new(), None)
+        World::start_with(tag, script, None, Vec::new(), None, "")
+    }
+
+    /// R697: the same, with extra lines in the `providers.toml` it writes. `{url}` in them is this
+    /// world's fake, so a test can declare a second door: one whose window is smaller than the
+    /// conversation, to watch a switch refuse itself before anything moves.
+    pub fn start_with_providers(tag: &str, script: Vec<Script>, providers: &str) -> World {
+        World::start_with(tag, script, None, Vec::new(), None, providers)
     }
 
     /// The same, over a session whose `permission` ruleset starts as `rules`. A test whose tool
@@ -299,7 +306,7 @@ impl World {
         script: Vec<Script>,
         rules: letibot_tools::permission::Ruleset,
     ) -> World {
-        World::start_with(tag, script, None, rules, None)
+        World::start_with(tag, script, None, rules, None, "")
     }
 
     /// R693: the same, over a store that already holds `seat`'s board: the daemon's first idle
@@ -311,7 +318,7 @@ impl World {
         seat: &str,
         todos: Vec<letibot_tokencore::store::TodoItem>,
     ) -> World {
-        World::start_with(tag, script, Some((seat, todos)), Vec::new(), None)
+        World::start_with(tag, script, Some((seat, todos)), Vec::new(), None, "")
     }
 
     /// The same world with a low inline cap on tool results, so a large output SPILLS: the row
@@ -319,7 +326,7 @@ impl World {
     /// directory the real daemon's `for_the_daemon` uses — where a reader outside the daemon
     /// (`read_spill`, the head-api tool route) can find it.
     pub fn start_with_spill_cap(tag: &str, script: Vec<Script>, inline_bytes: usize) -> World {
-        World::start_with(tag, script, None, Vec::new(), Some(inline_bytes))
+        World::start_with(tag, script, None, Vec::new(), Some(inline_bytes), "")
     }
 
     fn start_with(
@@ -328,19 +335,28 @@ impl World {
         seat_board: Option<(&str, Vec<letibot_tokencore::store::TodoItem>)>,
         rules: letibot_tools::permission::Ruleset,
         spill_inline: Option<usize>,
+        providers: &str,
     ) -> World {
         let dir = TempDir::new(tag);
         let root = dir.path().to_path_buf();
         std::fs::create_dir_all(root.join("config/letibot")).expect("config dir");
         std::fs::create_dir_all(root.join("run/letibot")).expect("rundir");
+        // Every door's key variable is named `*_API_KEY` (preset `key_env` and `alt_envs` alike).
+        // A scripted world knows no door but the one it writes: a key from the runner's shell would
+        // add that door to the daemon's picker, and the golden of that list along with it.
+        let keys: Vec<String> = std::env::vars_os()
+            .map(|(k, _)| k.to_string_lossy().to_string())
+            .filter(|k| k.contains("API_KEY"))
+            .collect();
         // SAFETY: tests in this binary hold one lock and this runs before any thread reads env.
         unsafe {
             std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
             std::env::set_var("XDG_DATA_HOME", root.join("data"));
             std::env::set_var("XDG_RUNTIME_DIR", root.join("run"));
             std::env::set_var("LETIBOT_STORE", root.join("sessions.db"));
-            std::env::remove_var("DEEPSEEK_API_KEY");
-            std::env::remove_var("GLM_API_KEY");
+            for k in keys {
+                std::env::remove_var(&k);
+            }
             std::env::remove_var("LETIBOT_MODE");
         }
         let worktree = root.join("worktree");
@@ -350,8 +366,9 @@ impl World {
             root.join("config/letibot/providers.toml"),
             format!(
                 "# Written by crates/bridge/tests/support/world_scripted.rs: a fake on loopback.\n\
-                 [glm]\nkey = \"sk-test\"\nurl = \"{url}\"\n",
-                url = fake.url
+                 [glm]\nkey = \"sk-test\"\nurl = \"{url}\"\n{}",
+                providers.replace("{url}", &fake.url),
+                url = fake.url,
             ),
         )
         .expect("providers.toml");
