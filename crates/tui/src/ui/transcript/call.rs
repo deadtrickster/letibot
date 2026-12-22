@@ -235,6 +235,32 @@ pub(crate) fn drawn_as<'a>(
     }
 }
 
+/// The word a row wears when nothing else words the id. `rano` maps its seven verbs and leaves
+/// every other name as it is, which is right for `notes` and wrong for `mcp__github__create_issue`:
+/// a mounted MCP name is not a phrase, so the shared table words it from the tool's own half.
+/// A single-word id keeps the raw word a person greps for unless a table names it.
+pub(crate) fn labelled(name: &str) -> String {
+    if !matches!(Verb::of(name), Verb::Other(_)) {
+        return name.to_string();
+    }
+    use letibot_transcript::tool_labels::{known_label, mcp_parts, tool_label};
+    match mcp_parts(name) {
+        Some(_) => tool_label(name),
+        None => known_label(name).map(str::to_string),
+    }
+    .unwrap_or_else(|| name.to_string())
+}
+
+/// The name a row is drawn as: this head's own rewording when it has one, the label table's words
+/// otherwise. Owned because the table builds its words rather than borrowing them.
+pub(crate) fn drawn_word(name: &str, edit: Option<&letibot_transcript::ToolEditExcerpt>) -> String {
+    let drawn = drawn_as(name, edit);
+    if drawn != name {
+        return drawn.to_string();
+    }
+    labelled(name)
+}
+
 /// The word a `write` that changed nothing wears: `Wrote` over a file nobody touched is a claim
 /// the call did not make, and `Unchanged` is what happened.
 pub(crate) const UNCHANGED: &str = "Unchanged";
@@ -406,13 +432,13 @@ pub(crate) fn call_card(
         CallState::Finished { outcome, edits, .. } if unchanged_write(&c.name, edits, outcome)
     );
     let name = if nothing_written {
-        UNCHANGED
+        UNCHANGED.to_string()
     } else {
-        drawn_as(&c.name, edits.first())
+        drawn_word(&c.name, edits.first())
     };
-    let verb = rano::agent::card::Verb::of(name);
+    let verb = rano::agent::card::Verb::of(&name);
     let call = ToolCall {
-        name: name.to_string(),
+        name: name.clone(),
         call_id: c.call_id.clone(),
         // An edit card names its file, and a note's target is its stem and its text.
         target: match edits.first() {
@@ -435,7 +461,7 @@ pub(crate) fn call_card(
     // until the call starts, and the tail says what it waits behind.
     let lines = if matches!(c.state, CallState::Proposed) {
         let mut card = call.card(cfg.width);
-        card.verb = Verb::Other(name.to_string());
+        card.verb = Verb::Other(name.clone());
         card.render(&CardConfig {
             width: cfg.width,
             mode: match call.fold {

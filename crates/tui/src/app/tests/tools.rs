@@ -2124,3 +2124,83 @@ fn a_queued_call_is_not_titled_running() {
         "the call is Running only once it started:\n{running}"
     );
 }
+
+/// A mounted MCP tool's id is not a phrase a person reads, so its row wears the tool's own words
+/// and keeps the exact id for the expanded row - the split the head-api fence makes too, where
+/// `label` is the glance and `name` is the fact.
+#[test]
+fn an_mcp_tool_row_is_drawn_in_words_and_keeps_its_id_in_the_details() {
+    let mut a = app();
+    a.apply(ServerFrame::Event(env(
+        1,
+        testing::appended("i1", "tool_result"),
+    )));
+    a.apply(ServerFrame::Event(env(
+        2,
+        SessionEvent::TranscriptContent {
+            item_id: "i1".into(),
+            item: Box::new(TranscriptItem::ToolResult {
+                call_id: "c1".into(),
+                name: "mcp__github__create_issue".into(),
+                outcome: letibot_transcript::ToolOutcome::Ok,
+                payload: "issue 6281 opened".into(),
+                edits: Vec::new(),
+                origin: None,
+                media: None,
+                ran_ms: None,
+                decision: None,
+            }),
+        },
+    )));
+    let folded = a.screen(120, 24).join("\n");
+    assert!(
+        folded.contains("Create Issue"),
+        "the row names the tool in its own words:\n{folded}"
+    );
+    assert!(
+        !folded.contains("mcp__github__create_issue"),
+        "the id is the detail, not the glance:\n{folded}"
+    );
+    a.tools = Fold::Open;
+    a.refold();
+    let open = a.screen(120, 24).join("\n");
+    assert!(
+        open.contains("mcp__github__create_issue"),
+        "the unfolded row still says which tool it is, exactly:\n{open}"
+    );
+    assert!(
+        open.contains("Create Issue"),
+        "opening the row does not take the word away:\n{open}"
+    );
+}
+
+/// The live card and the settled row are one call: the word is chosen from the same table, so it
+/// does not change when the call finishes.
+#[test]
+fn a_running_mcp_call_is_named_in_the_same_words_as_its_row() {
+    let mut a = app();
+    a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+    a.apply(ServerFrame::Event(env(
+        2,
+        testing::proposed("t1", "c1", "mcp__github__create_issue"),
+    )));
+    a.apply(ServerFrame::Event(env(
+        3,
+        SessionEvent::ToolStarted {
+            turn_id: "t1".into(),
+            call_id: "c1".into(),
+            name: "mcp__github__create_issue".into(),
+            access: Default::default(),
+            holds: None,
+        },
+    )));
+    let screen = a.screen(120, 24).join("\n");
+    assert!(
+        screen.contains("Create Issue"),
+        "a call still running is named in words too:\n{screen}"
+    );
+    assert!(
+        !screen.contains("mcp__github__create_issue"),
+        "the live card is not a place to read an id either:\n{screen}"
+    );
+}

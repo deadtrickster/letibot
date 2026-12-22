@@ -308,10 +308,17 @@ pub(crate) fn tool_result_row_lines(
     } else {
         ctx.cards.verb(name, edit)
     };
+    // Whether the word is the shared label table's and not the id's. The row's raw id then belongs in
+    // its details, and the call's own target stands: the table rewords an id, where `notes` rewords a
+    // call into an edit card whose subject is the file.
+    let from_table =
+        letibot_transcript::tool_labels::tool_label(name).as_deref() == Some(shown.as_str());
     let target = match targets.get(call_id) {
         // An edit card names its file, and a note's target is its stem and its text. A verb this
         // head chose because nothing was written is not one of those: the call's own target stands.
-        _ if shown != *name && !unchanged => edit.map(|e| e.path.clone()).unwrap_or_default(),
+        _ if shown != *name && !unchanged && !from_table => {
+            edit.map(|e| e.path.clone()).unwrap_or_default()
+        }
         Some(t) if !t.is_empty() => t.clone(),
         _ => String::new(),
     };
@@ -446,6 +453,18 @@ pub(crate) fn tool_result_row_lines(
             &it.item_id,
             at,
             ctx,
+        ));
+    }
+    // The exact id the header's words stand for, and only with the fold open: the folded row's point
+    // is that it does not read `mcp__github__create_issue`, and an unfolded one has to be traceable
+    // to the tool it names - the split the head-api fence makes between `label` and `name`.
+    if tools.is_open() && from_table {
+        rendered.extend(row_strings(
+            &[rano::render::Line::new(vec![rano::render::Span::role(
+                format!("· {name}"),
+                rano::style::Role::Faint,
+            )])],
+            p,
         ));
     }
     // The whole of a call whose arguments are prose the header cut short - a child's brief, a

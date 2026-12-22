@@ -9,12 +9,15 @@ use crate::runtime::{Invocation, InvokeCtx, RegisterError, Registry, Tool};
 use crate::schema::{Access, ToolSchema};
 
 /// The prefix a mounted tool's name carries, so that a name in a transcript says
-/// where it came from without a lookup.
-pub const PREFIX: &str = "mcp__";
+/// where it came from without a lookup. The label table splits on the same constant.
+pub const PREFIX: &str = letibot_transcript::tool_labels::MCP_PREFIX;
 
 /// The declared name of one server's tool, before it is mounted.
 pub fn mounted_name(server: &str, tool: &str) -> String {
-    format!("{PREFIX}{server}__{tool}")
+    format!(
+        "{PREFIX}{server}{}{tool}",
+        letibot_transcript::tool_labels::MCP_DELIMITER
+    )
 }
 
 /// One tool as a server advertises it. Description and schema are the server's own

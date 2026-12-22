@@ -634,7 +634,9 @@ impl App {
         } else {
             Role::Success
         };
-        let mut said = format!("Running {}", c.name);
+        // The same words the call's own card wears: the status row names the tool, and a mounted
+        // MCP id is not a word a person reads while they wait.
+        let mut said = format!("Running {}", crate::ui::labelled(&c.name));
         let start = if c.started_at != 0 {
             c.started_at
         } else {

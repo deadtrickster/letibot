@@ -298,7 +298,7 @@ fn pending_lines(it: &SnapshotItem, ctx: &ItemCtx<'_>, ind: usize) -> Option<Vec
     let verb = if name.is_empty() {
         "tool result".to_string()
     } else {
-        card::Verb::of(name).label(false).to_string()
+        card::Verb::of(&labelled(name)).label(false).to_string()
     };
     // What is still coming, then what it is: the tail is the fact and it never shrinks, so the
     // subject is what gives way when the line does not fit - the rule the card's own header keeps.

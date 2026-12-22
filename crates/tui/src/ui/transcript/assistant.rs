@@ -105,7 +105,7 @@ pub(crate) fn assistant_row_lines(
             }
             continue;
         }
-        let verb = card::Verb::of(&c.name);
+        let verb = card::Verb::of(&labelled(&c.name));
         // Derived from the arguments on this row, never looked up by call id: this row holds the
         // bytes the rule reads, and an id-keyed lookup once put a call above a card about another
         // file. It is the engine's own `display_target`, so a live call and a replayed one agree.

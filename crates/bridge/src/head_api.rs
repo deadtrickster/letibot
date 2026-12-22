@@ -5002,6 +5002,17 @@ pub fn tool_block(
     if let Some(hash) = facts.spill.as_deref().filter(|h| !h.is_empty()) {
         json["spill"] = json!(hash);
     }
+    // The words a person reads, beside the id they stand for. `name` stays raw and first: the fork's
+    // parser reads it as the tool's identity and matches the fallback blockquote on it, so a label
+    // put there would break both. `server` is its own field because the label names the tool, not
+    // where it was mounted from - the chat's "in {{server}}" subtitle is the same fact.
+    use letibot_transcript::tool_labels::{mcp_parts, tool_label};
+    if let Some(label) = tool_label(name) {
+        json["label"] = json!(label);
+    }
+    if let Some((server, _)) = mcp_parts(name) {
+        json["server"] = json!(server);
+    }
     let fallback = tool_line(name, target, outcome, payload);
     format!("```{TOOL_FENCE}\n{json}\n```\n{FALLBACK_START}\n{fallback}\n{FALLBACK_END}")
 }
@@ -6331,6 +6342,45 @@ mod tests {
             .expect("a cut call is text, not half an object");
         assert!(args.ends_with("… truncated"), "{args}");
         assert!(args.chars().count() <= TOOL_ARGS_LIMIT + 20);
+    }
+
+    /// A mounted MCP name is not a phrase, so the contract carries the tool's words as `label`, the
+    /// server it came from as `server`, and the id itself unchanged as `name` - the fallback
+    /// blockquote still spells it, because that is the string the client matches its own fallback on.
+    #[test]
+    fn an_mcp_tool_block_words_the_tool_and_keeps_the_id_it_words() {
+        let block = tool_block(
+            "call_9",
+            "mcp__github__create_issue",
+            "title: R712",
+            &ToolOutcome::Ok,
+            "issue 6281 opened\n",
+            &[],
+            &ToolFacts::default(),
+        );
+        let v = fenced(&block, TOOL_FENCE);
+        assert_eq!(v["name"], "mcp__github__create_issue");
+        assert_eq!(v["label"], "Create Issue");
+        assert_eq!(v["server"], "github");
+        assert!(
+            block.contains("> mcp__github__create_issue: title: R712 - ok, issue 6281 opened"),
+            "{block}"
+        );
+        // A name that is already a phrase keeps its own words, and gains no `server`.
+        let v = fenced(
+            &tool_block(
+                "c",
+                "read",
+                "notes.txt",
+                &ToolOutcome::Ok,
+                "x",
+                &[],
+                &ToolFacts::default(),
+            ),
+            TOOL_FENCE,
+        );
+        assert_eq!(v["label"], "Read");
+        assert!(v.get("server").is_none());
     }
 
     /// A stub HTTP server that answers `codes` in order and counts the hits.

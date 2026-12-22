@@ -36,6 +36,10 @@ pub mod pending;
 /// it, so its spelling lives here once.
 pub mod seam;
 
+/// A tool id's human words, in one table: the bridge's tool fence and the head's tool row word the
+/// same id, and `tools` mounts it, so none of the three can own it. See the module.
+pub mod tool_labels;
+
 /// The internal boundary between the shared prefix (tiers 1 and 2) and the session-volatile
 /// block (tier 3) when both travel in one request string. Never model-visible: every consumer
 /// splits on it and sends the two sides as separate system turns.

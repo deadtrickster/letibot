@@ -151,8 +151,8 @@ impl<'a> Cards<'a> {
     }
 
     /// The verb a tool row is drawn as: the layer's answer when it names one of the seven, and the
-    /// head's own rule - `notes` hands back a change, so it is drawn as the `edit` or `write` it is
-    /// - otherwise.
+    /// head's own rule - `notes` hands back a change, so it is drawn as the `edit` or `write` it is,
+    /// and an id nothing words is drawn in the shared table's words - otherwise.
     pub(crate) fn verb(
         &self,
         name: &str,
@@ -160,7 +160,7 @@ impl<'a> Cards<'a> {
     ) -> String {
         match self.asked(plugin_card::CALL, 0, call_input(self.id, name, edit)) {
             Some(out) => out,
-            None => crate::ui::drawn_as(name, edit).to_string(),
+            None => crate::ui::drawn_word(name, edit),
         }
     }
 
