@@ -1,0 +1,2 @@
+HTTP/1.1 400
+{"error":{"code":"chat_too_long","message":"a message is at most 4000 bytes and this is 4001 - say it shorter, or file the long part as a row and send its id"}}

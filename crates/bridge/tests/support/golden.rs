@@ -50,7 +50,7 @@ pub const TURN_ID: &str = "<turn_id>";
 pub const SINCE_MS: &str = "<since_ms>";
 /// A queued prompt's row id: `h<head>-<n>`, the head's counter over this session's prompts.
 pub const QUEUE_ID: &str = "<queue_id>";
-/// The moment a prompt joined the queue, in milliseconds.
+/// The moment a prompt joined the queue, or a room message was said, in milliseconds.
 pub const TS: &str = "<ts>";
 
 fn dir() -> PathBuf {

@@ -447,6 +447,57 @@ rule. Answering it sends the same `Answer` frame a TUI head sends, with `pattern
 empty takes the choice's `rule`) as the glob the durable rule writes. A `pattern` on any other choice
 is 400 `pattern_not_allowed`; a board card never offers the rung and keeps refusing it.
 
+### The box's rooms
+
+Owner-only, like the session lists - and unlike every other route, these answer for the BOX and not
+for one session. The rooms live on the host's room coordinator, and head-api opens the same
+operator seat on it that the TUI's room pane speaks through (`Seat::Operator`, the token the
+coordinator writes beside its socket). So a chat reads what the operator reads, and a chat that
+writes one says the line **as the operator**: the author is `operator`, exactly as the TUI's room
+pane has it, and no body field can name another.
+
+| route | what it answers |
+|---|---|
+| `GET /v1/rooms` | `{"rooms":[{"room","members","last_seq","unread"}]}`: every room this seat may read - the host room, every project room, and any room the seat was invited into. `dm` is not on the list; it is read by name. |
+| `GET /v1/rooms/{room}/messages?since=&last=&thread=` | `{"messages":[…],"last_seq"}`: the room's lines, oldest first, each `{"seq","ts","author","kind","to","thread","text"}`. `since` is the `seq` to read after (default 0), `last` the newest N, `thread` one thread by its root `seq`. |
+| `POST /v1/rooms/{room}/messages` | `{"text","to"?,"thread"?,"kind"?}` in, `201 {"seq":<the line's seq>}` out. `kind` is `post` (default), `fyi`, `ask`, `blocker`, `decision` or `announce`. |
+| `GET /v1/rooms/events` | an SSE stream: one `message` event per line said in the operator's rooms, its `data` being one row of the shape above, and a keepalive comment every 15 s. |
+
+`{room}` is whatever the room is called - `host`, `dm`, or `project/<key>` - and a project room's id
+holds a `/` of its own, so the room is everything between `/v1/rooms/` and `/messages`,
+percent-encoded (`project%2Fa156c9c34c8e`) or not.
+
+The `kind` of a message row is the AUTHOR's seat - `operator`, `session`, `external`, `harness` -
+not the `kind` a post may name; a `fyi` line reads back with `kind: "session"` when a session said
+it.
+
+The room's own rules are the route's rules. A line over the room's 4000-byte cap, a `to` that names
+nobody, a post the room will not take: the answer is the room's refusal, `400` with **its** code and
+**its** sentence - `{"error":{"code":"chat_too_long","message":"…4000 bytes…"}}` - and nothing was
+said. A room no derivation would have written is `404` `unknown_chat_room`, a project room of
+another box is `404` `not_your_room`, and a word `kind` does not name is `400` `invalid_kind` before
+a frame is sent. No coordinator at the socket is `503` `room_unreachable`, naming the socket - never
+an empty list a chat could mistake for a quiet box.
+
+Reading moves nothing. `GET …/messages` is the room's own read, so the operator's inbox cursor
+stands exactly where the TUI left it and the `unread` counts do not fall because a chat looked. The
+live stream is the one thing that does move it: the coordinator marks what it pushes to a
+non-session seat as seen, which is what it does to the TUI's seat when the same line is drawn
+there. A line posted through the API reaches every open stream too, the poster's own included - the
+room never pushes an author their own words back, and every stream here IS the author.
+
+```json
+{"rooms":[{"room":"host","members":3,"last_seq":412,"unread":2}]}
+```
+
+```json
+{"messages":[{"seq":412,"ts":1766412345,"author":"cc@letibot","kind":"external",
+"to":null,"thread":null,"text":"the gate is green"}],"last_seq":412}
+```
+
+`POST /v1/rooms/host/messages` with `{"text":"the gate is green","kind":"decision"}` answers
+`201 {"seq":413}`.
+
 ## The record
 
 A completion is an ephemeral head attached over the head protocol (`Attach`, `Prompt`,
@@ -525,6 +576,17 @@ its buttons. The next message in the chat answers the card through the ordinary 
   an idle steer writes no fence, `GET …/queue` lists a waiting row and `DELETE …/queue/{id}`
   takes it back before its turn (and is `404` `not_queued` after it started), both owner-only,
   and an unknown lane word or a lane on a follow is a `400` that sends nothing.
+  park stands in `status` until its lift takes it down.
+- the same file, against a room coordinator of its own on a temp socket (never the box's live
+  room): `GET /v1/rooms` lists the host room with its `members`, `last_seq` and `unread`;
+  `GET /v1/rooms/host/messages` reads the lines another seat said; `POST …/messages` says one as
+  the operator (`author` and `kind` both `operator`) and answers its `seq`; a line over the room's
+  cap comes back as the room's own `chat_too_long` code and sentence with nothing said; an unknown
+  room is `404` and a coordinator nobody can reach is `503`, never an empty list; the `events`
+  stream delivers a session's line and the operator's own posted one; every room route is `403
+  not_owner` to a token without the `owner` marker.
+- `crates/bridge/src/head_api/rooms.rs` unit tests: the `kind` word list and the refusal that
+  names what fits, and which room refusal is a 404, which a 400 and which a 503.
 - `crates/bridge/src/head_api/notices.rs` unit tests: the sentence each trouble and each limit
   warning is said in (the log's, not the chat's), the level that makes a lift a lift and the skip
   that is neither a lift nor a trouble, the one notice per episode rather than one per attempt, and

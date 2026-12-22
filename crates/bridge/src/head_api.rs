@@ -84,6 +84,13 @@
 //! lists and on a host `GET /v1/hosts` lists, turns `/remote-control on`, and answers `201` with
 //! the row `GET /v1/sessions` spells for it. A start the chain refuses is `502 start_failed`.
 //!
+//! The box's ROOMS are owner-only too, and they answer for the box rather than for one session:
+//! `GET /v1/rooms` lists them, `GET`/`POST /v1/rooms/{room}/messages` reads one and says a line in
+//! one, and `GET /v1/rooms/events` streams them live. head-api opens the coordinator's operator
+//! seat itself - the same one the TUI's room pane speaks through - so a posted line is authored
+//! `operator`, the room's own refusals come back as the room's own code and sentence, and reading
+//! moves no cursor. [`rooms`] has the shapes.
+//!
 //! Auth is a bearer token file (0600) with one `<label> <token>` per line. The label is the
 //! source recorded on the head this request attaches as (`librechat:<label>`), and the words stay
 //! the operator's (`Voice::Operator`) - a LibreChat account is an operator's own head, not an
@@ -144,9 +151,16 @@ pub const SESSION_QUEUE_TAIL: &str = "queue";
 /// chat that knows the tag draws where the prompt went; one that does not sees a fenced json
 /// block and ignores it, the same contract the notice fences keep.
 pub const DELIVERY_FENCE: &str = "letibot-delivery";
+/// The box's rooms, for a chat (P20): the list, and the one stream that is not a room's own path.
+pub const PATH_ROOMS: &str = "/v1/rooms";
+pub const PATH_ROOMS_EVENTS: &str = "/v1/rooms/events";
+/// `PATH_ROOMS/<room>/` + this tail. A room id holds a `/` (`project/<key>`), so the room is
+/// whatever stands between the two, percent-encoded or not.
+pub const ROOM_MESSAGES_TAIL: &str = "/messages";
 
 pub mod notices;
 pub mod pair;
+pub mod rooms;
 
 /// Device-code pairing: a LibreChat account links itself to a token without copying one across.
 /// The client-facing half needs no bearer (the device secret is the credential); the operator half
@@ -1611,6 +1625,9 @@ pub struct Server {
     /// R683: how long a completion waits for the turn's first token before the stream ends with
     /// an error - a down or stuck model endpoint may not hold the client open for half an hour.
     first_token: Duration,
+    /// The box's rooms, for a chat (P20): the operator's connection to the coordinator, and the
+    /// live streams it feeds.
+    rooms: rooms::Rooms,
 }
 
 impl Server {
@@ -1638,7 +1655,14 @@ impl Server {
             watches: std::sync::Mutex::new(HashMap::new()),
             next_watch: AtomicU64::new(1),
             first_token: FIRST_TOKEN_PATIENCE,
+            rooms: rooms::Rooms::at(crate::rooms::socket_path()),
         }
+    }
+
+    /// The same server with the rooms behind `socket` instead of this box's coordinator.
+    pub fn with_room_socket(mut self, socket: PathBuf) -> Server {
+        self.rooms = rooms::Rooms::at(socket);
+        self
     }
 
     /// R683: the first-token deadline a completion gets, in place of [`FIRST_TOKEN_PATIENCE`].
@@ -2589,9 +2613,24 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         return interrupt_route(stream, server, &label, &model);
     }
     let owner_path = matches!(path, PATH_SESSIONS | PATH_HOSTS | PATH_FOLDERS)
-        || path.starts_with("/v1/sessions/");
+        || path.starts_with("/v1/sessions/")
+        || path.starts_with(PATH_ROOMS);
     if owner_path && !require_owner(stream, owner) {
         return;
+    }
+    // The box's rooms (P20): the operator's own reading of them, their line, and the live stream.
+    if path == PATH_ROOMS_EVENTS {
+        return match req.method.as_str() {
+            "GET" => rooms_events_route(stream, server),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
+    }
+    if let Some(room) = room_path(path) {
+        return match req.method.as_str() {
+            "GET" => rooms_read_route(stream, server, &room, &req.path),
+            "POST" => rooms_post_route(stream, server, &room, &req.body),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
     }
     if let Some((model, tail)) = session_verb_path(path) {
         return match (req.method.as_str(), tail) {
@@ -2649,11 +2688,12 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         ("POST", PATH_SESSIONS) => sessions_start_route(stream, server, &label, &req.body),
         ("GET", PATH_HOSTS) => hosts_route(stream),
         ("GET", PATH_FOLDERS) => folders_route(stream, server),
+        ("GET", PATH_ROOMS) => rooms_list_route(stream, server),
         ("GET", PATH_CARDS) => cards_route(stream, server, &req.path),
         ("POST", PATH_CARDS_ANSWER) => cards_answer_route(stream, server, &label, &req.body),
         ("POST", PATH_CARDS_SECRET) => cards_secret_route(stream, server, &label, &req.body),
         ("POST", PATH_CHAT) => chat_route(stream, server, &label, &req.body),
-        (_, PATH_MODELS | PATH_CARDS | PATH_SESSIONS | PATH_HOSTS | PATH_FOLDERS) => {
+        (_, PATH_MODELS | PATH_CARDS | PATH_SESSIONS | PATH_HOSTS | PATH_FOLDERS | PATH_ROOMS) => {
             openai_error(stream, 405, "wrong method")
         }
         (_, PATH_CHAT | PATH_CARDS_ANSWER | PATH_CARDS_SECRET) => {
@@ -3002,6 +3042,186 @@ fn sessions_route(stream: &mut TcpStream, server: &Server, path_and_query: &str)
         }
         Err(why) => api_error(stream, 500, "store_unreadable", &why),
     }
+}
+
+/// `GET /v1/rooms` (owner-only): every room the operator may read, with the four numbers a
+/// sidebar draws. `dm` is not on the list — it is read by name, as the room itself lists rooms.
+fn rooms_list_route(stream: &mut TcpStream, server: &Server) {
+    match server.rooms.list() {
+        Ok(rows) => crate::browser::http::json(stream, 200, None, &rows),
+        Err(why) => room_error(stream, &why),
+    }
+}
+
+/// `GET /v1/rooms/{room}/messages?since=&last=&thread=` (owner-only): the room's lines, oldest
+/// first. A read in the room's own rule: it moves no cursor and marks nothing seen.
+fn rooms_read_route(stream: &mut TcpStream, server: &Server, room: &str, path_and_query: &str) {
+    let since = match query_number(path_and_query, "since") {
+        Ok(since) => since.unwrap_or(0),
+        Err(why) => return api_error(stream, 400, "invalid_query", &why),
+    };
+    let last = match query_number(path_and_query, "last") {
+        Ok(last) => last,
+        Err(why) => return api_error(stream, 400, "invalid_query", &why),
+    };
+    let thread = match query_number(path_and_query, "thread") {
+        Ok(thread) => thread,
+        Err(why) => return api_error(stream, 400, "invalid_query", &why),
+    };
+    match server.rooms.read(room, since, last, thread) {
+        Ok(history) => crate::browser::http::json(stream, 200, None, &history),
+        Err(why) => room_error(stream, &why),
+    }
+}
+
+/// `POST /v1/rooms/{room}/messages` (owner-only): one line said as the operator, in the same
+/// voice the TUI's room pane uses. What the room refuses comes back as the room's own code and
+/// sentence; a `kind` this build has no word for is refused before a frame is sent.
+fn rooms_post_route(stream: &mut TcpStream, server: &Server, room: &str, body: &[u8]) {
+    let v = match json_body(body) {
+        Ok(v) => v,
+        Err(why) => return api_error(stream, 400, "invalid_request", &why),
+    };
+    if !v.is_object() {
+        return api_error(
+            stream,
+            400,
+            "invalid_request",
+            "the body must be a JSON object, e.g. {\"text\":\"the build is green\"}",
+        );
+    }
+    let text = match v.get("text") {
+        Some(Value::String(text)) if !text.trim().is_empty() => text.trim().to_string(),
+        _ => {
+            return api_error(
+                stream,
+                400,
+                "invalid_request",
+                "`text` is required: the line to say in the room",
+            );
+        }
+    };
+    let to = match v.get("to") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(to)) if to.trim().is_empty() => None,
+        Some(Value::String(to)) => Some(to.trim().to_string()),
+        Some(_) => {
+            return api_error(
+                stream,
+                400,
+                "invalid_request",
+                "`to` is the one principal addressed, by name, or absent",
+            );
+        }
+    };
+    let thread = match v.get("thread") {
+        None | Some(Value::Null) => None,
+        Some(Value::Number(n)) => n.as_u64(),
+        Some(_) => {
+            return api_error(
+                stream,
+                400,
+                "invalid_request",
+                "`thread` is the `seq` of the message this answers",
+            );
+        }
+    };
+    let kind = match v.get("kind") {
+        None | Some(Value::Null) => letibot_room::SayKind::default(),
+        Some(Value::String(word)) => match rooms::kind_of(word) {
+            Ok(kind) => kind,
+            Err(why) => return api_error(stream, 400, "invalid_kind", &why),
+        },
+        Some(_) => {
+            return api_error(
+                stream,
+                400,
+                "invalid_kind",
+                "`kind` is a word: `post`, `fyi`, `ask`, `blocker`, `decision` or `announce`",
+            );
+        }
+    };
+    match server.rooms.say(room, &text, to, thread, kind) {
+        Ok(seq) => crate::browser::http::json(stream, 201, None, &json!({ "seq": seq })),
+        Err(why) => room_error(stream, &why),
+    }
+}
+
+/// `GET /v1/rooms/events` (owner-only): every message the operator's rooms say, one `message`
+/// event each, and a keepalive comment every 15 s so a client that left is noticed while the
+/// room is quiet.
+fn rooms_events_route(stream: &mut TcpStream, server: &Server) {
+    // The stream is taken before the connection is opened: a line said between the two would
+    // otherwise reach no one at all.
+    let (id, rx) = server.rooms.subscribe();
+    let _off = RoomStream { server, id };
+    if let Err(why) = server.rooms.ensure() {
+        return room_error(stream, &why);
+    }
+    let mut open = write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+    )
+    .and_then(|_| stream.flush())
+    .is_ok();
+    while open {
+        match rx.recv_timeout(rooms::KEEPALIVE) {
+            Ok(message) => {
+                open = crate::browser::http::event(stream, "message", &message).is_ok();
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                open = crate::browser::http::heartbeat(stream).is_ok()
+            }
+            Err(RecvTimeoutError::Disconnected) => open = false,
+        }
+    }
+}
+
+/// Takes one events stream off the room's fan-out when its handler returns, however it returns.
+struct RoomStream<'a> {
+    server: &'a Server,
+    id: u64,
+}
+
+impl Drop for RoomStream<'_> {
+    fn drop(&mut self) {
+        self.server.rooms.unsubscribe(self.id);
+    }
+}
+
+/// The one answer for a room call that did not answer: the room's own code and its own sentence,
+/// so a chat shows what the room said rather than head-api's paraphrase of it.
+fn room_error(stream: &mut TcpStream, why: &rooms::RoomError) {
+    let (status, code, message) = why.reply();
+    api_error(stream, status, &code, &message);
+}
+
+/// One optional numeric query parameter: absent (or empty) is `None`, and a word that is not a
+/// number is refused by name before the room is asked anything.
+fn query_number<T: std::str::FromStr>(
+    path_and_query: &str,
+    name: &str,
+) -> Result<Option<T>, String> {
+    match query_param(path_and_query, name) {
+        None => Ok(None),
+        Some(raw) if raw.trim().is_empty() => Ok(None),
+        Some(raw) => raw
+            .trim()
+            .parse::<T>()
+            .map(Some)
+            .map_err(|_| format!("`{name}` is not a number: `{raw}`")),
+    }
+}
+
+/// `PATH_ROOMS/<room>` + `ROOM_MESSAGES_TAIL`, the room percent-decoded: a project room's id is
+/// `project/<key>` and carries a `/` of its own, so the room is everything between the two.
+fn room_path(path: &str) -> Option<String> {
+    let rest = path
+        .strip_prefix(PATH_ROOMS)?
+        .strip_prefix('/')?
+        .strip_suffix(ROOM_MESSAGES_TAIL)?;
+    let room = decode_segment(rest).trim().to_string();
+    (!room.is_empty()).then_some(room)
 }
 
 /// R694: `POST /v1/sessions/<id>/wake {"model"?: "<name>"}` - bring a stored session back into a

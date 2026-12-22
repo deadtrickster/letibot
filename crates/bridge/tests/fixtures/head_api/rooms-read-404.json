@@ -1,0 +1,2 @@
+HTTP/1.1 404
+{"error":{"code":"unknown_chat_room","message":"`nowhere` is not a room you can see - list the rooms for the ones you can"}}

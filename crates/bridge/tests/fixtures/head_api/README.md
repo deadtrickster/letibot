@@ -75,6 +75,15 @@ Rules the set pins:
   lists: `status` answers the six facts a chip bar draws (`state`, `llm`, `mode`, `ctx`, `turn_id`,
   `notice`), and `stopped` for a session the store holds and no daemon answers with; `modes` lists
   the three points a chat has words for and says where this session stands.
+- The box's rooms are owner-only too, and they answer for the BOX rather than a session: `GET
+  /v1/rooms` lists `{"room","members","last_seq","unread"}` rows, `GET /v1/rooms/{room}/messages`
+  answers `{"messages":[…],"last_seq"}` with each row `{"seq","ts","author","kind","to","thread",
+  "text"}` (`kind` is the AUTHOR's seat), and `POST /v1/rooms/{room}/messages` says the line **as
+  the operator** - `author` and `kind` are `operator`, whatever the body says - answering `201
+  {"seq"}`. What the room refuses is passed through as `400` with the room's own code and its own
+  sentence; a room no derivation would have written is `404` `unknown_chat_room`, a word `kind` does
+  not name is `400` `invalid_kind`, and no coordinator at the socket is `503` `room_unreachable`.
+  Reading moves no cursor: the room's `unread` does not fall because a chat looked.
 - A provider trouble published mid-turn rides the completion as one `letibot-notice` fence, on its
   own paragraph, and never ends the stream; it never reaches the model's next read. A limit park is
   what `status` answers as `notice` until its lift takes it down, and a name the ladder skipped is
@@ -166,6 +175,11 @@ Rules the set pins:
 | `queue-list-200.json` | `GET /v1/sessions/{model}/queue` with one prompt waiting behind the running turn: its row id, one-line preview and `ts`. |
 | `queue-withdraw-200.json` | `DELETE /v1/sessions/{model}/queue/{id}` on a row that is still waiting: `{"withdrawn":"<queue_id>"}`, and the row never reaches the model. |
 | `queue-withdraw-404.json` | the same DELETE after the row's turn started: `404` `not_queued`, the daemon's own sentence. |
+| `rooms-list.json` | `GET /v1/rooms` for an owner with one line in the host room said by a session and nothing read yet: the host room, its `members`, its `last_seq` and its `unread`. |
+| `rooms-read.json` | `GET /v1/rooms/host/messages?since=0`: that line as the operator reads it, with the seven keys a chat draws a row from. |
+| `rooms-post-201.json` | `POST /v1/rooms/host/messages` with `{"text":…, "kind":"fyi"}`: the `seq` the room gave the line, whose author and kind are `operator`. |
+| `rooms-post-400-too-long.json` | the same route with a line over the room's 4000-byte cap: the room's own `chat_too_long` refusal and sentence, and nothing was said. |
+| `rooms-read-404.json` | `GET /v1/rooms/nowhere/messages`: the room's own `unknown_chat_room` refusal. |
 
 ## Formats
 
@@ -194,7 +208,7 @@ Rules the set pins:
 | `<turn_id>` | the turn an interrupt stopped, or a steer's fence names: the daemon's id for it |
 | `<since_ms>` | how long a `letibot-notice` has been standing, in the fence and in a `status` body - a timer, never the same twice |
 | `<queue_id>` | a queued prompt's row id `h<head>-<n>`: the head's counter over this session's prompts, in the list, in `withdrawn`, and in the take-back's refusal sentence |
-| `<ts>` | a queue row's `ts`: the millisecond it joined the queue |
+| `<ts>` | a queue row's `ts` (the millisecond it joined the queue), or a room message's (when its line was said) |
 
 ## Regenerate
 

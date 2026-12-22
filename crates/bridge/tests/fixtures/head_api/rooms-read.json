@@ -1,0 +1,2 @@
+HTTP/1.1 200
+{"messages":[{"seq":1,"ts":<ts>,"author":"s-writer","kind":"session","to":null,"thread":null,"text":"a seat says hello"}],"last_seq":1}

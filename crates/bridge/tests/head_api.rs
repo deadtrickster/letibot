@@ -57,6 +57,17 @@ fn start_server_with(
     first_token: Option<Duration>,
     roster: Option<Arc<dyn head_api::SeatRoster>>,
 ) -> SocketAddr {
+    start_server_full(world, first_token, roster, None)
+}
+
+/// The same server with the room door aimed at `rooms` - a test coordinator's socket - instead of
+/// the box's own. `None` leaves it at the box's coordinator, which no test in this file opens.
+fn start_server_full(
+    world: &World,
+    first_token: Option<Duration>,
+    roster: Option<Arc<dyn head_api::SeatRoster>>,
+    rooms: Option<std::path::PathBuf>,
+) -> SocketAddr {
     let path = world.dir.path().join("tokens");
     std::fs::write(
         &path,
@@ -81,6 +92,10 @@ fn start_server_with(
     };
     let server = match roster {
         Some(r) => server.with_seat_roster(r),
+        None => server,
+    };
+    let server = match rooms {
+        Some(p) => server.with_room_socket(p),
         None => server,
     };
     let server = Arc::new(server);
@@ -6249,4 +6264,330 @@ fn a_steer_on_an_idle_session_answers_without_a_fence() {
         "idle steer joined nothing, so it names no turn: {content}"
     );
     assert_eq!(world.fake.requests().len(), 1);
+}
+
+// ─────────────────────────── the box's rooms, for a chat (P20) ────────────────────────────
+
+/// The box's room coordinator, for these tests only: the real one, on its own socket in a temp
+/// directory. Nothing in this file opens the box's live room.
+struct Coordinator {
+    dir: world::TempDir,
+    server: letibot_room::server::Server,
+}
+
+impl Coordinator {
+    fn start(tag: &str) -> Coordinator {
+        let dir = world::TempDir::new(tag);
+        let server =
+            letibot_room::server::Server::serve(&Self::path(&dir), letibot_room::Room::new())
+                .expect("a coordinator on the test socket");
+        Coordinator { dir, server }
+    }
+
+    fn path(dir: &world::TempDir) -> std::path::PathBuf {
+        dir.path().join("room.sock")
+    }
+
+    fn socket(&self) -> std::path::PathBuf {
+        Self::path(&self.dir)
+    }
+}
+
+impl Drop for Coordinator {
+    fn drop(&mut self) {
+        self.server.stop();
+    }
+}
+
+/// Another seat on the same coordinator: a session's own voice, to write a line the operator
+/// reads. The coordinator pushes it to the operator's connection, which is head-api's door.
+fn seat(socket: &std::path::Path, name: &str) -> letibot_room::client::Client {
+    let wake = Arc::new(|_: &letibot_room::Event| {});
+    letibot_room::client::Client::connect_named(
+        socket,
+        letibot_room::Speaker::top_level(name),
+        letibot_room::host_key(),
+        wake,
+    )
+    .expect("a seat on the test coordinator")
+}
+
+/// A second operator seat, the way the box's TUI has one. `GET /v1/rooms` counts unread from the
+/// `operator` PRINCIPAL's cursor, which every operator seat shares, so this is how a test moves it.
+fn operator_seat(socket: &std::path::Path) -> letibot_room::client::Client {
+    let wake = Arc::new(|_: &letibot_room::Event| {});
+    letibot_room::client::Client::connect_as(
+        socket,
+        letibot_room::Speaker::top_level("operator"),
+        letibot_room::host_key(),
+        letibot_room::Seat::Operator,
+        wake,
+    )
+    .expect("a second operator seat on the test coordinator")
+}
+
+/// One line said by a session. The host room takes a session's unaddressed line only as an
+/// `announce` (`HostRoomUnaddressed`); the operator, which is what the API posts as, is exempt.
+fn seat_says(who: &letibot_room::client::Client, room: &str, text: &str) -> u64 {
+    let reply = who
+        .request(&letibot_room::Request::Say {
+            id: "w-1".into(),
+            room: room.into(),
+            text: text.into(),
+            to: None,
+            thread: None,
+            refs: Vec::new(),
+            attachments: Vec::new(),
+            kind: letibot_room::SayKind::Announce,
+        })
+        .expect("the line lands");
+    match reply {
+        letibot_room::Response::Said { message, .. } => message.seq,
+        other => panic!("the seat was refused: {other:?}"),
+    }
+}
+
+/// Every JSON body on an events stream, in the order they came.
+fn sse_events(body: &str) -> Vec<Value> {
+    body.lines()
+        .filter_map(|l| l.strip_prefix("data: "))
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}")))
+        .collect()
+}
+
+#[test]
+fn the_room_routes_list_read_and_say_as_the_operator() {
+    let _env = lock_env();
+    let world = World::start("rm", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rm");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let writer = seat(&room.socket(), "s-writer");
+    let seq = seat_says(&writer, "host", "a seat says hello");
+    // The writer goes before the list is read: `members` counts the seats connected now, and the
+    // one meant to be there is head-api's own operator connection.
+    drop(writer);
+
+    let (status, body) = call(addr, "GET", "/v1/rooms", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        v["rooms"],
+        json!([{"room": "host", "members": 1, "last_seq": seq, "unread": 0}]),
+        "{body}"
+    );
+    assert_golden(
+        "rooms-list.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+
+    let (status, body) = call(
+        addr,
+        "GET",
+        "/v1/rooms/host/messages?since=0",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["messages"].as_array().unwrap().len(), 1, "{body}");
+    assert_eq!(v["messages"][0]["author"], "s-writer", "{body}");
+    assert_eq!(v["messages"][0]["kind"], "session", "{body}");
+    assert_eq!(v["messages"][0]["to"], Value::Null, "{body}");
+    assert_eq!(v["last_seq"], seq, "{body}");
+    assert_golden(
+        "rooms-read.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+
+    // The chat's own line, said as the operator: the author is the seat, never a body field.
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/rooms/host/messages",
+        Some(TOKEN_A),
+        Some(r#"{"text":"the chat says hi","kind":"fyi"}"#),
+    );
+    assert_eq!(status, 201, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["seq"], seq + 1, "{body}");
+    assert_golden(
+        "rooms-post-201.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+
+    let (_, body) = call(
+        addr,
+        "GET",
+        "/v1/rooms/host/messages?last=1",
+        Some(TOKEN_A),
+        None,
+    );
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["messages"][0]["author"], "operator", "{body}");
+    assert_eq!(v["messages"][0]["kind"], "operator", "{body}");
+    assert_eq!(v["messages"][0]["text"], "the chat says hi", "{body}");
+
+    // The unread count is the room's own, read off the operator principal's cursor - the same one
+    // the TUI moves when its room pane reads. A principal that has never read has its cursor at the
+    // head, which is why the list above said nothing was unread; one line after a read is one.
+    let reader = operator_seat(&room.socket());
+    reader
+        .request(&letibot_room::Request::Ack { seq: seq + 1 })
+        .expect("the seat marks what it has read");
+    let later = seat(&room.socket(), "s-later");
+    let later_seq = seat_says(&later, "host", "one after the read");
+    drop(later);
+    drop(reader);
+    let (status, body) = call(addr, "GET", "/v1/rooms", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["rooms"][0]["last_seq"], later_seq, "{body}");
+    assert_eq!(v["rooms"][0]["unread"], 1, "{body}");
+}
+
+#[test]
+fn a_room_post_the_room_refuses_keeps_the_rooms_own_code_and_sentence() {
+    let _env = lock_env();
+    let world = World::start("rmno", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rmno");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+
+    // The size cap is the room's, and its sentence is what a chat shows.
+    let long = "x".repeat(letibot_room::MAX_TEXT + 1);
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/rooms/host/messages",
+        Some(TOKEN_A),
+        Some(&json!({ "text": long }).to_string()),
+    );
+    assert_eq!(status, 400, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], "chat_too_long", "{body}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("4000"),
+        "the room's own sentence says the cap: {body}"
+    );
+    assert_golden(
+        "rooms-post-400-too-long.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+
+    // A `kind` this build has no word for is refused before a frame the room cannot read is sent.
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/rooms/host/messages",
+        Some(TOKEN_A),
+        Some(r#"{"text":"hi","kind":"shout"}"#),
+    );
+    assert_eq!(status, 400, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], "invalid_kind", "{body}");
+
+    // And nothing was said: the room holds no line, refused or not.
+    let (_, body) = call(addr, "GET", "/v1/rooms/host/messages", Some(TOKEN_A), None);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["messages"].as_array().unwrap().len(), 0, "{body}");
+}
+
+#[test]
+fn an_unknown_room_is_404_and_a_room_that_is_not_there_is_503() {
+    let _env = lock_env();
+    let world = World::start("rm404", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rm404");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let (status, body) = call(
+        addr,
+        "GET",
+        "/v1/rooms/nowhere/messages",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 404, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], "unknown_chat_room", "{body}");
+    assert_golden(
+        "rooms-read-404.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+
+    // No coordinator at the socket at all: the chat is told the room is not reachable, in words
+    // that name the socket, and never an empty list it could mistake for a quiet box.
+    let missing = world.dir.path().join("no-room.sock");
+    let dark = start_server_full(&world, None, None, Some(missing));
+    for path in ["/v1/rooms", "/v1/rooms/host/messages", "/v1/rooms/events"] {
+        let (status, body) = call(dark, "GET", path, Some(TOKEN_A), None);
+        assert_eq!(status, 503, "{path}: {body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["error"]["code"], "room_unreachable", "{path}: {body}");
+    }
+    let (status, body) = call(
+        dark,
+        "POST",
+        "/v1/rooms/host/messages",
+        Some(TOKEN_A),
+        Some(r#"{"text":"hi"}"#),
+    );
+    assert_eq!(status, 503, "{body}");
+}
+
+#[test]
+fn the_events_stream_delivers_what_the_rooms_say() {
+    let _env = lock_env();
+    let world = World::start("rmsse", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rmsse");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let writer = seat(&room.socket(), "s-writer");
+
+    let mut stream = request(addr, "GET", "/v1/rooms/events", Some(TOKEN_A), None);
+    let head = read_until(&mut stream, "\r\n\r\n");
+    assert!(head.contains("text/event-stream"), "{head}");
+
+    seat_says(&writer, "host", "a seat says hello");
+    let seen = read_until(&mut stream, "a seat says hello");
+    assert!(seen.contains("event: message"), "{seen}");
+
+    // The operator's own line reaches the stream too: the room never pushes an author their own
+    // words back, and every stream here IS the operator.
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/rooms/host/messages",
+        Some(TOKEN_A),
+        Some(r#"{"text":"the chat says hi"}"#),
+    );
+    assert_eq!(status, 201, "{body}");
+    let seen = read_until(&mut stream, "the chat says hi");
+
+    let events = sse_events(&seen);
+    assert_eq!(events.len(), 1, "{seen}");
+    assert_eq!(events[0]["author"], "operator", "{seen}");
+    assert_eq!(events[0]["text"], "the chat says hi", "{seen}");
+    assert!(
+        events[0]["seq"].is_number(),
+        "an event is one message row: {seen}"
+    );
+}
+
+#[test]
+fn the_room_routes_are_owner_only() {
+    let _env = lock_env();
+    let world = World::start("rmown", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rmown");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    for (method, path, body) in [
+        ("GET", "/v1/rooms", None),
+        ("GET", "/v1/rooms/host/messages", None),
+        ("POST", "/v1/rooms/host/messages", Some(r#"{"text":"hi"}"#)),
+        ("GET", "/v1/rooms/events", None),
+    ] {
+        let (status, body) = call(addr, method, path, Some(TOKEN_B), body);
+        assert_eq!(status, 403, "{method} {path}: {body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["error"]["code"], "not_owner", "{method} {path}: {body}");
+    }
 }
