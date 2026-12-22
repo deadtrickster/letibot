@@ -235,6 +235,11 @@ impl StoredProjection {
                 self.report.settled_decisions += 1;
                 None
             }
+            // A password prompt is answered on the connection that raised it, within its deadline:
+            // replayed, it would draw a masked field for a program that has long since given up.
+            // What is true NOW is the snapshot's `open_secrets`, which the hub fills from what it
+            // is holding (R706). Not counted: the report's fields are on the wire.
+            SessionEvent::SecretRequested { .. } => None,
             // A job-output window is what the job had written when the head asked; replayed it
             // shows a state that has moved, so the pane that wants it asks again.
             SessionEvent::JobOutput { .. } => {
@@ -253,14 +258,31 @@ impl StoredProjection {
             // A wait for a first byte is true NOW and belongs to a send that has since either
             // answered or failed: nothing about it survives a replay.
             SessionEvent::FirstByte { .. } => None,
+            // A fill's progress, a compaction's, and the door's queue depth: each is true NOW, and
+            // what survives is the residue [`is_interactive`] names - the rows the fill appended,
+            // the fork and the `compacted` warning, the request the door served. Not counted: the
+            // report's fields are on the wire.
+            SessionEvent::Filling { .. }
+            | SessionEvent::CompactionProgress { .. }
+            | SessionEvent::DoorQueue { .. }
+            // A pane's view is the answer to a look, and a look from four minutes ago describes
+            // four minutes ago; a head asks again when the operator opens the pane.
+            | SessionEvent::PluginPane { .. }
+            | SessionEvent::PluginPaneGone { .. }
+            // An operator `!` run's prompt and a screen a tool asked for both name a live `req_id`
+            // for something that has moved on. Neither is owed to a replay: the way in for the
+            // prompt is `!send`, for the screen the tool's own request.
+            | SessionEvent::PromptRequested { .. }
+            | SessionEvent::ScreenRequested { .. } => None,
             // An unsettled request survives the scrub. It is still owed an answer
             // and the reattaching head is who owes it.
             _ => {
                 debug_assert!(
                     !is_interactive(&env.event)
                         || matches!(env.event, SessionEvent::DecisionRequested { .. }),
-                    "BUG: an interactive event reached the stored projection unhandled. \
-                     `is_interactive` and `keep` must classify the same set."
+                    "BUG: {} reached the stored projection unhandled. \
+                     `is_interactive` and `keep` must classify the same set.",
+                    env.event.kind()
                 );
                 Some(env.clone())
             }
@@ -394,6 +416,35 @@ mod tests {
             p.outcome("r1"),
             Some(DecisionOutcome::Selected { option_id }) if option_id == "deny"
         ));
+    }
+
+    #[test]
+    fn the_stored_projection_strips_what_the_predicate_calls_interactive() {
+        // `keep` is a second match over the same rule, and an interactive variant with no arm of
+        // its own falls through to the catch-all: replayed in a release build, an assert in a
+        // debug one. One of each, so the two matches cannot drift - the only interactive frame a
+        // replay may carry is an unsettled request, which is still owed its answer.
+        let mut log = SessionLog::new("s", LogBounds::default());
+        for e in crate::testing::one_of_each() {
+            log.append(e);
+        }
+        let mut p = StoredProjection::default();
+        for env in log.retained() {
+            let stripped = p.keep(env).is_none();
+            if is_interactive(&env.event) {
+                assert!(
+                    stripped || matches!(env.event, SessionEvent::DecisionRequested { .. }),
+                    "{} is interactive and a replay still carries it",
+                    env.event.kind()
+                );
+            } else {
+                assert!(
+                    !stripped,
+                    "{} is durable and a replay dropped it",
+                    env.event.kind()
+                );
+            }
+        }
     }
 
     #[test]

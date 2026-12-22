@@ -90,6 +90,40 @@ pub struct OpenDecision {
     pub asked_ts: u64,
 }
 
+/// A value one of the session's programs is waiting for - `sudo`'s password, an `ssh`
+/// passphrase, a key `letibot-secret` was asked for by name - as the daemon holds the ask.
+/// The value is never part of it: it travels on the helper's own channel and is written down
+/// nowhere, so this is the whole of what a head may show.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenSecretAsk {
+    pub req_id: String,
+    /// The program's own prompt, verbatim (`[sudo] password for dead: `).
+    pub prompt: String,
+    /// The command it came from, which is what a person recognises the ask by.
+    pub command: String,
+    /// `letibot-secret --for`: what will use the value. Empty for a plain `sudo`, whose own
+    /// `prompt` already says what it is for.
+    #[serde(default)]
+    pub for_what: String,
+    /// The name the value would be filed under. `None` is a one-off and cannot be kept.
+    #[serde(default)]
+    pub key: Option<String>,
+    /// The window the person may choose to keep it in, in ms. `None` when the ask has no key.
+    #[serde(default)]
+    pub keep_ms: Option<u64>,
+    /// The machine(s) the value is going to, as the asker spelled them.
+    #[serde(default)]
+    pub host: String,
+    /// When the helper gives up, in unix millis.
+    pub deadline_ms: u64,
+    /// When the ask was raised, in unix millis: what a card's `created_ms` shows.
+    pub asked_ms: u64,
+    /// How many asks this ONE card settles: 1, and more when a second helper asked for the same
+    /// key while the card was up.
+    #[serde(default)]
+    pub waiting: u32,
+}
+
 /// A decision that has settled, kept so a head can render the outcome.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SettledDecision {
@@ -291,6 +325,12 @@ pub struct Snapshot {
     pub turn: Option<TurnView>,
     /// Only decisions genuinely still open. A settled one cannot appear here.
     pub open_decisions: Vec<OpenDecision>,
+    /// The value asks open right now. The view never holds one - the event that raises such a
+    /// card is stripped from every replay - so the hub above it adds them at snapshot time
+    /// ([`crate::hub::Hub::open_secret_asks`]). No value is ever in a snapshot: the ask is the
+    /// card, the value is on a channel and nowhere else.
+    #[serde(default)]
+    pub open_secrets: Vec<OpenSecretAsk>,
     /// Recent outcomes, so a head can render "denied, by policy" rather than silence where a
     /// prompt was.
     pub settled_decisions: Vec<SettledDecision>,
@@ -1086,6 +1126,8 @@ impl SessionView {
             items: self.items.clone(),
             turn: self.turn.clone(),
             open_decisions: self.open.clone(),
+            // Empty by construction: a value ask lives on the hub, not in the folded view.
+            open_secrets: Vec::new(),
             settled_decisions: self.settled.clone(),
             warnings: self.warnings.clone(),
             heads: self.heads.clone(),

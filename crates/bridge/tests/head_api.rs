@@ -3469,6 +3469,10 @@ fn a_follow_completion_streams_the_rest_of_an_answered_turn() {
         "letibot": {"follow": true},
     })
     .to_string();
+    // The answer route's own head is still counted until its Detach frame lands, so a count of
+    // one is not yet the follow stream. What the test does next must not be published past a head
+    // that is not attached: an attach starts at the tip and no event is replayed to it.
+    wait_until("the answer head to detach", || hub.attached_heads() == 0);
     let follow = request(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&follow));
     wait_until("the follow completion to attach", || {
         hub.attached_heads() == 1
@@ -3576,6 +3580,10 @@ fn a_follow_completion_ends_at_the_next_own_card() {
         "letibot": {"follow": true},
     })
     .to_string();
+    // The answer route's own head is still counted until its Detach frame lands, so a count of
+    // one is not yet the follow stream. What the test does next must not be published past a head
+    // that is not attached: an attach starts at the tip and no event is replayed to it.
+    wait_until("the answer head to detach", || hub.attached_heads() == 0);
     let follow = request(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&follow));
     wait_until("the follow completion to attach", || {
         hub.attached_heads() == 1
@@ -3637,5 +3645,603 @@ fn a_follow_completion_needs_a_stream() {
         world.fake.requests().is_empty(),
         "a refused follow sent a prompt: {:?}",
         world.fake.requests()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// R706: value cards. A program inside the session wants a value - `sudo`'s password, an `ssh`
+// passphrase, a key `letibot-secret` was asked for by name. The dock shows the ASK as a card and
+// answers it at its own door; the value goes to the program on one frame, and is written down in
+// nothing anyone can later read back.
+// ---------------------------------------------------------------------------
+
+const PATH_CARDS_SECRET: &str = "/v1/cards/secret";
+
+/// The one value these tests post. It must appear in none of the places a person can read back.
+const SENTINEL: &str = "SENTINEL-hunter2-do-not-write-this-down-4f3c";
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a clock after 1970")
+        .as_millis() as u64
+}
+
+/// One ask as `sudo`'s helper raises it: no key, so nothing may be kept and no second ask joins it.
+fn sudo_want() -> letibot_sessionlog::vault::SecretWant {
+    letibot_sessionlog::vault::SecretWant {
+        prompt: "[sudo] password for dead: ".into(),
+        command: "sudo apt-get install -y mc".into(),
+        ..Default::default()
+    }
+}
+
+/// One ask as `ssh`'s: a named key, a machine, and a command that is not sudo's own.
+fn ssh_want() -> letibot_sessionlog::vault::SecretWant {
+    letibot_sessionlog::vault::SecretWant {
+        prompt: "Enter passphrase for key '~/.ssh/id_ed25519': ".into(),
+        command: "git push origin main".into(),
+        for_what: "push the release tag".into(),
+        key: Some("ssh-id_ed25519".into()),
+        keep: Some(Duration::from_secs(60)),
+        host: "github.com".into(),
+    }
+}
+
+/// Raise a secret ask on the session, as a helper's connection would. The receiver is the only
+/// place the value can arrive, so a test that keeps it can say exactly what the program got.
+#[allow(clippy::type_complexity)]
+fn ask_secret(
+    world: &World,
+    want: &letibot_sessionlog::vault::SecretWant,
+) -> (
+    String,
+    std::sync::mpsc::Receiver<Option<(String, Option<Duration>)>>,
+) {
+    world
+        .registry
+        .get(&world.session)
+        .expect("the hub")
+        .request_secret(want, now_ms() + 60_000)
+}
+
+fn post_secret_raw(addr: SocketAddr, body: Value) -> (u16, String) {
+    call(
+        addr,
+        "POST",
+        PATH_CARDS_SECRET,
+        Some(TOKEN_A),
+        Some(&body.to_string()),
+    )
+}
+
+fn post_secret(addr: SocketAddr, model: &str, req_id: &str, extra: Value) -> (u16, Value) {
+    let mut body = json!({ "model": model, "req_id": req_id });
+    if let Some(obj) = extra.as_object() {
+        for (k, v) in obj {
+            body[k] = v.clone();
+        }
+    }
+    let (status, said) = post_secret_raw(addr, body);
+    (
+        status,
+        serde_json::from_str(&said).unwrap_or_else(|e| panic!("{e}: {said}")),
+    )
+}
+
+/// One row of the dock's list, by its id.
+fn listed_card(addr: SocketAddr, model: &str, req_id: &str) -> Option<Value> {
+    cards_of(addr, model).1["cards"]
+        .as_array()
+        .and_then(|cards| cards.iter().find(|c| c["req_id"] == req_id).cloned())
+}
+
+/// The error word one reply carries.
+fn error_word(said: &str) -> String {
+    serde_json::from_str::<Value>(said)
+        .ok()
+        .and_then(|v| v["error"].as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+/// head-api's own stderr for the length of a test: fd 2 into a file, so the same search that reads
+/// the store reads the log too. Restored when the guard drops, panic or not.
+struct StderrCapture {
+    path: std::path::PathBuf,
+    saved: i32,
+}
+
+impl StderrCapture {
+    fn start(dir: &std::path::Path) -> StderrCapture {
+        use std::os::unix::ffi::OsStrExt;
+        let path = dir.join("head-api.stderr");
+        let c = std::ffi::CString::new(path.as_os_str().as_bytes()).expect("a path with no NUL");
+        let fd = unsafe {
+            libc::open(
+                c.as_ptr(),
+                libc::O_CREAT | libc::O_WRONLY | libc::O_TRUNC,
+                0o600,
+            )
+        };
+        assert!(fd >= 0, "could not open {}", path.display());
+        let saved = unsafe { libc::dup(2) };
+        assert!(saved >= 0, "could not save fd 2");
+        assert!(
+            unsafe { libc::dup2(fd, 2) } == 2,
+            "could not point fd 2 at the file"
+        );
+        unsafe { libc::close(fd) };
+        StderrCapture { path, saved }
+    }
+
+    fn text(&self) -> String {
+        std::fs::read_to_string(&self.path).unwrap_or_default()
+    }
+}
+
+impl Drop for StderrCapture {
+    fn drop(&mut self) {
+        unsafe {
+            libc::dup2(self.saved, 2);
+            libc::close(self.saved);
+        }
+    }
+}
+
+/// Every regular file under `dir`: the store, the session log, the run files - all of what a run
+/// leaves on disk, which is what a leak would be left IN.
+fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(at) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&at) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.is_file() {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+fn clip(text: &str) -> String {
+    if text.len() <= 800 {
+        return text.to_string();
+    }
+    let mut cut = 800;
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}…", &text[..cut])
+}
+
+/// R706: an open secret ask is a value card - masked, no choices, no value - on the dock and in
+/// the push that says it opened.
+#[test]
+fn a_secret_ask_is_a_value_card_in_the_dock_and_in_the_push() {
+    let _env = lock_env();
+    let world = World::start("sec1", vec![Script::Text("unused".into())]);
+    expose(&world);
+    let stub = NotifyStub::start();
+    let addr = start_server_notifying(
+        &world,
+        &stub,
+        &format!("alice {TOKEN_A}\n"),
+        "notify-secret-sudo",
+    );
+    wait_until("the watch head attaches", || watch_attached(&world));
+    let model = model_id(&world);
+    let (req_id, _rx) = ask_secret(&world, &sudo_want());
+
+    wait_until("the value card is listed", || {
+        listed_card(addr, &model, &req_id).is_some()
+    });
+    let (status, list) = cards_of(addr, &model);
+    assert_eq!(status, 200, "{list}");
+    let card = listed_card(addr, &model, &req_id).expect("the ask is on the dock");
+    assert_eq!(card["kind"], "sudo", "{card}");
+    assert_eq!(card["masked"], true, "a value card is masked: {card}");
+    assert_eq!(card["title"], "sudo wants a password", "{card}");
+    assert_eq!(card["owner"], "session", "{card}");
+    assert_eq!(card["free_reply"], false, "{card}");
+    assert_eq!(
+        card["choices"],
+        json!([]),
+        "a value card has no ladder: {card}"
+    );
+    assert_eq!(card["waiting"], 1, "{card}");
+    assert!(
+        card["deadline_ms"].as_u64().is_some_and(|d| d > now_ms()),
+        "the card says when the helper gives up: {card}"
+    );
+    let body = card["body"].as_str().expect("a body");
+    assert!(body.contains("[sudo] password for dead:"), "{body}");
+    assert!(body.contains("sudo apt-get install -y mc"), "{body}");
+    for row in list["cards"].as_array().expect("a list") {
+        assert!(
+            row.get("value").is_none(),
+            "a card row carries a value: {row}"
+        );
+    }
+
+    let raw = call(
+        addr,
+        "GET",
+        &format!("{PATH_CARDS}?model={model}"),
+        Some(TOKEN_A),
+        None,
+    )
+    .1;
+    assert!(
+        !raw.contains(SENTINEL),
+        "the dock's list carries the value: {raw}"
+    );
+    // R693: the list a dock reads for one open value card, pinned as the mock must replay it.
+    assert_golden(
+        "cards-list-secret.json",
+        &normalise(&reply(200, &raw), &volatile(&world)),
+    );
+
+    wait_until("the card notice", || stub.seen().len() == 1);
+    let got = &stub.seen()[0];
+    assert_eq!(got.body["type"], "card", "{}", got.body);
+    assert_eq!(got.body["req_id"], req_id.as_str(), "{}", got.body);
+    let markdown = got.body["markdown"].as_str().expect("markdown");
+    assert!(markdown.contains("**sudo wants a password**"), "{markdown}");
+    assert!(markdown.contains("nowhere else"), "{markdown}");
+    let fence = fence_json(markdown, "card").expect("a letibot-card fence in the notice");
+    assert_eq!(fence["kind"], "sudo", "{fence}");
+    assert_eq!(fence["masked"], true, "{fence}");
+    assert_eq!(fence["options"], json!([]), "{fence}");
+    assert!(
+        fence.get("value").is_none(),
+        "the fence carries a value: {fence}"
+    );
+    assert!(
+        got.body.get("value").is_none(),
+        "the push carries a value: {}",
+        got.body
+    );
+    assert!(!got.raw.contains(SENTINEL), "the push carries the value");
+    assert_golden(
+        "notify-secret-card.json",
+        &pretty(&normalise(&got.raw, &volatile_titled(&world))),
+    );
+}
+
+/// R706: the value arrives at the helper exactly as posted, once; the card goes off the dock and a
+/// second post to it is a stale card.
+#[test]
+fn the_secret_route_gives_the_value_once_and_a_second_post_is_stale() {
+    let _env = lock_env();
+    let world = World::start("sec2", vec![Script::Text("unused".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (req_id, rx) = ask_secret(&world, &sudo_want());
+    wait_until("the value card is listed", || {
+        listed_card(addr, &model, &req_id).is_some()
+    });
+
+    let (status, said) = post_secret_raw(
+        addr,
+        json!({ "model": model, "req_id": req_id, "value": SENTINEL }),
+    );
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&said).expect("json")["accepted"],
+        true,
+        "{said}"
+    );
+    let got = rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the helper was answered")
+        .expect("a value, not a refusal");
+    assert_eq!(got.0, SENTINEL, "the helper got exactly the value");
+    assert_eq!(got.1, None, "the card keeps nothing: a one-off ask");
+    assert_golden(
+        "cards-secret-200.json",
+        &normalise(&reply(200, &said), &volatile(&world)),
+    );
+
+    assert!(
+        listed_card(addr, &model, &req_id).is_none(),
+        "the settle closed the card"
+    );
+    let (status, said) = post_secret_raw(
+        addr,
+        json!({ "model": model, "req_id": req_id, "value": SENTINEL }),
+    );
+    assert_eq!(status, 404, "{said}");
+    assert_eq!(error_word(&said), "stale", "{said}");
+    assert!(rx.try_recv().is_err(), "one ask is answered once");
+    assert_golden(
+        "cards-secret-404-stale.json",
+        &normalise(&reply(404, &said), &volatile(&world)),
+    );
+}
+
+/// R706: the sentinel appears in NONE of the places a person could read it back: every file the run
+/// wrote, the log's replay to a resuming head, a snapshot to a new one, the notify pushes,
+/// `GET /v1/cards`, a completion's stream, the model's own context, and head-api's stderr.
+#[test]
+fn a_secret_sent_through_the_card_route_is_written_down_nowhere() {
+    use letibot_sessionlog::client::{HeadClient, Inbound};
+
+    let _env = lock_env();
+    let world = World::start("secleak", vec![Script::Text("the turn went on".into())]);
+    expose(&world);
+    let stderr = StderrCapture::start(world.dir.path());
+    let stub = NotifyStub::start();
+    let addr = start_server_notifying(
+        &world,
+        &stub,
+        &format!("alice {TOKEN_A}\n"),
+        "notify-secret-leak",
+    );
+    wait_until("the watch head attaches", || watch_attached(&world));
+    let model = model_id(&world);
+    let (req_id, rx) = ask_secret(&world, &sudo_want());
+    wait_until("the value card is listed", || {
+        listed_card(addr, &model, &req_id).is_some()
+    });
+
+    let (status, said) = post_secret_raw(
+        addr,
+        json!({ "model": model, "req_id": req_id, "value": SENTINEL }),
+    );
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("delivered")
+            .expect("given")
+            .0,
+        SENTINEL
+    );
+
+    // The completion that follows carries the conversation, and not the value.
+    let (status, stream) = chat(addr, &model, "keep going");
+    assert_eq!(status, 200, "{stream}");
+    assert!(
+        streamed_content(&sse_chunks(&stream)).contains("the turn went on"),
+        "{stream}"
+    );
+
+    let hub = world.registry.get(&world.session).expect("the hub");
+    let mut surfaces: Vec<(String, String)> = Vec::new();
+    surfaces.push((
+        "GET /v1/cards".into(),
+        call(
+            addr,
+            "GET",
+            &format!("{PATH_CARDS}?model={model}"),
+            Some(TOKEN_A),
+            None,
+        )
+        .1,
+    ));
+    surfaces.push(("the secret route's reply".into(), said));
+    surfaces.push(("the completion stream".into(), stream));
+    surfaces.push(("head-api's stderr".into(), stderr.text()));
+    for env in hub.retained() {
+        surfaces.push((
+            format!("log event {}", env.seq),
+            serde_json::to_string(&env.event).expect("serialisable"),
+        ));
+    }
+    for item in hub.snapshot().items {
+        surfaces.push((
+            "a transcript item".into(),
+            serde_json::to_string(&item).expect("serialisable"),
+        ));
+    }
+    for (i, r) in world.fake.requests().iter().enumerate() {
+        surfaces.push((format!("model request {i}"), r.clone()));
+    }
+    for got in stub.seen() {
+        surfaces.push(("a notify push".into(), got.raw));
+    }
+    // A head attaching from the start gets the snapshot; one resuming gets the scrubbed replay.
+    for since in [0u64, 1] {
+        let (mut client, hello, reader) = HeadClient::attach(
+            &world.socket,
+            &world.session,
+            since,
+            "tui",
+            "leak-check",
+            Caps::default(),
+        )
+        .expect("attach");
+        let (tx, frames) = std::sync::mpsc::channel();
+        std::thread::spawn(move || letibot_sessionlog::client::pump(reader, tx));
+        let mut said = match &hello {
+            ServerFrame::Hello {
+                snapshot: Some(s), ..
+            } => serde_json::to_string(s).expect("serialisable"),
+            other => serde_json::to_string(other).expect("serialisable"),
+        };
+        for _ in 0..10 {
+            match frames.recv_timeout(Duration::from_millis(50)) {
+                Ok(Inbound::Frame(frame)) => {
+                    said.push_str(&serde_json::to_string(&frame).expect("serialisable"))
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+        let _ = client.detach();
+        surfaces.push((format!("a head attaching at seq {since}"), said));
+    }
+
+    for (what, text) in &surfaces {
+        assert!(
+            !text.contains(SENTINEL),
+            "the value is in {what}: {}",
+            clip(text)
+        );
+    }
+    let files = files_under(world.dir.path());
+    assert!(files.len() > 3, "the run left no files to check: {files:?}");
+    for path in &files {
+        let bytes = std::fs::read(path).unwrap_or_default();
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        assert!(
+            !text.contains(SENTINEL),
+            "the value is in the file {}",
+            path.display()
+        );
+    }
+}
+
+/// R706: a value card is answered only at `/v1/cards/secret`. `refuse: true` settles it as
+/// refused; a body that sends both, neither, or an over-long value is 400; the ordinary answer
+/// route refuses it with `use_secret_route` and leaves the card open.
+#[test]
+fn a_value_card_is_answered_only_at_the_secret_route() {
+    let _env = lock_env();
+    let world = World::start("sec4", vec![Script::Text("unused".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let v = volatile(&world);
+
+    // A refusal is a decision: the helper is woken with nothing, and the card goes.
+    let (refused, rx) = ask_secret(&world, &sudo_want());
+    wait_until("the first card is listed", || {
+        listed_card(addr, &model, &refused).is_some()
+    });
+    let (status, said) = post_secret(addr, &model, &refused, json!({ "refuse": true }));
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(said["accepted"], true, "{said}");
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(5)).expect("answered"),
+        None,
+        "a refusal is sent as no value"
+    );
+    assert!(listed_card(addr, &model, &refused).is_none());
+
+    // A named ask: kind `secret`, and the ask's own facts on the row.
+    let (req_id, rx) = ask_secret(&world, &ssh_want());
+    wait_until("the second card is listed", || {
+        listed_card(addr, &model, &req_id).is_some()
+    });
+    let card = listed_card(addr, &model, &req_id).expect("the ask is on the dock");
+    assert_eq!(card["kind"], "secret", "{card}");
+    assert_eq!(card["masked"], true, "{card}");
+    assert_eq!(card["title"], "the session wants a secret", "{card}");
+    assert_eq!(card["key"], "ssh-id_ed25519", "{card}");
+    assert_eq!(card["keep_ms"], 60_000, "{card}");
+    assert_eq!(card["host"], "github.com", "{card}");
+    assert_eq!(card["for_what"], "push the release tag", "{card}");
+
+    let (status, said) = post_secret_raw(
+        addr,
+        json!({ "model": model, "req_id": req_id, "value": SENTINEL, "refuse": true }),
+    );
+    assert_eq!(status, 400, "{said}");
+    assert!(said.contains("not both"), "{said}");
+    assert_golden(
+        "cards-secret-400-both.json",
+        &normalise(&reply(400, &said), &v),
+    );
+
+    let (status, said) = post_secret_raw(addr, json!({ "model": model, "req_id": req_id }));
+    assert_eq!(status, 400, "{said}");
+    assert!(said.contains("required"), "{said}");
+    assert_golden(
+        "cards-secret-400-neither.json",
+        &normalise(&reply(400, &said), &v),
+    );
+
+    let (status, said) = post_secret_raw(
+        addr,
+        json!({ "model": model, "req_id": req_id, "value": "x".repeat(4096) }),
+    );
+    assert_eq!(status, 400, "{said}");
+    assert_eq!(error_word(&said), "value_too_long", "{said}");
+    assert!(
+        !said.contains("xxxx"),
+        "the refused body is echoed back: {said}"
+    );
+    assert_golden(
+        "cards-secret-400-too-long.json",
+        &normalise(&reply(400, &said), &v),
+    );
+
+    // The ordinary door refuses it, and does not touch the ask.
+    let (status, said) = answer_card(addr, &model, &req_id, json!({ "choice": 1 }));
+    assert_eq!(status, 400, "{said}");
+    assert_eq!(said["error"], "use_secret_route", "{said}");
+    let (status, said) = answer_card(addr, &model, &req_id, json!({ "text": SENTINEL }));
+    assert_eq!(status, 400, "{said}");
+    assert_eq!(said["error"], "use_secret_route", "{said}");
+    assert!(rx.try_recv().is_err(), "the wrong door answered the ask");
+    assert!(
+        listed_card(addr, &model, &req_id).is_some(),
+        "a refused answer must leave the card open"
+    );
+    assert_golden(
+        "cards-secret-400-answer.json",
+        &normalise(
+            &reply(400, &serde_json::to_string(&said).expect("json")),
+            &v,
+        ),
+    );
+
+    // And the right door still does, after all that.
+    let (status, said) = post_secret(addr, &model, &req_id, json!({ "value": SENTINEL }));
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(said["accepted"], true, "{said}");
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("answered")
+            .expect("given")
+            .0,
+        SENTINEL
+    );
+
+    // A card that is not open at all is stale here too, not `use_secret_route`.
+    let (status, said) = post_secret(addr, &model, &refused, json!({ "value": SENTINEL }));
+    assert_eq!(status, 404, "{said}");
+    assert_eq!(said["error"], "stale", "{said}");
+}
+
+/// R706: `accepted` is the daemon's word, not this server's hope. The helper's connection went away
+/// while its card stayed open, so nothing took the value: 200 `{"accepted": false}`.
+#[test]
+fn a_secret_for_a_helper_that_gave_up_is_not_accepted() {
+    let _env = lock_env();
+    let world = World::start("sec5", vec![Script::Text("unused".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (req_id, rx) = ask_secret(&world, &sudo_want());
+    wait_until("the value card is listed", || {
+        listed_card(addr, &model, &req_id).is_some()
+    });
+    drop(rx);
+
+    let (status, said) = post_secret_raw(
+        addr,
+        json!({ "model": model, "req_id": req_id, "value": SENTINEL }),
+    );
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&said).expect("json")["accepted"],
+        false,
+        "nothing was waiting on the card: {said}"
+    );
+    assert!(
+        listed_card(addr, &model, &req_id).is_none(),
+        "a value that went nowhere still closes the card"
+    );
+    assert_golden(
+        "cards-secret-200-late.json",
+        &normalise(&reply(200, &said), &volatile(&world)),
     );
 }

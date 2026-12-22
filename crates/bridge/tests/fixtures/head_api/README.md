@@ -17,6 +17,16 @@ Rules the set pins:
 - Only an own card is written into a completion's text, as one `letibot-card` fence that ends the
   stream there. A board question raised mid-turn never enters the text: the stream carries on.
 - `GET /v1/cards` lists both kinds. `POST /v1/cards/answer` answers both, by the card's `req_id`.
+- A value ask (R706) - `sudo`'s password, an `ssh` passphrase, a key `letibot-secret` was asked for
+  by name - is listed too, as `kind: "sudo"` or `"secret"` with `"masked": true`, `"choices": []`,
+  `"free_reply": false`, `"owner": "session"` and `deadline_ms` (when the helper gives up), plus
+  `waiting` and, when the ask carried them, `key`, `keep_ms`, `host`, `for_what`. `text`, a plain
+  value shown unmasked, is a dock kind head-api has no ask for, so `masked` is never said false.
+  No row ever carries a value: `POST /v1/cards/secret` takes `{"model","req_id","value"}` (or
+  `"refuse": true`), answers `{"accepted":bool}` - false when the helper had given up - `404`
+  `stale` when the card is no longer open, and `400` for a body that sends both, neither, or a value
+  over 1024 bytes (`value_too_long`). `POST /v1/cards/answer` on a value card is `400`
+  `use_secret_route`.
 - `POST /v1/cards/answer` says `"follow": true` only for an own card whose turn is still running;
   a follow-on completion (`letibot.follow`) streams that turn from now on and ends at its next own
   card.
@@ -56,6 +66,14 @@ Rules the set pins:
 | `completion-follow-after-answer.sse` | `POST /v1/chat/completions` with `"letibot": {"follow": true}` after an own card was answered mid-turn: no prompt, the rest of the running turn, then `finish_reason: "stop"`, `[DONE]`. |
 | `completion-follow-idle.sse` | the same follow-on on an idle session: one empty `delta.content`, then `stop`, `[DONE]`. |
 | `cards-list.json` | `GET /v1/cards` with one board question, one own permission and one own question open: all three, oldest first. The board's seat is one the room knows as `letibot`, so `seat` is `letibot@lab2x1`. The own permission's `allow_always` choice carries `kind` and `rule`; only the board card has `allow_always_hidden`. |
+| `cards-list-secret.json` | `GET /v1/cards` with one value ask open (R706): `kind: "sudo"`, `masked: true`, no choices, `owner: "session"`, and no value under any key. |
+| `cards-secret-200.json` | `POST /v1/cards/secret` with `{"model","req_id","value"}` on an open ask: `{"accepted":true}`, and the program waiting on the helper channel gets exactly that value. |
+| `cards-secret-200-late.json` | the same POST after the helper's connection went away while its card stayed open: `{"accepted":false}` - nothing took the value. |
+| `cards-secret-404-stale.json` | the same card answered again: `404` `stale`. |
+| `cards-secret-400-both.json` | `value` and `refuse: true` in one body: `400`, the ask stays open. |
+| `cards-secret-400-neither.json` | a body with neither: `400`, the ask stays open. |
+| `cards-secret-400-too-long.json` | a value over 1024 bytes: `400` `value_too_long`, and the reply does not echo what was sent. |
+| `cards-secret-400-answer.json` | `POST /v1/cards/answer` on a value card: `400` `use_secret_route`, the card stays open. |
 | `cards-answer-400-out-of-range.json` | `POST /v1/cards/answer` with `choice: 9` on a two-choice question: the card stays open. |
 | `cards-answer-200.json` | the right choice on an own question mid-turn: the turn carries on, and `follow: true` tells the client to open a follow-on completion. |
 | `cards-answer-always-200.json` | `allow_always` with a `pattern` on an own permission card: the trimmed glob becomes the rule. |
@@ -63,6 +81,7 @@ Rules the set pins:
 | `cards-answer-409-stale.json` | the same card answered again. |
 | `cards-answer-board-200.json` | the right choice on a board question: the answer lands on the asking seat's row, with `follow: false` (not an own card's turn). |
 | `notify-card.json` | the POST body to `/api/letibot/notify` when an own card is raised with no completion attached. |
+| `notify-secret-card.json` | the POST body when a value ask opens with no completion attached (R706): the fence is the card, with `kind`, `masked: true` and no options - and no value, in the body or in the fence. |
 | `notify-board-card.json` | the same for a board question relayed onto the session, from a seat the room knows as `letibot`. |
 | `notify-resolved.json` | the POST body when an own card is answered at a terminal head. |
 | `sessions-list.json` | `GET /v1/sessions` for an owner with one live session and one stored session the daemon does not hold. |
@@ -101,8 +120,9 @@ Rules the set pins:
 | `<session>` | the session id |
 | `<workspace>` | a session's workspace root, and the same path in a folder list |
 | `<last_activity_ms>` | a session row's last activity in milliseconds |
+| `<deadline_ms>` | a value card's `deadline_ms`: when the program waiting on the value gives up |
 | `<llm>` | a session row's `llm`: its provider choice, else its model id - a session started on the box default carries that default, which differs between boxes |
-| `q-<req_id>`, `adj-<req_id>`, `relay-ask:<req_id>`, `seat-ask:<req_id>` | a card's id: a question's number is a sequence over the whole daemon, a relay's hash is its ask's |
+| `q-<req_id>`, `adj-<req_id>`, `relay-ask:<req_id>`, `seat-ask:<req_id>`, `secret-<req_id>` | a card's id: a question's number is a sequence over the whole daemon, a relay's hash is its ask's, a value ask's number is per session |
 | `<turn_id>` | the turn an interrupt stopped: the daemon's id for it |
 
 ## Regenerate

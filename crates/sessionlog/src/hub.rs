@@ -842,7 +842,45 @@ pub struct OpenSecret {
     pub want: crate::vault::SecretWant,
     /// The deadline the helper gave, in unix millis: what a card that gains a waiter re-says.
     pub deadline: u64,
+    /// When the ask was raised, in unix millis. The card a head shows needs a creation time, and
+    /// the ask's own event is stripped from every replay, so this is the only copy of it.
+    pub asked_ms: u64,
+    /// How many waits this one card settles: 1 until a second helper asks for the same key.
+    pub waiting: u32,
     pub tx: std::sync::mpsc::SyncSender<Option<(String, Option<std::time::Duration>)>>,
+}
+
+/// unix millis, for the two stamps an ask carries.
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or_default()
+}
+
+/// The open asks as a head may show them, oldest first. Field by field this is the ask, never
+/// the value: the value is on [`OpenSecret::tx`] and is written down nowhere.
+fn secret_asks(secrets: &HashMap<String, OpenSecret>) -> Vec<crate::view::OpenSecretAsk> {
+    let mut out: Vec<crate::view::OpenSecretAsk> = secrets
+        .iter()
+        .map(|(req_id, s)| crate::view::OpenSecretAsk {
+            req_id: req_id.clone(),
+            prompt: s.want.prompt.clone(),
+            command: s.want.command.clone(),
+            for_what: s.want.for_what.clone(),
+            key: s.want.key.clone(),
+            keep_ms: s
+                .want
+                .offered_keep()
+                .map(|k| k.as_millis().min(u128::from(u64::MAX)) as u64),
+            host: s.want.host.clone(),
+            deadline_ms: s.deadline,
+            asked_ms: s.asked_ms,
+            waiting: s.waiting,
+        })
+        .collect();
+    out.sort_by(|a, b| a.asked_ms.cmp(&b.asked_ms).then(a.req_id.cmp(&b.req_id)));
+    out
 }
 
 /// The event that raises a secret card, from the ask plus how many waits this one card settles.
@@ -1358,6 +1396,8 @@ impl Hub {
                 OpenSecret {
                     want: want.clone(),
                     deadline: deadline_ms,
+                    asked_ms: unix_ms(),
+                    waiting: 1,
                     tx,
                 },
             );
@@ -1371,14 +1411,19 @@ impl Hub {
     /// person knows one password covers both. The card keeps its id, so a head replaces the fact
     /// and not what is being typed into it.
     pub fn announce_secret_waiting(&self, req_id: &str, waiting: u32) {
-        let open = self
-            .lock()
-            .secrets
-            .get(req_id)
-            .map(|s| (s.want.clone(), s.deadline));
+        let open = self.lock().secrets.get_mut(req_id).map(|s| {
+            s.waiting = waiting;
+            (s.want.clone(), s.deadline)
+        });
         if let Some((want, deadline)) = open {
             self.publish(told(req_id, &want, deadline, waiting));
         }
+    }
+
+    /// The value asks open right now, oldest first: what a snapshot carries, so a card raised
+    /// before a head attached is on its dock too. The value is in none of them.
+    pub fn open_secret_asks(&self) -> Vec<crate::view::OpenSecretAsk> {
+        secret_asks(&self.lock().secrets)
     }
 
     /// A head answered a secret request, and said how long the value may be kept. `true` when a
@@ -1850,7 +1895,7 @@ impl Hub {
     /// `harnessctl status`).
     pub fn snapshot(&self) -> Snapshot {
         let g = self.lock();
-        g.view.snapshot(g.log.head_seq(), g.log.dropped())
+        g.snapshot_with_secrets(g.log.head_seq(), g.log.dropped())
     }
 
     /// ATTACH: snapshot-or-gap, decided and delivered under one lock. The `HeadAttached` event is
@@ -1902,7 +1947,7 @@ impl Hub {
             let dropped = g.log.dropped();
             let (snapshot, resumed_from, backlog, scrubbed) = if since_seq == 0 {
                 (
-                    Some(g.view.snapshot(at, dropped)),
+                    Some(g.snapshot_with_secrets(at, dropped)),
                     None,
                     Vec::new(),
                     ScrubReport::default(),
@@ -1918,7 +1963,7 @@ impl Hub {
                     }
                     // RESYNC. A normal outcome.
                     None => (
-                        Some(g.view.snapshot(at, dropped)),
+                        Some(g.snapshot_with_secrets(at, dropped)),
                         None,
                         Vec::new(),
                         ScrubReport::default(),
@@ -1989,7 +2034,7 @@ impl Hub {
                 return Delivery::Closed;
             };
             if let Some(reason) = g.heads[idx].needs_resync.take() {
-                let snapshot = g.view.snapshot(at, dropped);
+                let snapshot = g.snapshot_with_secrets(at, dropped);
                 g.heads[idx].queue.clear();
                 g.heads[idx].side.clear();
                 g.heads[idx].mark.seq = at;
@@ -3223,6 +3268,14 @@ impl Hub {
 }
 
 impl Inner {
+    /// The view's snapshot, with the value asks this hub is holding added: a view never sees
+    /// them, and a head that attaches after the ask was raised cannot derive it from a replay.
+    fn snapshot_with_secrets(&self, at: u64, dropped: u64) -> Snapshot {
+        let mut snap = self.view.snapshot(at, dropped);
+        snap.open_secrets = secret_asks(&self.secrets);
+        snap
+    }
+
     /// Append, fold into the view, and push to every head. The whole of fan-out.
     fn append_and_fan(&mut self, event: SessionEvent) -> Envelope {
         self.append_and_fan_at(event, None)

@@ -1935,6 +1935,7 @@ impl Registry {
             items,
             turn: None,
             open_decisions: Vec::new(),
+            open_secrets: Vec::new(),
             settled_decisions: Vec::new(),
             warnings: Vec::new(),
             heads: Vec::new(),

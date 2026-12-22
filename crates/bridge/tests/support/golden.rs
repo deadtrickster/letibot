@@ -37,6 +37,8 @@ pub const ID: &str = "<id>";
 pub const CREATED: &str = "<created>";
 pub const CREATED_MS: &str = "<created_ms>";
 pub const LAST_ACTIVITY_MS: &str = "<last_activity_ms>";
+/// A value card's deadline: the helper's own give-up time, a now plus a wait (R706).
+pub const DEADLINE_MS: &str = "<deadline_ms>";
 pub const WORKSPACE: &str = "<workspace>";
 /// A card's id keeps its kind's prefix (`q-`, `adj-`, `relay-ask:`, `seat-ask:`) and loses the
 /// rest: a question's number is a sequence over the whole daemon, a relay's hash its ask's.
@@ -74,6 +76,15 @@ pub fn normalise(text: &str, v: &Volatile) -> String {
         "\"last_activity_ms\":",
         |c| c.is_ascii_digit(),
         LAST_ACTIVITY_MS,
+    );
+    // A value card's deadline (R706), and the same field inside the fence a notify payload
+    // carries as an escaped string: a golden may not pin a wall clock in either form.
+    s = mask_runs(&s, "\"deadline_ms\":", |c| c.is_ascii_digit(), DEADLINE_MS);
+    s = mask_runs(
+        &s,
+        "\\\"deadline_ms\\\":",
+        |c| c.is_ascii_digit(),
+        DEADLINE_MS,
     );
     s.replace(": keepalive\n\n", "")
 }
@@ -116,9 +127,10 @@ pub fn assert_golden(name: &str, text: &str) {
     );
 }
 
-/// `q-…`, `adj-…`, `relay-ask:…`, `seat-ask:…` keep their prefix; the rest is [`REQ_ID`].
+/// `q-…`, `adj-…`, `relay-ask:…`, `seat-ask:…`, `secret-…` keep their prefix; the rest is
+/// [`REQ_ID`].
 fn id_placeholder(value: &str) -> Option<String> {
-    ["q-", "adj-", "relay-ask:", "seat-ask:"]
+    ["q-", "adj-", "relay-ask:", "seat-ask:", "secret-"]
         .into_iter()
         .find(|prefix| value.starts_with(prefix))
         .map(|prefix| format!("{prefix}{REQ_ID}"))

@@ -20,10 +20,25 @@
 //!
 //! * `GET /v1/cards?model=<model id>` lists the open cards THIS session raised itself (own
 //!   permission and question cards, never board/todo operator questions and never another
-//!   seat's ask), oldest first. Each card is `{req_id, kind, title, body, choices: [{index,
-//!   label}], free_reply, created_ms}` with 1-based choice indexes; an own permission card's
-//!   `allow_always` choice also carries `kind: "allow_always"` and `rule` (its default glob), and
-//!   a board card keeps `allow_always_hidden: true`.
+//!   seat's ask), oldest first, and with them the value asks open right now (R706). Each card is
+//!   `{req_id, kind, title, body, choices: [{index, label}], free_reply, created_ms}` with 1-based
+//!   choice indexes; an own permission card's `allow_always` choice also carries
+//!   `kind: "allow_always"` and `rule` (its default glob), and a board card keeps
+//!   `allow_always_hidden: true`.
+//! * A value ask - `sudo`'s password, an `ssh` passphrase, a key `letibot-secret` was asked for by
+//!   name - is listed as a card of the same shape with `kind` `sudo` or `secret`, `masked: true`,
+//!   no choices, `free_reply: false`, and `deadline_ms` (when the helper gives up) beside the
+//!   usual keys. `text` - a plain value, shown unmasked - is a dock kind head-api has no ask for:
+//!   every ask the daemon holds is a password or a key, so `masked` is never said to be false. A
+//!   value card carries NO value: head-api holds no copy of one to write, and the answer goes on
+//!   one frame to the program waiting for it.
+//! * `POST /v1/cards/secret` with `{"model","req_id","value":"..."}` gives the value and
+//!   `{"model","req_id","refuse":true}` refuses it, this command only: 200 `{"accepted":true}`
+//!   when a helper was waiting on it, 200 `{"accepted":false}` when nothing was (its helper had
+//!   given up), 404 `{"error":"stale"}` when the card is no longer open, and 400 for a body that
+//!   sends both, neither, or a value over `SECRET_VALUE_MAX` bytes (`value_too_long`).
+//!   `POST /v1/cards/answer` refuses a value card with 400 `use_secret_route`: an option number is
+//!   not a password.
 //! * `POST /v1/cards/answer` with `{"model","req_id","choice":<index>,"pattern"?: "<glob>"}` or
 //!   `{"model","req_id","text":"..."}` (text only on a `free_reply` card) answers one
 //!   card: 200 `{"answered":true}`, 409 `{"error":"stale"}` when the card is gone or already
@@ -80,7 +95,7 @@ use letibot_sessionlog::protocol::{
     ServerFrame,
 };
 use letibot_sessionlog::question::QuestionAnswer;
-use letibot_sessionlog::view::{CallState, OpenDecision, Snapshot, TurnState};
+use letibot_sessionlog::view::{CallState, OpenDecision, OpenSecretAsk, Snapshot, TurnState};
 use letibot_transcript::{ToolOutcome, TranscriptItem, UserPart};
 use serde_json::{Value, json};
 
@@ -93,6 +108,8 @@ pub const PATH_MODELS: &str = "/v1/models";
 pub const PATH_CHAT: &str = "/v1/chat/completions";
 pub const PATH_CARDS: &str = "/v1/cards";
 pub const PATH_CARDS_ANSWER: &str = "/v1/cards/answer";
+/// R706: the only door a value card is answered at - a choice is not a password.
+pub const PATH_CARDS_SECRET: &str = "/v1/cards/secret";
 pub const PATH_SESSIONS: &str = "/v1/sessions";
 pub const PATH_HOSTS: &str = "/v1/hosts";
 pub const PATH_FOLDERS: &str = "/v1/folders";
@@ -137,6 +154,15 @@ pub const HEAD_KIND: &str = "remote";
 
 /// How often a quiet stream sends a comment so a vanished client is noticed before the turn ends.
 pub const HEARTBEAT: Duration = Duration::from_secs(15);
+
+/// The longest value `POST /v1/cards/secret` takes. A password, a passphrase and an API key all
+/// fit well inside it; past it the body is not an answer to this card, and refusing it keeps a
+/// stray blob out of the one frame that carries the value.
+pub const SECRET_VALUE_MAX: usize = 1024;
+
+/// How long the secret route waits for the daemon to say whether the value landed. The settle is
+/// published the instant the frame is handled, so this is a round trip and not a person's pause.
+const SECRET_SETTLE_PATIENCE: Duration = Duration::from_millis(1000);
 
 /// How long one completion stream follows a turn. A session turn can run for a long time; past
 /// this the stream ends as a timeout and the head detaches, never interrupting.
@@ -755,6 +781,9 @@ struct Live {
     client: HeadClient,
     rx: Receiver<Inbound>,
     open: Vec<OpenDecision>,
+    /// R706: the value asks open as of the attach. Never a value - the daemon holds the ask here
+    /// and the value on a channel it owns.
+    secrets: Vec<OpenSecretAsk>,
     /// R695: a turn still in flight, including a round's tool calls (the hub's rule).
     turn_in_flight: bool,
     /// The turn running as of the attach, by the daemon's id for it: what an interrupt stops.
@@ -793,13 +822,17 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
             "attach to {session} answered {hello:?}, not a Hello"
         ));
     };
-    let (open, turn_in_flight, running) = match snapshot {
+    let (open, secrets, turn_in_flight, running) = match &snapshot {
         Some(s) => (
             s.open_decisions.clone(),
-            turn_in_flight(&s),
-            s.turn.filter(|t| t.state.is_running()).map(|t| t.turn_id),
+            s.open_secrets.clone(),
+            turn_in_flight(s),
+            s.turn
+                .as_ref()
+                .filter(|t| t.state.is_running())
+                .map(|t| t.turn_id.clone()),
         ),
-        None => (Vec::new(), false, None),
+        None => (Vec::new(), Vec::new(), false, None),
     };
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
@@ -810,6 +843,7 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
         client,
         rx,
         open,
+        secrets,
         turn_in_flight,
         running,
         detached: false,
@@ -859,6 +893,10 @@ pub struct PendingCard {
     pub because: String,
     /// R693: whose card it is, which says where a chat may show it.
     pub owner: CardOwner,
+    /// R706: set on a VALUE card - the ask a program is waiting on. Nothing else in a
+    /// `PendingCard` is a value card, and this struct has no field a value could be written into:
+    /// head-api never holds one.
+    pub value: Option<OpenSecretAsk>,
 }
 
 /// R693: whose card an open decision on a session is, read off its id and its `subagent` - one
@@ -965,6 +1003,7 @@ fn card_from_event(e: &SessionEvent, session: &str, names: &SeatNames) -> Option
         options_note: options_note.clone(),
         because: because.clone(),
         owner,
+        value: None,
     })
 }
 
@@ -993,7 +1032,116 @@ fn card_from_open(d: &OpenDecision, session: &str, names: &SeatNames) -> Option<
         options_note: d.options_note.clone(),
         because: d.because.clone(),
         owner,
+        value: None,
     })
+}
+
+/// R706: a value ask as a dock card. It has no ladder and no value: the value is on the daemon's
+/// channel, and what a head is shown is the ask. It is always this session's own - a child's ask
+/// waits on the child's hub - so it never goes through `owner_of`, which knows only the `adj-` and
+/// `q-` prefixes.
+fn value_card(ask: &OpenSecretAsk) -> PendingCard {
+    PendingCard {
+        req_id: ask.req_id.clone(),
+        kind: value_kind(ask).to_string(),
+        summary: value_body(ask),
+        target: ask.command.trim().to_string(),
+        options: Vec::new(),
+        choices: Vec::new(),
+        options_note: String::new(),
+        because: String::new(),
+        owner: CardOwner::Session,
+        value: Some(ask.clone()),
+    }
+}
+
+/// Which value card an ask is: `sudo` when the program asking is sudo itself, `secret` for every
+/// other value - an `ssh` passphrase, a `git` password, a named `letibot-secret`. `text`, a plain
+/// value shown unmasked, is a kind the dock understands that head-api has no ask for: everything
+/// the daemon holds behind a card here is a password or a key.
+fn value_kind(ask: &OpenSecretAsk) -> &'static str {
+    let first = ask.command.split_whitespace().next().unwrap_or_default();
+    if first.rsplit('/').next().unwrap_or(first) == "sudo"
+        || ask.prompt.to_ascii_lowercase().contains("sudo")
+    {
+        "sudo"
+    } else {
+        "secret"
+    }
+}
+
+/// The card's heading, in the dock and in the push.
+fn value_title(kind: &str) -> String {
+    match kind {
+        "sudo" => "sudo wants a password".into(),
+        _ => "the session wants a secret".into(),
+    }
+}
+
+/// The card's body: the program's own prompt first - it is the ask in the asker's words - then
+/// what the value is for, where it goes, and which command it came from. Never the value: there
+/// is no copy of it here to write.
+fn value_body(ask: &OpenSecretAsk) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    let prompt = ask.prompt.trim();
+    if !prompt.is_empty() {
+        lines.push(prompt.to_string());
+    }
+    if !ask.for_what.trim().is_empty() {
+        lines.push(format!("for: {}", ask.for_what.trim()));
+    }
+    if !ask.host.trim().is_empty() {
+        lines.push(format!("on: {}", ask.host.trim()));
+    }
+    if !ask.command.trim().is_empty() {
+        lines.push(format!("run: {}", ask.command.trim()));
+    }
+    if ask.waiting > 1 {
+        lines.push(format!(
+            "{} asks are waiting on this one value",
+            ask.waiting
+        ));
+    }
+    lines.join("\n")
+}
+
+/// R706: the live `SecretRequested` as the struct a snapshot carries, so one function renders
+/// both. The event has no creation stamp; the dock's countdown reads `deadline_ms`.
+fn secret_ask(e: &SessionEvent) -> Option<OpenSecretAsk> {
+    let SessionEvent::SecretRequested {
+        req_id,
+        prompt,
+        command,
+        deadline,
+        for_what,
+        key,
+        keep_ms,
+        host,
+        waiting,
+    } = e
+    else {
+        return None;
+    };
+    Some(OpenSecretAsk {
+        req_id: req_id.clone(),
+        prompt: prompt.clone(),
+        command: command.clone(),
+        for_what: for_what.clone(),
+        key: key.clone(),
+        keep_ms: *keep_ms,
+        host: host.clone(),
+        deadline_ms: *deadline,
+        asked_ms: unix_ms_now(),
+        waiting: *waiting,
+    })
+}
+
+/// unix millis, for a card's `created_ms` when the event it came from carries no stamp.
+fn unix_ms_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or_default()
 }
 
 /// R693: whose card this is. A board question is known by the daemon's id for it and carries the
@@ -1180,8 +1328,20 @@ fn default_rule(label: &str) -> Option<String> {
 
 /// The markdown block a card becomes in the chat: a permission's numbered ladder, or a question's
 /// numbered choices with the head's own `Reply…` row named last. A board question is headed by
-/// whose it is, as the TUI heads it.
+/// whose it is, as the TUI heads it. A value card has no ladder: it says what is wanted and where
+/// the value goes, and never the value - there is no copy of one here to write.
 pub fn describe_card(card: &PendingCard) -> String {
+    if let Some(ask) = &card.value {
+        // The ask in the program's own words, and the one rule the person typing into it needs.
+        // There is no ladder to number and no value here: it goes to that program on one frame.
+        let kind = value_kind(ask);
+        return format!(
+            "**{}**\n{}\n\nType it into the card dock. It goes to that program and nowhere else -\n\
+             not to the model, not into the log, not into this chat. Nothing is kept afterwards.\n",
+            value_title(kind),
+            value_body(ask).trim_end(),
+        );
+    }
     let mut s = match &card.owner {
         CardOwner::Board { seat, .. } => format!("**Board question from `{seat}`**\n"),
         _ if card.kind == "question" => "**The session asks a question**\n".into(),
@@ -1243,6 +1403,29 @@ pub const FALLBACK_END: &str = "<!-- letibot:fallback:end -->";
 /// The JSON contract of one card: the chat client draws buttons from it, and the markdown
 /// fallback stays readable where the fence is not understood.
 pub fn card_contract(card: &PendingCard) -> serde_json::Value {
+    if let Some(ask) = &card.value {
+        // The same fence shape, with a masked field to type into instead of a ladder. `masked` is
+        // always true here: every ask behind a card is a password or a key.
+        let kind = value_kind(ask);
+        let mut v = json!({
+            "version": 1,
+            "kind": kind,
+            "masked": true,
+            "title": value_title(kind),
+            "body": value_body(ask),
+            "because": "",
+            "target": ask.command.trim(),
+            "options": [],
+            "options_note": "",
+            "reply": false,
+            "free_text": false,
+            "settled": false,
+            "note": "",
+            "deadline_ms": ask.deadline_ms,
+        });
+        card.owner.add_to(&mut v);
+        return v;
+    }
     let question = card.kind == "question";
     let options: Vec<serde_json::Value> = if question {
         card.choices
@@ -1563,6 +1746,10 @@ impl Server {
             .copied()
             .unwrap_or(0)
             > 0
+            // R706: a value card is never written into a completion's text, so a stream can be
+            // waiting on one and showing nothing. Deferring it would wait for the turn the
+            // missing password is holding up.
+            && card.value.is_none()
         {
             self.deferred
                 .lock()
@@ -2198,11 +2385,11 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
     else {
         return;
     };
-    let open = match &hello {
+    let (open, asks) = match &hello {
         ServerFrame::Hello {
             snapshot: Some(s), ..
-        } => s.open_decisions.clone(),
-        _ => Vec::new(),
+        } => (s.open_decisions.clone(), s.open_secrets.clone()),
+        _ => (Vec::new(), Vec::new()),
     };
     let (tx, rx) = mpsc::channel();
     let spawned = std::thread::Builder::new()
@@ -2216,6 +2403,11 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
         if let Some(card) = card_from_open(d, session, &server.seat_names) {
             server.watch_card(session, card);
         }
+    }
+    // A value ask raised before this watch attached: the event that raised it is stripped from
+    // every replay, so the snapshot is the only place it can still be found.
+    for ask in &asks {
+        server.watch_card(session, value_card(ask));
     }
     loop {
         if stop.load(Ordering::SeqCst) {
@@ -2236,6 +2428,28 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
                     }
                     SessionEvent::DecisionAnswered { req_id, by, .. } => {
                         server.watch_answered(session, req_id, by);
+                    }
+                    SessionEvent::SecretRequested { .. } => {
+                        if let Some(ask) = secret_ask(&event) {
+                            server.watch_card(session, value_card(&ask));
+                        }
+                    }
+                    SessionEvent::SecretSettled { req_id, given, by } => {
+                        // The event names who settled it and whether a value went. A refusal and a
+                        // helper that had given up are both `given: false`, and neither is an
+                        // answer to claim, so only a value is reported as one.
+                        server.watch_answered(
+                            session,
+                            req_id,
+                            &Decider {
+                                kind: if *given {
+                                    "human".into()
+                                } else {
+                                    String::new()
+                                },
+                                identity: by.clone(),
+                            },
+                        );
                     }
                     _ => {}
                 }
@@ -2331,11 +2545,14 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         ("GET", PATH_FOLDERS) => folders_route(stream, server),
         ("GET", PATH_CARDS) => cards_route(stream, server, &req.path),
         ("POST", PATH_CARDS_ANSWER) => cards_answer_route(stream, server, &label, &req.body),
+        ("POST", PATH_CARDS_SECRET) => cards_secret_route(stream, server, &label, &req.body),
         ("POST", PATH_CHAT) => chat_route(stream, server, &label, &req.body),
         (_, PATH_MODELS | PATH_CARDS | PATH_SESSIONS | PATH_HOSTS | PATH_FOLDERS) => {
             openai_error(stream, 405, "wrong method")
         }
-        (_, PATH_CHAT | PATH_CARDS_ANSWER) => openai_error(stream, 405, "wrong method"),
+        (_, PATH_CHAT | PATH_CARDS_ANSWER | PATH_CARDS_SECRET) => {
+            openai_error(stream, 405, "wrong method")
+        }
         _ => openai_error(stream, 404, &format!("no route {}", req.path)),
     }
 }
@@ -3298,7 +3515,12 @@ fn cards_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
         Ok(l) => l,
         Err(why) => return openai_error(stream, 502, &why),
     };
-    let cards = cards_json(&server.seat_names, &row.session_id, &live.open);
+    let cards = dock_cards(
+        &server.seat_names,
+        &row.session_id,
+        &live.open,
+        &live.secrets,
+    );
     live.detach();
     crate::browser::http::json(stream, 200, None, &json!({ "cards": cards }));
 }
@@ -3311,7 +3533,54 @@ fn no_session_said(model: &str) -> String {
 }
 
 /// The cards a LibreChat dock may show and answer (R693): this session's own and the board
-/// questions relayed here, oldest first. A child's card and a peer's stay out.
+/// questions relayed here, oldest first. A child's card and a peer's stay out. The value asks open
+/// now (R706) are on the same list, in the same order by when they were raised.
+fn dock_cards(
+    names: &SeatNames,
+    session: &str,
+    open: &[OpenDecision],
+    secrets: &[OpenSecretAsk],
+) -> Vec<Value> {
+    let mut cards = cards_json(names, session, open);
+    cards.extend(secrets.iter().map(value_card_json));
+    cards.sort_by_key(|c| c["created_ms"].as_u64().unwrap_or_default());
+    cards
+}
+
+/// One value ask as a dock row (R706): the card shape, `masked`, and no value - head-api holds no
+/// copy of one. `kind` is `sudo` or `secret`; `text`, the unmasked plain value, is a dock kind
+/// there is no ask for here, so `masked` is never said to be false.
+fn value_card_json(s: &OpenSecretAsk) -> Value {
+    let kind = value_kind(s);
+    let mut v = serde_json::Map::new();
+    v.insert("req_id".into(), json!(s.req_id));
+    v.insert("kind".into(), json!(kind));
+    v.insert("masked".into(), json!(true));
+    v.insert("title".into(), json!(value_title(kind)));
+    v.insert("body".into(), json!(value_body(s)));
+    v.insert("choices".into(), json!([]));
+    v.insert("free_reply".into(), json!(false));
+    v.insert("created_ms".into(), json!(s.asked_ms));
+    v.insert("deadline_ms".into(), json!(s.deadline_ms));
+    v.insert("waiting".into(), json!(s.waiting));
+    if let Some(key) = &s.key {
+        v.insert("key".into(), json!(key));
+    }
+    if let Some(keep_ms) = s.keep_ms {
+        v.insert("keep_ms".into(), json!(keep_ms));
+    }
+    if !s.host.trim().is_empty() {
+        v.insert("host".into(), json!(s.host.trim()));
+    }
+    if !s.for_what.trim().is_empty() {
+        v.insert("for_what".into(), json!(s.for_what.trim()));
+    }
+    v.insert("owner".into(), json!("session"));
+    Value::Object(v)
+}
+
+/// The dock's decision cards - this session's own and the board questions relayed here, oldest
+/// first. The value asks are added by [`dock_cards`], which is what the route answers with.
 fn cards_json(names: &SeatNames, session: &str, open: &[OpenDecision]) -> Vec<Value> {
     let mut shown: Vec<&OpenDecision> = open
         .iter()
@@ -3438,8 +3707,19 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
         owner.the_dock_shows().then_some((d, owner))
     });
     let Some((d, owner)) = found else {
+        let value_card = live.secrets.iter().any(|s| s.req_id == req_id);
         live.detach();
-        return card_error(stream, 409, "stale");
+        // R706: a value card is answered only at `/v1/cards/secret`. An option number is not a
+        // password, and the two routes must not be confusable by a client that got it wrong.
+        return card_error(
+            stream,
+            if value_card { 400 } else { 409 },
+            if value_card {
+                "use_secret_route"
+            } else {
+                "stale"
+            },
+        );
     };
     let follow = owner.streams_into_chat() && live.turn_in_flight;
     let answered: Result<(), (u16, String)> = if d.kind == "question" {
@@ -3513,6 +3793,126 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
 
 fn card_error(stream: &mut TcpStream, status: u16, why: &str) {
     crate::browser::http::json(stream, status, None, &json!({ "error": why }));
+}
+
+/// `POST /v1/cards/secret` (R706): `{"model","req_id","value":"..."}` gives the value a program is
+/// waiting for, `{"model","req_id","refuse":true}` refuses it, this command only. 200
+/// `{"accepted":true}` when a helper was waiting on the card, `{"accepted":false}` when nothing
+/// was; 404 `{"error":"stale"}` when the card is no longer open; 400 for a body that sends both,
+/// neither, or a value over `SECRET_VALUE_MAX` bytes (`value_too_long`).
+///
+/// The value is read out of the body and written to exactly one frame. It is never in a log line,
+/// never in an error sentence, never in the reply: every string this route answers with is a word
+/// it already had.
+fn cards_secret_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8]) {
+    let v = match json_body(body) {
+        Ok(v) => v,
+        Err(why) => return card_error(stream, 400, &why),
+    };
+    let model = v
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim();
+    let req_id = v
+        .get("req_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim();
+    if model.is_empty() || req_id.is_empty() {
+        return card_error(stream, 400, "`model` and `req_id` are required");
+    }
+    let refuse = match v.get("refuse") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(b)) => Some(*b),
+        Some(_) => return card_error(stream, 400, "`refuse` must be true or false"),
+    };
+    let value = match v.get("value") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => {
+            if s.len() > SECRET_VALUE_MAX {
+                // Said without quoting what was sent: the body IS the value.
+                return card_error(stream, 400, "value_too_long");
+            }
+            Some(s.clone())
+        }
+        Some(_) => return card_error(stream, 400, "`value` must be a string"),
+    };
+    let value = match (value, refuse) {
+        (Some(_), Some(true)) => {
+            return card_error(stream, 400, "send `value` or `refuse`, not both");
+        }
+        (Some(s), _) => Some(s),
+        (None, Some(true)) => None,
+        (None, Some(false)) => {
+            return card_error(stream, 400, "send `value`, or `refuse: true`");
+        }
+        (None, None) => return card_error(stream, 400, "`value` or `refuse` is required"),
+    };
+    let row = match resolve_exposed(server, model) {
+        Ok(Some(r)) => r,
+        Ok(None) => return card_error(stream, 404, &no_session_said(model)),
+        Err(why) => return card_error(stream, 500, &why),
+    };
+    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
+        Ok(l) => l,
+        Err(why) => return card_error(stream, 502, &why),
+    };
+    if !live.secrets.iter().any(|s| s.req_id == req_id) {
+        live.detach();
+        return card_error(stream, 404, "stale");
+    }
+    let gave_value = value.is_some();
+    let sent = live.client.secret(req_id, value);
+    if let Err(e) = sent {
+        live.detach();
+        // `{e}` is the socket's own words about the write, and the frame is not in it.
+        return card_error(stream, 502, &format!("could not answer the card: {e}"));
+    }
+    let accepted = secret_settled(&mut live, req_id, &identity, gave_value);
+    live.detach();
+    crate::browser::http::json(stream, 200, None, &json!({ "accepted": accepted }));
+}
+
+/// Whether the session took what this head just sent. The daemon's `SecretSettled` for the ask is
+/// the word on it: `given` says a value reached a helper, and a `by` that is not this identity
+/// means another head answered first. A refusal this head sent is an answer the ask took, so it
+/// is not read as a miss. Nothing matched here is the value, and nothing is kept.
+fn secret_settled(live: &mut Live, req_id: &str, identity: &str, gave_value: bool) -> bool {
+    let until = Instant::now() + SECRET_SETTLE_PATIENCE;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            // The frame went and nothing came back inside the patience. The card was open when it
+            // was checked, so the answer is that it landed; the daemon's own `secret_late` is the
+            // word on anything that arrived after.
+            return true;
+        }
+        match live.rx.recv_timeout(left) {
+            Ok(Inbound::Frame(ServerFrame::Event(Envelope { event, .. }))) => match event {
+                SessionEvent::SecretSettled {
+                    req_id: settled,
+                    given,
+                    by,
+                } if settled == req_id => {
+                    return by == identity && (given || !gave_value);
+                }
+                SessionEvent::Warning { code, detail, .. }
+                    if code == "secret_late"
+                        && detail.contains(identity)
+                        && detail.contains(req_id) =>
+                {
+                    return false;
+                }
+                _ => {}
+            },
+            // The connection ended on the daemon's side: the frame it took is what it took.
+            Ok(Inbound::Frame(ServerFrame::Bye { .. })) => return true,
+            Ok(_) => {}
+            Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => return true,
+        }
+    }
 }
 
 fn query_param(path_and_query: &str, name: &str) -> Option<String> {
@@ -4196,6 +4596,7 @@ mod tests {
         PendingCard {
             req_id: "r1".into(),
             kind: kind.into(),
+            value: None,
             summary: "which database?".into(),
             target: String::new(),
             options: vec![
