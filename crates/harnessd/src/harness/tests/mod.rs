@@ -239,6 +239,8 @@ mod reviewer_mode;
 mod roles;
 mod seam_store;
 mod seat_inherits;
+// R711: a door that states `max_concurrent` is not entered while its server says every seat works.
+mod seat_limit;
 mod seat_waits;
 // R588: a server-rendered chat template keeps the late tier after the tools.
 mod server_template_preamble;

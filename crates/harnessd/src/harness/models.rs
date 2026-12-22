@@ -1098,6 +1098,29 @@ impl Harness {
                          makes the switch at the next fold."
                     )));
                 }
+                // R711: a door whose SERVER says every seat is working is not moved onto. The count
+                // is the server's own, so it holds the sessions other hosts are driving at the same
+                // box — the ones nobody can see from here, which is why the key asks the machine
+                // instead of counting this daemon's own. The numbers are the answer: "full" without
+                // them cannot be told apart from a door that was never reachable.
+                if let Some((busy, capacity)) = self.no_seat_for(&pc) {
+                    let target = model_name_of(&Some(pc.clone()));
+                    self.hub.warn(
+                        "model_seat_full",
+                        format!(
+                            "{target} is not switched to: all {capacity} of its seats are working \
+                             ({busy}/{capacity} busy on the server)"
+                        ),
+                    );
+                    return Err(HarnessError::Setup(format!(
+                        "{target} is not switched to: all {capacity} of its seats are working \
+                         ({busy}/{capacity} busy on the server), and the move would queue inside \
+                         it where nothing about it reaches this session. Nothing changed. \
+                         `/models` names a door with a seat free, a `[fallback]` list moves this \
+                         session there by itself, or asking again in a moment takes it when one \
+                         frees."
+                    )));
+                }
                 let p = build_provider(
                     &pc,
                     self.cfg.providers_file.as_deref(),

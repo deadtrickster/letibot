@@ -1,0 +1,387 @@
+//! R711: a door that states `max_concurrent` is not entered when the server behind it says every
+//! seat is working. The count is read at the SERVER, so the sessions other hosts are running there
+//! hold a seat in it too; the capacity is the smaller of the key and the slot list, so a `3` on a
+//! one-slot box is one seat and not three sessions thrashing one prefix cache. A door with no key is
+//! today's door, however busy its server, and a server that answers no `/slots` is said once and let
+//! through — a limit nobody will answer questions about is not enforced.
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+
+use super::*;
+
+/// What the stand-in server answers `GET /slots` with.
+#[derive(Clone)]
+struct Slots {
+    status: u16,
+    body: String,
+}
+
+/// A stand-in model server: `/slots` answers what it is told, every other path is a 404 as a server
+/// that is not llama.cpp answers it.
+fn slots_server(status: u16, body: &str) -> (String, Arc<Mutex<Slots>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://{}/v1/chat/completions",
+        listener.local_addr().unwrap()
+    );
+    let said = Arc::new(Mutex::new(Slots {
+        status,
+        body: body.to_string(),
+    }));
+    let serving = said.clone();
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            let mut reader = BufReader::new(conn.try_clone().unwrap());
+            let mut first = String::new();
+            if reader.read_line(&mut first).is_err() {
+                continue;
+            }
+            let (status, body) = {
+                let s = serving.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                if first.split_whitespace().nth(1) == Some("/slots") {
+                    (s.status, s.body)
+                } else {
+                    (404, String::from("not found"))
+                }
+            };
+            let reason = if status == 200 { "OK" } else { "Not Found" };
+            let head = format!(
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            );
+            let _ = conn.write_all(head.as_bytes());
+            let _ = conn.write_all(body.as_bytes());
+            let _ = conn.flush();
+        }
+    });
+    (url, said)
+}
+
+/// `n` seats, `busy` of them working — the shape the live box answers with.
+fn slot_list(n: usize, busy: usize) -> String {
+    let slots: Vec<String> = (0..n)
+        .map(|i| {
+            format!(
+                "{{\"id\":{i},\"n_ctx\":131072,\"is_processing\":{}}}",
+                i < busy
+            )
+        })
+        .collect();
+    format!("{{\"pool_size\":399360,\"slots\":[{}]}}", slots.join(","))
+}
+
+/// Three doors on one server: `plain` and `spare` say nothing about seats, `capped` and `capped2`
+/// promise `seats` of them — two names for one machine, which is what the fleet actually looks like.
+fn doors(url: &str, seats: usize) -> String {
+    format!(
+        "[provider.plain]
+protocol = \"chat-completions\"
+url = \"{url}\"
+key = \"k\"
+model = \"m-plain\"
+
+[provider.capped]
+protocol = \"chat-completions\"
+url = \"{url}\"
+key = \"k\"
+model = \"m-capped\"
+max_concurrent = {seats}
+
+[provider.capped2]
+protocol = \"chat-completions\"
+url = \"{url}\"
+key = \"k\"
+model = \"m-capped2\"
+max_concurrent = {seats}
+
+[provider.spare]
+protocol = \"chat-completions\"
+url = \"{url}\"
+key = \"k\"
+model = \"m-spare\"
+"
+    )
+}
+
+fn opened_on(tag: &str, table: &str) -> (Harness, OwnBox) {
+    let bx = OwnBox::new(tag, table);
+    let session = format!("{tag}-session");
+    let mut cfg = Config::for_this_box(bx.workspace());
+    cfg.session_id = session.clone();
+    at_always_ask(&mut cfg);
+    cfg.providers_file = Some(bx.providers().to_path_buf());
+    cfg.web_search = None;
+    let parts = Parts::load(&cfg).expect("the byte vocabulary needs no file");
+    let mut h = Harness::open(&parts, cfg, Hub::new(&session)).expect("the session opens");
+    // Every test below asks about a MOVE onto a door, so the session is stood on the unkeyed one
+    // first: whatever the file's default door turned out to be, the switch under test is a move.
+    h.set_provider(Some(on("plain")))
+        .expect("a door that states no seats is entered however busy its server");
+    (h, bx)
+}
+
+/// A `set_provider` argument for one of the fixture's doors.
+fn on(name: &str) -> crate::config::ProviderConfig {
+    crate::config::ProviderConfig {
+        name: name.into(),
+        model: Some(format!("m-{name}")),
+        api_key: None,
+        thinking: false,
+    }
+}
+
+/// Every warning the hub kept under `code`, in order.
+fn said(h: &Harness, code: &str) -> Vec<String> {
+    h.hub
+        .retained()
+        .iter()
+        .filter_map(|e| match &e.event {
+            letibot_sessionlog::event::SessionEvent::Warning {
+                code: c, detail, ..
+            } if c == code => Some(detail.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The server says all three seats are working: the move onto the door is refused with the numbers,
+/// and the session is left exactly where it was.
+#[test]
+fn a_full_door_is_not_switched_to_and_the_numbers_are_said() {
+    let (url, _) = slots_server(200, &slot_list(3, 3));
+    let (mut h, _bx) = opened_on("seat-full", &doors(&url, 3));
+    let err = h
+        .set_provider(Some(on("capped")))
+        .expect_err("all three of its seats are working");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("capped") && msg.contains("3/3"),
+        "the refusal names the door and the count it read: {msg}"
+    );
+    assert!(
+        h.model_name().starts_with("plain"),
+        "a refusal leaves the session where it was: {}",
+        h.model_name()
+    );
+    let warnings = said(&h, "model_seat_full");
+    assert_eq!(
+        warnings.len(),
+        1,
+        "one line for one refused move: {warnings:?}"
+    );
+    assert!(
+        warnings[0].contains("capped") && warnings[0].contains("3/3"),
+        "the trouble line carries the numbers: {warnings:?}"
+    );
+}
+
+/// Two of three seats working is one seat free: the move goes through.
+#[test]
+fn a_door_with_one_seat_free_is_switched_to() {
+    let (url, _) = slots_server(200, &slot_list(3, 2));
+    let (mut h, _bx) = opened_on("seat-free", &doors(&url, 3));
+    h.set_provider(Some(on("capped")))
+        .expect("one of three seats is free");
+    assert!(h.model_name().starts_with("capped"));
+    assert!(
+        said(&h, "model_seat_full").is_empty(),
+        "nothing was refused: {:?}",
+        said(&h, "model_seat_full")
+    );
+}
+
+/// A door with no key is today's door: its server is as busy as the one above and it is still
+/// entered without a word. The key is what opts a door in.
+#[test]
+fn a_door_that_states_no_seats_is_entered_however_busy_its_server_is() {
+    let (url, _) = slots_server(200, &slot_list(3, 3));
+    let (mut h, _bx) = opened_on("seat-nokey", &doors(&url, 3));
+    h.set_provider(Some(on("spare")))
+        .expect("no key, so no seat question");
+    assert!(h.model_name().starts_with("spare"));
+    assert!(
+        said(&h, "model_seat_full").is_empty(),
+        "an unkeyed door is never refused: {:?}",
+        said(&h, "model_seat_full")
+    );
+    assert!(
+        said(&h, "model_seat_unknown").is_empty(),
+        "an unkeyed door asks the server nothing: {:?}",
+        said(&h, "model_seat_unknown")
+    );
+}
+
+/// The capacity is the SMALLER of the key and the slot list: a `3` on a box that answers with one
+/// working slot is one seat, so the second session is refused at 1/1 rather than queued inside it.
+#[test]
+fn the_server_sets_the_capacity_when_it_lists_fewer_seats_than_the_key() {
+    let (url, _) = slots_server(200, &slot_list(1, 1));
+    let (mut h, _bx) = opened_on("seat-one-slot", &doors(&url, 3));
+    let err = h
+        .set_provider(Some(on("capped")))
+        .expect_err("the box has one slot and it is working");
+    assert!(
+        err.to_string().contains("1/1"),
+        "the refusal says one seat, not three: {err}"
+    );
+}
+
+/// Rebuilding the door the session already sits on is not a move onto it: the same name goes
+/// through even once its server is full, because refusing it would strand the session on a door it
+/// is already in — R705's rule for the same shape.
+#[test]
+fn a_rebuild_of_the_door_already_on_is_not_a_move() {
+    let (url, answer) = slots_server(200, &slot_list(3, 0));
+    let (mut h, _bx) = opened_on("seat-rebuild", &doors(&url, 3));
+    h.set_provider(Some(on("capped")))
+        .expect("the server has three free seats at the move");
+    // The box fills, and the reading is allowed to go stale-out: the wait's own beat is what
+    // notices, and the rebuild never asks at all.
+    *answer.lock().unwrap() = Slots {
+        status: 200,
+        body: slot_list(3, 3),
+    };
+    std::thread::sleep(std::time::Duration::from_millis(2200));
+    let again = h.set_provider(Some(on("capped")));
+    assert!(
+        again.is_ok(),
+        "the door already on is rebuilt, not refused: {again:?}"
+    );
+    assert!(
+        said(&h, "model_seat_full").is_empty(),
+        "a rebuild is not a move onto a full door: {:?}",
+        said(&h, "model_seat_full")
+    );
+}
+
+/// `[fallback]` walks past a candidate whose server is full and moves to the next name: a seat this
+/// box cannot get is the same wait the fallback exists to escape, and the skip line carries the
+/// numbers that say so.
+#[test]
+fn the_fallback_walks_past_a_full_door() {
+    let (url, _) = slots_server(200, &slot_list(3, 3));
+    let (mut h, _bx) = opened_on("seat-fallback", &doors(&url, 3));
+    h.cfg.fallback = vec!["capped".to_string(), "spare".to_string()];
+    let e = letibot_turn::HttpError::Status {
+        code: 429,
+        body: r#"{"error":{"message":"Too Many Requests","type":"rate_limit_error"}}"#.into(),
+        retry_after: None,
+    };
+    let mut tried = Vec::new();
+    let moved = h.fall_back_from(&e, &mut tried);
+    let moved = moved.expect("the unkeyed spare door has a seat to spare");
+    assert!(
+        moved.starts_with("spare"),
+        "the full name is walked past: {moved}"
+    );
+    assert_eq!(
+        tried,
+        vec!["spare".to_string()],
+        "a name skipped for its seats is not marked tried — it may free"
+    );
+    let skips: Vec<String> = said(&h, "model_fallback_skip")
+        .into_iter()
+        .filter(|d| d.contains("`capped`"))
+        .collect();
+    assert_eq!(skips.len(), 1, "one skip line: {skips:?}");
+    assert!(
+        skips[0].contains("3/3") && skips[0].contains("seat"),
+        "the skip says why, with the numbers: {skips:?}"
+    );
+}
+
+/// A server that answers no `/slots` is not a reason to stop working: the door is entered, and the
+/// fact is said ONCE for that address rather than every round.
+#[test]
+fn a_server_that_says_nothing_is_said_once_and_let_through() {
+    let (url, _) = slots_server(404, "not found");
+    let (mut h, _bx) = opened_on("seat-mute", &doors(&url, 3));
+    h.set_provider(Some(on("capped")))
+        .expect("a server that says nothing is not a full server");
+    assert!(h.model_name().starts_with("capped"));
+    // Asked again of the SAME server through another door — a second session's door, not exempt as
+    // a rebuild — it stays quiet: one sentence per address, not one per round.
+    assert!(h.no_seat_for(&on("capped2")).is_none());
+    assert!(h.no_seat_for(&on("capped2")).is_none());
+    let warnings = said(&h, "model_seat_unknown");
+    assert_eq!(
+        warnings.len(),
+        1,
+        "one sentence per address, not one per round: {warnings:?}"
+    );
+    assert!(
+        warnings[0].contains("capped"),
+        "it names the door: {warnings:?}"
+    );
+}
+
+/// Fill the box behind a session that is already sitting on the door, and let the reading go stale:
+/// the round's own check is what finds the door full, since nothing else asks in between.
+fn on_a_door_that_filled(tag: &str) -> (Harness, OwnBox, Arc<Mutex<Slots>>) {
+    let (url, answer) = slots_server(200, &slot_list(3, 0));
+    let (mut h, bx) = opened_on(tag, &doors(&url, 3));
+    h.set_provider(Some(on("capped")))
+        .expect("the three seats are free at the move");
+    *answer.lock().unwrap() = Slots {
+        status: 200,
+        body: slot_list(3, 3),
+    };
+    // Past the reading's fresh window, so what the wait reads is the server and not the move's
+    // answer. The wait's own beat is longer than this window for the same reason.
+    std::thread::sleep(std::time::Duration::from_millis(2200));
+    (h, bx, answer)
+}
+
+/// A round that finds its own door full waits, says so with the numbers, and goes the moment a seat
+/// frees. It does not fail, and it does not sit silently.
+#[test]
+fn a_round_waits_for_a_seat_and_goes_the_moment_one_frees() {
+    let (mut h, _bx, answer) = on_a_door_that_filled("seat-wait-free");
+    let freeing = answer.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        *freeing.lock().unwrap() = Slots {
+            status: 200,
+            body: slot_list(3, 2),
+        };
+    });
+    assert_eq!(
+        h.wait_for_a_seat().expect("the wait ends on a free seat"),
+        crate::harness::seats::SeatWait::Free
+    );
+    let waits = said(&h, "model_seat_wait");
+    assert_eq!(waits.len(), 1, "the wait is said once: {waits:?}");
+    assert!(
+        waits[0].contains("capped") && waits[0].contains("3/3"),
+        "the trouble line names the door and its numbers: {waits:?}"
+    );
+}
+
+/// The operator's stop ends the wait at once rather than being waited out: the round was never
+/// sent, and what the caller gets back says so instead of a provider failure.
+#[test]
+fn a_stop_ends_the_wait_for_a_seat_at_once() {
+    let (mut h, _bx, _answer) = on_a_door_that_filled("seat-wait-stop");
+    h.hub.submit(
+        letibot_sessionlog::hub::DAEMON_SUBMITTER,
+        "stop-1",
+        0,
+        letibot_sessionlog::hub::CommandKind::Interrupt {
+            reason: "the operator stopped this turn".into(),
+            by: letibot_sessionlog::stop::StopCause::Person,
+        },
+    );
+    let at = std::time::Instant::now();
+    assert_eq!(
+        h.wait_for_a_seat().expect("the stop ends the wait"),
+        crate::harness::seats::SeatWait::Stopped
+    );
+    assert!(
+        at.elapsed() < std::time::Duration::from_secs(2),
+        "a stop is taken, not waited out: {:?}",
+        at.elapsed()
+    );
+}

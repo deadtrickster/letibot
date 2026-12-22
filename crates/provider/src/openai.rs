@@ -610,7 +610,7 @@ impl OpenAiProvider {
 /// The origin of an endpoint address - `http://127.0.0.1:8080/v1/chat/completions` becomes
 /// `http://127.0.0.1:8080` - which is where a llama-server's `/props` lives. `None` for anything
 /// without a scheme and an authority, which is a door whose `/props` nobody can ask for.
-fn origin_of(url: &str) -> Option<&str> {
+pub(crate) fn origin_of(url: &str) -> Option<&str> {
     let (scheme, rest) = url.split_once("://")?;
     if scheme.is_empty() || !matches!(scheme, "http" | "https") {
         return None;

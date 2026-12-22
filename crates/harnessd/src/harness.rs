@@ -2935,6 +2935,10 @@ mod queue;
 // A refusal's prose and a probe's body head have the same rule: neither may put a key in a log.
 pub(crate) mod refusal;
 mod room;
+// R711: the seats a model server has, counted at the SERVER (`GET /slots`) so a fleet's other
+// hosts count too. Refuses a move onto a full door, skips one as a `[fallback]` candidate, and
+// waits out a round already on it, said.
+pub(crate) mod seats;
 mod trail;
 mod turns;
 pub use turns::Voice;

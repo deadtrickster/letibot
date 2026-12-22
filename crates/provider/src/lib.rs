@@ -24,6 +24,7 @@ pub mod refresh;
 pub mod refusals;
 pub mod registry;
 pub mod responses;
+pub mod seats;
 pub mod usage;
 pub mod usage_poll;
 pub mod usage_warn;

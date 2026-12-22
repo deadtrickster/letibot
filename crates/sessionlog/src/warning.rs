@@ -409,6 +409,22 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // A `[fallback]` name the session could not take, with the reason: the ladder is still trying,
     // so this is why it is not going *there* rather than a fault of its own.
     ("model_fallback_skip", Class::Routine, Action::Nothing),
+    // `max_concurrent` on this door and the server says every seat is working (R711): the round
+    // waits for one, said once per wait with the numbers. The wait IS the handling.
+    ("model_seat_wait", Class::Routine, Action::Nothing),
+    // The door has a seat limit and the server answered no `/slots`, so nothing is known about its
+    // seats and the round goes anyway - said once per server, not once per round.
+    ("model_seat_unknown", Class::Routine, Action::Nothing),
+    // The seat wait's bound is spent and the round is sent into the full server rather than park
+    // the session: slower than a seat, and said, which a silent queue is not.
+    ("model_seat_overrun", Class::Routine, Action::Nothing),
+    // A MOVE onto a door whose seats are all working is refused with the numbers: the session
+    // stays where it was rather than join a queue nobody can see.
+    (
+        "model_seat_full",
+        Class::Refused,
+        Action::Do("`/models` names a door with a seat free, or `[fallback]`"),
+    ),
     // The ladder is spent, the server is still retryable and there is no other name to move to: the
     // wait before the round is taken again, one step per `[provider] endpoint_waits`. The wait IS
     // the handling; `model_endpoint_retry` is the red half, for when the last wait is spent too.
@@ -2193,6 +2209,9 @@ mod the_register_census {
         // the reader's own act, well formed, and the sentence says what stopped it (no launcher, a
         // launcher that refused, a supervisor that overran).
         "room_restart_refused",
+        // A `/models` onto a door whose seats the server says are all working: the reader's own
+        // line, well formed, and the move is refused because the box would queue inside itself.
+        "model_seat_full",
         // A `/models` whose deferred switch could not be made at the turn's end - the same
         // shape as `mode_set_refused`: their line, well formed, and the session cannot carry it.
         "model_switch_not_applied",
@@ -2215,13 +2234,16 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_133_routine_17_refused_and_135_failures() {
+    fn the_table_is_136_routine_18_refused_and_135_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 285, "the table's size");
-        // 133: housekeeping, a command's own answer, and a hiccup already being handled. The newest
-        // is R702's `model_stream_stalled` (a door that stopped sending mid-stream, the request
-        // still open); before it R590's `reseat_at_compaction` (the choice to wait for the fold);
+        assert_eq!(TABLE.len(), 289, "the table's size");
+        // 136: housekeeping, a command's own answer, and a hiccup already being handled. The newest
+        // are R711's `model_seat_wait`, `model_seat_unknown` and `model_seat_overrun` (a round that
+        // waits for one of a server's seats, the server that says nothing about them, and the wait
+        // that spent its bound and sent anyway); before them R702's `model_stream_stalled` (a door
+        // that stopped sending mid-stream, the request still open); before it R590's
+        // `reseat_at_compaction` (the choice to wait for the fold);
         // before it R567's `model_warm` (a switch's background warm-up filled the new door's cache); before it R561's `limit_cleared` and `limit_park_held`; before them R560's `fold_refused_smaller` (the door answering the FOLD refused its prompt for
         // length, and the fold is planned again under the window that door named); the newest
         // before it is R553's `empty_reply_reasked` (a door answered with nothing and no call, and
@@ -2233,9 +2255,9 @@ mod the_register_census {
         // a longer deadline),
         // `reseat_prompts_kept` (R442: the prompt came back), `endpoint_wait`, `mode_restored` and
         // `breaker_reopened`.
-        assert_eq!(count(Class::Routine), 133, "the limits are routine");
-        assert_eq!(count(Class::Refused), 17, "the seventeen in READER_INPUT");
-        // 135, and 133 + 17 + 135 is the 285 above: every row sits in exactly one register.
+        assert_eq!(count(Class::Routine), 136, "the limits are routine");
+        assert_eq!(count(Class::Refused), 18, "the eighteen in READER_INPUT");
+        // 135, and 136 + 18 + 135 is the 289 above: every row sits in exactly one register.
         // The newest failure is R708's `config_fallback` - a `leticode.toml` that will not parse,
         // with the last clean copy standing in, so the settings in force are not the file's; before
         // it R560's `fold_refused_no_room` - a door whose whole window cannot

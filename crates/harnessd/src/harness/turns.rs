@@ -4007,6 +4007,50 @@ impl Harness {
                     }
                 }
             }
+            // R711: a door whose SERVER reports every seat working is not sent into. The count is
+            // read there rather than from this daemon, because a fleet is several hosts driving one
+            // box and the queue a round joins is inside the server, invisible to every head. The
+            // wait says so on the trouble line and sends the round the moment a seat frees; its
+            // bound is the answer to a server that will not say honestly — past it the round goes
+            // anyway, said as an overrun rather than held for ever on a reading nobody confirms.
+            match self.wait_for_a_seat()? {
+                crate::harness::seats::SeatWait::Free
+                | crate::harness::seats::SeatWait::Overran => {}
+                // A head command answered during the wait: whatever it moved, the checks above are
+                // the ones to ask again, and the wait is not owed the rest of its bound.
+                crate::harness::seats::SeatWait::Reask => {
+                    ladder = letibot_http::retry::Ladder::new(
+                        letibot_http::retry::Policy::new(self.cfg.http_retries)
+                            .offline_for(self.cfg.http_offline_budget),
+                    );
+                    continue;
+                }
+                // The whole stop, as the ladder's own arm does it: the subtree first, this turn's id
+                // set, the outage settled. Nothing was recorded by a round that never went out.
+                crate::harness::seats::SeatWait::Stopped => {
+                    let (reason, by) = self.hub.take_queued_interrupt().unwrap_or_default();
+                    stop_children_first(
+                        Some(&self.subagents),
+                        &self.hub,
+                        crate::stop_cause::into_stop_by(by),
+                    );
+                    self.stopped.store(true, Ordering::SeqCst);
+                    self.last_turn_id = sink.turn_id.clone().unwrap_or_default();
+                    self.settle_outage(false);
+                    return Err(HarnessError::SeatWait {
+                        said: format!(
+                            "{} stopped while it waited for a seat on `{}`: no round was sent, so \
+                             nothing is recorded by a turn that did not happen.",
+                            if reason.is_empty() {
+                                "the turn"
+                            } else {
+                                reason.trim()
+                            },
+                            self.model_name(),
+                        ),
+                    });
+                }
+            }
             // Start watching BEFORE the round, so the wait itself is covered.
             // The host is `Some` only on the metered route - a local prefill's
             // silence is progress, not a hang; see `SilenceWatch`.
@@ -5331,6 +5375,21 @@ impl Harness {
                 );
                 continue;
             }
+            // R711: and one whose server says every seat is working. A fallback exists to escape a
+            // door that cannot answer, and a seat this box cannot get is that same wait wearing a
+            // new name — with the count read at the server, so the sessions other hosts are running
+            // there are in it. `switch_on_a_refusal` would refuse it anyway; saying it here is what
+            // puts the numbers in the skip line instead of in a build failure.
+            if let Some((busy, capacity)) = self.no_seat_for_by_name(&name) {
+                self.fallback_skip(
+                    &name,
+                    &format!(
+                        "all {capacity} of its seats are working ({busy}/{capacity} busy on the \
+                         server), so a round moved there would queue inside it"
+                    ),
+                );
+                continue;
+            }
             tried.push(name.clone());
             match self.switch_on_a_refusal(&name, e) {
                 Ok(target) => return Some(target),
@@ -6175,7 +6234,9 @@ impl Harness {
     /// The retry ladder's wait: the same stop and closure, and every head command queued in the
     /// meantime is answered here, where the Harness is in hand. A switch that answers `now`
     /// returns `Reask` so the round goes out on the new door without waiting out the rung.
-    fn wait_through_retry(&mut self, total: std::time::Duration) -> Waited {
+    /// [`super::seats`] waits on it for the same reason: a seat held by another host must not
+    /// swallow the operator's own line about moving somewhere else.
+    pub(crate) fn wait_through_retry(&mut self, total: std::time::Duration) -> Waited {
         let slice = std::time::Duration::from_millis(50);
         let deadline = std::time::Instant::now() + total;
         loop {

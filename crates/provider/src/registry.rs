@@ -69,6 +69,7 @@ const KEYS: &[&str] = &[
     "thinking_locked",
     "thinking_off",
     "tail_share",
+    "max_concurrent",
 ];
 
 /// Sampling keys `fixed` may name: the ones a cloud request carries.
@@ -107,6 +108,10 @@ struct Entry {
     /// door the operator runs (`letibot_turn::SELF_HOSTED_TAIL_PER_MILLE`), because the fold's new
     /// base is prefilled cold and that prefill is their seconds.
     tail_share: Option<u64>,
+    /// `max_concurrent`: how many rounds this box lets run on the door at once. `None` is today's
+    /// behaviour — send whenever the round is ready. The busy count is the SERVER's (`/slots`), so
+    /// a session on another host holding a seat is counted here too.
+    max_concurrent: Option<usize>,
 }
 
 /// The doors as read once: built-ins first (each changed by its entry, if any), then env doors,
@@ -153,6 +158,7 @@ impl Registry {
                 self_hosted,
                 mid_system,
                 tail_share: kv.and_then(stated_tail_share),
+                max_concurrent: kv.and_then(stated_max_concurrent),
             });
         }
         for (name, spec) in env_doors(env) {
@@ -171,6 +177,7 @@ impl Registry {
                 self_hosted,
                 mid_system,
                 tail_share: kv.and_then(stated_tail_share),
+                max_concurrent: kv.and_then(stated_max_concurrent),
             });
         }
         for (i, (name, kv)) in sections.iter().enumerate() {
@@ -187,6 +194,7 @@ impl Registry {
                 self_hosted: hosting_self(kv),
                 mid_system: stated_mid_system(kv),
                 tail_share: stated_tail_share(kv),
+                max_concurrent: stated_max_concurrent(kv),
             });
         }
         Registry {
@@ -327,6 +335,22 @@ impl Registry {
             .and_then(|e| e.tail_share)
     }
 
+    /// `max_concurrent` as this entry stated it: how many rounds this box lets run on `name` at
+    /// once. `None` when the file said nothing, which is today's behaviour - send when the round is
+    /// ready. The number is a cap on this box's sending, judged against the seats the SERVER lists,
+    /// so it counts a seat a session on another host is holding.
+    pub fn max_concurrent(&self, name: &str) -> Option<usize> {
+        let want = name.trim();
+        self.entries
+            .iter()
+            .find(|e| {
+                e.name.eq_ignore_ascii_case(want)
+                    || e.aliases.iter().any(|a| a.eq_ignore_ascii_case(want))
+            })
+            .filter(|e| e.door.is_ok())
+            .and_then(|e| e.max_concurrent)
+    }
+
     /// Every door that can be used, in listing order.
     pub fn doors(&self) -> Vec<&'static Preset> {
         self.entries
@@ -363,6 +387,12 @@ pub fn mid_system(name: &str, file: Option<&Path>) -> Option<crate::mid_system::
 /// anything. `None` leaves this build's default for the door's kind in force.
 pub fn tail_share(name: &str, file: Option<&Path>) -> Option<u64> {
     Registry::read(file).tail_share(name)
+}
+
+/// What `file`'s `[provider.<name>] max_concurrent` says about `name`: how many rounds this box
+/// lets run on that door at once. `None` leaves today's behaviour in force.
+pub fn max_concurrent(name: &str, file: Option<&Path>) -> Option<usize> {
+    Registry::read(file).max_concurrent(name)
 }
 
 /// Every usable door, with `file`'s entries over the built-ins.
@@ -472,6 +502,14 @@ fn hosting_self(kv: &BTreeMap<String, String>) -> bool {
 fn stated_tail_share(kv: &BTreeMap<String, String>) -> Option<u64> {
     kv.get("tail_share")
         .and_then(|v| v.trim().parse::<u64>().ok())
+}
+
+/// `max_concurrent` on this entry, when it said so in a number [`build`] accepted: a seat count of
+/// zero is refused there, so what reaches here is at least one.
+fn stated_max_concurrent(kv: &BTreeMap<String, String>) -> Option<usize> {
+    kv.get("max_concurrent")
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|n| *n > 0)
 }
 
 /// `mid_system` on this entry, when it said so in a word this build knows. A value it does not
@@ -589,6 +627,19 @@ fn build(
     match kv.get("hosting").map(|h| h.trim()) {
         None | Some("self") | Some("remote") => {}
         Some(h) => return Err(at("hosting", format!("`{h}` is not `self` or `remote`"))),
+    }
+    // `max_concurrent` is a seat count, and zero is refused by name: it reads as "no seats", which
+    // would park every round on the door for ever, when "say nothing" is the key's absence.
+    if let Some(n) = kv.get("max_concurrent") {
+        match n.trim().parse::<usize>() {
+            Ok(n) if n > 0 => {}
+            _ => {
+                return Err(at(
+                    "max_concurrent",
+                    format!("`{n}` is not a positive number of seats"),
+                ));
+            }
+        }
     }
     // `tail_share` is per-mille of the window, and a share the watch cannot honour is refused by
     // name: above 250 is a tail that spends a quarter of the window on one fold, and zero is a

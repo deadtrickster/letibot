@@ -447,3 +447,43 @@ protocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1\"\n\
     // And a built-in door is left alone by a file that says nothing about it.
     assert_eq!(r.mid_system("deepseek"), None);
 }
+
+/// `max_concurrent` is the seat count this box may run on a door (R711): stated, aliased, refused
+/// by name for a value that is not a seat count, and absent for a door the file says nothing about
+/// — which is today's behaviour, a round going whenever it is ready.
+#[test]
+fn max_concurrent_is_stated_or_refused_naming_the_key() {
+    let own = "protocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nmodel = \"m\"\n";
+    let f = file(
+        "seats",
+        &format!(
+            "[provider.lab]\n{own}hosting = \"self\"\nmax_concurrent = 3\naliases = [\"lab169\"]\n\n\
+             [provider.unlimited]\n{own}\n\n\
+             [provider.noseat]\n{own}max_concurrent = 0\n\n\
+             [provider.negative]\n{own}max_concurrent = -1\n",
+        ),
+    );
+    let r = Registry::read_with(Some(&f), &no_env);
+    assert_eq!(r.max_concurrent("lab"), Some(3));
+    assert_eq!(r.max_concurrent("Lab"), Some(3));
+    assert_eq!(r.max_concurrent("lab169"), Some(3), "an alias reaches it");
+    assert_eq!(r.max_concurrent("unlimited"), None);
+    assert_eq!(r.max_concurrent("nothing-such"), None);
+    // The free function reads the same file the same way.
+    assert_eq!(max_concurrent("lab", Some(&f)), Some(3));
+    for (name, value) in [("noseat", "0"), ("negative", "-1")] {
+        let why = r.find(name).unwrap_err();
+        assert!(
+            why.contains(&format!("[provider.{name}] max_concurrent")) && why.contains(value),
+            "{why}"
+        );
+        // And a refused door answers no seat count: a half-read entry must not cap a round.
+        assert_eq!(
+            r.max_concurrent(name),
+            None,
+            "a refused entry answered anyway"
+        );
+    }
+    // A built-in door a file says nothing about is uncapped.
+    assert_eq!(r.max_concurrent("deepseek"), None);
+}
