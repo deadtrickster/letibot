@@ -3322,10 +3322,9 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
             }
         }
     } else {
-        let own = matches!(
-            owner_of(&row.session_id, &d.req_id, d.subagent.as_ref()),
-            CardOwner::Session
-        );
+        // This card's owner was already resolved to find it; deriving it again would
+        // look the seat up a second time for the same answer.
+        let own = matches!(owner, CardOwner::Session);
         match (choice, text) {
             (Some(n), _) if n >= 1 && (n as usize) <= d.options.len() => {
                 let opt = &d.options[n as usize - 1];
@@ -4344,7 +4343,7 @@ mod tests {
     #[test]
     fn a_board_permission_card_keeps_allow_always_hidden() {
         let d = open_card("relay-ask:cc@x:abc", "permission", 50, true);
-        let cards = cards_json("s-1", std::slice::from_ref(&d));
+        let cards = cards_json(&SeatNames::new("testbox"), "s-1", std::slice::from_ref(&d));
         let card = &cards[0];
         assert_eq!(card["owner"], "board");
         assert_eq!(card["allow_always_hidden"], true);
@@ -4359,7 +4358,7 @@ mod tests {
             vec!["Allow this one", "Deny"],
             "allow_always hidden"
         );
-        let board = card_from_open(&d, "s-1").expect("a board card");
+        let board = card_from_open(&d, "s-1", &SeatNames::new("testbox")).expect("a board card");
         let fence = fenced(&card_block(&board), CARD_FENCE);
         assert_eq!(fence["options"][1]["option_id"], "allow_always");
         assert_eq!(fence["options"][1]["disabled"], true);
