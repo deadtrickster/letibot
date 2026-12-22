@@ -18,6 +18,9 @@
 //!   ones the round was going to spend anyway: `timeout_recv_response` (the first byte) for the
 //!   POST half, `timeout_recv_body` - a total, not per read - for the body. Both are set from the
 //!   session's config where the agent is built, so an abandoned exchange ends there, not at Esc.
+//!
+//! [`silent_body`] bounds the SILENCE INSIDE a body: a total is not a bound on silence, so a door
+//! that opened its stream and then stopped sending would otherwise hold the round for that total.
 
 use letibot_backend::{BackendError, Delta, StreamFlow};
 
@@ -69,4 +72,82 @@ pub(crate) fn lines_off_thread(
         let _ = tx.send(None);
     });
     rx
+}
+
+/// The body, with a bound on its SILENCE: `idle` with no byte at all fails the read as
+/// `io::ErrorKind::TimedOut`. ureq's `timeout_recv_body` is the body's total and not a per-read
+/// one, and it flattens its own `Error::Timeout` into `io::Error::other`, so a gap in a stream
+/// needs a bound of its own and a kind a caller can read; the door's first-byte deadline is the
+/// number that already means "how long this door may stay silent".
+///
+/// The blocking read cannot be interrupted and ureq hands out no way to shut the socket, so it
+/// runs on a thread and giving up drops it: the body goes with the receiver, and the connection
+/// closes here rather than when the door next speaks.
+pub(crate) fn silent_body(
+    body: impl std::io::Read + Send + 'static,
+    idle: std::time::Duration,
+) -> impl std::io::Read {
+    let (tx, rx) = std::sync::mpsc::channel::<std::io::Result<Vec<u8>>>();
+    std::thread::spawn(move || {
+        let mut body = body;
+        let mut buf = vec![0u8; 8192];
+        loop {
+            match body.read(&mut buf) {
+                // The body is over. Dropping the sender is what the reader reads as EOF.
+                Ok(0) => return,
+                Ok(n) => {
+                    if tx.send(Ok(buf[..n].to_vec())).is_err() {
+                        return;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    let _ = tx.send(Err(e));
+                    return;
+                }
+            }
+        }
+    });
+    SilentBody {
+        rx,
+        idle,
+        held: Vec::new(),
+    }
+}
+
+/// See [`silent_body`].
+struct SilentBody {
+    rx: std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
+    idle: std::time::Duration,
+    /// A chunk can be longer than the caller's buffer; what one read left over.
+    held: Vec<u8>,
+}
+
+impl std::io::Read for SilentBody {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.held.is_empty() {
+            // No silence deadline given (`first_byte_seconds = 0`): the stream's own budget alone.
+            let next = if self.idle.is_zero() {
+                self.rx.recv().ok()
+            } else {
+                match self.rx.recv_timeout(self.idle) {
+                    Ok(v) => Some(v),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            format!("the stream went silent for {} ms", self.idle.as_millis()),
+                        ));
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => None,
+                }
+            };
+            // The reader thread is gone without a verdict, and it only ever leaves there at an EOF.
+            let Some(v) = next else { return Ok(0) };
+            self.held = v?;
+        }
+        let n = buf.len().min(self.held.len());
+        buf[..n].copy_from_slice(&self.held[..n]);
+        self.held.drain(..n);
+        Ok(n)
+    }
 }

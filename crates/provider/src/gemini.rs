@@ -444,7 +444,13 @@ impl GeminiProvider {
         let mut acc = Accumulator::default();
         let mut aborted = false;
         let mut ended = false;
-        for line in BufReader::new(resp.into_body().into_reader()).lines() {
+        // The door's silence deadline bounds every gap on the stream, not only the one in front of
+        // the first byte.
+        let body = crate::beat::silent_body(
+            resp.into_body().into_reader(),
+            self.first_byte.min(self.answer),
+        );
+        for line in BufReader::new(body).lines() {
             let line = line.map_err(|e| {
                 BackendError::unreachable(format!("mid-stream: {e}"), Some(e.kind()))
             })?;

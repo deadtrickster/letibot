@@ -15,7 +15,7 @@ use letibot_backend::{
 };
 use serde_json::{Value, json};
 
-use crate::beat::{BEAT, lines_off_thread, off_thread};
+use crate::beat::{BEAT, lines_off_thread, off_thread, silent_body};
 use crate::catalogue::Catalogue;
 use crate::keys::Credentials;
 use crate::messages::Withheld;
@@ -382,8 +382,12 @@ impl AnthropicProvider {
         }
         // The lines come off a thread of their own for the same reason as the post: a door that has
         // sent its headers and is thinking sends no line at all, and the beat is the only place the
-        // round can hear a stop while that goes on.
-        let lines = lines_off_thread(resp.into_body().into_reader());
+        // round can hear a stop while that goes on. The door's silence deadline bounds every gap on
+        // the stream, not only the one in front of the first byte.
+        let lines = lines_off_thread(silent_body(
+            resp.into_body().into_reader(),
+            self.first_byte.min(self.answer),
+        ));
         let mut acc = stream::Accumulator::default();
         let mut aborted = false;
         loop {

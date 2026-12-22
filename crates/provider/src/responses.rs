@@ -1421,7 +1421,12 @@ impl ResponsesProvider {
                 retry_after,
             });
         }
-        let reader = BufReader::new(resp.into_body().into_reader());
+        // The door's silence deadline bounds every gap on the stream, not only the one in front of
+        // the first byte.
+        let reader = BufReader::new(crate::beat::silent_body(
+            resp.into_body().into_reader(),
+            self.first_byte.min(self.answer),
+        ));
         let mut acc = Accumulator::default();
         let mut aborted = false;
         for line in reader.lines() {

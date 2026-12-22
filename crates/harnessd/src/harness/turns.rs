@@ -110,6 +110,9 @@ pub(crate) struct CapturingSink {
     /// The flag the round's silence watch reads: a delta on this sink is the round speaking, and
     /// the watch's only other clock is the round's start.
     spoke: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// How many deltas this round has delivered, for the same watch: the gap between two of them is
+    /// the silence on an OPEN stream, which `spoke` alone cannot see.
+    spoken: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
     /// Where the round's `turn_id` is left for the prefill watch, which runs on its own thread.
     started: Option<std::sync::Arc<std::sync::Mutex<Option<String>>>>,
     /// Set on the first delta only, for the prefill watch: `spoke` is also set by the watch itself.
@@ -138,6 +141,7 @@ impl CapturingSink {
             hold_end: false,
             finish: None,
             spoke: None,
+            spoken: None,
             started: None,
             streamed: None,
             progress: None,
@@ -172,6 +176,15 @@ impl CapturingSink {
     /// one place that knows which round is running.
     pub(crate) fn note_speech_to(&mut self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         self.spoke = Some(flag);
+    }
+
+    /// Arm the count the silence watch reads once the round has begun: every delta is one more, and
+    /// a count that stops moving is a stream that went quiet.
+    pub(crate) fn note_speech_count_to(
+        &mut self,
+        count: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    ) {
+        self.spoken = Some(count);
     }
 
     /// Arm the window the round's prefill frames are sampled into. The round loop keeps its own
@@ -225,6 +238,9 @@ impl EventSink for CapturingSink {
             TurnEvent::Delta { .. } => {
                 for flag in [&self.spoke, &self.streamed].into_iter().flatten() {
                     flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                if let Some(count) = &self.spoken {
+                    count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 }
             }
             TurnEvent::PromptProgress { progress, .. } => {
@@ -4004,6 +4020,10 @@ impl Harness {
             };
             let spoke = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             sink.note_speech_to(spoke.clone());
+            // The same speech as a COUNT: `spoke` says a round has begun and nothing more, and the
+            // silence on a stream that has begun is the gap between two deltas.
+            let spoken = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+            sink.note_speech_count_to(spoken.clone());
             let started = std::sync::Arc::new(std::sync::Mutex::new(None));
             sink.note_turn_to(started.clone());
             let streamed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -4055,6 +4075,9 @@ impl Harness {
                 // And the door's own word that it is busy with this prompt: a prefill bar or a queue
                 // depth on the screen is the progress the stall claim was contradicting.
                 said,
+                // And, once the round has begun answering, the gap between its deltas: a seat
+                // waiting on the round has to hear a stopped stream before its deadline ends it.
+                spoken,
                 self.stalled.clone(),
             );
             // The prompt is about to go out and nothing has come back. Said BEFORE the send, so the
@@ -7159,6 +7182,25 @@ fn silence_notice(
     ))
 }
 
+/// The notice for a stream that has gone quiet after it began. `silence_notice` with the opposite
+/// claim: this round HAS produced an answer, so it cannot be told it produced nothing.
+fn stream_silence_notice(
+    host: &str,
+    quiet: std::time::Duration,
+    threshold: std::time::Duration,
+) -> Option<String> {
+    if quiet < threshold {
+        return None;
+    }
+    Some(format!(
+        "no new token from {host} in {}s: the stream is open and has gone quiet. It is not a \
+         failure — a door that is thinking looks exactly like this, and so does one that has \
+         stopped sending. The round's silence deadline is what ends it, so nothing is being \
+         restarted and the request is still open.",
+        quiet.as_secs(),
+    ))
+}
+
 /// Say something WHILE a cloud round is silent: a thread, because the provider blocks the round inside `complete`,
 /// so nothing on this thread could notice. It REPORTS and does not abort, since a first-byte deadline would fail a
 /// round that was going to succeed. Cloud only, since a local round is legitimately silent.
@@ -7176,6 +7218,9 @@ impl SilenceWatch {
     /// `spoke` is the round's own word that it has started answering, set by the sink it streams through.
     /// `said` is the door's word that it is busy with this prompt - a prefill frame on its stream, or a
     /// reading its watch took - which is not an answer and so is not `spoke`.
+    /// `spoken` counts the deltas the sink has delivered: while it stays at zero the round is judged
+    /// from its start, as it always was; after it the watch measures the GAP between two deltas and
+    /// names a stall when one passes the threshold.
     /// `stalled` is the session's own flag, set here when the notice fires: the steering poll reads
     /// it to decide whether a plain `/models` line cuts THIS call rather than waits (R421).
     // One per flag the watch reads, and they are three subjects: the round's speech, the door's
@@ -7189,6 +7234,7 @@ impl SilenceWatch {
         streak: u32,
         spoke: std::sync::Arc<std::sync::atomic::AtomicBool>,
         said: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        spoken: std::sync::Arc<std::sync::atomic::AtomicU64>,
         stalled: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> Self {
         use std::sync::atomic::Ordering;
@@ -7211,43 +7257,65 @@ impl SilenceWatch {
             // slices, and the thread exits within one slice of the round finishing.
             let slice = std::time::Duration::from_millis(100);
             let started = std::time::Instant::now();
+            // The stream's clock: the delta count last read, and the moment it last moved.
+            let mut seen = 0u64;
+            let mut since_speech = started;
             loop {
                 if flag.load(Ordering::SeqCst) {
                     return;
                 }
-                // A round that has spoken is not silent, whatever its clock says. Measured from the
-                // start alone, every streamed round past the threshold named a stall while text
-                // was arriving; after the first delta the read timeout is the liveness instrument.
-                if spoke.load(Ordering::SeqCst) {
-                    return;
+                let count = spoken.load(Ordering::SeqCst);
+                if count != seen {
+                    seen = count;
+                    since_speech = std::time::Instant::now();
                 }
-                // Nor is a round the door has said something ABOUT. Measured on a self-hosted door:
-                // its prefill counters arrived for a minute and a half while this published
-                // `model_slow_first_byte` and a `stall` trouble beside the moving bar - and a door
-                // holding the request in its slot queue is the same claim with nothing even moving
-                // on the screen, which is why the watch says the queue depth too.
-                if said.load(Ordering::SeqCst) {
-                    return;
-                }
-                let silent = started.elapsed();
-                if let Some(detail) = silence_notice(&host, silent, threshold) {
+                // The trouble, in both forms: the prose for the person watching the turn, the type
+                // for the automation that branches on it. Said once either way.
+                let say = |code: &str, detail: String| {
                     was.store(true, Ordering::SeqCst);
-                    hub.warn("model_slow_first_byte", detail.clone());
-                    // The same fact as a type, which is what an automation can branch on: the prose
-                    // above is for the person watching the turn.
+                    hub.warn(code, detail.clone());
                     hub.publish(letibot_sessionlog::SessionEvent::ProviderTrouble {
                         kind: letibot_http::retry::Trouble::Stall.name().into(),
-                        model,
+                        model: model.clone(),
                         detail,
                         reset_ms: None,
                         count: streak + 1,
                         switched_to: None,
                     });
-                    // Once. A round that is slow for a minute should not fill the
-                    // session with the same sentence; the first one carried the news.
+                };
+                if seen == 0 {
+                    // A round that has spoken is not silent, whatever its clock says - and the
+                    // prefill watch can set `spoke` from a READING, which is why the count and not
+                    // `spoke` is what starts the stream's clock.
+                    if spoke.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    // Nor is a round the door has said something ABOUT. Measured on a self-hosted door:
+                    // its prefill counters arrived for a minute and a half while this published
+                    // `model_slow_first_byte` and a `stall` trouble beside the moving bar - and a door
+                    // holding the request in its slot queue is the same claim with nothing even moving
+                    // on the screen, which is why the watch says the queue depth too.
+                    if said.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let silent = started.elapsed();
+                    if let Some(detail) = silence_notice(&host, silent, threshold) {
+                        say("model_slow_first_byte", detail);
+                        // Once. A round that is slow for a minute should not fill the
+                        // session with the same sentence; the first one carried the news.
+                        return;
+                    }
+                    std::thread::sleep(slice.min(threshold.saturating_sub(silent)));
+                    continue;
+                }
+                // After the first delta, the same reading one delta at a time. What ENDS a stream
+                // that has stopped sending is `beat::silent_body`; this says so while it is open.
+                let quiet = since_speech.elapsed();
+                if let Some(detail) = stream_silence_notice(&host, quiet, threshold) {
+                    say("model_stream_stalled", detail);
                     return;
                 }
-                std::thread::sleep(slice.min(threshold.saturating_sub(silent)));
+                std::thread::sleep(slice.min(threshold.saturating_sub(quiet)));
             }
         });
         SilenceWatch {
@@ -7395,7 +7463,7 @@ mod endpoint_retry {
     use super::{
         CapturingSink, ContextLengthRefusal, Outage, SilenceWatch, context_length_refusal,
         fallback_continuation_notice, fallback_notice, model_refused, outage_span, retry_host,
-        silence_host, silence_notice,
+        silence_host, silence_notice, stream_silence_notice,
     };
     use letibot_turn::{Endpoint, HttpError};
 
@@ -7935,6 +8003,7 @@ mod endpoint_retry {
             // Never set: this round says nothing at all, and the door says nothing about it either.
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), // spoke
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), // said
+            std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),      // spoken
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), // stalled
         );
         // Long enough for several 100 ms slices - so a version that published per
@@ -7994,6 +8063,7 @@ mod endpoint_retry {
             0,
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), // spoke
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), // said
+            std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),      // spoken
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), // stalled
         );
         let said = || {
@@ -8117,18 +8187,19 @@ mod endpoint_retry {
         }
     }
 
-    /// A round that is STREAMING is not silent. The watch's clock was the round's start and it never
-    /// saw a delta, so every cloud round over the threshold published `model_slow_first_byte` and a
-    /// `stall` trouble while text was arriving, which on a thinking-mode provider is most rounds.
+    /// A round that is STREAMING is not silent: what keeps the watch's clock moving is the delta
+    /// COUNT, not the fact that one delta ever arrived.
     #[test]
-    fn a_delta_on_the_sink_ends_the_silence_watch() {
+    fn a_streaming_round_is_not_named_silent() {
         use letibot_sessionlog::SessionEvent;
         use letibot_turn::{DeltaTarget, EventSink, TurnEvent};
         let hub = letibot_sessionlog::hub::Hub::new("silence-stream");
         let spoke = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        // The real path: the flag is the one the sink the engine streams through sets.
+        let spoken = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        // The real path: the flags are the ones the sink the engine streams through sets.
         let mut sink = CapturingSink::new(hub.clone());
         sink.note_speech_to(spoke.clone());
+        sink.note_speech_count_to(spoken.clone());
         let watch = SilenceWatch::start(
             hub.clone(),
             Some("api.deepseek.com".into()),
@@ -8137,27 +8208,139 @@ mod endpoint_retry {
             0,
             spoke,
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            spoken,
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        );
+        // An answer as the sink sees it: a delta every slice, for eight of them - four times the
+        // threshold, which is the whole claim.
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(400);
+        while std::time::Instant::now() < until {
+            sink.emit(TurnEvent::Delta {
+                turn_id: "t#1".into(),
+                target: DeltaTarget::Text,
+                text: "Hel".into(),
+            });
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let said = hub
+            .retained()
+            .iter()
+            .filter(|e| {
+                matches!(&e.event,
+                    SessionEvent::Warning { code, .. }
+                        if code == "model_slow_first_byte" || code == "model_stream_stalled")
+            })
+            .count();
+        assert!(
+            !watch.finish(),
+            "a round that is speaking is not a stalled round, and the streak must not grow"
+        );
+        assert_eq!(said, 0, "a streaming round was named silent");
+    }
+
+    /// The other half: a stream that BEGAN and then stopped sending. The round has produced an
+    /// answer, so the notice cannot say it produced nothing - and the silence is said as a stall.
+    #[test]
+    fn a_stream_that_goes_quiet_is_said_as_a_stall() {
+        use letibot_sessionlog::SessionEvent;
+        use letibot_turn::{DeltaTarget, EventSink, TurnEvent};
+        let hub = letibot_sessionlog::hub::Hub::new("silence-mid-stream");
+        let spoken = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let stalled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut sink = CapturingSink::new(hub.clone());
+        sink.note_speech_to(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+            false,
+        )));
+        sink.note_speech_count_to(spoken.clone());
+        let watch = SilenceWatch::start(
+            hub.clone(),
+            Some("api.deepseek.com".into()),
+            std::time::Duration::from_millis(50),
+            "deepseek/deepseek-flash".into(),
+            0,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), // spoke
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), // said
+            spoken.clone(),
+            stalled.clone(),
         );
         sink.emit(TurnEvent::Delta {
             turn_id: "t#1".into(),
             target: DeltaTarget::Text,
             text: "Hel".into(),
         });
+        // And then nothing, for eight slices. The count is what says so: one delta, and no more.
         std::thread::sleep(std::time::Duration::from_millis(400));
-        let said = hub
+        let notices: Vec<String> = hub
             .retained()
             .iter()
-            .filter(|e| {
-                matches!(&e.event,
-                    SessionEvent::Warning { code, .. } if code == "model_slow_first_byte")
+            .filter_map(|e| match &e.event {
+                SessionEvent::Warning { code, detail, .. } if code == "model_stream_stalled" => {
+                    Some(detail.clone())
+                }
+                _ => None,
             })
-            .count();
-        assert!(
-            !watch.finish(),
-            "a round that spoke is not a stalled round, and the streak must not grow"
+            .collect();
+        let troubles: Vec<String> = hub
+            .retained()
+            .iter()
+            .filter_map(|e| match &e.event {
+                SessionEvent::ProviderTrouble { kind, detail, .. } if kind == "stall" => {
+                    Some(detail.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        let fired = watch.finish();
+        assert_eq!(spoken.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            notices.len(),
+            1,
+            "one notice, not one per slice: {notices:?}"
         );
-        assert_eq!(said, 0, "a streaming round was named silent");
+        assert!(
+            notices[0].contains("api.deepseek.com"),
+            "the notice names the door: {}",
+            notices[0]
+        );
+        assert!(
+            !notices[0].contains("has produced nothing"),
+            "the round DID produce something, and the first byte's sentence says it did not: {}",
+            notices[0]
+        );
+        assert_eq!(
+            troubles.len(),
+            1,
+            "the same fact as a type, once: a seat's `wait --until attention` reads this"
+        );
+        assert!(
+            fired && stalled.load(std::sync::atomic::Ordering::SeqCst),
+            "a stalled stream is the session's stall too: a plain `/models` line cuts THIS call (R421)"
+        );
+    }
+
+    /// The mid-stream sentence on its own: the same shape as the first byte's, and a claim that
+    /// cannot say the round produced nothing, because it did.
+    #[test]
+    fn the_mid_stream_notice_names_the_stream_and_not_an_empty_round() {
+        use std::time::Duration;
+        assert!(
+            stream_silence_notice(
+                "api.deepseek.com",
+                Duration::from_secs(1),
+                Duration::from_secs(15)
+            )
+            .is_none(),
+            "a gap under the threshold is not news"
+        );
+        let n = stream_silence_notice(
+            "api.deepseek.com",
+            Duration::from_secs(30),
+            Duration::from_secs(15),
+        )
+        .expect("a gap past the threshold");
+        assert!(n.contains("api.deepseek.com"), "{n}");
+        assert!(n.contains("30s"), "{n}");
+        assert!(!n.contains("has produced nothing"), "{n}");
     }
 
     /// A progress frame DOES end the silence watch, and `spoke` still says the round has not
@@ -8187,6 +8370,7 @@ mod endpoint_retry {
             0,
             spoke.clone(),
             door_said.clone(),
+            std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         );
         sink.emit(TurnEvent::PromptProgress {
@@ -8311,6 +8495,7 @@ mod endpoint_retry {
             0,
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), // spoke
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), // said
+            std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),      // spoken
             std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)), // stalled
         );
         std::thread::sleep(std::time::Duration::from_millis(300));

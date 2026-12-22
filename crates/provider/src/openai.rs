@@ -9,7 +9,7 @@ use letibot_backend::{
 use letibot_transcript::ToolCall;
 use serde_json::{Value, json};
 
-use crate::beat::{BEAT, lines_off_thread, off_thread};
+use crate::beat::{BEAT, lines_off_thread, off_thread, silent_body};
 use crate::keys::Credentials;
 use crate::presets::{Preset, ThinkingOff};
 
@@ -1196,7 +1196,12 @@ impl OpenAiProvider {
                 retry_after,
             });
         }
-        let lines = lines_off_thread(resp.into_body().into_reader());
+        // The door's silence deadline bounds every gap in the stream, not only the one in front of
+        // its first byte.
+        let lines = lines_off_thread(silent_body(
+            resp.into_body().into_reader(),
+            self.first_byte.min(self.answer),
+        ));
         let mut acc = Accumulator::default();
         let mut aborted = false;
         // The last `completion_tokens` a chunk carried: the exact count, said once per change.
