@@ -1735,6 +1735,83 @@ fn a_settled_owners_remote_build_output_is_freed_and_its_stamp_kept() {
     );
 }
 
+/// **Done when** a removal aimed at a path the host does not have is not written up as a free: the
+/// row that named it stays, the journal says the host has nothing there, and the dir that really
+/// was there still frees. `remove_script` used to answer `GONE <i> 0` for a path it never found,
+/// the caller read that as removed and dropped the row - leaving the real directory, which sits at
+/// another root, with no row and no owner to explain it.
+#[test]
+fn a_removal_of_a_path_that_was_never_there_is_not_recorded_as_a_free() {
+    let f = Fixture::new("remote-absent");
+    let places = f.places();
+    let store = f.store();
+    let paths = remote_fixture(&f, &store, "s-14", OwnerState::Settled);
+    branch_home_in(&f, "s-14");
+    // The row a stale root leaves: a fanout dir recorded under a root this host never had, beside
+    // one it does have.
+    let stale = f.0.join("host/old-root/fanout-s-14");
+    let stale_at = stale.display().to_string();
+    store
+        .put_holding(
+            &HoldingRow::new(
+                "s-14",
+                REMOTE_FANOUT,
+                HoldingClass::Cache,
+                &stale_at,
+                "recorded when it was made",
+                now_ms(),
+            )
+            .on_host(Some("lubuntu2".into())),
+        )
+        .unwrap();
+    let hands = Arc::new(StubHands::new(|_| Err("no firecode".into())));
+    let report = pass(&store, &places, &hands, now_ms(), None).expect("a pass");
+
+    // The dir the host does have still goes, row and all.
+    assert!(
+        !paths[2].exists(),
+        "the fanout dir that was there is still on the host"
+    );
+    let row = store
+        .holdings_of("s-14")
+        .unwrap()
+        .into_iter()
+        .find(|r| r.handle == stale_at)
+        .expect("the row under the stale root");
+    assert_ne!(
+        row.state,
+        HoldingState::Gone,
+        "a path that was never there dropped its row anyway: {row:?}"
+    );
+    assert!(
+        row.why
+            .as_deref()
+            .unwrap_or_default()
+            .contains("nothing was freed"),
+        "the row says nothing of itself: {row:?}"
+    );
+    let said: Vec<String> = store
+        .reap_events_of("s-14")
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.handle.as_deref() == Some(stale_at.as_str()))
+        .map(|e| format!("{}: {}", e.act, e.said))
+        .collect();
+    assert!(
+        said.iter().any(|l| l.contains("nothing was freed")),
+        "nothing in the journal says the host had no such path: {said:?}"
+    );
+    assert!(
+        !said.iter().any(|l| l.starts_with("remove")),
+        "an absent path was journalled as a removal: {said:?}"
+    );
+    assert!(
+        report.kept.join("\n").contains("nothing was freed"),
+        "{:?}",
+        report.kept
+    );
+}
+
 /// A checkout with an uncommitted change is the only copy of that work, so it stays and the pass
 /// says which file: a clean branch is not the same as a clean tree.
 #[test]

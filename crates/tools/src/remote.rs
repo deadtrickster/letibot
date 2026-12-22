@@ -5456,6 +5456,12 @@ fn free_the_build(
                     ));
                 }
                 out.extend(sweep.kept);
+                for at in sweep.absent {
+                    out.push(format!(
+                        "nothing was freed on {}: it has no home at {at}",
+                        ssh.host.name
+                    ));
+                }
                 out
             }
             Err(pids) => vec![format!(

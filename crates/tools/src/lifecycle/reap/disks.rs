@@ -903,6 +903,9 @@ fn remove_remote(
         .into_iter()
         .partition(|r| r.kind == crate::lifecycle::REMOTE_HOME);
     let mut left = Vec::new();
+    // What the host says it does not have. Each of these is looked at once more on its own below;
+    // a second absence is said out loud, never written up as a free.
+    let mut absent: Vec<HoldingRow> = Vec::new();
     if let Some(home) = homes.first().map(|r| r.handle.clone()) {
         match sweep_home(store, ops, host, &owner, &home, &ledgers, now, report)? {
             Sweeped::Done => {
@@ -931,6 +934,14 @@ fn remove_remote(
                 left.extend(homes.into_iter().map(|r| (r, kept.clone())));
                 left.extend(rest.into_iter().map(|r| (r, kept.clone())));
                 return Ok(left);
+            }
+            // The home is not there at all. Its rows go to the second look with everything else
+            // the host cannot find, and the checkout rows are still that owner's business.
+            Sweeped::Absent(at) => {
+                report
+                    .kept
+                    .push(format!("{owner} on {host}: no home at {at}"));
+                absent.extend(homes);
             }
         }
     }
@@ -982,8 +993,61 @@ fn remove_remote(
                     .push(format!("{owner} on {host} {}: {k}", row.handle));
                 left.push((row, k.clone()));
             }
+            Some(remote::PathSaid::Absent) => absent.push(row),
             _ => left.push((row, format!("{host} said nothing of it"))),
         }
+    }
+    // One more look at each path the host could not find, a row at a time and resolved from that
+    // row's own handle: a batch asks every path in one script, and a row recorded under another
+    // root than the host's is looked for in the wrong place. Still nothing after that, the row
+    // stays as it was and the journal says the host has nothing there - which is not a free, and
+    // is not measured away either.
+    for row in absent {
+        if let Some(said) = ops
+            .hands
+            .host_removal(
+                host,
+                &remote::remove_script(&owner, &ledgers, std::slice::from_ref(&row.handle)),
+            )
+            .ok()
+            .and_then(|s| remote::parse_paths(&s).ok())
+            .and_then(|m| m.get(&0).cloned())
+        {
+            if let remote::PathSaid::Gone { bytes } = said {
+                let line = format!("removed from {host} on the second look: {why}");
+                report.acts.push(Act {
+                    owner: owner.clone(),
+                    kind: row.kind.clone(),
+                    host: Some(host.to_string()),
+                    handle: row.handle.clone(),
+                    act: ReapAct::Remove,
+                    said: line.clone(),
+                    bytes,
+                });
+                journal(store, ops, &owner, &row, ReapAct::Remove, &line, now)?;
+                store.put_holding(&HoldingRow {
+                    state: HoldingState::Gone,
+                    why: Some(line),
+                    checked_ms: Some(now),
+                    ..row
+                })?;
+                continue;
+            }
+        }
+        let why = format!(
+            "the host has nothing at {}, so nothing was freed of it",
+            row.handle
+        );
+        if row.why.as_deref() != Some(why.as_str()) {
+            report.kept.push(format!("{owner} on {host}: {why}"));
+            journal(store, ops, &owner, &row, ReapAct::Keep, &why, now)?;
+        }
+        store.put_holding(&HoldingRow {
+            why: Some(why),
+            checked_ms: Some(now),
+            attempts: row.attempts + 1,
+            ..row
+        })?;
     }
     Ok(left)
 }
@@ -995,6 +1059,8 @@ enum Sweeped {
     Done,
     /// Nothing of that owner was touched: a process of it runs there, or the host did not answer.
     Refused(String),
+    /// The host has no such home at that path: nothing was freed, whatever the sweep else said.
+    Absent(String),
 }
 
 /// Free one settled owner's build output inside its home on `host`, and its checkout when this box
@@ -1058,6 +1124,11 @@ fn sweep_home(
             }
             for line in sweep.kept {
                 report.kept.push(format!("{owner} on {host}: {line}"));
+            }
+            // A home the host has nothing at freed nothing, and a sweep that says nothing at all
+            // is otherwise read as one that freed what was there.
+            if let Some(at) = sweep.absent.first() {
+                return Ok(Sweeped::Absent(at.clone()));
             }
             Ok(Sweeped::Done)
         }

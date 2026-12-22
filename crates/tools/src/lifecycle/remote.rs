@@ -157,8 +157,10 @@ pub enum Checkout {
 
 /// The script that frees a settled owner's build output on a host, and takes its checkout when the
 /// caller proves the branch is home: refused whole while a process of it lives, and every removal
-/// checked by looking. Answers `LIVE <pids>` first, then `FREED <kib> <path>` and `KEPT <why>`
-/// lines - the shape [`parse_sweep`] reads.
+/// checked by looking. Answers `LIVE <pids>` first, then `FREED <kib> <path>`, `ABSENT <home>` and
+/// `KEPT <why>` lines - the shape [`parse_sweep`] reads. A home the host does not have says so:
+/// silence there is read as a sweep that freed what was there to free. The home is expanded far
+/// side because a holding row records it `~/…` and only the host's own `$HOME` says where that is.
 pub fn sweep_script(
     owner: &str,
     home: &str,
@@ -185,10 +187,11 @@ pub fn sweep_script(
         "{live}\n\
          if [ -n \"$(echo $live)\" ]; then printf 'LIVE %s\\n' \"$(echo $live)\"; exit 0; fi\n\
          home={home}\n\
+         [ -e \"$home\" ] || printf 'ABSENT %s\\n' \"$home\"\n\
          {sweep}\n\
          {tree}",
         live = live_check(owner, ledgers),
-        home = crate::remote::quote(home),
+        home = crate::remote::expand_root(home),
         sweep = sweep_of("\"$home\""),
         tree = tree,
     )
@@ -331,12 +334,15 @@ pub fn orphans_script(root: &Path, orphans: &[Orphan]) -> (String, usize) {
     (s, taken)
 }
 
-/// What one sweep answered: what it freed, each path with the bytes it was worth, and what it kept
-/// with the reason. `Err(pids)` from [`parse_sweep`] is an owner a process of which still runs there.
+/// What one sweep answered: what it freed, each path with the bytes it was worth, what it kept
+/// with the reason, and the paths it was asked for and did not find. `Err(pids)` from
+/// [`parse_sweep`] is an owner a process of which still runs there.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Sweep {
     pub freed: Vec<(String, u64)>,
     pub kept: Vec<String>,
+    /// A path the host has nothing at: nothing was freed there, whatever else the sweep said.
+    pub absent: Vec<String>,
 }
 
 impl Sweep {
@@ -364,6 +370,11 @@ pub fn parse_sweep(said: &str) -> Result<Sweep, String> {
             }
         } else if let Some(rest) = line.strip_prefix("KEPT ") {
             sweep.kept.push(rest.to_string());
+        } else if let Some(rest) = line.strip_prefix("ABSENT ") {
+            let path = rest.trim();
+            if !path.is_empty() {
+                sweep.absent.push(path.to_string());
+            }
         }
     }
     Ok(sweep)
@@ -1371,7 +1382,9 @@ fn live_check(owner: &str, ledgers: &[String]) -> String {
 /// The script that removes a settled owner's dirs on a host: refused whole while any process of
 /// it lives, a home whose stamp names another owner is kept, and each removal is checked by looking.
 /// Go's module cache is read-only, so `chmod -R u+w` runs before `rm -rf`. Answers one
-/// `LIVE`/`GONE <i> <kib>`/`KEPT <i> <why>` line per fact, `i` indexing `paths`.
+/// `LIVE`/`GONE <i> <kib>`/`ABSENT <i>`/`KEPT <i> <why>` line per fact, `i` indexing `paths`.
+/// `GONE` is a path that was there and is not now; `ABSENT` is one the host never had at that path,
+/// which freed nothing and is not the same answer.
 pub fn remove_script(owner: &str, ledgers: &[String], paths: &[String]) -> String {
     let mut s = live_check(owner, ledgers);
     s.push_str(
@@ -1389,13 +1402,13 @@ pub fn remove_script(owner: &str, ledgers: &[String], paths: &[String]) -> Strin
             "p={p}\n\
              if [ -f \"$p/owner.json\" ] && ! grep -qF {needle} \"$p/owner.json\"; then\n\
              \x20 printf 'KEPT {i} its owner.json names another owner\\n'\n\
-             elif [ -e \"$p\" ]; then\n\
+             elif [ -e \"$p\" ] || [ -L \"$p\" ]; then\n\
              \x20 n=$(du -sk \"$p\" 2>/dev/null | awk '{{print $1}}')\n\
              \x20 chmod -R u+w \"$p\" 2>/dev/null\n\
              \x20 rm -rf \"$p\" 2>/dev/null\n\
              \x20 if [ -e \"$p\" ]; then printf 'KEPT {i} rm -rf left it there\\n'; else printf 'GONE {i} %s\\n' \"${{n:-0}}\"; fi\n\
              else\n\
-             \x20 printf 'GONE {i} 0\\n'\n\
+             \x20 printf 'ABSENT {i}\\n'\n\
              fi\n",
             p = crate::remote::expand_root(path),
         ));
@@ -1420,7 +1433,12 @@ pub fn measure_script(paths: &[String]) -> String {
 /// What a removal or a measurement said about one path, by its index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PathSaid {
-    Gone { bytes: u64 },
+    Gone {
+        bytes: u64,
+    },
+    /// The host has nothing at that path: no bytes went, and the row that named it is not proven
+    /// gone by it.
+    Absent,
     Kept(String),
     Size(u64),
     Missing,
@@ -1442,6 +1460,7 @@ pub fn parse_paths(said: &str) -> Result<BTreeMap<usize, PathSaid>, String> {
         let kib = || rest.parse::<u64>().unwrap_or(0) * 1024;
         let said = match word {
             "GONE" => PathSaid::Gone { bytes: kib() },
+            "ABSENT" => PathSaid::Absent,
             "KEPT" => PathSaid::Kept(rest.to_string()),
             "SIZE" => PathSaid::Size(kib()),
             "MISSING" => PathSaid::Missing,
