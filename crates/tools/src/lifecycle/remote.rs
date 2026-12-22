@@ -511,7 +511,21 @@ pub fn list_script(root: &Path) -> String {
          \x20 name=${{p##*/}}\n\
          \x20 case \"$name\" in\n\
          \x20   fanout-?*) printf 'D {work} %s\\n' \"$p\" ;;\n\
-         \x20   *) if [ -e \"$p/.git\" ]; then printf 'D {checkout} %s\\n' \"$p\"; fi ;;\n\
+         # Whose tree it is, in full, from the file the placement left in the checkout's own git
+         # state: eight characters of a session id name two sessions as easily as one, and this is
+         # the one witness about a checkout that is not the directory's own name. A worktree keeps
+         # its git state wherever its `.git` file points.
+         \x20   *) if [ -e \"$p/.git\" ]; then
+         \x20 \x20   a=
+         \x20 \x20   if [ -d \"$p/.git\" ]; then a=\"$p/.git\"; else
+         \x20 \x20     r=$(sed -n '1s/^gitdir: //p' \"$p/.git\" 2>/dev/null)
+         \x20 \x20     case \"$r\" in /*) a=\"$r\" ;; ?*) a=\"$p/$r\" ;; esac
+         \x20 \x20   fi
+         \x20 \x20   o=$(cut -f1 \"$a/{stamp}\" 2>/dev/null | head -n 1)
+         \x20 \x20   if [ -n \"$o\" ]; then printf 'D {checkout} %s\\t%s\\n' \"$p\" \"$o\"; else
+         \x20 \x20     printf 'D {checkout} %s\\n' \"$p\"
+         \x20 \x20   fi
+         \x20   fi ;;\n\
          \x20 esac\n\
          done\n\
          fi\n",
@@ -519,6 +533,7 @@ pub fn list_script(root: &Path) -> String {
         home = crate::remote::HOME_DIR,
         work = DirShape::Work.word(),
         checkout = DirShape::Checkout.word(),
+        stamp = super::OWNER_FILE,
     )
 }
 
@@ -528,6 +543,9 @@ pub fn list_script(root: &Path) -> String {
 pub struct RootDir {
     pub path: String,
     pub shape: DirShape,
+    /// The full id the checkout's own git state names, when it names one: the third field is
+    /// nothing to ask with when the tree never carried a stamp.
+    pub owner: Option<String>,
 }
 
 /// The two things a placement or a fanout leaves at a host root, each reaped by a different rule: a
@@ -555,24 +573,34 @@ impl DirShape {
     }
 }
 
-/// The `D <shape> <path>` lines of a listing: what a host root holds besides its homes.
+/// The `D <shape> <path>[\t<owner>]` lines of a listing: what a host root holds besides its homes.
+/// A checkout carries the owner its own git state names, which is the only thing that tells two
+/// directories named by the same eight characters apart.
 pub fn parse_dirs(listed: &str) -> Vec<RootDir> {
     let mut out = Vec::new();
     for line in listed.lines() {
         let Some(rest) = line.trim().strip_prefix("D ") else {
             continue;
         };
-        let Some((shape, path)) = rest.split_once(' ') else {
+        let Some((shape, rest)) = rest.split_once(' ') else {
             continue;
         };
-        let path = path.trim();
-        if path.is_empty() {
+        let rest = rest.trim();
+        if rest.is_empty() {
             continue;
         }
+        let (path, owner) = match rest.split_once('\t') {
+            Some((path, owner)) => {
+                let owner = owner.trim();
+                (path.trim(), (!owner.is_empty()).then(|| owner.to_string()))
+            }
+            None => (rest, None),
+        };
         if let Some(shape) = DirShape::of(shape) {
             out.push(RootDir {
                 path: path.to_string(),
                 shape,
+                owner,
             });
         }
     }
@@ -603,18 +631,37 @@ pub fn owner_checkout(host: &str, owner: &OwnerRow) -> Checkout {
     }
 }
 
-/// The same question about a checkout named only by its short id, which is all a checkout whose home
-/// is gone leaves to ask with. No row naming it is a checkout this box cannot prove anything about.
-fn checkout_verdict(owners: &[OwnerRow], host: &str, label: &str) -> Checkout {
-    match owners
-        .iter()
-        .find(|o| crate::remote::short_branch_id(&o.id) == label)
-    {
-        Some(owner) => owner_checkout(host, owner),
-        None => Checkout::Stays(
-            "no owner row on this box names that checkout, so its branch cannot be proved home",
-        ),
+/// Which owner rows claim one listed checkout, by FULL id. The checkout's own stamp answers first;
+/// without one, the home whose stamp points at this exact tree answers; and only then the eight
+/// characters of the directory's name, which two sessions share whenever the tails of their ids
+/// agree. Both are returned in that case rather than the first, because the name proves nothing
+/// about which tree is whose.
+fn checkout_rows<'a>(
+    dir: &RootDir,
+    homes: &[(String, RemoteOwner)],
+    owners: &'a [OwnerRow],
+) -> Vec<&'a OwnerRow> {
+    if let Some(full) = dir.owner.as_deref() {
+        return owners.iter().filter(|o| o.id == full).collect();
     }
+    let label = label_of(&dir.path);
+    if let Some((_, owner)) = homes
+        .iter()
+        .find(|(_, h)| h.work.as_deref() == Some(dir.path.as_str()))
+    {
+        return owners.iter().filter(|o| o.id == owner.owner).collect();
+    }
+    owners
+        .iter()
+        .filter(|o| crate::remote::short_branch_id(&o.id) == label)
+        // A home whose stamp names a DIFFERENT tree rules its owner's name out: that session's
+        // checkout is elsewhere, and this directory is not it.
+        .filter(|o| {
+            !homes
+                .iter()
+                .any(|(_, h)| h.owner == o.id && h.work.as_deref().is_some_and(|w| w != dir.path))
+        })
+        .collect()
 }
 
 /// Is this owner's lease still young enough to be somebody's? The one rule both halves of a host
@@ -815,25 +862,14 @@ fn orphan_dirs(
         match dir.shape {
             DirShape::Work => out.push(Orphan::Work { path: dir.path }),
             DirShape::Checkout => {
-                // A live session's working copy is nobody's orphan, whatever its home's stamp
-                // says. The tree's name is the session's short id, which is all a checkout leaves
-                // to ask with once its home is gone.
-                if held
-                    .iter()
-                    .any(|h| crate::remote::short_branch_id(h) == label)
-                {
-                    pass.kept.push(format!(
-                        "{label}: the checkout at {} stays, a live session of this box works in it",
-                        dir.path
-                    ));
-                    continue;
-                }
-                // A home explains a checkout by the tree its stamp NAMES, and by its name: a
-                // placement names the home after the short id, and an older one may not.
+                // The home that explains this checkout: the tree its stamp NAMES is the proof, and
+                // a home whose stamp points at another tree explains nothing here whatever its
+                // directory is called. An older stamp that names no tree is left its name.
                 let home = homes.iter().find(|(h, owner)| {
                     owner.work.as_deref() == Some(dir.path.as_str())
-                        || label_of(h) == label
-                        || crate::remote::short_branch_id(&owner.owner) == label
+                        || (owner.work.is_none()
+                            && (label_of(h) == label
+                                || crate::remote::short_branch_id(&owner.owner) == label))
                 });
                 let why = match home {
                     Some((_, owner)) if lease_fresh(owner, now) => {
@@ -848,18 +884,85 @@ fn orphan_dirs(
                     Some(_) => "its lease on that host is `idle_ttl + 1 h` old",
                     None => "no owner home on that host names it",
                 };
-                let may_go = checkout_verdict(owners, host, label);
-                if let Checkout::Stays(why) = may_go {
-                    pass.kept.push(format!(
-                        "{label}: the checkout at {} keeps its sources - {why}",
-                        dir.path
-                    ));
+                // Whose it is, by FULL id - the tree's own stamp first, then the home whose stamp
+                // points at this path, then the eight characters of the directory's name.
+                match checkout_rows(&dir, homes, owners).as_slice() {
+                    // Nothing on this box says whose the tree is. Its build output still goes; a
+                    // source is not this pass's to lose.
+                    [] => {
+                        let stay = "no owner row on this box names that checkout, so its branch \
+                                    cannot be proved home";
+                        pass.kept.push(format!(
+                            "{label}: the checkout at {} keeps its sources - {stay}",
+                            dir.path
+                        ));
+                        out.push(Orphan::Checkout {
+                            path: dir.path,
+                            may_go: Checkout::Stays(stay),
+                            why,
+                        });
+                        continue;
+                    }
+                    [row] => {
+                        // A live session of this box works in it, and the id that proves it is the
+                        // full one: a session that shares eight characters with a dead one kept
+                        // that one's tree for nothing while this asked the name.
+                        if held.iter().any(|h| h == &row.id) {
+                            pass.kept.push(format!(
+                                "{}: the checkout at {} stays, a live session of this box works \
+                                 in it",
+                                row.id, dir.path
+                            ));
+                            continue;
+                        }
+                        // And a row this box cannot prove is past compute keeps its tree: a session
+                        // whose daemon is merely unreachable still works in it, and the idle closer
+                        // gives up the row before the next pass asks again.
+                        if !row.state.compute_gone() {
+                            let stay = "its owner is not past compute on this box";
+                            pass.kept.push(format!(
+                                "{}: the checkout at {} keeps its sources - {stay}",
+                                row.id, dir.path
+                            ));
+                            out.push(Orphan::Checkout {
+                                path: dir.path,
+                                may_go: Checkout::Stays(stay),
+                                why,
+                            });
+                            continue;
+                        }
+                        let may_go = owner_checkout(host, row);
+                        if let Checkout::Stays(stay) = may_go {
+                            pass.kept.push(format!(
+                                "{label}: the checkout at {} keeps its sources - {stay}",
+                                dir.path
+                            ));
+                        }
+                        out.push(Orphan::Checkout {
+                            path: dir.path,
+                            may_go,
+                            why,
+                        });
+                    }
+                    // Two rows answer to one directory name, and nothing in the pass can tell this
+                    // tree from the other one's. Both keep their sources, and the line says the
+                    // shared name is why.
+                    many => {
+                        let stay = "several owner rows share the eight characters of its name";
+                        pass.kept.push(format!(
+                            "{label}: the checkout at {} keeps its sources - {stay}: {} rows \
+                             answer to that name, and neither tree can be told from the other",
+                            dir.path,
+                            many.len()
+                        ));
+                        out.push(Orphan::Checkout {
+                            path: dir.path,
+                            may_go: Checkout::Stays(stay),
+                            why,
+                        });
+                        continue;
+                    }
                 }
-                out.push(Orphan::Checkout {
-                    path: dir.path,
-                    may_go,
-                    why,
-                });
             }
         }
     }
@@ -1605,9 +1708,16 @@ mod tests {
         };
         std::fs::write(root.join(".letibot-home/s-1/owner.json"), stamp.line()).unwrap();
         at("repo/abc", None);
-        std::fs::write(root.join("repo/abc/.git"), "gitdir: ../repo.git\n").unwrap();
+        std::fs::write(root.join("repo/abc/.git"), "gitdir: ../../repo.git\n").unwrap();
         at("fanout-c1", None);
         at("repo.git/objects", None);
+        // Whose tree it is, in full: the file a placement leaves in the checkout's own git state,
+        // which for this one is the directory its `.git` file points at.
+        std::fs::write(
+            root.join(format!("repo.git/{}", super::super::OWNER_FILE)),
+            "s-1\tlab2x1\t7\n",
+        )
+        .unwrap();
         at("gate/repo-abc/tree", None);
         std::fs::write(root.join("gate/repo-abc/tree/.git"), "gitdir: ../src.git\n").unwrap();
         at("askpass/abc", Some("nested"));
@@ -1629,10 +1739,12 @@ mod tests {
                 RootDir {
                     path: root.join("fanout-c1").display().to_string(),
                     shape: DirShape::Work,
+                    owner: None,
                 },
                 RootDir {
                     path: root.join("repo/abc").display().to_string(),
                     shape: DirShape::Checkout,
+                    owner: Some("s-1".into()),
                 },
             ],
             "{listed}"

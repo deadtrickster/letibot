@@ -1640,6 +1640,67 @@ fn host_checkout_path(f: &Fixture, id: &str) -> PathBuf {
         .join(crate::remote::short_branch_id(id))
 }
 
+/// The same, in a second repository under the host's root. Two checkouts that share a directory
+/// name cannot both sit under `host/repo`, and the shared name is the whole point.
+fn host_checkout_of(f: &Fixture, dir: &str, id: &str) -> PathBuf {
+    let short = crate::remote::short_branch_id(id);
+    let mirror = f.0.join(format!("host/{dir}.git"));
+    if !mirror.join("HEAD").exists() {
+        // The seed is outside the host root: a checkout of its own in there would be a candidate.
+        let seed = f.at(&format!("seeds/{dir}"));
+        git(&seed, &["init", "-q", "-b", "main"]);
+        f.file(&format!("seeds/{dir}/a.txt"), 16);
+        git(&seed, &["add", "-A"]);
+        git(&seed, &["commit", "-q", "-m", "a session's work"]);
+        git(
+            &f.at("host"),
+            &[
+                "clone",
+                "-q",
+                "--bare",
+                &seed.display().to_string(),
+                &mirror.display().to_string(),
+            ],
+        );
+    }
+    let at = f.0.join("host").join(dir).join(&short);
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    git(
+        &mirror,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            &format!("remote/{short}"),
+            &at.display().to_string(),
+            "main",
+        ],
+    );
+    // What `place` excludes so a build directory is not `git status` work: a tree with an
+    // untracked `target` in it is a dirty tree, and a dirty tree is never taken. `--git-path` is
+    // the shared one, which is where git reads excludes from for a linked worktree.
+    let excl = git(&at, &["rev-parse", "--git-path", "info/exclude"]);
+    let mut excl = PathBuf::from(excl.trim());
+    if !excl.is_absolute() {
+        excl = at.join(excl);
+    }
+    std::fs::create_dir_all(excl.parent().unwrap()).unwrap();
+    std::fs::write(&excl, "target/\n.letibot-remote/\n").unwrap();
+    at
+}
+
+/// The file a placement leaves in the checkout's own git state: the full id of the session it was
+/// made for, which is what tells two trees named by the same eight characters apart.
+fn stamp_host_checkout(tree: &Path, owner: &str) {
+    let admin = git(tree, &["rev-parse", "--absolute-git-dir"]);
+    std::fs::write(
+        Path::new(admin.trim()).join(worktree::OWNER_FILE),
+        format!("{owner}\ttest-box\t{}\n", now_ms()),
+    )
+    .unwrap();
+}
+
 /// `remote/<host>/<short>` in the fixture's own repository: what says the branch is home.
 fn branch_home_in(f: &Fixture, id: &str) {
     let repo = f.at("repo");
@@ -2170,6 +2231,113 @@ fn a_checkout_inside_a_live_lease_is_kept() {
     assert!(
         kept.contains("its lease on that host was renewed"),
         "{kept}"
+    );
+}
+
+/// Two sessions share the eight characters a checkout is named for whenever the tails of their ids
+/// agree, and then the directory's name is not an identity. A pass that asks the name alone keeps a
+/// dead owner's tree because a live one shares it, or takes the live one's on the dead one's proof.
+/// The tree says whose it is: a placement stamps the owner's full id where git keeps its own state.
+#[test]
+fn an_orphan_dir_is_judged_by_its_own_owner_stamp_not_by_its_directory_name() {
+    let f = Fixture::new("orphan-stamped");
+    let places = f.places();
+    let store = f.store();
+    host_with_a_held_owner(&f, &store, "s-24");
+    let live = "s-1797000000abcd1234";
+    let swept = "s-1798111111abcd1234";
+    let short = crate::remote::short_branch_id(live);
+    assert_eq!(
+        short,
+        crate::remote::short_branch_id(swept),
+        "a collision on the name is what this test measures"
+    );
+
+    // Two checkouts, in two repositories, named by the same eight characters, each stamping itself
+    // with the full id of the session it was placed for. Neither has an owner home.
+    let live_tree = host_checkout_of(&f, "repo-live", live);
+    let swept_tree = host_checkout_of(&f, "repo-swept", swept);
+    stamp_host_checkout(&live_tree, live);
+    stamp_host_checkout(&swept_tree, swept);
+    f.file(&format!("host/repo-live/{short}/target/debug/blob"), 8192);
+    f.file(&format!("host/repo-swept/{short}/target/debug/blob"), 8192);
+    backdate(&live_tree);
+    backdate(&swept_tree);
+
+    let mut row = f.owner(&places, live, OwnerState::Live);
+    row.daemon_pid = Some(std::process::id());
+    row.daemon_start = crate::exec::procs::read(std::process::id()).map(|p| p.start);
+    store.put_owner(&row).unwrap();
+    let mut row = f.owner(&places, swept, OwnerState::Settled);
+    row.lease_ms = now_ms() - 3 * 60 * 60 * 1000;
+    store.put_owner(&row).unwrap();
+    branch_home_in(&f, swept);
+
+    let hands = Arc::new(StubHands::new(|_| Err("no firecode".into())));
+    let report = pass(&store, &places, &hands, now_ms(), None).expect("a pass");
+    let kept = report.kept.join("\n");
+
+    assert!(
+        live_tree.exists() && live_tree.join("a.txt").is_file(),
+        "a live session's checkout was taken on another owner's eight characters: {:#?}",
+        report.acts
+    );
+    assert!(
+        !swept_tree.exists(),
+        "the swept owner's tree should have gone on its own proof: its branch is home and its \
+         tree is clean. {kept}"
+    );
+    assert!(
+        kept.contains(live) && kept.contains("a live session of this box works in it"),
+        "the pass says which live session kept the tree, by its full id: {kept}"
+    );
+}
+
+/// A checkout with no stamp and no home leaves its eight characters as the only key. When two owner
+/// rows answer to them, neither tree can be told from the other, so both keep their sources and the
+/// line names the shared name as the reason - the build output of both still goes.
+#[test]
+fn two_owners_sharing_a_checkouts_name_keep_both_trees_and_say_so() {
+    let f = Fixture::new("orphan-ambiguous");
+    let places = f.places();
+    let store = f.store();
+    host_with_a_held_owner(&f, &store, "s-24");
+    let one = "s-1797000000abcd1234";
+    let two = "s-1798111111abcd1234";
+    let short = crate::remote::short_branch_id(one);
+    let t1 = host_checkout_of(&f, "repo-one", one);
+    let t2 = host_checkout_of(&f, "repo-two", two);
+    f.file(&format!("host/repo-one/{short}/target/debug/blob"), 8192);
+    f.file(&format!("host/repo-two/{short}/target/debug/blob"), 8192);
+    backdate(&t1);
+    backdate(&t2);
+    for id in [one, two] {
+        let mut row = f.owner(&places, id, OwnerState::Settled);
+        row.lease_ms = now_ms() - 3 * 60 * 60 * 1000;
+        store.put_owner(&row).unwrap();
+    }
+    // Only one of the two has its branch home here. Named by the shared eight characters, that
+    // proof reads as if it covered both trees.
+    branch_home_in(&f, one);
+
+    let hands = Arc::new(StubHands::new(|_| Err("no firecode".into())));
+    let report = pass(&store, &places, &hands, now_ms(), None).expect("a pass");
+    let kept = report.kept.join("\n");
+
+    for t in [&t1, &t2] {
+        assert!(
+            !t.join("target").exists(),
+            "the build output of both still goes: {:#?}",
+            report.acts
+        );
+        assert!(
+            t.join("a.txt").is_file(),
+            "a tree nobody can name one owner of keeps its sources: {kept}"
+        );
+    }
+    assert!(
+        kept.contains("share") && kept.contains(&short),
+        "and the pass says the shared name is why both stay: {kept}"
     );
 }
 

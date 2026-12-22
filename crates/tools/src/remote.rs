@@ -4647,6 +4647,25 @@ impl SshBackend {
         )
         .map_err(place)?;
 
+        // And the tree says whose it is, in the git state beside its own `HEAD` - the same file
+        // `lifecycle::stamp_worktree` writes on this box. A checkout's directory name carries eight
+        // characters of the session id, and two sessions share eight characters whenever the tails
+        // of their ids agree; the host's own listing reads this file back, so a reaper asks the
+        // tree rather than its name.
+        ssh.must(
+            "stamping this session's checkout on that machine",
+            &format!(
+                "g=$(git -C {wt} rev-parse --absolute-git-dir) || exit 1; \
+                 printf '%s\\t%s\\t%s\\n' {owner} {box} {now} > \"$g/{stamp}\"",
+                wt = quote(&worktree),
+                owner = quote(&spec.name),
+                box = quote(&crate::lifecycle::box_id()),
+                now = crate::lifecycle::now_ms(),
+                stamp = quote(crate::lifecycle::OWNER_FILE),
+            ),
+        )
+        .map_err(place)?;
+
         // The project's `.env` files: untracked, so the bundle does not bring them, and the operator
         // has to name this host before they travel (a VM on it needs the second switch too). Written
         // BEFORE `vm_up`: the guest's tree is a copy of this checkout, so a file that must not reach a
