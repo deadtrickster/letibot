@@ -45,6 +45,9 @@ pub const WORKSPACE: &str = "<workspace>";
 pub const REQ_ID: &str = "<req_id>";
 /// The turn an interrupt stopped: the daemon's id for it.
 pub const TURN_ID: &str = "<turn_id>";
+/// How long a provider notice has been standing: the transport lag in a stream's delta, the
+/// standing time in a status read. Never the same byte twice.
+pub const SINCE_MS: &str = "<since_ms>";
 
 fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(DIR)
@@ -86,6 +89,10 @@ pub fn normalise(text: &str, v: &Volatile) -> String {
         |c| c.is_ascii_digit(),
         DEADLINE_MS,
     );
+    // A notice fence inside a message's text is JSON escaped, so its `since_ms` is spelled `\"…\"`.
+    for needle in ["\"since_ms\":", "\\\"since_ms\\\":"] {
+        s = mask_runs(&s, needle, |c| c.is_ascii_digit(), SINCE_MS);
+    }
     s.replace(": keepalive\n\n", "")
 }
 

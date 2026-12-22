@@ -1,0 +1,2 @@
+HTTP/1.1 200
+{"modes":[{"mode":"default","about":"nothing goes through unasked: every write, command and call that leaves the box is posed first"},{"mode":"writes-allowed","about":"writes into the project go through; a command, and anything that leaves the box, still asks"},{"mode":"allow-all","about":"nothing asks, the always-ask list included: the boundary is the VM the session runs in, or the operator's own word for this box"}],"current":"default"}

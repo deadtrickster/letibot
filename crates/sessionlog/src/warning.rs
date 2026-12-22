@@ -1736,9 +1736,134 @@ fn clock_time(ms: u64) -> String {
     format!("{:02}:{:02}:{:02}", tm.tm_hour, tm.tm_min, tm.tm_sec)
 }
 
+/// What a limit warning says and who it is about: the one line both heads draw for a move, a
+/// park or a return, so the TUI's status row and a chat head's notice are one sentence and not
+/// two readings of the daemon's detail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LimitWords {
+    pub text: String,
+    /// The model the sentence names - the one that answers now for a move, the limited one for a
+    /// park - or `None` when the shape was not read and nothing names one.
+    pub model: Option<String>,
+}
+
+/// One line for a limit warning: `glm/glm-5.3 hit its limit (resets 07:15:00 UTC) - now on
+/// deepseek/deepseek-flash`. A sentence of a shape not read here keeps its first clause, so a
+/// reworded detail still says something true rather than nothing.
+pub fn limit_words(code: &str, detail: &str) -> LimitWords {
+    use letibot_plugin::card::readers::{flat, sentences, short};
+    let flat = flat(detail);
+    let read = match code {
+        "model_fallback" => moved(&flat),
+        "limit_park" => parked(&flat),
+        "limit_returned" => returned(&flat),
+        "limit_resumed" => resumed(&flat),
+        _ => None,
+    };
+    match read {
+        Some((text, model)) => LimitWords {
+            text,
+            model: Some(model),
+        },
+        None => LimitWords {
+            text: short(sentences(&flat).into_iter().next().unwrap_or_default(), 160),
+            model: None,
+        },
+    }
+}
+
+/// `[fallback] M reset AT is past wait_if_within W - on NEXT until then.`, or the outage's
+/// `the model at M is out - ... session moves to NEXT, the first name ...`. The model kept is the
+/// one that answers now, which is the one a reader of the notice is talking to.
+fn moved(s: &str) -> Option<(String, String)> {
+    if let Some(rest) = s.strip_prefix("[fallback] ") {
+        let (model, rest) = rest.split_once(" reset ")?;
+        let (at, rest) = rest.split_once(" is past wait_if_within ")?;
+        let (_, rest) = rest.split_once(" - on ")?;
+        let (next, _) = rest.split_once(" until then")?;
+        return Some((
+            format!("{model} hit its limit (resets {at}) - now on {next}"),
+            next.to_string(),
+        ));
+    }
+    let rest = s.strip_prefix("the model at ")?;
+    let (model, _) = rest.split_once(" is out")?;
+    let (_, rest) = rest.split_once("session moves to ")?;
+    let (next, _) = rest.split_once(", the first name")?;
+    Some((format!("{model} is out - now on {next}"), next.to_string()))
+}
+
+/// `M said `...`, so this session is WORDS. Nothing is lost ...`
+fn parked(s: &str) -> Option<(String, String)> {
+    let (model, rest) = s.split_once(" said `")?;
+    let (_, rest) = rest.rsplit_once("`, so this session is ")?;
+    let words = rest.split(". ").next()?.trim_end_matches('.');
+    Some((
+        format!("{model} hit its limit - {words}"),
+        model.to_string(),
+    ))
+}
+
+/// `the limit on M lifted, so the turn it stopped goes on ...`, or `M is asked again before its
+/// reset at AT, so ...`.
+fn resumed(s: &str) -> Option<(String, String)> {
+    if let Some(rest) = s.strip_prefix("the limit on ") {
+        let (model, _) = rest.split_once(" lifted, ")?;
+        return Some((
+            format!("{model}'s limit lifted - the turn goes on"),
+            model.to_string(),
+        ));
+    }
+    let (model, rest) = s.split_once(" is asked again before its reset at ")?;
+    let (at, _) = rest.split_once(", so ")?;
+    Some((
+        format!("{model} is asked again before its reset at {at}"),
+        model.to_string(),
+    ))
+}
+
+/// `the limit on M lifted: ...`, the switch back that took.
+fn returned(s: &str) -> Option<(String, String)> {
+    let rest = s.strip_prefix("the limit on ")?;
+    let (model, _) = rest.split_once(" lifted: ")?;
+    Some((
+        format!("{model}'s limit lifted - back on {model}"),
+        model.to_string(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The line and the model it names, for the two heads that draw it: the TUI reads `text`, a
+    /// chat head reads `model` as well, so its notice says which model the session is on now.
+    #[test]
+    fn limit_words_names_the_model_the_sentence_is_about() {
+        let moved = limit_words(
+            "model_fallback",
+            "[fallback] glm/glm-5.4 reset 07:15:00 UTC is past wait_if_within 5m - on \n\
+             deepseek/deepseek-flash until then.",
+        );
+        assert_eq!(
+            moved.text,
+            "glm/glm-5.4 hit its limit (resets 07:15:00 UTC) - now on deepseek/deepseek-flash"
+        );
+        assert_eq!(moved.model.as_deref(), Some("deepseek/deepseek-flash"));
+        let parked = limit_words(
+            "limit_park",
+            "glm/glm-5.4 said `429`, so this session is parked until 07:15:00 UTC. Nothing is lost.",
+        );
+        assert_eq!(
+            parked.text,
+            "glm/glm-5.4 hit its limit - parked until 07:15:00 UTC"
+        );
+        assert_eq!(parked.model.as_deref(), Some("glm/glm-5.4"));
+        // A detail of a shape this build has not read says its first clause and names nothing.
+        let unread = limit_words("limit_park", "something the head has never read. And more.");
+        assert_eq!(unread.text, "something the head has never read");
+        assert_eq!(unread.model, None);
+    }
 
     /// Nothing that is a fault may hide on the edge: a failure drawn only as a counter is a
     /// failure nobody reads. The table is checked against the class table rather than trusted.

@@ -1,0 +1,509 @@
+//! The provider notice: what the daemon says about its own trouble, in the chat's text.
+//!
+//! A TUI head has a status line and `/notes` for a move, a park or a stall. A LibreChat head has
+//! the message, so each of those events rides the completion's stream as one fenced block of its
+//! own, and the newest one still unresolved is what `GET /v1/sessions/{model}/status` answers
+//! with. A notice never ends the stream and never enters the model's context: it is said to the
+//! person reading the chat, and the turn goes on underneath it.
+//!
+//! The sentences are the log's: [`letibot_sessionlog::warning::limit_words`] is the one spelling
+//! the TUI draws its status row from, so the two heads say one thing about one event.
+
+use letibot_sessionlog::event::SessionEvent;
+use letibot_sessionlog::view::Warned;
+use letibot_sessionlog::warning::{limit_words, quota_sentence};
+use serde_json::{Value, json};
+
+/// The fence a notice travels in. A client that does not know it still sees a json code block.
+pub const NOTICE_FENCE: &str = "letibot-notice";
+
+/// The three registers a chip is drawn in. This is the CHAT's, not the log's:
+/// [`letibot_sessionlog::warning::Class`] says how a row is drawn in the conversation's margin,
+/// where a handled wait is dim housekeeping; a chat head has no other channel for the fact, so a
+/// trouble the session is working through is a `warn`, the end of one is news, and only what no
+/// wait lifts is an `error`.
+const INFO: &str = "info";
+const WARN: &str = "warn";
+const ERROR: &str = "error";
+
+/// One line of trouble: the level a head draws it with, the event it came from, the sentence, and
+/// the model it is about when the event names one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub level: &'static str,
+    /// The event's kind: the warning code, `provider_<kind>`, or `model_retry`.
+    pub code: String,
+    pub text: String,
+    /// What it is about, spelled `provider/model`, or empty when the event names none.
+    pub model: String,
+}
+
+impl Notice {
+    /// What this notice does to the one standing before it.
+    pub fn effect(&self) -> Effect {
+        match self.level {
+            INFO if self.code == "model_fallback_skip" => Effect::Remark,
+            INFO => Effect::Lift,
+            _ => Effect::Trouble,
+        }
+    }
+
+    /// The notice as the wire's object. `since_ms` is how long ago the event happened: for a
+    /// stream delta the transport lag, for the status route how long it has been unresolved.
+    pub fn body(&self, since_ms: u64) -> Value {
+        json!({
+            "version": 1,
+            "level": self.level,
+            "code": self.code,
+            "text": self.text,
+            "model": self.model,
+            "since_ms": since_ms,
+        })
+    }
+}
+
+/// The block one notice is: the fence, the object, the fence, and nothing beside it.
+pub fn notice_block(notice: &Notice, since_ms: u64) -> String {
+    format!("```{NOTICE_FENCE}\n{}\n```", notice.body(since_ms))
+}
+
+/// What a notice does to the one the chip holds. Every notice is said in the stream; only the
+/// first two are remembered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    /// A trouble, `warn` or `error`: it stands until a lift.
+    Trouble,
+    /// The trouble's end: it takes the standing notice down instead of replacing it.
+    Lift,
+    /// A name the ladder skipped: news for the person reading, but the session is no less in
+    /// trouble for it, so it neither raises a notice nor takes the standing one down.
+    Remark,
+}
+
+/// The notice this event is worth, or `None` for one the chat has no business showing: a trouble
+/// the fallback already said, the ladder's live line while it runs, and every event that is not
+/// trouble at all.
+pub fn notice_of(event: &SessionEvent) -> Option<Notice> {
+    match event {
+        SessionEvent::Warning { code, detail, .. } => warning_notice(code, detail),
+        SessionEvent::ProviderTrouble {
+            kind,
+            model,
+            detail,
+            reset_ms,
+            count,
+            switched_to,
+        } => trouble_notice(
+            kind,
+            model,
+            detail,
+            *reset_ms,
+            *count,
+            switched_to.as_deref(),
+        ),
+        // The retry line at the one moment it ends: the endpoint came back. While it runs the line
+        // is the live row's business, and the trouble above it has already been said.
+        SessionEvent::ModelRetry {
+            host, ended, gone, ..
+        } => {
+            if !*gone {
+                return None;
+            }
+            Some(Notice {
+                level: INFO,
+                code: "model_retry".into(),
+                text: ended
+                    .clone()
+                    .unwrap_or_else(|| format!("the endpoint at {host} answers again")),
+                model: String::new(),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The newest warning a snapshot holds that is worth remembering, with the instant it was filed.
+/// A lift is returned like any other: it is what takes the notice down. A remark is passed over.
+pub fn latest_filed(warnings: &[Warned]) -> Option<(Notice, u64)> {
+    warnings
+        .iter()
+        .filter_map(|w| Some((warning_notice(&w.code, &w.detail)?, w.ts)))
+        .rfind(|(n, _)| n.effect() != Effect::Remark)
+}
+
+/// The warnings a chat head is told about. A lift is `info`: the trouble ending, not a new one.
+fn warning_notice(code: &str, detail: &str) -> Option<Notice> {
+    let level = match code {
+        "model_fallback"
+        | "limit_park"
+        | "provider_rate_limit"
+        | "provider_timeout"
+        | "provider_stall" => WARN,
+        "model_fallback_skip" | "limit_resumed" | "limit_returned" => INFO,
+        "provider_quota" | "model_endpoint_retry" | "endpoint_refused" => ERROR,
+        _ => return None,
+    };
+    if code == "model_fallback_skip"
+        && let Some((name, why)) = skipped(detail)
+    {
+        return Some(Notice {
+            level,
+            code: code.to_string(),
+            text: format!("`{name}` is not a name this session can take - {why}"),
+            model: name,
+        });
+    }
+    // The sentence is the log's, for the shapes it reads and for the ones it does not: a detail
+    // of an unknown shape keeps its first clause rather than saying nothing.
+    let words = limit_words(code, detail);
+    Some(Notice {
+        level,
+        code: code.to_string(),
+        text: words.text,
+        model: words.model.unwrap_or_default(),
+    })
+}
+
+/// One of the provider's four troubles, as the event says it. A trouble that moved the session is
+/// said by `model_fallback` with the refusal behind it, and the ladder repeats the event once per
+/// attempt: the notice is the episode's, so `count` past 1 says nothing new.
+fn trouble_notice(
+    kind: &str,
+    model: &str,
+    detail: &str,
+    reset_ms: Option<u64>,
+    count: u32,
+    switched_to: Option<&str>,
+) -> Option<Notice> {
+    if switched_to.is_some() || count > 1 {
+        return None;
+    }
+    let (level, text) = match kind {
+        "rate_limit" => (
+            WARN,
+            format!("{model} hit its limit - {}", one_line(detail, 160)),
+        ),
+        "timeout" => (
+            WARN,
+            format!("{model} did not answer - {}", one_line(detail, 160)),
+        ),
+        "stall" => (
+            WARN,
+            format!("{model} has gone quiet - {}", one_line(detail, 160)),
+        ),
+        // No wait lifts a spent account, so this is the one trouble that asks for a person.
+        "quota" => (ERROR, quota_sentence(model, detail, reset_ms, count)),
+        _ => return None,
+    };
+    Some(Notice {
+        level,
+        code: format!("provider_{kind}"),
+        text,
+        model: model.to_string(),
+    })
+}
+
+/// `` `[fallback]` names `NAME` and this session cannot take it: WHY. Trying the next name. ``
+fn skipped(detail: &str) -> Option<(String, String)> {
+    let rest = flat(detail)
+        .strip_prefix("`[fallback]` names `")
+        .map(str::to_owned)?;
+    let (name, rest) = rest.split_once("` and this session cannot take it: ")?;
+    Some((name.to_string(), one_line(&first_clause(rest), 160)))
+}
+
+/// The first sentence of an already flat text: what a one-line notice has room for.
+fn first_clause(s: &str) -> String {
+    s.split(". ")
+        .next()
+        .unwrap_or(s)
+        .trim()
+        .trim_end_matches(['.', ';'])
+        .to_string()
+}
+
+/// Whitespace to one space, then at most `n` chars with an ellipsis.
+fn one_line(s: &str, n: usize) -> String {
+    let flat = flat(s);
+    if flat.chars().count() <= n {
+        return flat;
+    }
+    let mut out: String = flat.chars().take(n.saturating_sub(1)).collect();
+    out = out.trim_end().to_string();
+    out.push('…');
+    out
+}
+
+fn flat(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn warn(code: &str, detail: &str) -> SessionEvent {
+        SessionEvent::Warning {
+            code: code.into(),
+            detail: detail.into(),
+            compaction: None,
+        }
+    }
+
+    fn trouble(kind: &str, model: &str, detail: &str, count: u32) -> SessionEvent {
+        SessionEvent::ProviderTrouble {
+            kind: kind.into(),
+            model: model.into(),
+            detail: detail.into(),
+            reset_ms: None,
+            count,
+            switched_to: None,
+        }
+    }
+
+    #[test]
+    fn a_move_is_said_in_the_log_s_words_and_names_the_model_that_answers() {
+        let n = notice_of(&warn(
+            "model_fallback",
+            "[fallback] glm/glm-5.4 reset 07:15:00 UTC is past wait_if_within 5m - on \
+             deepseek/deepseek-flash until then.",
+        ))
+        .expect("a move is a notice");
+        assert_eq!(n.code, "model_fallback");
+        assert_eq!(n.level, WARN);
+        assert_eq!(
+            n.text,
+            "glm/glm-5.4 hit its limit (resets 07:15:00 UTC) - now on deepseek/deepseek-flash"
+        );
+        assert_eq!(n.model, "deepseek/deepseek-flash");
+    }
+
+    #[test]
+    fn a_park_is_said_and_a_lift_is_info_that_names_the_limited_model() {
+        let p = notice_of(&warn(
+            "limit_park",
+            "glm/glm-5.4 said `rate limit exceeded`, so this session is parked until \
+             07:15:00 UTC. Nothing is lost.",
+        ))
+        .expect("a park is a notice");
+        assert_eq!(p.level, WARN);
+        assert_eq!(p.code, "limit_park");
+        assert_eq!(
+            p.text,
+            "glm/glm-5.4 hit its limit - parked until 07:15:00 UTC"
+        );
+        assert_eq!(p.model, "glm/glm-5.4");
+        let r = notice_of(&warn(
+            "limit_resumed",
+            "the limit on glm/glm-5.4 lifted, so the turn it stopped goes on",
+        ))
+        .expect("a lift is a notice");
+        assert_eq!(r.level, INFO);
+        assert_eq!(r.text, "glm/glm-5.4's limit lifted - the turn goes on");
+        assert_eq!(r.model, "glm/glm-5.4");
+    }
+
+    #[test]
+    fn a_skip_names_the_name_that_was_refused_and_says_the_ladder_is_trying() {
+        let n = notice_of(&warn(
+            "model_fallback_skip",
+            "`[fallback]` names `glm/glm-4.6` and this session cannot take it: no key for \
+             `glm`. Trying the next name.",
+        ))
+        .expect("a skip is a notice");
+        assert_eq!(n.level, INFO, "nothing moved; the round is still going");
+        assert_eq!(n.model, "glm/glm-4.6");
+        assert_eq!(
+            n.text,
+            "`glm/glm-4.6` is not a name this session can take - no key for `glm`"
+        );
+    }
+
+    #[test]
+    fn a_trouble_stands_a_lift_takes_it_down_and_a_skip_does_neither() {
+        let trouble = notice_of(&trouble("stall", "glm/glm-5.4", "no byte for 90s", 1))
+            .expect("a stall is a notice");
+        assert_eq!(trouble.effect(), Effect::Trouble);
+        let lift = notice_of(&warn(
+            "limit_resumed",
+            "the limit on glm/glm-5.4 lifted, so the turn it stopped goes on",
+        ))
+        .expect("a lift is a notice");
+        assert_eq!(lift.effect(), Effect::Lift);
+        let skip = notice_of(&warn(
+            "model_fallback_skip",
+            "`[fallback]` names `glm/glm-4.6` and this session cannot take it: no key for `glm`.",
+        ))
+        .expect("a skip is a notice");
+        assert_eq!(
+            skip.effect(),
+            Effect::Remark,
+            "a skipped name is said and then forgotten: the standing trouble outlives it"
+        );
+        // So the newest thing the snapshot holds is still the park the skip followed, not the skip.
+        let filed = vec![
+            Warned {
+                code: "limit_park".into(),
+                detail: "glm/glm-5.4 said `429`, so this session is parked until 07:15.".into(),
+                ts: 100,
+            },
+            Warned {
+                code: "model_fallback_skip".into(),
+                detail: "`[fallback]` names `glm/glm-4.6` and this session cannot take it.".into(),
+                ts: 200,
+            },
+        ];
+        let (n, ts) = latest_filed(&filed).expect("the park is the newest thing that stands");
+        assert_eq!(n.code, "limit_park");
+        assert_eq!(ts, 100, "the remark at 200 was passed over");
+    }
+
+    #[test]
+    fn a_detail_of_a_shape_not_read_keeps_its_first_clause() {
+        let n = notice_of(&warn("limit_park", "something the head has never read."))
+            .expect("a limit warning is still a notice");
+        assert_eq!(n.text, "something the head has never read");
+        assert!(n.model.is_empty(), "the sentence named no model");
+    }
+
+    #[test]
+    fn the_troubles_are_one_notice_per_episode_and_a_spent_account_is_an_error() {
+        let s = notice_of(&trouble(
+            "stall",
+            "glm/glm-5.4",
+            "nothing came back for 90s",
+            1,
+        ))
+        .expect("a stall is a notice");
+        assert_eq!(s.code, "provider_stall");
+        assert_eq!(s.level, WARN);
+        assert_eq!(
+            s.text,
+            "glm/glm-5.4 has gone quiet - nothing came back for 90s"
+        );
+        assert_eq!(s.model, "glm/glm-5.4");
+        assert!(
+            notice_of(&trouble("stall", "glm/glm-5.4", "still quiet", 2)).is_none(),
+            "the ladder repeats the event; the notice is the episode's, not the attempt's"
+        );
+        let q = notice_of(&trouble("quota", "glm/glm-5.4", "insufficient credit", 1))
+            .expect("a spent account is a notice");
+        assert_eq!(q.code, "provider_quota");
+        assert_eq!(q.level, ERROR);
+        assert_eq!(q.text, "glm/glm-5.4: insufficient credit");
+    }
+
+    #[test]
+    fn a_trouble_that_moved_the_session_is_said_by_the_move_and_not_twice() {
+        let e = SessionEvent::ProviderTrouble {
+            kind: "timeout".into(),
+            model: "glm/glm-5.4".into(),
+            detail: "timed out".into(),
+            reset_ms: None,
+            count: 1,
+            switched_to: Some("deepseek/deepseek-flash".into()),
+        };
+        assert!(notice_of(&e).is_none(), "`model_fallback` is the one row");
+    }
+
+    #[test]
+    fn the_retry_line_is_said_only_when_it_ends() {
+        let running = SessionEvent::ModelRetry {
+            host: "api.glm.ai".into(),
+            attempts: 3,
+            said: "retrying: 3 attempts, 429 rate limited, 41s".into(),
+            log: Vec::new(),
+            ended: None,
+            gone: false,
+        };
+        assert!(notice_of(&running).is_none(), "the line is still going");
+        let back = SessionEvent::ModelRetry {
+            host: "api.glm.ai".into(),
+            attempts: 3,
+            said: "retrying: 3 attempts, 429 rate limited, 41s".into(),
+            log: Vec::new(),
+            ended: None,
+            gone: true,
+        };
+        let n = notice_of(&back).expect("the recovery is said");
+        assert_eq!(n.level, INFO);
+        assert_eq!(n.code, "model_retry");
+        assert_eq!(n.text, "the endpoint at api.glm.ai answers again");
+    }
+
+    #[test]
+    fn nothing_else_is_a_notice_and_the_spent_ladder_is_an_error() {
+        let n = notice_of(&warn(
+            "model_endpoint_retry",
+            "the waits are spent. Trying again in 60s.",
+        ))
+        .expect("the red half of the wait is said");
+        assert_eq!(n.level, ERROR);
+        assert_eq!(n.text, "the waits are spent");
+        for quiet in [
+            warn("auto_compact", "folded 40 rows"),
+            warn("turn_failed", "the provider refused the prompt"),
+            SessionEvent::Delta {
+                turn_id: "t1".into(),
+                target: letibot_sessionlog::event::DeltaTarget::Text,
+                text: "hi".into(),
+            },
+        ] {
+            assert!(notice_of(&quiet).is_none(), "{quiet:?} is no notice");
+        }
+    }
+
+    #[test]
+    fn the_newest_filed_warning_wins_and_a_lift_outranks_the_trouble_it_ends() {
+        let filed = vec![
+            Warned {
+                code: "limit_park".into(),
+                detail: "glm/glm-5.4 said `429`, so this session is parked until 07:15. Nothing \
+                         is lost."
+                    .into(),
+                ts: 100,
+            },
+            Warned {
+                code: "auto_compact".into(),
+                detail: "folded".into(),
+                ts: 200,
+            },
+        ];
+        let (n, ts) = latest_filed(&filed).expect("the park is the newest warning worth saying");
+        assert_eq!(ts, 100);
+        assert_eq!(n.code, "limit_park");
+        let lifted = vec![Warned {
+            code: "limit_resumed".into(),
+            detail: "the limit on glm/glm-5.4 lifted, so the turn it stopped goes on".into(),
+            ts: 300,
+        }];
+        let (n, _) = latest_filed(&lifted).expect("a lift is still the newest fact");
+        assert_eq!(
+            n.effect(),
+            Effect::Lift,
+            "the caller takes the notice down on a lift"
+        );
+        assert!(latest_filed(&[]).is_none());
+    }
+
+    #[test]
+    fn a_notice_block_is_one_fenced_json_object_and_nothing_beside_it() {
+        let n = Notice {
+            level: WARN,
+            code: "provider_stall".into(),
+            text: "glm/glm-5.4 has gone quiet".into(),
+            model: "glm/glm-5.4".into(),
+        };
+        let block = notice_block(&n, 250);
+        let body = block
+            .strip_prefix("```letibot-notice\n")
+            .and_then(|b| b.strip_suffix("\n```"))
+            .expect("one fenced block, nothing beside it");
+        let v: Value = serde_json::from_str(body).expect("the body is json");
+        assert_eq!(v["level"], "warn");
+        assert_eq!(v["code"], "provider_stall");
+        assert_eq!(v["text"], "glm/glm-5.4 has gone quiet");
+        assert_eq!(v["model"], "glm/glm-5.4");
+        assert_eq!(v["since_ms"], 250);
+    }
+}

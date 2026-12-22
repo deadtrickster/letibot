@@ -211,6 +211,25 @@ A disconnect never interrupts the turn: the streaming head notices the client is
 `Detach`, and the session finishes its turn on its own. A message that is exactly `/stop` sends
 an `Interrupt` frame and the stream ends when the turn reports its end.
 
+A provider trouble that arrives while the stream is open - a rate limit, a park, a move to another
+model, a door that has gone quiet - rides it as one fenced block of its own, on a line of its own,
+and never ends the stream:
+
+````markdown
+```letibot-notice
+{"version":1,"level":"warn","code":"provider_stall","text":"glm/glm-5.4 has gone quiet - nothing came back for 90 seconds","model":"glm/glm-5.4","since_ms":12}
+```
+````
+
+`level` is `warn` for a trouble the session is working through, `info` for the end of one (a lift,
+an endpoint that answers again) or for a name the ladder skipped, and `error` for the one no wait
+lifts: a spent account. `code` is the warning's own code, or `provider_<kind>` for the provider's
+four troubles; `model` is the model it is about, empty when the event names none. A client that does
+not know the fence still sees a json code block. The notice is said to the person reading the chat:
+it is never sent to the model, and the turn carries on underneath it. Only a lift takes the standing
+notice down; a skipped name is said once and forgotten, because the session is no less in trouble
+for it.
+
 `"letibot": {"follow": true}` in a `stream: true` body makes the completion a follow-on: it sends
 no prompt (`messages` is ignored), attaches to the addressed session, and streams the turn already
 running from that moment on - text, reasoning, tool lines, ending at the next own card as above -
@@ -245,6 +264,43 @@ refused the line, with its sentence). A verb the daemon knows but a chat may not
 knows is `400 unknown_verb`. `/restart` is not on the list: it ends in a new daemon process and
 needs the launcher. `/compact`, `/rename`, `/archive` and `/close` are answered here with the same
 frames the TUI's keystrokes send, because the daemon has no slash reply for them.
+
+### `GET /v1/sessions/{model}/status` and `GET /v1/sessions/{model}/modes`
+
+Owner-only, like the lists and the verbs, and addressed by the same `{model}` a chat completes
+against - the `<title>@<box>` id, percent-encoded or not, or the session id - so one word names a
+session whether or not its daemon is standing. `…/status` answers the six facts a chip bar draws:
+
+```json
+{
+  "state": "running",
+  "llm": "glm/glm-5.4",
+  "mode": "writes-allowed",
+  "ctx": { "resident": 41210, "window": 200000, "cached_pct": 92 },
+  "turn_id": "t-…",
+  "notice": null
+}
+```
+
+`state` is `asking` while one of the session's cards waits for a person, `running` while a turn
+runs, `idle` with neither, and `stopped` when the store holds and exposes the session and no daemon
+answers with it. `llm` is what answers it - the model the last turn named, then what the daemon
+wired it to, then the store's own choice - and empty means *not known*, never a guess. `mode` is
+the point it stands at, in the three words the chat has. `ctx` is the session's last measurement:
+the prompt tokens of its last turn, the window it plans its compaction against, and what share of
+that prompt the provider served from cache; zeros are **not measured yet**, which a chip draws
+differently from a full window. `turn_id` is the running turn's, `null` while idle. `notice` is the
+provider trouble still unresolved - the same object a stream carries - and `null` when the newest
+of what this server saw live and what the daemon filed beside the conversation is a lift;
+`since_ms` in it is how long it has been standing. A name the ladder skipped is in neither: it is
+said in the stream and leaves the standing trouble standing. A session with `/remote-control` off is
+`404`, as every other route.
+
+`…/modes` answers `{"modes":[{"mode","about"}],"current"}`: the three points a chat has words for,
+narrowest first, each with what it lets through unasked. The harness names six points; these three
+differ on that one axis, so `automode` - which asks for every write - reads as `default` and
+`automode-edits` as `writes-allowed`. `current` is the session's own recorded point, or its
+project's, which is where the daemon opened it when nobody moved it.
 
 ### Cards
 
@@ -328,7 +384,16 @@ its buttons. The next message in the chat answers the card through the ordinary 
   options and the next message answers it (a choice and the `Reply…` free row); `allow_always`
   is listed with its rule and answered with an optional `pattern`; the `/remote-control` toggle
   survives a daemon restart; pairing start/poll/approve/expire/reuse/deny/cancel, the live
-  token-file reload and revoke, the operator secret and the start rate limit.
+  token-file reload and revoke, the operator secret and the start rate limit; `GET
+  /v1/sessions/{model}/status` answers `state`/`llm`/`mode`/`ctx`/`turn_id`/`notice` for a live
+  session and says `stopped` for a stored one, `GET …/modes` lists the three points and says where
+  the session stands, both owner-only; a trouble published mid-turn rides the completion as one
+  `letibot-notice` fence without ending it and never reaches the model's next read, and a limit
+  park stands in `status` until its lift takes it down.
+- `crates/bridge/src/head_api/notices.rs` unit tests: the sentence each trouble and each limit
+  warning is said in (the log's, not the chat's), the level that makes a lift a lift and the skip
+  that is neither a lift nor a trouble, the one notice per episode rather than one per attempt, and
+  the fence's shape.
 - `crates/bridge/src/head_api.rs` unit tests: token-file parsing and auth (with the optional
   date), the pairing state machine, the token book's reload, card moves and the `Reply…` row,
   `allow_always` with its rule, the notify flags, secret-file mode, backoff and no secret in a refusal.

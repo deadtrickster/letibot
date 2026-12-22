@@ -58,68 +58,8 @@ impl App {
 }
 
 /// One line for a limit warning: `glm/glm-5.3 hit its limit (resets 07:15:00 UTC) - now on
-/// deepseek/deepseek-flash`. A sentence of a shape not read here keeps its first clause.
+/// deepseek/deepseek-flash`. The wording is the log's, not this head's: a chat head drawing the
+/// same warning says the same sentence, so one event is never said two ways.
 pub(crate) fn limit_words(code: &str, detail: &str) -> String {
-    let flat = crate::ui::transcript::line_cards::flat(detail);
-    let read = match code {
-        "model_fallback" => moved(&flat),
-        "limit_park" => parked(&flat),
-        "limit_returned" => returned(&flat),
-        "limit_resumed" => resumed(&flat),
-        _ => None,
-    };
-    read.unwrap_or_else(|| {
-        let first = crate::ui::transcript::line_cards::sentences(&flat)
-            .into_iter()
-            .next()
-            .unwrap_or_default()
-            .to_string();
-        crate::ui::transcript::notice_card::short(&first, 160)
-    })
-}
-
-/// `[fallback] M reset AT is past wait_if_within W - on NEXT until then.`, or the outage's
-/// `the model at M is out - ... session moves to NEXT, the first name ...`.
-fn moved(s: &str) -> Option<String> {
-    if let Some(rest) = s.strip_prefix("[fallback] ") {
-        let (model, rest) = rest.split_once(" reset ")?;
-        let (at, rest) = rest.split_once(" is past wait_if_within ")?;
-        let (_, rest) = rest.split_once(" - on ")?;
-        let (next, _) = rest.split_once(" until then")?;
-        return Some(format!(
-            "{model} hit its limit (resets {at}) - now on {next}"
-        ));
-    }
-    let rest = s.strip_prefix("the model at ")?;
-    let (model, _) = rest.split_once(" is out")?;
-    let (_, rest) = rest.split_once("session moves to ")?;
-    let (next, _) = rest.split_once(", the first name")?;
-    Some(format!("{model} is out - now on {next}"))
-}
-
-/// `M said `...`, so this session is WORDS. Nothing is lost ...`
-fn parked(s: &str) -> Option<String> {
-    let (model, rest) = s.split_once(" said `")?;
-    let (_, rest) = rest.rsplit_once("`, so this session is ")?;
-    let words = rest.split(". ").next()?.trim_end_matches('.');
-    Some(format!("{model} hit its limit - {words}"))
-}
-
-/// `the limit on M lifted, so the turn it stopped goes on ...`, or `M is asked again before its
-/// reset at AT, so ...`.
-fn resumed(s: &str) -> Option<String> {
-    if let Some(rest) = s.strip_prefix("the limit on ") {
-        let (model, _) = rest.split_once(" lifted, ")?;
-        return Some(format!("{model}'s limit lifted - the turn goes on"));
-    }
-    let (model, rest) = s.split_once(" is asked again before its reset at ")?;
-    let (at, _) = rest.split_once(", so ")?;
-    Some(format!("{model} is asked again before its reset at {at}"))
-}
-
-/// `the limit on M lifted: ...`, the switch back that took.
-fn returned(s: &str) -> Option<String> {
-    let rest = s.strip_prefix("the limit on ")?;
-    let (model, _) = rest.split_once(" lifted: ")?;
-    Some(format!("{model}'s limit lifted - back on {model}"))
+    letibot_sessionlog::warning::limit_words(code, detail).text
 }

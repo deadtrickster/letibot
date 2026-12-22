@@ -64,6 +64,14 @@ Rules the set pins:
   lists what a chat may run and `POST /v1/sessions/{model}/verb` runs one line of it, both
   owner-only. The daemon's own reply comes back as `text`; a verb it knows and a chat may not run
   is `400 verb_not_allowed`, a word nobody knows `400 unknown_verb`.
+- `GET /v1/sessions/{model}/status` and `GET /v1/sessions/{model}/modes` are owner-only like the
+  lists: `status` answers the six facts a chip bar draws (`state`, `llm`, `mode`, `ctx`, `turn_id`,
+  `notice`), and `stopped` for a session the store holds and no daemon answers with; `modes` lists
+  the three points a chat has words for and says where this session stands.
+- A provider trouble published mid-turn rides the completion as one `letibot-notice` fence, on its
+  own paragraph, and never ends the stream; it never reaches the model's next read. A limit park is
+  what `status` answers as `notice` until its lift takes it down, and a name the ladder skipped is
+  said once and leaves the standing trouble standing.
 
 ## Files
 
@@ -108,6 +116,10 @@ Rules the set pins:
 | `verb-200-compact.json` | `POST /v1/sessions/{model}/verb` with `{"line":"/compact"}`: head-api's own verb, answered with what it asked the daemon for. |
 | `verb-200-effort.json` | `POST /v1/sessions/{model}/verb` with `{"line":"/effort"}`: a daemon verb, the daemon's own reply relayed as `text`. |
 | `verb-400-not-allowed.json` | the same route with `{"line":"/login chat"}`: a verb the daemon knows and a chat may not run. |
+| `status-200.json` | `GET /v1/sessions/{model}/status` for an owner on a live session with no turn running: `idle`, its model and point, and `ctx` zeros where nothing is measured yet. |
+| `status-stopped.json` | the same for a session the store exposes and no daemon answers with: `stopped`, and `ctx` all zeros. |
+| `modes-200.json` | `GET /v1/sessions/{model}/modes`: the three points narrowest first, each with what it lets through unasked, and `current`. |
+| `completion-trouble.sse` | a completion with a provider stall published while it ran: the fence sits between two text deltas on its own paragraph; `finish_reason: "stop"` and `[DONE]` still close it. |
 
 ## Formats
 
@@ -134,6 +146,7 @@ Rules the set pins:
 | `<llm>` | a session row's `llm`: its provider choice, else its model id - a session started on the box default carries that default, which differs between boxes |
 | `q-<req_id>`, `adj-<req_id>`, `relay-ask:<req_id>`, `seat-ask:<req_id>`, `secret-<req_id>` | a card's id: a question's number is a sequence over the whole daemon, a relay's hash is its ask's, a value ask's number is per session |
 | `<turn_id>` | the turn an interrupt stopped: the daemon's id for it |
+| `<since_ms>` | how long a `letibot-notice` has been standing, in the fence and in a `status` body - a timer, never the same twice |
 
 ## Regenerate
 

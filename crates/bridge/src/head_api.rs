@@ -69,6 +69,16 @@
 //! back into its folder's daemon (started on the id when down, resumed when the daemon holds none
 //! of it) and turns `/remote-control on`, so the session answers `/v1/models` and a completion.
 //!
+//! The two status routes are owner-only too, and both answer for the model id a chat addresses:
+//!
+//! * `GET /v1/sessions/{model}/status` answers `{state, llm, mode, ctx, turn_id, notice}`: what a
+//!   chip bar draws. `state` is `running`, `asking`, `idle` or `stopped` (a session the store
+//!   holds and no daemon answers for), `ctx` is `{resident, window, cached_pct}` from the row's
+//!   own last measurement, and `notice` is the latest provider trouble still unresolved - the
+//!   same object the stream carries, or `null`.
+//! * `GET /v1/sessions/{model}/modes` answers `{modes: [{mode, about}], current}`: the three
+//!   points a chat has words for, and where this session stands among them.
+//!
 //! Auth is a bearer token file (0600) with one `<label> <token>` per line. The label is the
 //! source recorded on the head this request attaches as (`librechat:<label>`), and the words stay
 //! the operator's (`Voice::Operator`) - a LibreChat account is an operator's own head, not an
@@ -95,8 +105,11 @@ use letibot_sessionlog::protocol::{
     ServerFrame,
 };
 use letibot_sessionlog::question::QuestionAnswer;
+use letibot_sessionlog::registry::SessionBrief;
 use letibot_sessionlog::view::{CallState, OpenDecision, OpenSecretAsk, Snapshot, TurnState};
+use letibot_tokencore::store::StoredSession;
 use letibot_transcript::{ToolOutcome, TranscriptItem, UserPart};
+use notices::{Notice, notice_block, notice_of};
 use serde_json::{Value, json};
 
 /// The most bytes one completion body may be. LibreChat resends the whole history on every
@@ -116,7 +129,11 @@ pub const PATH_FOLDERS: &str = "/v1/folders";
 /// The two verb routes, each `PATH_SESSIONS/<model id>/` + this tail.
 pub const SESSION_VERBS_TAIL: &str = "verbs";
 pub const SESSION_VERB_TAIL: &str = "verb";
+/// The two status routes, each `PATH_SESSIONS/<model id>/` + this tail.
+pub const SESSION_STATUS_TAIL: &str = "status";
+pub const SESSION_MODES_TAIL: &str = "modes";
 
+pub mod notices;
 pub mod pair;
 
 /// Device-code pairing: a LibreChat account links itself to a token without copying one across.
@@ -1557,6 +1574,10 @@ pub struct Server {
     /// The notifier thread's queue; `None` until the background starts (or forever, notifications
     /// off).
     outbox: std::sync::Mutex<Option<mpsc::Sender<Value>>>,
+    /// The provider trouble each session last left standing, with the instant it was filed: what
+    /// `GET /v1/sessions/{model}/status` answers with. A lift takes it down, so an entry is always
+    /// a trouble still unresolved.
+    notices: std::sync::Mutex<HashMap<String, (Notice, u64)>>,
     background: AtomicBool,
     /// The watch heads attached, by session id: their stop flag and the generation that owns it.
     watches: std::sync::Mutex<HashMap<String, (u64, Arc<AtomicBool>)>>,
@@ -1586,6 +1607,7 @@ impl Server {
             answered: std::sync::Mutex::new(HashSet::new()),
             resolved: std::sync::Mutex::new(HashSet::new()),
             outbox: std::sync::Mutex::new(None),
+            notices: std::sync::Mutex::new(HashMap::new()),
             background: AtomicBool::new(false),
             watches: std::sync::Mutex::new(HashMap::new()),
             next_watch: AtomicU64::new(1),
@@ -1689,6 +1711,24 @@ impl Server {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&key);
+    }
+
+    /// File what the daemon says about its own provider trouble, so the status route can still
+    /// answer with it long after the stream that saw it closed. Every event reaches this - the
+    /// watch head's and a completion's - and a lift takes the held notice down instead of joining
+    /// it, so an entry is always a trouble still unresolved.
+    fn remember_notice(&self, session: &str, event: &SessionEvent, ts: u64) {
+        let Some(notice) = notice_of(event) else {
+            return;
+        };
+        let mut held = self.notices.lock().unwrap_or_else(|e| e.into_inner());
+        match notice.effect() {
+            notices::Effect::Lift => held.remove(session),
+            notices::Effect::Trouble => held.insert(session.to_string(), (notice, ts)),
+            // A skipped name is said in the stream and then forgotten: it neither raises a notice
+            // nor takes the standing one down.
+            notices::Effect::Remark => None,
+        };
     }
 
     /// The labels a session's cards go to: the account that last drove it, else every configured
@@ -2418,12 +2458,15 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
             break;
         }
         match rx.recv_timeout(WATCH_TICK) {
-            Ok(Inbound::Frame(ServerFrame::Event(Envelope { seq, event, .. }))) => {
+            Ok(Inbound::Frame(ServerFrame::Event(Envelope { seq, event, ts, .. }))) => {
                 let _ = client.ack(Ack {
                     seq,
                     rendered: 1,
                     filtered: 0,
                 });
+                // The watch is the only head attached to a session with no completion running, so
+                // it is what keeps a trouble standing for `GET /v1/sessions/{model}/status`.
+                server.remember_notice(session, &event, ts);
                 match &event {
                     SessionEvent::DecisionRequested { .. } => {
                         if let Some(card) = card_from_event(&event, session, &server.seat_names) {
@@ -2539,6 +2582,16 @@ fn handle(stream: &mut TcpStream, server: &Server) {
     {
         return match req.method.as_str() {
             "POST" => sessions_wake_route(stream, server, id, &req.body),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
+    }
+    // The two read-only session routes sit beside the verbs menu, behind the same owner gate as
+    // every other path under `/v1/sessions/`: what a session is doing right now, and where it
+    // stands on the ladder a chat shows as three points.
+    if let Some((model, tail)) = session_action_path(path) {
+        return match (req.method.as_str(), tail) {
+            ("GET", SESSION_STATUS_TAIL) => status_route(stream, server, model),
+            ("GET", SESSION_MODES_TAIL) => modes_route(stream, server, model),
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
@@ -3023,6 +3076,309 @@ fn wake_session(
     Ok(())
 }
 
+/// The three points a chat has words for, in widening order. The harness names six points and a
+/// chat picks between these three, which differ on one axis: what goes through without asking.
+/// LibreChat has no other source for the catalogue, so the route carries it.
+pub const CHAT_MODES: &[(&str, &str)] = &[
+    (
+        "default",
+        "nothing goes through unasked: every write, command and call that leaves the box is posed \
+         first",
+    ),
+    (
+        "writes-allowed",
+        "writes into the project go through; a command, and anything that leaves the box, still \
+         asks",
+    ),
+    (
+        "allow-all",
+        "nothing asks, the always-ask list included: the boundary is the VM the session runs in, \
+         or the operator's own word for this box",
+    ),
+];
+
+/// `GET /v1/sessions/{model}/status`: one session as its chips read it - what is running, what
+/// answers it, where it stands, how full its window is, and the provider trouble still unresolved.
+fn status_route(stream: &mut TcpStream, server: &Server, model: &str) {
+    let row = match target(server, model) {
+        Ok(row) => row,
+        Err((status, why)) => return openai_error(stream, status, &why),
+    };
+    let stored = store_row(server, &row.session_id);
+    let (brief, snapshot) = match &row.socket {
+        Some(socket) => match probe_session(socket, &row.session_id) {
+            Ok(v) => v,
+            Err(why) => return openai_error(stream, 502, &why),
+        },
+        None => (Vec::new(), None),
+    };
+    let brief = brief
+        .iter()
+        .find(|b| b.session_id == row.session_id && b.live);
+    let state = match brief {
+        Some(b) if b.waits_on_operator > 0 || !b.pending.is_empty() => "asking",
+        Some(b) if b.status.running => "running",
+        Some(_) => "idle",
+        // The store holds it and exposes it and no daemon answers with it - including the race
+        // where the session closed between the exposure check and this attach.
+        None => "stopped",
+    };
+    let filed = snapshot
+        .as_ref()
+        .map(|s| s.warnings.as_slice())
+        .unwrap_or(&[]);
+    let turn_id = snapshot
+        .as_ref()
+        .and_then(|s| s.turn.as_ref())
+        .map(|t| t.turn_id.clone());
+    crate::browser::http::json(
+        stream,
+        200,
+        None,
+        &json!({
+            "state": state,
+            "llm": session_llm(brief, stored.as_ref()),
+            "mode": mode_word(session_point(server, &row.session_id, &row.workspace)),
+            "ctx": ctx_json(stored.as_ref()),
+            "turn_id": turn_id.map(Value::from).unwrap_or(Value::Null),
+            "notice": latest_notice(server, &row.session_id, filed).unwrap_or(Value::Null),
+        }),
+    );
+}
+
+/// `GET /v1/sessions/{model}/modes`: the catalogue a chat draws its picker from, and where this
+/// session stands in it. The point is the store's - the session's own recorded point, or its
+/// project's - which is the same order the daemon opens a session at.
+fn modes_route(stream: &mut TcpStream, server: &Server, model: &str) {
+    let row = match target(server, model) {
+        Ok(row) => row,
+        Err((status, why)) => return openai_error(stream, status, &why),
+    };
+    let current = mode_word(session_point(server, &row.session_id, &row.workspace));
+    let modes: Vec<Value> = CHAT_MODES
+        .iter()
+        .map(|(mode, about)| json!({ "mode": mode, "about": about }))
+        .collect();
+    crate::browser::http::json(
+        stream,
+        200,
+        None,
+        &json!({ "modes": modes, "current": current }),
+    );
+}
+
+/// Where `model` points: an exposed session and its socket, or - for one the store holds with
+/// `/remote-control` on whose daemon no longer answers - its row and no socket. A model neither
+/// answers to is the same 404 every other session route gives.
+fn target(server: &Server, model: &str) -> Result<Target, (u16, String)> {
+    match addressed(server, model) {
+        Ok(row) => Ok(Target {
+            session_id: row.session_id,
+            workspace: row.workspace,
+            socket: Some(row.socket),
+        }),
+        // Not a live session. It may still be one the store holds and exposes, whose daemon no
+        // longer answers with it: the status route says so instead of pretending it is gone.
+        Err((404, why)) => match exposed_row_in_store(server, model) {
+            Some(row) => Ok(Target {
+                session_id: row.id,
+                workspace: row.workspace_root,
+                socket: None,
+            }),
+            None => Err((404, why)),
+        },
+        Err(other) => Err(other),
+    }
+}
+
+/// What a status route answers about: a session a daemon answers for (`socket`), or one the store
+/// holds and exposes and no daemon does (`None`).
+struct Target {
+    session_id: String,
+    workspace: String,
+    socket: Option<PathBuf>,
+}
+
+/// The row of an exposed session the store holds and no daemon answers for, addressed the way
+/// `names` addresses a live one. A session with `/remote-control` off is not here at all: the
+/// route must not answer for a session no chat may read.
+fn exposed_row_in_store(server: &Server, model: &str) -> Option<StoredSession> {
+    if !crate::store::exists(&server.store) {
+        return None;
+    }
+    let rows = crate::store::open_read(&server.store, "session", None)
+        .ok()?
+        .remote_control_sessions()
+        .ok()?;
+    // Addressed exactly as `/v1/models` spells a live one, so the same word reaches a session
+    // whether or not its daemon is standing.
+    rows.into_iter().find(|s| {
+        let title = s.title.clone().unwrap_or_default();
+        let name = if title.trim().is_empty() {
+            letibot_sessionlog::registry::short_id(&s.id)
+        } else {
+            title.trim().to_string()
+        };
+        names(
+            model,
+            &Exposed {
+                session_id: s.id.clone(),
+                model_id: format!("{name}@{}", server.host),
+                title,
+                workspace: s.workspace_root.clone(),
+                socket: PathBuf::new(),
+                created_ms: s.created_ms,
+            },
+            &server.host,
+        )
+    })
+}
+
+/// The session's own row, for the numbers only the store keeps: the window it plans its
+/// compaction against and the last turn's prompt and cache counts.
+fn store_row(server: &Server, session: &str) -> Option<StoredSession> {
+    if !crate::store::exists(&server.store) {
+        return None;
+    }
+    crate::store::open_read(&server.store, "session", None)
+        .ok()?
+        .session(session)
+        .ok()?
+}
+
+/// `ctx` as the chips read it: the last turn's prompt tokens, the window that was measured
+/// against, and what share of it the provider served from cache. Zeros are *not measured yet*,
+/// which is a different fact from a full window and is drawn as one by the chip.
+fn ctx_json(row: Option<&StoredSession>) -> Value {
+    let (tokens, cached, window) = match row {
+        Some(r) => (r.context_tokens, r.context_cached, r.context_window),
+        None => (None, None, None),
+    };
+    let resident = tokens.unwrap_or(0);
+    json!({
+        "resident": resident,
+        "window": window.unwrap_or(0),
+        "cached_pct": match cached {
+            Some(c) if resident > 0 => (c.saturating_mul(100) / resident).min(100),
+            _ => 0,
+        },
+    })
+}
+
+/// What answers this session: the model the last turn named, then what the daemon wired it to,
+/// then the store's own choice - the order `GET /v1/sessions` spells `llm` in, read from
+/// whichever of the two was reachable. Empty is *not known*, and not a guess.
+fn session_llm(brief: Option<&SessionBrief>, row: Option<&StoredSession>) -> String {
+    for name in [
+        brief.map(|b| b.status.model.as_str()),
+        brief.map(|b| b.wiring.model.as_str()),
+        row.and_then(|r| r.provider_choice.as_deref()),
+        row.map(|r| r.model_id.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !name.trim().is_empty() {
+            return name.to_string();
+        }
+    }
+    String::new()
+}
+
+/// The point this session stands at: its own recorded one, or its project's, which is what the
+/// daemon opened it at when nobody moved it.
+fn session_point(server: &Server, session: &str, workspace: &str) -> letibot_tools::mode::Mode {
+    let modes = letibot_harnessd::modes::ModeStore::load(&server.store);
+    modes
+        .session(session)
+        .map(|(m, _)| m)
+        .unwrap_or_else(|| modes.for_project(Path::new(workspace)))
+}
+
+/// The wire word for a harness point. The six named points collapse onto these three by what they
+/// let through unasked: `automode` asks for every write, so it is `default`, and
+/// `automode-edits` admits writes, so it is `writes-allowed`.
+fn mode_word(point: letibot_tools::mode::Mode) -> &'static str {
+    if point.admits_everything() {
+        "allow-all"
+    } else if point.write == letibot_tools::mode::Disposition::Admit {
+        "writes-allowed"
+    } else {
+        "default"
+    }
+}
+
+/// The notice a chip shows: the newer of what this server saw live and what the daemon's snapshot
+/// filed beside the conversation, and `null` when the newest of the two is a lift. `since_ms` is
+/// how long it has been standing.
+fn latest_notice(
+    server: &Server,
+    session: &str,
+    filed: &[letibot_sessionlog::view::Warned],
+) -> Option<Value> {
+    let held = server
+        .notices
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(session)
+        .cloned();
+    let newest = held
+        .into_iter()
+        .chain(notices::latest_filed(filed))
+        .max_by_key(|(_, ts)| *ts)?;
+    (newest.0.effect() != notices::Effect::Lift).then(|| {
+        newest
+            .0
+            .body(letibot_sessionlog::registry::now_ms().saturating_sub(newest.1))
+    })
+}
+
+/// One bounded attach for the status route: the daemon's briefs and this session's snapshot, from
+/// a head that detaches at once. Bounded like [`crate::fleet::briefs`], for the daemon that
+/// accepts a connection and never answers.
+fn probe_session(
+    socket: &Path,
+    session: &str,
+) -> Result<(Vec<SessionBrief>, Option<Snapshot>), String> {
+    let (tx, rx) = mpsc::channel();
+    let (socket, session) = (socket.to_path_buf(), session.to_string());
+    std::thread::Builder::new()
+        .name("head-api-status".into())
+        .spawn(move || {
+            let _ = tx.send(probe_once(socket, session));
+        })
+        .map_err(|e| format!("no thread to ask with: {e}"))?;
+    rx.recv_timeout(crate::fleet::ATTACH_TIMEOUT)
+        .unwrap_or_else(|_| Err("the daemon did not answer the status probe".into()))
+}
+
+fn probe_once(
+    socket: PathBuf,
+    session: String,
+) -> Result<(Vec<SessionBrief>, Option<Snapshot>), String> {
+    let caps = Caps {
+        row_bodies: true,
+        ..Caps::default()
+    };
+    let (mut client, hello, reader) = HeadClient::attach(
+        &socket,
+        &session,
+        0,
+        HEAD_KIND,
+        &format!("{IDENTITY_PREFIX}:status"),
+        caps,
+    )
+    .map_err(|e| format!("could not attach to {session}: {e}"))?;
+    let _ = client.detach();
+    drop(reader);
+    match hello {
+        ServerFrame::Hello {
+            sessions, snapshot, ..
+        } => Ok((sessions, snapshot.map(|s| *s))),
+        other => Err(format!("expected a Hello, got {other:?}")),
+    }
+}
+
 fn hosts_route(stream: &mut TcpStream) {
     let hosts = letibot_tools::remote::Hosts::load();
     let mut names = vec!["local".to_string()];
@@ -3145,6 +3501,17 @@ fn session_verb_path(path: &str) -> Option<(&str, &str)> {
     let rest = path.strip_prefix(PATH_SESSIONS)?.strip_prefix('/')?;
     let (model, tail) = rest.rsplit_once('/')?;
     matches!(tail, SESSION_VERBS_TAIL | SESSION_VERB_TAIL).then_some((model, tail))
+}
+
+/// `PATH_SESSIONS/<model>/<tail>` for the two read-only routes: the model id and the tail. A model
+/// id is one segment, so a deeper path is no route here either.
+fn session_action_path(path: &str) -> Option<(&str, &str)> {
+    let rest = path.strip_prefix(PATH_SESSIONS)?.strip_prefix('/')?;
+    let (model, tail) = rest.rsplit_once('/')?;
+    if model.is_empty() || model.contains('/') {
+        return None;
+    }
+    matches!(tail, SESSION_STATUS_TAIL | SESSION_MODES_TAIL).then_some((model, tail))
 }
 
 /// The session a verb route is addressed by, or the status and sentence the other routes answer
@@ -4202,6 +4569,18 @@ fn emit_fenced_block(emitter: &mut Emitter<'_>, block: &str) -> bool {
     emitter.content(&format!("{prefix}{block}\n"))
 }
 
+/// Append a provider notice to the content in its own paragraph: a fence is only a markdown block
+/// when it opens a line of its own, and the text the turn says after it must not be glued to its
+/// close.
+fn emit_notice(emitter: &mut Emitter<'_>, block: &str) -> bool {
+    let prefix = match emitter.content.as_str() {
+        s if s.is_empty() || s.ends_with("\n\n") => "",
+        s if s.ends_with('\n') => "\n",
+        _ => "\n\n",
+    };
+    emitter.content(&format!("{prefix}{block}\n"))
+}
+
 /// Follow the session's events until the turn ends or raises a card. `wait` says whether the
 /// user's own row must be seen first (a prompt that may be waiting behind a running turn).
 fn follow_turn(
@@ -4259,12 +4638,22 @@ fn follow_turn(
             Inbound::Unreadable(_) => continue,
         };
         match frame {
-            ServerFrame::Event(Envelope { seq, event, .. }) => {
+            ServerFrame::Event(Envelope { seq, event, ts, .. }) => {
                 let _ = live.client.ack(Ack {
                     seq,
                     rendered: 1,
                     filtered: 0,
                 });
+                // A provider trouble rides the stream as one `letibot-notice` line and never ends
+                // it: a chat has no status line, and the notice is said to the person reading the
+                // message, never into the model's context. The turn goes on underneath it.
+                if let Some(notice) = notice_of(&event) {
+                    server.remember_notice(session_id, &event, ts);
+                    let since = letibot_sessionlog::registry::now_ms().saturating_sub(ts);
+                    if !emit_notice(emitter, &notice_block(&notice, since)) {
+                        return FollowEnd::ClientGone;
+                    }
+                }
                 // Only this session's OWN card streams (R693): a board question relayed here is the
                 // dock's - listed, answered, pushed - never the text's. An own card is owed even
                 // before this prompt's row.

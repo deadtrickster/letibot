@@ -4451,3 +4451,427 @@ fn a_secret_for_a_helper_that_gave_up_is_not_accepted() {
         &normalise(&reply(200, &said), &volatile(&world)),
     );
 }
+
+// ---------------------------------------------------------------------------
+// The provider notice and the two read-only session routes: what a chip draws.
+// ---------------------------------------------------------------------------
+
+/// The tail every status read is addressed by, for the model id a chat uses.
+fn status_path(model: &str) -> String {
+    format!("/v1/sessions/{model}/status")
+}
+
+/// One provider trouble, as the daemon publishes it: `count` 1, nobody switched to.
+fn trouble(kind: &str, model: &str, detail: &str) -> letibot_sessionlog::event::SessionEvent {
+    letibot_sessionlog::event::SessionEvent::ProviderTrouble {
+        kind: kind.into(),
+        model: model.into(),
+        detail: detail.into(),
+        reset_ms: None,
+        count: 1,
+        switched_to: None,
+    }
+}
+
+/// `GET /v1/sessions/{model}/status`: the six facts a chip bar draws, owner-only, for a live
+/// session with no trouble standing. Wrong method and an unknown model answer as elsewhere.
+#[test]
+fn the_status_route_answers_what_the_chips_draw() {
+    let _env = lock_env();
+    let world = World::start("status", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let path = status_path(&model);
+
+    // Owner-only, like every route under `/v1/sessions/`.
+    let (status, body) = call(addr, "GET", &path, Some(TOKEN_B), None);
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["error"]["code"],
+        "not_owner"
+    );
+
+    let (status, body) = call(addr, "GET", &path, Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["state"], "idle", "{body}");
+    assert!(
+        !v["llm"].as_str().unwrap_or_default().trim().is_empty(),
+        "the route answered with no model: {body}"
+    );
+    assert_eq!(v["mode"], "default", "{body}");
+    for key in ["resident", "window", "cached_pct"] {
+        assert!(
+            v["ctx"][key].is_number(),
+            "`ctx.{key}` is not a number: {body}"
+        );
+    }
+    assert!(
+        v["turn_id"].is_null(),
+        "an idle session has no turn to name: {body}"
+    );
+    assert!(
+        v["notice"].is_null(),
+        "nothing has gone wrong in this world: {body}"
+    );
+    assert_golden(
+        "status-200.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+
+    // The numbers follow the last measurement: after a turn the window it planned against and the
+    // prompt it measured are the ones the chip is shown.
+    let (status, said) = chat(addr, &model, "one turn");
+    assert_eq!(status, 200, "{said}");
+    let (status, body) = call(addr, "GET", &path, Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        v["ctx"]["window"], 32_768,
+        "the session's own window: {body}"
+    );
+    assert!(
+        v["ctx"]["resident"].as_u64().unwrap_or_default() > 0,
+        "a turn has answered and the prompt is still unmeasured: {body}"
+    );
+
+    // Wrong method, and a model no exposed session answers to.
+    let (status, _) = call(addr, "POST", &path, Some(TOKEN_A), Some("{}"));
+    assert_eq!(status, 405);
+    let (status, body) = call(
+        addr,
+        "GET",
+        &status_path("nobody@testbox"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 404, "{body}");
+}
+
+/// A session the store holds and exposes whose daemon no longer answers with it is `stopped`, not
+/// gone: the chip has to say so. One with `/remote-control` off is no session a chat may read.
+#[test]
+fn the_status_route_says_a_stored_session_is_stopped() {
+    let _env = lock_env();
+    let world = World::start("statusstop", vec![Script::Text("ok".into())]);
+    expose(&world);
+    const PARKED: &str = "s-head-parked";
+    stored_session(&world, PARKED, "parked-one");
+    const OFF: &str = "s-head-private";
+    stored_session(&world, OFF, "private-one");
+    Store::open(&world.store_path)
+        .expect("the store")
+        .set_remote_control(PARKED, true)
+        .expect("expose the stored session");
+    let addr = start_server(&world);
+
+    // Addressed the way `/v1/models` spells a live one: its title, then `@box`.
+    let (status, body) = call(
+        addr,
+        "GET",
+        &status_path("parked-one@testbox"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["state"], "stopped", "{body}");
+    assert_eq!(v["llm"], "glm", "the row's own model: {body}");
+    assert!(v["turn_id"].is_null(), "{body}");
+    assert!(v["notice"].is_null(), "{body}");
+    assert_golden(
+        "status-stopped.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+
+    let (status, _) = call(
+        addr,
+        "GET",
+        &status_path("private-one@testbox"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(
+        status, 404,
+        "a session with `/remote-control` off is readable"
+    );
+}
+
+/// While a turn runs the status says `running` and names the turn, from a head that attaches and
+/// detaches while the completion's own head is still open.
+#[test]
+fn the_status_route_names_the_running_turn() {
+    let _env = lock_env();
+    let gate = Gate::new();
+    let world = World::start(
+        "statusrun",
+        vec![Script::HoldAfterFirst {
+            first: "held-open".into(),
+            rest: vec![
+                json!({"choices":[{"delta":{"content":"released"}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+            ],
+            gate: gate.clone(),
+        }],
+    );
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let body = json!({
+        "model": model,
+        "stream": true,
+        "messages": [{"role": "user", "content": "start a long turn"}],
+    })
+    .to_string();
+    let mut stream = request(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&body));
+    let head = read_until(&mut stream, "held-open");
+    assert!(head.contains("held-open"), "{head}");
+
+    let (status, said) = call(addr, "GET", &status_path(&model), Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{said}");
+    let v: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(v["state"], "running", "{said}");
+    assert!(
+        v["turn_id"].as_str().is_some_and(|t| !t.trim().is_empty()),
+        "a running turn names itself: {said}"
+    );
+
+    gate.release();
+    let mut rest = Vec::new();
+    stream.read_to_end(&mut rest).expect("the rest");
+}
+
+/// `GET /v1/sessions/{model}/modes`: the three points a chat has words for, in widening order,
+/// each with what it lets through unasked, and where this session stands among them.
+#[test]
+fn the_modes_route_lists_the_three_points_and_where_this_session_stands() {
+    let _env = lock_env();
+    let world = World::start("modes", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let path = format!("/v1/sessions/{model}/modes");
+
+    let (status, body) = call(addr, "GET", &path, Some(TOKEN_B), None);
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["error"]["code"],
+        "not_owner"
+    );
+
+    let (status, body) = call(addr, "GET", &path, Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let modes: Vec<&str> = v["modes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["mode"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        modes,
+        vec!["default", "writes-allowed", "allow-all"],
+        "the picker's ladder, narrowest first: {body}"
+    );
+    for m in v["modes"].as_array().unwrap() {
+        assert!(
+            !m["about"].as_str().unwrap_or_default().trim().is_empty(),
+            "a point with no sentence beside it: {body}"
+        );
+    }
+    assert_eq!(v["current"], "default", "{body}");
+    assert_golden(
+        "modes-200.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+
+    let (status, _) = call(addr, "POST", &path, Some(TOKEN_A), Some("{}"));
+    assert_eq!(status, 405);
+    let (status, body) = call(
+        addr,
+        "GET",
+        "/v1/sessions/nobody@testbox/modes",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 404, "{body}");
+}
+
+/// A provider trouble that arrives mid-completion rides the stream as one `letibot-notice` fence,
+/// on its own markdown line, and the turn's own text carries on after it: the notice is said to
+/// the person reading the chat and never into the model's context.
+#[test]
+fn a_provider_trouble_rides_the_completion_and_never_ends_it() {
+    let _env = lock_env();
+    let gate = Gate::new();
+    let world = World::start(
+        "trouble",
+        vec![
+            Script::HoldAfterFirst {
+                first: "before-the-trouble".into(),
+                rest: vec![
+                    json!({"choices":[{"delta":{"content":"after-the-trouble"}}]}),
+                    json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+                ],
+                gate: gate.clone(),
+            },
+            Script::Text("the-next-turn".into()),
+        ],
+    );
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let body = json!({
+        "model": model,
+        "stream": true,
+        "messages": [{"role": "user", "content": "start a long turn"}],
+    })
+    .to_string();
+    let mut stream = request(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&body));
+    let head = read_until(&mut stream, "before-the-trouble");
+    assert!(head.contains("before-the-trouble"), "{head}");
+    let hub = world.registry.get(&world.session).expect("the hub");
+    hub.publish(trouble(
+        "stall",
+        "glm/glm-5.4",
+        "nothing came back for 90 seconds",
+    ));
+    gate.release();
+    let mut rest = Vec::new();
+    stream
+        .read_to_end(&mut rest)
+        .expect("the rest of the stream");
+    let all = format!("{head}{}", String::from_utf8_lossy(&rest));
+    let (_, body) = all
+        .split_once("\r\n\r\n")
+        .expect("the headers, then the stream");
+    let body = body.to_string();
+
+    let chunks = sse_chunks(&body);
+    let content = streamed_content(&chunks);
+    let notice = fence_json(&content, "notice").expect("a letibot-notice fence, on its own line");
+    assert_eq!(notice["level"], "warn", "{notice}");
+    assert_eq!(notice["code"], "provider_stall", "{notice}");
+    assert_eq!(
+        notice["text"], "glm/glm-5.4 has gone quiet - nothing came back for 90 seconds",
+        "{notice}"
+    );
+    assert_eq!(notice["model"], "glm/glm-5.4", "{notice}");
+    assert!(notice["since_ms"].is_number(), "{notice}");
+    assert!(
+        content.contains("after-the-trouble"),
+        "the notice ended the stream: {body}"
+    );
+    assert_eq!(
+        chunks.last().expect("a final chunk")["choices"][0]["finish_reason"],
+        "stop",
+        "{body}"
+    );
+    assert!(body.contains("data: [DONE]"), "{body}");
+    assert!(
+        content.find("before-the-trouble").expect("the first text")
+            < content.find("```letibot-notice").expect("the notice"),
+        "the notice came after the text it was said during: {content}"
+    );
+    assert_golden(
+        "completion-trouble.sse",
+        &normalise(&body, &volatile(&world)),
+    );
+
+    // The notice is the chat's, not the prompt's: what the model reads next carries none of it.
+    let (status, said) = chat(addr, &model, "and now?");
+    assert_eq!(status, 200, "{said}");
+    assert!(
+        streamed_content(&sse_chunks(&said)).contains("the-next-turn"),
+        "{said}"
+    );
+    assert!(
+        !world.fake.requests()[1].contains("letibot-notice")
+            && !world.fake.requests()[1].contains("gone quiet"),
+        "the notice entered the model's context: {}",
+        world.fake.requests()[1]
+    );
+
+    // And it stands, after the stream closed: the chip reads it off the status route.
+    let (status, said) = call(addr, "GET", &status_path(&model), Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{said}");
+    let v: Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(v["notice"]["code"], "provider_stall", "{said}");
+    assert_eq!(v["notice"]["level"], "warn", "{said}");
+    assert!(v["notice"]["since_ms"].is_number(), "{said}");
+}
+
+/// A limit park is the notice a chip shows until its lift takes it down. The sentences are the
+/// log's, so a chat head and the TUI's status row say one thing about one event.
+#[test]
+fn a_limit_park_stands_as_the_notice_and_its_lift_takes_it_down() {
+    let _env = lock_env();
+    let world = World::start("park", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let hub = world.registry.get(&world.session).expect("the hub");
+
+    hub.warn(
+        "limit_park",
+        "glm/glm-5.4 said `rate limit exceeded`, so this session is parked until 07:15:00 UTC. \n\
+         Nothing is lost.",
+    );
+    let (status, body) = call(addr, "GET", &status_path(&model), Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["notice"]["code"], "limit_park", "{body}");
+    assert_eq!(v["notice"]["level"], "warn", "{body}");
+    assert_eq!(
+        v["notice"]["text"], "glm/glm-5.4 hit its limit - parked until 07:15:00 UTC",
+        "{body}"
+    );
+    assert_eq!(v["notice"]["model"], "glm/glm-5.4", "{body}");
+    assert!(v["notice"]["since_ms"].is_number(), "{body}");
+
+    // A name the ladder skipped is said in the stream and then forgotten: the session is no less
+    // in trouble for it, so the park neither comes down nor gives way to the remark.
+    hub.warn(
+        "model_fallback_skip",
+        "`[fallback]` names `glm/glm-4.6` and this session cannot take it: no key for `glm`. \n\
+         Trying the next name.",
+    );
+    let (status, body) = call(addr, "GET", &status_path(&model), Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        v["notice"]["code"], "limit_park",
+        "a skip took the park down, or took its place: {body}"
+    );
+
+    // A move says who answers now: the notice names the model the chat is talking to.
+    hub.warn(
+        "model_fallback",
+        "[fallback] glm/glm-5.4 reset 07:15:00 UTC is past wait_if_within 5m - on \n\
+         deepseek/deepseek-flash until then.",
+    );
+    let (status, body) = call(addr, "GET", &status_path(&model), Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["notice"]["code"], "model_fallback", "{body}");
+    assert_eq!(
+        v["notice"]["text"],
+        "glm/glm-5.4 hit its limit (resets 07:15:00 UTC) - now on deepseek/deepseek-flash",
+        "{body}"
+    );
+    assert_eq!(v["notice"]["model"], "deepseek/deepseek-flash", "{body}");
+
+    // The lift is news, not a trouble: the chip comes down.
+    hub.warn(
+        "limit_resumed",
+        "the limit on glm/glm-5.4 lifted, so the turn it stopped goes on",
+    );
+    let (status, body) = call(addr, "GET", &status_path(&model), Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert!(
+        v["notice"].is_null(),
+        "the lift did not take the notice down: {body}"
+    );
+}
