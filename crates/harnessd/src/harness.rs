@@ -613,6 +613,11 @@ pub struct Harness {
     /// of [`Harness::follow_providers`], seeded at open beside the first publish. Per session, since
     /// each harness publishes its own rows from its own read of the file.
     providers_seen: Mutex<Option<crate::file_stamp::Stamp>>,
+    /// What `providers.toml` was the last time this session's WALL was computed from it: the gate
+    /// of [`Harness::follow_window`], seeded at open beside `providers_seen`. Its own cell, not the
+    /// rows' one: each follow consumes a move for its own act, and a shared gate would let the
+    /// picker's open quietly eat the move the wall was waiting for.
+    window_seen: Mutex<Option<crate::file_stamp::Stamp>>,
     /// The one "when to switch?" a turn in flight may have open, and the cell its answer and the
     /// pending line's shortcuts reach the running turn through - see `harness::switch_ask`.
     switch_ask: Arc<SwitchAsk>,
@@ -2077,6 +2082,53 @@ impl Harness {
             );
         }
         followed
+    }
+
+    /// R712: the door's `window` line, followed between rounds. A window edited in
+    /// `providers.toml` under a running session reached the picker's rows but not the wall: the
+    /// session kept planning against the number its start read, hit the context wall at 113k of
+    /// a raised 262k door, and only a `/models` switch made it re-read. Every wall decision
+    /// reads `Config::context_window`, so moving that one field when the file moves is the act:
+    /// the next round plans against what the file says now, and a LOWERED window compacts as
+    /// the wall already would. One `stat` when nothing moved. A door the file no longer names,
+    /// or one that names no window, keeps the number in force - `retune_window`'s rule, an
+    /// invented number decides when a conversation is summarised - and a local session's window
+    /// is its server's `/props`, not this file's, so it is left alone.
+    pub(crate) fn follow_window(&mut self) {
+        let Some(pc) = self.cfg.provider.clone() else {
+            return;
+        };
+        let file = self.cfg.providers_file_path();
+        let providers = self.cfg.providers_file.clone();
+        let session_id = self.cfg.session_id.clone();
+        let moved = std::cell::Cell::new(false);
+        let followed = follow_the_file(
+            &self.window_seen,
+            &file,
+            || {
+                let cat = letibot_provider::catalogue::Catalogue::load();
+                Ok(pc.catalogue_window(providers.as_deref(), &cat))
+            },
+            |w| {
+                let was = self.cfg.context_window;
+                if let Some(w) = w
+                    && Some(w) != was
+                {
+                    self.cfg.context_window = Some(w);
+                    eprintln!(
+                        "  {session_id}: providers.toml moved the door's window: {} -> {w}",
+                        was.map_or_else(|| "none".to_string(), |w| w.to_string()),
+                    );
+                    moved.set(true);
+                }
+                Ok(())
+            },
+        );
+        // The rows carry the window (`context`), so they follow the move; the quiet publish
+        // sends no door request from inside a turn. `make` cannot fail, so the `Err` is nothing.
+        if moved.get() && matches!(followed, Ok(Followed::Written)) {
+            self.publish_settings_quietly();
+        }
     }
 
     /// What a head needs to offer the door without holding a schema, derived from this session's

@@ -4815,6 +4815,11 @@ impl Harness {
         let providers_seen = Mutex::new(Some(crate::file_stamp::Stamp::of(
             &cfg.providers_file_path(),
         )));
+        // The wall's own gate on the same file (R712): the session started on the window the file
+        // said, so between rounds there is nothing to do until it moves.
+        let window_seen = Mutex::new(Some(crate::file_stamp::Stamp::of(
+            &cfg.providers_file_path(),
+        )));
         let reseat_at_compaction = store
             .as_ref()
             .and_then(|s| s.reseat_at_compaction(&cfg.session_id).ok())
@@ -4970,6 +4975,7 @@ impl Harness {
             // Nothing waiting: a switch asked for between turns takes effect at once.
             pending_switch: None,
             providers_seen,
+            window_seen,
             switch_ask,
             head_answers: Arc::new(std::sync::RwLock::new(head_slash::HeadAnswers::default())),
             immediate_modes: Arc::new(Mutex::new(Vec::new())),
