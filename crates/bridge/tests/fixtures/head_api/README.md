@@ -79,6 +79,22 @@ Rules the set pins:
   own paragraph, and never ends the stream; it never reaches the model's next read. A limit park is
   what `status` answers as `notice` until its lift takes it down, and a name the ladder skipped is
   said once and leaves the standing trouble standing.
+- A tool fence (`version: 2`) is a PREVIEW: `args` is the object the model sent while its whole raw
+  text is JSON and fits 2000 characters, and that text bounded as a string when it does not (a cut
+  call is never half an object), with `args_bytes` and `args_truncated` saying what it weighed and
+  whether it was cut. `output` is the first 4000 characters of the row's payload; `output_bytes` is
+  what the whole output weighed, and `output_truncated` is true when the fence cut the preview **or**
+  when the row is itself a seam of a spilled result; `spill` (the 16-hex locator) is said only when
+  there is one. `edits` carries the file diffs a chat card draws and is left out for a call that
+  changed no file. Every v1 key keeps its meaning.
+- `GET /v1/sessions/{model}/tool/{call_id}` is the other half of that preview, owner-only like every
+  route under `/v1/sessions/`: the whole arguments and the whole output, read from the session's own
+  rows, with `full` saying whether `output` really is the whole thing. A spilled output is read out of
+  the project's spill directory by the 16-hex name the row's seam carries; when that file is gone the
+  route answers with the row's own text and `full: false`, still naming the size the seam gives. A
+  call id the session does not hold is `404` `no_call` (another session's call id is not this one's
+  to hand out), a model no exposed session answers to is `404` `no_session`, and a daemon that will
+  not answer the read is `502` `no_daemon`.
 
 ## Files
 
@@ -132,6 +148,8 @@ Rules the set pins:
 | `status-stopped.json` | the same for a session the store exposes and no daemon answers with: `stopped`, and `ctx` all zeros. |
 | `modes-200.json` | `GET /v1/sessions/{model}/modes`: the three points narrowest first, each with what it lets through unasked, and `current`. |
 | `completion-trouble.sse` | a completion with a provider stall published while it ran: the fence sits between two text deltas on its own paragraph; `finish_reason: "stop"` and `[DONE]` still close it. |
+| `tool-missing-spill-200.json` | `GET /v1/sessions/{model}/tool/{call_id}` on a call whose output spilled and whose spill file is gone: `full: false`, `spill` named, `output_bytes` the size the seam gives, and `output` what the row keeps. |
+| `tool-404-no-call.json` | the same route with a call id the session does not hold: `404` `no_call`, and it never says what the call held. |
 
 ## Formats
 

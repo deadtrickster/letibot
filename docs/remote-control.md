@@ -152,15 +152,15 @@ another head's line is). `stream: true` answers OpenAI SSE; absent or `false` an
 Each chunk has one of:
 
 - `delta.content` - the assistant's text, plus one compact markdown line per tool call and its
-  short result, e.g. `> bash: cargo test -p x - ok, 412 passed`;
+  short result, e.g. `> bash: cargo test -p x - ok, 412 passed`, and the tool fence below it;
 - `delta.reasoning_content` - the model's reasoning;
 - a final `delta: {}` with `finish_reason: "stop"`, then `data: [DONE]`.
 
 #### The files a turn changed
 
 A tool call that changed a file carries the change on its `letibot-tool` fence, so a client draws a
-diff card instead of a line of prose. The block's JSON gains `edits` besides `version`, `id`, `name`,
-`target`, `outcome`, `summary` and `output`; the key is absent when the call changed no file.
+diff card instead of a line of prose. The block's JSON gains `edits` besides the keys
+[The tool fence](#the-tool-fence) lists; the key is absent when the call changed no file.
 
 ```json
 {"path": "src/lib.rs", "created": false, "added": 2, "removed": 1, "truncated": false,
@@ -335,6 +335,49 @@ narrowest first, each with what it lets through unasked. The harness names six p
 differ on that one axis, so `automode` - which asks for every write - reads as `default` and
 `automode-edits` as `writes-allowed`. `current` is the session's own recorded point, or its
 project's, which is where the daemon opened it when nobody moved it.
+
+### The tool fence
+
+Each tool call arrives in the assistant's content as a fenced JSON block (`letibot-tool`) followed
+by the plain-text line between comment markers, so a client that does not parse the fence still
+shows `> bash: cargo test -p x - ok, 412 passed`. Version 2 of the fence is a **preview**:
+
+```json
+{"version":2,"id":"call_…","name":"bash","target":"cargo test -p x","outcome":"ok",
+ "summary":"412 passed","output":"…first 4000 characters…\n… truncated","output_bytes":18412,
+ "output_truncated":true,"args":{"command":"cargo test -p x"},"args_bytes":26,
+ "args_truncated":false,"spill":"0123456789abcdef"}
+```
+
+`args` is the object the model sent while the whole text is JSON and fits the 2000-character bound,
+and the bounded text as a string when it does not - a cut call is never shown as half an object.
+`output` is the first 4000 characters of what the session's row holds. `output_bytes` is what the
+whole output weighed, so `output_truncated` is true both when this fence cut the preview and when
+the row itself is a seam of a result the daemon spilled; `spill` then names the 16-hex locator, and
+is absent when nothing spilled. A call that changed a file carries `edits` too - the diff cards
+[The files a turn changed](#the-files-a-turn-changed) above describes - and leaves the key out when
+it changed none. Every v1 key keeps its meaning, and `version` says which shape a client is reading.
+
+### `GET /v1/sessions/{model}/tool/{call_id}`
+
+The other half of the fence, owner-only like every route under `/v1/sessions/`: the whole arguments
+and the whole output of one call, read from the session's own rows.
+
+```json
+{"version":1,"id":"call_…","name":"bash","target":"cargo test -p x","outcome":"ok",
+ "args":{"command":"cargo test -p x"},"args_bytes":26,"args_truncated":false,
+ "output":"<the whole output>","output_bytes":18412,"full":true,"spill":"0123456789abcdef"}
+```
+
+Nothing is bounded here, and the fence's `edits` are not repeated: a card draws the diff from the
+fence alone. A result that spilled is read out of the project's spill directory - the
+one `read_spill` reads - by the 16-hex name the row's seam carries, which the store refuses unless it
+is 16 hex digits, so no payload can point out of that directory. `full` is the honest word about
+`output`: when the file is gone (evicted, or spilled on a box this bridge cannot see) the route
+answers with what the row kept and `full: false`, still naming the size the seam gives. `spill` is
+present only when the output spilled. A call id the session does not hold is `404` with code
+`no_call` - another session's call id is not this session's to hand out; a model no exposed session
+answers to is `404` `no_session`; a daemon that will not answer the read is `502` `no_daemon`.
 
 ### Cards
 

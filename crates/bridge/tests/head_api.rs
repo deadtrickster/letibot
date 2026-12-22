@@ -971,7 +971,7 @@ fn a_completion_sends_only_the_last_message_and_streams_text_reasoning_tools_in_
     }
     let content = streamed_content(&chunks);
     let tool = fence_json(&content, "tool").expect("a letibot-tool fence");
-    assert_eq!(tool["version"], 1, "{tool}");
+    assert_eq!(tool["version"], 2, "{tool}");
     assert_eq!(tool["name"], "read", "{tool}");
     assert_eq!(tool["target"], "notes.txt", "{tool}");
     assert_eq!(tool["outcome"], "ok", "{tool}");
@@ -1266,6 +1266,351 @@ fn a_turn_that_changed_no_files_carries_neither_edits_nor_a_files_fence() {
     assert_eq!(status, 200, "{body}");
     let content = streamed_content(&sse_chunks(&body));
     assert!(!content.contains("letibot-files"), "{content}");
+}
+
+/// The spill file a daemon wrote for `hash`, wherever under this world's spill root it landed.
+fn spill_file(world: &World, hash: &str) -> Option<std::path::PathBuf> {
+    let root = world.dir.path().join("data/letibot/spills");
+    for project in std::fs::read_dir(root).ok()?.flatten() {
+        for name in [hash.to_string(), format!("{hash}.out")] {
+            let candidate = project.path().join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// One completion that reads a file of a hundred long lines, and the fence it streamed.
+fn read_a_large_file(world: &World, addr: SocketAddr, call_id: &str) -> Value {
+    let big: String = (1..=100)
+        .map(|_| format!("{}\n", "x".repeat(100)))
+        .collect();
+    std::fs::write(world.worktree.join("big.txt"), big).unwrap();
+    expose(world);
+    let model = model_id(world);
+    let body = json!({
+        "model": model,
+        "stream": true,
+        "messages": [{"role": "user", "content": "read the big file"}],
+    })
+    .to_string();
+    let (status, body) = call(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&body));
+    assert_eq!(status, 200, "{body}");
+    let content = streamed_content(&sse_chunks(&body));
+    assert!(content.contains("done-marker"), "{content}");
+    let tool = fence_json(&content, "tool").expect("a letibot-tool fence");
+    assert_eq!(tool["id"], call_id, "{tool}");
+    tool
+}
+
+/// P14: a tool fence is a PREVIEW. It carries the arguments the model sent and the front of the
+/// output, each bounded, and says how big each one was whole.
+#[test]
+fn a_tool_fence_is_a_preview_of_what_the_tool_route_holds() {
+    let _env = lock_env();
+    let script = vec![
+        Script::Chunks(vec![
+            json!({"choices":[{"delta":{"tool_calls":[{
+                "index": 0,
+                "id": "call_read_preview",
+                "function": { "name": "read", "arguments": "{\"path\":\"big.txt\"}" },
+            }]}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}),
+        ]),
+        Script::Text("done-marker".into()),
+    ];
+    let world = World::start("preview", script);
+    let addr = start_server(&world);
+    let tool = read_a_large_file(&world, addr, "call_read_preview");
+    assert_eq!(
+        tool["version"], 2,
+        "the fence says which shape it is: {tool}"
+    );
+    assert_eq!(
+        tool["args"],
+        json!({"path": "big.txt"}),
+        "the fence carries the arguments the model sent, as the object they are"
+    );
+    assert_eq!(tool["args_bytes"], 18, "{tool}");
+    assert_eq!(tool["args_truncated"], false, "{tool}");
+    let preview = tool["output"].as_str().expect("a bounded output");
+    assert!(
+        preview.ends_with("… truncated"),
+        "the bound says so: {preview}"
+    );
+    let whole = tool["output_bytes"]
+        .as_u64()
+        .expect("the whole output's size");
+    assert!(
+        whole as usize > preview.len(),
+        "the preview is smaller than what it previews: {whole} vs {}",
+        preview.len()
+    );
+    assert_eq!(tool["output_truncated"], true, "{tool}");
+    assert!(
+        tool.get("spill").is_none(),
+        "nothing spilled, so there is no locator to name: {tool}"
+    );
+}
+
+/// P14: the whole arguments and the whole output are one owner-only route away, and the route's
+/// `output` is what the fence's `output_bytes` counted.
+#[test]
+fn the_tool_route_answers_the_whole_arguments_and_the_whole_output() {
+    let _env = lock_env();
+    let script = vec![
+        Script::Chunks(vec![
+            json!({"choices":[{"delta":{"tool_calls":[{
+                "index": 0,
+                "id": "call_read_whole",
+                "function": { "name": "read", "arguments": "{\"path\":\"big.txt\"}" },
+            }]}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}),
+        ]),
+        Script::Text("done-marker".into()),
+    ];
+    let world = World::start("whole", script);
+    let addr = start_server(&world);
+    let tool = read_a_large_file(&world, addr, "call_read_whole");
+    let whole = tool["output_bytes"].as_u64().expect("a size");
+    let preview = tool["output"].as_str().expect("a preview");
+    let model = model_id(&world);
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/sessions/{model}/tool/call_read_whole"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let full: Value = serde_json::from_str(&body).expect("the route answers JSON");
+    assert_eq!(full["id"], "call_read_whole", "{full}");
+    assert_eq!(full["name"], "read", "{full}");
+    assert_eq!(full["outcome"], "ok", "{full}");
+    assert_eq!(full["args"], tool["args"], "the same args, unbounded");
+    assert_eq!(full["args_bytes"], tool["args_bytes"], "{full}");
+    assert_eq!(full["args_truncated"], false, "{full}");
+    assert_eq!(full["full"], true, "the row holds the whole output: {full}");
+    assert!(full.get("spill").is_none(), "{full}");
+    let output = full["output"].as_str().expect("the whole output");
+    assert_eq!(
+        output.len() as u64,
+        whole,
+        "the route's output is exactly what `output_bytes` counted"
+    );
+    assert!(
+        output.starts_with(preview.trim_end_matches("\n… truncated")),
+        "the fence's preview is the front of the whole output"
+    );
+}
+
+/// A spilled tool result is a seam in the row and a file in the project's spill directory. The
+/// fence names the locator; the route reads that file and answers the whole output - and says so
+/// when the file is gone rather than passing the seam off as everything there was.
+#[test]
+fn the_tool_route_reads_a_spilled_output_from_the_spill_store() {
+    let _env = lock_env();
+    let script = vec![
+        Script::Chunks(vec![
+            json!({"choices":[{"delta":{"tool_calls":[{
+                "index": 0,
+                "id": "call_read_spilled",
+                "function": { "name": "read", "arguments": "{\"path\":\"big.txt\"}" },
+            }]}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}),
+        ]),
+        Script::Text("done-marker".into()),
+    ];
+    // A cap small enough that a 10 KB read result goes to the spill store instead of the row.
+    let world = World::start_with_spill_cap("spilled", script, 600);
+    let addr = start_server(&world);
+    let tool = read_a_large_file(&world, addr, "call_read_spilled");
+    let hash = tool["spill"]
+        .as_str()
+        .expect("the fence names the spill locator");
+    assert_eq!(
+        hash.len(),
+        16,
+        "the locator is the spill's 16-hex name: {hash}"
+    );
+    assert!(
+        hash.chars().all(|c| c.is_ascii_hexdigit()),
+        "not a path: {hash}"
+    );
+    assert_eq!(tool["output_truncated"], true, "{tool}");
+    let whole = tool["output_bytes"]
+        .as_u64()
+        .expect("the whole output's size");
+    let seam = tool["output"].as_str().expect("the row's own text");
+    assert!(seam.len() < whole as usize, "{seam}");
+    let file = spill_file(&world, hash).expect("the spill landed in the project's spill directory");
+
+    let model = model_id(&world);
+    let route = format!("/v1/sessions/{model}/tool/call_read_spilled");
+    let (status, body) = call(addr, "GET", &route, Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let full: Value = serde_json::from_str(&body).expect("the route answers JSON");
+    assert_eq!(full["full"], true, "the spill store answered: {full}");
+    assert_eq!(full["spill"], hash, "{full}");
+    let output = full["output"].as_str().expect("the whole output");
+    assert_eq!(output.len() as u64, whole, "the whole file, not the seam");
+    assert!(
+        !output.contains("read_spill hash="),
+        "the seam is the row's shorthand, not the answer"
+    );
+
+    // The eviction a spill store does sooner or later: the locator outlives the file.
+    std::fs::remove_file(&file).expect("the spill file goes");
+    let (status, body) = call(addr, "GET", &route, Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let gone: Value = serde_json::from_str(&body).expect("the route answers JSON");
+    assert_eq!(
+        gone["full"], false,
+        "the route says it could not complete: {gone}"
+    );
+    assert_eq!(gone["spill"], hash, "{gone}");
+    assert_eq!(gone["output_bytes"], whole, "the size the seam still names");
+    assert_eq!(
+        gone["output"], seam,
+        "what the row holds is what it answers with"
+    );
+    assert_golden(
+        "tool-missing-spill-200.json",
+        &normalise(&reply(200, &body), &volatile(&world)),
+    );
+}
+
+/// Arguments longer than the fence's bound travel as bounded TEXT, never as half an object; the
+/// route answers the whole of them, parsed.
+#[test]
+fn arguments_over_the_fence_bound_travel_bounded_and_come_whole_from_the_route() {
+    let _env = lock_env();
+    let long_path = "a".repeat(head_api::TOOL_ARGS_LIMIT * 2);
+    let raw = json!({ "path": long_path }).to_string();
+    let script = vec![
+        Script::Chunks(vec![
+            json!({"choices":[{"delta":{"tool_calls":[{
+                "index": 0,
+                "id": "call_read_far",
+                "function": { "name": "read", "arguments": raw },
+            }]}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}),
+        ]),
+        Script::Text("done-marker".into()),
+    ];
+    let world = World::start("bigargs", script);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let body = json!({
+        "model": model,
+        "stream": true,
+        "messages": [{"role": "user", "content": "read a file with an impossible name"}],
+    })
+    .to_string();
+    let (status, body) = call(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&body));
+    assert_eq!(status, 200, "{body}");
+    let content = streamed_content(&sse_chunks(&body));
+    let tool = fence_json(&content, "tool").expect("a letibot-tool fence");
+    assert_eq!(tool["args_bytes"], raw.len() as u64, "{tool}");
+    assert_eq!(tool["args_truncated"], true, "{tool}");
+    let bounded = tool["args"]
+        .as_str()
+        .expect("a cut call is text, not half an object");
+    assert!(
+        bounded.chars().count() <= head_api::TOOL_ARGS_LIMIT + 20,
+        "the arguments are bounded too, got {} chars",
+        bounded.chars().count()
+    );
+    assert!(bounded.ends_with("… truncated"), "{bounded}");
+
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/sessions/{model}/tool/call_read_far"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let full: Value = serde_json::from_str(&body).expect("the route answers JSON");
+    assert_eq!(full["args"]["path"].as_str(), Some(long_path.as_str()));
+    assert_eq!(full["args_bytes"], raw.len() as u64, "{full}");
+    assert_eq!(
+        full["args_truncated"], false,
+        "whole arguments are never marked cut"
+    );
+}
+
+/// The three ways the route says no: a call this session does not hold, a token that is not the
+/// owner, and a model nobody exposed.
+#[test]
+fn the_tool_route_says_no_to_another_call_and_to_anyone_but_the_owner() {
+    let _env = lock_env();
+    let script = vec![
+        Script::Chunks(vec![
+            json!({"choices":[{"delta":{"tool_calls":[{
+                "index": 0,
+                "id": "call_read_mine",
+                "function": { "name": "read", "arguments": "{\"path\":\"big.txt\"}" },
+            }]}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}),
+        ]),
+        Script::Text("done-marker".into()),
+    ];
+    let world = World::start("nosuch", script);
+    let addr = start_server(&world);
+    read_a_large_file(&world, addr, "call_read_mine");
+    let model = model_id(&world);
+
+    // A call id from another session's turn is not this session's to hand out.
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/sessions/{model}/tool/call_read_elses"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["error"]["code"],
+        "no_call",
+        "the id is not one this session holds: {body}"
+    );
+    assert_golden(
+        "tool-404-no-call.json",
+        &normalise(&reply(404, &body), &volatile(&world)),
+    );
+
+    // The route is under `/v1/sessions/`, so the owner gate answers before it is reached.
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/sessions/{model}/tool/call_read_mine"),
+        Some(TOKEN_B),
+        None,
+    );
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["error"]["code"],
+        "not_owner",
+        "{body}"
+    );
+
+    let (status, body) = call(
+        addr,
+        "GET",
+        "/v1/sessions/nobody@host/tool/call_read_mine",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["error"]["code"],
+        "no_session",
+        "{body}"
+    );
 }
 
 #[test]

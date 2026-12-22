@@ -106,8 +106,8 @@ use letibot_sessionlog::event::{
     Decider, DecisionOption, Envelope, OptionKind, SessionEvent, SubagentAsk,
 };
 use letibot_sessionlog::protocol::{
-    Ack, Caps, FEATURE_QUEUE_PROMPT, PromptDelivery, REJECT_HELD_ELSEWHERE, REJECT_NOT_IN_STORE,
-    ServerFrame,
+    Ack, Caps, FEATURE_QUEUE_PROMPT, PeekShape, PromptDelivery, REJECT_HELD_ELSEWHERE,
+    REJECT_NOT_IN_STORE, ServerFrame,
 };
 use letibot_sessionlog::question::QuestionAnswer;
 use letibot_sessionlog::registry::SessionBrief;
@@ -2600,6 +2600,19 @@ fn handle(stream: &mut TcpStream, server: &Server) {
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
+    // `/v1/sessions/<model>/tool/<call_id>`: the whole of one call the fence only previewed. A
+    // call id is one path segment, so anything longer is no route.
+    if let Some(rest) = path.strip_prefix("/v1/sessions/")
+        && let Some((model, call_id)) = rest.split_once("/tool/")
+        && !model.is_empty()
+        && !call_id.is_empty()
+        && !call_id.contains('/')
+    {
+        return match req.method.as_str() {
+            "GET" => tool_payload_route(stream, server, &decode_segment(model), call_id, &label),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
+    }
     match (req.method.as_str(), path) {
         ("GET", PATH_MODELS) => models_route(stream, server),
         ("GET", PATH_SESSIONS) => sessions_route(stream, server, &req.path),
@@ -4079,6 +4092,207 @@ fn no_session_said(model: &str) -> String {
     )
 }
 
+/// How long the tool route waits for the daemon's rows before it says the daemon did not answer.
+const ROWS_PATIENCE: Duration = Duration::from_secs(10);
+
+/// `GET /v1/sessions/{model}/tool/{call_id}`: the whole arguments and the whole output of one call
+/// the fence only previewed. The owner gate covers the path, so this route is the owner's alone.
+/// `full` is the honest answer about `output`: a spilled result whose file the store no longer
+/// holds comes back as the row keeps it, with the size the seam names, and `full: false`.
+fn tool_payload_route(
+    stream: &mut TcpStream,
+    server: &Server,
+    model: &str,
+    call_id: &str,
+    label: &str,
+) {
+    let row = match addressed(server, model) {
+        Ok(row) => row,
+        Err((404, why)) => return api_error(stream, 404, "no_session", &why),
+        Err((status, why)) => return api_error(stream, status, "no_store", &why),
+    };
+    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
+        Ok(live) => live,
+        Err(why) => return api_error(stream, 502, "no_daemon", &why),
+    };
+    let snap = match read_rows(&mut live, &row.session_id) {
+        Ok(snap) => snap,
+        Err(why) => return api_error(stream, 502, "no_daemon", &why),
+    };
+    let Some(found) = find_call(&snap, call_id) else {
+        return api_error(
+            stream,
+            404,
+            "no_call",
+            &format!("session `{model}` holds no tool call `{call_id}`"),
+        );
+    };
+    // The row's payload IS the whole output unless it carries a seam, which is the only place a
+    // spilled result says where the rest of itself went.
+    let seam = found
+        .payload
+        .lines()
+        .find_map(letibot_transcript::seam::Seam::parse);
+    let stored = seam.as_ref().and_then(|s| spilled_bytes(&row, &s.hash));
+    let (output, full) = match &stored {
+        Some(bytes) => (String::from_utf8_lossy(bytes).into_owned(), true),
+        // The locator outlived the file - evicted, or spilled on a box this one cannot see. What
+        // the row kept is all this route can hand over, and it says so.
+        None if seam.is_some() => (found.payload.clone(), false),
+        None => (found.payload.clone(), true),
+    };
+    let output_bytes = match &stored {
+        Some(bytes) => bytes.len(),
+        None => seam
+            .as_ref()
+            .map(|s| whole_bytes_of(&found.payload, s))
+            .unwrap_or(found.payload.len()),
+    };
+    // Whole by definition here, so no bound is applied: the arguments are parsed when they are
+    // JSON and handed over as text when the model sent something that was not.
+    let args = if found.args.trim().is_empty() {
+        json!({})
+    } else {
+        serde_json::from_str::<Value>(&found.args)
+            .unwrap_or_else(|_| Value::String(found.args.clone()))
+    };
+    let mut body = json!({
+        "version": 1,
+        "id": call_id,
+        "name": found.name,
+        // A call's own row carries no target. The turn in view does, and a call older than that
+        // has none anywhere the rows hold.
+        "target": call_target(&snap, call_id),
+        "outcome": outcome_word(&found.outcome),
+        "args": args,
+        "args_bytes": found.args.len() as u64,
+        "args_truncated": false,
+        "output": output,
+        "output_bytes": output_bytes as u64,
+        "full": full,
+    });
+    if let Some(seam) = &seam {
+        body["spill"] = json!(seam.hash);
+    }
+    crate::browser::http::json(stream, 200, None, &body);
+}
+
+/// Ask this head's daemon for the session's rows and wait for the answer on the same feed the pump
+/// forwards. The rows, not the live events, are where a call's payload and arguments are kept.
+fn read_rows(live: &mut Live, session: &str) -> Result<Snapshot, String> {
+    let unread =
+        || format!("the daemon did not answer the read of {session}'s rows in {ROWS_PATIENCE:?}");
+    live.client
+        .peek(session, PeekShape::Rows)
+        .map_err(|e| format!("asking for the rows of {session}: {e}"))?;
+    let until = Instant::now() + ROWS_PATIENCE;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(unread());
+        }
+        match live.rx.recv_timeout(left) {
+            Ok(Inbound::Frame(ServerFrame::Peeked {
+                session_id,
+                snapshot,
+                ..
+            })) if session_id == session => {
+                return snapshot
+                    .map(|snap| *snap)
+                    .ok_or_else(|| "the daemon answered the read with no rows".to_string());
+            }
+            Ok(Inbound::Frame(ServerFrame::Rejected { reason, .. })) => {
+                return Err(format!("the daemon refused the read: {reason}"));
+            }
+            Ok(Inbound::Frame(ServerFrame::Bye { reason })) => {
+                return Err(format!("the daemon went away: {reason}"));
+            }
+            // Events and acks are on this feed too; the read is still due before the patience ends.
+            Ok(_) => continue,
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err("the head's event feed stopped".into());
+            }
+            Err(RecvTimeoutError::Timeout) => return Err(unread()),
+        }
+    }
+}
+
+/// One tool call as the session's own rows hold it.
+struct FoundCall {
+    name: String,
+    outcome: ToolOutcome,
+    /// The arguments exactly as the model sent them, from the assistant's row.
+    args: String,
+    /// What the row kept: the whole output, or the seam of one that spilled.
+    payload: String,
+}
+
+/// Find one call in the session's rows: the arguments on the assistant's row, the payload on the
+/// call's own. Scoping the search to these rows is what makes another session's `call_id` simply
+/// not here, rather than a hit on somebody else's output.
+fn find_call(snap: &Snapshot, call_id: &str) -> Option<FoundCall> {
+    let mut args = String::new();
+    for row in snap.items.iter().filter_map(|item| item.item.as_ref()) {
+        match row {
+            TranscriptItem::Assistant { tool_calls, .. } => {
+                for call in tool_calls.iter().filter(|c| c.id == call_id) {
+                    args = call.arguments.clone();
+                }
+            }
+            TranscriptItem::ToolResult {
+                call_id: mine,
+                name,
+                outcome,
+                payload,
+                ..
+            } if mine.as_str() == call_id => {
+                return Some(FoundCall {
+                    name: name.clone(),
+                    outcome: outcome.clone(),
+                    args,
+                    payload: payload.clone(),
+                });
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The target the daemon named for a call. Its own row does not carry one; the turn in view does.
+fn call_target(snap: &Snapshot, call_id: &str) -> String {
+    snap.turn
+        .as_ref()
+        .and_then(|turn| turn.calls.iter().find(|call| call.call_id == call_id))
+        .map(|call| call.target.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// What the whole output weighed when the row kept only a seam of it: the head in front of the
+/// seam line, the middle the seam names, and the tail that follows it.
+fn whole_bytes_of(payload: &str, seam: &letibot_transcript::seam::Seam) -> usize {
+    let line = seam.render();
+    let tail = match payload.find(&line) {
+        Some(at) => payload.len().saturating_sub(at + line.len() + 1),
+        None => payload.len().saturating_sub(seam.offset),
+    };
+    seam.offset + seam.bytes + tail
+}
+
+/// Read one spilled output out of the project's spill directory - `<data>/spills/<project key>`,
+/// the directory the daemon's `spill_dir()` names, with the older per-session directory beside it.
+/// The 16-hex hash is the only locator a row carries, and the store refuses a name that is not one,
+/// so nothing in a payload can point out of that directory.
+fn spilled_bytes(row: &Exposed, hash: &str) -> Option<Vec<u8>> {
+    use letibot_tools::spill::{DirStore, SPILLS_DIR, content_hash};
+    let root = letibot_paths::data_dir()?.join(SPILLS_DIR);
+    let project = letibot_tools::notes_repo::project_key(Path::new(&row.workspace));
+    let store = DirStore::new(root.join(project), None)
+        .with_legacy(root.join(content_hash(row.session_id.as_bytes())));
+    letibot_tools::SpillStore::get(&store, hash, None).ok()
+}
+
 /// The cards a LibreChat dock may show and answer (R693): this session's own and the board
 /// questions relayed here, oldest first. A child's card and a peer's stay out. The value asks open
 /// now (R706) are on the same list, in the same order by when they were raised.
@@ -4700,11 +4914,58 @@ fn tool_summary(payload: &str) -> String {
 /// How much of a tool's output travels in the chat: enough to read, never the whole file.
 pub const TOOL_OUTPUT_LIMIT: usize = 4000;
 
+/// How much of a tool's arguments travel in the chat: a whole command line, not a 50 KB patch.
+/// The whole of them is one route away, at `/v1/sessions/{model}/tool/{id}`.
+pub const TOOL_ARGS_LIMIT: usize = 2000;
+
+/// What the stream holds about one tool call besides the row's payload: the arguments as the model
+/// sent them, and what the whole output weighed when the row carries a seam instead of it. The
+/// whole text is deliberately not here - the chat asks the tool route for that by `id`.
+#[derive(Debug, Clone, Default)]
+pub struct ToolFacts {
+    /// The arguments exactly as the model sent them: raw JSON text, empty for a call with none.
+    pub args: String,
+    /// What the whole output weighed, from the daemon's finish event.
+    pub full_bytes: Option<u64>,
+    /// The 16-hex name of the spill file, when the output spilled and the row is a seam of it.
+    pub spill: Option<String>,
+}
+
+/// Take the first `limit` characters of `text`, saying so in the text when it was cut.
+fn bound_chars(text: &str, limit: usize) -> (String, bool) {
+    let taken: String = text.chars().take(limit).collect();
+    if text.chars().count() > limit {
+        (format!("{taken}\n… truncated"), true)
+    } else {
+        (taken, false)
+    }
+}
+
+/// The arguments as the chat reads them: the object they are when the whole text fits the bound,
+/// otherwise the bounded text. A cut call is never shown as an object, so a client that renders
+/// `args` cannot be handed half a command and asked to believe it is one.
+fn args_value(raw: &str) -> (Value, bool) {
+    if raw.trim().is_empty() {
+        return (json!({}), false);
+    }
+    let (text, cut) = bound_chars(raw, TOOL_ARGS_LIMIT);
+    if cut {
+        return (Value::String(text), true);
+    }
+    (
+        serde_json::from_str(raw).unwrap_or(Value::String(raw.to_owned())),
+        false,
+    )
+}
+
 /// The JSON contract of one tool call, followed by the blockquote fallback in comment markers.
 ///
-/// `edits` is the array `diffs::file_diffs` built from the row's excerpts; empty for a call that
-/// changed no file, which leaves the key out rather than assert an empty list. The plain-text
-/// fallback line says the same thing a non-parser can read: the payload's own first line.
+/// Version 2 is a PREVIEW contract: the arguments and the front of the output, each bounded, and
+/// how big each one was whole. `GET /v1/sessions/{model}/tool/{id}` answers the whole of both.
+/// `edits` is the array `diffs::file_diffs` built from the row's excerpts, so a chat card draws
+/// the diff from the fence alone; empty for a call that changed no file, which leaves the key out
+/// rather than assert an empty list. The plain-text fallback line says the same thing a non-parser
+/// can read: the payload's own first line.
 pub fn tool_block(
     call_id: &str,
     name: &str,
@@ -4712,24 +4973,34 @@ pub fn tool_block(
     outcome: &ToolOutcome,
     payload: &str,
     edits: &[Value],
+    facts: &ToolFacts,
 ) -> String {
-    let output: String = payload.chars().take(TOOL_OUTPUT_LIMIT).collect();
-    let output = if payload.chars().count() > TOOL_OUTPUT_LIMIT {
-        format!("{output}\n… truncated")
-    } else {
-        output
-    };
+    let (output, preview_cut) = bound_chars(payload, TOOL_OUTPUT_LIMIT);
+    let (args, args_cut) = args_value(&facts.args);
+    // `full_bytes` is what the daemon measured. Without its finish event this head has only the
+    // row, and the row is all there is.
+    let output_bytes = facts.full_bytes.unwrap_or(payload.len() as u64);
     let mut json = json!({
-        "version": 1,
+        "version": 2,
         "id": call_id,
         "name": name,
         "target": target.trim(),
         "outcome": outcome_word(outcome),
         "summary": tool_summary(payload),
         "output": output,
+        "output_bytes": output_bytes,
+        // The chat is not seeing the whole output: either the bound cut it here, or the row itself
+        // is the seam of a result that went to the spill store.
+        "output_truncated": preview_cut || output_bytes > payload.len() as u64,
+        "args": args,
+        "args_bytes": facts.args.len() as u64,
+        "args_truncated": args_cut,
     });
     if !edits.is_empty() {
         json["edits"] = Value::Array(edits.to_vec());
+    }
+    if let Some(hash) = facts.spill.as_deref().filter(|h| !h.is_empty()) {
+        json["spill"] = json!(hash);
     }
     let fallback = tool_line(name, target, outcome, payload);
     format!("```{TOOL_FENCE}\n{json}\n```\n{FALLBACK_START}\n{fallback}\n{FALLBACK_END}")
@@ -4776,6 +5047,9 @@ fn follow_turn(
     let wait_text = wait.as_ref().map(|(text, _)| text.clone());
     let mut calls: HashMap<String, (String, String)> = HashMap::new();
     let mut finished: HashMap<String, ToolOutcome> = HashMap::new();
+    // What each call's fence needs beyond the row: arguments from the assistant's row, the whole
+    // output's size and spill locator from the finish event.
+    let mut tool_facts: HashMap<String, ToolFacts> = HashMap::new();
     let mut emitted: HashSet<String> = HashSet::new();
     // Every file this turn changed, so the stream can close with the summary the card draws.
     let mut files = diffs::TurnFiles::default();
@@ -4895,9 +5169,16 @@ fn follow_turn(
                         calls.insert(call_id.clone(), (name.clone(), target.clone()));
                     }
                     SessionEvent::ToolFinished {
-                        call_id, outcome, ..
+                        call_id,
+                        outcome,
+                        full_bytes,
+                        spill,
+                        ..
                     } => {
                         finished.insert(call_id.clone(), outcome.clone());
+                        let facts = tool_facts.entry(call_id.clone()).or_default();
+                        facts.full_bytes = Some(*full_bytes);
+                        facts.spill = spill.clone();
                     }
                     SessionEvent::TranscriptAppended { .. }
                     | SessionEvent::TranscriptContent { .. } => {
@@ -4939,11 +5220,21 @@ fn follow_turn(
                                     let contracts =
                                         diffs::file_diffs(edits, &mut diffs::Budget::default());
                                     files.add(&contracts);
+                                    let facts =
+                                        tool_facts.get(call_id).cloned().unwrap_or_default();
                                     let block = tool_block(
-                                        call_id, name, target, outcome, payload, &contracts,
+                                        call_id, name, target, outcome, payload, &contracts, &facts,
                                     );
                                     if !emit_fenced_block(emitter, &block) {
                                         return FollowEnd::ClientGone;
+                                    }
+                                }
+                                // The arguments live here and nowhere else on the wire: the row of
+                                // the call itself carries only a digest of them.
+                                TranscriptItem::Assistant { tool_calls, .. } => {
+                                    for call in tool_calls {
+                                        tool_facts.entry(call.id.clone()).or_default().args =
+                                            call.arguments.clone();
                                     }
                                 }
                                 _ => {}
@@ -4952,24 +5243,25 @@ fn follow_turn(
                     }
                     SessionEvent::TurnFinished { ends_turn, .. } => {
                         if *ends_turn {
-                            flush_tool_lines(emitter, &calls, &finished, &mut emitted);
+                            flush_tool_lines(emitter, &calls, &finished, &tool_facts, &mut emitted);
                             if !emit_files_block(emitter, &files) {
                                 return FollowEnd::ClientGone;
                             }
+
                             return FollowEnd::Ended;
                         }
                         round_text = 0;
                         round_reasoning = 0;
                     }
                     SessionEvent::TurnEnded { .. } => {
-                        flush_tool_lines(emitter, &calls, &finished, &mut emitted);
+                        flush_tool_lines(emitter, &calls, &finished, &tool_facts, &mut emitted);
                         if !emit_files_block(emitter, &files) {
                             return FollowEnd::ClientGone;
                         }
                         return FollowEnd::Ended;
                     }
                     SessionEvent::TurnInterrupted { .. } => {
-                        flush_tool_lines(emitter, &calls, &finished, &mut emitted);
+                        flush_tool_lines(emitter, &calls, &finished, &tool_facts, &mut emitted);
                         // An interrupted turn changed what it changed: the summary says which files
                         // and how far, which is exactly what a stopped turn's reader wants.
                         if !emit_files_block(emitter, &files) {
@@ -5011,6 +5303,7 @@ fn flush_tool_lines(
     emitter: &mut Emitter<'_>,
     calls: &HashMap<String, (String, String)>,
     finished: &HashMap<String, ToolOutcome>,
+    facts: &HashMap<String, ToolFacts>,
     emitted: &mut HashSet<String>,
 ) {
     for (call_id, outcome) in finished {
@@ -5022,7 +5315,16 @@ fn flush_tool_lines(
             if name.is_empty() {
                 continue;
             }
-            let block = tool_block(call_id, &name, &target, outcome, "", &[]);
+            let empty = ToolFacts::default();
+            let block = tool_block(
+                call_id,
+                &name,
+                &target,
+                outcome,
+                "",
+                &[],
+                facts.get(call_id).unwrap_or(&empty),
+            );
             let _ = emit_fenced_block(emitter, &block);
         }
     }
@@ -5916,6 +6218,10 @@ mod tests {
 
     #[test]
     fn a_tool_block_carries_bounded_output_and_keeps_the_blockquote_fallback() {
+        let facts = ToolFacts {
+            args: r#"{"path":"notes.txt"}"#.into(),
+            ..ToolFacts::default()
+        };
         let block = tool_block(
             "call_1",
             "read",
@@ -5923,15 +6229,22 @@ mod tests {
             &ToolOutcome::Ok,
             "412 passed\n",
             &[],
+            &facts,
         );
         let v = fenced(&block, TOOL_FENCE);
-        assert_eq!(v["version"], 1);
+        assert_eq!(v["version"], 2);
         assert_eq!(v["id"], "call_1");
         assert_eq!(v["name"], "read");
         assert_eq!(v["target"], "notes.txt");
         assert_eq!(v["outcome"], "ok");
         assert_eq!(v["summary"], "412 passed");
         assert_eq!(v["output"], "412 passed\n");
+        assert_eq!(v["output_bytes"], 11);
+        assert_eq!(v["output_truncated"], false);
+        assert_eq!(v["args"], json!({ "path": "notes.txt" }));
+        assert_eq!(v["args_bytes"], 20);
+        assert_eq!(v["args_truncated"], false);
+        assert!(v.get("spill").is_none(), "nothing spilled: {v}");
         assert!(
             v.get("edits").is_none(),
             "a call that changed no file carries no edits: {v}"
@@ -5951,6 +6264,7 @@ mod tests {
             },
             &big,
             &[],
+            &ToolFacts::default(),
         );
         let v = fenced(&block, TOOL_FENCE);
         assert_eq!(v["outcome"], "failed");
@@ -5961,6 +6275,62 @@ mod tests {
             &output[output.len().saturating_sub(40)..]
         );
         assert!(output.len() < TOOL_OUTPUT_LIMIT + 40);
+        assert_eq!(v["output_truncated"], true);
+        assert_eq!(v["args"], json!({}), "a call with no arguments says so");
+        assert_eq!(v["args_bytes"], 0);
+    }
+
+    /// P14: the fence is a PREVIEW of a bigger thing. A spilled result names the locator the tool
+    /// route reads, and arguments over the bound travel as text - never as half an object.
+    #[test]
+    fn a_tool_fence_previews_a_spilled_output_and_cut_arguments() {
+        let seam = letibot_transcript::seam::Seam {
+            bytes: 9_000,
+            lines: 200,
+            hash: "0123456789abcdef".into(),
+            offset: 300,
+        };
+        let payload = format!("head\n{}\ntail", seam.render());
+        let block = tool_block(
+            "call_3",
+            "bash",
+            "cargo test --workspace",
+            &ToolOutcome::Ok,
+            &payload,
+            &[],
+            &ToolFacts {
+                args: String::new(),
+                full_bytes: Some(9_060),
+                spill: Some("0123456789abcdef".into()),
+            },
+        );
+        let v = fenced(&block, TOOL_FENCE);
+        assert_eq!(v["spill"], "0123456789abcdef", "{v}");
+        assert_eq!(v["output_bytes"], 9_060, "{v}");
+        assert_eq!(v["output_truncated"], true, "{v}");
+
+        let long = "y".repeat(TOOL_ARGS_LIMIT + 500);
+        let block = tool_block(
+            "call_4",
+            "write",
+            "big.patch",
+            &ToolOutcome::Ok,
+            "ok",
+            &[],
+            &ToolFacts {
+                args: long.clone(),
+                full_bytes: None,
+                spill: None,
+            },
+        );
+        let v = fenced(&block, TOOL_FENCE);
+        assert_eq!(v["args_bytes"], long.len() as u64, "{v}");
+        assert_eq!(v["args_truncated"], true, "{v}");
+        let args = v["args"]
+            .as_str()
+            .expect("a cut call is text, not half an object");
+        assert!(args.ends_with("… truncated"), "{args}");
+        assert!(args.chars().count() <= TOOL_ARGS_LIMIT + 20);
     }
 
     /// A stub HTTP server that answers `codes` in order and counts the hits.

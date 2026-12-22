@@ -1,0 +1,2 @@
+HTTP/1.1 404
+{"error":{"code":"no_call","message":"session `…d-nosuch@testbox` holds no tool call `call_read_elses`"}}

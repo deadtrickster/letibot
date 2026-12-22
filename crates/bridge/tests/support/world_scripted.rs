@@ -10,7 +10,7 @@ use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 
-use letibot_harnessd::config::{Config, ProviderConfig, Seat};
+use letibot_harnessd::config::{Config, ProviderConfig, Seat, SpillStorage};
 use letibot_harnessd::{Daemon, Dialect, Parts, Sessions};
 use letibot_sessionlog::registry::Registry;
 use letibot_tokencore::store::Store;
@@ -281,12 +281,14 @@ pub struct World {
     pub fake: Fake,
     /// The `permission` ruleset the session started with, so a `restart` opens the same one.
     rules: letibot_tools::permission::Ruleset,
+    /// The inline cap this world's daemon spills over, when the test asked for one.
+    spill_inline: Option<usize>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
 impl World {
     pub fn start(tag: &str, script: Vec<Script>) -> World {
-        World::start_with(tag, script, None, Vec::new())
+        World::start_with(tag, script, None, Vec::new(), None)
     }
 
     /// The same, over a session whose `permission` ruleset starts as `rules`. A test whose tool
@@ -297,7 +299,7 @@ impl World {
         script: Vec<Script>,
         rules: letibot_tools::permission::Ruleset,
     ) -> World {
-        World::start_with(tag, script, None, rules)
+        World::start_with(tag, script, None, rules, None)
     }
 
     /// R693: the same, over a store that already holds `seat`'s board: the daemon's first idle
@@ -309,7 +311,15 @@ impl World {
         seat: &str,
         todos: Vec<letibot_tokencore::store::TodoItem>,
     ) -> World {
-        World::start_with(tag, script, Some((seat, todos)), Vec::new())
+        World::start_with(tag, script, Some((seat, todos)), Vec::new(), None)
+    }
+
+    /// The same world with a low inline cap on tool results, so a large output SPILLS: the row
+    /// carries a seam and the whole text goes to the project's spill directory on disk — the
+    /// directory the real daemon's `for_the_daemon` uses — where a reader outside the daemon
+    /// (`read_spill`, the head-api tool route) can find it.
+    pub fn start_with_spill_cap(tag: &str, script: Vec<Script>, inline_bytes: usize) -> World {
+        World::start_with(tag, script, None, Vec::new(), Some(inline_bytes))
     }
 
     fn start_with(
@@ -317,6 +327,7 @@ impl World {
         script: Vec<Script>,
         seat_board: Option<(&str, Vec<letibot_tokencore::store::TodoItem>)>,
         rules: letibot_tools::permission::Ruleset,
+        spill_inline: Option<usize>,
     ) -> World {
         let dir = TempDir::new(tag);
         let root = dir.path().to_path_buf();
@@ -371,20 +382,41 @@ impl World {
                 .expect("the seat's board");
         }
         let registry = Registry::new();
-        let cfg = world_cfg(&worktree, &socket, &store_path, &session, &rules);
+        let cfg = world_cfg(
+            &worktree,
+            &socket,
+            &store_path,
+            &session,
+            &rules,
+            spill_inline,
+        );
         registry
             .create(session.clone(), "", Sessions::wiring(&cfg))
             .expect("a fresh registry takes the session");
         // What is on disk, so `ResumeSession` finds a stored session and `briefs` lists it as
         // stored rather than live - what harnessd's own `cli` sets on a daemon with a store.
-        let cfg = world_cfg(&worktree, &socket, &store_path, &session, &rules);
+        let cfg = world_cfg(
+            &worktree,
+            &socket,
+            &store_path,
+            &session,
+            &rules,
+            spill_inline,
+        );
         if let Some(src) = letibot_harnessd::sessions::StoreSessions::open(&cfg) {
             registry.set_source(src);
         }
         let daemon = Daemon::serve(registry.clone(), &socket).expect("the socket binds");
         letibot_sessionlog::placement::write(&socket, "host").expect("the placement record");
         let worker_registry = registry.clone();
-        let cfg = world_cfg(&worktree, &socket, &store_path, &session, &rules);
+        let cfg = world_cfg(
+            &worktree,
+            &socket,
+            &store_path,
+            &session,
+            &rules,
+            spill_inline,
+        );
         let worker = std::thread::spawn(move || {
             let parts: &'static Parts = Box::leak(Box::new(
                 Parts::load(&cfg).expect("a provider session opens on the byte vocabulary"),
@@ -405,6 +437,7 @@ impl World {
             registry,
             fake,
             rules,
+            spill_inline,
             worker: Some(worker),
         }
     }
@@ -426,6 +459,7 @@ impl World {
             &self.store_path,
             &self.session,
             &self.rules,
+            self.spill_inline,
         );
         registry
             .create(self.session.clone(), "", Sessions::wiring(&cfg))
@@ -461,6 +495,7 @@ fn world_cfg(
     store: &Path,
     session: &str,
     rules: &letibot_tools::permission::Ruleset,
+    spill_inline: Option<usize>,
 ) -> Config {
     let mut cfg = Config::for_this_box(worktree);
     cfg.dialect = Dialect::Qwen;
@@ -481,6 +516,14 @@ fn world_cfg(
     cfg.store = Some(store.to_path_buf());
     cfg.socket = socket.to_path_buf();
     cfg.session_id = session.to_string();
+    // `for_this_box` keeps spills in memory; the daemon a real session runs on spills into the
+    // box's data directory. A test that reads a spill file needs that same directory.
+    if let Some(data) = letibot_paths::data_dir() {
+        cfg.spill_storage = SpillStorage::Dir(data.join(letibot_tools::spill::SPILLS_DIR));
+    }
+    if let Some(bytes) = spill_inline {
+        cfg.spill.bytes = Some(bytes);
+    }
     cfg
 }
 
