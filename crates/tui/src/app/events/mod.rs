@@ -131,6 +131,8 @@ impl App {
             // DAEMON and reaches this head as a `PluginPane`, so the answer a `letibot attach
             // github` asked for is nothing this screen keeps.
             ServerFrame::Github { .. } => Disposition::Control,
+            // The head API's queue read; this head never asks for it.
+            ServerFrame::QueuedPrompts { .. } => Disposition::Control,
             frame @ ServerFrame::Event { .. } => self.on_event_frame(frame),
             frame @ (ServerFrame::TermAttached { .. }
             | ServerFrame::TermStatus { .. }
