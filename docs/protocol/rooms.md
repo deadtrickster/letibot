@@ -1,0 +1,148 @@
+# Rooms
+
+The box's chat, as head-api exposes it. The room coordinator itself is L2 and is documented in
+`docs/room.md`; this file covers what a remote client may see and do, and the one thing a remote
+client must understand before it posts anything: **a line said through head-api is said as the
+operator**.
+
+## The seat
+
+IS. The TUI's room pane reaches the room through its daemon's operator seat. head-api has no daemon
+of its own and the rooms are not one session's, so it opens that same seat itself and speaks with the
+operator's voice (`crates/bridge/src/head_api/rooms.rs:1-10`).
+
+The seat is authenticated by a token, not by a scope: the coordinator mints 32 random bytes at start
+and writes them to `<socket>.token` (mode 0600) beside its socket, and grants `seat: operator` only
+to a `hello` presenting them. The socket is the user's own (0600) and the kernel's peer uid is checked
+at accept (`docs/room.md:585-594`). head-api presents them at `rooms.rs:196-210`
+(`Client::connect_as(socket, Speaker::top_level(OPERATOR), host_key(), Seat::Operator, wake)`).
+
+Consequences, all of them IS:
+
+* A posted line's `author` and `kind` are `operator`, whatever the body says
+  (`docs/remote-control.md:660-666`, `rooms.rs:144-174`).
+* A chat reads exactly what the operator reads: every room the operator seat may read
+  (`rooms.rs:105-113`).
+* No body field can name another author. The room takes author and kind from the connection, never
+  from the request (`docs/room.md:580-583`).
+
+## Routes
+
+IS. All four are behind the owner gate (`head_api.rs:2954-2959`), and all four answer for the **box**,
+not for one session (`docs/remote-control.md:657-660`).
+
+| route | answers | golden |
+|---|---|---|
+| `GET /v1/rooms` | `{"rooms":[{"room","members","last_seq","unread"}]}`; `dm` is not on the list, it is read by name | `rooms-list.json` (`head_api.rs:3076`, `room_row` `rooms.rs:261-268`) |
+| `GET /v1/rooms/{room}/messages?since=&last=&thread=` | `{"messages":[…],"last_seq"}`, oldest first | `rooms-read.json` (`head_api.rs:2969`, `rooms.rs:115-141`) |
+| `POST /v1/rooms/{room}/messages` `{"text","to"?,"thread"?,"kind"?}` | `201 {"seq":<the line's seq>}` | `rooms-post-201.json` (`head_api.rs:2970`, `rooms.rs:144-174`) |
+| `GET /v1/rooms/events` | an SSE stream, one `message` event per line said in the operator's rooms, `data` being one row of the shape above, keepalive every 15 s | `head_api.rs:3538-3563` |
+
+The four keys of a room row are exactly what a badge is drawn from; the room's own `kind` and `label`
+are left out on purpose (`rooms.rs:259-260`).
+
+A message row is the seven facts a line is drawn from (`rooms.rs:270-281`):
+
+```json
+{"seq":412,"ts":1766412345,"author":"cc@letibot","kind":"external","to":null,"thread":null,
+ "text":"the gate is green"}
+```
+
+`kind` here is the **author's seat** (`operator`, `session`, `external`, `harness`; the words are at
+`crates/room/src/chat.rs:368-375`), not the `kind` a post may name: a `fyi` line reads back with
+`kind: "session"` when a session said it (`docs/remote-control.md:677-679`).
+
+### The room id in the path
+
+IS. `{room}` is whatever the room is called: `host`, `dm`, or `project/<key>`. A project room's id
+holds a `/` of its own, so the room is everything standing between `/v1/rooms/` and `/messages`,
+percent-encoded (`project%2Fa156c9c34c8e`) or not (`docs/remote-control.md:673-675`,
+`ROOM_MESSAGES_TAIL` `head_api.rs:210-212`, `room_path` `:3603`).
+
+`<key>` is twelve hex characters of the SHA-256 of the project's canonical root
+(`docs/room.md:527-529`).
+
+### `kind` on a post
+
+IS. The body's `kind` is one of the six named say kinds: `post` (the default), `fyi`, `ask`,
+`blocker`, `decision`, `announce` (`docs/remote-control.md:668-670`, `crates/room/src/wire.rs:147-153`).
+A word none of them names is refused **before a frame is sent**: `400 invalid_kind`, whose sentence
+lists the six (`rooms.rs:27-41`, `head_api.rs:3518`).
+
+## Cursors: reading moves nothing
+
+IS, and it is the property that makes a chat client safe to poll
+(`docs/remote-control.md:689-694`, `rooms.rs:7-10`).
+
+* `GET …/messages` is the room's own `read`, so the operator's inbox cursor stands exactly where the
+  TUI left it and the `unread` counts do not fall because a chat looked.
+* A cursor **defaults to the head**, not to zero: `Chat::cursor` answers `self.cursors.get(id)` or
+  `self.next` (`crates/room/src/chat.rs:2843-2845`), so a principal that has never sent
+  `Request::Ack` reports `unread: 0` whatever the room holds. Only `Ack` moves it, and head-api never
+  sends one - a read must not consume the operator's mail. The practical reading for a client: a
+  fresh API seat sees the room's whole line but no unread badge, and the badge it sees belongs to the
+  `operator` **principal**, which the TUI's own seat shares.
+* The live stream is the one thing that does move it: the coordinator marks what it pushes to a
+  non-session seat as seen, which is what it does to the TUI's seat when the same line is drawn there.
+* A line posted through the API reaches every open stream too, **the poster's own included**: the
+  room never pushes an author their own words back, and every stream here *is* the author
+  (`rooms.rs:166-171`, `docs/remote-control.md:693-694`).
+
+`last` defaults to 200 in the room's own rule, `thread` returns the root and its replies, and
+`before` is a seq for one page back (`docs/room.md:748-750`). head-api passes `since` (default 0),
+`last` and `thread`, and always sends `before: null` (`rooms.rs:118-131`).
+
+## The room's rules are the route's rules
+
+IS. What the room refuses comes back as the room's own code and its own sentence, not head-api's
+paraphrase (`docs/remote-control.md:681-686`, `head_api.rs:3577-3581`, `rooms.rs:56-68`):
+
+| room refusal | status | code |
+|---|---|---|
+| a line over the room's 4000-byte cap | 400 | `chat_too_long` (`fixtures/rooms-post-400-too-long.json`) |
+| a `to` that names nobody, a post the room will not take | 400 | the room's tag (`refusal_code` `rooms.rs:284-291`) |
+| a room no derivation would have written | 404 | `unknown_chat_room` (`fixtures/rooms-read-404.json`) |
+| a project room of another box | 404 | `not_your_room` |
+| no coordinator at the socket | 503 | `room_unreachable`, naming the socket, never an empty list a chat could mistake for a quiet box |
+
+The 404 set is fixed by name in the mapping (`rooms.rs:58-64`). A body that is not a JSON object, or
+has no `text`, is `400 invalid_request` before the room is asked anything (`head_api.rs:3466-3486`).
+
+## L2 underneath, in brief
+
+IS, and only as far as head-api exposes it. Frames are one line of JSON, `Request` and `Response`
+tagged by `type` (`docs/room.md:515-520`). The requests head-api uses are `rooms`,
+`read {room, since, last, thread, before}` and `say {id, room, text, to, thread, refs, attachments,
+kind}` (`rooms.rs:105-174`); `id` is `head-api-<n>`, one per post, so a frame the room replays is
+recognisable (`rooms.rs:150-155`). A repeated `(author, id)` inside a window of 256 requests returns
+the first message and appends nothing (`docs/room.md:770-772`).
+
+`ROOM_PROTOCOL_VERSION` is 17 and the coordinator serves clients from `OLDEST_CLIENT` (11) up
+(`docs/room.md:972-978`). A TUI head reaches the same coordinator through its daemon with
+`ClientFrame::RoomChat {client_request_id, op}`, where `op` is the room `Request` as JSON, answered
+by `ServerFrame::RoomChat {client_request_id, reply}`; `ServerFrame::RoomChatPushed` is the only
+unsolicited chat frame (`docs/room.md:960-966`). head-api does not use that door: it has no daemon,
+so it dials the coordinator directly (`rooms.rs:4-8`).
+
+## PROPOSED
+
+1. **A voice that is not the operator's.** This is the largest gap in the room surface for a
+   multi-account box. Today any token with the owner bit can say a line in the host room and it is
+   authored `operator`, exactly as the TUI's pane does. For a second person, a kid, or a phone app
+   that is not the operator's own, that is not acceptable: it writes under a name the real operator
+   owns. PROPOSED: `rooms:say` is granted only to a token whose principal has a **room identity**, and
+   head-api connects as an `external` seat named for the principal
+   (`docs/room.md:571-576` already defines the `external` seat and its name rules) instead of as
+   `operator`. A token that may only read gets `rooms:read` and no seat at all.
+   `OPEN-QUESTIONS.md` Q2.
+2. **`rooms:read` as a narrower seat.** Reading as the operator sees every project room, including
+   ones a given person was never invited into. PROPOSED: a read seat is scoped the way an `external`
+   is, by the project its `hello` names (`docs/room.md:576-579`), and `GET /v1/rooms` lists what that
+   principal may read rather than what the operator may.
+3. **Attachments and refs on a post.** The room takes `refs` and up to 4 blob `attachments`
+   (`docs/room.md:744-746`, `docs/room.md:805-818`); head-api sends `refs: []` and
+   `attachments: []` (`rooms.rs:157-162`). PROPOSED: a media upload route that mints a blob id, and
+   `refs` on the post body, so a phone app can say a line with a picture in it.
+4. **`who` and `roster`.** The room has a discovery frame (`Request::Who`, room protocol 17,
+   `docs/room.md:972-974`) and a `roster {room}` (`docs/room.md:751`). Neither is exposed. A chat UI
+   cannot show who is in a room, which is the first thing one needs.

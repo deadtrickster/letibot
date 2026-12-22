@@ -1,0 +1,256 @@
+# Conformance
+
+The goldens in `crates/bridge/tests/fixtures/head_api/` are the contract, and this document is the
+proposal that they become runnable by somebody who is not this repository: a phone app, a different
+head-api, a mock of one. PROPOSED unless a line says IS.
+
+The existing mechanism IS, and it is worth naming precisely, because the proposal is a manifest over
+it, not a replacement for it.
+
+## What exists
+
+IS. **106 test cases, 78 `assert_golden` assertions over 77 golden files**
+(`crates/bridge/tests/head_api.rs`; `sessions-403-not-owner.json` is asserted from two places).
+
+Each case:
+
+```rust
+let world = World::start("own", vec![Script::Text("ok".into())]);  // a real daemon, a scripted provider
+let addr = start_server(&world);                                    // head-api, in-process, loopback
+let (status, body) = call(addr, "GET", "/v1/sessions", Some(TOKEN_B), None);
+assert_eq!(status, 403, "{path}: {body}");
+assert_golden(
+    "sessions-403-not-owner.json",
+    &normalise(&reply(status, &body), &volatile(&world)),
+);
+```
+
+Four pieces (`crates/bridge/tests/support/golden.rs`):
+
+| piece | what it does | cite |
+|---|---|---|
+| `reply(status, body)` | `HTTP/1.1 <status>\n<body>\n`. This is why a JSON golden's first line is a status line and not JSON | `golden.rs:140-142`, `fixtures/head_api/README.md` |
+| `pretty(raw)` | a notify push's POST body, pretty-printed, one per `notify-*.json` | `golden.rs:144-151` |
+| `normalise(text, &Volatile)` | replaces every per-run value with a placeholder; fence bodies are masked by fence key, and a fence key the helper does not know is a failure rather than a pass | `golden.rs:75-138`, `:211-223` |
+| `assert_golden(name, text)` | byte compare against `crates/bridge/tests/fixtures/head_api/<name>`; `UPDATE_FIXTURES=1` writes it instead. A miss prints both and names the second thing to do: teach the LibreChat staging mock the diff | `golden.rs:155-173` |
+
+The `Volatile` struct has exactly three fields - the session id, the display title, the workspace
+path - because those are the only three facts that differ per run (`golden.rs:16-26`). Everything
+else is masked by rule, not by value.
+
+The placeholder grammar IS, and a client must read these as wildcards, not as data
+(`golden.rs:29-70`, `fixtures/head_api/README.md`):
+
+| placeholder | is |
+|---|---|
+| `<session>` | the session's 19-digit id |
+| `<model>` | the `name@box` a completion was addressed by, and every alias of it |
+| `<model_id>`, `<llm>` | a session row's model id / its `llm` (a box default differs per box) |
+| `<title>` | the display title, when the case masks it |
+| `<id>`, `<created>`, `<created_ms>`, `<last_activity_ms>` | what the response keeps after `chatcmpl-`, and the three clocks |
+| `<deadline_ms>` | a value card's deadline: a now plus the helper's wait |
+| `<req_id>` | a request id; `q-`, `adj-`, `secret-`, `relay-ask:`, `seat-ask:` keep their **prefix** and the rest is the placeholder. A mode confirmation's id is `<head>:<request>` and both halves are one connection's own counting, so the whole id is the placeholder (`id_placeholder` `golden.rs:181-195`) |
+| `<tool_call_id>` | the call id in a tool fence and in the delta that carries it |
+| `<unix_ms>`, `<hh:mm:ss>` | an epoch-ms and a wall clock, anywhere |
+| `<media_id>`, `<sha256>`, `<media_path>`, `<media_bytes>`, `<mime>`, `<stream>`, `<bytes>` | a media id, its digest, the path it came from, its size, the MIME and codec string, the container's stream number, its byte count |
+| `<file_path>`, `<file_sha>`, `<file_bytes>` | a `letibot-files` fence's path, content hash and size |
+| `<name>@testbox` | the host is fixed to `testbox`, so a model id in a golden always ends `@testbox` (`HOST` `head_api.rs:43`) |
+
+The two tokens the suite uses are literal constants, one with the owner marker and one without
+(`head_api.rs:44-45`, `:78`):
+
+```text
+alice  tok-alice-not-a-real-one   2026-12-21 owner
+phone  tok-phone-not-a-real-one
+```
+
+So **every golden was captured with one of exactly two identities**: `TOKEN_A` (owner) and `TOKEN_B`
+(not owner). That is the whole identity matrix today, and a conformance suite that wants to test
+scopes needs a third row per scope set.
+
+A `.sse` golden is the SSE body as served, `data: <compact JSON>` per event and a blank line after,
+normalised; the helper parses those lines back into chunks to assert against
+(`fixtures/head_api/README.md`, `sse_chunks` `head_api.rs:205`, `sse_events` `:6355`).
+
+Regenerate IS, and it is one command (`fixtures/head_api/README.md`):
+
+```console
+UPDATE_FIXTURES=1 cargo test -p letibot-bridge --test head_api
+```
+
+## PROPOSED 1. A manifest beside the goldens
+
+The goldens say what a response looks like. They do not say, in the file, what request produced it or
+under which identity - that lives in the Rust, which a non-Rust client cannot read. PROPOSED: one
+`crates/bridge/tests/fixtures/head_api/manifest.jsonl`, one line per golden, generated by the test
+harness and checked in, so a client can be tested against the same table:
+
+```json
+{"id":"sessions-403-not-owner","golden":"sessions-403-not-owner.json",
+ "method":"GET","path":"/v1/sessions","identity":"non_owner",
+ "expect":{"status":403,"code":"not_owner"},"tags":["auth","sessions"],"min_head":66}
+```
+
+| field | is |
+|---|---|
+| `id` | a slug, the same one a client's report should name |
+| `golden` | the file, relative to the fixture directory |
+| `method`, `path`, `query` | the request, with `path` **unaliased**: `/v1/sessions/{id}/interrupt` with `{id}` left as the placeholder, so a client that only knows aliases can still match it |
+| `body` | the request body, when there is one, already normalised |
+| `identity` | `owner`, `non_owner`, `anonymous`, `operator_secret`, `notify_target`, or (with scopes) a scope set name |
+| `setup` | what the world looked like: `exposed`, `mode`, `pending_card`, `media_in_store`, `room_message_count`, as named keys |
+| `expect` | `status`, and `code` when the body has one, and `fences` naming the fence tags the body must contain |
+| `tags` | `auth`, `sessions`, `chat`, `stream`, `cards`, `rooms`, `media`, `board`, `queue`, `verbs`, `notify`, `errors` |
+| `min_head` | the oldest head protocol version this case is valid for; today that is `66` for all of them (`crates/sessionlog/src/compat.rs:176`), and it exists so a case can be added with `min_head: 94` without breaking a client pinned to 93 |
+| `proposed` | `true` for a case that describes a PROPOSED behaviour no build implements yet, so a runner reports it as `SKIP`, never `FAIL` |
+
+The manifest is **generated, never hand-written**: a case that asserts a golden emits its own line. A
+hand-written manifest drifts from the goldens on the first `UPDATE_FIXTURES=1` run, and then the
+suite tests nothing.
+
+## PROPOSED 2. Three runners over one manifest
+
+**Server runner (Rust, exists today).** `UPDATE_FIXTURES=1` off, this is the server's conformance
+gate: the real head-api answers, and the golden is the expected answer. Extend it to read the
+manifest, so a case whose golden exists but whose manifest line does not is a failure - that is how
+the manifest stays honest.
+
+**Client runner.** A black-box replay: for each manifest line, send the request against a live
+head-api (or a mock of one) and assert the parse. It asserts three things, in this order, because a
+client that fails the first cannot be trusted on the third:
+
+1. **Transport**: the status, and for a `.sse` case that the stream is `text/event-stream` with
+   `data:` lines and blank separators, and that a normalised event stream matches the golden's lines.
+2. **Shape**: every key the golden has is present with the same JSON type, and no key the golden
+   lacks is required. Extra keys the client does not know are **not** a failure - this is the rule
+   that lets a 93 client pass against a 94 server.
+3. **Values**: the placeholders match (`<session>` matches `\d{19}`; `<media_id>` matches
+   `[0-9a-f]{24}`; `<req_id>` matches the prefix plus anything), and every literal value in the
+   golden matches exactly.
+
+A runner is allowed to fail at level 1 and stop: a level-3 mismatch reported on top of a broken
+stream is noise.
+
+**Mock runner.** The LibreChat staging mock (`e2e/staging/mock/fixtures/head_api/*.json` in the fork)
+serves these goldens. The fork's captures are raw HTTP, first line `HTTP/1.1 <status>`, second line
+the body - the same shape `reply()` writes, which is why the goldens drop straight in. PROPOSED: one
+command that copies the goldens into the mock's fixture directory and fails if a golden has no mock
+case, because today the pairing is manual and the `assert_golden` failure message is the only thing
+reminding anyone (`golden.rs:168-170`).
+
+## PROPOSED 3. Coverage rules
+
+The suite is thin in three places. PROPOSED rules so it cannot get thinner:
+
+1. **Every documented route has at least one golden per refusal it can produce.** Measured on this
+   tree: a mechanical scan of the `api_error(…)` and `openai_error_code(…)` call sites finds **28
+   codes, of which 10 are named in a golden and 18 are not**:
+
+   | code | status | cite |
+   |---|---|---|
+   | `no_line`, `no_title`, `unknown_verb` | 400 | `head_api.rs:5036`, `:5063`, `:5048` (the verb route) |
+   | `no_content`, `bad_status` | 400 | `head_api.rs:6598`, `:6602` (the board route) |
+   | `bad_when` | 400 | `head_api.rs:5404` |
+   | `invalid_kind` | 400 | `head_api.rs:3518` |
+   | `invalid_model` | 400 | `head_api.rs:3626` |
+   | `invalid_query` | 400 | `head_api.rs:3446` |
+   | `invalid_request` | 400 | `head_api.rs:3468` |
+   | `unknown_delivery` | 400 | `head_api.rs:5769` |
+   | `unknown_mode` | 400 | `head_api.rs:5519` |
+   | `refused` | 409 | `head_api.rs:5545` - mode consent: `mode-202-consent.json` pins the *ask*, not the refusal |
+   | `no_session` | 404 | `head_api.rs:5972` |
+   | `store_unreadable` | 500 | `head_api.rs:3428` |
+   | `no_daemon` | 502 | `head_api.rs:5978` |
+   | `daemon_too_old` | 502 | `head_api.rs:3839` |
+   | `wake_failed` | 502 | `head_api.rs:3666` |
+
+   The other refusal families **are** covered, and it is worth naming them so the gap is not
+   overstated: media has `media-403-outside.json`, `media-404-no-media.json`,
+   `media-413-too-large.json`; the rooms have `rooms-read-404.json`
+   (`unknown_chat_room`) and `rooms-post-400-too-long.json`; the session routes have
+   `sessions-403-not-owner.json`, `sessions-start-400-host.json`, `sessions-start-400-folder.json`,
+   `sessions-wake-404.json`, `interrupt-404.json`, `queue-withdraw-404.json`,
+   `child-transcript-404.json`, `tool-404-no-call.json`, `model-400.json`,
+   `verb-400-not-allowed.json`, `todos-patch-403-not-yours.json`, `cards-answer-409-stale.json`.
+   The 5xx codes are the ones a test has to arrange a broken world for, which is why they are thin.
+   Separately: **the five `/v1/operator/*` routes and the whole pairing flow have no goldens at all**.
+   A route with no golden for a code has no contract for it, and `errors.md` is then describing the
+   code from the source alone.
+2. **Every fence tag has a golden, and every fence key the normaliser must mask is listed.** IS: an
+   unrecognised fence key inside a known fence tag is a failure, not a pass
+   (`golden.rs:122-135`). PROPOSED the same rule in reverse for the client runner: a fence tag in a
+   response that no golden of that route contains is reported as `UNKNOWN_FENCE`, which is how a
+   client learns a new fence exists without a spec change.
+3. **Every error code in `errors.md` appears in at least one golden.** A generated check: walk the
+   `api_error` / `openai_error` / `PairError` / `RoomError` call sites for their code strings, and
+   fail on a code with no golden naming it. Today that list is not empty, and it is exactly the list
+   in rule 1.
+
+## PROPOSED 4. The identity matrix
+
+Today's matrix is two tokens. PROPOSED a named identity per row, so a scope grant is testable:
+
+| identity | is | today |
+|---|---|---|
+| `owner` | a token file line with `owner` | `TOKEN_A` |
+| `non_owner` | a line without it | `TOKEN_B` |
+| `anonymous` | no `Authorization` header | exercised (401s) but not asserted as goldens |
+| `operator_secret` | the `head-api.json` secret on `/v1/operator/*` | exercised, no goldens |
+| `notify_target` | the mock's side of the push | 4 goldens (`notify-*.json`) |
+| `scope:<set>` | PROPOSED: one identity per scope set from `auth.md` | does not exist |
+
+PROPOSED: the pairing flow gets goldens too. It has none today - `POST /v1/pair/start`, `/poll`,
+`/cancel`, `/operator/pair/lookup`, `/approve`, `/deny`, `/links`, `/revoke` have no fixtures at all,
+and pairing is the one flow where a wire-format mistake bricks a client's first contact. The codes
+are random, so the golden must mask `device_secret` (32 bytes hex), `code` (`XXX-XXX`) and the
+minted token; PROPOSED the placeholders `<device_code>`, `<user_code>` and `<access_token>`, and the
+rule that a masked field must be asserted for **shape** (`[A-Z2-9]{6}`, `[0-9a-f]{64}`) so masking
+does not mean not-testing.
+
+## PROPOSED 5. What a conformance report says
+
+A client or server that runs this suite publishes:
+
+```text
+letibot-protocol: 93            # PROTOCOL_VERSION it speaks
+letibot-build: 0.9.4-g1a2b3c    # a build string
+oldest_head: 66
+cases: 77  pass: 74  fail: 1  skip: 2
+  FAIL rooms-read-404.json      # level 2: body is flat {"error":…}, expected {"error":{"code":…}}
+  SKIP auth-introspect.json     # proposed
+  SKIP rooms-who.json           # proposed
+```
+
+Three rules about the report:
+
+* a **`proposed: true` case never fails a build**. It is reported `SKIP` on a build that does not
+  implement it. Otherwise the suite would be red by construction, and a red suite is ignored.
+* a **level-2 (shape) failure is a protocol break**, not a test failure. It is what the `403` shape
+  divergence in `errors.md` would have been caught by, and it is the only class of failure that
+  should block a landing.
+* a **level-3 (value) failure on a literal** means the server changed an answer a client depends on.
+  That is the golden's whole purpose, and the existing failure message already points at the second
+  half of the job: teach the LibreChat staging mock the diff (`golden.rs:168-170`).
+
+## PROPOSED 6. L1 has no conformance suite, and that is a gap
+
+The goldens cover L3 only. The NDJSON frame protocol (L1) has unit tests per frame in
+`crates/sessionlog/src/protocol.rs` and a compatibility floor test for each version
+(`crates/sessionlog/src/compat.rs`), but no fixture directory of frame pairs. PROPOSED, for whoever
+writes a non-Rust head: `crates/sessionlog/tests/fixtures/frames/` with one file per
+`ClientFrame`/`ServerFrame` variant - the JSON as on the wire, plus the version it appeared in from
+the `*_SINCE` constants (`protocol.rs:21-113`) - and the same `assert_golden` mechanism over them.
+Without it, a third-party head has to read Rust enums to build one.
+
+## How to run what exists today
+
+```console
+cargo test -p letibot-bridge --test head_api           # the 106 cases, goldens pinned
+UPDATE_FIXTURES=1 cargo test -p letibot-bridge --test head_api   # rewrite the goldens
+```
+
+IS, and it is the reason the goldens can be trusted: each case starts a **real** daemon on a loopback
+socket with a scripted provider, opens the session through the store and sets `remote_control`
+(`expose` `head_api.rs:112-131`), and drives head-api as a client over TCP
+(`request`/`call` `head_api.rs:142-204`). Nothing is stubbed between the two halves, so a golden
+mismatch means head-api really answers differently now.
