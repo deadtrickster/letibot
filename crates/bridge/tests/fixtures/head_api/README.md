@@ -95,6 +95,18 @@ Rules the set pins:
   call id the session does not hold is `404` `no_call` (another session's call id is not this one's
   to hand out), a model no exposed session answers to is `404` `no_session`, and a daemon that will
   not answer the read is `502` `no_daemon`.
+- A chat message names its lane: `"delivery": "steer"` joins the running turn at its next step
+  boundary, `"queue"` - the default, and what an absent field means - waits behind it. A word
+  outside the two is `400` `unknown_delivery` and sends nothing; `delivery` on a follow completion
+  is `400` `delivery_needs_prompt`. A steer that joined a turn opens its stream with one
+  `letibot-delivery` fence naming that turn; a steer on an idle session joined nothing, so it
+  writes no fence and reads as a plain completion.
+- `GET /v1/sessions/{model}/queue` is owner-only like the lists: the prompts waiting for their
+  turn, in order, each `{"id","text_preview","ts"}` - the preview one folded line inside 120
+  characters. A row whose turn started is not in the list. `DELETE /v1/sessions/{model}/queue/{id}`
+  takes that row back: `200 {"withdrawn":"<id>"}` while it waits, `404` `not_queued` when its turn
+  started, it was taken back, or it was never queued here. A withdrawn row never reaches the
+  model; the completion that queued it closes on its first-token patience without an answer.
 
 ## Files
 
@@ -150,6 +162,10 @@ Rules the set pins:
 | `completion-trouble.sse` | a completion with a provider stall published while it ran: the fence sits between two text deltas on its own paragraph; `finish_reason: "stop"` and `[DONE]` still close it. |
 | `tool-missing-spill-200.json` | `GET /v1/sessions/{model}/tool/{call_id}` on a call whose output spilled and whose spill file is gone: `full: false`, `spill` named, `output_bytes` the size the seam gives, and `output` what the row keeps. |
 | `tool-404-no-call.json` | the same route with a call id the session does not hold: `404` `no_call`, and it never says what the call held. |
+| `completion-steer.sse` | `POST /v1/chat/completions` with `"delivery": "steer"` while a turn runs: the stream opens with one `letibot-delivery` fence naming the turn it joined (`finish_reason: "stop"`, `[DONE]` close it when that turn ends). |
+| `queue-list-200.json` | `GET /v1/sessions/{model}/queue` with one prompt waiting behind the running turn: its row id, one-line preview and `ts`. |
+| `queue-withdraw-200.json` | `DELETE /v1/sessions/{model}/queue/{id}` on a row that is still waiting: `{"withdrawn":"<queue_id>"}`, and the row never reaches the model. |
+| `queue-withdraw-404.json` | the same DELETE after the row's turn started: `404` `not_queued`, the daemon's own sentence. |
 
 ## Formats
 
@@ -175,8 +191,10 @@ Rules the set pins:
 | `<deadline_ms>` | a value card's `deadline_ms`: when the program waiting on the value gives up |
 | `<llm>` | a session row's `llm`: its provider choice, else its model id - a session started on the box default carries that default, which differs between boxes |
 | `q-<req_id>`, `adj-<req_id>`, `relay-ask:<req_id>`, `seat-ask:<req_id>`, `secret-<req_id>` | a card's id: a question's number is a sequence over the whole daemon, a relay's hash is its ask's, a value ask's number is per session |
-| `<turn_id>` | the turn an interrupt stopped: the daemon's id for it |
+| `<turn_id>` | the turn an interrupt stopped, or a steer's fence names: the daemon's id for it |
 | `<since_ms>` | how long a `letibot-notice` has been standing, in the fence and in a `status` body - a timer, never the same twice |
+| `<queue_id>` | a queued prompt's row id `h<head>-<n>`: the head's counter over this session's prompts, in the list, in `withdrawn`, and in the take-back's refusal sentence |
+| `<ts>` | a queue row's `ts`: the millisecond it joined the queue |
 
 ## Regenerate
 

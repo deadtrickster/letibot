@@ -48,6 +48,10 @@ pub const TURN_ID: &str = "<turn_id>";
 /// How long a provider notice has been standing: the transport lag in a stream's delta, the
 /// standing time in a status read. Never the same byte twice.
 pub const SINCE_MS: &str = "<since_ms>";
+/// A queued prompt's row id: `h<head>-<n>`, the head's counter over this session's prompts.
+pub const QUEUE_ID: &str = "<queue_id>";
+/// The moment a prompt joined the queue, in milliseconds.
+pub const TS: &str = "<ts>";
 
 fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(DIR)
@@ -71,6 +75,18 @@ pub fn normalise(text: &str, v: &Volatile) -> String {
         s = map_json_string(&s, key, id_placeholder);
     }
     s = map_json_string(&s, "turn_id", |_| Some(TURN_ID.to_string()));
+    // A fence inside a streamed message's text is JSON-escaped, so the delivery fence (P5)
+    // spells its turn `\"turn_id\":\"…\"`; the same placeholder covers both spellings.
+    s = map_escaped_json_string(&s, "turn_id", |_| Some(TURN_ID.to_string()));
+    // A queue row answers to `h<head>-<n>`; nothing else in the set does, so the mask cannot
+    // touch a `chatcmpl-…` id, a session id or a tool call id. Row ids also appear inside a
+    // refusal's sentence, where the word shape carries them instead of a key.
+    s = map_json_string(&s, "id", |v| is_row_id(v).then(|| QUEUE_ID.to_string()));
+    s = map_json_string(&s, "withdrawn", |v| {
+        is_row_id(v).then(|| QUEUE_ID.to_string())
+    });
+    s = map_json_string(&s, "message", mask_row_ids);
+    s = mask_runs(&s, "\"ts\":", |c| c.is_ascii_digit(), TS);
     s = mask_runs(&s, "\"chatcmpl-", |c| c.is_ascii_hexdigit(), ID);
     s = mask_runs(&s, "\"created\":", |c| c.is_ascii_digit(), CREATED);
     s = mask_runs(&s, "\"created_ms\":", |c| c.is_ascii_digit(), CREATED_MS);
@@ -200,6 +216,84 @@ fn mask_runs(text: &str, prefix: &str, is: impl Fn(char) -> bool, placeholder: &
         }
         out.push_str(placeholder);
         rest = &rest[run..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The shape of a queued prompt's row id: `h<head>-<n>`, the head's counter over the session's
+/// prompts. Nothing else head-api answers with takes this shape.
+fn is_row_id(v: &str) -> bool {
+    let Some((head, n)) = v.split_once('-') else {
+        return false;
+    };
+    let Some(head) = head.strip_prefix('h') else {
+        return false;
+    };
+    !head.is_empty()
+        && head.chars().all(|c| c.is_ascii_digit())
+        && !n.is_empty()
+        && n.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Every `h<head>-<n>` word inside a sentence becomes [`QUEUE_ID`]: the named take-back says NO
+/// with the row id in its prose, and a golden may not pin a per-run head counter.
+fn mask_row_ids(value: &str) -> Option<String> {
+    fn digits(s: &str) -> &str {
+        let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
+        &s[..end]
+    }
+    fn word_end(s: &str) -> bool {
+        s.chars()
+            .next()
+            .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '-'))
+    }
+    let mut out = String::with_capacity(value.len());
+    let mut replaced = false;
+    let mut rest = value;
+    while let Some(at) = rest.find('h') {
+        // Word-bounded on both sides, so `chatcmpl-…`, `h…` inside a longer word, and model
+        // ids pass through untouched.
+        let before_ok = at == 0 || {
+            let c = rest.as_bytes()[at - 1];
+            !(c.is_ascii_alphanumeric() || c == b'-')
+        };
+        let tail = &rest[at + 1..];
+        let head = digits(tail);
+        let after = &tail[head.len()..];
+        let n = digits(after.strip_prefix('-').unwrap_or(""));
+        if before_ok && !head.is_empty() && !n.is_empty() && word_end(&after[n.len() + 1..]) {
+            out.push_str(&rest[..at]);
+            out.push_str(QUEUE_ID);
+            rest = &after[n.len() + 1..];
+            replaced = true;
+        } else {
+            out.push_str(&rest[..=at]);
+            rest = &rest[at + 1..];
+        }
+    }
+    out.push_str(rest);
+    replaced.then_some(out)
+}
+
+/// Like [`map_json_string`], for a key inside a JSON string that itself carries JSON: a fence a
+/// completion streams spells its keys `\"key\":\"value\"`.
+fn map_escaped_json_string(text: &str, key: &str, to: impl Fn(&str) -> Option<String>) -> String {
+    let needle = format!("\\\"{key}\\\":\\\"");
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(&needle) {
+        let open = at + needle.len();
+        let Some(close) = rest[open..].find("\\\"") else {
+            break;
+        };
+        let value = &rest[open..open + close];
+        out.push_str(&rest[..open]);
+        match to(value) {
+            Some(new) => out.push_str(&new),
+            None => out.push_str(value),
+        }
+        rest = &rest[open + close..];
     }
     out.push_str(rest);
     out

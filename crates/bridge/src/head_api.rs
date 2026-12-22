@@ -106,8 +106,8 @@ use letibot_sessionlog::event::{
     Decider, DecisionOption, Envelope, OptionKind, SessionEvent, SubagentAsk,
 };
 use letibot_sessionlog::protocol::{
-    Ack, Caps, FEATURE_QUEUE_PROMPT, PeekShape, PromptDelivery, REJECT_HELD_ELSEWHERE,
-    REJECT_NOT_IN_STORE, ServerFrame,
+    Ack, Caps, FEATURE_QUEUE_PROMPT, PeekShape, PromptDelivery, QUEUE_READ_SINCE,
+    REJECT_HELD_ELSEWHERE, REJECT_NOT_IN_STORE, ServerFrame,
 };
 use letibot_sessionlog::question::QuestionAnswer;
 use letibot_sessionlog::registry::SessionBrief;
@@ -137,6 +137,13 @@ pub const SESSION_VERB_TAIL: &str = "verb";
 /// The two status routes, each `PATH_SESSIONS/<model id>/` + this tail.
 pub const SESSION_STATUS_TAIL: &str = "status";
 pub const SESSION_MODES_TAIL: &str = "modes";
+/// The queue read, `PATH_SESSIONS/<model id>/queue`, and the named take-back one segment
+/// deeper: `PATH_SESSIONS/<model id>/queue/<row id>`.
+pub const SESSION_QUEUE_TAIL: &str = "queue";
+/// The fence a steered delivery is announced in, one line at the top of the completion. A
+/// chat that knows the tag draws where the prompt went; one that does not sees a fenced json
+/// block and ignores it, the same contract the notice fences keep.
+pub const DELIVERY_FENCE: &str = "letibot-delivery";
 
 pub mod notices;
 pub mod pair;
@@ -200,6 +207,10 @@ pub const FIRST_TOKEN_PATIENCE: Duration = Duration::from_secs(120);
 pub const STOP_PATIENCE: Duration = Duration::from_secs(60);
 /// How long the verb route waits for the daemon's reply to a line before it says so.
 pub const VERB_PATIENCE: Duration = Duration::from_secs(30);
+/// How long the queue routes wait for the daemon's answer. Both are reads the daemon answers
+/// on the spot - a queue read off its own lock, a take-back at submit - so this bounds a
+/// wedged daemon, not a person's pause.
+pub const QUEUE_PATIENCE: Duration = Duration::from_secs(5);
 
 /// One bearer token and the label that names its source.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -811,6 +822,9 @@ struct Live {
     turn_in_flight: bool,
     /// The turn running as of the attach, by the daemon's id for it: what an interrupt stops.
     running: Option<String>,
+    /// The daemon's own protocol version, read off its `Hello`: the door the queue routes
+    /// check before asking it anything they cannot ask of an older daemon (93).
+    proto: u32,
     detached: bool,
 }
 
@@ -840,7 +854,12 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
     };
     let (client, hello, reader) = HeadClient::attach(socket, session, 0, HEAD_KIND, identity, caps)
         .map_err(|e| format!("could not attach to {session}: {e}"))?;
-    let ServerFrame::Hello { snapshot, .. } = hello else {
+    let ServerFrame::Hello {
+        snapshot,
+        protocol_version,
+        ..
+    } = hello
+    else {
         return Err(format!(
             "attach to {session} answered {hello:?}, not a Hello"
         ));
@@ -869,6 +888,7 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
         secrets,
         turn_in_flight,
         running,
+        proto: protocol_version,
         detached: false,
     })
 }
@@ -2591,13 +2611,22 @@ fn handle(stream: &mut TcpStream, server: &Server) {
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
-    // The two read-only session routes sit beside the verbs menu, behind the same owner gate as
-    // every other path under `/v1/sessions/`: what a session is doing right now, and where it
-    // stands on the ladder a chat shows as three points.
+    // The read-only session routes sit beside the verbs menu, behind the same owner gate as
+    // every other path under `/v1/sessions/`: what a session is doing right now, where it
+    // stands on the ladder a chat shows as three points, and what its queue is holding.
     if let Some((model, tail)) = session_action_path(path) {
         return match (req.method.as_str(), tail) {
             ("GET", SESSION_STATUS_TAIL) => status_route(stream, server, model),
             ("GET", SESSION_MODES_TAIL) => modes_route(stream, server, model),
+            ("GET", SESSION_QUEUE_TAIL) => queue_route(stream, server, model),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
+    }
+    // `/v1/sessions/<model>/queue/<row id>`: the named take-back. Deeper than the read, so it
+    // is its own shape; the owner gate above already covers it.
+    if let Some((model, id)) = session_queue_id_path(path) {
+        return match req.method.as_str() {
+            "DELETE" => queue_withdraw_route(stream, server, model, id),
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
@@ -3187,6 +3216,251 @@ fn modes_route(stream: &mut TcpStream, server: &Server, model: &str) {
     );
 }
 
+/// `GET /v1/sessions/{model}/queue`: the prompts waiting for their turn on that session, in
+/// the order they will run. The daemon owns the queue; this route reads it and steps aside.
+/// A row whose turn has started is not in the list - the queue is what has not started.
+fn queue_route(stream: &mut TcpStream, server: &Server, model: &str) {
+    let row = match addressed(server, model) {
+        Ok(r) => r,
+        Err((status, why)) => return openai_error(stream, status, &why),
+    };
+    let identity = format!("{IDENTITY_PREFIX}:queue");
+    let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
+        Ok(l) => l,
+        Err(why) => return openai_error(stream, 502, &why),
+    };
+    if live.proto < QUEUE_READ_SINCE {
+        live.detach();
+        return api_error(
+            stream,
+            502,
+            "daemon_too_old",
+            "the daemon holding this session does not answer queue reads: it speaks a protocol \
+             below 93; restart it to read the queue",
+        );
+    }
+    if let Err(e) = live.client.list_queued_prompts() {
+        live.detach();
+        return openai_error(
+            stream,
+            502,
+            &format!("could not ask the daemon for its queue: {e}"),
+        );
+    }
+    let queued = match wait_frame(&mut live, QUEUE_PATIENCE, |f| {
+        matches!(f, ServerFrame::QueuedPrompts { .. })
+    }) {
+        Waited::Frame(frame) => match *frame {
+            ServerFrame::QueuedPrompts { queued, .. } => queued,
+            other => {
+                live.detach();
+                return openai_error(
+                    stream,
+                    502,
+                    &format!("the daemon answered {other:?}, not a queue"),
+                );
+            }
+        },
+        Waited::Byed(why) => {
+            live.detach();
+            return openai_error(stream, 502, &format!("the daemon closed the read: {why}"));
+        }
+        Waited::TimedOut => {
+            live.detach();
+            return openai_error(
+                stream,
+                502,
+                &format!(
+                    "the daemon did not answer the queue read within {QUEUE_PATIENCE:?}; the \
+                     read was sent once and nothing was invented"
+                ),
+            );
+        }
+    };
+    live.detach();
+    let rows: Vec<Value> = queued
+        .iter()
+        .map(|q| {
+            json!({
+                "id": q.id,
+                "text_preview": text_preview(&q.text),
+                "ts": q.enqueued_ms,
+            })
+        })
+        .collect();
+    crate::browser::http::json(stream, 200, None, &json!({ "queued": rows }));
+}
+
+/// `DELETE /v1/sessions/{model}/queue/{id}`: take one named row back before its turn. The
+/// daemon answers in its own frame - the row came off, or it had already started - and this
+/// route only translates: `200` with the id, `404` with the daemon's reason.
+fn queue_withdraw_route(stream: &mut TcpStream, server: &Server, model: &str, id: &str) {
+    let row = match addressed(server, model) {
+        Ok(r) => r,
+        Err((status, why)) => return openai_error(stream, status, &why),
+    };
+    let identity = format!("{IDENTITY_PREFIX}:queue");
+    let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
+        Ok(l) => l,
+        Err(why) => return openai_error(stream, 502, &why),
+    };
+    if live.proto < QUEUE_READ_SINCE {
+        live.detach();
+        return api_error(
+            stream,
+            502,
+            "daemon_too_old",
+            "the daemon holding this session does not read named take-backs: it speaks a \
+             protocol below 93; restart it to empty the queue",
+        );
+    }
+    let mine = match live.client.withdraw_prompt(0, id) {
+        Ok(m) => m,
+        Err(e) => {
+            live.detach();
+            return openai_error(
+                stream,
+                502,
+                &format!("could not send the take-back of `{id}`: {e}"),
+            );
+        }
+    };
+    match wait_frame(&mut live, QUEUE_PATIENCE, |f| match f {
+        ServerFrame::Accepted {
+            client_request_id, ..
+        } => *client_request_id == mine,
+        ServerFrame::Rejected {
+            client_request_id, ..
+        } => *client_request_id == mine,
+        _ => false,
+    }) {
+        Waited::Frame(frame) => match *frame {
+            ServerFrame::Accepted { .. } => {
+                live.detach();
+                crate::browser::http::json(stream, 200, None, &json!({ "withdrawn": id }));
+            }
+            ServerFrame::Rejected { reason, .. } => {
+                live.detach();
+                api_error(stream, 404, "not_queued", &reason);
+            }
+            other => {
+                live.detach();
+                openai_error(
+                    stream,
+                    502,
+                    &format!("the daemon answered {other:?}, not a verdict on the take-back"),
+                );
+            }
+        },
+        Waited::Byed(why) => {
+            live.detach();
+            openai_error(
+                stream,
+                502,
+                &format!("the daemon closed the take-back: {why}"),
+            );
+        }
+        Waited::TimedOut => {
+            live.detach();
+            openai_error(
+                stream,
+                502,
+                &format!(
+                    "the daemon did not answer the take-back of `{id}` within \
+                     {QUEUE_PATIENCE:?}; it was sent once and the row may still be queued"
+                ),
+            );
+        }
+    }
+}
+
+/// How a queue route's wait ended: the frame it asked for, the daemon's goodbye, or patience.
+/// The frame is boxed: `ServerFrame` is far larger than the two other variants.
+enum Waited {
+    Frame(Box<ServerFrame>),
+    Byed(String),
+    TimedOut,
+}
+
+/// Wait for one frame the queue routes asked for, acking and skipping everything else: the
+/// same bounded read `daemon_verb` keeps, with the wanted frame named instead of a verdict.
+fn wait_frame(live: &mut Live, within: Duration, want: impl Fn(&ServerFrame) -> bool) -> Waited {
+    let deadline = Instant::now() + within;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Waited::TimedOut;
+        }
+        match live.rx.recv_timeout(left.min(HEARTBEAT)) {
+            Ok(Inbound::Frame(f)) => {
+                if let ServerFrame::Event(env) = &f {
+                    let _ = live.client.ack(Ack {
+                        seq: env.seq,
+                        rendered: 1,
+                        filtered: 0,
+                    });
+                    continue;
+                }
+                if let ServerFrame::Bye { reason } = &f {
+                    return Waited::Byed(reason.clone());
+                }
+                if want(&f) {
+                    return Waited::Frame(Box::new(f));
+                }
+            }
+            Ok(Inbound::Unreadable(_)) => continue,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => {
+                return Waited::Byed("the head's event feed stopped".into());
+            }
+        }
+    }
+}
+
+/// The queue list's `text_preview`: the prompt on one line, at most 120 characters. Lines are
+/// folded and runs of whitespace collapsed, and a long prompt is cut inside the bound and ends
+/// in the ellipsis, so the field never runs past the width a chat reserves for one row.
+fn text_preview(text: &str) -> String {
+    let one = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() <= 120 {
+        return one;
+    }
+    let mut cut: String = one.chars().take(119).collect();
+    cut.push('…');
+    cut
+}
+
+/// The lane a chat message asked for: `"steer"` joins a running turn at its next step
+/// boundary, `"queue"` - the default, and what an absent field means - waits for that turn's
+/// end. Anything else is refused by name rather than guessed at: the two lanes mean different
+/// things and a typo is not a coin toss.
+fn delivery_of(v: &Value) -> Result<PromptDelivery, String> {
+    match v.get("delivery") {
+        None | Some(Value::Null) => Ok(PromptDelivery::Queue),
+        Some(Value::String(s)) => match s.as_str() {
+            "queue" => Ok(PromptDelivery::Queue),
+            "steer" => Ok(PromptDelivery::Steer),
+            other => Err(format!(
+                "`delivery` is `{other}`: the lanes are `\"steer\"` and `\"queue\"`. Nothing was \
+                 sent."
+            )),
+        },
+        Some(_) => Err(
+            "`delivery` is not a string: the lanes are `\"steer\"` and `\"queue\"`. Nothing was \
+             sent."
+                .to_string(),
+        ),
+    }
+}
+
+/// The one-line fence a steered delivery is announced in: the chat draws where the prompt
+/// went, and the turn id names the turn it joined. A client that does not know the tag sees
+/// a fenced json block and ignores it, as it ignores the notice fences.
+fn delivery_block(turn_id: &str) -> String {
+    let body = json!({ "version": 1, "delivery": "steer", "turn_id": turn_id });
+    format!("```{DELIVERY_FENCE}\n{body}\n```")
+}
+
 /// Where `model` points: an exposed session and its socket, or - for one the store holds with
 /// `/remote-control` on whose daemon no longer answers - its row and no socket. A model neither
 /// answers to is the same 404 every other session route gives.
@@ -3693,7 +3967,7 @@ fn session_verb_path(path: &str) -> Option<(&str, &str)> {
     matches!(tail, SESSION_VERBS_TAIL | SESSION_VERB_TAIL).then_some((model, tail))
 }
 
-/// `PATH_SESSIONS/<model>/<tail>` for the two read-only routes: the model id and the tail. A model
+/// `PATH_SESSIONS/<model>/<tail>` for the read-only routes: the model id and the tail. A model
 /// id is one segment, so a deeper path is no route here either.
 fn session_action_path(path: &str) -> Option<(&str, &str)> {
     let rest = path.strip_prefix(PATH_SESSIONS)?.strip_prefix('/')?;
@@ -3701,7 +3975,24 @@ fn session_action_path(path: &str) -> Option<(&str, &str)> {
     if model.is_empty() || model.contains('/') {
         return None;
     }
-    matches!(tail, SESSION_STATUS_TAIL | SESSION_MODES_TAIL).then_some((model, tail))
+    matches!(
+        tail,
+        SESSION_STATUS_TAIL | SESSION_MODES_TAIL | SESSION_QUEUE_TAIL
+    )
+    .then_some((model, tail))
+}
+
+/// `PATH_SESSIONS/<model>/queue/<row id>`: the model id and the queued row's id, for the named
+/// take-back. A model id is one segment and so is a row id, so any other depth is no route -
+/// including `/v1/sessions/queue/h1-1`, which has no model to ask.
+fn session_queue_id_path(path: &str) -> Option<(&str, &str)> {
+    let rest = path.strip_prefix(PATH_SESSIONS)?.strip_prefix('/')?;
+    let (model_and_tail, id) = rest.rsplit_once('/')?;
+    if id.is_empty() {
+        return None;
+    }
+    let (model, tail) = model_and_tail.rsplit_once('/')?;
+    (tail == SESSION_QUEUE_TAIL && !model.is_empty() && !model.contains('/')).then_some((model, id))
 }
 
 /// The session a verb route is addressed by, or the status and sentence the other routes answer
@@ -3933,6 +4224,20 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8])
             "a follow completion needs `stream: true`",
         );
     }
+    // P5: `delivery` belongs to a prompt. A follow completion sends none, so a body that asks
+    // for a lane while following is refused by name rather than quietly dropping the ask.
+    if follow && v.get("delivery").is_some() {
+        return openai_error_code(
+            stream,
+            400,
+            "delivery_needs_prompt",
+            "`delivery` belongs to a prompt; a follow completion sends none",
+        );
+    }
+    let delivery = match delivery_of(&v) {
+        Ok(d) => d,
+        Err(why) => return openai_error_code(stream, 400, "unknown_delivery", &why),
+    };
     let text = if follow {
         None
     } else {
@@ -3984,23 +4289,28 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8])
             }
             return;
         }
-        return run_completion(stream, server, &row, &mut live, streaming, None);
+        return run_completion(stream, server, &row, &mut live, streaming, None, None);
     }
     let text = text.expect("a non-follow completion has a user message");
     if text == "/stop" {
         return stop_route(stream, &row, &mut live, streaming);
     }
 
-    // R683: a chat message is ALWAYS a prompt (queued if a turn is running). Cards are answered
-    // only through `POST /v1/cards/answer`, never by guessing that a message answered one.
+    // R683: a chat message is ALWAYS a prompt. Cards are answered only through
+    // `POST /v1/cards/answer`, never by guessing that a message answered one.
+    // P5: on the lane the chat named. `steer` with a turn running joins it at its next step
+    // boundary; `queue` - the default - waits behind it. With no turn running the daemon opens
+    // one either way, and the stream says nothing about the lane: there was nothing to join.
+    let steered = delivery == PromptDelivery::Steer && live.turn_in_flight;
     let client_request_id =
         match live
             .client
-            .prompt_delivered(0, &text, Vec::new(), None, None, PromptDelivery::Queue)
+            .prompt_delivered(0, &text, Vec::new(), None, None, delivery)
         {
             Ok(id) => id,
             Err(e) => return openai_error(stream, 502, &format!("could not send the prompt: {e}")),
         };
+    let steer_notice = steered.then(|| delivery_block(live.running.as_deref().unwrap_or_default()));
     run_completion(
         stream,
         server,
@@ -4008,11 +4318,14 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8])
         &mut live,
         streaming,
         Some((text.clone(), client_request_id)),
+        steer_notice,
     );
 }
 
 /// Follow the attached turn as a completion and write its answer, then detach. `wait` is the
 /// prompt's own row to skip past; `None` follows the turn already running from now on (R695).
+/// `steer_notice` is the delivery fence, said as the stream's first paragraph when the prompt
+/// joined a turn that was already running; `None` says nothing.
 fn run_completion(
     stream: &mut TcpStream,
     server: &Server,
@@ -4020,10 +4333,14 @@ fn run_completion(
     live: &mut Live,
     streaming: bool,
     wait: Option<(String, String)>,
+    steer_notice: Option<String>,
 ) {
     let outcome = {
         let mut emitter = Emitter::new(stream, streaming, &row.model_id);
-        let end = follow_turn(&mut emitter, live, server, &row.session_id, wait);
+        let end = match &steer_notice {
+            Some(block) if !emit_notice(&mut emitter, block) => FollowEnd::ClientGone,
+            _ => follow_turn(&mut emitter, live, server, &row.session_id, wait),
+        };
         match end {
             FollowEnd::Card => Ok(emitter.conclude("stop")),
             FollowEnd::Interrupted => {
@@ -6522,5 +6839,80 @@ mod tests {
             !why.contains(secret),
             "the refusal never carries the secret: {why}"
         );
+    }
+
+    /// The lane field names its lane or refuses by name: absent and null mean `queue`, the two
+    /// words mean themselves, and anything else is an error rather than a coin toss.
+    #[test]
+    fn the_delivery_field_names_its_lane_or_refuses_by_name() {
+        assert_eq!(delivery_of(&json!({})).unwrap(), PromptDelivery::Queue);
+        assert_eq!(
+            delivery_of(&json!({ "delivery": null })).unwrap(),
+            PromptDelivery::Queue
+        );
+        assert_eq!(
+            delivery_of(&json!({ "delivery": "steer" })).unwrap(),
+            PromptDelivery::Steer
+        );
+        assert_eq!(
+            delivery_of(&json!({ "delivery": "queue" })).unwrap(),
+            PromptDelivery::Queue
+        );
+        let why = delivery_of(&json!({ "delivery": "sideways" })).unwrap_err();
+        assert!(why.contains("sideways"), "{why}");
+        assert!(delivery_of(&json!({ "delivery": true })).is_err());
+    }
+
+    /// A queue preview is one line inside 120 characters: newlines and runs of spaces fold, a
+    /// short prompt passes whole, and a long one ends in the ellipsis INSIDE the bound.
+    #[test]
+    fn a_queue_preview_is_one_line_and_never_past_120_chars() {
+        assert_eq!(text_preview("fix\n  the   tests\n"), "fix the tests");
+        let exactly = "a".repeat(120);
+        assert_eq!(text_preview(&exactly), exactly);
+        let long = text_preview(&"ü".repeat(200));
+        assert_eq!(
+            long.chars().count(),
+            120,
+            "the ellipsis rides inside the bound"
+        );
+        assert!(long.ends_with('…'));
+        // The cut is on characters, not bytes: a multi-byte prompt is not split mid-letter.
+        assert!(std::str::from_utf8(long.as_bytes()).is_ok());
+    }
+
+    /// The two queue shapes: the read is one segment past the model, the take-back two, and
+    /// anything deeper - or shallower, or with no model - is no route.
+    #[test]
+    fn the_queue_routes_read_their_model_and_row() {
+        assert_eq!(
+            session_action_path("/v1/sessions/m%40box/queue"),
+            Some(("m%40box", "queue"))
+        );
+        assert_eq!(
+            session_queue_id_path("/v1/sessions/x@box/queue/h2-1"),
+            Some(("x@box", "h2-1"))
+        );
+        // The read itself is not a take-back, and an empty row id or model names nothing.
+        assert_eq!(session_queue_id_path("/v1/sessions/x@box/queue"), None);
+        assert_eq!(session_queue_id_path("/v1/sessions/x@box/queue/"), None);
+        assert_eq!(session_queue_id_path("/v1/sessions//queue/h1-1"), None);
+        assert_eq!(session_queue_id_path("/v1/sessions/queue/h1-1"), None);
+        // A model id with a slash in it is not one model.
+        assert_eq!(session_queue_id_path("/v1/sessions/a/b/queue/h1-1"), None);
+        assert_eq!(session_action_path("/v1/sessions/a/queue/h1-1"), None);
+    }
+
+    /// The delivery fence is one fenced json line naming the lane and the turn it joined -
+    /// the same contract shape the card fence keeps, so a parser that reads `version` and
+    /// ignores unknown keys is already compatible.
+    #[test]
+    fn a_steer_block_is_one_fenced_line_naming_the_turn_it_joined() {
+        let block = delivery_block("t-9");
+        let v = fenced(&block, DELIVERY_FENCE);
+        assert_eq!(v["version"], 1);
+        assert_eq!(v["delivery"], "steer");
+        assert_eq!(v["turn_id"], "t-9");
+        assert_eq!(block.lines().count(), 3, "one fenced line: {block}");
     }
 }

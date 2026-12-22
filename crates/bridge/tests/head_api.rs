@@ -5789,3 +5789,464 @@ fn allow_all_from_a_chat_is_refused_by_the_daemon() {
         world.fake.requests()
     );
 }
+
+// ---------------------------------------------------------------------------
+// P5: the delivery lanes. `steer` joins the running turn and says so in its
+// stream; `queue` - the default - waits behind it, and the queue itself is a
+// readable, retractable list.
+// ---------------------------------------------------------------------------
+
+/// A ruleset that lets the model run a shell command unasked. The lane tests need a tool round
+/// long enough to post a second message beside it, and `sleep 2` is that round.
+fn bash_allowed() -> letibot_tools::permission::Ruleset {
+    use letibot_tools::permission::{Action, Rule};
+    vec![Rule::new("bash", "*", Action::Allow)]
+}
+
+/// One long tool round: `bash sleep 2`, then the turn's answer.
+fn sleep_then_answer() -> Vec<Script> {
+    vec![
+        Script::ToolCall {
+            id: "call_sleep_1".into(),
+            name: "bash".into(),
+            arguments: json!({"command": "sleep 2"}),
+        },
+        Script::Text("first-turn-answer".into()),
+    ]
+}
+
+/// A chat body with an explicit lane; `None` sends no `delivery` field at all.
+fn chat_lane_body(model: &str, text: &str, delivery: Option<&str>) -> String {
+    let mut body = json!({
+        "model": model,
+        "stream": true,
+        "messages": [{ "role": "user", "content": text }],
+    });
+    if let Some(d) = delivery {
+        body["delivery"] = json!(d);
+    }
+    body.to_string()
+}
+
+/// Wait until the exposed session reports a running turn, and return that turn's id: the fence
+/// under test must name exactly this turn.
+fn wait_running_turn(addr: SocketAddr, model: &str) -> String {
+    let path = format!("/v1/sessions/{model}/status");
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let (status, body) = call(addr, "GET", &path, Some(TOKEN_A), None);
+        assert_eq!(status, 200, "{body}");
+        let v: Value = serde_json::from_str(&body).expect("status json");
+        if v["state"] == "running" && v["turn_id"].is_string() {
+            return v["turn_id"].as_str().expect("the turn id").to_string();
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the turn never reported itself running: {body}"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// `GET /v1/sessions/{model}/queue` as the owner: the waiting rows.
+fn queue_rows(addr: SocketAddr, model: &str) -> Vec<Value> {
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/sessions/{model}/queue"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).expect("queue json");
+    v["queued"].as_array().expect("a queued array").clone()
+}
+
+/// The queue read is the deterministic sync that a row has joined: poll until it holds `want`
+/// rows and return them.
+fn wait_queue_len(addr: SocketAddr, model: &str, want: usize) -> Vec<Value> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let rows = queue_rows(addr, model);
+        if rows.len() == want {
+            return rows;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the queue never held {want} rows: {rows:?}"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// A steer with a turn running joins it: the fence is the steer stream's first paragraph and
+/// names the running turn, the marker reaches the model inside that same turn, and no second
+/// turn opens - the total is exactly the two rounds of the first one.
+#[test]
+fn a_steer_joins_the_running_turn_and_says_so_first() {
+    let _env = lock_env();
+    let world = World::start_with_rules("steerin", sleep_then_answer(), bash_allowed());
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let first = request(
+        addr,
+        "POST",
+        PATH_CHAT,
+        Some(TOKEN_A),
+        Some(&chat_lane_body(&model, "open a long turn", None)),
+    );
+    let turn_id = wait_running_turn(addr, &model);
+    let (status, body) = call(
+        addr,
+        "POST",
+        PATH_CHAT,
+        Some(TOKEN_A),
+        Some(&chat_lane_body(
+            &model,
+            "STEER-MARKER and also this",
+            Some("steer"),
+        )),
+    );
+    assert_eq!(status, 200, "{body}");
+    let (first_status, first_body) = read_all(first);
+    assert_eq!(first_status, 200);
+
+    let content = streamed_content(&sse_chunks(&body));
+    let block = fence_json(&content, "delivery")
+        .expect("the steer stream opens with a letibot-delivery fence");
+    assert_eq!(block["version"], 1, "{block}");
+    assert_eq!(block["delivery"], "steer", "{block}");
+    assert_eq!(
+        block["turn_id"],
+        turn_id.as_str(),
+        "the fence names the turn the prompt joined"
+    );
+    assert!(
+        content.starts_with("```letibot-delivery"),
+        "the fence is the stream's first paragraph: {content}"
+    );
+
+    // The turn swallowed it whole: the marker rides the running turn's second round, and the
+    // total stays two - a fallback to its own turn would have added a third request.
+    let requests = world.fake.requests();
+    assert_eq!(requests.len(), 2, "the steer opened no turn of its own");
+    assert!(
+        !requests[0].contains("STEER-MARKER"),
+        "the marker was not in the round that was already out"
+    );
+    assert!(
+        requests[1].contains("STEER-MARKER"),
+        "the running turn read the steer at its step boundary"
+    );
+    let first_content = streamed_content(&sse_chunks(&first_body));
+    assert!(
+        first_content.contains("first-turn-answer"),
+        "{first_content}"
+    );
+    assert!(
+        !first_content.contains("letibot-delivery"),
+        "the fence belongs to the steer's stream, not to the turn's: {first_content}"
+    );
+    assert_golden("completion-steer.sse", &normalise(&body, &volatile(&world)));
+}
+
+/// The default lane waits: while the turn runs the row sits on the queue - listed, previewed,
+/// timestamped - then runs as its own turn, and the running turn never saw it.
+#[test]
+fn a_queued_prompt_waits_behind_the_turn_then_runs_as_its_own() {
+    let _env = lock_env();
+    let mut script = sleep_then_answer();
+    script.push(Script::Text("queued-turn-answer".into()));
+    let world = World::start_with_rules("queuewait", script, bash_allowed());
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let first = request(
+        addr,
+        "POST",
+        PATH_CHAT,
+        Some(TOKEN_A),
+        Some(&chat_lane_body(&model, "open a long turn", None)),
+    );
+    wait_running_turn(addr, &model);
+    let second = request(
+        addr,
+        "POST",
+        PATH_CHAT,
+        Some(TOKEN_A),
+        Some(&chat_lane_body(&model, "QUEUED-MARKER next\nplease", None)),
+    );
+    let rows = wait_queue_len(addr, &model, 1);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        rows[0]["text_preview"], "QUEUED-MARKER next please",
+        "the preview is the prompt on one line: {}",
+        rows[0]
+    );
+    assert!(
+        rows[0]["id"].as_str().unwrap_or_default().starts_with('h'),
+        "the row answers to its head's id: {}",
+        rows[0]
+    );
+    assert!(rows[0]["ts"].is_number(), "{}", rows[0]);
+    let (q_status, q_body) = call(
+        addr,
+        "GET",
+        &format!("/v1/sessions/{model}/queue"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(q_status, 200);
+    assert_golden(
+        "queue-list-200.json",
+        &reply(200, &normalise(&q_body, &volatile(&world))),
+    );
+
+    let (first_status, first_body) = read_all(first);
+    assert_eq!(first_status, 200);
+    assert!(streamed_content(&sse_chunks(&first_body)).contains("first-turn-answer"));
+    let (second_status, second_body) = read_all(second);
+    assert_eq!(second_status, 200);
+    let second_content = streamed_content(&sse_chunks(&second_body));
+    assert!(
+        second_content.contains("queued-turn-answer"),
+        "{second_content}"
+    );
+    assert!(
+        !second_content.contains("letibot-delivery"),
+        "a queued prompt says nothing about its lane: {second_content}"
+    );
+    let requests = world.fake.requests();
+    assert_eq!(
+        requests.len(),
+        3,
+        "the row ran as its own turn after the first"
+    );
+    assert!(
+        !requests[1].contains("QUEUED-MARKER"),
+        "the running turn did not swallow the queued row"
+    );
+    assert!(
+        requests[2].contains("QUEUED-MARKER"),
+        "the row reached the model only in its own turn"
+    );
+    assert!(
+        queue_rows(addr, &model).is_empty(),
+        "a row that started is not queued"
+    );
+}
+
+/// A named take-back before the turn: 200 with the id, the row never reaches the model, and the
+/// completion that queued it closes on its first-token patience without an answer.
+#[test]
+fn a_queued_row_taken_back_before_its_turn_never_reaches_the_model() {
+    let _env = lock_env();
+    let world = World::start_with_rules("queueback", sleep_then_answer(), bash_allowed());
+    expose(&world);
+    // A short patience: the withdrawn stream must close fast, not on the two-minute default.
+    let addr = start_server_patience(&world, Some(Duration::from_secs(4)));
+    let model = model_id(&world);
+    let first = request(
+        addr,
+        "POST",
+        PATH_CHAT,
+        Some(TOKEN_A),
+        Some(&chat_lane_body(&model, "open a long turn", None)),
+    );
+    wait_running_turn(addr, &model);
+    let second = request(
+        addr,
+        "POST",
+        PATH_CHAT,
+        Some(TOKEN_A),
+        Some(&chat_lane_body(&model, "WITHDRAWN-MARKER never", None)),
+    );
+    let rows = wait_queue_len(addr, &model, 1);
+    let id = rows[0]["id"].as_str().expect("a row id").to_string();
+    let (status, body) = call(
+        addr,
+        "DELETE",
+        &format!("/v1/sessions/{model}/queue/{id}"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).expect("withdraw json");
+    assert_eq!(v["withdrawn"], id.as_str(), "{v}");
+    assert_golden(
+        "queue-withdraw-200.json",
+        &reply(200, &normalise(&body, &volatile(&world))),
+    );
+
+    let (first_status, first_body) = read_all(first);
+    assert_eq!(first_status, 200);
+    assert!(streamed_content(&sse_chunks(&first_body)).contains("first-turn-answer"));
+    // The queued stream gets no turn and never spoke a token, so it closes on the first-token
+    // deadline: the same 502 refusal any prompt whose turn never starts gets.
+    let (second_status, second_body) = read_all(second);
+    assert_eq!(second_status, 502, "{second_body}");
+    assert!(
+        second_body.contains("first-token deadline"),
+        "{second_body}"
+    );
+    assert!(
+        !second_body.contains("no-script-answer"),
+        "the withdrawn row never started a turn: {second_body}"
+    );
+    let requests = world.fake.requests();
+    assert_eq!(
+        requests.len(),
+        2,
+        "the withdrawn row never reached the model"
+    );
+    assert!(
+        !requests.iter().any(|r| r.contains("WITHDRAWN-MARKER")),
+        "the withdrawn row never reached the model"
+    );
+}
+
+/// The row whose turn started is not queued: the take-back refuses it by name with 404, and the
+/// prompt runs anyway as its own turn.
+#[test]
+fn a_row_whose_turn_started_is_not_queued() {
+    let _env = lock_env();
+    let mut script = sleep_then_answer();
+    script.push(Script::Text("queued-turn-answer".into()));
+    let world = World::start_with_rules("queuelate", script, bash_allowed());
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let first = request(
+        addr,
+        "POST",
+        PATH_CHAT,
+        Some(TOKEN_A),
+        Some(&chat_lane_body(&model, "open a long turn", None)),
+    );
+    wait_running_turn(addr, &model);
+    let second = request(
+        addr,
+        "POST",
+        PATH_CHAT,
+        Some(TOKEN_A),
+        Some(&chat_lane_body(&model, "QUEUED-MARKER next", None)),
+    );
+    let id = wait_queue_len(addr, &model, 1)[0]["id"]
+        .as_str()
+        .expect("a row id")
+        .to_string();
+    // Let the turn end: the row starts, and from that moment it is not queued.
+    let (first_status, _) = read_all(first);
+    assert_eq!(first_status, 200);
+    wait_queue_len(addr, &model, 0);
+    let (status, body) = call(
+        addr,
+        "DELETE",
+        &format!("/v1/sessions/{model}/queue/{id}"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 404, "{body}");
+    assert!(body.contains("not_queued"), "{body}");
+    assert_golden(
+        "queue-withdraw-404.json",
+        &reply(404, &normalise(&body, &volatile(&world))),
+    );
+    let (second_status, second_body) = read_all(second);
+    assert_eq!(second_status, 200);
+    assert!(
+        streamed_content(&sse_chunks(&second_body)).contains("queued-turn-answer"),
+        "the started row ran anyway: {second_body}"
+    );
+}
+
+/// The queue routes are the owner's own: a valid non-owner token is 403 on both, and no token
+/// at all is 401 - the same refusals the lists give.
+#[test]
+fn the_queue_routes_are_the_owners_own() {
+    let _env = lock_env();
+    let world = World::start("queueauth", vec![Script::Text("x".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    for method in ["GET", "DELETE"] {
+        let path = format!("/v1/sessions/{model}/queue/h1-1");
+        let path = if method == "GET" {
+            format!("/v1/sessions/{model}/queue")
+        } else {
+            path
+        };
+        let (status, body) = call(addr, method, &path, Some(TOKEN_B), None);
+        assert_eq!(status, 403, "{method} {path}: {body}");
+        assert!(body.contains("not_owner"), "{body}");
+        let (status, _) = call(addr, method, &path, None, None);
+        assert_eq!(status, 401, "{method} {path} without a token");
+    }
+}
+
+/// The lane field refuses by name: an unknown word and a lane on a follow are both 400, and
+/// neither sends anything.
+#[test]
+fn the_delivery_field_refuses_by_name() {
+    let _env = lock_env();
+    // A short tag: the daemon's socket path must stay under SUN_LEN.
+    let world = World::start("dlv400", vec![Script::Text("x".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, body) = call(
+        addr,
+        "POST",
+        PATH_CHAT,
+        Some(TOKEN_A),
+        Some(&chat_lane_body(&model, "sideways", Some("sideways"))),
+    );
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("unknown_delivery"), "{body}");
+    let follow = json!({
+        "model": model,
+        "stream": true,
+        "delivery": "steer",
+        "letibot": { "follow": true },
+    })
+    .to_string();
+    let (status, body) = call(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&follow));
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("delivery_needs_prompt"), "{body}");
+    assert!(
+        world.fake.requests().is_empty(),
+        "no prompt was sent: {:?}",
+        world.fake.requests()
+    );
+}
+
+/// A steer on an idle session is a plain completion: the prompt opens its own turn, and with
+/// no running turn to join there is no fence - nothing was joined.
+#[test]
+fn a_steer_on_an_idle_session_answers_without_a_fence() {
+    let _env = lock_env();
+    let world = World::start_with_rules(
+        "steeridle",
+        vec![Script::Text("steer-answer".into())],
+        bash_allowed(),
+    );
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, body) = call(
+        addr,
+        "POST",
+        PATH_CHAT,
+        Some(TOKEN_A),
+        Some(&chat_lane_body(&model, "steer while idle", Some("steer"))),
+    );
+    assert_eq!(status, 200, "{body}");
+    let content = streamed_content(&sse_chunks(&body));
+    assert!(content.contains("steer-answer"), "{content}");
+    assert!(
+        !content.contains("letibot-delivery"),
+        "idle steer joined nothing, so it names no turn: {content}"
+    );
+    assert_eq!(world.fake.requests().len(), 1);
+}

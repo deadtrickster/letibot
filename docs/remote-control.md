@@ -145,9 +145,9 @@ name the session in `model`.
 
 `model` is one of the `/v1/models` ids. `messages` is LibreChat's history, and it is ignored
 except for the **last `user` message**: the session keeps its own context on its daemon, so the
-completion sends only that line as a `Prompt` frame (queued behind a running turn, exactly as
-another head's line is). `stream: true` answers OpenAI SSE; absent or `false` answers one
-`chat.completion` JSON.
+completion sends only that line as a `Prompt` frame, on the lane the body names (see **Delivery
+lanes** below; with no `delivery` field it waits behind a running turn, exactly as another head's
+line is). `stream: true` answers OpenAI SSE; absent or `false` answers one `chat.completion` JSON.
 
 Each chunk has one of:
 
@@ -229,6 +229,33 @@ not know the fence still sees a json code block. The notice is said to the perso
 it is never sent to the model, and the turn carries on underneath it. Only a lift takes the standing
 notice down; a skipped name is said once and forgotten, because the session is no less in trouble
 for it.
+
+#### Delivery lanes
+
+A body may name the lane its prompt travels on: `"delivery": "steer"` or `"delivery": "queue"`.
+An absent field - and `null` - is `queue`, what every completion before this field used. The two
+lanes mean different things, so a word outside them is refused by name: `400` with code
+`unknown_delivery`, nothing sent. `delivery` belongs to a prompt: on a follow completion, which
+sends none, it is `400` `delivery_needs_prompt`.
+
+- `queue` (the default) waits behind the running turn and runs as a turn of its own, exactly as
+  any head's line has always waited. The completion streams that own turn from its start.
+- `steer` joins the turn already running: its text reaches that turn at its next step boundary -
+  between a tool result and the next model call - and no new turn opens. The steer's completion
+  streams along until that turn ends.
+- With no turn running the two lanes are the same act: the prompt opens its own turn, and the
+  stream says nothing about the lane. There was nothing to join.
+
+A steer that joined a turn says so as the FIRST paragraph of its own stream, one fenced block:
+
+```json
+{"version": 1, "delivery": "steer", "turn_id": "t-…"}
+```
+
+`turn_id` names the turn it joined - the same id `…/status` answers while that turn runs. A client
+that does not know the tag sees a json code block and ignores it, as it ignores the notice
+fences. The block belongs to the steer's stream only: the turn's own stream does not carry it, and
+an idle-session steer writes none.
 
 `"letibot": {"follow": true}` in a `stream: true` body makes the completion a follow-on: it sends
 no prompt (`messages` is ignored), attaches to the addressed session, and streams the turn already
@@ -379,6 +406,30 @@ present only when the output spilled. A call id the session does not hold is `40
 `no_call` - another session's call id is not this session's to hand out; a model no exposed session
 answers to is `404` `no_session`; a daemon that will not answer the read is `502` `no_daemon`.
 
+### `GET /v1/sessions/{model}/queue` and `DELETE /v1/sessions/{model}/queue/{id}`
+
+The queue waiting behind a session's turn, for a chat that shows what is lined up and lets a
+person take a row back. Owner-only, like the lists and the verbs, addressed by the same `{model}`
+a chat completes against. The daemon owns the queue; these routes read it and retract from it, and
+a row whose turn has started is simply not in it. A daemon speaking a protocol below 93 answers
+neither: `502` `{"error":{"code":"daemon_too_old",...}}`.
+
+`GET` answers `{"queued":[…]}` in the order the rows will run, each row:
+
+```json
+{"id": "h2-1", "text_preview": "fix the tests please", "ts": 1766412345678}
+```
+
+`id` is the row's daemon-side id (`h<head>-<n>`), `text_preview` the prompt folded onto one line
+at most 120 characters - a cut prompt ends in `…` - and `ts` the millisecond it joined.
+
+`DELETE …/queue/{id}` takes that one row back while it still waits: `200 {"withdrawn":"h2-1"}`.
+A row whose turn started, one already taken back, or one never queued here is `404`
+`{"error":{"code":"not_queued",...}}` with the daemon's own sentence - the take-back names its row
+and never guesses at another. The withdrawn row never reaches the model; the completion that
+queued it gets no answer of its own and closes on the server's first-token patience, like any
+prompt whose turn never starts.
+
 ### Cards
 
 A permission or question card raised during the turn is streamed as a markdown block with
@@ -468,7 +519,12 @@ its buttons. The next message in the chat answers the card through the ordinary 
   session and says `stopped` for a stored one, `GET …/modes` lists the three points and says where
   the session stands, both owner-only; a trouble published mid-turn rides the completion as one
   `letibot-notice` fence without ending it and never reaches the model's next read, and a limit
-  park stands in `status` until its lift takes it down.
+  park stands in `status` until its lift takes it down; `"delivery": "steer"` joins the running
+  turn (the marker rides its second round, no third turn opens) and opens the stream with one
+  `letibot-delivery` fence naming that turn, the default `queue` waits and runs as its own turn,
+  an idle steer writes no fence, `GET …/queue` lists a waiting row and `DELETE …/queue/{id}`
+  takes it back before its turn (and is `404` `not_queued` after it started), both owner-only,
+  and an unknown lane word or a lane on a follow is a `400` that sends nothing.
 - `crates/bridge/src/head_api/notices.rs` unit tests: the sentence each trouble and each limit
   warning is said in (the log's, not the chat's), the level that makes a lift a lift and the skip
   that is neither a lift nor a trouble, the one notice per episode rather than one per attempt, and

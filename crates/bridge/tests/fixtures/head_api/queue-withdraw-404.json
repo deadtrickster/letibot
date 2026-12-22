@@ -1,0 +1,2 @@
+HTTP/1.1 404
+{"error":{"code":"not_queued","message":"`<queue_id>` is not queued: its turn started, it was taken back, or it was never queued here"}}
