@@ -29,6 +29,9 @@ pub const TITLE: &str = "<title>";
 /// `<name>@<box>`: the model id a completion was addressed by, and every alias.
 pub const MODEL: &str = "<model>";
 pub const MODEL_ID: &str = "<model_id>";
+/// A session row's `llm`: a session started on the box default carries that default, which is
+/// not the same on every box the suite runs on.
+pub const LLM: &str = "<llm>";
 /// After the `chatcmpl-` the id keeps.
 pub const ID: &str = "<id>";
 pub const CREATED: &str = "<created>";
@@ -52,6 +55,7 @@ pub fn normalise(text: &str, v: &Volatile) -> String {
     }
     s = mask_strings_ending_with(&s, "@testbox", MODEL);
     s = map_json_string(&s, "model_id", |_| Some(MODEL_ID.to_string()));
+    s = map_json_string(&s, "llm", |_| Some(LLM.to_string()));
     if !v.title.is_empty() {
         let title = v.title.as_str();
         s = map_json_string(&s, "title", |t| (t == title).then(|| TITLE.to_string()));

@@ -64,6 +64,7 @@ Rules the set pins:
 | `<session>` | the session id |
 | `<workspace>` | a session's workspace root, and the same path in a folder list |
 | `<last_activity_ms>` | a session row's last activity in milliseconds |
+| `<llm>` | a session row's `llm`: its provider choice, else its model id - a session started on the box default carries that default, which differs between boxes |
 | `q-<req_id>`, `adj-<req_id>`, `relay-ask:<req_id>`, `seat-ask:<req_id>` | a card's id: a question's number is a sequence over the whole daemon, a relay's hash is its ask's |
 
 ## Regenerate
