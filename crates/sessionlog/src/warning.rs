@@ -456,6 +456,14 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("fix the file; the list follows at the next /models"),
     ),
+    // A `leticode.toml` level that will not parse: the read keeps the last clean copy, or the
+    // built-in defaults when there is none, so the session runs on settings the file no longer
+    // says. The copy standing in is a degradation the operator has to see and fix, not housekeeping.
+    (
+        "config_fallback",
+        Class::Failure,
+        Action::Do("fix or remove the line; the next read follows it"),
+    ),
     // The provider refused a model it does not carry: the turn did not run, and the person picks
     // one the message lists or sets a `model =` line.
     (
@@ -2082,10 +2090,10 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_133_routine_17_refused_and_134_failures() {
+    fn the_table_is_133_routine_17_refused_and_135_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 284, "the table's size");
+        assert_eq!(TABLE.len(), 285, "the table's size");
         // 133: housekeeping, a command's own answer, and a hiccup already being handled. The newest
         // is R702's `model_stream_stalled` (a door that stopped sending mid-stream, the request
         // still open); before it R590's `reseat_at_compaction` (the choice to wait for the fold);
@@ -2102,8 +2110,10 @@ mod the_register_census {
         // `breaker_reopened`.
         assert_eq!(count(Class::Routine), 133, "the limits are routine");
         assert_eq!(count(Class::Refused), 17, "the seventeen in READER_INPUT");
-        // 134, and 133 + 17 + 134 is the 284 above: every row sits in exactly one register.
-        // The newest failure is R560's `fold_refused_no_room` - a door whose whole window cannot
+        // 135, and 133 + 17 + 135 is the 285 above: every row sits in exactly one register.
+        // The newest failure is R708's `config_fallback` - a `leticode.toml` that will not parse,
+        // with the last clean copy standing in, so the settings in force are not the file's; before
+        // it R560's `fold_refused_no_room` - a door whose whole window cannot
         // hold a fold at all, so nothing was compacted and another attempt is not the way out; a
         // wider model is; before it R542's `endpoint_refused` - a refused connection, a name that
         // does not resolve or an address no route reaches, which no deadline can wait out; before
@@ -2111,7 +2121,7 @@ mod the_register_census {
         // restart comes back on its parent's; before that R442's `reseat_prompts_nowhere` - a
         // prompt typed during a re-seat that failed, on a session whose log is closed, with
         // nowhere to go back to.
-        assert_eq!(count(Class::Failure), 134);
+        assert_eq!(count(Class::Failure), 135);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);
