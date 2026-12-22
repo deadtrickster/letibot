@@ -384,6 +384,8 @@ the row itself is a seam of a result the daemon spilled; `spill` then names the 
 is absent when nothing spilled. A call that changed a file carries `edits` too - the diff cards
 [The files a turn changed](#the-files-a-turn-changed) above describes - and leaves the key out when
 it changed none. Every v1 key keeps its meaning, and `version` says which shape a client is reading.
+`label` is the words a person reads for the tool and `server` the MCP server it was mounted from,
+both from the one table the TUI's tool row reads; `name` stays the raw id the fork parses.
 
 ### `GET /v1/sessions/{model}/tool/{call_id}`
 
@@ -429,6 +431,47 @@ A row whose turn started, one already taken back, or one never queued here is `4
 and never guesses at another. The withdrawn row never reaches the model; the completion that
 queued it gets no answer of its own and closes on the server's first-token patience, like any
 prompt whose turn never starts.
+### `GET /v1/sessions/{model}/history`
+
+A chat that opens a session it did not start has nothing to show: the completion route ignores
+LibreChat's own `messages`, and the conversation lives on the daemon. This owner-only route replays
+it. `?limit=` is how many rows a page holds (default 50, a larger number clamped to 200, `0` or a
+word is `400 bad_request`); `?before=<seq>` is the cursor the previous page answered, and an empty
+or unnumbered one is `400 bad_request` as well. A page is the newest rows and the items inside it
+oldest first:
+
+```json
+{
+  "items": [{"seq": 0, "role": "user", "text": "fix the migration", "ts": 1700000000000, "turn_id": "s-…#t0#0"}],
+  "before": 7,
+  "total": 8
+}
+```
+
+- `seq` is the row's own number in the transcript and `ts` its creation time in ms, so a page names
+  the rows it skipped and `before` is the number the next page ends at - `null` on the oldest one.
+  `total` counts every row of the session's current transcript, including those that render as
+  nothing, so a client knows how much is left.
+- `role` is one of `user`, `assistant`, `tool`, `notice`, `card`, and `text` is the markdown exactly
+  as the live stream renders it: a tool row is the fence [The tool fence](#the-tool-fence) describes,
+  built by the same call on the same stored row, so its bytes - `version: 2`, `args`, `edits`,
+  `label` and all - are the ones the stream sent for that call; a card is the same `letibot-card`
+  fence, with `settled: true` and what was answered in `note`.
+- What is not a message is not replayed: reasoning, an assistant row that carries only calls, the
+  `ask_user_question` tool row (the card is its rendering) and the operator's answer row (it is the
+  card's `note`), plus any kind this build does not read. A permission decision is no message of its
+  own either; the tool row it stopped is, with its outcome. A card's answer is read from the row
+  after it - one row beyond the page is read for that, so a card as the page's last row still says
+  what was answered.
+- `turn_id` names the turn a row belongs to: `<transcript id>#<seq of the operator prompt that
+  opened it>`, and `null` for rows before the first prompt. The rows just above a page are read to
+  find it - up to 512 of them - so a turn longer than that has no id on its oldest rows. An operator
+  line typed to steer a running turn opens a turn of its own: the store keeps nothing finer.
+- Paging reads the session's **current** transcript, not the chain of transcripts a compaction
+  forks, because a compaction's replaced rows are not what the session answers from: they are not
+  replayed. The page is read from the session store, which lags the live log by a beat.
+- A model no exposed session answers to is `404`; a session with no rows yet is
+  `{"items":[],"before":null,"total":0}`. The route is read-only: `POST` is `405`.
 
 ### Cards
 

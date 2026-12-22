@@ -1,0 +1,2 @@
+HTTP/1.1 200
+{"items":[{"seq":7,"role":"assistant","text":"using-sqlite-marker","ts":<ts>,"turn_id":"<turn_id>"},{"seq":8,"role":"user","text":"and again","ts":<ts>,"turn_id":"<turn_id>"},{"seq":9,"role":"assistant","text":"second-turn-marker","ts":<ts>,"turn_id":"<turn_id>"}],"before":7,"total":10}

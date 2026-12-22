@@ -110,7 +110,7 @@ use crate::head::SlashSaid;
 use crate::tools::{CHAT_HEAD_VERBS, CHAT_VERBS};
 use letibot_sessionlog::client::{HeadClient, Inbound, pump};
 use letibot_sessionlog::event::{
-    Decider, DecisionOption, Envelope, OptionKind, SessionEvent, SubagentAsk,
+    Decider, DecisionOption, Envelope, OptionKind, SessionEvent, SubagentAsk, display_target,
 };
 use letibot_sessionlog::protocol::{
     Ack, Caps, FEATURE_QUEUE_PROMPT, PeekShape, PromptDelivery, QUEUE_READ_SINCE,
@@ -119,8 +119,8 @@ use letibot_sessionlog::protocol::{
 use letibot_sessionlog::question::QuestionAnswer;
 use letibot_sessionlog::registry::SessionBrief;
 use letibot_sessionlog::view::{CallState, OpenDecision, OpenSecretAsk, Snapshot, TurnState};
-use letibot_tokencore::store::{StoreError, StoredSession};
-use letibot_transcript::{ToolOutcome, TranscriptItem, UserPart};
+use letibot_tokencore::store::{RowJson, StoreError, StoredSession};
+use letibot_transcript::{ToolCall, ToolEditExcerpt, ToolOutcome, TranscriptItem, UserPart};
 use notices::{Notice, notice_block, notice_of};
 use serde_json::{Value, json};
 
@@ -141,7 +141,9 @@ pub const PATH_FOLDERS: &str = "/v1/folders";
 /// The two verb routes, each `PATH_SESSIONS/<model id>/` + this tail.
 pub const SESSION_VERBS_TAIL: &str = "verbs";
 pub const SESSION_VERB_TAIL: &str = "verb";
-/// The two status routes, each `PATH_SESSIONS/<model id>/` + this tail.
+/// The three read-only session routes, each `PATH_SESSIONS/<model id>/` + this tail. `history` is
+/// the conversation as the store holds it, for a chat that opens a session it did not start:
+/// owner-only, like every route under `/v1/sessions/`.
 pub const SESSION_STATUS_TAIL: &str = "status";
 pub const SESSION_MODES_TAIL: &str = "modes";
 /// The queue read, `PATH_SESSIONS/<model id>/queue`, and the named take-back one segment
@@ -157,6 +159,11 @@ pub const PATH_ROOMS_EVENTS: &str = "/v1/rooms/events";
 /// `PATH_ROOMS/<room>/` + this tail. A room id holds a `/` (`project/<key>`), so the room is
 /// whatever stands between the two, percent-encoded or not.
 pub const ROOM_MESSAGES_TAIL: &str = "/messages";
+pub const SESSION_HISTORY_TAIL: &str = "history";
+/// The rows one history page holds when the chat does not say, and the most it may ask for. A
+/// screenful above a composer is the unit; the ceiling bounds one store read and one response.
+pub const HISTORY_LIMIT_DEFAULT: u32 = 50;
+pub const HISTORY_LIMIT_MAX: u32 = 200;
 
 pub mod notices;
 pub mod pair;
@@ -1546,10 +1553,14 @@ pub fn card_contract(card: &PendingCard) -> serde_json::Value {
 
 /// A card as one fenced JSON block, followed by the markdown fallback in comment markers.
 pub fn card_block(card: &PendingCard) -> String {
-    let json = card_contract(card);
-    let fallback = describe_card(card);
+    card_fence(&card_contract(card), &describe_card(card))
+}
+
+/// The two halves of a card fence: the JSON a client draws from, and the markdown for one that
+/// does not. Kept apart so a card that settled long ago can carry its answer in both.
+fn card_fence(contract: &Value, fallback: &str) -> String {
     format!(
-        "```{CARD_FENCE}\n{json}\n```\n{FALLBACK_START}\n{}\n{FALLBACK_END}\n",
+        "```{CARD_FENCE}\n{contract}\n```\n{FALLBACK_START}\n{}\n{FALLBACK_END}\n",
         fallback.trim_end()
     )
 }
@@ -2652,11 +2663,15 @@ fn handle(stream: &mut TcpStream, server: &Server) {
     }
     // The read-only session routes sit beside the verbs menu, behind the same owner gate as
     // every other path under `/v1/sessions/`: what a session is doing right now, where it
-    // stands on the ladder a chat shows as three points, and what its queue is holding.
+    // stands on the ladder a chat shows as three points, what its queue is holding, and the
+    // conversation it already had.
     if let Some((model, tail)) = session_action_path(path) {
         return match (req.method.as_str(), tail) {
             ("GET", SESSION_STATUS_TAIL) => status_route(stream, server, model),
             ("GET", SESSION_MODES_TAIL) => modes_route(stream, server, model),
+            // A replay is the whole conversation, not the one message a chat that started it
+            // may see, so it is behind the owner gate like the two above it.
+            ("GET", SESSION_HISTORY_TAIL) => history_route(stream, server, model, &req.path),
             ("GET", SESSION_QUEUE_TAIL) => queue_route(stream, server, model),
             _ => openai_error(stream, 405, "wrong method"),
         };
@@ -4197,7 +4212,7 @@ fn session_action_path(path: &str) -> Option<(&str, &str)> {
     }
     matches!(
         tail,
-        SESSION_STATUS_TAIL | SESSION_MODES_TAIL | SESSION_QUEUE_TAIL
+        SESSION_STATUS_TAIL | SESSION_MODES_TAIL | SESSION_QUEUE_TAIL | SESSION_HISTORY_TAIL
     )
     .then_some((model, tail))
 }
@@ -4236,6 +4251,371 @@ fn verbs_route(stream: &mut TcpStream, server: &Server, model: &str) {
         .map(|d| json!({ "verb": d.verb, "args": d.args, "about": d.about }))
         .collect();
     crate::browser::http::json(stream, 200, None, &json!({ "verbs": verbs }));
+}
+
+// --------------------------------------------------------------- history
+
+/// The tool a question card comes from. Its own result row is the answer the card settled with,
+/// not a message, and the card below renders it.
+const ASK_USER_QUESTION: &str = "ask_user_question";
+/// What the question row's text starts with — see `letibot_harnessd::harness::trail::question_row_text`.
+const ASKED_PREFIX: &str = "asked: ";
+/// The line the offered options follow, in that same row.
+const ASKED_OPTIONS_MARK: &str = "\noptions offered:";
+/// How far above a page the read looks for the prompt that opened the turn the page's first row
+/// belongs to. An operator prompt is the only row in the store that names a turn, so a turn longer
+/// than this has no id on the rows above the scan.
+const HISTORY_TURN_SCAN: u32 = 512;
+
+/// `GET /v1/sessions/{model}/history`: the page of an existing conversation a chat replays into its
+/// own transcript, so opening a session that has already talked does not open an empty one.
+fn history_route(stream: &mut TcpStream, server: &Server, model: &str, path_and_query: &str) {
+    let row = match addressed(server, model) {
+        Ok(row) => row,
+        Err((status, why)) => return openai_error(stream, status, &why),
+    };
+    match history_page(server, &row, path_and_query) {
+        Ok(page) => crate::browser::http::json(stream, 200, None, &page),
+        Err((status, code, why)) => api_error(stream, status, code, &why),
+    }
+}
+
+/// One page of a session's history: the newest `limit` rows before `before`, newest page first with
+/// the rows of a page oldest first. Paging walks the **current** transcript, not the chain of them a
+/// compaction leaves behind: a compaction writes its summary and the tail it replaced into the new
+/// transcript, so the chain would replay the same rows twice. The rows a compaction replaced are
+/// what the live stream never showed either.
+fn history_page(
+    server: &Server,
+    row: &Exposed,
+    path_and_query: &str,
+) -> Result<Value, (u16, &'static str, String)> {
+    let limit = match query_param(path_and_query, "limit") {
+        None => HISTORY_LIMIT_DEFAULT,
+        Some(raw) => raw
+            .parse::<u32>()
+            .map_err(|_| bad_request(format!("`limit` is a row count, not `{raw}`")))?,
+    };
+    if limit == 0 {
+        return Err(bad_request("`limit` is at least one row"));
+    }
+    let limit = limit.min(HISTORY_LIMIT_MAX);
+    let before = match query_param(path_and_query, "before") {
+        None => None,
+        Some(raw) => Some(
+            raw.parse::<u32>()
+                .map_err(|_| bad_request(format!("`before` is a row number, not `{raw}`")))?,
+        ),
+    };
+    // The rows live in the project's own store, so this reads it the way the bridge's other readers
+    // do: read-only, and never creating a store that is not there.
+    let workspace = Path::new(&row.workspace);
+    let store = crate::store::open_read(&server.store, "transcript", Some(workspace))
+        .map_err(store_error)?;
+    let transcript = match store
+        .current_transcript_id(&row.session_id)
+        .map_err(store_error)?
+    {
+        // A session whose daemon never wrote a row: an empty history, not a missing one.
+        None => return Ok(json!({"items": [], "before": Value::Null, "total": 0})),
+        Some(id) => id,
+    };
+    let total = store.item_count(&transcript).map_err(store_error)?;
+    let end = before.unwrap_or(total).min(total);
+    let start = end.saturating_sub(limit);
+    // The turn the page's first row belongs to may have opened above the window, and an operator
+    // prompt is the only row that names it, so the rows just above are read for that - and one
+    // further still, because the answer row of a question is not a prompt and the row before it
+    // is what says so.
+    let scan = if start == 0 {
+        0
+    } else {
+        HISTORY_TURN_SCAN.min(start - 1) + 1
+    };
+    let rows = store
+        .rows_json_from(
+            &transcript,
+            start - scan,
+            // A question as the last row of a page needs the row after it to say what was answered,
+            // so one row beyond the page is read for that.
+            (end - (start - scan)) + u32::from(end < total),
+        )
+        .map_err(store_error)?;
+    Ok(json!({
+        "items": history_items(&transcript, &rows, scan as usize, (end - start) as usize),
+        // Ask with this cursor for the next, older page; null once the oldest row is out.
+        "before": if start > 0 { json!(start) } else { Value::Null },
+        "total": total,
+    }))
+}
+
+/// Which item a stored row becomes, or `None` when the row is the daemon's machinery rather than the
+/// conversation. This is the whole of what a replay shows: a kind this build does not name here has
+/// no item, so nothing a newer daemon records — a secret request, a board offer — reaches a chat
+/// through it. A secret ask in particular has no item at all: its answer goes to a person and the
+/// daemon strips it from what the model sees.
+pub fn history_role(kind: &str, row: &Value) -> Option<&'static str> {
+    match kind {
+        "user" => {
+            if row["speaker"].as_str() == Some("operator") {
+                Some("user")
+            } else if row_text(row).starts_with(ASKED_PREFIX) {
+                // The question row is the card, not a message from a person: `ask_user_question`
+                // writes it, with the answer row next to it, when the question settles.
+                Some("card")
+            } else {
+                // Another agent's message, relayed by the daemon.
+                Some("notice")
+            }
+        }
+        // A row that carries only tool calls says nothing the tool rows below it do not.
+        "assistant" => {
+            if row_text(row).is_empty() {
+                None
+            } else {
+                Some("assistant")
+            }
+        }
+        // The ask's own result is the answer the card settles with; its payload is prompt text for
+        // the model, including the line attributing the answer to whoever answered.
+        "tool_result" => {
+            if tool_name(row) == ASK_USER_QUESTION {
+                None
+            } else {
+                Some("tool")
+            }
+        }
+        "notice" => Some("notice"),
+        _ => None,
+    }
+}
+
+/// The rows of one page as the items a chat renders, oldest first. The `seq` is the row's own number
+/// in the transcript, so a page names the rows it skipped and is still paged by them. The `scan`
+/// rows at the front are read only to find the turn the page opens inside, and the rows past `take`
+/// only to finish the last item: neither is emitted.
+fn history_items(transcript: &str, rows: &[RowJson], scan: usize, take: usize) -> Vec<Value> {
+    // Two readings of one row, on purpose. The JSON is what the vocabulary and the words of a row
+    // are decided from; the `TranscriptItem` is what a tool fence is built from, because the call
+    // arguments and the edit excerpts a fence needs are only in the type the daemon wrote.
+    let parsed: Vec<(Value, Option<TranscriptItem>)> = rows
+        .iter()
+        .map(|(_, _, _, json, _)| {
+            let row = serde_json::from_str::<Value>(json).unwrap_or(Value::Null);
+            let item = serde_json::from_value::<TranscriptItem>(row.clone()).ok();
+            (row, item)
+        })
+        .collect();
+    let roles: Vec<Option<&'static str>> = parsed
+        .iter()
+        .zip(rows.iter())
+        .map(|((row, _), (_, _, kind, _, _))| history_role(kind, row))
+        .collect();
+    // A settled question carries its answer as the row right after it, written by the same
+    // settlement. It is read here rather than replayed as a message of its own, so an answer that
+    // is a card's note is not shown twice.
+    let mut settled: Vec<Option<String>> = vec![None; rows.len()];
+    let mut answer_of: Vec<bool> = vec![false; rows.len()];
+    for i in 0..roles.len() {
+        if roles[i] == Some("card") && roles.get(i + 1) == Some(&Some("user")) {
+            settled[i] = Some(row_text(&parsed[i + 1].0));
+            answer_of[i + 1] = true;
+        }
+    }
+    // A tool row shows what the call was pointed at and with what. Both live on the assistant row's
+    // call and not on the result - the same two facts the stream takes from the call's own event
+    // and the assistant's row - so this page's calls are indexed by id first.
+    let mut calls: HashMap<String, ToolCall> = HashMap::new();
+    for (_, item) in parsed.iter() {
+        if let Some(TranscriptItem::Assistant { tool_calls, .. }) = item {
+            for call in tool_calls {
+                if !call.id.is_empty() {
+                    calls.insert(call.id.clone(), call.clone());
+                }
+            }
+        }
+    }
+    let mut items = Vec::new();
+    let mut turn: Option<String> = None;
+    let mut asked: Option<String> = None;
+    for (i, (seq, _item_id, kind, _json, ts)) in rows.iter().enumerate() {
+        let (row, item) = &parsed[i];
+        let Some(role) = roles[i] else {
+            // The ask's result row carries the word the card settles with when no answer row
+            // followed it: an abstention, a refusal, a timeout.
+            if kind == "tool_result" && tool_name(row) == ASK_USER_QUESTION {
+                asked = Some(outcome_word(&result_outcome(item.as_ref())).to_string());
+            }
+            continue;
+        };
+        // The answer row of a question is that card's note and not a message of its own.
+        if answer_of[i] {
+            continue;
+        }
+        // A turn is the operator's prompt and everything the session answers it with. Rows before
+        // the first prompt — a resumed header, say — belong to none.
+        if role == "user" {
+            turn = Some(format!("{transcript}#{seq}"));
+        }
+        if i < scan || i >= scan + take {
+            continue;
+        }
+        let text = match role {
+            "card" => {
+                let note = settled[i].clone().or_else(|| asked.take());
+                settled_question_block(&row_text(row), note.as_deref())
+            }
+            "tool" => tool_row(row, item.as_ref(), &calls),
+            _ => row_text(row),
+        };
+        items.push(json!({"seq": seq, "role": role, "text": text, "ts": ts, "turn_id": turn}));
+    }
+    items
+}
+
+/// The question as the live stream renders it once it has been answered: the same contract fence,
+/// with the answer in `note`. `card_contract` is what the bridge emits at the moment it asks, when
+/// nothing has answered, so `settled` and `note` are set here and nothing else is — a chat that
+/// renders a live fence renders this one too.
+fn settled_question_block(text: &str, note: Option<&str>) -> String {
+    let (question, options) = asked_row_parts(text);
+    let card = PendingCard {
+        req_id: String::new(),
+        kind: "question".to_string(),
+        summary: question,
+        target: String::new(),
+        options: vec![],
+        choices: options,
+        options_note: String::new(),
+        because: String::new(),
+        // Whose decision it was is not in the row. The answer in `note` is what says.
+        owner: CardOwner::Session,
+        value: None,
+    };
+    let mut contract = card_contract(&card);
+    contract["settled"] = json!(true);
+    contract["note"] = json!(note.unwrap_or(""));
+    card_fence(&contract, &describe_card(&card))
+}
+
+/// The question and the offered options out of the row `question_row_text` wrote: `asked:` the
+/// question, then `options offered:` and one `- option` line each. A row without the options block
+/// is a question with none offered.
+fn asked_row_parts(text: &str) -> (String, Vec<String>) {
+    let rest = text.strip_prefix(ASKED_PREFIX).unwrap_or(text);
+    let (question, offered) = match rest.split_once(ASKED_OPTIONS_MARK) {
+        Some((question, offered)) => (question, Some(offered)),
+        None => (rest, None),
+    };
+    let options = offered.map_or_else(Vec::new, |lines| {
+        lines
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix('-'))
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect()
+    });
+    (question.trim().to_string(), options)
+}
+
+/// A tool row as the live stream renders it: the row is read as the result item the daemon wrote
+/// and handed to `tool_fence`, which is the one path a tool row becomes a fence. A row this build
+/// does not read as a result says so in its fence rather than having an outcome guessed for it.
+fn tool_row(
+    row: &Value,
+    item: Option<&TranscriptItem>,
+    calls: &HashMap<String, ToolCall>,
+) -> String {
+    let call_id = row["call_id"].as_str().unwrap_or_default();
+    let call = calls.get(call_id);
+    let target = call
+        .map(|c| display_target(&c.arguments))
+        .unwrap_or_default();
+    let (payload, edits) = match item {
+        Some(TranscriptItem::ToolResult { payload, edits, .. }) => (payload.clone(), edits.clone()),
+        _ => (row_payload(row).to_string(), Vec::new()),
+    };
+    let facts = stored_facts(
+        call.map(|c| c.arguments.as_str()).unwrap_or_default(),
+        &payload,
+    );
+    tool_fence(
+        call_id,
+        tool_name(row),
+        &target,
+        &result_outcome(item),
+        &payload,
+        &edits,
+        &facts,
+    )
+    .0
+}
+
+/// What a stored row cannot say for itself: the arguments, which are on the assistant's row, and
+/// the whole output's weight and its spill locator. The stream reads both off the daemon's finish
+/// event; the store keeps them only as the seam line a spilled payload leaves in itself, which is
+/// the same reading `GET /v1/sessions/{model}/tool/{call_id}` makes of the same row.
+fn stored_facts(args: &str, payload: &str) -> ToolFacts {
+    let mut facts = ToolFacts {
+        args: args.to_string(),
+        ..ToolFacts::default()
+    };
+    if let Some(seam) = payload
+        .lines()
+        .find_map(letibot_transcript::seam::Seam::parse)
+    {
+        facts.full_bytes = Some(whole_bytes_of(payload, &seam) as u64);
+        facts.spill = Some(seam.hash);
+    }
+    facts
+}
+
+/// The row's text. An operator or agent row keeps `parts`; an assistant row keeps `text`.
+fn row_text(row: &Value) -> String {
+    if let Some(parts) = row["parts"].as_array() {
+        let text: Vec<&str> = parts
+            .iter()
+            .filter(|part| part["kind"].as_str() == Some("text"))
+            .filter_map(|part| part["text"].as_str())
+            .collect();
+        if !text.is_empty() {
+            return text.join("\n");
+        }
+    }
+    row["text"].as_str().unwrap_or_default().to_string()
+}
+
+/// The outcome a stored row carries, or one that says the row is not shaped as this build reads
+/// rows.
+fn result_outcome(item: Option<&TranscriptItem>) -> ToolOutcome {
+    match item {
+        Some(TranscriptItem::ToolResult { outcome, .. }) => outcome.clone(),
+        _ => ToolOutcome::NotRun {
+            why: "the stored outcome is not one this build reads".into(),
+        },
+    }
+}
+
+/// The tool a result row names.
+fn tool_name(row: &Value) -> &str {
+    row["name"].as_str().unwrap_or("tool")
+}
+
+/// What the tool returned. A result row with no payload returned nothing.
+fn row_payload(row: &Value) -> &str {
+    row["payload"].as_str().unwrap_or("")
+}
+
+/// A caller's own mistake about what to ask for: the row count or cursor is not a row count or
+/// cursor.
+fn bad_request(why: impl Into<String>) -> (u16, &'static str, String) {
+    (400, "bad_request", why.into())
+}
+
+/// The session is exposed and its daemon answered, and its rows are still not there to read.
+fn store_error(why: impl std::fmt::Display) -> (u16, &'static str, String) {
+    (500, "store_error", why.to_string())
 }
 
 /// Whether `verb` is a chat's to run, and whose it is: `true` for one head-api answers itself,
@@ -5555,6 +5935,27 @@ pub fn tool_block(
     format!("```{TOOL_FENCE}\n{json}\n```\n{FALLBACK_START}\n{fallback}\n{FALLBACK_END}")
 }
 
+/// The fence for one tool result and the file contracts it drew, from the row's own excerpts.
+/// Every reader of a tool row comes through here - the live stream at `follow_turn`, and the
+/// history replay of the same row - so which of them read a call cannot change what its card
+/// draws. The contracts come back as well, because the stream adds them up into the turn's file
+/// summary.
+fn tool_fence(
+    call_id: &str,
+    name: &str,
+    target: &str,
+    outcome: &ToolOutcome,
+    payload: &str,
+    edits: &[ToolEditExcerpt],
+    facts: &ToolFacts,
+) -> (String, Vec<Value>) {
+    let contracts = diffs::file_diffs(edits, &mut diffs::Budget::default());
+    (
+        tool_block(call_id, name, target, outcome, payload, &contracts, facts),
+        contracts,
+    )
+}
+
 /// Append a fenced block to the content, keeping it on its own markdown line.
 fn emit_fenced_block(emitter: &mut Emitter<'_>, block: &str) -> bool {
     let prefix = if emitter.content.is_empty() || emitter.content.ends_with('\n') {
@@ -5766,14 +6167,12 @@ fn follow_turn(
                                     // The diff is built once: the card draws these contracts and
                                     // the turn's summary adds up the same numbers, so the two
                                     // cannot disagree about one change.
-                                    let contracts =
-                                        diffs::file_diffs(edits, &mut diffs::Budget::default());
-                                    files.add(&contracts);
                                     let facts =
                                         tool_facts.get(call_id).cloned().unwrap_or_default();
-                                    let block = tool_block(
-                                        call_id, name, target, outcome, payload, &contracts, &facts,
+                                    let (block, contracts) = tool_fence(
+                                        call_id, name, target, outcome, payload, edits, &facts,
                                     );
+                                    files.add(&contracts);
                                     if !emit_fenced_block(emitter, &block) {
                                         return FollowEnd::ClientGone;
                                     }
@@ -6070,6 +6469,80 @@ mod tests {
         );
         assert_eq!(session_verb_path(PATH_SESSIONS), None);
         assert_eq!(session_verb_path("/v1/sessions/m@testbox/other"), None);
+    }
+
+    /// The closed vocabulary of a replay. A row kind this build does not name has no item, so a
+    /// secret request — whose answer the daemon routes to a person and strips from what the model
+    /// sees — cannot be replayed, and neither can anything a newer daemon records. This is the
+    /// guarantee the HTTP route cannot express: the scripted daemon has no secret ask, and the
+    /// `SecretRequested` row is scrubbed from the live stream before it ever reaches head-api.
+    #[test]
+    fn a_history_row_kind_this_build_does_not_read_is_not_replayed() {
+        let secret = json!({"parts": [{"kind": "text", "text": "a secret was asked for"}]});
+        for kind in [
+            "secret_requested",
+            "reasoning",
+            "system",
+            "offer",
+            "segment_mark",
+            "",
+            "NOTICE",
+        ] {
+            assert_eq!(history_role(kind, &secret), None, "{kind}");
+        }
+        assert_eq!(
+            history_role(
+                "user",
+                &json!({"speaker": "operator", "parts": [{"kind": "text", "text": "hello"}]})
+            ),
+            Some("user")
+        );
+        assert_eq!(
+            history_role(
+                "user",
+                &json!({"speaker": "agent", "parts": [{"kind": "text", "text": "asked: which one?\noptions offered:\n- a\n- b"}]})
+            ),
+            Some("card")
+        );
+        assert_eq!(
+            history_role(
+                "user",
+                &json!({"speaker": "agent", "parts": [{"kind": "text", "text": "a relayed message"}]})
+            ),
+            Some("notice")
+        );
+        assert_eq!(
+            history_role("assistant", &json!({"text": "done", "tool_calls": []})),
+            Some("assistant")
+        );
+        assert_eq!(
+            history_role(
+                "assistant",
+                &json!({"text": "", "tool_calls": [{"id": "c1", "name": "read"}]})
+            ),
+            None
+        );
+        assert_eq!(
+            history_role(
+                "tool_result",
+                &json!({"name": "read", "outcome": {"outcome": "ok"}})
+            ),
+            Some("tool")
+        );
+        assert_eq!(
+            history_role(
+                "tool_result",
+                &json!({"name": "ask_user_question", "outcome": {"outcome": "ok"}})
+            ),
+            None
+        );
+        assert_eq!(
+            history_role(
+                "notice",
+                &json!({"kind": "monitor", "text": "the build finished"})
+            ),
+            Some("notice")
+        );
     }
 
     fn card(kind: &str) -> PendingCard {

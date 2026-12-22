@@ -43,7 +43,8 @@ pub const WORKSPACE: &str = "<workspace>";
 /// A card's id keeps its kind's prefix (`q-`, `adj-`, `relay-ask:`, `seat-ask:`) and loses the
 /// rest: a question's number is a sequence over the whole daemon, a relay's hash its ask's.
 pub const REQ_ID: &str = "<req_id>";
-/// The turn an interrupt stopped: the daemon's id for it.
+/// The turn an interrupt stopped: the daemon's id for it. In a history page it is the same key
+/// naming the transcript row that opened the item's turn (R714).
 pub const TURN_ID: &str = "<turn_id>";
 /// How long a provider notice has been standing: the transport lag in a stream's delta, the
 /// standing time in a status read. Never the same byte twice.
@@ -52,6 +53,8 @@ pub const SINCE_MS: &str = "<since_ms>";
 pub const QUEUE_ID: &str = "<queue_id>";
 /// The moment a prompt joined the queue, or a room message was said, in milliseconds.
 pub const TS: &str = "<ts>";
+/// A transcript row's own creation time, in ms: every history item carries one (R714).
+pub const TS_MS: &str = "<ts>";
 
 fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(DIR)
@@ -89,6 +92,9 @@ pub fn normalise(text: &str, v: &Volatile) -> String {
     s = mask_runs(&s, "\"ts\":", |c| c.is_ascii_digit(), TS);
     s = mask_runs(&s, "\"chatcmpl-", |c| c.is_ascii_hexdigit(), ID);
     s = mask_runs(&s, "\"created\":", |c| c.is_ascii_digit(), CREATED);
+    // A row's creation time, compact (the body as sent) and pretty (a fixture a person reads).
+    s = mask_runs(&s, "\"ts\":", |c| c.is_ascii_digit(), TS_MS);
+    s = mask_runs(&s, "\"ts\": ", |c| c.is_ascii_digit(), TS_MS);
     s = mask_runs(&s, "\"created_ms\":", |c| c.is_ascii_digit(), CREATED_MS);
     s = mask_runs(
         &s,

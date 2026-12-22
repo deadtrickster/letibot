@@ -95,7 +95,8 @@ Rules the set pins:
   what the whole output weighed, and `output_truncated` is true when the fence cut the preview **or**
   when the row is itself a seam of a spilled result; `spill` (the 16-hex locator) is said only when
   there is one. `edits` carries the file diffs a chat card draws and is left out for a call that
-  changed no file. Every v1 key keeps its meaning.
+  changed no file. `label` is the tool's human words and `server` the MCP server it was mounted
+  from, both from the one table the TUI reads. Every v1 key keeps its meaning.
 - `GET /v1/sessions/{model}/tool/{call_id}` is the other half of that preview, owner-only like every
   route under `/v1/sessions/`: the whole arguments and the whole output, read from the session's own
   rows, with `full` saying whether `output` really is the whole thing. A spilled output is read out of
@@ -116,6 +117,17 @@ Rules the set pins:
   takes that row back: `200 {"withdrawn":"<id>"}` while it waits, `404` `not_queued` when its turn
   started, it was taken back, or it was never queued here. A withdrawn row never reaches the
   model; the completion that queued it closes on its first-token patience without an answer.
+- A chat that opens a session it did not start replays it from `GET /v1/sessions/{model}/history`
+  (P13): exactly `{"items": […], "before": <cursor|null>, "total": <rows>}`, the newest rows and the
+  items inside a page oldest first. An item is `{"seq", "role", "text", "ts", "turn_id"}` with `role`
+  one of `user`, `assistant`, `tool`, `notice`, `card`, and `text` the markdown the live stream
+  sends: a tool row is the tool fence above, built by the same call on the same row, so its bytes -
+  `version: 2`, `args`, `edits`, `label` and all - are the ones the stream sent for that call; a
+  question is the same `letibot-card` fence with `settled: true` and the answer in `note`. The ask's
+  own tool row and the operator's answer row are that card's and not two more messages, and the kinds
+  a chat has no line for - reasoning, an assistant row carrying only calls, anything this build does
+  not read - are not replayed at all. `total` counts every row, including those that render as
+  nothing. Owner-only: a non-owner token is `403` `not_owner`.
 
 ## Files
 
@@ -180,6 +192,9 @@ Rules the set pins:
 | `rooms-post-201.json` | `POST /v1/rooms/host/messages` with `{"text":…, "kind":"fyi"}`: the `seq` the room gave the line, whose author and kind are `operator`. |
 | `rooms-post-400-too-long.json` | the same route with a line over the room's 4000-byte cap: the room's own `chat_too_long` refusal and sentence, and nothing was said. |
 | `rooms-read-404.json` | `GET /v1/rooms/nowhere/messages`: the room's own `unknown_chat_room` refusal. |
+| `history-turn.json` | `GET /v1/sessions/{model}/history` after one turn with a question answered mid-way: prompt, tool row, settled card, reply - the four items those eight rows hold, oldest first, `before` null. The tool row's fence is the one the completion of that turn streamed. |
+| `history-page.json` | the same with `?limit=3` over ten rows: the three newest, `before` 7, `total` 10. |
+| `history-403-not-owner.json` | the same GET with a valid token not marked `owner`. |
 
 ## Formats
 
@@ -203,9 +218,11 @@ Rules the set pins:
 | `<workspace>` | a session's workspace root, and the same path in a folder list |
 | `<last_activity_ms>` | a session row's last activity in milliseconds |
 | `<deadline_ms>` | a value card's `deadline_ms`: when the program waiting on the value gives up |
+| `<ts>` | a history item's `ts`: the transcript row's own creation time, in ms |
 | `<llm>` | a session row's `llm`: its provider choice, else its model id - a session started on the box default carries that default, which differs between boxes |
 | `q-<req_id>`, `adj-<req_id>`, `relay-ask:<req_id>`, `seat-ask:<req_id>`, `secret-<req_id>` | a card's id: a question's number is a sequence over the whole daemon, a relay's hash is its ask's, a value ask's number is per session |
 | `<turn_id>` | the turn an interrupt stopped, or a steer's fence names: the daemon's id for it |
+| `<turn_id>` | the turn an interrupt stopped: the daemon's id for it. In a history item it is the transcript row that opened the turn (`<session>#t0#<seq>`): any string stable per turn replays it |
 | `<since_ms>` | how long a `letibot-notice` has been standing, in the fence and in a `status` body - a timer, never the same twice |
 | `<queue_id>` | a queued prompt's row id `h<head>-<n>`: the head's counter over this session's prompts, in the list, in `withdrawn`, and in the take-back's refusal sentence |
 | `<ts>` | a queue row's `ts` (the millisecond it joined the queue), or a room message's (when its line was said) |

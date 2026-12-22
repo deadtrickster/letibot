@@ -6591,3 +6591,457 @@ fn the_room_routes_are_owner_only() {
         assert_eq!(v["error"]["code"], "not_owner", "{method} {path}: {body}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// P13: `GET /v1/sessions/{model}/history` - replaying a conversation
+// ---------------------------------------------------------------------------
+
+/// The page one history read answers, as parsed JSON; a non-200 fails with the body.
+fn history(addr: SocketAddr, model: &str, query: &str) -> Value {
+    let (status, body) = history_raw(addr, model, query);
+    assert_eq!(status, 200, "{body}");
+    serde_json::from_str(&body).unwrap_or_else(|e| panic!("{e}: {body}"))
+}
+
+fn history_raw(addr: SocketAddr, model: &str, query: &str) -> (u16, String) {
+    call(
+        addr,
+        "GET",
+        &format!("/v1/sessions/{model}/history{query}"),
+        Some(TOKEN_A),
+        None,
+    )
+}
+
+/// The store lags the live log by a beat, so a history read waits for the row it is about rather
+/// than answering a page that has not caught up.
+fn wait_history(addr: SocketAddr, model: &str, needle: &str) -> Value {
+    let mut page = Value::Null;
+    wait_until(&format!("the history carries {needle}"), || {
+        page = history(addr, model, "");
+        page.to_string().contains(needle)
+    });
+    page
+}
+
+/// The model's first call of a turn: a real `read` of a real file in the session's workspace.
+fn read_call() -> Script {
+    Script::ToolCall {
+        id: "call_read_1".into(),
+        name: "read".into(),
+        arguments: json!({ "path": "notes.txt" }),
+    }
+}
+
+/// The turn every history test reads back: the person's prompt, a tool call, a question card
+/// answered from the dock, and the model's reply that names the choice.
+fn run_a_turn_with_a_question(world: &World, addr: SocketAddr, model: &str, prompt: &str) {
+    std::fs::write(world.worktree.join("notes.txt"), "the first line\n").expect("the file");
+    let (status, first) = chat(addr, model, prompt);
+    assert_eq!(status, 200, "{first}");
+    let (status, listed) = cards_of(addr, model);
+    assert_eq!(status, 200, "{listed}");
+    let req_id = listed["cards"][0]["req_id"]
+        .as_str()
+        .expect("the open question")
+        .to_string();
+    let (status, answered) = answer_card(addr, model, &req_id, json!({"choice": 2}));
+    assert_eq!(status, 200, "{answered}");
+    wait_until("the answered turn continued", || {
+        assistant_said(world, "using-sqlite-marker")
+    });
+}
+
+/// The rows a chat replays when it opens a session that already has a conversation: the four
+/// things that happened, in the order they happened, and nothing else. The ask's own tool row and
+/// the operator's answer row are the card's - not two more messages.
+#[test]
+fn the_history_replays_a_finished_turn_as_the_chat_drew_it() {
+    let _env = lock_env();
+    let world = World::start(
+        "hist",
+        vec![
+            read_call(),
+            ask_tool_call(),
+            Script::Text("using-sqlite-marker".into()),
+        ],
+    );
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    run_a_turn_with_a_question(&world, addr, &model, "start a question");
+
+    let page = wait_history(addr, &model, "using-sqlite-marker");
+    let mut keys: Vec<&str> = page
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["before", "items", "total"], "{page}");
+    assert_eq!(page["before"], Value::Null, "the newest page has no cursor");
+    assert_eq!(page["total"], 8, "{page}");
+
+    let items = page["items"].as_array().expect("items");
+    let roles: Vec<&str> = items
+        .iter()
+        .map(|i| i["role"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(roles, ["user", "tool", "card", "assistant"], "{items:#?}");
+    assert_eq!(items[0]["text"], "start a question", "{items:#?}");
+    assert_eq!(items[3]["text"], "using-sqlite-marker", "{items:#?}");
+    // `seq` is the row's own place in the stored conversation: a skipped row keeps its number,
+    // so the cursor a client pages by means the same thing on every page.
+    let seqs: Vec<u64> = items
+        .iter()
+        .map(|i| i["seq"].as_u64().unwrap_or_default())
+        .collect();
+    assert_eq!(seqs, [0, 2, 5, 7], "{items:#?}");
+    for item in items {
+        assert!(item["ts"].as_u64().is_some_and(|t| t > 0), "{item}");
+    }
+    let mut item_keys: Vec<&str> = items[0]
+        .as_object()
+        .expect("an item")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    item_keys.sort_unstable();
+    assert_eq!(item_keys, ["role", "seq", "text", "ts", "turn_id"]);
+
+    // A tool row is the same fenced block the live stream sends, target and output and all.
+    let tool = fence_json(items[1]["text"].as_str().expect("tool text"), "tool")
+        .expect("a letibot-tool fence");
+    assert_eq!(tool["id"], "call_read_1", "{tool}");
+    assert_eq!(tool["name"], "read", "{tool}");
+    assert_eq!(tool["target"], "notes.txt", "{tool}");
+    assert_eq!(tool["outcome"], "ok", "{tool}");
+    assert_eq!(tool["output"], "     1| the first line\n", "{tool}");
+    // Version 2, as the stream sends it: the arguments the model sent and their weight, the tool's
+    // own words beside its id, and no `edits` and no `spill` for a read that changed nothing and
+    // never left the row.
+    assert_eq!(tool["version"], 2, "{tool}");
+    assert_eq!(tool["args"], json!({ "path": "notes.txt" }), "{tool}");
+    assert_eq!(tool["args_truncated"], false, "{tool}");
+    assert_eq!(tool["label"], "Read", "{tool}");
+    assert_eq!(tool["output_truncated"], false, "{tool}");
+    assert!(
+        tool.get("edits").is_none(),
+        "a read changes no file: {tool}"
+    );
+    assert!(tool.get("spill").is_none(), "nothing spilled: {tool}");
+    assert!(
+        items[1]["text"]
+            .as_str()
+            .expect("tool text")
+            .contains("> read: notes.txt - ok"),
+        "the fallback line is the stream's own: {}",
+        items[1]["text"]
+    );
+
+    // The question is one settled card: its ladder, and what the person answered as its note.
+    let card = fence_json(items[2]["text"].as_str().expect("card text"), "card")
+        .expect("a letibot-card fence");
+    assert_eq!(card["kind"], "question", "{card}");
+    assert_eq!(
+        card["body"], "which database should the migration target?",
+        "{card}"
+    );
+    assert_eq!(card["settled"], true, "{card}");
+    assert_eq!(card["note"], "sqlite", "{card}");
+    assert_eq!(card["options"][0]["label"], "postgres", "{card}");
+    assert_eq!(card["options"][1]["label"], "sqlite", "{card}");
+    // The ask's own tool row is not a message of its own, and neither is the answer row.
+    let said = page.to_string();
+    assert!(
+        !said.contains("this answer is attributed to"),
+        "the ask's tool row stays out of the replay: {said}"
+    );
+    assert_eq!(
+        items
+            .iter()
+            .filter(|i| i["role"] == "user" && i["text"] == "sqlite")
+            .count(),
+        0,
+        "the answer is the card's note, not a second message: {items:#?}"
+    );
+
+    // The whole page is the contract LibreChat replays.
+    assert_golden(
+        "history-turn.json",
+        &reply(200, &normalise(&page.to_string(), &volatile(&world))),
+    );
+}
+
+/// The whole of the first `letibot-<tag>` block in a message - the fence, its JSON and the
+/// fallback markers - which is what a client renders, not only the contract inside it.
+fn fence_block(body: &str, tag: &str) -> Option<String> {
+    let at = body.find(&format!("```letibot-{tag}\n"))?;
+    let rest = &body[at..];
+    let end = rest.find(head_api::FALLBACK_END)? + head_api::FALLBACK_END.len();
+    Some(rest[..end].to_string())
+}
+
+/// A replayed tool row is not a reconstruction of the fence from the row's fields: it is the fence
+/// the live stream sent for that call, byte for byte, because both readers hand the same stored
+/// row to the same `tool_fence`. What a chat rendered while the turn ran is what it renders again
+/// when it opens the session tomorrow.
+#[test]
+fn a_history_tool_row_is_the_fence_the_stream_sent_for_that_call() {
+    let _env = lock_env();
+    let world = World::start(
+        "histfence",
+        vec![read_call(), Script::Text("done-marker".into())],
+    );
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    std::fs::write(world.worktree.join("notes.txt"), "the first line\n").expect("the file");
+    let (status, body) = chat(addr, &model, "read the file");
+    assert_eq!(status, 200, "{body}");
+    wait_until("the turn answered", || {
+        assistant_said(&world, "done-marker")
+    });
+    let sent = fence_block(&streamed_content(&sse_chunks(&body)), "tool")
+        .expect("the stream sent a tool fence");
+
+    let page = wait_history(addr, &model, "done-marker");
+    let items = page["items"].as_array().expect("items");
+    let row = items
+        .iter()
+        .find(|i| i["role"] == "tool")
+        .expect("a tool row in the page");
+    assert_eq!(row["text"].as_str().expect("the row's text"), sent);
+}
+
+/// The turn a row belongs to is named by the row that opened it: every row of one turn shares it,
+/// a second chat opens its own, and the store keeps nothing finer than that.
+#[test]
+fn a_history_row_carries_the_turn_that_opened_it() {
+    let _env = lock_env();
+    let world = World::start(
+        "histturn",
+        vec![
+            read_call(),
+            ask_tool_call(),
+            Script::Text("using-sqlite-marker".into()),
+            Script::Text("second-turn-marker".into()),
+        ],
+    );
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    run_a_turn_with_a_question(&world, addr, &model, "start a question");
+
+    let page = wait_history(addr, &model, "using-sqlite-marker");
+    let items = page["items"].as_array().expect("items");
+    let first = items[0]["turn_id"].as_str().expect("a turn id");
+    assert!(!first.is_empty(), "{items:#?}");
+    assert!(
+        items.iter().all(|i| i["turn_id"].as_str() == Some(first)),
+        "one turn, one id: {items:#?}"
+    );
+
+    let (status, second) = chat(addr, &model, "and again");
+    assert_eq!(status, 200, "{second}");
+    wait_until("the second turn answered", || {
+        assistant_said(&world, "second-turn-marker")
+    });
+    let page = wait_history(addr, &model, "second-turn-marker");
+    let items = page["items"].as_array().expect("items");
+    let last = items.last().expect("the newest item");
+    let second_turn = last["turn_id"].as_str().expect("a turn id");
+    assert_ne!(second_turn, first, "{items:#?}");
+    assert_eq!(
+        items
+            .iter()
+            .filter(|i| i["turn_id"].as_str() == Some(second_turn))
+            .count(),
+        2,
+        "the second chat is its prompt and its reply: {items:#?}"
+    );
+}
+
+/// A page is the newest rows, the items in it oldest first, and the cursor is the row the next
+/// page ends at. Paging to the start walks the same conversation one page answers at once.
+#[test]
+fn the_history_pages_back_from_the_newest_row() {
+    let _env = lock_env();
+    let world = World::start(
+        "histpage",
+        vec![
+            read_call(),
+            ask_tool_call(),
+            Script::Text("using-sqlite-marker".into()),
+            Script::Text("second-turn-marker".into()),
+        ],
+    );
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    run_a_turn_with_a_question(&world, addr, &model, "start a question");
+    let (status, second) = chat(addr, &model, "and again");
+    assert_eq!(status, 200, "{second}");
+    wait_until("the second turn answered", || {
+        assistant_said(&world, "second-turn-marker")
+    });
+    let full = wait_history(addr, &model, "second-turn-marker");
+    let total = full["total"].as_u64().expect("total");
+    let all = full["items"].as_array().expect("items");
+
+    // One row a page, to the start: the walk sees every page, and `total` does not move.
+    let mut pages = vec![history(addr, &model, "?limit=1")];
+    while let Some(before) = pages.last().expect("a page")["before"].as_u64() {
+        let page = history(addr, &model, &format!("?before={before}&limit=1"));
+        assert_eq!(page["total"].as_u64(), Some(total), "total moved mid-walk");
+        assert!(
+            page["before"].as_u64().is_none_or(|n| n < before),
+            "cursors go backwards: {before} then {page}"
+        );
+        pages.push(page);
+        assert!(pages.len() <= 64, "the walk did not end: {pages:#?}");
+    }
+    assert_eq!(pages.len(), total as usize, "one row per page");
+    assert_eq!(
+        pages.last().expect("the oldest page")["before"],
+        Value::Null,
+        "the oldest page closes the walk"
+    );
+    let mut walked: Vec<Value> = Vec::new();
+    for page in pages.iter().rev() {
+        walked.extend(page["items"].as_array().expect("items").iter().cloned());
+    }
+    assert_eq!(
+        walked, *all,
+        "paging walks the conversation one page answers"
+    );
+
+    // A page wider than the newest rows still answers them oldest first, and says what is left.
+    let page = history(addr, &model, "?limit=3");
+    assert_eq!(page["total"], total, "{page}");
+    assert_eq!(page["before"], total - 3, "{page}");
+    let roles: Vec<&str> = page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|i| i["role"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(roles, ["assistant", "user", "assistant"], "{page}");
+    assert_golden(
+        "history-page.json",
+        &reply(200, &normalise(&page.to_string(), &volatile(&world))),
+    );
+}
+
+/// A board question is the dock's, not the conversation's: it rides a session's open decisions and
+/// is never written into its transcript, so a chat replaying the session draws no card for it and
+/// never sees the seat's id.
+#[test]
+fn a_board_question_is_not_a_card_in_the_history() {
+    let _env = lock_env();
+    let world = World::start_with_seat_board(
+        "histboard",
+        vec![Script::Text("still-here".into())],
+        SEAT,
+        vec![asking_row()],
+    );
+    expose(&world);
+    let board = wait_for_seat_ask(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, first) = chat(addr, &model, "are you there");
+    assert_eq!(status, 200, "{first}");
+
+    let page = wait_history(addr, &model, "are you there");
+    let roles: Vec<&str> = page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|i| i["role"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(roles, ["user", "assistant"], "{page}");
+    let said = page.to_string();
+    assert!(
+        !said.contains("letibot-card"),
+        "the relayed board question is not replayed: {said}"
+    );
+    assert!(
+        !said.contains("seat-ask") && !said.contains(SEAT),
+        "a chat never sees a seat's id: {said}"
+    );
+    assert!(
+        world
+            .registry
+            .get(&world.session)
+            .expect("the hub")
+            .snapshot()
+            .open_decisions
+            .iter()
+            .any(|d| d.req_id == board),
+        "the board question is still open - the history is empty of it, not because it closed"
+    );
+}
+
+/// The history is the owner's route, on the owner's door, and reads a cursor by name: a token
+/// that may chat may not read the log back, and a page or cursor that is not a row number is
+/// refused rather than guessed at.
+#[test]
+fn the_history_is_the_owner_s_and_reads_its_query_by_name() {
+    let _env = lock_env();
+    let world = World::start("hdoor", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+
+    // A page of a session this token may not see.
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/sessions/{model}/history"),
+        Some(TOKEN_B),
+        None,
+    );
+    assert_eq!(status, 403, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], "not_owner", "{body}");
+    assert_golden(
+        "history-403-not-owner.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+
+    // A session with nothing in it yet answers an empty page, and the full id addresses as well
+    // as the model id does.
+    let page = history(addr, &model, "");
+    assert_eq!(page["items"].as_array().expect("items").len(), 0, "{page}");
+    assert_eq!(page["before"], Value::Null, "{page}");
+    assert_eq!(history(addr, &world.session, "")["total"], 0);
+
+    // A model this box does not expose.
+    let (status, body) = history_raw(addr, "nosuchmodel@testbox", "");
+    assert_eq!(status, 404, "{body}");
+    assert!(body.contains("no exposed session"), "{body}");
+
+    // A cursor that is not a row, and a page that is not a count: said, not guessed.
+    for query in ["?before=last-week", "?before=", "?limit=0", "?limit=many"] {
+        let (status, body) = history_raw(addr, &model, query);
+        assert_eq!(status, 400, "{query}: {body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["error"]["code"], "bad_request", "{query}: {body}");
+    }
+    // A page wider than the ceiling is clamped to it, not refused.
+    let (status, body) = history_raw(addr, &model, "?limit=100000");
+    assert_eq!(status, 200, "{body}");
+
+    // The route is a read, and one path segment deep.
+    let (status, body) = call(
+        addr,
+        "POST",
+        &format!("/v1/sessions/{model}/history"),
+        Some(TOKEN_A),
+        Some("{}"),
+    );
+    assert_eq!(status, 405, "{body}");
+    let (status, body) = history_raw(addr, "one/two", "");
+    assert_eq!(status, 404, "{body}");
+}
