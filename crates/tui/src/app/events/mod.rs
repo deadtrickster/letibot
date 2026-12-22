@@ -1102,17 +1102,34 @@ impl App {
         })
     }
 
+    /// Whether the next Esc belongs to a running bash command rather than to the turn's pair: the
+    /// door [`App::esc_on_model_call`] takes, asked without taking it - a popup that swallows the
+    /// Esc asks this before it arms the pair, so the press that closes a view does not skip the
+    /// command's own stop.
+    pub(crate) fn an_esc_would_stop_a_running_call(&self) -> bool {
+        self.operator_run_stoppable()
+            && self.editor.text().is_empty()
+            && self.blocking_call().is_some_and(|c| c.name == "bash")
+    }
+
+    /// Whether the composer's next Esc is the second press of a pair that STOPS something: a turn
+    /// is in flight or parked, and nothing closer to the key would take the press first (the
+    /// operator's own `!` run, the model's running command). A detail view that closed on the first
+    /// Esc arms the pair on this, so a reader over a running turn is two presses from the stop and
+    /// not three (R710).
+    pub(crate) fn an_esc_would_stop_a_turn(&self) -> bool {
+        (self.turn_busy() || self.turn_parked())
+            && self.operator_run.is_none()
+            && !self.an_esc_would_stop_a_running_call()
+    }
+
     /// Esc on the model's running bash call: the first press stops that command, the second stops
     /// the turn. `None` when no such call runs or the daemon is too old for the frame.
     pub(crate) fn esc_on_model_call(&mut self) -> Option<Action> {
-        if !self.operator_run_stoppable() || !self.editor.text().is_empty() {
+        if !self.an_esc_would_stop_a_running_call() {
             return None;
         }
-        let call = self
-            .blocking_call()
-            .filter(|c| c.name == "bash")?
-            .call_id
-            .clone();
+        let call = self.blocking_call()?.call_id.clone();
         if self.call_stop_asked.as_deref() == Some(call.as_str()) {
             // The second press: the turn's own interrupt.
             return Some(Action::Interrupt("operator pressed esc twice".into()));

@@ -2092,6 +2092,23 @@ impl TurnEngine {
         }
     }
 
+    /// The terminal frame for a generation this side closed: no server frame said why, so this
+    /// does, and the accumulator's own count and text are what the round kept.
+    fn aborted_final_chunk(acc: &IdAccumulator) -> crate::completion::FinalChunk {
+        crate::completion::FinalChunk {
+            id_slot: -1,
+            finish_reason: FinishReason::Aborted,
+            stopping_word: String::new(),
+            prompt_truncated: false,
+            n_prompt_tokens: 0,
+            n_decoded: acc.ids().len() as u64,
+            slot_tokens_after: 0,
+            timings: acc.last_timings().unwrap_or_default(),
+            ids: Vec::new(),
+            text: acc.text().to_string(),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)] // the prompt rides in two forms by construction; the rest is one argument per fact
     fn stream_turn(
         &self,
@@ -2127,14 +2144,14 @@ impl TurnEngine {
             None => self.endpoint.clone(),
         };
         let body = if self.session.is_empty() {
-            http::post_json(&endpoint, "/completion", &request.to_json())?
+            http::post_json(&endpoint, "/completion", &request.to_json())
         } else {
             http::post_json_with(
                 &endpoint,
                 "/completion",
                 &request.to_json(),
                 &[("X-Session-Id", self.session.as_str())],
-            )?
+            )
         };
 
         let mut acc = IdAccumulator::new();
@@ -2150,6 +2167,22 @@ impl TurnEngine {
         let mut stream_err: Option<StreamError> = None;
         let mut capture = self.frame_capture.begin(turn_id);
         let cancel = self.cancel.clone();
+        // A stop raised before the server answered is the caller's ending, not a transport failure:
+        // as `Http(Io)` the retry ladder would take the round again behind the stop, which is an
+        // operator's Esc arriving as a fresh prefill (R710). The turn ends as an interrupt with
+        // what the round has - at this point, nothing.
+        let body = match body {
+            Ok(body) => body,
+            Err(_) if cancel.as_ref().is_some_and(http::Cancel::is_cancelled) => {
+                abort = Some(AbortCause::Steering("cancelled".into()));
+                report_capture(&capture, sink);
+                let chunk = Self::aborted_final_chunk(&acc);
+                let mut outcome = acc.finish(chunk, abort)?;
+                outcome.first_byte_ms = first_byte_ms;
+                return Ok((outcome, trip));
+            }
+            Err(e) => return Err(e.into()),
+        };
 
         let streamed = body.for_each_event(|payload| {
             if cancel.as_ref().is_some_and(http::Cancel::is_cancelled) {
@@ -2301,6 +2334,15 @@ impl TurnEngine {
         // Before the `?`: a socket that died mid-frame is one of the things the
         // capture exists for, so it must survive the transport error.
         report_capture(&capture, sink);
+        // A read abandoned for the same reason is the same ending: the ids so far are the answer,
+        // exactly as when a frame aborts the loop, and the ladder must not take the round again.
+        let streamed = match streamed {
+            Err(_) if cancel.as_ref().is_some_and(http::Cancel::is_cancelled) => {
+                abort = Some(AbortCause::Steering("cancelled".into()));
+                Ok(())
+            }
+            other => other,
+        };
         streamed?;
 
         if let Some(e) = stream_err {
@@ -2308,22 +2350,7 @@ impl TurnEngine {
         }
         let final_chunk = match final_chunk {
             Some(f) => f,
-            None if abort.is_some() => {
-                // We closed the socket, so there is no terminal frame. Synthesise
-                // one that says so rather than inventing an `eos`.
-                crate::completion::FinalChunk {
-                    id_slot: -1,
-                    finish_reason: FinishReason::Aborted,
-                    stopping_word: String::new(),
-                    prompt_truncated: false,
-                    n_prompt_tokens: 0,
-                    n_decoded: acc.ids().len() as u64,
-                    slot_tokens_after: 0,
-                    timings: acc.last_timings().unwrap_or_default(),
-                    ids: Vec::new(),
-                    text: acc.text().to_string(),
-                }
-            }
+            None if abort.is_some() => Self::aborted_final_chunk(&acc),
             None => return Err(TurnFailure::Stream(StreamError::NoFinalChunk)),
         };
 

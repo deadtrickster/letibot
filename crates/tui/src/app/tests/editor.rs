@@ -460,6 +460,32 @@ fn esc_closes_the_diff_popup_onto_the_conversation() {
     );
 }
 
+/// A turn is running under the detail view: the Esc that closes the view is the first half of
+/// the pair, so the NEXT Esc stops the turn (R710 - the operator read a restart notice over a
+/// prefill and Esc did nothing until a third press).
+#[test]
+fn esc_over_a_detail_view_closes_it_and_the_next_esc_interrupts_the_turn() {
+    let ws = workspace("popinterrupt");
+    let mut a = edited(&ws);
+    a.screen(100, 40);
+    a.clock(1_000);
+    a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+    let (y, _) = a.file_rows[0].clone();
+    a.key(Key::Click { x: 10, y: y as u16 });
+    assert!(a.diff_popup.is_some(), "the detail view is open");
+    assert_eq!(a.key(Key::Esc), None, "the first esc closes the view");
+    assert!(a.diff_popup.is_none(), "esc closed the popup");
+    assert!(
+        a.hint_bar(120).contains("again"),
+        "the bar names what the next press does: {}",
+        a.hint_bar(120)
+    );
+    assert!(
+        matches!(a.key(Key::Esc), Some(Action::Interrupt(_))),
+        "the next esc stops the turn that was running under the view"
+    );
+}
+
 /// A permission card that arrives while the diff popup is open stays answerable. With a decision
 /// open the card has its keys, the popup keeps the wheel, the page keys and Esc, and the bar names
 /// both - a popup that took every key ahead of the decision ladder answered nothing.

@@ -1337,6 +1337,9 @@ pub fn output_files(job: &JobRecord, spill: Option<&std::path::Path>) -> Vec<Str
     files
 }
 
+/// What [`backlog_jobs_line`] opens with, and what [`backlog_only`] reads back.
+pub const BACKLOG_ROW: &str = "- job results never delivered, ";
+
 /// Ended jobs the session ran a whole turn past without being told, said as one row: a record
 /// of what happened, not news to act on. Each entry names how it ended, how long ago, and where
 /// its output is.
@@ -1346,7 +1349,7 @@ pub fn backlog_jobs_line(
     spill: Option<&std::path::Path>,
 ) -> String {
     let mut line = format!(
-        "- job results never delivered, {} of them. Each ended before your last finished turn, \
+        "{BACKLOG_ROW}{} of them. Each ended before your last finished turn, \
          so this is a record, not news - act on one only if it still matters:",
         jobs.len()
     );
@@ -1365,6 +1368,19 @@ pub fn backlog_jobs_line(
         ));
     }
     line
+}
+
+/// Whether a restart report's ONLY news is the record of endings older than the last finished
+/// turn: that one row, nothing restored, nothing owed. Such a report is filed as a transcript row
+/// the model reads at its next real turn, and is not the opening line of a turn of its own - on
+/// a long session that turn is a whole prefill spent saying no action is needed (R710).
+pub fn nothing_to_act_on(
+    lines: &[String],
+    kept_block: bool,
+    restored_any: bool,
+    owed: bool,
+) -> bool {
+    !kept_block && !restored_any && !owed && lines.len() == 1 && lines[0].starts_with(BACKLOG_ROW)
 }
 
 /// Whether a job's recorded end is the RESTART's doing: the daemon's own stop, or a scope the stop
@@ -1558,6 +1574,53 @@ fn ttl_of(args: &serde_json::Value) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    /// A report whose only content is the backlog row is a record, not work: it is filed as a row
+    /// and starts no turn (R710 - a 110k-token session spent a prefill saying no action needed).
+    #[test]
+    fn a_report_of_nothing_but_old_job_results_is_nothing_to_act_on() {
+        let backlog = format!("{}2 of them. …", super::BACKLOG_ROW);
+        assert!(super::nothing_to_act_on(
+            std::slice::from_ref(&backlog),
+            false,
+            false,
+            false
+        ));
+        // Anything else in the report, or owed, is a turn's own business.
+        assert!(!super::nothing_to_act_on(
+            std::slice::from_ref(&backlog),
+            false,
+            false,
+            true
+        ));
+        assert!(!super::nothing_to_act_on(
+            std::slice::from_ref(&backlog),
+            false,
+            true,
+            false
+        ));
+        assert!(!super::nothing_to_act_on(
+            std::slice::from_ref(&backlog),
+            true,
+            false,
+            false
+        ));
+        assert!(!super::nothing_to_act_on(
+            &[backlog.clone(), "- monitor `build` is not running".into()],
+            false,
+            false,
+            false
+        ));
+        // A report with no line at all is the quiet path's, not this one's.
+        assert!(!super::nothing_to_act_on(&[], false, false, false));
+        // And a row that is not the backlog row - a settlement the model has to act on.
+        assert!(!super::nothing_to_act_on(
+            &["- `j7` exited 0, ended 3min ago".into()],
+            false,
+            false,
+            false
+        ));
+    }
+
     #[test]
     fn restart_promises_match_and_other_text_does_not() {
         use super::promises_a_restart;

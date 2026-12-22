@@ -3072,3 +3072,87 @@ fn one_nudge_and_one_more_ask_after_a_tool_result() {
         );
     }
 }
+
+/// A prefill that never ends is a read blocked with no frame to carry the stop, and the operator's
+/// Esc is raised while it is blocked. The round ends as an INTERRUPT: as a transport failure the
+/// retry ladder would take the round again behind the stop, which is an Esc arriving as a fresh
+/// 110k-token prefill (R710).
+#[test]
+fn a_stop_raised_during_a_prefill_ends_the_turn_interrupted_and_not_failed() {
+    use std::io::{BufRead, Read, Write};
+    let _lock = serial();
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        return;
+    };
+    // One request, answered with the SSE headers and then silence: what a llama.cpp still working
+    // through a long prompt looks like from this side.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut length = 0usize;
+        {
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                    return;
+                }
+                let trimmed = line.trim_end();
+                if trimmed.is_empty() {
+                    break;
+                }
+                if let Some(v) = trimmed.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0u8; length];
+            let _ = reader.read_exact(&mut body);
+        }
+        let _ = stream.write_all(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+              Transfer-Encoding: chunked\r\n\r\n",
+        );
+        let _ = stream.flush();
+        // And nothing else, until the client goes.
+        std::thread::sleep(std::time::Duration::from_secs(20));
+    });
+
+    let cancel = letibot_turn::http::Cancel::new();
+    let raised = cancel.clone();
+    let raiser = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        raised.cancel();
+    });
+
+    let mut engine = engine(Endpoint::new(addr.ip().to_string(), addr.port()));
+    engine.cancel = Some(cancel);
+    let mut sink = RecordingSink::new();
+    let mut session = session(&engine, "prefill-stop");
+    session
+        .append_items(
+            &engine,
+            &[user("say something slow")],
+            &mut letibot_turn::NullSink,
+        )
+        .expect("the prompt is a row");
+    let outcome = engine.run_turn(&mut session, &mut sink);
+    let _ = raiser.join();
+    drop(server);
+
+    let ok = match outcome {
+        Ok(ok) => ok,
+        // The shape the harness's ladder reads as transport, and takes again.
+        Err(e) => panic!("a stopped prefill came back as a failure, not a stop: {e:?}"),
+    };
+    assert!(ok.truncated, "the round was not read as cut short: {ok:?}");
+    assert!(
+        sink.events
+            .iter()
+            .any(|e| matches!(e, TurnEvent::TurnInterrupted { .. })),
+        "the head was never told the turn stopped: {:?}",
+        sink.kinds()
+    );
+}

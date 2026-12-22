@@ -10,6 +10,16 @@ struct CompactionCancel {
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
+/// The watcher that hands a round's blocked prefill to the operator's stop. See
+/// `Harness::watch_the_prefill_for_a_stop`.
+pub(crate) struct PrefillStop {
+    cancel: letibot_http::Cancel,
+    done: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    /// What the engine's cancel flag held before this round, put back on the way out.
+    previous: Option<letibot_http::Cancel>,
+}
+
 /// A fork registered in the store but not yet the session's conversation. See
 /// `Store::put_fork_unsealed`.
 pub(crate) struct UnsealedFork {
@@ -1192,6 +1202,59 @@ impl Harness {
             self.stop_children(crate::stop_cause::into_stop_by(by));
         }
         cancelled
+    }
+
+    /// A local round's prefill is a read blocked on a server that has said nothing yet, so the
+    /// stream's per-frame escape hatch cannot reach it: until the round speaks, its read carries
+    /// the engine's cancel flag, raised when this session's hub holds the operator's stop (R710).
+    /// Armed only while nothing has been said - once a delta arrives the frame loop has the door,
+    /// and cancelling there would cut the read before a steering message could be taken.
+    pub(crate) fn watch_the_prefill_for_a_stop(
+        &mut self,
+        spoke: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> PrefillStop {
+        let cancel = letibot_http::Cancel::new();
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let thread = {
+            let (cancel, done) = (cancel.clone(), done.clone());
+            let hub = self.hub.clone();
+            std::thread::Builder::new()
+                .name("prefill-cancel".into())
+                .spawn(move || {
+                    while !done.load(std::sync::atomic::Ordering::Relaxed)
+                        && !spoke.load(std::sync::atomic::Ordering::Relaxed)
+                    {
+                        if hub.has_queued_interrupt() {
+                            cancel.cancel();
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(25));
+                    }
+                })
+                .ok()
+        };
+        let previous = self.engine.cancel.replace(cancel.clone());
+        PrefillStop {
+            cancel,
+            done,
+            thread,
+            previous,
+        }
+    }
+
+    /// Stop the watcher and put the engine's flag back. A read the stop abandoned IS the answer to
+    /// the interrupt, so the interrupt is spent: left queued it would stop the next round as well.
+    pub(crate) fn end_the_prefill_watch(&mut self, watch: PrefillStop) {
+        self.engine.cancel = watch.previous;
+        watch.done.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(t) = watch.thread {
+            let _ = t.join();
+        }
+        if watch.cancel.is_cancelled()
+            && let Some((_reason, by)) = self.hub.take_queued_interrupt()
+        {
+            self.stop_children(crate::stop_cause::into_stop_by(by));
+        }
     }
 
     /// What arrived while the fold ran, said as the FIRST row the new base carries: the room's pen

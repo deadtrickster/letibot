@@ -3,7 +3,9 @@
 //! sentence names it, ends in one instruction, and defines the empty reply that ends it.
 
 use super::*;
-use letibot_tokencore::store::{SessionRecord, Store, TodoBy, TodoItem, TodoStatus};
+use letibot_tokencore::store::{
+    JobContext, JobRecord, SessionRecord, Store, TodoBy, TodoItem, TodoStatus,
+};
 use letibot_transcript::{ToolCall, TranscriptItem};
 
 /// A scratch directory that removes itself.
@@ -1271,6 +1273,125 @@ fn a_session_with_no_store_says_restart_restore_is_off() {
     let text = h.restore_after_restart().expect("said");
     assert!(text.contains("this session has no store"), "{text}");
     assert!(text.contains("1h"), "names the restore window: {text}");
+}
+
+/// A job row that ended and was never told, as a gone daemon leaves it: `ended` is
+/// `ctx.started_ms + job.elapsed_ms`, so `ago_ms` is when the ending fell.
+fn an_ended_job(handle: &str, state: &str, cmd: &str, ago_ms: u64) -> (JobRecord, JobContext) {
+    let now = letibot_sessionlog::registry::now_ms();
+    (
+        JobRecord {
+            handle: handle.into(),
+            command: cmd.into(),
+            how: "you asked for this to run in the background".into(),
+            state: state.into(),
+            produced: 512,
+            elapsed_ms: 1_000,
+            redirect: None,
+        },
+        JobContext {
+            handle: handle.into(),
+            slug: None,
+            cwd: "/somewhere".into(),
+            instance: "d-the-earlier-one".into(),
+            started_ms: now - ago_ms - 1_000,
+        },
+    )
+}
+
+fn told_already(store: &Store, sid: &str, handle: &str) -> bool {
+    store
+        .undelivered_jobs(sid)
+        .unwrap()
+        .iter()
+        .all(|j| j.handle != handle)
+}
+
+/// The operator's report (R710): a restart whose ONLY news is job results older than the last
+/// finished turn. Nothing came back and nothing is owed, so the report is a row the model reads
+/// at its next real turn - not a turn of its own, which on a 110k record is a prefill spent
+/// saying "no action needed".
+#[test]
+fn job_results_older_than_the_last_turn_are_a_row_and_never_a_turn() {
+    let dir = Scratch::new("restart-backlog-only");
+    let id = "s-restart-backlog-only";
+    let Some(h) = opened_by_a_later_daemon(&dir, id) else {
+        return;
+    };
+    // The session's last act was a finished turn: an answer, with no call waiting on it.
+    stage_last_rows(
+        &dir,
+        id,
+        &[
+            TranscriptItem::User {
+                speaker: letibot_transcript::Speaker::Operator,
+                parts: vec![UserPart::Text {
+                    text: "carry on".into(),
+                }],
+            },
+            TranscriptItem::Assistant {
+                text: "done.".into(),
+                tool_calls: Vec::new(),
+                truncated: false,
+            },
+        ],
+    );
+    // And two jobs that ended BEFORE that turn, neither of them ever told.
+    {
+        let store = Store::open(&dir.store()).expect("the store");
+        for (handle, state, cmd, ago) in [
+            ("j11", "exited 0", "cargo build", 6 * 3_600_000),
+            ("j12", "exited 1", "make", 5_400_000),
+        ] {
+            let (job, ctx) = an_ended_job(handle, state, cmd, ago);
+            store.put_job(id, &job).expect("the job row");
+            store
+                .put_job_context(id, &ctx)
+                .expect("the job's daemon and clock");
+        }
+        age_session(&store, id, 5 * 3_600_000);
+    }
+    drop(h);
+    let mut h = reopened(&dir, id);
+    let asked = Asked::default();
+    h.provider = Some(Box::new(Answers {
+        text: "no action needed",
+        asked: asked.clone(),
+    }));
+    let notice = h
+        .restore_after_restart()
+        .expect("the endings are still said");
+    assert!(
+        notice.contains("job results never delivered, 2 of them"),
+        "{notice}"
+    );
+    assert!(notice.contains("Nothing above is running now"), "{notice}");
+    // Nothing was restored and nothing is owed: the notice is not the opening line of a turn.
+    assert!(
+        h.restart_notices.is_empty(),
+        "a backlog of old results opened a turn: {:?}",
+        h.restart_notices
+    );
+    assert!(
+        h.wake().expect("the wake runs").is_none(),
+        "a restart whose only news is old job results started a turn"
+    );
+    assert_eq!(
+        asked.count(),
+        0,
+        "the restart cost a model call - it is a notice, not a turn"
+    );
+    assert_eq!(
+        restart_rows(&h),
+        vec![notice.clone()],
+        "the report waits as a row: {:?}",
+        h.items()
+    );
+    // And the endings it names are told by the row: the next open does not say them again.
+    let store = Store::open(&dir.store()).expect("the store");
+    for handle in ["j11", "j12"] {
+        assert!(told_already(&store, id, handle), "{handle} still owed");
+    }
 }
 
 /// Opened past the restore window with nothing running, the row names the window.

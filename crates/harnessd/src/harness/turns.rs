@@ -1723,6 +1723,25 @@ impl Harness {
         for line in &said {
             eprintln!("  {sid} · restart: {line}");
         }
+        // A report whose ONLY news is job results older than the session's last finished turn is a
+        // record, not work. It is filed as a transcript row the model reads at its next real turn
+        // and the endings it names are acked with the row; the notice opens no turn, which on a
+        // long session is a whole prefill spent saying no action is needed (R710).
+        if crate::restart::nothing_to_act_on(
+            &lines,
+            kept_block.is_some(),
+            restored_any,
+            self.owed_after_a_restart(settlements).any(),
+        ) {
+            if self
+                .say_without_a_turn(&Facts::Restart { lines: 1 }, &text)
+                .is_ok()
+            {
+                let handles = std::mem::take(&mut self.restart_owed);
+                self.restart_owed_stored(&handles);
+            }
+            return Some(text);
+        }
         self.hub
             .warn(outcome.code(), crate::restart::warning_detail(&text, &said));
         self.restart_notices.push(text.clone());
@@ -4134,6 +4153,12 @@ impl Harness {
             // names is kept, because THIS attempt's failure must be filed against the host that took
             // it, which a switch taken at the boundary before `outage_failed` no longer is.
             let attempt_host = self.announce_first_byte(first_byte_misses + 1);
+            // A local prefill is a read blocked on a server that has said nothing yet, and the
+            // stream's per-frame door cannot reach a frame that has not come: until this round
+            // speaks, its read carries the cancel the operator's Esc raises (R710).
+            let prefill_stop = (self.provider.is_none()
+                && !spoke.load(std::sync::atomic::Ordering::SeqCst))
+            .then(|| self.watch_the_prefill_for_a_stop(spoke.clone()));
             let attempted = match &self.provider {
                 None => self.engine.run_turn_steered_with_tail(
                     &mut self.session,
@@ -4188,6 +4213,9 @@ impl Harness {
             // The round has produced something or failed, either way the silence
             // is over and the watchdog has nothing left to say.
             prefill.finish();
+            if let Some(w) = prefill_stop {
+                self.end_the_prefill_watch(w);
+            }
             if watch.finish() {
                 self.trouble_kind = "stall".into();
                 self.trouble_count = stalls + 1;

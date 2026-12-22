@@ -1178,6 +1178,13 @@ impl App {
                 if picture && self.payload_window_open() {
                     self.close_payload_window();
                 }
+                // The press that closed the view was spent closing, and it is the first half of the
+                // interrupt pair: what the reader reaches Esc for under a detail view is the turn
+                // running behind it, so the next press is the stop and not another arming (R710).
+                // Ctrl+C belongs to the quit pair, and a card keeps its keys.
+                if matches!(k, Key::Esc) && !deciding && self.an_esc_would_stop_a_turn() {
+                    self.editor.arm_interrupt(self.now_ms);
+                }
             }
             // `ctrl-]` edits a change; a notice has no file behind it, so the key is the
             // popup's and does nothing.
