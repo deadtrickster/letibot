@@ -25,6 +25,7 @@ const CLIENT: &[(&str, u32)] = &[
     ("interrupt", 0),
     ("interrupt_shell", OPERATOR_SHELL_INTERRUPT_SINCE),
     ("list_jobs", 0),
+    ("list_queued_prompts", QUEUE_READ_SINCE),
     ("list_merge_queue", 0),
     ("list_notes", 0),
     ("list_sessions", 0),
@@ -69,6 +70,7 @@ const CLIENT: &[(&str, u32)] = &[
     ("term_resize", 0),
     ("term_status", 0),
     ("unarchive_session", 0),
+    ("withdraw_prompt", QUEUE_READ_SINCE),
     ("withdraw_prompts", 0),
 ];
 
@@ -84,6 +86,7 @@ const SERVER: &[(&str, u32)] = &[
     ("mode_confirm", 0),
     ("mode_settled", 0),
     ("peeked", 0),
+    ("queued_prompts", QUEUE_READ_SINCE),
     ("queues", 0),
     ("rejected", 0),
     ("resync", 0),

@@ -86,6 +86,10 @@ fn frame_kind(f: &ServerFrame) -> String {
         } => {
             format!("Jobs({session_id}, {} entries)", jobs.len())
         }
+        // The queue read, named by its rows: an empty list is a session with nothing waiting.
+        ServerFrame::QueuedPrompts { queued, .. } => {
+            format!("QueuedPrompts({} rows)", queued.len())
+        }
         ServerFrame::StandingNotes {
             session_id, notes, ..
         } => {

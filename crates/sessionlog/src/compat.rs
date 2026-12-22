@@ -10,8 +10,8 @@ use crate::protocol::{
     COMPACTION_PREFILL_SINCE, DOOR_QUEUE_SINCE, FIRST_BYTE_SINCE, FOLD_PROMPT_SIZE_SINCE,
     MODE_CONFIRM_SEAT_SINCE, MODE_WITHDRAW_SINCE, OPEN_SECRETS_SINCE,
     OPERATOR_SHELL_INTERRUPT_SINCE, OPERATOR_SHELL_STARTED_SINCE, QUEUE_PROMPT_SINCE,
-    RESEAT_AT_COMPACTION_SINCE, SEARCH_SINCE, SUMMARY_TAIL_SINCE, TURN_ENDED_SINCE,
-    USAGE_POLL_SINCE,
+    QUEUE_READ_SINCE, RESEAT_AT_COMPACTION_SINCE, SEARCH_SINCE, SUMMARY_TAIL_SINCE,
+    TURN_ENDED_SINCE, USAGE_POLL_SINCE,
 };
 use crate::view::{Snapshot, TurnState};
 
@@ -30,6 +30,15 @@ pub const PARKED_SINCE: u32 = 75;
 pub const TODO_BY_PEER_SINCE: u32 = 77;
 
 pub const SINCE: &[Since] = &[
+    Since {
+        version: QUEUE_READ_SINCE,
+        what: "`ClientFrame::ListQueuedPrompts` and its answer `ServerFrame::QueuedPrompts`, and \
+               `ClientFrame::WithdrawPrompt`: the session's prompt queue, read and emptied by name \
+               for the head-api's queue routes. New variants fail to parse on either half, so the \
+               bridge asks them only of a daemon at 93 or past and an older head never sends or \
+               receives one, so there is nothing here to translate",
+        translated: true,
+    },
     Since {
         version: OPEN_SECRETS_SINCE,
         what: "`Snapshot::open_secrets`: the value asks open when the head attached - a `sudo` \

@@ -25,6 +25,7 @@ fn every_frame_is_accounted_for_at_this_version() {
             | ClientFrame::Interrupt { .. }
             | ClientFrame::InterruptShell { .. }
             | ClientFrame::ListJobs
+            | ClientFrame::ListQueuedPrompts
             | ClientFrame::ListMergeQueue
             | ClientFrame::Github { .. }
             | ClientFrame::RoomChat { .. }
@@ -70,6 +71,7 @@ fn every_frame_is_accounted_for_at_this_version() {
             | ClientFrame::TermResize { .. }
             | ClientFrame::TermStatus
             | ClientFrame::UnarchiveSession { .. }
+            | ClientFrame::WithdrawPrompt { .. }
             | ClientFrame::WithdrawPrompts { .. } => {}
         }
     }
@@ -139,6 +141,7 @@ fn every_frame_is_accounted_for_at_this_version() {
             | ServerFrame::Todos { .. }
             | ServerFrame::Settings { .. }
             | ServerFrame::Jobs { .. }
+            | ServerFrame::QueuedPrompts { .. }
             | ServerFrame::StandingNotes { .. }
             | ServerFrame::Skills { .. }
             | ServerFrame::Queues { .. }
@@ -168,8 +171,13 @@ fn every_frame_is_accounted_for_at_this_version() {
     let _ = event;
     let _ = server;
     assert_eq!(
-        PROTOCOL_VERSION, 92,
-        "the match above was last reconciled with the frame list at 92. 92 gave \
+        PROTOCOL_VERSION, 93,
+        "the match above was last reconciled with the frame list at 93. 93 added \
+             `ClientFrame::ListQueuedPrompts`, `ServerFrame::QueuedPrompts` and \
+             `ClientFrame::WithdrawPrompt`: the session's prompt queue, read and emptied by name, \
+             for the head-api's queue routes (P5). A daemon below it fails either frame, so the \
+             bridge asks only of one at 93 or past; a head below it is sent neither, as it is \
+             sent no frame it cannot read. 92 gave \
              `Snapshot` an `open_secrets` field (additive and `serde(default)`): the value asks open \
              when the head attached - a `sudo` password, an `ssh` passphrase, a `letibot-secret` by \
              name - so a head that arrives after one was raised can dock its card. The value is \
@@ -729,6 +737,11 @@ fn every_frame_round_trips() {
             client_request_id: "r1w".into(),
             expected_seq: 12,
         },
+        ClientFrame::WithdrawPrompt {
+            client_request_id: "r1w2".into(),
+            expected_seq: 12,
+            target: "h2-3".into(),
+        },
         ClientFrame::Stop {
             client_request_id: "r1s".into(),
             expected_seq: 12,
@@ -760,6 +773,7 @@ fn every_frame_round_trips() {
         },
         ClientFrame::ListSessions,
         ClientFrame::ListTodos,
+        ClientFrame::ListQueuedPrompts,
         ClientFrame::NewSession {
             client_request_id: "r4".into(),
             title: "the cache question".into(),
@@ -821,6 +835,36 @@ fn a_sessions_frame_says_which_one_you_are_in() {
     let json = serde_json::to_string(&f).unwrap();
     assert!(json.contains(r#""current":"s-1""#), "{json}");
     assert!(json.contains(r#""created":null"#), "{json}");
+    assert_eq!(f, serde_json::from_str::<ServerFrame>(&json).unwrap());
+}
+
+/// The queue read's answer keeps each row's id and lane on the wire: the head-api route
+/// renders `id` and `text_preview` from it, and a row that lost its lane could not be told
+/// apart from one that waits for the turn's end.
+#[test]
+fn a_queued_prompts_frame_round_trips_its_rows() {
+    let f = ServerFrame::QueuedPrompts {
+        session_id: "s-1".into(),
+        queued: vec![
+            QueuedPrompt {
+                id: "h2-1".into(),
+                head_id: "h2".into(),
+                identity: "librechat:chat-1".into(),
+                text: "and then fix the tests".into(),
+                enqueued_ms: 1_700_000_000_000,
+                delivery: PromptDelivery::Queue,
+            },
+            QueuedPrompt {
+                id: "h3-2".into(),
+                head_id: "h3".into(),
+                identity: "librechat:chat-2".into(),
+                text: "use the short form".into(),
+                enqueued_ms: 1_700_000_000_001,
+                delivery: PromptDelivery::Steer,
+            },
+        ],
+    };
+    let json = serde_json::to_string(&f).unwrap();
     assert_eq!(f, serde_json::from_str::<ServerFrame>(&json).unwrap());
 }
 

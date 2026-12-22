@@ -290,6 +290,23 @@ impl HeadClient {
         Ok(client_request_id)
     }
 
+    /// Take ONE named row back off the queue before its turn: `target` is the queued prompt's
+    /// `client_request_id`, not this head's own request. The daemon answers `Accepted` when the
+    /// row was still waiting and `Rejected` when it had already started.
+    pub fn withdraw_prompt(
+        &mut self,
+        expected_seq: u64,
+        target: &str,
+    ) -> Result<String, ClientError> {
+        let client_request_id = self.next_id();
+        self.writer.write(&ClientFrame::WithdrawPrompt {
+            client_request_id: client_request_id.clone(),
+            expected_seq,
+            target: target.to_string(),
+        })?;
+        Ok(client_request_id)
+    }
+
     pub fn interrupt(&mut self, expected_seq: u64, reason: &str) -> Result<String, ClientError> {
         let client_request_id = self.next_id();
         self.writer.write(&ClientFrame::Interrupt {
@@ -422,6 +439,13 @@ impl HeadClient {
     /// The head renders what comes back; it does not decide what is in it.
     pub fn list_jobs(&mut self) -> Result<(), ClientError> {
         self.writer.write(&ClientFrame::ListJobs)?;
+        Ok(())
+    }
+
+    /// What the session has queued right now, in the order it will run: answered with
+    /// `ServerFrame::QueuedPrompts`. A read, so it needs no request id of its own.
+    pub fn list_queued_prompts(&mut self) -> Result<(), ClientError> {
+        self.writer.write(&ClientFrame::ListQueuedPrompts)?;
         Ok(())
     }
 

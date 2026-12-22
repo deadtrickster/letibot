@@ -12,7 +12,7 @@ use crate::view::Snapshot;
 /// Bumped when a frame's meaning changes in a way the other side cannot parse: a new variant is a
 /// deserialisation fault in the middle of a turn. The daemon accepts a differing head and says so,
 /// translates for an older one (`compat::SINCE`), and refuses by name only below `OLDEST_HEAD`.
-pub const PROTOCOL_VERSION: u32 = 92;
+pub const PROTOCOL_VERSION: u32 = 93;
 
 /// The first version whose snapshots carry [`Snapshot::open_secrets`]: the value asks (a `sudo`
 /// password, an `ssh` passphrase, a `letibot-secret` by name) open right now, so a head that
@@ -37,6 +37,11 @@ pub const DOOR_QUEUE_SINCE: u32 = 90;
 /// draws the turn's own words (`Responding`), exactly as it did before, which is why there is
 /// nothing to translate.
 pub const FIRST_BYTE_SINCE: u32 = 89;
+
+/// The first version whose daemons answer [`ClientFrame::ListQueuedPrompts`] and read
+/// [`ClientFrame::WithdrawPrompt`]: the queue routes' door. An older daemon fails either frame
+/// and answers `Bye`, so a head asks only of one at this version or past.
+pub const QUEUE_READ_SINCE: u32 = 93;
 
 /// The first version whose daemons read [`ClientFrame::ModeConfirm`]'s `seat`: who is asking. A
 /// daemon below it parses the frame and drops the field in silence, which costs the asker nothing
@@ -803,6 +808,24 @@ pub enum PromptDelivery {
     Queue,
 }
 
+/// One row of the session's command queue, as [`ClientFrame::ListQueuedPrompts`] answers it.
+/// A prompt the running turn or the worker has already taken is not here: the queue is what
+/// has not started.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QueuedPrompt {
+    /// The id its sender gave it: the handle [`ClientFrame::WithdrawPrompt`] names.
+    pub id: String,
+    /// The head that queued it; it may have detached since.
+    pub head_id: String,
+    pub identity: String,
+    pub text: String,
+    /// The ms since the epoch it joined the queue.
+    pub enqueued_ms: u64,
+    /// Its lane: `Steer` joins a running turn at its next step boundary, `Queue` waits for
+    /// that turn's end and opens one of its own.
+    pub delivery: PromptDelivery,
+}
+
 /// Head → daemon.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "frame", rename_all = "snake_case")]
@@ -853,6 +876,15 @@ pub enum ClientFrame {
     WithdrawPrompts {
         client_request_id: String,
         expected_seq: u64,
+    },
+    /// Take ONE named row back off the queue before its turn starts. `target` is a queued
+    /// prompt's `client_request_id`. Unlike [`Self::WithdrawPrompts`] this is not the queuing
+    /// head's own act - that head may be gone, which is why the row is named rather than
+    /// taken by owner. A row the worker has already taken answers `Rejected`.
+    WithdrawPrompt {
+        client_request_id: String,
+        expected_seq: u64,
+        target: String,
     },
     /// The operator's todos, from a head that owns them: one list with two authors, and this is
     /// the half the head is the source of truth for.
@@ -1112,6 +1144,10 @@ pub enum ClientFrame {
     /// This session's background jobs, from the daemon's process table. Read-only and unserialised
     /// like [`ClientFrame::ListTodos`], and deliberately not pushed.
     ListJobs,
+    /// What the session has queued right now, in the order it will run. Read-only and
+    /// unserialised like [`ClientFrame::ListTodos`]; answered with
+    /// [`ServerFrame::QueuedPrompts`].
+    ListQueuedPrompts,
     /// The review queue and the merge queue, whole. Answered with [`ServerFrame::Queues`], and the
     /// bootstrap read, so a head never draws a queue it has not been told about.
     ListMergeQueue,
@@ -1542,6 +1578,12 @@ pub enum ServerFrame {
         /// past it discards the list and asks again. 0 is a daemon that does not stamp.
         #[serde(default)]
         seq: u64,
+    },
+    /// The answer to [`ClientFrame::ListQueuedPrompts`]: every prompt still waiting in the
+    /// session's queue, in the order it will run. A row whose turn has started is not here.
+    QueuedPrompts {
+        session_id: String,
+        queued: Vec<QueuedPrompt>,
     },
     /// The answer to [`ClientFrame::ListNotes`]: the standing notes, one row each, in the order the
     /// section carries them, because that order is what the prompt shows.

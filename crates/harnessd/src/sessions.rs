@@ -5237,6 +5237,10 @@ impl<'a> Sessions<'a> {
                 Outcome::Ignored
             }
             CommandKind::WithdrawPrompts => Outcome::Ignored,
+            // The named take-back never reaches the worker: the hub removes the row at submit
+            // and answers `Rejected` when it had already gone. Ignored for the same reason as
+            // the bare take-back above - running it would open a turn with nothing in it.
+            CommandKind::WithdrawPrompt { .. } => Outcome::Ignored,
             // The operator answered a row's question, and the session is between turns - so the
             // answer is applied and the model is told AT ONCE, as a turn of its own
             // . A refusal runs nothing and is said to the heads.

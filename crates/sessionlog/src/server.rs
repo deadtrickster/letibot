@@ -1454,6 +1454,16 @@ pub fn serve_conn_on(
                 };
                 writer.lock().unwrap().write(&f)?;
             }
+            Ok(ClientFrame::ListQueuedPrompts) => {
+                // Answered here and now off the hub, like `ListJobs`: a queue read is a read,
+                // not a mutation, and a queued answer would arrive after the turn it was
+                // asked during - which for this read is the whole point of asking.
+                let f = ServerFrame::QueuedPrompts {
+                    session_id: seat.hub.session_id(),
+                    queued: seat.hub.queued_prompts(),
+                };
+                writer.lock().unwrap().write(&f)?;
+            }
             // The standing-notes pane's bootstrap read: the rows are published into the registry
             // wherever the section can have changed.
             Ok(ClientFrame::ListNotes) => {
@@ -2399,6 +2409,19 @@ pub fn serve_conn_on(
                     client_request_id,
                     expected_seq,
                     CommandKind::WithdrawPrompts,
+                );
+                writer.lock().unwrap().write(&f)?;
+            }
+            Ok(ClientFrame::WithdrawPrompt {
+                client_request_id,
+                expected_seq,
+                target,
+            }) => {
+                let f = seat.hub.submit(
+                    &seat.head_id,
+                    client_request_id,
+                    expected_seq,
+                    CommandKind::WithdrawPrompt { target },
                 );
                 writer.lock().unwrap().write(&f)?;
             }

@@ -266,6 +266,10 @@ pub enum CommandKind {
     /// edit it. The running turn's steering poll drops the held text with it; between turns it
     /// is a no-op, because a prompt that got this far is about to run as its own turn.
     WithdrawPrompts,
+    /// Take ONE named row back off the queue before its turn starts: the head-api queue route's
+    /// door. Handled at submit and never queued itself - a row still waiting is simply removed,
+    /// a row already taken answers `Rejected`.
+    WithdrawPrompt { target: String },
     /// The operator's half of the todo board, replaced wholesale, plus the state moves they asked
     /// for on rows that are not theirs.
     SetOperatorTodos {
@@ -401,6 +405,7 @@ impl CommandKind {
             CommandKind::LoadSkill { .. } => "load-skill",
             CommandKind::OperatorShellResult { .. } => "operator-shell-result",
             CommandKind::WithdrawPrompts => "take-back",
+            CommandKind::WithdrawPrompt { .. } => "take-back-one",
             CommandKind::SetOperatorTodos { .. } => "operator todos",
             CommandKind::DriverTodos { .. } => "driver todos",
             CommandKind::Promote => "promote",
@@ -2439,8 +2444,35 @@ impl Hub {
                     });
                     at.and_then(|at| g.commands.remove(at))
                 }
+                // The queue route's one-row take-back: the named row comes off if it is still
+                // waiting. Named, not owned - the head that queued it may be gone - so an
+                // attached head naming a queued prompt takes it back, and a row that already
+                // started is refused below rather than queued for nothing.
+                CommandKind::WithdrawPrompt { target } => {
+                    let at = g.commands.iter().position(|q| {
+                        q.client_request_id == *target
+                            && matches!(q.kind, CommandKind::Prompt { .. })
+                    });
+                    at.and_then(|at| g.commands.remove(at))
+                }
                 _ => None,
             };
+            // The named take-back says NO in its own frame: a row the worker already took,
+            // one never queued here, or one already taken back is not a queue the head may
+            // empty by accident.
+            if let CommandKind::WithdrawPrompt { target } = &kind
+                && off_queue.is_none()
+            {
+                return ServerFrame::Rejected {
+                    client_request_id,
+                    reason: format!(
+                        "`{target}` is not queued: its turn started, it was taken back, or it \
+                         was never queued here"
+                    ),
+                    expected_seq,
+                    actual_seq: actual,
+                };
+            }
             let note = match (&kind, stale) {
                 (CommandKind::LoadSkill { name, .. }, _) if collapsed => {
                     format!("`{name}` is already queued — this load is collapsed into it")
@@ -2472,6 +2504,9 @@ impl Hub {
                     format!("a message to this session from {from}")
                 }
                 (CommandKind::WithdrawPrompts, _) => "prompt take-back requested".into(),
+                (CommandKind::WithdrawPrompt { target }, _) => {
+                    format!("`{target}` was taken off the queue")
+                }
                 (CommandKind::SetOperatorTodos { items, moved }, _) => {
                     // The moves are counted too: a frame whose whole content is one state move is a
                     // frame the operator is owed an answer about, and "0 todo(s) sent" would read
@@ -3035,6 +3070,27 @@ impl Hub {
                 }
             )
         })
+    }
+
+    /// What is queued right now: the queue read's rows, prompts only, in the order they will
+    /// run. A prompt the running turn or the worker has already taken is not in the queue and
+    /// not here - the queue is what has not started.
+    pub fn queued_prompts(&self) -> Vec<crate::protocol::QueuedPrompt> {
+        let g = self.lock();
+        g.commands
+            .iter()
+            .filter_map(|c| match &c.kind {
+                CommandKind::Prompt { text, delivery, .. } => Some(crate::protocol::QueuedPrompt {
+                    id: c.client_request_id.clone(),
+                    head_id: c.head_id.clone(),
+                    identity: c.identity.clone(),
+                    text: text.clone(),
+                    enqueued_ms: c.enqueued_ms,
+                    delivery: *delivery,
+                }),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Has the operator asked for a stop this turn has not taken yet, without taking it:
@@ -3649,6 +3705,62 @@ mod mode_steering_tests {
             hub.try_command().is_none(),
             "nothing is left to open a turn"
         );
+    }
+
+    /// The queue read and the named take-back, the two doors the head-api opens: rows of both
+    /// lanes are listed in the order they will run, another head may take a named row off -
+    /// the queuing head may be gone - and a target that is not in the queue answers `Rejected`
+    /// in its own frame rather than quietly doing nothing.
+    #[test]
+    fn a_named_row_comes_off_the_queue_and_an_unknown_one_is_refused() {
+        use crate::protocol::{PromptDelivery::Queue, PromptDelivery::Steer, ServerFrame};
+        let hub = Hub::new("s-queue-route");
+        let a = hub.attach("tui", "dead", Caps::default(), 0);
+        let b = hub.attach("librechat", "chat", Caps::default(), 0);
+        hub.submit(&a.head_id, "c1", 0, prompt_on("wait for me", Queue));
+        hub.submit(&a.head_id, "c2", 0, prompt_on("join the turn", Steer));
+        let rows = hub.queued_prompts();
+        assert_eq!(rows.len(), 2, "both lanes are on the queue read");
+        assert_eq!((rows[0].id.as_str(), rows[0].delivery), ("c1", Queue));
+        assert_eq!((rows[1].id.as_str(), rows[1].delivery), ("c2", Steer));
+        assert_eq!(rows[0].head_id, a.head_id);
+        assert_eq!(rows[0].text, "wait for me");
+
+        // Not the head that queued it: the row is named, and any attached head may name it.
+        let f = hub.submit(
+            &b.head_id,
+            "w1",
+            0,
+            CommandKind::WithdrawPrompt {
+                target: "c1".into(),
+            },
+        );
+        let ServerFrame::Accepted { note, .. } = f else {
+            panic!("the named take-back was not accepted: {f:?}")
+        };
+        assert!(note.contains("c1"), "{note}");
+        let rows = hub.queued_prompts();
+        assert_eq!(rows.len(), 1, "only the named row came off");
+        assert_eq!(rows[0].id, "c2");
+
+        // The same target again: that row is already gone, and the answer says so.
+        let f = hub.submit(
+            &b.head_id,
+            "w2",
+            0,
+            CommandKind::WithdrawPrompt {
+                target: "c1".into(),
+            },
+        );
+        let ServerFrame::Rejected { reason, .. } = f else {
+            panic!("a second take-back of a gone row must be refused: {f:?}")
+        };
+        assert!(reason.contains("not queued"), "{reason}");
+        // And the take-back itself never queues: the worker still has only the steer row.
+        let OwnWork::Command(next) = hub.take_own_work() else {
+            panic!("the steer row is the worker's next command");
+        };
+        assert_eq!(text_of(&next), "join the turn");
     }
 
     /// R405: an ask the asker takes back while it is still queued behind a turn is taken off
