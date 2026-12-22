@@ -168,8 +168,13 @@ fn every_frame_is_accounted_for_at_this_version() {
     let _ = event;
     let _ = server;
     assert_eq!(
-        PROTOCOL_VERSION, 91,
-        "the match above was last reconciled with the frame list at 91. 91 gave \
+        PROTOCOL_VERSION, 92,
+        "the match above was last reconciled with the frame list at 92. 92 gave \
+             `Snapshot` an `open_secrets` field (additive and `serde(default)`): the value asks open \
+             when the head attached - a `sudo` password, an `ssh` passphrase, a `letibot-secret` by \
+             name - so a head that arrives after one was raised can dock its card. The value is \
+             nowhere in the frame; the ask is. An older head ignores the field and draws no card, \
+             which is what it drew before - nothing to translate. 91 gave \
              `ClientFrame::ReseatSession` an `at_compaction` field (additive and `serde(default)`): \
              a head chooses to re-seat at the next compaction rather than now. 90 added \
              `SessionEvent::DoorQueue`: the door said how many requests it is holding for a slot, so a \

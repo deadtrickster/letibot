@@ -12,7 +12,13 @@ use crate::view::Snapshot;
 /// Bumped when a frame's meaning changes in a way the other side cannot parse: a new variant is a
 /// deserialisation fault in the middle of a turn. The daemon accepts a differing head and says so,
 /// translates for an older one (`compat::SINCE`), and refuses by name only below `OLDEST_HEAD`.
-pub const PROTOCOL_VERSION: u32 = 91;
+pub const PROTOCOL_VERSION: u32 = 92;
+
+/// The first version whose snapshots carry [`Snapshot::open_secrets`]: the value asks (a `sudo`
+/// password, an `ssh` passphrase, a `letibot-secret` by name) open right now, so a head that
+/// attaches after one was raised can dock its card. Additive and `serde(default)`: an older head
+/// ignores the field and draws no card, which is what it drew before R706.
+pub const OPEN_SECRETS_SINCE: u32 = 92;
 
 /// The first version whose daemons read [`ClientFrame::ReseatSession`]'s `at_compaction`: a head
 /// choosing to re-seat at the next compaction rather than now. Additive and `serde(default)`, so

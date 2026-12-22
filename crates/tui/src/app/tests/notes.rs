@@ -1111,6 +1111,7 @@ fn the_head_retires_every_note_the_file_it_wrote_says_it_retired() {
         items: Vec::new(),
         turn: None,
         open_decisions: Vec::new(),
+        open_secrets: Vec::new(),
         settled_decisions: Vec::new(),
         warnings: facts
             .iter()

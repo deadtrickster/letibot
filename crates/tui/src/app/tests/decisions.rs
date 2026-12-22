@@ -1537,6 +1537,7 @@ fn a_deadline_arriving_in_a_snapshot_reads_the_same_as_one_arriving_live() {
             items: Vec::new(),
             turn: None,
             open_decisions: vec![d.clone()],
+            open_secrets: Vec::new(),
             settled_decisions: Vec::new(),
             warnings: Vec::new(),
             heads: Vec::new(),
