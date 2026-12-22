@@ -31,14 +31,14 @@ impl PersonWaiting {
     }
 
     /// The reading a door takes: both halves are live, so a head that attached a moment ago counts
-    /// and so does a line typed since the turn began. Only a person's head counts: the bridge
-    /// holds a `remote` head on every package, and that is a program watching, not a person.
+    /// and so does a line typed since the turn began. Only a head that means somebody is waiting
+    /// counts: the bridge holds a `remote` head on every package, and that is a program watching.
     pub(crate) fn reading(&self) -> Waiting {
         let hub = self.hub.clone();
         let state = self.state.clone();
         Waiting::new(move || {
             read(
-                hub.heads_where(a_persons_head),
+                hub.heads_where(a_waiting_head),
                 state.load(Ordering::Relaxed),
             )
         })
@@ -108,6 +108,13 @@ pub(crate) fn a_persons_head(kind: &str) -> bool {
     letibot_sessionlog::stop::a_persons_head(kind)
 }
 
+/// Whether a head of this kind means somebody is WAITING on this answer - the queue priority's
+/// question, one wider than [`a_persons_head`]'s: a chat is a person reading a reply and still
+/// nobody's hand on a stop. A bridge's `remote` head is a seat's program and waits for nobody.
+pub(crate) fn a_waiting_head(kind: &str) -> bool {
+    a_persons_head(kind) || kind.trim() == letibot_sessionlog::peer::CHAT_HEAD_KIND
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,10 +179,9 @@ mod tests {
         assert_eq!(state.load(Ordering::Relaxed), NOBODY);
     }
 
-    /// Only a person's head makes a headless session interactive: the bridge's `remote` head on a
-    /// package is a program watching.
+    /// A seat's head is a program watching, not a person waiting; a person's head is.
     #[test]
-    fn only_a_persons_head_counts() {
+    fn a_bridges_head_does_not_wait_and_a_persons_head_does() {
         use letibot_sessionlog::protocol::Caps;
         let waiting = PersonWaiting::new(Hub::new("s-heads"));
         assert_eq!(waiting.reading().read(), Priority::Batch);
@@ -186,5 +192,34 @@ mod tests {
         let other = PersonWaiting::new(Hub::new("s-heads-acp"));
         let _acp = other.hub.attach("acp", "zed", Caps::default(), 0);
         assert_eq!(other.reading().read(), Priority::Interactive);
+    }
+
+    /// The head API holds a `chat` head for a whole completion, so a chat turn is waited on and
+    /// must not queue behind a batch. The head count carries it: a chat line is still nobody's hand,
+    /// so `a_person_spoke` never fires for one.
+    #[test]
+    fn a_chat_head_waits_for_the_answer() {
+        use letibot_sessionlog::peer::CHAT_HEAD_KIND;
+        use letibot_sessionlog::protocol::Caps;
+        let waiting = PersonWaiting::new(Hub::new("s-chat"));
+        assert_eq!(waiting.reading().read(), Priority::Batch);
+        let _chat = waiting
+            .hub
+            .attach(CHAT_HEAD_KIND, "librechat:work", Caps::default(), 0);
+        assert_eq!(
+            waiting.reading().read(),
+            Priority::Interactive,
+            "a person reading an answer in a chat window is waiting on it"
+        );
+        // The two lists are not the same list, and this is the only place that widens it.
+        assert!(a_waiting_head(CHAT_HEAD_KIND));
+        assert!(
+            !a_persons_head(CHAT_HEAD_KIND),
+            "a chat head is not a person's keyboard: the stop list is untouched"
+        );
+        assert!(
+            !a_waiting_head("remote"),
+            "a seat's head still waits for nobody"
+        );
     }
 }

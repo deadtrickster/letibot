@@ -104,4 +104,20 @@ mod tests {
         assert!(a_persons_head("tui"));
         assert!(!a_persons_head("remote"));
     }
+
+    /// The chat head is a person waiting on an answer and nobody's hand on a stop: this list stays
+    /// the terminal's and the editor's. Added here, an Esc-Esc over a chat window would end the
+    /// work under the session.
+    #[test]
+    fn the_chat_head_waits_for_an_answer_and_is_nobodys_hand_on_a_stop() {
+        assert!(!a_persons_head(crate::peer::CHAT_HEAD_KIND));
+        assert_eq!(
+            StopCause::at_a_head(Role::Operator, crate::peer::CHAT_HEAD_KIND),
+            StopCause::Unsaid
+        );
+        assert_eq!(
+            StopCause::at_a_head(Role::Peer, crate::peer::CHAT_HEAD_KIND),
+            StopCause::Unsaid
+        );
+    }
 }

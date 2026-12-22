@@ -170,9 +170,10 @@ const LONGEST_BACKOFF: Duration = Duration::from_secs(8);
 /// The identity prefix each token's label is recorded under.
 pub const IDENTITY_PREFIX: &str = "librechat";
 
-/// The head kind this server attaches as: `remote` is the protocol's word for a program holding a
-/// head, and it is the operator role on the socket (`Role::of`).
-pub const HEAD_KIND: &str = "remote";
+/// The head kind this server attaches as: `chat`, a person's own window, not the bridge's `remote`
+/// seat. One word in `letibot_sessionlog::peer`, because the daemon's role table and the queue's
+/// priority reading have to agree on it. Still the operator's connection (`Role::of`).
+pub const HEAD_KIND: &str = letibot_sessionlog::peer::CHAT_HEAD_KIND;
 
 /// How often a quiet stream sends a comment so a vanished client is noticed before the turn ends.
 pub const HEARTBEAT: Duration = Duration::from_secs(15);
@@ -5464,6 +5465,27 @@ pub fn run(options: Options) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One word meant two things - a seat's program and a person's browser tab - and the queue has
+    /// to treat them oppositely, so the chat front has a kind of its own.
+    #[test]
+    fn the_chat_front_attaches_as_its_own_head_and_not_as_a_seats() {
+        assert_eq!(HEAD_KIND, letibot_sessionlog::peer::CHAT_HEAD_KIND);
+        assert_ne!(
+            HEAD_KIND,
+            crate::daemon::HEAD_KIND,
+            "a package's head and a person's chat window cannot share one word"
+        );
+        assert_eq!(
+            letibot_sessionlog::peer::Role::of(HEAD_KIND),
+            letibot_sessionlog::peer::Role::Operator,
+            "a chat's prompt is the operator's own words and their cards are theirs to answer"
+        );
+        assert!(
+            !letibot_sessionlog::stop::a_persons_head(HEAD_KIND),
+            "and it is still nobody's hand on a stop"
+        );
+    }
 
     /// The list a chat reads and the two allow-lists say the same names, head-api's own first.
     #[test]

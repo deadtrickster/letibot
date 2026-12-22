@@ -157,6 +157,11 @@ pub fn request_of(frame: &ClientFrame) -> (String, u64) {
     (id, seq)
 }
 
+/// The kind the chat front (the head API, LibreChat) attaches as: a person's own window, not a
+/// seat's program. The operator's connection (`Role::of`) but not a person's keyboard
+/// ([`crate::stop::a_persons_head`]): who waits on an answer is not who stopped the session.
+pub const CHAT_HEAD_KIND: &str = "chat";
+
 /// What a connection is, fixed when it attaches and never read off a frame: a peer that says it is
 /// the operator is still a peer. A person's seat is the terminal's head or the bridge's remote
 /// head, and every other kind is a program's.
@@ -172,7 +177,7 @@ impl Role {
     /// person's editor; on the visible socket they are still peers, because the socket decides first.
     pub fn of(kind: &str) -> Role {
         match kind.trim() {
-            "tui" | "remote" | "acp" | "editor" => Role::Operator,
+            "tui" | "remote" | "acp" | "editor" | CHAT_HEAD_KIND => Role::Operator,
             _ => Role::Peer,
         }
     }
@@ -405,6 +410,22 @@ fn is_tool_root(name: &str) -> bool {
 mod tests {
     use super::*;
     use std::process::{Child, Command, Stdio};
+
+    /// A kind that fell through this table would take `Peer` and quietly strip the chat of the
+    /// operator signature its prompts and card answers depend on.
+    #[test]
+    fn the_chat_head_is_the_operators_connection() {
+        assert_eq!(Role::of(CHAT_HEAD_KIND), Role::Operator);
+        assert_eq!(Role::of(" chat "), Role::Operator);
+        // The kinds that were the operator's before this kind existed still are.
+        for kind in ["tui", "remote", "acp", "editor"] {
+            assert_eq!(Role::of(kind), Role::Operator, "{kind}");
+        }
+        // And a program's head is still a peer's.
+        for kind in ["flowy", "letibot-mcp", "askpass", ""] {
+            assert_eq!(Role::of(kind), Role::Peer, "{kind}");
+        }
+    }
 
     /// A child of this process, holding still until it is killed: the shape of every tool call the
     /// daemon starts.

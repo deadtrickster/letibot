@@ -13,9 +13,9 @@ use letibot_tools::builtins::task::Placement;
 /// groups by, so a conversation a package started is drawn under `packages`.
 pub const IDENTITY: &str = letibot_sessionlog::MCP_IDENTITY;
 
-/// The handshake kind this head sends. The protocol's vocabulary is `tui`, `remote`,
-/// `flowy`, `acp`; a program holding a session is `remote`, which is what its own doc
-/// calls a head that is not a terminal.
+/// The handshake kind this head sends. The protocol's vocabulary is `tui`, `remote`, `flowy`,
+/// `acp`, `chat`; a program holding a session is `remote`, which is what its own doc calls a head
+/// that is not a terminal. A person's window at the head API is `chat`, not this.
 pub const HEAD_KIND: &str = "remote";
 
 /// The directory the runtime files live in: `$XDG_RUNTIME_DIR/letibot`, else
