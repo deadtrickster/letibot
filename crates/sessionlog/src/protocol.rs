@@ -12,7 +12,7 @@ use crate::view::Snapshot;
 /// Bumped when a frame's meaning changes in a way the other side cannot parse: a new variant is a
 /// deserialisation fault in the middle of a turn. The daemon accepts a differing head and says so,
 /// translates for an older one (`compat::SINCE`), and refuses by name only below `OLDEST_HEAD`.
-pub const PROTOCOL_VERSION: u32 = 93;
+pub const PROTOCOL_VERSION: u32 = 94;
 
 /// The first version whose snapshots carry [`Snapshot::open_secrets`]: the value asks (a `sudo`
 /// password, an `ssh` passphrase, a `letibot-secret` by name) open right now, so a head that
@@ -75,6 +75,14 @@ pub const QUEUE_PROMPT_SINCE: u32 = 79;
 /// The first version whose daemons read [`ClientFrame::PollUsage`]. A head sends it only to a
 /// daemon that echoed [`FEATURE_USAGE_POLL`].
 pub const USAGE_POLL_SINCE: u32 = 80;
+
+/// The first version whose daemons admit the `chat` head kind in `peer::Role::of`. R714 put the
+/// word on the wire with no bump, so a daemon that predates it reads `chat` as just another
+/// unknown kind - `Role::Peer` - and `resolve_from` hands a peer connection the head's own
+/// identity: the person's words are filed under that handle and signed with it in front of the
+/// model, which answers a peer's line with silence. A head that types as a person sends nothing
+/// to a daemon below this, and says why instead.
+pub const CHAT_HEAD_SINCE: u32 = 94;
 
 /// The first version whose daemons read [`ClientFrame::Search`] and answer
 /// [`ServerFrame::Searched`]. A head only ever RECEIVES the answer to its own ask, so nothing here

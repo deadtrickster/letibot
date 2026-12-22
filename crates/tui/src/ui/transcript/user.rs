@@ -303,3 +303,34 @@ pub(crate) fn agent_row_text(it: &SnapshotItem) -> Option<String> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::ui::render::RenderConfig;
+
+    fn cfg() -> RenderConfig {
+        RenderConfig {
+            width: 80,
+            color: false,
+            ..RenderConfig::default()
+        }
+    }
+
+    /// R718: the two rows a chat prompt can become are drawn a world apart - the operator's own
+    /// bar, or a stranger's handle with a `▸` on it. Which one it takes is all a reader sees.
+    #[test]
+    fn the_operators_row_bears_no_handle_and_a_peers_row_bears_its_own() {
+        let own = crate::ui::transcript::blocks::user_block("test", 0, &cfg()).join("\n");
+        assert!(own.contains("test"), "{own}");
+        assert!(
+            !own.contains('▸'),
+            "the operator's bar carries no peer mark: {own}"
+        );
+        assert!(!own.contains("librechat"), "{own}");
+
+        let other = crate::ui::transcript::blocks::peer_block("librechat:dead", "test", 0, &cfg())
+            .join("\n");
+        assert!(other.contains("librechat:dead ▸"), "{other}");
+        assert!(other.contains("test"), "{other}");
+    }
+}

@@ -7,8 +7,8 @@ use letibot_transcript::{Speaker, TranscriptItem};
 
 use crate::event::{Envelope, FinishReason, SessionEvent, Timings, TodoBy, TodoEntry, Usage};
 use crate::protocol::{
-    COMPACTION_PREFILL_SINCE, DOOR_QUEUE_SINCE, FIRST_BYTE_SINCE, FOLD_PROMPT_SIZE_SINCE,
-    MODE_CONFIRM_SEAT_SINCE, MODE_WITHDRAW_SINCE, OPEN_SECRETS_SINCE,
+    CHAT_HEAD_SINCE, COMPACTION_PREFILL_SINCE, DOOR_QUEUE_SINCE, FIRST_BYTE_SINCE,
+    FOLD_PROMPT_SIZE_SINCE, MODE_CONFIRM_SEAT_SINCE, MODE_WITHDRAW_SINCE, OPEN_SECRETS_SINCE,
     OPERATOR_SHELL_INTERRUPT_SINCE, OPERATOR_SHELL_STARTED_SINCE, QUEUE_PROMPT_SINCE,
     QUEUE_READ_SINCE, RESEAT_AT_COMPACTION_SINCE, SEARCH_SINCE, SUMMARY_TAIL_SINCE,
     TURN_ENDED_SINCE, USAGE_POLL_SINCE,
@@ -30,6 +30,11 @@ pub const PARKED_SINCE: u32 = 75;
 pub const TODO_BY_PEER_SINCE: u32 = 77;
 
 pub const SINCE: &[Since] = &[
+    Since {
+        version: CHAT_HEAD_SINCE,
+        what: "no frame changed: 94 says this daemon's `peer::Role::of` admits the `chat` head kind, so a chat head's prompt is the operator's own row. R714 put the kind on the wire at 93 with no bump, and a daemon from before it reads `chat` as just another unknown kind - `Role::Peer` - and files the person's words under the head's identity and signs them with it. A head that types as a person asks nothing of a daemon below 94 and says why, so there is nothing here to translate",
+        translated: true,
+    },
     Since {
         version: QUEUE_READ_SINCE,
         what: "`ClientFrame::ListQueuedPrompts` and its answer `ServerFrame::QueuedPrompts`, and \

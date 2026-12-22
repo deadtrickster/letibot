@@ -273,6 +273,20 @@ const LONGEST_BACKOFF: Duration = Duration::from_secs(8);
 /// The identity prefix each token's label is recorded under.
 pub const IDENTITY_PREFIX: &str = "librechat";
 
+/// The identity the head a request attaches under: its token's label under this front's prefix,
+/// added ONCE. A token paired through `/login chat` is stored under `librechat:<account>` already
+/// ([`pair::label_for`]), so prefixing it again spells the handle `librechat:librechat:<account>`.
+/// A handle is what a peer's line is signed with, so a doubled prefix is the person's words filed
+/// under somebody else's name.
+pub fn head_identity(label: &str) -> String {
+    let label = label.trim();
+    if label.starts_with(pair::LABEL_PREFIX) {
+        label.to_string()
+    } else {
+        format!("{IDENTITY_PREFIX}:{label}")
+    }
+}
+
 /// The head kind this server attaches as: `chat`, a person's own window, not the bridge's `remote`
 /// seat. One word in `letibot_sessionlog::peer`, because the daemon's role table and the queue's
 /// priority reading have to agree on it. Still the operator's connection (`Role::of`).
@@ -4320,7 +4334,7 @@ fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, bo
     } else {
         (Some(want.host.as_str()), None)
     };
-    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let identity = head_identity(label);
     let id = match crate::tools::start_from_chat(
         &want.folder,
         want.model.as_deref(),
@@ -5071,7 +5085,7 @@ fn verb_route(stream: &mut TcpStream, server: &Server, label: &str, model: &str,
         Ok(row) => row,
         Err((status, why)) => return openai_error(stream, status, &why),
     };
-    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let identity = head_identity(label);
     let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
         Ok(l) => l,
         Err(why) => return openai_error(stream, 502, &why),
@@ -5522,7 +5536,7 @@ fn session_mode_route(
         Ok(r) => r,
         Err((status, why)) => return openai_error(stream, status, &why),
     };
-    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let identity = head_identity(label);
     let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
         Ok(l) => l,
         Err(why) => return openai_error(stream, 502, &why),
@@ -5682,7 +5696,7 @@ fn consent_answer(
         }
         (None, None) => return card_error(stream, 400, "`choice` is required"),
     };
-    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let identity = head_identity(label);
     let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
         Ok(l) => l,
         Err(why) => return card_error(stream, 502, &why),
@@ -5800,7 +5814,7 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8])
         server,
         session: row.session_id.clone(),
     };
-    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let identity = head_identity(label);
     let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
         Ok(l) => l,
         Err(why) => return openai_error(stream, 502, &why),
@@ -5831,6 +5845,24 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8])
     // P5: on the lane the chat named. `steer` with a turn running joins it at its next step
     // boundary; `queue` - the default - waits behind it. With no turn running the daemon opens
     // one either way, and the stream says nothing about the lane: there was nothing to join.
+    // R718: a daemon from before R714 does not know the `chat` kind. It takes this head as a PEER,
+    // and a peer connection is handed the head's identity as the author of what it types - the
+    // person's words land under `librechat:<account>` and reach the model signed with it, which
+    // reads its operator as another agent and answers nothing. Say that, and send nothing.
+    if live.proto < letibot_sessionlog::CHAT_HEAD_SINCE {
+        return openai_error_code(
+            stream,
+            502,
+            "chat_head_unsupported",
+            &format!(
+                "that session's daemon speaks protocol {}, which does not know a chat head: it \
+                 would file your words as `{}`'s instead of as yours. Restart that daemon from the \
+                 installed build and send it again. Nothing was sent.",
+                live.proto, identity
+            ),
+        );
+    }
+
     let steered = delivery == PromptDelivery::Steer && live.turn_in_flight;
     let client_request_id =
         match live
@@ -5972,7 +6004,7 @@ fn tool_payload_route(
         Err((404, why)) => return api_error(stream, 404, "no_session", &why),
         Err((status, why)) => return api_error(stream, status, "no_store", &why),
     };
-    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let identity = head_identity(label);
     let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
         Ok(live) => live,
         Err(why) => return api_error(stream, 502, "no_daemon", &why),
@@ -6049,7 +6081,7 @@ fn media_route(stream: &mut TcpStream, server: &Server, model: &str, media_id: &
         Err((404, why)) => return api_error(stream, 404, "no_session", &why),
         Err((status, why)) => return api_error(stream, status, "no_store", &why),
     };
-    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let identity = head_identity(label);
     let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
         Ok(live) => live,
         Err(why) => return api_error(stream, 502, "no_daemon", &why),
@@ -6350,7 +6382,7 @@ fn child_transcript_route(
             &format!("`{model}` has no daemon standing, so its children cannot be read"),
         );
     };
-    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let identity = head_identity(label);
     let mut live = match attach_live(&socket, &row.session_id, &identity) {
         Ok(live) => live,
         Err(why) => return api_error(stream, 502, "no_daemon", &why),
@@ -6758,7 +6790,7 @@ fn open_board_session(
         );
         return None;
     };
-    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let identity = head_identity(label);
     match attach_live(&socket, &row.session_id, &identity) {
         Ok(live) => Some(live),
         Err(why) => {
@@ -7075,7 +7107,7 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
     {
         return consent_answer(stream, server, &row, label, req_id, choice, text);
     }
-    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let identity = head_identity(label);
     let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
         Ok(l) => l,
         Err(why) => return card_error(stream, 502, &why),
@@ -7240,7 +7272,7 @@ fn cards_secret_route(stream: &mut TcpStream, server: &Server, label: &str, body
         Ok(None) => return card_error(stream, 404, &no_session_said(model)),
         Err(why) => return card_error(stream, 500, &why),
     };
-    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let identity = head_identity(label);
     let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
         Ok(l) => l,
         Err(why) => return card_error(stream, 502, &why),
@@ -7391,7 +7423,7 @@ fn interrupt_route(stream: &mut TcpStream, server: &Server, label: &str, model: 
         Ok(None) => return openai_error(stream, 404, &no_session_said(model)),
         Err(why) => return openai_error(stream, 500, &why),
     };
-    let identity = format!("{IDENTITY_PREFIX}:{label}");
+    let identity = head_identity(label);
     let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
         Ok(l) => l,
         Err(why) => return openai_error(stream, 502, &why),
@@ -9340,5 +9372,17 @@ mod tests {
         assert_eq!(v["delivery"], "steer");
         assert_eq!(v["turn_id"], "t-9");
         assert_eq!(block.lines().count(), 3, "one fenced line: {block}");
+    }
+
+    /// R718: a token paired through `/login chat` is stored under a label that already carries the
+    /// front's prefix ([`pair::label_for`]). Adding it again spells `librechat:librechat:<account>`,
+    /// and a handle is what a peer's line is signed with, so the doubling is the person's words
+    /// filed under somebody else's name.
+    #[test]
+    fn a_tokens_label_is_prefixed_once_and_never_twice() {
+        assert_eq!(head_identity("alice"), "librechat:alice");
+        assert_eq!(head_identity("librechat:dead"), "librechat:dead");
+        assert_eq!(head_identity("  librechat:dead  "), "librechat:dead");
+        assert_eq!(head_identity("librechat"), "librechat:librechat");
     }
 }

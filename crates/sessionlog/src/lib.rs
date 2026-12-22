@@ -111,8 +111,8 @@ pub use origin::{
 };
 pub use prefill::PrefillWindow;
 pub use protocol::{
-    Ack, AnswerMode, Attachment, AttachmentKind, Caps, ClientFrame, ContextAsk, ContextPos,
-    ContextRange, ContextRef, DAEMON_FEATURES, DRIVER_TODOS_SINCE, EditorContext,
+    Ack, AnswerMode, Attachment, AttachmentKind, CHAT_HEAD_SINCE, Caps, ClientFrame, ContextAsk,
+    ContextPos, ContextRange, ContextRef, DAEMON_FEATURES, DRIVER_TODOS_SINCE, EditorContext,
     FEATURE_QUEUE_PROMPT, FEATURE_USAGE_POLL, HEAD_RUN_KIND_PATH, HEAD_RUN_KIND_TEXT,
     HEAD_RUN_KIND_URL, HEAD_RUN_TOOLS, HEAD_RUN_TOOLS_KEY, HeadRunTool, MarkOutcome, NOTE_STOPPING,
     OpenBuffer, PROMPT_FROM_SINCE, PROTOCOL_VERSION, PaneBrief, PromptDelivery, QUEUE_PROMPT_SINCE,

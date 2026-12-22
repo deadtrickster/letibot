@@ -171,8 +171,12 @@ fn every_frame_is_accounted_for_at_this_version() {
     let _ = event;
     let _ = server;
     assert_eq!(
-        PROTOCOL_VERSION, 93,
-        "the match above was last reconciled with the frame list at 93. 93 added \
+        PROTOCOL_VERSION, 94,
+        "the match above was last reconciled with the frame list at 94. 94 changed no frame at all: \
+             it says this daemon's `peer::Role::of` admits the `chat` head kind, so a chat head's \
+             prompt is the operator's own row and not the head's. R714 put that kind on the wire at \
+             93 with no bump, and a daemon from before it reads `chat` as an unknown kind and files \
+             a person's words under the chat's identity - which is why the number moved. 93 added \
              `ClientFrame::ListQueuedPrompts`, `ServerFrame::QueuedPrompts` and \
              `ClientFrame::WithdrawPrompt`: the session's prompt queue, read and emptied by name, \
              for the head-api's queue routes (P5). A daemon below it fails either frame, so the \

@@ -429,6 +429,25 @@ mod tests {
         }
     }
 
+    /// What [`crate::protocol::CHAT_HEAD_SINCE`] exists to close: a daemon from before R714 reads
+    /// `chat` as an unknown kind, takes the connection as a peer's, and this function then hands
+    /// it the head's own identity as the author of what the person typed. The handle below is the
+    /// one a paired token made on a real box; the model reads the signed line as another agent
+    /// talking and answers it with nothing.
+    #[test]
+    fn a_peer_connection_is_answered_for_with_its_own_identity() {
+        assert_eq!(
+            resolve_from(Role::Peer, "librechat:librechat:dead", None).as_deref(),
+            Some("librechat:librechat:dead"),
+            "a peer's handle is the connection's identity when it claims nothing"
+        );
+        assert_eq!(
+            resolve_from(Role::Operator, "librechat:librechat:dead", None),
+            None,
+            "the operator's own door names nobody, whatever the identity says"
+        );
+    }
+
     /// A child of this process, holding still until it is killed: the shape of every tool call the
     /// daemon starts.
     fn child() -> Child {

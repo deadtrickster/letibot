@@ -72,12 +72,27 @@ fn start_server_full(
     roster: Option<Arc<dyn head_api::SeatRoster>>,
     rooms: Option<std::path::PathBuf>,
 ) -> SocketAddr {
-    let path = world.dir.path().join("tokens");
-    std::fs::write(
-        &path,
-        format!("alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B}\n"),
+    start_server_tokens(
+        world,
+        first_token,
+        roster,
+        rooms,
+        &format!("alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B}\n"),
     )
-    .unwrap();
+}
+
+/// The same server with the token file written as `text` rather than the two test tokens. A
+/// paired token is stored under a label that ALREADY carries the `librechat:` prefix, and only
+/// this door lets a test hold one.
+fn start_server_tokens(
+    world: &World,
+    first_token: Option<Duration>,
+    roster: Option<Arc<dyn head_api::SeatRoster>>,
+    rooms: Option<std::path::PathBuf>,
+    text: &str,
+) -> SocketAddr {
+    let path = world.dir.path().join("tokens");
+    std::fs::write(&path, text).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1055,6 +1070,111 @@ fn a_completion_sends_only_the_last_message_and_streams_text_reasoning_tools_in_
         row,
         letibot_transcript::Speaker::Operator,
         "a LibreChat message is the operator's row, not an agent's"
+    );
+}
+
+/// R718: the words typed into a chat are the operator's own, whatever the token's label says. A
+/// token paired through `/login chat` is stored under `librechat:<account>`, and the head's
+/// identity is that label under the same prefix again - so an identity that ever signs a prompt
+/// signs the person's words as someone else's, and the model answers a peer's line with silence.
+#[test]
+fn a_chats_prompt_is_the_operators_words_and_not_its_identitys() {
+    let _env = lock_env();
+    const PAIRED: &str = "tok-paired-not-a-real-one";
+    let world = World::start("r718spk", vec![Script::Text("noted".into())]);
+    expose(&world);
+    let addr = start_server_tokens(
+        &world,
+        None,
+        None,
+        None,
+        &format!("librechat:dead {PAIRED} 2026-12-21 owner\n"),
+    );
+    let body = json!({
+        "model": model_id(&world),
+        "stream": true,
+        "messages": [{ "role": "user", "content": "plum" }],
+    })
+    .to_string();
+    let (status, streamed) = call(addr, "POST", PATH_CHAT, Some(PAIRED), Some(&body));
+    assert_eq!(status, 200, "{streamed}");
+    assert_eq!(
+        speaker_of(&world, &world.session, "plum"),
+        Some(letibot_transcript::Speaker::Operator),
+        "a chat's prompt is the operator's row, whatever the token's label"
+    );
+    // And what the model was SENT: the operator's words, exactly. A peer's row is signed
+    // `handle: words`, so a handle in front of them is the model reading its operator as another
+    // agent - and it answers another agent's line with silence.
+    let sent = world
+        .fake
+        .requests()
+        .iter()
+        .filter_map(|r| serde_json::from_str::<serde_json::Value>(r).ok())
+        .filter_map(|r| {
+            r["messages"]
+                .as_array()?
+                .iter()
+                .filter_map(|m| m["content"].as_str())
+                .find(|c| c.contains("plum"))
+                .map(str::to_string)
+        })
+        .next()
+        .expect("the prompt reached the provider");
+    assert_eq!(
+        sent, "plum",
+        "the model was sent the operator's words, unsigned"
+    );
+}
+
+/// R718: the same, beside a turn that is already running - the lane that turns the prompt into a
+/// `SteeringMessage`, which is where a head's prompt can become another agent's line.
+#[test]
+fn a_chats_steer_into_a_running_turn_is_the_operators_words() {
+    let _env = lock_env();
+    const PAIRED: &str = "tok-paired-not-a-real-one";
+    let world = World::start_with_rules("steersp", sleep_then_answer(), bash_allowed());
+    expose(&world);
+    let addr = start_server_tokens(
+        &world,
+        None,
+        None,
+        None,
+        &format!("librechat:dead {PAIRED} 2026-12-21 owner\nalice {TOKEN_A} 2026-12-21 owner\n"),
+    );
+    let model = model_id(&world);
+    let first = request(
+        addr,
+        "POST",
+        PATH_CHAT,
+        Some(PAIRED),
+        Some(&chat_lane_body(&model, "open a long turn", None)),
+    );
+    wait_running_turn(addr, &model);
+    let (status, body) = call(
+        addr,
+        "POST",
+        PATH_CHAT,
+        Some(PAIRED),
+        Some(&chat_lane_body(&model, "STEER-PLUM", Some("steer"))),
+    );
+    assert_eq!(status, 200, "{body}");
+    let _ = read_all(first);
+    assert_eq!(
+        speaker_of(&world, &world.session, "STEER-PLUM"),
+        Some(letibot_transcript::Speaker::Operator),
+        "a steered chat prompt is still the operator's row"
+    );
+    let sent = world
+        .fake
+        .requests()
+        .iter()
+        .find(|r| r.contains("STEER-PLUM"))
+        .expect("the steer reached the model")
+        .clone();
+    assert!(
+        !sent.contains("librechat:"),
+        "the model read a handle in front of the operator's words: {sent}"
     );
 }
 
