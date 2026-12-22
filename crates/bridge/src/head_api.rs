@@ -33,8 +33,9 @@
 //! * Card changes still reach LibreChat through the notify push, whose payloads carry `req_id` so
 //!   the client can refetch `GET /v1/cards`.
 //! * Every card is this session's own (`"owner": "session"`) or a board question relayed onto it
-//!   (`relay-ask:`, `seat-ask:`; `"owner": "board"` with `seat` and `board_row`) (R693). Only an own
-//!   card is written into a completion's text, as one `letibot-card` fence that ends the stream
+//!   (`relay-ask:`, `seat-ask:`; `"owner": "board"` with `seat` - the asking seat's printed handle
+//!   `name@box` - `seat_id`, the raw id its board is keyed by, and `board_row`) (R693, R694). Only an
+//!   own card is written into a completion's text, as one `letibot-card` fence that ends the stream
 //!   there. The dock lists and answers both, the push carries both; a child's card and a peer's are
 //!   the TUI's alone.
 //!
@@ -48,6 +49,10 @@
 //!   `{verb, ok, text}`, `text` being the daemon's own reply and `ok` its verdict; 400
 //!   `verb_not_allowed` for a verb the daemon knows and a chat may not run (`/login`, `/gate`), and
 //!   for `/restart`, which needs the launcher; 400 `unknown_verb` for a word nobody knows.
+//!
+//! `POST /v1/sessions/<id>/wake {"model"?: "<name>"}` is owner-only: it brings a stored session
+//! back into its folder's daemon (started on the id when down, resumed when the daemon holds none
+//! of it) and turns `/remote-control on`, so the session answers `/v1/models` and a completion.
 //!
 //! Auth is a bearer token file (0600) with one `<label> <token>` per line. The label is the
 //! source recorded on the head this request attaches as (`librechat:<label>`), and the words stay
@@ -70,7 +75,10 @@ use letibot_sessionlog::client::{HeadClient, Inbound, pump};
 use letibot_sessionlog::event::{
     Decider, DecisionOption, Envelope, OptionKind, SessionEvent, SubagentAsk,
 };
-use letibot_sessionlog::protocol::{Ack, Caps, FEATURE_QUEUE_PROMPT, PromptDelivery, ServerFrame};
+use letibot_sessionlog::protocol::{
+    Ack, Caps, FEATURE_QUEUE_PROMPT, PromptDelivery, REJECT_HELD_ELSEWHERE, REJECT_NOT_IN_STORE,
+    ServerFrame,
+};
 use letibot_sessionlog::question::QuestionAnswer;
 use letibot_sessionlog::view::{CallState, OpenDecision, Snapshot, TurnState};
 use letibot_transcript::{ToolOutcome, TranscriptItem, UserPart};
@@ -2305,6 +2313,17 @@ fn handle(stream: &mut TcpStream, server: &Server) {
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
+    // `/v1/sessions/<id>/wake`: a session id is one path segment, so anything longer is no route.
+    if let Some(rest) = path.strip_prefix("/v1/sessions/")
+        && let Some(id) = rest.strip_suffix("/wake")
+        && !id.is_empty()
+        && !id.contains('/')
+    {
+        return match req.method.as_str() {
+            "POST" => sessions_wake_route(stream, server, id, &req.body),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
+    }
     match (req.method.as_str(), path) {
         ("GET", PATH_MODELS) => models_route(stream, server),
         ("GET", PATH_SESSIONS) => sessions_route(stream, server, &req.path),
@@ -2660,6 +2679,127 @@ fn sessions_route(stream: &mut TcpStream, server: &Server, path_and_query: &str)
         }
         Err(why) => api_error(stream, 500, "store_unreadable", &why),
     }
+}
+
+/// R694: `POST /v1/sessions/<id>/wake {"model"?: "<name>"}` - bring a stored session back into a
+/// daemon and make it reachable from LibreChat: its daemon is started on the id when down, the
+/// session resumed when an up daemon holds none of it, then `/remote-control on` and, when asked,
+/// the model moved. The row answers as `GET /v1/sessions` spells it.
+fn sessions_wake_route(stream: &mut TcpStream, server: &Server, id: &str, body: &[u8]) {
+    let want = match wake_model(body) {
+        Ok(m) => m,
+        Err(why) => return api_error(stream, 400, "invalid_request", &why),
+    };
+    // Resolved before anything is started: a word this box cannot answer to must not wake a
+    // session and leave it on the model it was on.
+    let model = match want {
+        Some(m) => match letibot_harnessd::slash::resolved_model_name(&m, None) {
+            Ok(name) => Some(name),
+            Err(why) => return api_error(stream, 400, "invalid_model", &why),
+        },
+        None => None,
+    };
+    let row = match crate::store::open_read(&server.store, "session", None) {
+        Ok(store) => match store.session(id) {
+            Ok(Some(row)) => row,
+            Ok(None) => {
+                return api_error(
+                    stream,
+                    404,
+                    "not_in_store",
+                    &format!("{REJECT_NOT_IN_STORE}: {id:?}"),
+                );
+            }
+            Err(e) => return api_error(stream, 500, "store_unreadable", &e.to_string()),
+        },
+        Err(why) => return api_error(stream, 500, "store_unreadable", &why),
+    };
+    if let Err(why) = wake_session(&server.store, id, &row.workspace_root, model.as_deref()) {
+        let (status, code) = if why.starts_with(REJECT_HELD_ELSEWHERE) {
+            (409, "held_elsewhere")
+        } else if why.starts_with(REJECT_NOT_IN_STORE) {
+            (404, "not_in_store")
+        } else {
+            (502, "wake_failed")
+        };
+        return api_error(stream, status, code, &why);
+    }
+    match crate::fleet::head_rows(
+        &server.store,
+        &server.rundir,
+        &server.host,
+        false,
+        crate::fleet::ATTACH_TIMEOUT,
+    ) {
+        Ok(rows) => match rows.iter().find(|r| r.id == id) {
+            Some(r) => {
+                crate::browser::http::json(stream, 200, None, &json!({ "session": r.to_json() }))
+            }
+            None => api_error(
+                stream,
+                502,
+                "wake_failed",
+                &format!("`{id}` was woken and `GET /v1/sessions` does not list it"),
+            ),
+        },
+        Err(why) => api_error(stream, 500, "store_unreadable", &why),
+    }
+}
+
+/// The `model` a wake asks for: an empty body wakes without one, and a body that is not one JSON
+/// object with a non-empty string `model` is refused before anything is woken.
+fn wake_model(body: &[u8]) -> Result<Option<String>, String> {
+    if body.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok(None);
+    }
+    let v = json_body(body)?;
+    if !v.is_object() {
+        return Err("the body must be a JSON object, e.g. {\"model\":\"glm/glm-5.4\"}".into());
+    }
+    match v.get("model") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(m)) if !m.trim().is_empty() => Ok(Some(m.trim().to_string())),
+        Some(_) => Err("`model` is empty: name the model to wake on, or leave the key out".into()),
+    }
+}
+
+/// Wake `session` of `worktree`: the daemon first (one started on the id opens the session itself),
+/// a resume when an up daemon holds none of it, then `/remote-control on` and the model when one was
+/// asked for. It returns once the session is live, so the row read next is that session's own.
+fn wake_session(
+    store: &Path,
+    session: &str,
+    worktree: &str,
+    model: Option<&str>,
+) -> Result<(), String> {
+    let (d, session) = crate::tools::daemon_for_session(worktree, session, None)?;
+    let live = || -> bool {
+        crate::fleet::briefs(&d.socket, "", crate::fleet::ATTACH_TIMEOUT)
+            .unwrap_or_default()
+            .iter()
+            .any(|b| b.live && b.session_id == session)
+    };
+    if !d.started && !live() {
+        crate::head::resume_session_under(&d, &session, "")?;
+    }
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !live() {
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "`{session}` did not come up in its daemon within 30s"
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let h = crate::head::Head::attach(&d, &session)?;
+    if let Some(m) = model {
+        h.set_model(m, letibot_tools::builtins::task::ModelWhen::TurnEnd)?;
+    }
+    crate::store::open(store, "session", None).and_then(|s| {
+        s.set_remote_control(&session, true)
+            .map_err(|e| e.to_string())
+    })?;
+    Ok(())
 }
 
 fn hosts_route(stream: &mut TcpStream) {

@@ -1054,32 +1054,7 @@ impl Bridge {
         watch_only: bool,
         placement: Option<&Placement>,
     ) -> Result<Value, String> {
-        crate::exe_stamp::refuse_if_replaced()?;
-        // The daemon first, because the name `gatekeeper` resolves against ITS workspace key:
-        // the review queue's session id is per folder, so a name resolved to a constant would
-        // join whichever daemon spelled it rather than the one this call is about.
-        let mut d = daemon::resolve(Path::new(worktree))?;
-        let session = session_name(session, &d.key)?;
-        if !daemon::is_up(&d.socket) {
-            if !stored_here(&d, &session) {
-                return Err(format!(
-                    "no daemon is up for {}: nothing is accepting on {}, and the store has no \
-                     session `{session}` of this folder to reopen. `leticode_start` opens a new \
-                     one",
-                    d.workspace.display(),
-                    d.socket.display()
-                ));
-            }
-            // One daemon per folder is harnessd's own folder claim, so a start that races
-            // another one is refused there and not here.
-            d = daemon::ensure_with(
-                Path::new(worktree),
-                None,
-                DEFAULT_MODE,
-                placement.unwrap_or(&Placement::Host),
-                Some(&session),
-            )?;
-        }
+        let (d, session) = daemon_for_session(worktree, session, placement)?;
         // A second attach to a session this bridge already holds is refused. The map is keyed
         // by session id, so a second entry would silently replace the first: the socket that
         // answers its cards would shut down and a `since` cursor would read a stream going back.
@@ -2154,6 +2129,41 @@ fn stored_here(d: &daemon::Daemon, session: &str) -> bool {
     };
     let root = Path::new(&row.workspace_root);
     root == d.workspace || daemon::workspace_of(root).is_ok_and(|w| w == d.workspace)
+}
+
+/// The daemon of `worktree` and the session id it names, starting that daemon on `session` when
+/// it is down and the store has the session for this folder. `placement` is the one a session
+/// this bridge held last ran under; `None` is the folder's own. One daemon per folder is
+/// harnessd's own folder claim, so a start that races another one is refused there and not here.
+pub(crate) fn daemon_for_session(
+    worktree: &str,
+    session: &str,
+    placement: Option<&Placement>,
+) -> Result<(daemon::Daemon, String), String> {
+    crate::exe_stamp::refuse_if_replaced()?;
+    // The daemon first, because the name `gatekeeper` resolves against ITS workspace key:
+    // the review queue's session id is per folder, so a name resolved to a constant would
+    // join whichever daemon spelled it rather than the one this call is about.
+    let mut d = daemon::resolve(Path::new(worktree))?;
+    let session = session_name(session, &d.key)?;
+    if !daemon::is_up(&d.socket) {
+        if !stored_here(&d, &session) {
+            return Err(format!(
+                "no daemon is up for {}: nothing is accepting on {}, and the store has no \
+                 session `{session}` of this folder to reopen. `leticode_start` opens a new one",
+                d.workspace.display(),
+                d.socket.display()
+            ));
+        }
+        d = daemon::ensure_with(
+            Path::new(worktree),
+            None,
+            DEFAULT_MODE,
+            placement.unwrap_or(&Placement::Host),
+            Some(&session),
+        )?;
+    }
+    Ok((d, session))
 }
 
 /// A head's last known state, in the sentence a call naming its ended session is answered with.

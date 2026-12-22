@@ -342,6 +342,10 @@ impl World {
         }
         let rundir = root.join("run/letibot");
         let socket = rundir.join(format!("{}.sock", letibot_bridge::daemon::key(&worktree)));
+        // SAFETY: as above. The hash is taken from the folder as given, and `daemon::resolve`
+        // canonicalises the path first, so a bridge that resolves this folder would look for
+        // another socket and start a real daemon; `$LETIBOT_SOCKET` is the override that names it.
+        unsafe { std::env::set_var("LETIBOT_SOCKET", &socket) };
         let store_path = root.join("sessions.db");
         let session = format!("s-head-{tag}");
         // The seat's board before the daemon opens, as the bridge's `todo_write` leaves it in the
@@ -360,6 +364,12 @@ impl World {
                 Sessions::wiring(&world_cfg(&worktree, &socket, &store_path, &session)),
             )
             .expect("a fresh registry takes the session");
+        // What is on disk, so `ResumeSession` finds a stored session and `briefs` lists it as
+        // stored rather than live - what harnessd's own `cli` sets on a daemon with a store.
+        let cfg = world_cfg(&worktree, &socket, &store_path, &session);
+        if let Some(src) = letibot_harnessd::sessions::StoreSessions::open(&cfg) {
+            registry.set_source(src);
+        }
         let daemon = Daemon::serve(registry.clone(), &socket).expect("the socket binds");
         letibot_sessionlog::placement::write(&socket, "host").expect("the placement record");
         let worker_registry = registry.clone();
@@ -390,6 +400,8 @@ impl World {
     /// Stop the daemon and start a fresh one over the same store and socket: the restart a
     /// persisted session fact has to survive.
     pub fn restart(&mut self) {
+        // SAFETY: under the binary's env lock, which every test in it holds for its whole run.
+        unsafe { std::env::set_var("LETIBOT_SOCKET", &self.socket) };
         self.registry.close();
         if let Some(w) = self.worker.take() {
             let _ = w.join();
@@ -405,6 +417,9 @@ impl World {
         registry
             .create(self.session.clone(), "", Sessions::wiring(&cfg))
             .expect("a fresh registry takes the session");
+        if let Some(src) = letibot_harnessd::sessions::StoreSessions::open(&cfg) {
+            registry.set_source(src);
+        }
         let daemon = Daemon::serve(registry.clone(), &self.socket).expect("the socket binds");
         let _ = letibot_sessionlog::placement::write(&self.socket, "host");
         let worker_registry = registry.clone();

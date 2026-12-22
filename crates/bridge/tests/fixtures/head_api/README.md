@@ -32,6 +32,12 @@ Rules the set pins:
 - `GET /v1/sessions`, `/v1/hosts` and `/v1/folders` are owner-only: a valid non-owner token is
   `403` `{"error":{"code":"not_owner",...}}`. A session the daemon does not hold is `stopped`
   and `live: false`; rows are newest activity first.
+- `POST /v1/sessions/<id>/wake {"model"?: "<name>"}` is owner-only like those lists, and wakes a
+  stored session: its folder's daemon is started on the id when down, the session resumed when an
+  up daemon holds none of it, then `/remote-control on` and, when asked, the model moved (resolved
+  first, so a word this box cannot answer to is `400` `invalid_model` and wakes nothing). A session
+  the store does not hold is `404` `not_in_store`, one another live process holds is `409`
+  `held_elsewhere`, and anything else is `502` `wake_failed`.
 - The Stop button is `POST /v1/sessions/<model>/interrupt`, open to every valid token: `202`
   `{"interrupting":true,"turn_id":...}` when a turn was running, `200 {"interrupting":false}`
   when idle, `404` for an unknown model. A completion following the interrupted turn ends on one
@@ -63,6 +69,8 @@ Rules the set pins:
 | `hosts.json` | `GET /v1/hosts` for an owner: `local` then every `hosts.toml` name. |
 | `folders.json` | `GET /v1/folders` for an owner: distinct workspace roots, newest first, at most 20. |
 | `sessions-403-not-owner.json` | `GET /v1/sessions` with a valid token not marked `owner`. |
+| `sessions-wake-200.json` | `POST /v1/sessions/<id>/wake` on a stored session: resumed, `/remote-control on`, the row `GET /v1/sessions` spells. |
+| `sessions-wake-404.json` | the same for a session id the store does not hold: `not_in_store`. |
 | `interrupt-202.json` | `POST /v1/sessions/<model>/interrupt` while a turn runs, with a non-owner token: the interrupt was sent and the turn reported its end. |
 | `interrupt-200-idle.json` | the same with no turn running, addressed by the session id. |
 | `interrupt-404.json` | the same for a model no exposed session answers to. |

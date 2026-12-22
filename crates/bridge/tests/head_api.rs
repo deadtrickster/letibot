@@ -373,6 +373,16 @@ fn a_non_owner_token_is_403_not_owner_on_the_session_routes() {
             );
         }
     }
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/sessions/s-not-here/wake",
+        Some(TOKEN_B),
+        Some("{}"),
+    );
+    assert_eq!(status, 403, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], "not_owner", "{body}");
 }
 
 #[test]
@@ -422,6 +432,187 @@ fn the_sessions_list_shows_a_stopped_session_and_the_live_one() {
     assert_golden(
         "sessions-list.json",
         &normalise(&reply(status, &body), &volatile(&world)),
+    );
+}
+
+/// A stored session the daemon does not hold, on its folder's own worktree.
+fn stored_session(world: &World, id: &str, title: &str) {
+    let store = Store::open(&world.store_path).expect("the store");
+    store
+        .put_session(&SessionRecord {
+            id: id.into(),
+            title: Some(title.into()),
+            model_id: "glm".into(),
+            dialect_sha: String::new(),
+            workspace_root: world.worktree(),
+            owner: "operator".into(),
+            approvers: Vec::new(),
+            role: None,
+            parent_session_id: None,
+        })
+        .expect("a stored session the daemon does not hold");
+}
+
+/// R694: `POST /v1/sessions/<id>/wake` brings a stored session back into its folder's daemon and
+/// turns `/remote-control on`: the row answers as `GET /v1/sessions` spells it, and `/v1/models`
+/// lists it.
+#[test]
+fn waking_a_stored_session_resumes_it_and_exposes_it() {
+    let _env = lock_env();
+    let world = World::start("wake", vec![Script::Text("ok".into())]);
+    expose(&world);
+    const WOKEN: &str = "s-head-woken";
+    stored_session(&world, WOKEN, "woken one");
+    let addr = start_server(&world);
+    let (status, body) = call(
+        addr,
+        "POST",
+        &format!("/v1/sessions/{WOKEN}/wake"),
+        Some(TOKEN_A),
+        Some(r#"{"model":"glm/glm-5.3-flashx-legal"}"#),
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["session"]["id"], WOKEN, "{body}");
+    assert_eq!(v["session"]["title"], "woken one", "{body}");
+    assert_eq!(v["session"]["live"], true, "{body}");
+    assert_eq!(v["session"]["state"], "idle", "{body}");
+    assert_eq!(v["session"]["remote_control"], true, "{body}");
+    assert_eq!(v["session"]["llm"], "glm/glm-5.3-flashx-legal", "{body}");
+    assert_golden(
+        "sessions-wake-200.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+    let (status, body) = call(addr, "GET", "/v1/models", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert!(
+        v["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["session_id"] == WOKEN),
+        "the woken session answers `/v1/models`: {body}"
+    );
+}
+
+/// R694: a session the store does not hold is no session to wake, and the answer is the daemon's
+/// own `not_in_store` refusal.
+#[test]
+fn waking_a_session_the_store_does_not_hold_is_404() {
+    let _env = lock_env();
+    let world = World::start("wake404", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/sessions/s-not-here/wake",
+        Some(TOKEN_A),
+        Some("{}"),
+    );
+    assert_eq!(status, 404, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], "not_in_store", "{body}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("\"s-not-here\""),
+        "{body}"
+    );
+    assert_golden(
+        "sessions-wake-404.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+}
+
+/// R694: a stored session another live process holds is refused `held_elsewhere`, and stays off
+/// `/v1/models`.
+#[test]
+fn waking_a_session_held_elsewhere_is_409() {
+    let _env = lock_env();
+    let world = World::start("wake409", vec![Script::Text("ok".into())]);
+    expose(&world);
+    const HELD: &str = "s-head-held";
+    stored_session(&world, HELD, "held one");
+    let store = Store::open(&world.store_path).expect("the store");
+    store
+        .claim_session_writer(
+            HELD,
+            "elsewhere/1/1",
+            1,
+            &letibot_harnessd::mergequeue::lease::this_daemon().host,
+            1_000,
+            0,
+        )
+        .expect("another live process holds the session");
+    let addr = start_server(&world);
+    let (status, body) = call(
+        addr,
+        "POST",
+        &format!("/v1/sessions/{HELD}/wake"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 409, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], "held_elsewhere", "{body}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("held by another daemon"),
+        "{body}"
+    );
+    let (status, body) = call(addr, "GET", "/v1/models", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert!(
+        v["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["session_id"] != HELD),
+        "a session held elsewhere is not exposed: {body}"
+    );
+}
+
+/// R694: a wake that names nothing this box can wake on is refused before anything is started, and
+/// only `POST` is the wake route.
+#[test]
+fn a_wake_refuses_a_body_or_model_it_cannot_read() {
+    let _env = lock_env();
+    let world = World::start("wakebad", vec![Script::Text("ok".into())]);
+    expose(&world);
+    const STORED: &str = "s-head-stored";
+    stored_session(&world, STORED, "stored one");
+    let addr = start_server(&world);
+    let path = format!("/v1/sessions/{STORED}/wake");
+    let (status, body) = call(addr, "GET", &path, Some(TOKEN_A), None);
+    assert_eq!(status, 405, "{body}");
+    let (status, body) = call(addr, "POST", &path, Some(TOKEN_A), Some("not json"));
+    assert_eq!(status, 400, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], "invalid_request", "{body}");
+    let (status, body) = call(addr, "POST", &path, Some(TOKEN_A), Some(r#"{"model":""}"#));
+    assert_eq!(status, 400, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], "invalid_request", "{body}");
+    let (status, body) = call(
+        addr,
+        "POST",
+        &path,
+        Some(TOKEN_A),
+        Some(r#"{"model":"no-such-door/nope"}"#),
+    );
+    assert_eq!(status, 400, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], "invalid_model", "{body}");
+    let rows = head_api::exposed(&world.store_path, &world.rundir, HOST).expect("exposed rows");
+    assert!(
+        rows.iter().all(|r| r.session_id != STORED),
+        "a refused wake started nothing: {rows:?}"
     );
 }
 

@@ -3253,9 +3253,29 @@ pub fn create_session_under(
     what: &str,
     parent: Option<&str>,
 ) -> Result<String, String> {
-    // A daemon whose last session closed stays up holding none, and serves this bare attach as a
-    // control connection: no seat, and only the frames that give it one. This socket claims
-    // no session, so it cannot break the rule that a head's socket is its session's from frame one.
+    let (mut client, rx) = control_client(d, "create")?;
+    client
+        .new_session_under(title, workspace, id, parent)
+        .map_err(|e| e.to_string())?;
+    await_created(&mut client, &rx, what)
+}
+
+/// A stored session brought back into a daemon that is up and holds none of it: the same
+/// control connection [`create_session_under`] makes, then `ResumeSession`. A rejection is the
+/// daemon's own sentence, prefixed with `what` when the caller named one.
+pub fn resume_session_under(d: &Daemon, session: &str, what: &str) -> Result<String, String> {
+    let (mut client, rx) = control_client(d, "resume")?;
+    client.resume_session(session).map_err(|e| e.to_string())?;
+    await_created(&mut client, &rx, what)
+}
+
+/// The control connection: no seat, and only the frames that give it one. A daemon whose last
+/// session closed stays up holding none and serves this bare attach; this socket claims no
+/// session, so it cannot break the rule that a head's socket is its session's from frame one.
+fn control_client(
+    d: &Daemon,
+    tag: &str,
+) -> Result<(HeadClient, std::sync::mpsc::Receiver<Inbound>), String> {
     let (mut client, hello, reader) = HeadClient::attach(
         &d.socket,
         "",
@@ -3271,12 +3291,18 @@ pub fn create_session_under(
     client.seated_by(&hello);
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::Builder::new()
-        .name(format!("mcp-create-{}", std::process::id()))
+        .name(format!("mcp-{tag}-{}", std::process::id()))
         .spawn(move || pump(reader, tx))
         .ok();
-    client
-        .new_session_under(title, workspace, id, parent)
-        .map_err(|e| e.to_string())?;
+    Ok((client, rx))
+}
+
+/// What the daemon answered a session-creating request with: the id it gave, or why not.
+fn await_created(
+    client: &mut HeadClient,
+    rx: &std::sync::mpsc::Receiver<Inbound>,
+    what: &str,
+) -> Result<String, String> {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let left = deadline.saturating_duration_since(Instant::now());

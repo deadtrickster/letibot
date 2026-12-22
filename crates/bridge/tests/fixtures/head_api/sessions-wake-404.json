@@ -1,0 +1,2 @@
+HTTP/1.1 404
+{"error":{"code":"not_in_store","message":"no such session in the store: \"s-not-here\""}}
