@@ -44,7 +44,7 @@ D10 reserved the seam a metered API needs in `crates/backend`: `TurnRequest` car
 than a rendered prompt, `BackendCaps` states what a backend cannot guarantee, and `PrefixGuarantee` marks
 the one invariant (§4.3) that does not survive a `messages` API - a backend must declare what it cannot
 guarantee, and the invariant suites skip loudly rather than pass vacuously. Both sides are ours and fused:
-the llama.cpp here is the operator's fork (`glm-all`), carrying a scheduler, an elastic KV pool, earned
+the llama.cpp here is the operator's fork (`leti`), carrying a scheduler, an elastic KV pool, earned
 seats, an L2 disk tier and a five-rung pressure ladder, so the boundary is chosen for engineering reasons
 rather than inherited from HTTP.
 

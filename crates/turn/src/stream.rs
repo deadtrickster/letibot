@@ -91,7 +91,7 @@ impl std::fmt::Display for StreamError {
                     "the server counted {} token(s) and sent {ids} id(s) \
                      (tokens_predicted {previous} -> {n_decoded}), so {} was withheld. That \
                      is the shape of a token whose bytes end mid-character — llama.cpp \
-                     before `d10f94713`, which this box carries on branch `glm-all` and \
+                     before `d10f94713`, which this box carries on branch `leti` and \
                      which a server rebuilt from upstream master does NOT have. Check the \
                      build; the frames are in the capture named above.",
                     n_decoded - previous,
@@ -496,7 +496,7 @@ mod tests {
         assert!(withheld.contains("1 id(s)"), "{withheld}");
         assert!(withheld.contains("withheld"), "{withheld}");
         assert!(withheld.contains("d10f94713"), "{withheld}");
-        assert!(withheld.contains("glm-all"), "{withheld}");
+        assert!(withheld.contains("leti"), "{withheld}");
         assert!(
             withheld.contains("capture"),
             "it must say where the evidence is: {withheld}"

@@ -1501,7 +1501,7 @@ fn a_suppressed_token_costs_the_tail_of_a_turn_and_not_the_whole_of_it() {
         "the one check this box can name, because the fix is a patch on a branch: {reason}"
     );
     assert!(
-        reason.contains("glm-all"),
+        reason.contains("leti"),
         "and the branch, so the check is one command: {reason}"
     );
     assert!(

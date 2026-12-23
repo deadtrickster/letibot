@@ -1135,7 +1135,7 @@ impl TurnEngine {
                     "frame_mismatch: the server withheld {} of the {} token(s) it counted \
                      (tokens_predicted {previous} -> {n_decoded}, {ids} id(s) sent) — the \
                      shape of a token whose bytes end mid-character, which is llama.cpp \
-                     before `d10f94713` (branch `glm-all`). Check the server's build; the \
+                     before `d10f94713` (branch `leti`). Check the server's build; the \
                      frames are in the capture below.",
                     n_decoded - previous - *ids as u64,
                     n_decoded - previous
