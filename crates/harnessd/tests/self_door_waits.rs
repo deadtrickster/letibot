@@ -199,7 +199,7 @@ fn a_self_door_that_refuses_for_twenty_seconds_then_answers() {
         "the restart notice must be said once, not once per attempt: {said:?}"
     );
     assert!(
-        restarts[0].contains("restarting") && restarts[0].contains("4m 00s"),
+        restarts[0].contains("restarting") && restarts[0].contains("4m00s"),
         "the notice names the restart and the bound it will wait: {said:?}"
     );
 }
