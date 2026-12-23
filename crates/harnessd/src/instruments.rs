@@ -62,6 +62,11 @@ pub struct TurnMeter {
     model: String,
     finish: Option<String>,
     tokens: [u64; 3],
+    /// Milliseconds spent GENERATING across the turn's rounds, and the tokens they produced: the
+    /// two halves of the decode rate the placement log carries (R735). The first byte is in neither
+    /// - that is `ttfb_ms`, and a queue at the server belongs to it and not to the rate.
+    decode_ms: f64,
+    decode_tokens: u64,
     cost: Option<u64>,
     nag: Option<PendingNag>,
 }
@@ -92,6 +97,12 @@ impl TurnMeter {
         self.turn_id.as_deref().unwrap_or("")
     }
 
+    /// Whether a turn is open in this meter at all. [`TurnMeter::end`] says no row for a door that
+    /// found nothing to say, and the placement log keeps the same rule (R735).
+    pub(crate) fn turn_ran(&self) -> bool {
+        self.began_ms.is_some()
+    }
+
     /// One model round - `run_rounds`, where the round's `TurnMetrics` is kept.
     /// `ledger` is the box's own count of the prompt the provider counted as
     /// `m.prompt_tokens`.
@@ -114,6 +125,8 @@ impl TurnMeter {
         self.tokens[0] += m.prompt_tokens;
         self.tokens[1] += m.cached_tokens;
         self.tokens[2] += m.predicted_tokens;
+        self.decode_ms += m.predicted_ms;
+        self.decode_tokens += m.predicted_tokens;
         if let Some(c) = m.cost.micros_usd {
             *self.cost.get_or_insert(0) += c;
         }
@@ -278,14 +291,7 @@ impl TurnMeter {
                 .attr_opt("status_after", now)
                 .emit();
         }
-        let outcome = match out {
-            Ok(r) if r.truncated => "length".to_string(),
-            Ok(_) => self.finish.clone().unwrap_or_else(|| "eos".into()),
-            Err(HarnessError::ContextWall { .. }) => "wall".into(),
-            Err(HarnessError::NoProgress { .. }) => "stalled".into(),
-            Err(HarnessError::LoopBound { .. }) => "loop-bound".into(),
-            Err(_) => "failed".into(),
-        };
+        let outcome = turn_ending(out, self.finish.as_deref()).0;
         let (fill, window) = self.fill.unwrap_or((0, 0));
         let dur = self
             .began
@@ -321,6 +327,62 @@ impl TurnMeter {
             .attr_opt("ttfb_ms", self.ttfb_ms)
             .attr_opt("cost_micros_usd", self.cost)
             .emit();
+    }
+
+    /// The numbers the placement log keeps for a turn as it closes (R735) - the ones the `turn.end`
+    /// row carries, plus the decode rate those numbers are the quotient of. Said here because this
+    /// struct owns the arithmetic; the log never re-adds a turn.
+    pub(crate) fn placement_numbers(&self) -> crate::placement::TurnNumbers {
+        // Tokens per second of GENERATING time, not of the turn: a turn that queued for a minute
+        // and decoded at forty is a forty-per-second door with a queue in front of it.
+        let decode_tps = (self.decode_ms > 0.0)
+            .then(|| self.decode_tokens as f64 / (self.decode_ms / 1000.0))
+            .filter(|v| v.is_finite());
+        crate::placement::TurnNumbers {
+            ttft_ms: self.ttfb_ms,
+            decode_tps,
+            prompt_tokens: self.tokens[0],
+            cached_tokens: self.tokens[1],
+            output_tokens: self.tokens[2],
+            retries: self.retries,
+            finish: self.finish.clone(),
+        }
+    }
+}
+
+/// The ending words that mean the turn did not end the way it meant to. A whitelist, not a
+/// blacklist: `finish_word` also returns the provider's own string for `FinishReason::Other`, and
+/// `stop` and `tool_calls` — what an OpenAI-compatible door answers with on every clean turn, a tool
+/// call included — are clean endings. Listing the failures keeps a server that invents a new
+/// `finish_reason` from reading as a failing turn (R735).
+pub(crate) const FAIL_WORDS: [&str; 6] = [
+    "length",
+    "wall",
+    "stalled",
+    "loop-bound",
+    "failed",
+    "aborted",
+];
+
+/// A turn's ending, twice over: the word `turn.end` records, and the failure code the placement log
+/// records (`None` when the turn ended the way it meant to). One mapping for both readers, so one
+/// turn is never described as ending two different ways in two files (R735).
+pub(crate) fn turn_ending(
+    out: &Result<Reply, HarnessError>,
+    finish: Option<&str>,
+) -> (String, Option<String>) {
+    match out {
+        Ok(r) if r.truncated => ("length".to_string(), Some("length".to_string())),
+        Ok(_) => (
+            finish.unwrap_or("eos").to_string(),
+            finish
+                .filter(|f| FAIL_WORDS.contains(f))
+                .map(str::to_string),
+        ),
+        Err(HarnessError::ContextWall { .. }) => ("wall".into(), Some("wall".into())),
+        Err(HarnessError::NoProgress { .. }) => ("stalled".into(), Some("stalled".into())),
+        Err(HarnessError::LoopBound { .. }) => ("loop-bound".into(), Some("loop-bound".into())),
+        Err(_) => ("failed".into(), Some("failed".into())),
     }
 }
 
@@ -418,6 +480,9 @@ pub fn turn_ends(
         Vec::new()
     };
     let board = |row: &str| rows.iter().find(|(c, _)| c == row).map(|(_, s)| s.clone());
+    // The placement log's outcome row, read before the meter closes: the same numbers, a different
+    // reader (R735).
+    h.placement_turn_end(out);
     h.meter.end(&session, &transcript, out, board);
 }
 
@@ -904,5 +969,48 @@ mod tests {
         assert_eq!(got[0].n, [Some(990_000), Some(1_000_000), Some(3)]);
         assert_eq!(got[0].get("ledger_resident"), Some(&3_400_000u64.into()));
         assert_eq!(got[0].get("continues"), Some(&1.into()));
+    }
+
+    /// An OpenAI-compatible door answers `stop` on a clean turn and `tool_calls` on a clean turn that
+    /// used a tool, and both arrive as `FinishReason::Other` — so both are the provider's own words in
+    /// `finish_word`. A tool-using turn logs `fail: null`: it is a turn that worked, and a placement
+    /// policy must not be taught that every tool call is a failure (R735).
+    #[test]
+    fn a_clean_tool_using_turn_ends_with_no_failure() {
+        for finish in [
+            "stop",
+            "tool_calls",
+            "eos",
+            "word",
+            "end_turn",
+            "unrecognised",
+        ] {
+            assert_eq!(
+                turn_ending(&Ok(reply()), Some(finish)),
+                (finish.to_string(), None),
+                "{finish} is a clean ending"
+            );
+        }
+        // A turn that ran out of output fails at the length word, and a door that calls its ending
+        // `length` fails the same way without the flag.
+        assert_eq!(
+            turn_ending(
+                &Ok(Reply {
+                    truncated: true,
+                    ..reply()
+                }),
+                Some("length"),
+            ),
+            ("length".into(), Some("length".into()))
+        );
+        for word in FAIL_WORDS {
+            assert_eq!(
+                turn_ending(&Ok(reply()), Some(word)).1,
+                Some(word.to_string()),
+                "{word} is on the list"
+            );
+        }
+        // No finish word at all: the turn ended, and nothing failed.
+        assert_eq!(turn_ending(&Ok(reply()), None), ("eos".into(), None));
     }
 }

@@ -3001,6 +3001,9 @@ mod note_accept;
 pub(crate) mod open;
 mod opshell;
 mod parts;
+// R735: the two placement-log rows only the harness can write - the round as it was decided, and
+// the turn as it closed. The log itself is `crate::placement`.
+mod placement;
 mod prefill_watch;
 mod prefix_repair;
 // A door's published price window: the `models.price` row a head draws and one warning per turn of

@@ -4077,6 +4077,10 @@ impl Harness {
                     });
                 }
             }
+            // R735: the placement log's request row, said HERE because this is the moment the door
+            // is final and its seats are known - the last point at which the round could still have
+            // gone elsewhere. A retried attempt is another request and gets another row.
+            self.placement_request(round);
             // Start watching BEFORE the round, so the wait itself is covered.
             // The host is `Some` only on the metered route - a local prefill's
             // silence is progress, not a hang; see `SilenceWatch`.

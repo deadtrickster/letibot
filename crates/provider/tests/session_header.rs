@@ -22,12 +22,15 @@ data: [DONE]\n\n";
 
 /// A chat-completions door on loopback that records the HEAD and the BODY of every round. The
 /// door's own `/props` - a `GET`, asked once for a door we host - is not a round and is not
-/// recorded, so a request's index is counted from the rounds alone.
-fn stub() -> (
-    String,
-    Arc<Mutex<Vec<String>>>,
-    Arc<Mutex<Vec<serde_json::Value>>>,
-) {
+/// recorded, so a request's index is counted from the rounds alone. Named `a_stub` because the test
+/// bodies bind the door they open to `stub`, and a binding shadows the function of the same name.
+struct Stub {
+    url: String,
+    heads: Arc<Mutex<Vec<String>>>,
+    bodies: Arc<Mutex<Vec<serde_json::Value>>>,
+}
+
+fn a_stub() -> Stub {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!(
         "http://{}/v1/chat/completions",
@@ -73,7 +76,7 @@ fn stub() -> (
             );
         }
     });
-    (url, heads, bodies)
+    Stub { url, heads, bodies }
 }
 
 /// A providers.toml of this test's own: the operator's own file must not decide any of this.
@@ -156,8 +159,8 @@ fn body_key(bodies: &Arc<Mutex<Vec<serde_json::Value>>>, n: usize) -> Option<Str
 /// session's own id - the value a router pins a prefix on, and the one a restart keeps.
 #[test]
 fn a_door_the_operator_hosts_names_the_session() {
-    let (url, heads, bodies) = stub();
-    let f = providers_toml("self", &entry("darwin", &url, Some("self")));
+    let stub = a_stub();
+    let f = providers_toml("self", &entry("darwin", &stub.url, Some("self")));
     let preset = door("darwin", &f);
     for session in ["s-alpha", "s-beta"] {
         turn(
@@ -167,14 +170,14 @@ fn a_door_the_operator_hosts_names_the_session() {
         );
     }
     assert_eq!(
-        header(&heads, 0).as_deref(),
+        header(&stub.heads, 0).as_deref(),
         Some("s-alpha"),
         "a door we host names its session: {:?}",
-        heads.lock().unwrap()[0]
+        stub.heads.lock().unwrap()[0]
     );
-    assert_eq!(header(&heads, 1).as_deref(), Some("s-beta"));
+    assert_eq!(header(&stub.heads, 1).as_deref(), Some("s-beta"));
     assert_eq!(
-        body_key(&bodies, 0).as_deref(),
+        body_key(&stub.bodies, 0).as_deref(),
         Some("s-alpha"),
         "and the body still carries the same value the router reads second"
     );
@@ -185,10 +188,13 @@ fn a_door_the_operator_hosts_names_the_session() {
 /// the key off silenced the header too, so every row of the router's journal went anonymous.
 #[test]
 fn a_door_with_its_cache_key_off_still_names_the_session() {
-    let (url, heads, bodies) = stub();
+    let stub = a_stub();
     let f = providers_toml(
         "off",
-        &format!("{}cache_key = false\n", entry("darwin", &url, Some("self"))),
+        &format!(
+            "{}cache_key = false\n",
+            entry("darwin", &stub.url, Some("self"))
+        ),
     );
     let preset = door("darwin", &f);
     turn(
@@ -197,17 +203,17 @@ fn a_door_with_its_cache_key_off_still_names_the_session() {
             .with_session("s-alpha"),
     );
     assert!(
-        bodies.lock().unwrap()[0]
+        stub.bodies.lock().unwrap()[0]
             .get("prompt_cache_key")
             .is_none(),
         "cache_key = false still sends no key: {:?}",
-        bodies.lock().unwrap()[0]
+        stub.bodies.lock().unwrap()[0]
     );
     assert_eq!(
-        header(&heads, 0).as_deref(),
+        header(&stub.heads, 0).as_deref(),
         Some("s-alpha"),
         "and the header is still there: {:?}",
-        heads.lock().unwrap()[0]
+        stub.heads.lock().unwrap()[0]
     );
 }
 
@@ -216,22 +222,22 @@ fn a_door_with_its_cache_key_off_still_names_the_session() {
 /// ITS cache, and an operator's session id has no business on a third party's wire.
 #[test]
 fn a_cloud_door_is_never_told_the_session() {
-    let (url, heads, bodies) = stub();
+    let stub = a_stub();
     let metered = format!(
         "{}cache_key = true\n",
-        entry("mykimi", &url, Some("remote"))
+        entry("mykimi", &stub.url, Some("remote"))
     );
     let f = providers_toml("cloud", &metered);
     let preset = door("mykimi", &f);
     turn(&provider(preset, &f).with_session("s-alpha"));
     assert_eq!(
-        header(&heads, 0),
+        header(&stub.heads, 0),
         None,
         "a metered door gets no session header: {:?}",
-        heads.lock().unwrap()[0]
+        stub.heads.lock().unwrap()[0]
     );
     assert!(
-        body_key(&bodies, 0).is_some(),
+        body_key(&stub.bodies, 0).is_some(),
         "and its own cache key is untouched - this change is about the header alone"
     );
 }
@@ -240,25 +246,25 @@ fn a_cloud_door_is_never_told_the_session() {
 /// door with no session behind it has no name to give. Both send neither half.
 #[test]
 fn a_door_that_is_not_ours_or_has_no_session_says_nothing() {
-    let (url, heads, _) = stub();
-    let f = providers_toml("bare", &entry("local", &url, None));
+    let stub = a_stub();
+    let f = providers_toml("bare", &entry("local", &stub.url, None));
     let preset = door("local", &f);
     turn(&provider(preset, &f).with_session("s-alpha"));
     assert_eq!(
-        header(&heads, 0),
+        header(&stub.heads, 0),
         None,
         "not our fleet, no header: {:?}",
-        heads.lock().unwrap()[0]
+        stub.heads.lock().unwrap()[0]
     );
 
-    let (url2, heads2, _) = stub();
-    let f2 = providers_toml("nameless", &entry("darwin2", &url2, Some("self")));
+    let stub2 = a_stub();
+    let f2 = providers_toml("nameless", &entry("darwin2", &stub2.url, Some("self")));
     let preset2 = door("darwin2", &f2);
     turn(&provider(preset2, &f2).with_self_hosted(true));
     assert_eq!(
-        header(&heads2, 0),
+        header(&stub2.heads, 0),
         None,
         "our fleet, but no session to name: {:?}",
-        heads2.lock().unwrap()[0]
+        stub2.heads.lock().unwrap()[0]
     );
 }

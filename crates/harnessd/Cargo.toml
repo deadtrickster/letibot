@@ -102,6 +102,7 @@ libc = "0.2"
 # `sha2` `letibot-tokencore` content-addresses a stable prefix with, and already in this
 # tree four times over, so the dependency argument was spent before it was needed here.
 sha2 = "0.10"
+zstd = "0.13"
 
 [[bin]]
 name = "harnessd"

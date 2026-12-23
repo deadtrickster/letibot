@@ -103,6 +103,23 @@ impl Harness {
         })
     }
 
+    /// What the server says about one door's seats, WITHOUT the exemption a move gets: `(taken,
+    /// capacity)` for the door this session is already on included. That exemption is a rule about
+    /// refusing a MOVE; a record of what the round knew has to say the number even when it is the
+    /// door the round is sitting in (R735). `None` is the door that states no `max_concurrent`, or
+    /// answers neither `/metrics` nor `/slots`.
+    pub(crate) fn seat_numbers_for_name(&self, name: &str) -> Option<(usize, usize)> {
+        let (provider, model) = crate::slash::split_model_name(name);
+        let pc = crate::config::ProviderConfig {
+            name: provider,
+            model,
+            ..Default::default()
+        };
+        let (url, limit) = self.seat_limit_of(&pc)?;
+        // `numbers`, not `full_reading`: the question is how many seats, not whether to refuse.
+        self.seat_reading(&url, &pc.name, limit).numbers(limit)
+    }
+
     /// The round's own wait, asked just before it goes out, on the door this session is on now. A
     /// seat is the SERVER's to hand out: this box's own count of its sessions would miss every
     /// other host driving the same machine, which is the whole reason the key exists.

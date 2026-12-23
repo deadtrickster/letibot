@@ -128,6 +128,9 @@ pub mod oracle;
 // nothing above this crate can hand a renderer a path of its own.
 pub mod pdf;
 pub mod perimeter;
+// R735: the placement training log — numbers only, keyed on a salted hash of the session id, one
+// line per model request and one per turn outcome. Off unless the salt file exists.
+pub mod placement;
 pub mod plugins;
 pub mod policy_skills;
 pub mod pr_watch;

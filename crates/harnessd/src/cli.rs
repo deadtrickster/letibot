@@ -1500,6 +1500,9 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     // over the socket
     say_memory_caps();
     crate::instruments::start_writer(&cfg);
+    // R735: the placement log reads its salt once, here, and never again - and says the one line
+    // that says whether it is writing at all.
+    crate::placement::start(&cfg);
     let registry = Registry::new();
     // An older binary on a newer store: keep working, and say so in red on every head.
     // Asked once, here, for the same reason `say_memory_caps` is
