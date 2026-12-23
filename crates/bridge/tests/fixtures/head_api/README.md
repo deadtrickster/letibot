@@ -72,9 +72,9 @@ Rules the set pins:
   owner-only. The daemon's own reply comes back as `text`; a verb it knows and a chat may not run
   is `400 verb_not_allowed`, a word nobody knows `400 unknown_verb`.
 - `GET /v1/sessions/{model}/status` and `GET /v1/sessions/{model}/modes` are owner-only like the
-  lists: `status` answers the six facts a chip bar draws (`state`, `llm`, `mode`, `ctx`, `turn_id`,
-  `notice`), and `stopped` for a session the store holds and no daemon answers with; `modes` lists
-  the three points a chat has words for and says where this session stands.
+  lists: `status` answers the seven facts a chip bar draws (`state`, `llm`, `mode`, `ctx`, `turn_id`,
+  `notice`, `priority`), and `stopped` for a session the store holds and no daemon answers with;
+  `modes` lists the three points a chat has words for and says where this session stands.
 - The box's rooms are owner-only too, and they answer for the BOX rather than a session: `GET
   /v1/rooms` lists `{"room","members","last_seq","unread"}` rows, `GET /v1/rooms/{room}/messages`
   answers `{"messages":[…],"last_seq"}` with each row `{"seq","ts","author","kind","to","thread",
@@ -183,6 +183,18 @@ Rules the set pins:
   `allow-all` - which this server may not grant on a program's word, only ask (R486/R535). The dock
   lists that ask as a `"kind": "mode"` card of this session's, and answering it from the dock is the
   daemon's refusal, because a `remote` head cannot give a person's consent.
+- Which of the box's two llama-server queues a session's model requests claim is a person's setting
+  and a page's fact (R723). `POST /v1/sessions/{model}/visibility` with `{"visible":true|false}` says
+  whether somebody is looking at the conversation right now - the word is required, and a body without
+  a boolean `visible` is `400 no_visible` - and answers `200 {"visible":<the word said>}`: the frame
+  is the whole request and nothing is read back. The daemon keeps the clock: the front queue while a
+  person can see the session and 120 s after the last positive sign, the batch queue otherwise, and
+  `visible: false` does not move the clock. `/priority interactive|background|auto`, through the verb
+  route, is the operator's word over that reading and is kept on the session's own row, so `status`
+  answers it as `priority: {"set": …, "effective": …}` - `set` the setting word (`interactive`,
+  `background`, `auto`) and `effective` the word the request carries (`interactive`, or `batch` for a
+  `background` setting), `null` under `auto`, when the claim is the daemon's and not this server's to
+  state.
 
 ## Files
 
@@ -265,6 +277,7 @@ Rules the set pins:
 | `model-200.json` | the same route with a door the box holds a key for, on an idle session: the model moved, and `applies` is `now`. |
 | `mode-200.json` | `POST /v1/sessions/{model}/mode` with `{"mode":"writes-allowed"}`: the point as the daemon's `mode` row spells it. |
 | `mode-202-consent.json` | the same route with `{"mode":"allow-all"}` while a person's head is attached: nothing moved, and `pending_card` is the id the terminal was shown. |
+| `visibility-200.json` | `POST /v1/sessions/{model}/visibility` with `{"visible":true}`: the page's word that a person is looking, carried to the daemon and echoed back - the word is the whole of the answer. |
 
 ## Formats
 

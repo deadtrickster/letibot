@@ -4995,7 +4995,7 @@ fn trouble(kind: &str, model: &str, detail: &str) -> letibot_sessionlog::event::
     }
 }
 
-/// `GET /v1/sessions/{model}/status`: the six facts a chip bar draws, owner-only, for a live
+/// `GET /v1/sessions/{model}/status`: the seven facts a chip bar draws, owner-only, for a live
 /// session with no trouble standing. Wrong method and an unknown model answer as elsewhere.
 #[test]
 fn the_status_route_answers_what_the_chips_draw() {
@@ -5037,6 +5037,9 @@ fn the_status_route_answers_what_the_chips_draw() {
         v["notice"].is_null(),
         "nothing has gone wrong in this world: {body}"
     );
+    // R723: the word the operator set, which they set nothing here, and no claim to state.
+    assert_eq!(v["priority"]["set"], "auto", "{body}");
+    assert!(v["priority"]["effective"].is_null(), "{body}");
     assert_golden(
         "status-200.json",
         &normalise(&reply(status, &body), &volatile(&world)),
@@ -5218,6 +5221,154 @@ fn the_modes_route_lists_the_three_points_and_where_this_session_stands() {
         None,
     );
     assert_eq!(status, 404, "{body}");
+}
+
+/// `POST /v1/sessions/{model}/visibility` (R723): the page's word about whether a person is looking
+/// at it, which is what the daemon's grace clock runs on. Owner-only; the word is required, and the
+/// route waits for nothing back - the frame is the whole of the request.
+#[test]
+fn the_visibility_route_carries_whether_a_person_is_looking() {
+    let _env = lock_env();
+    let world = World::start("visibility", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let path = format!("/v1/sessions/{model}/visibility");
+
+    let (status, body) = call(
+        addr,
+        "POST",
+        &path,
+        Some(TOKEN_B),
+        Some(r#"{"visible":true}"#),
+    );
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["error"]["code"],
+        "not_owner"
+    );
+
+    let (status, body) = call(
+        addr,
+        "POST",
+        &path,
+        Some(TOKEN_A),
+        Some(r#"{"visible":true}"#),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["visible"],
+        true,
+        "{body}"
+    );
+    assert_golden(
+        "visibility-200.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+
+    // Hidden is the same shape, and the word that comes back is the word that was said.
+    let (status, body) = call(
+        addr,
+        "POST",
+        &path,
+        Some(TOKEN_A),
+        Some(r#"{"visible":false}"#),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["visible"],
+        false,
+        "{body}"
+    );
+
+    // A body that does not say the word in a boolean is the caller's mistake, and nothing reaches
+    // the daemon - a page that guesses `"yes"` is not a page saying it is hidden.
+    for bad in ["{}", r#"{"visible":"yes"}"#, r#"{"visible":1}"#] {
+        let (status, body) = call(addr, "POST", &path, Some(TOKEN_A), Some(bad));
+        assert_eq!(status, 400, "`{bad}`: {body}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["error"]["code"],
+            "no_visible",
+            "{body}"
+        );
+    }
+    let (status, _) = call(addr, "POST", &path, Some(TOKEN_A), Some("not json"));
+    assert_eq!(status, 400);
+
+    // Nothing to read back, and no session to say the word to.
+    let (status, _) = call(addr, "GET", &path, Some(TOKEN_A), None);
+    assert_eq!(status, 405);
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/sessions/nobody@testbox/visibility",
+        Some(TOKEN_A),
+        Some(r#"{"visible":true}"#),
+    );
+    assert_eq!(status, 404, "{body}");
+}
+
+/// `/priority` from a chat head (R723): the operator's word over the reading of who is looking,
+/// written to the session's own row before it is said, so `GET …/status` reads it back after the
+/// daemon that was asked has gone. `auto` gives the reading back - and with it a claim this server
+/// can no longer state.
+#[test]
+fn the_priority_verb_sets_the_word_the_status_route_reads_back() {
+    let _env = lock_env();
+    let world = World::start("priority", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let run = format!("/v1/sessions/{model}/verb");
+    let see = |path: &str| -> Value {
+        let (status, body) = call(addr, "GET", path, Some(TOKEN_A), None);
+        assert_eq!(status, 200, "{body}");
+        serde_json::from_str(&body).unwrap()
+    };
+    let status_path = format!("/v1/sessions/{model}/status");
+    let run_line = |line: &str| -> Value {
+        let (status, body) = call(
+            addr,
+            "POST",
+            &run,
+            Some(TOKEN_A),
+            Some(&json!({ "line": line }).to_string()),
+        );
+        assert_eq!(status, 200, "{body}");
+        serde_json::from_str(&body).unwrap()
+    };
+
+    // Bare is the state, never a cycle: a person typing it to find out is not changing it.
+    let v = run_line("/priority");
+    assert_eq!(v["ok"], true, "{v}");
+    assert!(v["text"].as_str().unwrap().contains("auto"), "{v}");
+
+    for word in ["background", "interactive"] {
+        let v = run_line(&format!("/priority {word}"));
+        assert_eq!(v["ok"], true, "{v}");
+        assert!(v["text"].as_str().unwrap().contains(word), "{v}");
+        let v = see(&status_path);
+        assert_eq!(v["priority"]["set"], word, "{v}");
+        // `effective` is the word the request carries, and the setting word `background` is not it:
+        // the wire says `batch`.
+        assert_eq!(
+            v["priority"]["effective"],
+            if word == "background" { "batch" } else { word },
+            "{v}"
+        );
+    }
+
+    // A word that names no setting is the daemon's no, and the row stands where it was.
+    let v = run_line("/priority frontmost");
+    assert_eq!(v["ok"], false, "{v}");
+    assert_eq!(see(&status_path)["priority"]["set"], "interactive");
+
+    // `auto` hands the reading back to the daemon, and this route stops claiming it.
+    let v = run_line("/priority auto");
+    assert_eq!(v["ok"], true, "{v}");
+    let v = see(&status_path);
+    assert_eq!(v["priority"]["set"], "auto", "{v}");
+    assert!(v["priority"]["effective"].is_null(), "{v}");
 }
 
 /// A provider trouble that arrives mid-completion rides the stream as one `letibot-notice` fence,

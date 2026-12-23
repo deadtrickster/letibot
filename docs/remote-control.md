@@ -330,7 +330,7 @@ frames the TUI's keystrokes send, because the daemon has no slash reply for them
 
 Owner-only, like the lists and the verbs, and addressed by the same `{model}` a chat completes
 against - the `<title>@<box>` id, percent-encoded or not, or the session id - so one word names a
-session whether or not its daemon is standing. `…/status` answers the six facts a chip bar draws:
+session whether or not its daemon is standing. `…/status` answers the seven facts a chip bar draws:
 
 ```json
 {
@@ -339,7 +339,8 @@ session whether or not its daemon is standing. `…/status` answers the six fact
   "mode": "writes-allowed",
   "ctx": { "resident": 41210, "window": 200000, "cached_pct": 92 },
   "turn_id": "t-…",
-  "notice": null
+  "notice": null,
+  "priority": { "set": "auto", "effective": null }
 }
 ```
 
@@ -355,7 +356,12 @@ provider trouble still unresolved - the same object a stream carries - and `null
 of what this server saw live and what the daemon filed beside the conversation is a lift;
 `since_ms` in it is how long it has been standing. A name the ladder skipped is in neither: it is
 said in the stream and leaves the standing trouble standing. A session with `/remote-control` off is
-`404`, as every other route.
+`404`, as every other route. `priority` is the session's `/priority` word (R723): `set` is what the
+operator set - `interactive`, `background`, or `auto` when they set nothing - and `effective` is the
+word its next model request carries, `interactive` or `batch`, which this route can only state when
+the setting is explicit (the `background` setting is what the wire calls `batch`). Under `auto` it is
+`null`: the daemon holds that reading, and it turns on who is looking at that moment (see
+`POST …/visibility`).
 
 `…/modes` answers `{"modes":[{"mode","about"}],"current"}`: the three points a chat has words for,
 narrowest first, each with what it lets through unasked. The harness names six points; these three
@@ -636,6 +642,30 @@ the command that opens a head. The dock lists the open ask as this session's own
 `{"req_id":"…","kind":"mode","owner":"session",…}` from `GET /v1/cards`, kept by this server until
 the daemon settles the ask - and answering it from the dock is the daemon's refusal (409), because
 a `remote` head cannot give a person's consent. The card leaves the dock when the terminal answers.
+
+### `POST /v1/sessions/{model}/visibility`
+
+Owner-only, addressed the same way. Whether a person is looking at this conversation **right now**,
+which is what decides which of the box's two llama-server queues its next model request claims
+(R723): `{"visible":true}` while the page is open and in front of somebody, `{"visible":false}` when
+it is hidden, minimised, or a tab behind another. The answer is `200 {"visible":<the word said>}`;
+a body with no boolean `visible` is `400 no_visible` and nothing is sent, and a daemon too old to
+take the frame is `502 daemon_too_old`.
+
+The daemon holds the rule; this server only carries the word, on the head identity the page's own
+pings use, so the `true` a completion carries lands on the head the next completion attaches as.
+A turn claims the `interactive` queue while a person can see the session and for 120 s after the
+last **positive** sign - a `visible: true`, or a prompt typed at that head - and the `batch` queue
+otherwise, so a hidden terminal cannot keep its seat at the front of the box's server by keeping up
+with the stream: acks are not a positive sign, and neither is `visible: false`. A head that has never
+said the word at all - an older build, a head-api probe - counts as visible while it is attached.
+On a self-hosted door the `X-Llama-Priority` header rides every request, so a reading that is not
+interactive says `batch` out loud rather than saying nothing - and silence on that header is what the
+server reads as interactive.
+
+`/priority interactive|background|auto` (a verb, above) outranks every fact including this one:
+the two words are the operator's whatever the page says, and `auto` is the rule above. The word is
+kept on the session's own row and is not inherited by a child.
 
 ### Cards
 

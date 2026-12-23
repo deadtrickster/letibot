@@ -3037,6 +3037,7 @@ pub const CHAT_VERBS: &[&str] = &[
     "models",
     "note",
     "permissions",
+    "priority",
     "queue",
     "remote-control",
     "retry",

@@ -162,9 +162,9 @@ use letibot_sessionlog::event::{
     TodoStatus, display_target,
 };
 use letibot_sessionlog::protocol::{
-    Ack, Caps, FEATURE_QUEUE_PROMPT, MODEL_FACTS_KEY, MODEL_KEY, MODEL_KEYLESS_KEY, MODEL_KEYS_KEY,
-    MODELS_PENDING_KEY, PeekShape, PromptDelivery, QUEUE_READ_SINCE, REJECT_HELD_ELSEWHERE,
-    REJECT_NOT_IN_STORE, ServerFrame, SettingRow,
+    Ack, Caps, FEATURE_QUEUE_PROMPT, HEAD_VISIBILITY_SINCE, MODEL_FACTS_KEY, MODEL_KEY,
+    MODEL_KEYLESS_KEY, MODEL_KEYS_KEY, MODELS_PENDING_KEY, PeekShape, PromptDelivery,
+    QUEUE_READ_SINCE, REJECT_HELD_ELSEWHERE, REJECT_NOT_IN_STORE, ServerFrame, SettingRow,
 };
 use letibot_sessionlog::question::QuestionAnswer;
 use letibot_sessionlog::registry::{SessionBrief, StoredEnd};
@@ -227,6 +227,9 @@ pub const SESSION_TODOS_TAIL: &str = "todos";
 pub const SESSION_MODELS_TAIL: &str = "models";
 pub const SESSION_MODEL_TAIL: &str = "model";
 pub const SESSION_MODE_TAIL: &str = "mode";
+/// R723: the page's word about whether a person is looking at this conversation, which is what
+/// decides which of the box's server queues its next model request joins.
+pub const SESSION_VISIBILITY_TAIL: &str = "visibility";
 
 /// How many rows one page of a child's conversation carries when the caller names no `limit`, and
 /// the most it may ask for: a child that ran an hour has thousands of rows, and this server holds
@@ -3028,6 +3031,11 @@ fn handle(stream: &mut TcpStream, server: &Server) {
             ("POST", SESSION_MODE_TAIL) => {
                 session_mode_route(stream, server, &label, model, &req.body)
             }
+            // The page saying whether a person is looking at it. Its own POST rather than a verb:
+            // a focus change is not a line somebody typed, and it answers nothing but itself.
+            ("POST", SESSION_VISIBILITY_TAIL) => {
+                session_visibility_route(stream, server, &label, model, &req.body)
+            }
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
@@ -3817,8 +3825,27 @@ fn status_route(stream: &mut TcpStream, server: &Server, model: &str) {
             "ctx": ctx_json(stored.as_ref()),
             "turn_id": turn_id.map(Value::from).unwrap_or(Value::Null),
             "notice": latest_notice(server, &row.session_id, filed).unwrap_or(Value::Null),
+            "priority": priority_words(server, &row.session_id),
         }),
     );
+}
+
+/// R723: the two words a chip reads. `set` is the session's own `/priority` row; `effective` is the
+/// word its next model request carries, which this server can only state when the setting is
+/// explicit: under `auto` the daemon holds it, and it turns on who is looking at that moment.
+fn priority_words(server: &Server, session: &str) -> Value {
+    let set = crate::store::open_read(&server.store, "session", None)
+        .ok()
+        .and_then(|store| store.priority_set(session).ok().flatten())
+        .unwrap_or_else(|| "auto".to_string());
+    // The row holds the SETTING word (`background`); `batch` is taken for it as well, because that
+    // is the word the wire carries and the daemon's own reading uses for the same class.
+    let (set, effective) = match set.as_str() {
+        "interactive" => ("interactive", Some("interactive")),
+        "background" | "batch" => ("background", Some("batch")),
+        _ => ("auto", None),
+    };
+    json!({ "set": set, "effective": effective })
 }
 
 /// `GET /v1/sessions/{model}/modes`: the catalogue a chat draws its picker from, and where this
@@ -4579,6 +4606,12 @@ const VERB_DOCS: &[VerbDoc] = &[
         args: "[on|off|status]",
         about: "whether this session is exposed to the head API; bare toggles it",
     },
+    VerbDoc {
+        verb: "priority",
+        args: "[interactive|background|auto]",
+        about: "which of the box's server queues this session's model requests claim; bare says \
+                 what the next one claims and why",
+    },
 ];
 
 /// What `/compact` is told: the daemon answers it with a summary turn, never a slash reply.
@@ -4610,6 +4643,7 @@ fn session_action_path(path: &str) -> Option<(&str, &str)> {
             | SESSION_MODELS_TAIL
             | SESSION_MODEL_TAIL
             | SESSION_MODE_TAIL
+            | SESSION_VISIBILITY_TAIL
     )
     .then_some((model, tail))
 }
@@ -5565,6 +5599,64 @@ fn session_mode_route(
         }
         ModeMove::Refused(why) => api_error(stream, 409, "refused", &why),
         ModeMove::Broken(why) => openai_error(stream, 502, &why),
+    }
+}
+
+/// `POST /v1/sessions/{model}/visibility` with `{"visible": true}`: whether a person is looking at
+/// this conversation right now, which is what decides which of the box's server queues its next
+/// model request claims.
+///
+/// The daemon holds the rule and the grace clock; this carries the fact and nothing else, on the
+/// head identity the page's own pings use, so the `true` a completion ping carries lands on the head
+/// the next completion attaches as. A POST and not a verb: a focus change is not a line somebody
+/// typed, and it answers nothing but itself.
+fn session_visibility_route(
+    stream: &mut TcpStream,
+    server: &Server,
+    label: &str,
+    model: &str,
+    body: &[u8],
+) {
+    let v = match json_body(body) {
+        Ok(v) => v,
+        Err(why) => return openai_error(stream, 400, &why),
+    };
+    let Some(visible) = v.get("visible").and_then(Value::as_bool) else {
+        return api_error(
+            stream,
+            400,
+            "no_visible",
+            "the body is `{\"visible\": true}` or `{\"visible\": false}`",
+        );
+    };
+    let row = match addressed(server, model) {
+        Ok(r) => r,
+        Err((status, why)) => return openai_error(stream, status, &why),
+    };
+    let identity = head_identity(label);
+    let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
+        Ok(l) => l,
+        Err(why) => return openai_error(stream, 502, &why),
+    };
+    if live.proto < HEAD_VISIBILITY_SINCE {
+        let proto = live.proto;
+        live.detach();
+        return api_error(
+            stream,
+            502,
+            "daemon_too_old",
+            &format!(
+                "the daemon holding this session does not take a head's visibility word: it speaks \
+                 protocol {proto}, below {HEAD_VISIBILITY_SINCE}; restart it to say so"
+            ),
+        );
+    }
+    let said = live.client.head_visible(visible);
+    // The word is the whole request: nothing to read back and no answer to wait for.
+    live.detach();
+    match said {
+        Ok(()) => crate::browser::http::json(stream, 200, None, &json!({ "visible": visible })),
+        Err(why) => openai_error(stream, 502, &format!("could not tell the daemon: {why}")),
     }
 }
 
