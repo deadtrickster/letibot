@@ -246,8 +246,26 @@ pub const CHILD_PREVIEW_CHARS: usize = 200;
 /// off the queue, so this is a round trip and not a person's pause.
 pub const BOARD_PATIENCE: Duration = Duration::from_secs(10);
 
+/// The L3 version this server speaks, and the oldest client version it still answers - the floor
+/// `docs/protocol/versioning.md` PROPOSED 5 asks for by name, and Q16 takes it named, printed at
+/// startup and answered by `/v1/info`. L3 has never moved, so both numbers are 1 today; they are
+/// two constants because they answer two questions: what this server speaks, and how far back it
+/// will still talk.
+pub const HEAD_API_PROTOCOL: &str = "1";
+pub const HEAD_API_OLDEST_CLIENT: &str = "1";
+
+/// `GET /v1/info`: what this box speaks, for a client that has to know before it starts
+/// (`docs/protocol/versioning.md` PROPOSED 1, Q15). Unauthenticated - it names no session.
+pub const PATH_INFO: &str = "/v1/info";
+/// The RFC 9728 protected-resource metadata, and the RFC 8414 authorization-server metadata
+/// (`docs/protocol/auth.md` Discovery). Unauthenticated by their own specs: the reader is a client
+/// that has no token yet.
+pub const PATH_WK_PR: &str = "/.well-known/oauth-protected-resource";
+pub const PATH_WK_AS: &str = "/.well-known/oauth-authorization-server";
+
 pub mod notices;
 pub mod pair;
+pub mod reply;
 pub mod rooms;
 
 /// Device-code pairing: a LibreChat account links itself to a token without copying one across.
@@ -1756,6 +1774,15 @@ pub const FILES_FENCE: &str = "letibot-files";
 /// The fence naming what a call made that is not text - a picture, a model, a clip. It follows the
 /// tool fence of the call it belongs to and carries no byte: `media` is the contract and the route.
 pub const MEDIA_FENCE: &str = "letibot-media";
+/// The `version` of every fence this server writes, kept together so `/v1/info` answers what the
+/// writers emit instead of what somebody remembered (`TOOL_FENCE_VERSION` sits with the tool
+/// fence's own builder). A number moves only when a key changes meaning
+/// (`docs/protocol/versioning.md` PROPOSED 4).
+pub const CARD_FENCE_VERSION: u64 = 1;
+pub const FILES_FENCE_VERSION: u64 = 1;
+pub const NOTICE_FENCE_VERSION: u64 = 1;
+pub const MEDIA_FENCE_VERSION: u64 = 1;
+pub const DELIVERY_FENCE_VERSION: u64 = 1;
 pub const FALLBACK_START: &str = "<!-- letibot:fallback:start -->";
 pub const FALLBACK_END: &str = "<!-- letibot:fallback:end -->";
 
@@ -1770,7 +1797,7 @@ pub fn card_contract(card: &PendingCard) -> serde_json::Value {
         // always true here: every ask behind a card is a password or a key.
         let kind = value_kind(ask);
         let mut v = json!({
-            "version": 1,
+            "version": CARD_FENCE_VERSION,
             "kind": kind,
             "masked": true,
             "title": value_title(kind),
@@ -1828,7 +1855,7 @@ pub fn card_contract(card: &PendingCard) -> serde_json::Value {
             .collect()
     };
     let mut v = json!({
-        "version": 1,
+        "version": CARD_FENCE_VERSION,
         "kind": card.kind,
         "title": card_title(&card.owner, question),
         "body": card.summary.trim(),
@@ -2552,7 +2579,7 @@ fn openai_error(stream: &mut TcpStream, status: u16, why: &str) {
             "type": "invalid_request_error",
         }
     });
-    crate::browser::http::json(stream, status, None, &body);
+    reply::json(stream, status, None, &body);
 }
 
 /// An OpenAI error with a machine `code`, for a client that branches on it (R695).
@@ -2564,7 +2591,20 @@ fn openai_error_code(stream: &mut TcpStream, status: u16, code: &str, why: &str)
             "code": code,
         }
     });
-    crate::browser::http::json(stream, status, None, &body);
+    reply::json(stream, status, None, &body);
+}
+
+/// The `401` writer: the body `openai_error` builds, byte for byte, plus one header line the
+/// caller owes. Step 1 of the auth migration is explicit that a `401` keeps its body and gains
+/// only headers (`docs/protocol/auth.md`), so this is the one place the addition happens.
+fn openai_error_header(stream: &mut TcpStream, status: u16, extra: &str, why: &str) {
+    let body = json!({
+        "error": {
+            "message": why,
+            "type": "invalid_request_error",
+        }
+    });
+    reply::json_with(stream, status, None, extra, &body);
 }
 
 /// R683: a turn that failed or timed out, as an OpenAI-style error. The same body an opened
@@ -2640,12 +2680,7 @@ impl<'a> Emitter<'a> {
         if !self.streaming {
             return true;
         }
-        let ok = write!(
-            self.stream,
-            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
-        )
-        .and_then(|_| self.stream.flush())
-        .is_ok();
+        let ok = reply::sse_head(self.stream).is_ok();
         if !ok {
             self.gone = true;
         }
@@ -3003,13 +3038,30 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         | PATH_OPERATOR_DENY
         | PATH_OPERATOR_LINKS
         | PATH_OPERATOR_REVOKE => return operator_route(stream, server, &req, path),
+        // The discovery routes next, and unauthenticated: `GET /v1/info` names no session, and a
+        // client reading its way into an OAuth flow is by definition one that has no token yet
+        // (`docs/protocol/auth.md` Discovery).
+        PATH_INFO | PATH_WK_PR | PATH_WK_AS => {
+            if req.method != "GET" {
+                return openai_error(stream, 405, "wrong method");
+            }
+            let base = base_url(stream, &req);
+            return match path {
+                PATH_INFO => info_route(stream, server, &base),
+                PATH_WK_PR => protected_resource_route(stream, &base),
+                _ => authorization_server_route(stream, &base),
+            };
+        }
         _ => {}
     }
     let given = crate::web::bearer(req.header("authorization")).unwrap_or_default();
     let Some((label, owner)) = server.authorize_with_owner(given) else {
-        return openai_error(
+        // The body is the one this route has always answered with and `401` keeps it: the
+        // challenge is the only thing added (`docs/protocol/auth.md`, step 1).
+        return openai_error_header(
             stream,
             401,
+            &reply::challenge(&base_url(stream, &req)),
             if given.is_empty() {
                 "no bearer token: send `Authorization: Bearer <token>`"
             } else {
@@ -3167,6 +3219,177 @@ fn handle(stream: &mut TcpStream, server: &Server) {
     }
 }
 
+/// This server's own base URL as the requester sees it, for the absolute URLs the discovery
+/// documents and the `401` challenge must carry: the `Host` it asked with, or the address it
+/// reached when the request named none. The scheme is `http` because that is what this server
+/// speaks; behind a TLS terminator the host is still right and the operator's proxy carries the
+/// rest.
+fn base_url(stream: &TcpStream, req: &crate::browser::http::Request) -> String {
+    let local = || {
+        stream
+            .local_addr()
+            .ok()
+            .map(|a| a.to_string())
+            .unwrap_or_else(|| "localhost".to_string())
+    };
+    let said = req
+        .header("host")
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(local);
+    // Only what an authority is made of, and no quote: the value goes into a `quoted-string` and
+    // into JSON, and a `Host` is the client's word about the world, not this server's.
+    let clean: String = said
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':' | '[' | ']'))
+        .take(256)
+        .collect();
+    // A `Host` that filters to nothing is not an authority, and a made-up host is worse than the
+    // socket's own address: the client is holding a response from exactly that socket.
+    let clean = if clean.is_empty() { local() } else { clean };
+    format!("http://{clean}")
+}
+
+/// Every fence this server writes, at the version it writes it at - `/v1/info`'s `fences`. The
+/// numbers are the constants the fence builders use, so the answer cannot name a version the wire
+/// does not carry. `letibot-tool` is 1 and not 2: the bump was reverted so a deployed chat keeps
+/// parsing it (`TOOL_FENCE_VERSION`).
+fn fence_versions() -> Value {
+    json!({
+        TOOL_FENCE: TOOL_FENCE_VERSION,
+        CARD_FENCE: CARD_FENCE_VERSION,
+        FILES_FENCE: FILES_FENCE_VERSION,
+        notices::NOTICE_FENCE: NOTICE_FENCE_VERSION,
+        MEDIA_FENCE: MEDIA_FENCE_VERSION,
+        DELIVERY_FENCE: DELIVERY_FENCE_VERSION,
+    })
+}
+
+/// The stable NAMES of the routes this server answers (`docs/protocol/versioning.md` PROPOSED 1):
+/// names, never paths, so a path may move under a client that knows the name. What is here is what
+/// exists today - step 2's authorization endpoints are not routes yet and are not named here. The
+/// two `/.well-known/…` documents are not either: their URIs are fixed by their RFCs, which is the
+/// whole reason `routes` holds names rather than paths.
+const ROUTE_NAMES: &[&str] = &[
+    "info",
+    "chat.completions",
+    "models.list",
+    "cards.list",
+    "cards.answer",
+    "cards.secret",
+    "sessions.list",
+    "sessions.start",
+    "sessions.wake",
+    "sessions.status",
+    "sessions.modes",
+    "sessions.history",
+    "sessions.queue",
+    "sessions.queue.withdraw",
+    "sessions.children",
+    "child.transcript",
+    "sessions.todos",
+    "sessions.verbs",
+    "sessions.verb",
+    "sessions.model",
+    "sessions.mode",
+    "sessions.visibility",
+    "sessions.interrupt",
+    "tool.payload",
+    "media.bytes",
+    "hosts.list",
+    "folders.list",
+    "rooms.list",
+    "rooms.read",
+    "rooms.say",
+    "rooms.events",
+    "pair.start",
+    "pair.poll",
+    "pair.cancel",
+    "operator.pair.lookup",
+    "operator.pair.approve",
+    "operator.pair.deny",
+    "operator.links",
+    "operator.revoke",
+];
+
+/// `GET /v1/info` (`docs/protocol/versioning.md` PROPOSED 1 and 5; Q15 and Q16): the protocol
+/// version, the build, the box, the fences, the route names and the floor a client may not be
+/// older than. Unauthenticated - it names no session and no secret - and it answers for the box.
+fn info_route(stream: &mut TcpStream, server: &Server, base: &str) {
+    reply::json(
+        stream,
+        200,
+        None,
+        &json!({
+            "protocol": HEAD_API_PROTOCOL,
+            "oldest_client": HEAD_API_OLDEST_CLIENT,
+            // The stamp `exe_stamp` compares, so a bug report and a stale-binary refusal name the
+            // same build: `v<version>+<commit>`, and `+unknown` for a build with no commit.
+            "build": crate::exe_stamp::mine(),
+            "box": server.host,
+            "fences": fence_versions(),
+            "routes": ROUTE_NAMES,
+            // No scope is enforced today: what a token may reach is the whole of it, and the
+            // `owner` bit is a marker on a file line, not a scope. Step 2 introduces scopes
+            // (`docs/protocol/auth.md`), and until then an empty set is the honest answer.
+            "scopes_supported": [],
+            "auth": {
+                // An opaque string from the token file or from pairing. Nothing here signs
+                // anything, expires anything, or introspects anything.
+                "bearer": "opaque",
+                "authorization_servers": [base],
+            },
+        }),
+    );
+}
+
+/// `GET /.well-known/oauth-protected-resource` (RFC 9728): what resource this is and which issuer
+/// its tokens come from. The `scope` parameter of the `401` challenge is absent because there is
+/// no scope to name, and `scopes_supported` says so rather than staying quiet about it.
+fn protected_resource_route(stream: &mut TcpStream, base: &str) {
+    reply::json(
+        stream,
+        200,
+        None,
+        &json!({
+            "resource": format!("{base}/"),
+            // The box itself: it is what hands out the bearer today, through pairing or the
+            // operator's token file. RFC 9728 makes this member REQUIRED, and naming no server
+            // would be a document that answers the one question it exists to answer with silence.
+            "authorization_servers": [base],
+            "resource_name": "letibot head-api",
+            // The bearer goes in the header and nowhere else: MCP forbids a token in the URI
+            // query, and this server reads only the header.
+            "bearer_methods_supported": ["header"],
+            "scopes_supported": [],
+        }),
+    );
+}
+
+/// `GET /.well-known/oauth-authorization-server` (RFC 8414). What exists today is the ISSUER and
+/// no endpoint: there is no `/authorize`, no `/token`, no `/device_authorization`, no `/revoke`,
+/// no `/introspection_endpoint`: those are step 2 (`docs/protocol/auth.md`), and a document that
+/// named them would point a client at a 404. The two REQUIRED members are here and both are empty,
+/// which is the server saying it serves none of those flows; the `note` is where a reader learns
+/// how a token is actually got on this box.
+fn authorization_server_route(stream: &mut TcpStream, base: &str) {
+    reply::json(
+        stream,
+        200,
+        None,
+        &json!({
+            "issuer": base,
+            "response_types_supported": [],
+            "grant_types_supported": [],
+            "note": "no OAuth authorization endpoint is served by this box yet: a bearer token \
+                     comes from `POST /v1/pair/start` or from the operator's token file \
+                     (`letibot-mcp head-api --token-file`). The plan for the endpoints is step 2 \
+                     of docs/protocol/auth.md.",
+        }),
+    );
+}
+
 /// The JSON body of a pairing request, or the sentence saying it is not one.
 fn json_body(body: &[u8]) -> Result<Value, String> {
     serde_json::from_slice(body).map_err(|e| format!("the body is not JSON: {e}"))
@@ -3174,7 +3397,7 @@ fn json_body(body: &[u8]) -> Result<Value, String> {
 
 /// The `{error:{code,message}}` shape the session routes answer with.
 fn api_error(stream: &mut TcpStream, status: u16, code: &str, message: &str) {
-    crate::browser::http::json(
+    reply::json(
         stream,
         status,
         None,
@@ -3220,7 +3443,7 @@ fn pair_start_route(stream: &mut TcpStream, server: &Server, body: &[u8], ip: &s
             Err(e) => return openai_error(stream, e.status(), &e.message()),
         }
     };
-    crate::browser::http::json(
+    reply::json(
         stream,
         200,
         None,
@@ -3256,22 +3479,20 @@ fn pair_poll_route(stream: &mut TcpStream, server: &Server, body: &[u8]) {
         p.poll(secret, pair::Pairing::now())
     };
     match poll {
-        Ok(pair::Poll::Pending { interval }) => crate::browser::http::json(
+        Ok(pair::Poll::Pending { interval }) => reply::json(
             stream,
             200,
             None,
             &json!({ "state": "pending", "interval": interval }),
         ),
-        Ok(pair::Poll::Approved { token, label }) => crate::browser::http::json(
+        Ok(pair::Poll::Approved { token, label }) => reply::json(
             stream,
             200,
             None,
             &json!({ "state": "approved", "token": token, "label": label }),
         ),
-        Ok(pair::Poll::Expired) => {
-            crate::browser::http::json(stream, 200, None, &json!({ "state": "expired" }))
-        }
-        Ok(pair::Poll::Denied { reason }) => crate::browser::http::json(
+        Ok(pair::Poll::Expired) => reply::json(stream, 200, None, &json!({ "state": "expired" })),
+        Ok(pair::Poll::Denied { reason }) => reply::json(
             stream,
             200,
             None,
@@ -3295,9 +3516,7 @@ fn pair_cancel_route(stream: &mut TcpStream, server: &Server, body: &[u8]) {
         p.cancel(secret, pair::Pairing::now())
     };
     match phase {
-        Ok(phase) => {
-            crate::browser::http::json(stream, 200, None, &json!({ "state": phase.word() }))
-        }
+        Ok(phase) => reply::json(stream, 200, None, &json!({ "state": phase.word() })),
         Err(e) => openai_error(stream, e.status(), &e.message()),
     }
 }
@@ -3316,9 +3535,12 @@ fn operator_route(
         !given.is_empty() && crate::browser::same(given.as_bytes(), want.as_bytes())
     });
     if !allowed {
-        return openai_error(
+        // The operator secret is not a bearer token of this server's, but the challenge still
+        // says where the metadata of the resource being refused is: every `401` carries it.
+        return openai_error_header(
             stream,
             401,
+            &reply::challenge(&base_url(stream, req)),
             "operator secret required: send the secret from head-api.json as `Authorization: \
              Bearer <secret>`",
         );
@@ -3347,7 +3569,7 @@ fn operator_lookup_route(stream: &mut TcpStream, server: &Server, body: &[u8]) {
         p.lookup(code, pair::Pairing::now())
     };
     match info {
-        Ok(info) => crate::browser::http::json(
+        Ok(info) => reply::json(
             stream,
             200,
             None,
@@ -3401,7 +3623,7 @@ fn operator_approve_route(stream: &mut TcpStream, server: &Server, body: &[u8]) 
         let _ = server.tokens.remove_token(&token);
         return openai_error(stream, e.status(), &e.message());
     }
-    crate::browser::http::json(
+    reply::json(
         stream,
         200,
         None,
@@ -3423,9 +3645,7 @@ fn operator_deny_route(stream: &mut TcpStream, server: &Server, body: &[u8]) {
         p.deny(code, pair::Pairing::now())
     };
     match phase {
-        Ok(phase) => {
-            crate::browser::http::json(stream, 200, None, &json!({ "state": phase.word() }))
-        }
+        Ok(phase) => reply::json(stream, 200, None, &json!({ "state": phase.word() })),
         Err(e) => openai_error(stream, e.status(), &e.message()),
     }
 }
@@ -3437,7 +3657,7 @@ fn operator_links_route(stream: &mut TcpStream, server: &Server) {
         .iter()
         .map(|t| json!({ "label": t.label, "created": t.created }))
         .collect();
-    crate::browser::http::json(stream, 200, None, &json!({ "links": links }));
+    reply::json(stream, 200, None, &json!({ "links": links }));
 }
 
 fn operator_revoke_route(stream: &mut TcpStream, server: &Server, body: &[u8]) {
@@ -3457,7 +3677,7 @@ fn operator_revoke_route(stream: &mut TcpStream, server: &Server, body: &[u8]) {
         let mut p = server.pairing.lock().unwrap_or_else(|e| e.into_inner());
         gone.iter().map(|l| p.deny_label(l)).sum::<usize>()
     };
-    crate::browser::http::json(
+    reply::json(
         stream,
         200,
         None,
@@ -3483,7 +3703,7 @@ fn models_route(stream: &mut TcpStream, server: &Server) {
                     })
                 })
                 .collect();
-            crate::browser::http::json(
+            reply::json(
                 stream,
                 200,
                 None,
@@ -3526,7 +3746,7 @@ fn sessions_route(stream: &mut TcpStream, server: &Server, path_and_query: &str)
                 .filter(|r| picked.as_ref().is_none_or(|ids| ids.contains(&r.id)))
                 .map(|r| r.to_json())
                 .collect();
-            crate::browser::http::json(stream, 200, None, &json!({ "sessions": sessions }));
+            reply::json(stream, 200, None, &json!({ "sessions": sessions }));
         }
         Err(why) => api_error(stream, 500, "store_unreadable", &why),
     }
@@ -3576,7 +3796,7 @@ fn panel_rows(
 /// sidebar draws. `dm` is not on the list — it is read by name, as the room itself lists rooms.
 fn rooms_list_route(stream: &mut TcpStream, server: &Server) {
     match server.rooms.list() {
-        Ok(rows) => crate::browser::http::json(stream, 200, None, &rows),
+        Ok(rows) => reply::json(stream, 200, None, &rows),
         Err(why) => room_error(stream, &why),
     }
 }
@@ -3597,7 +3817,7 @@ fn rooms_read_route(stream: &mut TcpStream, server: &Server, room: &str, path_an
         Err(why) => return api_error(stream, 400, "invalid_query", &why),
     };
     match server.rooms.read(room, since, last, thread) {
-        Ok(history) => crate::browser::http::json(stream, 200, None, &history),
+        Ok(history) => reply::json(stream, 200, None, &history),
         Err(why) => room_error(stream, &why),
     }
 }
@@ -3670,7 +3890,7 @@ fn rooms_post_route(stream: &mut TcpStream, server: &Server, room: &str, body: &
         }
     };
     match server.rooms.say(room, &text, to, thread, kind) {
-        Ok(seq) => crate::browser::http::json(stream, 201, None, &json!({ "seq": seq })),
+        Ok(seq) => reply::json(stream, 201, None, &json!({ "seq": seq })),
         Err(why) => room_error(stream, &why),
     }
 }
@@ -3686,12 +3906,7 @@ fn rooms_events_route(stream: &mut TcpStream, server: &Server) {
     if let Err(why) = server.rooms.ensure() {
         return room_error(stream, &why);
     }
-    let mut open = write!(
-        stream,
-        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
-    )
-    .and_then(|_| stream.flush())
-    .is_ok();
+    let mut open = reply::sse_head(stream).is_ok();
     while open {
         match rx.recv_timeout(rooms::KEEPALIVE) {
             Ok(message) => {
@@ -3791,7 +4006,7 @@ fn sessions_wake_route(stream: &mut TcpStream, server: &Server, id: &str, body: 
         // conversation. `202` says so, and `GET /v1/sessions/<id>/status` is how the caller sees it
         // arrive.
         Ok(Wake::Waking) => {
-            return crate::browser::http::json(
+            return reply::json(
                 stream,
                 202,
                 None,
@@ -3824,9 +4039,7 @@ fn sessions_wake_route(stream: &mut TcpStream, server: &Server, id: &str, body: 
         crate::fleet::ATTACH_TIMEOUT,
     ) {
         Ok(rows) => match rows.iter().find(|r| r.id == id) {
-            Some(r) => {
-                crate::browser::http::json(stream, 200, None, &json!({ "session": r.to_json() }))
-            }
+            Some(r) => reply::json(stream, 200, None, &json!({ "session": r.to_json() })),
             None => api_error(
                 stream,
                 502,
@@ -4010,7 +4223,7 @@ fn status_route(stream: &mut TcpStream, server: &Server, model: &str) {
         .as_ref()
         .and_then(|s| s.turn.as_ref())
         .map(|t| t.turn_id.clone());
-    crate::browser::http::json(
+    reply::json(
         stream,
         200,
         None,
@@ -4057,7 +4270,7 @@ fn modes_route(stream: &mut TcpStream, server: &Server, model: &str) {
         .iter()
         .map(|(mode, about)| json!({ "mode": mode, "about": about }))
         .collect();
-    crate::browser::http::json(
+    reply::json(
         stream,
         200,
         None,
@@ -4137,7 +4350,7 @@ fn queue_route(stream: &mut TcpStream, server: &Server, model: &str) {
             })
         })
         .collect();
-    crate::browser::http::json(stream, 200, None, &json!({ "queued": rows }));
+    reply::json(stream, 200, None, &json!({ "queued": rows }));
 }
 
 /// `DELETE /v1/sessions/{model}/queue/{id}`: take one named row back before its turn. The
@@ -4186,7 +4399,7 @@ fn queue_withdraw_route(stream: &mut TcpStream, server: &Server, model: &str, id
         Waited::Frame(frame) => match *frame {
             ServerFrame::Accepted { .. } => {
                 live.detach();
-                crate::browser::http::json(stream, 200, None, &json!({ "withdrawn": id }));
+                reply::json(stream, 200, None, &json!({ "withdrawn": id }));
             }
             ServerFrame::Rejected { reason, .. } => {
                 live.detach();
@@ -4306,7 +4519,8 @@ fn delivery_of(v: &Value) -> Result<PromptDelivery, String> {
 /// went, and the turn id names the turn it joined. A client that does not know the tag sees
 /// a fenced json block and ignores it, as it ignores the notice fences.
 fn delivery_block(turn_id: &str) -> String {
-    let body = json!({ "version": 1, "delivery": "steer", "turn_id": turn_id });
+    let body =
+        json!({ "version": DELIVERY_FENCE_VERSION, "delivery": "steer", "turn_id": turn_id });
     format!("```{DELIVERY_FENCE}\n{body}\n```")
 }
 
@@ -4578,7 +4792,7 @@ fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, bo
         Err(why) => return api_error(stream, 502, "start_failed", &why),
     };
     match started_row(server, &id, &identity) {
-        Ok(row) => crate::browser::http::json(stream, 201, None, &row),
+        Ok(row) => reply::json(stream, 201, None, &row),
         Err(why) => api_error(stream, 502, "start_failed", &why),
     }
 }
@@ -4696,13 +4910,13 @@ fn host_names() -> Vec<String> {
 }
 
 fn hosts_route(stream: &mut TcpStream) {
-    crate::browser::http::json(stream, 200, None, &json!({ "hosts": host_names() }));
+    reply::json(stream, 200, None, &json!({ "hosts": host_names() }));
 }
 
 fn folders_route(stream: &mut TcpStream, server: &Server) {
     match crate::fleet::recent_folders(&server.store) {
         Ok(folders) => {
-            crate::browser::http::json(stream, 200, None, &json!({ "folders": folders }));
+            reply::json(stream, 200, None, &json!({ "folders": folders }));
         }
         Err(why) => api_error(stream, 500, "store_unreadable", &why),
     }
@@ -4877,7 +5091,7 @@ fn verbs_route(stream: &mut TcpStream, server: &Server, model: &str) {
         .iter()
         .map(|d| json!({ "verb": d.verb, "args": d.args, "about": d.about }))
         .collect();
-    crate::browser::http::json(stream, 200, None, &json!({ "verbs": verbs }));
+    reply::json(stream, 200, None, &json!({ "verbs": verbs }));
 }
 
 // --------------------------------------------------------------- history
@@ -4902,7 +5116,7 @@ fn history_route(stream: &mut TcpStream, server: &Server, model: &str, path_and_
         Err((status, why)) => return openai_error(stream, status, &why),
     };
     match history_page(server, &row, path_and_query) {
-        Ok(page) => crate::browser::http::json(stream, 200, None, &page),
+        Ok(page) => reply::json(stream, 200, None, &page),
         Err((status, code, why)) => api_error(stream, status, code, &why),
     }
 }
@@ -5334,7 +5548,7 @@ fn verb_route(stream: &mut TcpStream, server: &Server, label: &str, model: &str,
     };
     live.detach();
     match answer {
-        Ok((ok, text)) => crate::browser::http::json(
+        Ok((ok, text)) => reply::json(
             stream,
             200,
             None,
@@ -5584,7 +5798,7 @@ fn session_models_route(stream: &mut TcpStream, server: &Server, model: &str) {
     let body = live.settings().and_then(|rows| models_json(&rows));
     live.detach();
     match body {
-        Ok(v) => crate::browser::http::json(stream, 200, None, &v),
+        Ok(v) => reply::json(stream, 200, None, &v),
         Err(why) => openai_error(stream, 502, &why),
     }
 }
@@ -5699,7 +5913,7 @@ fn session_model_route(stream: &mut TcpStream, server: &Server, model: &str, bod
     };
     if let Err(why) = said {
         if let Some((resident, window)) = window_too_small(&why) {
-            return crate::browser::http::json(
+            return reply::json(
                 stream,
                 409,
                 None,
@@ -5720,7 +5934,7 @@ fn session_model_route(stream: &mut TcpStream, server: &Server, model: &str, bod
         Err(why) => return openai_error(stream, 502, &why),
     };
     let current = current_of(&rows).unwrap_or_default();
-    crate::browser::http::json(
+    reply::json(
         stream,
         200,
         None,
@@ -5787,11 +6001,9 @@ fn session_mode_route(
     // (`Sessions`' close path), so the card stands in front of the terminal that was shown it.
     live.detach();
     match moved {
-        ModeMove::Moved => {
-            crate::browser::http::json(stream, 200, None, &json!({ "mode": mode.name }))
-        }
+        ModeMove::Moved => reply::json(stream, 200, None, &json!({ "mode": mode.name })),
         ModeMove::Asked(pending) => {
-            crate::browser::http::json(stream, 202, None, &json!({ "pending_card": pending }))
+            reply::json(stream, 202, None, &json!({ "pending_card": pending }))
         }
         ModeMove::Refused(why) => api_error(stream, 409, "refused", &why),
         ModeMove::Broken(why) => openai_error(stream, 502, &why),
@@ -5851,7 +6063,7 @@ fn session_visibility_route(
     // The word is the whole request: nothing to read back and no answer to wait for.
     live.detach();
     match said {
-        Ok(()) => crate::browser::http::json(stream, 200, None, &json!({ "visible": visible })),
+        Ok(()) => reply::json(stream, 200, None, &json!({ "visible": visible })),
         Err(why) => openai_error(stream, 502, &format!("could not tell the daemon: {why}")),
     }
 }
@@ -6021,7 +6233,7 @@ fn consent_answer(
         // the card is no longer anybody's question.
         Ok(Some(Ok(()))) => {
             server.settle_consent(&row.session_id, req_id);
-            crate::browser::http::json(
+            reply::json(
                 stream,
                 200,
                 None,
@@ -6181,7 +6393,7 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool,
             };
             live.detach();
             if let Some(body) = body {
-                crate::browser::http::json(stream, 200, None, &body);
+                reply::json(stream, 200, None, &body);
             }
             return;
         }
@@ -6303,12 +6515,12 @@ fn run_completion(
     };
     live.detach();
     match outcome {
-        Ok(Some(body)) => crate::browser::http::json(stream, 200, None, &body),
+        Ok(Some(body)) => reply::json(stream, 200, None, &body),
         Ok(None) => {}
         Err((mut emitter, why)) => {
             let body = emitter.failed(&why);
             if let Some(body) = body {
-                crate::browser::http::json(stream, 502, None, &body);
+                reply::json(stream, 502, None, &body);
             }
         }
     }
@@ -6342,7 +6554,7 @@ fn cards_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
     if let Some(ask) = server.consent_on(&row.session_id) {
         cards.push(consent_json(&ask));
     }
-    crate::browser::http::json(stream, 200, None, &json!({ "cards": cards }));
+    reply::json(stream, 200, None, &json!({ "cards": cards }));
 }
 
 fn no_session_said(model: &str) -> String {
@@ -6435,7 +6647,7 @@ fn tool_payload_route(
     if let Some(seam) = &seam {
         body["spill"] = json!(seam.hash);
     }
-    crate::browser::http::json(stream, 200, None, &body);
+    reply::json(stream, 200, None, &body);
 }
 
 /// `GET /v1/sessions/{model}/media/{id}`: the bytes one `letibot-media` fence named. The owner gate
@@ -6467,7 +6679,7 @@ fn media_route(stream: &mut TcpStream, server: &Server, model: &str, media_id: &
         );
     };
     match media::read(&item, workspace) {
-        Ok(bytes) => crate::browser::http::file(stream, 200, &item.mime, Some(&item.name), &bytes),
+        Ok(bytes) => reply::file(stream, 200, &item.mime, Some(&item.name), &bytes),
         Err(why) => {
             let (status, code) = why.status();
             api_error(stream, status, code, &why.message())
@@ -6659,7 +6871,7 @@ fn session_children_route(stream: &mut TcpStream, server: &Server, model: &str) 
         .filter(|b| b.is_child_of(&row.session_id))
         .map(child_json)
         .collect();
-    crate::browser::http::json(stream, 200, None, &json!({ "children": children }));
+    reply::json(stream, 200, None, &json!({ "children": children }));
 }
 
 /// One child as the pane's row reads it: the name it draws (the short id until it is titled), the
@@ -6772,7 +6984,7 @@ fn child_transcript_route(
         query_flag(path, "reasoning"),
         &server.seat_names,
     );
-    crate::browser::http::json(stream, 200, None, &page);
+    reply::json(stream, 200, None, &page);
 }
 
 /// One page of a child's conversation, newest `limit` rows below `before`, in transcript order.
@@ -6961,7 +7173,7 @@ fn board_read_route(stream: &mut TcpStream, server: &Server, model: &str, label:
     match answer {
         Ok(rows) => {
             let todos: Vec<Value> = rows.iter().map(board_row_json).collect();
-            crate::browser::http::json(stream, 200, None, &json!({ "todos": todos }));
+            reply::json(stream, 200, None, &json!({ "todos": todos }));
         }
         Err(why) => api_error(stream, 502, "no_daemon", &why),
     }
@@ -7049,7 +7261,7 @@ fn board_move_row_route(
 /// The row went: `202`, because the frame is queued behind whatever the session is doing, and
 /// `GET …/todos` is where it is read back. Echoing the row is the answer's whole content.
 fn accepted_row(stream: &mut TcpStream, content: &str, status: TodoStatus) {
-    crate::browser::http::json(
+    reply::json(
         stream,
         202,
         None,
@@ -7566,7 +7778,7 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
     };
     live.detach();
     match answered {
-        Ok(()) => crate::browser::http::json(
+        Ok(()) => reply::json(
             stream,
             200,
             None,
@@ -7577,7 +7789,7 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
 }
 
 fn card_error(stream: &mut TcpStream, status: u16, why: &str) {
-    crate::browser::http::json(stream, status, None, &json!({ "error": why }));
+    reply::json(stream, status, None, &json!({ "error": why }));
 }
 
 /// `POST /v1/cards/secret` (R706): `{"model","req_id","value":"..."}` gives the value a program is
@@ -7657,7 +7869,7 @@ fn cards_secret_route(stream: &mut TcpStream, server: &Server, label: &str, body
     }
     let accepted = secret_settled(&mut live, req_id, &identity, gave_value);
     live.detach();
-    crate::browser::http::json(stream, 200, None, &json!({ "accepted": accepted }));
+    reply::json(stream, 200, None, &json!({ "accepted": accepted }));
 }
 
 /// Whether the session took what this head just sent. The daemon's `SecretSettled` for the ask is
@@ -7777,7 +7989,7 @@ fn stop_route(stream: &mut TcpStream, row: &Exposed, live: &mut Live, streaming:
         e.conclude("stop")
     };
     if let Some(body) = body {
-        crate::browser::http::json(stream, 200, None, &body);
+        reply::json(stream, 200, None, &body);
     }
 }
 
@@ -7797,12 +8009,12 @@ fn interrupt_route(stream: &mut TcpStream, server: &Server, label: &str, model: 
     };
     let Some(turn_id) = live.running.clone() else {
         live.detach();
-        return crate::browser::http::json(stream, 200, None, &json!({ "interrupting": false }));
+        return reply::json(stream, 200, None, &json!({ "interrupting": false }));
     };
     let stopped = interrupt_turn(&mut live, "librechat stop button");
     live.detach();
     match stopped {
-        Ok(Stopped::Ended | Stopped::Pending) => crate::browser::http::json(
+        Ok(Stopped::Ended | Stopped::Pending) => reply::json(
             stream,
             202,
             None,
@@ -8010,6 +8222,9 @@ fn args_value(raw: &str) -> (Value, bool) {
     )
 }
 
+/// The tool fence's `version`, kept at 1 so deployed clients keep parsing it.
+pub const TOOL_FENCE_VERSION: u64 = 1;
+
 /// The JSON contract of one tool call, followed by the blockquote fallback in comment markers.
 ///
 /// The fence is a preview: the arguments and the front of the output, each bounded, and how big
@@ -8018,9 +8233,6 @@ fn args_value(raw: &str) -> (Value, bool) {
 /// the diff from the fence alone; empty for a call that changed no file, which leaves the key out
 /// rather than assert an empty list. The plain-text fallback line says the same thing a non-parser
 /// can read: the payload's own first line.
-/// The tool fence's `version`, kept at 1 so deployed clients keep parsing it.
-pub const TOOL_FENCE_VERSION: u64 = 1;
-
 pub fn tool_block(
     call_id: &str,
     name: &str,
@@ -8550,7 +8762,8 @@ pub fn run(options: Options) -> i32 {
         .unwrap_or_else(|| "notifications off".to_string());
     eprintln!(
         "letibot-mcp head-api: serving OpenAI-compatible /v1 on http://{bound}; {} token(s) from {}; \
-         store {}; box {host}; pairing on (state {}); {notifying}",
+         store {}; box {host}; protocol {HEAD_API_PROTOCOL} (oldest client {HEAD_API_OLDEST_CLIENT}); \
+         pairing on (state {}); {notifying}",
         tokens.len(),
         path.display(),
         store.display(),
@@ -9853,5 +10066,119 @@ mod tests {
             WAKE_PATIENCE >= Duration::from_secs(120),
             "a long conversation's resume outlives a {WAKE_PATIENCE:?} bound"
         );
+    }
+
+    /// Q16: the L3 floor is a named constant, it is a number a client can compare, and today it is
+    /// the version itself - nothing that speaks 1 is refused for speaking 1. The startup line
+    /// prints both, and `/v1/info` answers the floor.
+    #[test]
+    fn the_l3_floor_is_named_and_is_the_version_itself_today() {
+        assert_eq!(HEAD_API_PROTOCOL, "1");
+        assert_eq!(HEAD_API_OLDEST_CLIENT, "1");
+        // A floor is compared as a number by a client, so both have to parse as one.
+        let floor: u32 = HEAD_API_OLDEST_CLIENT
+            .parse()
+            .expect("the floor is a number");
+        let said: u32 = HEAD_API_PROTOCOL.parse().expect("the version is a number");
+        assert!(floor >= 1);
+        assert!(
+            floor <= said,
+            "a floor above the version this server speaks refuses the server from itself"
+        );
+    }
+
+    /// `routes` holds names, not paths, and nothing step 2 has not built yet.
+    #[test]
+    fn the_route_names_are_names_and_name_no_endpoint_that_does_not_exist() {
+        for name in ROUTE_NAMES {
+            assert!(!name.contains('/'), "{name} is a path, not a name");
+            assert!(!name.is_empty());
+            assert_eq!(
+                Some(*name),
+                name.trim().into(),
+                "{name} has space around it"
+            );
+            // Step 2's endpoints (`docs/protocol/auth.md`) do not exist, so they are not routes.
+            // `operator.revoke` is today's pairing-link revoke and stays.
+            assert!(
+                !matches!(
+                    *name,
+                    "authorize" | "token" | "device_authorization" | "revoke" | "introspect"
+                ),
+                "{name} is a step 2 endpoint"
+            );
+        }
+        let mut sorted = ROUTE_NAMES.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(
+            sorted.len(),
+            ROUTE_NAMES.len(),
+            "a route name is listed twice"
+        );
+        assert!(ROUTE_NAMES.contains(&"chat.completions"));
+        assert!(ROUTE_NAMES.contains(&"info"));
+    }
+
+    /// The fence map is the constants, so it cannot claim a version the wire does not carry: the
+    /// `letibot-tool` bump was reverted, and the answer says 1 because the fence says 1.
+    #[test]
+    fn the_fence_map_answers_what_the_writers_emit() {
+        let fences = fence_versions();
+        assert_eq!(fences[TOOL_FENCE], json!(TOOL_FENCE_VERSION));
+        assert_eq!(fences[CARD_FENCE], json!(CARD_FENCE_VERSION));
+        assert_eq!(fences[FILES_FENCE], json!(FILES_FENCE_VERSION));
+        assert_eq!(fences[notices::NOTICE_FENCE], json!(NOTICE_FENCE_VERSION));
+        assert_eq!(fences[MEDIA_FENCE], json!(MEDIA_FENCE_VERSION));
+        assert_eq!(fences[DELIVERY_FENCE], json!(DELIVERY_FENCE_VERSION));
+        assert_eq!(fences.as_object().expect("an object").len(), 6);
+        // The delivery block on the wire is the number the map answers, and every fence this
+        // server writes is still version 1.
+        assert!(delivery_block("t1").contains(&format!("\"version\":{DELIVERY_FENCE_VERSION}")));
+        for (name, v) in fences.as_object().expect("an object") {
+            assert_eq!(v, &json!(1), "{name} moved: a fence version is a contract");
+        }
+    }
+
+    /// The absolute URL the discovery documents and the `401` carry comes from the `Host` the
+    /// client asked with, and a `Host` is the client's word about the world: only what an
+    /// authority is made of survives.
+    #[test]
+    fn the_base_url_takes_the_host_and_refuses_what_is_not_an_authority() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).expect("connect");
+        let (accepted, _) = listener.accept().expect("accept");
+        let req = |host: Option<&str>| crate::browser::http::Request {
+            method: "GET".into(),
+            path: "/v1/info".into(),
+            headers: host
+                .map(|h| vec![("host".to_string(), h.to_string())])
+                .unwrap_or_default(),
+            body: Vec::new(),
+        };
+        // `base_url` reads the ACCEPTED socket, as the server does: its local address is the
+        // listening one, which is what a client has to dial again.
+        assert_eq!(
+            base_url(&accepted, &req(Some("chat.example:3080"))),
+            "http://chat.example:3080"
+        );
+        assert_eq!(
+            base_url(&accepted, &req(Some("  spaced.example  "))),
+            "http://spaced.example"
+        );
+        assert_eq!(
+            base_url(&accepted, &req(Some("evil.example/\"x"))),
+            "http://evil.examplex",
+            "a quote must not reach a quoted-string"
+        );
+        // No `Host`, and one that is nothing but punctuation: the address of the socket the client
+        // is holding, which is the bound the startup line prints.
+        assert_eq!(base_url(&accepted, &req(None)), format!("http://{addr}"));
+        assert_eq!(
+            base_url(&accepted, &req(Some("!!!"))),
+            format!("http://{addr}")
+        );
+        drop(client);
     }
 }

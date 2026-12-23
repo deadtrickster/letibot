@@ -275,7 +275,7 @@ impl TurnFiles {
                 json!({"path": path, "added": added, "removed": removed, "created": created})
             })
             .collect();
-        Some(json!({"version": 1, "files": files}))
+        Some(json!({"version": super::FILES_FENCE_VERSION, "files": files}))
     }
 }
 

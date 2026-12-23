@@ -208,7 +208,7 @@ pub fn find(snap: &Snapshot, session: &str, media_id: &str, workspace: &Path) ->
 pub fn block(call_id: &str, items: &[Item]) -> String {
     let rendered: Vec<Value> = items.iter().map(Item::json).collect();
     let json = json!({
-        "version": 1,
+        "version": super::MEDIA_FENCE_VERSION,
         "call_id": call_id,
         "items": rendered,
     });

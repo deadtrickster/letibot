@@ -105,7 +105,9 @@ pub fn read_request(stream: &mut TcpStream, max_body: usize) -> Result<Request, 
     Ok(req)
 }
 
-fn reason(status: u16) -> &'static str {
+/// The reason phrase of a status. `pub(crate)` so that `head_api::reply`, which writes its own
+/// head and must not drift from this one, asks instead of keeping a second table.
+pub(crate) fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
         202 => "Accepted",
@@ -124,7 +126,9 @@ fn reason(status: u16) -> &'static str {
 }
 
 /// The CORS lines for an allowed origin, or nothing: a refused origin gets no allow header.
-fn cors(origin: Option<&str>) -> String {
+/// `pub(crate)` for the same reason as [`reason`]: `head_api::reply` writes its own head and must
+/// not keep a second copy of either.
+pub(crate) fn cors(origin: Option<&str>) -> String {
     match origin {
         Some(o) => format!("Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\n"),
         None => String::new(),

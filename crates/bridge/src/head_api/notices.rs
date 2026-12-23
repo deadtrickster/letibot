@@ -57,7 +57,7 @@ impl Notice {
     /// stream delta the transport lag, for the status route how long it has been unresolved.
     pub fn body(&self, since_ms: u64) -> Value {
         json!({
-            "version": 1,
+            "version": super::NOTICE_FENCE_VERSION,
             "level": self.level,
             "code": self.code,
             "text": self.text,
