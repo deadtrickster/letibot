@@ -1504,6 +1504,10 @@ pub struct App {
     /// settings row and drawn as a mark on the status line, so an exposed conversation is never
     /// one the operator forgot about.
     pub(crate) remote_control: bool,
+    /// `/priority`, when the operator overrode the rule: `interactive` or `background`. Read from
+    /// the `priority` settings row; `None` is `auto`, which is the reading of who is looking and
+    /// needs no mark - the head itself is what says whether a person is looking at it.
+    pub(crate) priority_word: Option<String>,
     /// The daemon's `asks` settings row while the board waits on the person, `None` when it says
     /// `none`: the durable half of the waiting line for a head that has not read the board. Never
     /// refreshed, since settings rows are stored for the next request and nothing is pushed.
@@ -2045,6 +2049,7 @@ impl App {
             auto_compact_off: None,
             nags_paused: None,
             remote_control: false,
+            priority_word: None,
             asks_setting: None,
             asks_board: None,
             away: Vec::new(),

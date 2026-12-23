@@ -46,12 +46,16 @@ impl App {
 
     fn key_dispatch(&mut self, k: Key) -> Option<Action> {
         // The terminal talking about itself, not the person: focus and the background
-        // colour. Recorded and nothing else - they must not dismiss a notice, end a recall or
-        // reach a pane the way a keystroke does.
+        // colour. Recorded, and the focus half is said to the daemon as well - they must not
+        // dismiss a notice, end a recall or reach a pane the way a keystroke does.
         match k {
             Key::FocusIn | Key::FocusOut => {
-                self.focused = Some(matches!(k, Key::FocusIn));
-                return None;
+                let visible = matches!(k, Key::FocusIn);
+                self.focused = Some(visible);
+                // Which of the box's server queues this session's next model request joins is
+                // decided by whether a person is looking at it, so the word belongs to the daemon
+                // and not only to the head's own notifications.
+                return Some(Action::HeadVisibility { visible });
             }
             Key::Background { light } => {
                 if self.light_background != Some(light) {

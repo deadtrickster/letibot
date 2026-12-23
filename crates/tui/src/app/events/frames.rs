@@ -312,6 +312,15 @@ impl App {
                     .iter()
                     .find(|r| r.key == letibot_sessionlog::protocol::REMOTE_CONTROL_KEY)
                     .is_some_and(|r| r.value.trim() == "on");
+                // `/priority`: the operator's word over the rule, drawn while it is in force.
+                // `auto`, absent, or a daemon too old to send the row clears the mark: the rule
+                // needs no marking, and the head is itself what says whether a person is looking.
+                self.priority_word = self
+                    .settings
+                    .iter()
+                    .find(|r| r.key == letibot_sessionlog::protocol::PRIORITY_KEY)
+                    .map(|r| r.value.trim().to_string())
+                    .filter(|v| !v.is_empty() && v != "auto");
                 // Whether the board waits on the operator, for a head that attached after the question
                 // was asked - the durable half of the `waiting on you` line. `none`, or a daemon too old
                 // to send the row, clears it; with no board of its own the head reads one.

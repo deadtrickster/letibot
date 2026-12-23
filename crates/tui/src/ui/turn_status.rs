@@ -573,6 +573,12 @@ impl App {
         if self.remote_control {
             out.push(("remote-control on".to_string(), Role::Pending, false));
         }
+        // `/priority interactive|background`: the operator's word over the rule, so it rides the
+        // row while it is in force. `auto` draws nothing - that is what every other session does,
+        // and a mark for it would be a mark on everything.
+        if let Some(word) = &self.priority_word {
+            out.push((format!("priority {word}"), Role::Pending, false));
+        }
         if let Some(n) = &self.notice {
             out.push((format!("· {n}"), Role::Keyword, true));
         }

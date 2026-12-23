@@ -948,6 +948,9 @@ fn live(
     } else {
         Terminal::enter_with(any_motion()).ok()
     };
+    // The focus reports, asked for directly and taken back on the way out. Declared after `term`
+    // so it is dropped first: the mode comes off while the terminal is still the head's.
+    let mut focus = term.as_ref().map(FocusReporting::arm);
     // The handshake goes to a thread and the cat walks while it waits: a `Hello` carries the whole snapshot, so on
     // a big session this is a real wait. The reader thread starts inside `Link::open` and its first frame is the
     // `Hello`.
@@ -1112,6 +1115,7 @@ fn live(
                 if let Some(session) = app.take_restart_handover() {
                     // Raw mode and the alternate screen belong to the terminal, and the process that
                     // set them is the one about to be replaced: it hands the terminal back first.
+                    drop(focus.take());
                     drop(term.take());
                     let plan = RestartExec::of(&args.socket, &session, &app.wiring.workspace);
                     // `exec` returns only when it did NOT happen, so this is the fallback already: the
@@ -1119,6 +1123,7 @@ fn live(
                     let why = exec_head(&plan);
                     app.restart_fell_back(&why.to_string());
                     term = Terminal::enter_with(any_motion()).ok();
+                    focus = term.as_ref().map(FocusReporting::arm);
                     if let Some(t) = &term {
                         set_features(&mut app, t.features());
                     }
@@ -1586,6 +1591,43 @@ fn pane_passthrough_args(proto: rano::term::Proto, pane: Option<&str>) -> Option
             .map(String::from)
             .to_vec()
     })
+}
+
+/// Ask the terminal for its focus reports (`?1004`) and take the ask back on the way out.
+///
+/// rano writes the mode itself only where it detected `notify`, which is a desktop terminal it
+/// recognises and not a pane under tmux. The word the reports buy is the daemon's: a session
+/// nobody is looking at takes the batch queue rather than the one an operator is waiting on. A
+/// terminal without the mode ignores a DEC private set rather than echoing it, so asking directly
+/// is cheap; a guard rather than two writes because a head that died with the mode left on would
+/// leave the terminal reporting focus to whatever ran in it next.
+struct FocusReporting(bool);
+
+impl FocusReporting {
+    /// On, unless rano already turned it on as part of entering the terminal - in which case it
+    /// takes it back with every other mode and this has nothing to undo.
+    fn arm(term: &Terminal) -> Self {
+        if term.features().notify {
+            FocusReporting(false)
+        } else {
+            term.write_raw(b"\x1b[?1004h");
+            FocusReporting(true)
+        }
+    }
+}
+
+impl Drop for FocusReporting {
+    fn drop(&mut self) {
+        if !self.0 {
+            return;
+        }
+        // Not `Terminal::write_raw`: this runs while the terminal is on its way out, and the byte
+        // has to reach the tty whichever way the rest of the teardown goes.
+        use std::io::Write;
+        let mut out = std::io::stdout();
+        let _ = out.write_all(b"\x1b[?1004l");
+        let _ = out.flush();
+    }
 }
 
 /// Tell the terminal what it speaks, and under tmux open this pane's passthrough before the first

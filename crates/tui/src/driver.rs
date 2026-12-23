@@ -558,6 +558,12 @@ impl Link {
         // old id would ack into a session it has left, which the hub ignores in silence.
         if let Some(id) = app.take_seated() {
             self.client.seated(&id);
+            // And the head's word about whether a person can see it, said again. A `Hello` is a new
+            // attach as far as the hub is concerned - a switch, a reconnect, a daemon that came back
+            // without the fact - and the daemon decides with it which server queue this session's
+            // requests join. `focused` is the head's own memory of the terminal: `None` until the
+            // terminal has reported, which is the same reading the daemon holds for a silent head.
+            let _ = self.client.head_visible(app.focused != Some(false));
         }
 
         // Actions a *frame* produced, not a key: the switch that follows a session
@@ -767,6 +773,11 @@ impl Link {
                     }
                     Action::Resync => {
                         self.client.request_resync()?;
+                    }
+                    // The terminal's focus, for the queue this session's model requests join. The
+                    // daemon answers nothing, and a daemon below protocol 95 is not sent it at all.
+                    Action::HeadVisibility { visible } => {
+                        self.client.head_visible(visible)?;
                     }
                     Action::ListSessions => {
                         self.client.list_sessions()?;
