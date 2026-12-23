@@ -126,8 +126,13 @@ Rules the set pins:
   said once and leaves the standing trouble standing. A completion that gets no reply before its
   first-token deadline ends with one `letibot-notice` fence of its own (`code: completion_no_reply`)
   instead of a 502: the text says whether the turn started and what `status` says holds the
-  session. The stream binds to the turn its prompt started or joined by the words it sent, whatever
-  speaker the daemon recorded - a chat head an older daemon classifies as a peer signs the row.
+  session. A completion whose turn outlives the stream's deadline ends the same way, with an
+  `info` notice `code: turn_continues` saying the session is still working and an additive
+  `follow: {"method":"POST","path":"/v1/chat/completions","body":{"stream":true,"letibot":
+  {"follow":true}}}` naming how a chat re-follows the running turn; `finish_reason: "stop"` and
+  `[DONE]` close it, never an error. The stream binds to the turn its prompt started or joined by
+  the words it sent, whatever speaker the daemon recorded - a chat head an older daemon classifies
+  as a peer signs the row.
 - A tool fence (`version: 2`) is a PREVIEW: `args` is the object the model sent while its whole raw
   text is JSON and fits 2000 characters, and that text bounded as a string when it does not (a cut
   call is never half an object), with `args_bytes` and `args_truncated` saying what it weighed and
@@ -220,6 +225,8 @@ Rules the set pins:
 | `completion-edit-diff.sse` | A turn that edits a file: its `letibot-tool` fence carries the change as `edits` - one hunk, each line with the number it has in the file - and the message ends with the `letibot-files` fence naming the file and its `+2 -1`. |
 | `completion-write-new-file.sse` | A turn that creates a file: the diff has no old side (`-0,0 +1,2`), every line is an `add`, and the summary says `created: true`. |
 | `completion-follow-idle.sse` | the same follow-on on an idle session: one empty `delta.content`, then `stop`, `[DONE]`. |
+| `completion-turn-continues.sse` | a completion whose turn outlives the stream's deadline: the text it had so far, then one `letibot-notice` fence (`level: info`, `code: turn_continues`, the `follow` route), `finish_reason: "stop"`, `[DONE]` - never a 502. |
+| `completion-follow-after-timeout.sse` | the follow-on that picks that same turn up: the rest of its text, `finish_reason: "stop"`, `[DONE]`. |
 | `cards-list.json` | `GET /v1/cards` with one board question, one own permission and one own question open: all three, oldest first. The board's seat is one the room knows as `letibot`, so `seat` is `letibot@lab2x1`. The own permission's `allow_always` choice carries `kind` and `rule`; only the board card has `allow_always_hidden`. |
 | `cards-list-secret.json` | `GET /v1/cards` with one value ask open (R706): `kind: "sudo"`, `masked: true`, no choices, `owner: "session"`, and no value under any key. |
 | `cards-secret-200.json` | `POST /v1/cards/secret` with `{"model","req_id","value"}` on an open ask: `{"accepted":true}`, and the program waiting on the helper channel gets exactly that value. |

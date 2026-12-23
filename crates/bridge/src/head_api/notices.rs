@@ -37,6 +37,29 @@ pub struct Notice {
     pub text: String,
     /// What it is about, spelled `provider/model`, or empty when the event names none.
     pub model: String,
+    /// R734: the route a chat calls to pick a turn up again, on the one notice about a turn that
+    /// outlived its completion stream. Additive: every other notice leaves it out.
+    pub follow: Option<Follow>,
+}
+
+/// The route a chat re-follows a running turn with: `POST /v1/chat/completions` with the model
+/// this completion addressed, `stream: true` and `letibot.follow: true`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Follow {
+    pub method: &'static str,
+    pub path: &'static str,
+}
+
+impl Follow {
+    pub const CHAT: Follow = Follow {
+        method: "POST",
+        path: super::PATH_CHAT,
+    };
+
+    /// The body keys a follow-on takes besides `model`.
+    pub fn body(&self) -> Value {
+        json!({ "stream": true, "letibot": { "follow": true } })
+    }
 }
 
 impl Notice {
@@ -45,7 +68,10 @@ impl Notice {
         match self.level {
             // A wake is a fact about how the stream started, said once: it is not news the status
             // chip holds, and it must not take a standing trouble down with it.
-            INFO if self.code == "model_fallback_skip" || self.code == "session_woken" => {
+            INFO if self.code == "model_fallback_skip"
+                || self.code == "session_woken"
+                || self.code == "turn_continues" =>
+            {
                 Effect::Remark
             }
             INFO => Effect::Lift,
@@ -56,14 +82,22 @@ impl Notice {
     /// The notice as the wire's object. `since_ms` is how long ago the event happened: for a
     /// stream delta the transport lag, for the status route how long it has been unresolved.
     pub fn body(&self, since_ms: u64) -> Value {
-        json!({
+        let mut body = json!({
             "version": super::NOTICE_FENCE_VERSION,
             "level": self.level,
             "code": self.code,
             "text": self.text,
             "model": self.model,
             "since_ms": since_ms,
-        })
+        });
+        if let Some(follow) = &self.follow {
+            body["follow"] = json!({
+                "method": follow.method,
+                "path": follow.path,
+                "body": follow.body(),
+            });
+        }
+        body
     }
 }
 
@@ -94,6 +128,20 @@ pub fn no_reply_notice(patience: std::time::Duration, taken: bool, activity: &Ac
         code: "completion_no_reply".into(),
         text,
         model: String::new(),
+        follow: None,
+    }
+}
+
+/// R734: the completion's own ending when the turn it follows outlived the stream's deadline. The
+/// turn is still running and the head only detached, so the notice says so and names the route a
+/// chat calls to pick the rest up - never an error a client draws as a provider failure or retries.
+pub fn turn_continues_notice() -> Notice {
+    Notice {
+        level: INFO,
+        code: "turn_continues".into(),
+        text: "the session is still working; the rest of this turn arrives in the chat".into(),
+        model: String::new(),
+        follow: Some(Follow::CHAT),
     }
 }
 
@@ -118,6 +166,7 @@ pub fn woken_notice() -> Notice {
                thing it has answered since"
             .into(),
         model: String::new(),
+        follow: None,
     }
 }
 
@@ -170,6 +219,7 @@ pub fn notice_of(event: &SessionEvent) -> Option<Notice> {
                     .clone()
                     .unwrap_or_else(|| format!("the endpoint at {host} answers again")),
                 model: String::new(),
+                follow: None,
             })
         }
         _ => None,
@@ -205,6 +255,7 @@ fn warning_notice(code: &str, detail: &str) -> Option<Notice> {
             code: code.to_string(),
             text: format!("`{name}` is not a name this session can take - {why}"),
             model: name,
+            follow: None,
         });
     }
     // The sentence is the log's, for the shapes it reads and for the ones it does not: a detail
@@ -215,6 +266,7 @@ fn warning_notice(code: &str, detail: &str) -> Option<Notice> {
         code: code.to_string(),
         text: words.text,
         model: words.model.unwrap_or_default(),
+        follow: None,
     })
 }
 
@@ -254,6 +306,7 @@ fn trouble_notice(
         code: format!("provider_{kind}"),
         text,
         model: model.to_string(),
+        follow: None,
     })
 }
 
@@ -581,6 +634,7 @@ mod tests {
             code: "provider_stall".into(),
             text: "glm/glm-5.4 has gone quiet".into(),
             model: "glm/glm-5.4".into(),
+            follow: None,
         };
         let block = notice_block(&n, 250);
         let body = block
@@ -593,5 +647,21 @@ mod tests {
         assert_eq!(v["text"], "glm/glm-5.4 has gone quiet");
         assert_eq!(v["model"], "glm/glm-5.4");
         assert_eq!(v["since_ms"], 250);
+        assert!(v.get("follow").is_none(), "a trouble names no follow route");
+    }
+
+    /// R734: a turn that outlived the completion stream ends with an info notice that says it is
+    /// still working and names the route to pick the rest up; it is a remark, never a lift.
+    #[test]
+    fn a_timed_out_turn_says_it_continues_and_names_the_follow_route() {
+        let n = turn_continues_notice();
+        assert_eq!(n.level, INFO);
+        assert_eq!(n.code, "turn_continues");
+        assert_eq!(n.effect(), Effect::Remark);
+        let v = n.body(1800);
+        assert_eq!(v["follow"]["method"], "POST");
+        assert_eq!(v["follow"]["path"], "/v1/chat/completions");
+        assert_eq!(v["follow"]["body"]["stream"], true);
+        assert_eq!(v["follow"]["body"]["letibot"]["follow"], true);
     }
 }

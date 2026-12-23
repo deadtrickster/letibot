@@ -91,6 +91,30 @@ fn start_server_tokens(
     rooms: Option<std::path::PathBuf>,
     text: &str,
 ) -> SocketAddr {
+    start_server_patiences(world, first_token, None, roster, rooms, text)
+}
+
+/// R734: the same server with a chosen turn deadline, so a turn that outlives its completion
+/// stream is observed without sitting out the half hour.
+fn start_server_turn(world: &World, turn: Duration) -> SocketAddr {
+    start_server_patiences(
+        world,
+        None,
+        Some(turn),
+        None,
+        None,
+        &format!("alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B}\n"),
+    )
+}
+
+fn start_server_patiences(
+    world: &World,
+    first_token: Option<Duration>,
+    turn: Option<Duration>,
+    roster: Option<Arc<dyn head_api::SeatRoster>>,
+    rooms: Option<std::path::PathBuf>,
+    text: &str,
+) -> SocketAddr {
     let path = world.dir.path().join("tokens");
     std::fs::write(&path, text).unwrap();
     #[cfg(unix)]
@@ -107,6 +131,10 @@ fn start_server_tokens(
     );
     let server = match first_token {
         Some(p) => server.with_first_token(p),
+        None => server,
+    };
+    let server = match turn {
+        Some(p) => server.with_turn_patience(p),
         None => server,
     };
     let server = match roster {
@@ -3976,6 +4004,135 @@ fn a_turn_with_no_first_token_ends_at_the_deadline_with_a_notice() {
         "sat {took:?} past a short deadline"
     );
     gate.release();
+}
+
+/// R734: a turn that outlives the completion's deadline ends on a `turn_continues` info notice
+/// with `finish_reason: stop` - never a 502 a client retries - and names the follow route; a
+/// follow-on then picks up the rest of the same running turn.
+#[test]
+fn a_turn_that_outlives_the_stream_ends_with_a_notice_and_a_follow_picks_it_up() {
+    let _env = lock_env();
+    let gate = Gate::new();
+    let world = World::start(
+        "tlong",
+        vec![
+            // A warm-up turn first: the worker opens the session before it takes its first prompt,
+            // and a short deadline started during that open would see a prompt still on the queue.
+            Script::Text("warm-up".into()),
+            Script::HoldAfterFirst {
+                first: "before-the-deadline".into(),
+                rest: vec![
+                    json!({"choices":[{"delta":{"content":"after-the-deadline"}}]}),
+                    json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+                ],
+                gate: gate.clone(),
+            },
+        ],
+    );
+    expose(&world);
+    let model = model_id(&world);
+    let (status, body) = chat(start_server(&world), &model, "warm up");
+    assert_eq!(status, 200, "the warm-up turn did not answer: {body}");
+    let addr = start_server_turn(&world, Duration::from_secs(6));
+    let body = json!({
+        "model": model,
+        "stream": true,
+        "messages": [{"role": "user", "content": "start a long turn"}],
+    })
+    .to_string();
+    let started = std::time::Instant::now();
+    let mut stream = request(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&body));
+    // The first delta must land before the deadline: this is a turn that outlives its stream, not a
+    // prompt that never started.
+    let head = read_until(&mut stream, "before-the-deadline");
+    assert!(
+        head.contains("before-the-deadline"),
+        "the first delta never arrived: {head}"
+    );
+    let status = head
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|c| c.parse::<u16>().ok())
+        .unwrap_or(0);
+    let (_, rest) = read_all(stream);
+    let body = format!(
+        "{}{rest}",
+        head.split_once("\r\n\r\n")
+            .map(|(_, b)| b)
+            .unwrap_or_default()
+    );
+    let took = started.elapsed();
+    assert_eq!(status, 200, "the deadline ends the completion: {body}");
+    let chunks = sse_chunks(&body);
+    let content = streamed_content(&chunks);
+    assert!(
+        content.starts_with("before-the-deadline"),
+        "the stream keeps what the turn had said: {content}"
+    );
+    let notice = fence_json(&content, "notice").expect("a letibot-notice fence");
+    assert_eq!(notice["code"], "turn_continues", "{content}");
+    assert_eq!(notice["level"], "info", "{content}");
+    assert_eq!(
+        notice["text"], "the session is still working; the rest of this turn arrives in the chat",
+        "{content}"
+    );
+    assert_eq!(notice["follow"]["method"], "POST", "{content}");
+    assert_eq!(
+        notice["follow"]["path"], "/v1/chat/completions",
+        "{content}"
+    );
+    assert_eq!(notice["follow"]["body"]["stream"], true, "{content}");
+    assert_eq!(
+        notice["follow"]["body"]["letibot"]["follow"], true,
+        "{content}"
+    );
+    assert_eq!(
+        chunks.last().expect("a final chunk")["choices"][0]["finish_reason"],
+        "stop",
+        "{body}"
+    );
+    assert!(body.contains("data: [DONE]"), "{body}");
+    assert!(
+        took >= Duration::from_millis(1500),
+        "returned before the deadline: {took:?}"
+    );
+    assert!(
+        took < Duration::from_secs(10),
+        "sat {took:?} past a short deadline"
+    );
+    assert_golden(
+        "completion-turn-continues.sse",
+        &normalise(&body, &volatile(&world)),
+    );
+
+    let hub = world.registry.get(&world.session).expect("the hub");
+    wait_until("the timed-out head to detach", || hub.attached_heads() == 0);
+    let follow = json!({
+        "model": model,
+        "stream": true,
+        "letibot": {"follow": true},
+    })
+    .to_string();
+    let follow = request(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&follow));
+    wait_until("the follow completion to attach", || {
+        hub.attached_heads() == 1
+    });
+    gate.release();
+    let (status, body) = read_all(follow);
+    assert_eq!(status, 200, "{body}");
+    let chunks = sse_chunks(&body);
+    assert_eq!(streamed_content(&chunks), "after-the-deadline", "{body}");
+    assert_eq!(
+        chunks.last().expect("a final chunk")["choices"][0]["finish_reason"],
+        "stop",
+        "{body}"
+    );
+    assert!(body.contains("data: [DONE]"), "{body}");
+    assert_golden(
+        "completion-follow-after-timeout.sse",
+        &normalise(&body, &volatile(&world)),
+    );
 }
 
 /// R683/R693: a question's `DecisionRequested` as a head sees it. `relayed` is what `queue_asks`

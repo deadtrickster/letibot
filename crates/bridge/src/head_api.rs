@@ -175,7 +175,9 @@ use letibot_tokencore::store::{RowJson, StoreError, StoredSession};
 use letibot_transcript::{
     Speaker, ToolCall, ToolEditExcerpt, ToolOutcome, TranscriptItem, UserPart,
 };
-use notices::{Notice, no_reply_notice, notice_block, notice_of, woken_notice};
+use notices::{
+    Notice, no_reply_notice, notice_block, notice_of, turn_continues_notice, woken_notice,
+};
 use serde_json::{Value, json};
 
 /// The most bytes one completion body may be. LibreChat resends the whole history on every
@@ -329,7 +331,7 @@ pub const SECRET_VALUE_MAX: usize = 1024;
 const SECRET_SETTLE_PATIENCE: Duration = Duration::from_millis(1000);
 
 /// How long one completion stream follows a turn. A session turn can run for a long time; past
-/// this the stream ends as a timeout and the head detaches, never interrupting.
+/// this the stream ends on a `turn_continues` notice and the head detaches, never interrupting.
 pub const TURN_PATIENCE: Duration = Duration::from_secs(30 * 60);
 
 /// R683: how long a completion may go without a first token (or before the prompt's own row is
@@ -1970,6 +1972,8 @@ pub struct Server {
     /// R683: how long a completion waits for the turn's first token before the stream ends with
     /// an error - a down or stuck model endpoint may not hold the client open for half an hour.
     first_token: Duration,
+    /// R734: how long a completion follows a turn before it ends on a `turn_continues` notice.
+    turn_patience: Duration,
     /// The box's rooms, for a chat (P20): the operator's connection to the coordinator, and the
     /// live streams it feeds.
     rooms: rooms::Rooms,
@@ -2003,6 +2007,7 @@ impl Server {
             watches: std::sync::Mutex::new(HashMap::new()),
             next_watch: AtomicU64::new(1),
             first_token: FIRST_TOKEN_PATIENCE,
+            turn_patience: TURN_PATIENCE,
             rooms: rooms::Rooms::at(crate::rooms::socket_path()),
             consents: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
@@ -2017,6 +2022,12 @@ impl Server {
     /// R683: the first-token deadline a completion gets, in place of [`FIRST_TOKEN_PATIENCE`].
     pub fn with_first_token(mut self, patience: Duration) -> Server {
         self.first_token = patience;
+        self
+    }
+
+    /// R734: the deadline a completion follows a turn for, in place of [`TURN_PATIENCE`].
+    pub fn with_turn_patience(mut self, patience: Duration) -> Server {
+        self.turn_patience = patience;
         self
     }
 
@@ -6491,12 +6502,16 @@ fn run_completion(
             }
             FollowEnd::Ended | FollowEnd::ClientGone => Ok(emitter.conclude("stop")),
             FollowEnd::Failed(why) => Err((emitter, why)),
-            FollowEnd::Timeout => Err((
-                emitter,
-                "no turn end before the stream's deadline; the session still has the message - \
-                 this head detached without interrupting it"
-                    .to_string(),
-            )),
+            FollowEnd::Timeout => {
+                // R734: the deadline ends the completion with the notice in its text and the route
+                // to pick the running turn up again - never a 502 a client retries as a failure.
+                let notice = turn_continues_notice();
+                let _ = emit_notice(
+                    &mut emitter,
+                    &notice_block(&notice, server.turn_patience.as_millis() as u64),
+                );
+                Ok(emitter.conclude("stop"))
+            }
             FollowEnd::NoReply {
                 patience,
                 taken,
@@ -8347,7 +8362,7 @@ fn follow_turn(
     workspace: &Path,
     wait: Option<(String, String)>,
 ) -> FollowEnd {
-    let deadline = Instant::now() + TURN_PATIENCE;
+    let deadline = Instant::now() + server.turn_patience;
     // R683/R719: the first-token deadline. A model endpoint that is down or stuck, or a prompt
     // still queued behind a card, may not hold this stream open for the whole half hour: before
     // the first token (or the prompt's own row) the stream ends with a notice saying what held it.
@@ -8375,7 +8390,9 @@ fn follow_turn(
         if left.is_zero() {
             return if emitter.gone {
                 FollowEnd::ClientGone
-            } else if spoke {
+            } else if spoke || Instant::now() < first_token_at {
+                // The turn's own deadline passed (or the turn had already spoken): the turn is
+                // still running, so the stream says it continues rather than blaming no reply.
                 FollowEnd::Timeout
             } else {
                 FollowEnd::NoReply {

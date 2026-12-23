@@ -236,6 +236,29 @@ A disconnect never interrupts the turn: the streaming head notices the client is
 `Detach`, and the session finishes its turn on its own. A message that is exactly `/stop` sends
 an `Interrupt` frame and the stream ends when the turn reports its end.
 
+A completion stream follows a turn for at most 30 minutes (`TURN_PATIENCE`). When the deadline
+passes with the turn still running, the stream does NOT end with a 502 an empty chat bubble hides
+and a client retries: it ends as a normal completion, with one `letibot-notice` fence in its text,
+`finish_reason: "stop"` and `data: [DONE]`. The notice is `info`, code `turn_continues`, and
+carries an additive `follow` object naming the route a chat calls to pick the rest of the running
+turn up:
+
+````markdown
+```letibot-notice
+{"version":1,"level":"info","code":"turn_continues","text":"the session is still working; the rest of this turn arrives in the chat","model":"","since_ms":1800000,"follow":{"method":"POST","path":"/v1/chat/completions","body":{"stream":true,"letibot":{"follow":true}}}}
+```
+````
+
+`since_ms` is the deadline that passed. The head only detached: the session keeps the turn and
+does not interrupt it. What a client must call to see the rest is a follow-on completion -
+`POST /v1/chat/completions` with the **same `model`** the timed-out completion addressed, plus the
+`follow.body` keys (`"stream": true`, `"letibot": {"follow": true}`); no `messages` are needed.
+That is the same follow-on route a card's `follow: true` opens, and it streams the rest of the
+turn from the moment it attaches, ending at turn end (or at the next own card) with `stop` and
+`[DONE]`. A follow-on that arrives after the turn already ended answers at once with one empty
+`delta.content` and `stop`. The `follow` key is additive: every notice that is not this one omits
+it, and a client that does not know it still sees a json code block.
+
 A provider trouble that arrives while the stream is open - a rate limit, a park, a move to another
 model, a door that has gone quiet - rides it as one fenced block of its own, on a line of its own,
 and never ends the stream:
