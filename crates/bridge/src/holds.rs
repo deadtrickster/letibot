@@ -62,6 +62,7 @@ fn plan_of(bridge: &Bridge, only: Option<&str>) -> Result<Plan, String> {
             host: places.box_id.clone(),
             pid: std::process::id(),
             proc_root: places.proc_root.clone(),
+            rundir: places.rundir.clone(),
         },
     );
     Ok(plan)

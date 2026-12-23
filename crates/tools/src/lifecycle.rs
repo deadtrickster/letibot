@@ -936,7 +936,13 @@ pub fn daemon_record(text: &str) -> Option<(String, Option<u32>, String)> {
 /// Every runtime record that names a workspace, in the runtime directory. A room or a forward is
 /// a record of its own kind and names a directory nobody works in, so it is not here.
 pub fn daemon_records(places: &Places) -> Vec<(PathBuf, String, Option<u32>, String)> {
-    let Ok(entries) = std::fs::read_dir(&places.rundir) else {
+    daemon_records_in(&places.rundir)
+}
+
+/// [`daemon_records`] for a runtime directory named directly, which is what the archive rule's
+/// `Here` carries so a test can point it at a fixture.
+pub fn daemon_records_in(rundir: &Path) -> Vec<(PathBuf, String, Option<u32>, String)> {
+    let Ok(entries) = std::fs::read_dir(rundir) else {
         return Vec::new();
     };
     let mut out = Vec::new();

@@ -617,6 +617,7 @@ impl RepoQueue {
             host: letibot_tools::lifecycle::box_id(),
             pid: std::process::id(),
             proc_root: self.proc_root.clone(),
+            rundir: letibot_tools::lifecycle::rundir(),
         }
     }
 

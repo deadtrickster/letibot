@@ -874,6 +874,13 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Action::Do("answer the row on the board"),
     ),
     ("operator_question_settled", Class::Routine, Action::Nothing),
+    // A question nobody answered in 7 days stopped holding an otherwise settled session: the
+    // session was archived and the question is still on its board, so this line names both.
+    (
+        "operator_ask_expired",
+        Class::Routine,
+        Action::Do("reopen the session if the question still matters"),
+    ),
     (
         "todo_answer_refused",
         Class::Failure,

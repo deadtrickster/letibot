@@ -649,18 +649,24 @@ it, and opening it by id takes it back into the list.
 | A `--prompt` run whose steps are over, and whose jobs have ended | `one-shot ended` |
 | A subagent whose answer reached its parent (`subagent_run.delivered`) | `result collected` |
 | A package owner `settled` or `swept` | `landed <sha>` or `abandoned` |
+| An owner row `closed`, `settled` or `swept` (other kinds) | `owner closed`, `owner settled`, `owner swept` |
+| A legacy row with no owner row, no live daemon record/socket, and either a subagent whose parent is archived, closed or gone, or a top-level non-interactive session (role `leticode`, `orchestrator` or `coder`, or origin `package`/`queue`, or a gone worktree) idle more than 7 days | `legacy, no owner row` |
 | A session opened in a package's worktree (`…/<owner>/wt/<package>`, `wt-<n>`) whose folder is gone | `worktree gone` |
 
 Never archived: the operator's own top-level session (no parent, origin `operator` or none - and none
 in a package's worktree, where an old package's row has no other mark - no automatic owner), and any
 session a head, a turn in flight, an open card, an open job (any
-project file) or a board ask holds, or that another live process holds as writer. The daemon's
-reaper pass applies the rules to facts newer than the daemon and writes only the row, so an idle
-session it serves stays served. A one-shot archives its own session before it exits - after it
+project file) or a board ask holds, or that another live process holds as writer. An ask open on a
+session that is otherwise settled or abandoned for more than 7 days stops holding it: the ask is
+expired to the operator - a line names the session and the question - and the question stays on its
+board as an `answered` edge whose reply says it expired; nothing is dropped silently. The daemon's
+reaper pass applies the rules to facts newer than the daemon and backfills at most 200 older settled
+rows per pass, logging the count once, so a reboot never leaves a backlog; it writes only the row, so
+an idle session it serves stays served. A one-shot archives its own session before it exits - after it
 has waited out the jobs it started (`docs/cookbook.md` §4a), because a settlement nobody reads
 is the work half done. A run that runs out of its budget first keeps the session (`a job is
-open`), says which handles and how to resume it, and exits 75. Older facts
-are the backfill's: `letibot gc --archive-settled` lists them, and with `--now` archives them.
+open`), says which handles and how to resume it, and exits 75. The whole backfill is
+`letibot gc --archive-settled`: it lists first, and with `--now` archives them.
 
 ### d.4 How ownership is proved
 

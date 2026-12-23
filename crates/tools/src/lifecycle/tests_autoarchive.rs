@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use letibot_tokencore::store::{
     MergePriority, NewReview, OwnerKind, OwnerRow, OwnerState, ProcState, ProcessRecord,
-    ReviewKind, SessionRecord, Store, SubagentRun,
+    ReviewKind, SessionRecord, Store, SubagentRun, TodoBy, TodoItem, TodoNeed, TodoStatus,
+    operator_asks,
 };
 
 use super::autoarchive::{self, Decision, Here, Settled};
@@ -38,6 +39,7 @@ fn here() -> Here {
         host: "this-box".into(),
         pid: 4_000_000_001,
         proc_root: PathBuf::from("/nonexistent-proc"),
+        rundir: PathBuf::from("/nonexistent-rundir"),
     }
 }
 
@@ -597,4 +599,332 @@ fn every_worktree_shape_is_archived_when_gone_and_kept_when_live() {
         );
         assert_eq!(live, None, "`{tag}`, live: a tree on disk is work: {out:?}");
     }
+}
+
+/// Put one open operator question on a session's board.
+fn put_ask(store: &Store, id: &str, question: &str) {
+    store
+        .put_todos(
+            id,
+            &[TodoItem {
+                content: "deploy".into(),
+                status: TodoStatus::Pending,
+                by: TodoBy::Model,
+                when: None,
+                needs: vec![TodoNeed::Operator {
+                    question: question.into(),
+                    options: Vec::new(),
+                }],
+            }],
+        )
+        .expect("the board");
+}
+
+/// A legacy child has no owner row and no live daemon; a parent that is archived, closed or gone
+/// is a tree nobody can reopen, while a child of a live parent stays in the list.
+#[test]
+fn a_legacy_subagent_whose_parent_is_archived_or_closed_is_archived() {
+    let d = Dir::new("legacy-child");
+    let store = Store::open_set(&d.0, "aaaaaaaaaaaa").expect("a set");
+    session(&store, "s-parent-archived", None, "/repo");
+    store
+        .set_archived("s-parent-archived", true, Some("old"))
+        .unwrap();
+    session(
+        &store,
+        "s-child-archived",
+        Some("s-parent-archived"),
+        "/repo",
+    );
+
+    session(&store, "s-parent-closed", None, "/repo");
+    let mut closed = OwnerRow::live(
+        "s-parent-closed",
+        OwnerKind::Session,
+        Some("/repo".into()),
+        1,
+    );
+    closed.state = OwnerState::Closed;
+    closed.closed_ms = Some(2);
+    store.put_owner(&closed).unwrap();
+    session(&store, "s-child-closed", Some("s-parent-closed"), "/repo");
+
+    session(&store, "s-parent-live", None, "/repo");
+    session(&store, "s-child-live", Some("s-parent-live"), "/repo");
+
+    let out = run(&store, &autoarchive::no_daemon, true);
+    assert_eq!(
+        reason_of(&store, "s-child-archived").as_deref(),
+        Some("legacy, no owner row"),
+        "{out:?}"
+    );
+    assert_eq!(
+        reason_of(&store, "s-child-closed").as_deref(),
+        Some("legacy, no owner row"),
+        "{out:?}"
+    );
+    assert_eq!(reason_of(&store, "s-child-live"), None, "{out:?}");
+}
+
+/// A legacy top-level package-like row is archived only after seven idle days, and the
+/// operator's own conversation is never one of them.
+#[test]
+fn a_legacy_top_level_package_is_archived_after_seven_idle_days_and_the_operators_own_is_kept() {
+    let d = Dir::new("legacy-top");
+    let store = Store::open_set(&d.0, "aaaaaaaaaaaa").expect("a set");
+    let ws = d.0.join("lab/s-1/wt/pkg-old");
+    std::fs::create_dir_all(&ws).unwrap();
+    store
+        .put_session(&SessionRecord {
+            id: "s-old-pkg".into(),
+            title: None,
+            model_id: "qwen".into(),
+            dialect_sha: "d".into(),
+            workspace_root: ws.display().to_string(),
+            owner: "tester".into(),
+            role: Some("leticode".into()),
+            approvers: vec![],
+            parent_session_id: None,
+        })
+        .unwrap();
+    session(&store, "s-mine", None, "/repo");
+    store.set_session_origin("s-mine", "operator").unwrap();
+    let created = store.session("s-old-pkg").unwrap().unwrap().created_ms;
+
+    let early = autoarchive::sweep(
+        &store,
+        &here(),
+        &autoarchive::no_daemon,
+        0,
+        created + autoarchive::LEGACY_IDLE_MS,
+        None,
+    );
+    assert!(
+        !early.iter().any(|d| d.id == "s-old-pkg"),
+        "exactly seven days is not more than seven: {early:?}"
+    );
+    let write = autoarchive::write_to(&store);
+    let late = autoarchive::sweep(
+        &store,
+        &here(),
+        &autoarchive::no_daemon,
+        0,
+        created + autoarchive::LEGACY_IDLE_MS + 1,
+        Some(&write),
+    );
+    assert_eq!(
+        reason_of(&store, "s-old-pkg").as_deref(),
+        Some("legacy, no owner row"),
+        "{late:?}"
+    );
+    assert_eq!(reason_of(&store, "s-mine"), None, "{late:?}");
+}
+
+/// A live daemon record and socket for the session's folder keep a legacy row in the list.
+#[test]
+fn a_live_daemon_record_and_socket_keep_a_legacy_row() {
+    let d = Dir::new("legacy-daemon");
+    let store = Store::open_set(&d.0, "aaaaaaaaaaaa").expect("a set");
+    let ws = d.0.join("lab/s-1/wt/pkg-old");
+    std::fs::create_dir_all(&ws).unwrap();
+    store
+        .put_session(&SessionRecord {
+            id: "s-old-pkg".into(),
+            title: None,
+            model_id: "qwen".into(),
+            dialect_sha: "d".into(),
+            workspace_root: ws.display().to_string(),
+            owner: "tester".into(),
+            role: Some("leticode".into()),
+            approvers: vec![],
+            parent_session_id: None,
+        })
+        .unwrap();
+    let rundir = d.0.join("run");
+    std::fs::create_dir_all(&rundir).unwrap();
+    let socket = rundir.join("k.sock");
+    std::fs::write(&socket, "x").unwrap();
+    std::fs::write(
+        rundir.join("k.json"),
+        format!(
+            r#"{{"workspace":"{}","pid":0,"socket":"{}"}}"#,
+            ws.display(),
+            socket.display()
+        ),
+    )
+    .unwrap();
+    let live_here = Here {
+        rundir: rundir.clone(),
+        proc_root: PathBuf::from("/nonexistent-proc"),
+        ..here()
+    };
+    let write = autoarchive::write_to(&store);
+    let kept = autoarchive::sweep(
+        &store,
+        &live_here,
+        &autoarchive::no_daemon,
+        0,
+        LATER,
+        Some(&write),
+    );
+    assert_eq!(reason_of(&store, "s-old-pkg"), None, "{kept:?}");
+
+    std::fs::remove_file(&socket).unwrap();
+    let gone = autoarchive::sweep(
+        &store,
+        &here(),
+        &autoarchive::no_daemon,
+        0,
+        LATER,
+        Some(&write),
+    );
+    assert_eq!(
+        reason_of(&store, "s-old-pkg").as_deref(),
+        Some("legacy, no owner row"),
+        "{gone:?}"
+    );
+}
+
+/// A closed or settled owner row is a session whose work is over even when no subagent run says
+/// its answer was collected.
+#[test]
+fn a_closed_or_settled_owner_row_is_archived() {
+    let d = Dir::new("owner-states");
+    let store = Store::open_set(&d.0, "aaaaaaaaaaaa").expect("a set");
+    session(&store, "s-parent", None, "/repo");
+    session(&store, "s-closed", Some("s-parent"), "/repo");
+    let mut closed = OwnerRow::live("s-closed", OwnerKind::Subagent, Some("/repo".into()), 1);
+    closed.state = OwnerState::Closed;
+    closed.closed_ms = Some(2);
+    store.put_owner(&closed).unwrap();
+    session(&store, "s-settled", Some("s-parent"), "/repo");
+    let mut settled = OwnerRow::live("s-settled", OwnerKind::Subagent, Some("/repo".into()), 1);
+    settled.state = OwnerState::Settled;
+    settled.settled_ms = Some(3);
+    store.put_owner(&settled).unwrap();
+    let out = run(&store, &autoarchive::no_daemon, true);
+    assert_eq!(
+        reason_of(&store, "s-closed").as_deref(),
+        Some("owner closed"),
+        "{out:?}"
+    );
+    assert_eq!(
+        reason_of(&store, "s-settled").as_deref(),
+        Some("owner settled"),
+        "{out:?}"
+    );
+}
+
+/// A stale ask stops holding an otherwise settled session: the question stays on the board as an
+/// expired edge, the line names the session and the question, and the session archives. A fresh
+/// ask still holds it.
+#[test]
+fn a_stale_ask_is_expired_surfaced_and_the_session_archives() {
+    let d = Dir::new("stale-ask");
+    let store = Store::open_set(&d.0, "aaaaaaaaaaaa").expect("a set");
+    child_collected(&store, "s-ask");
+    put_ask(&store, "s-ask", "which database?");
+
+    let fresh = autoarchive::sweep(&store, &here(), &autoarchive::no_daemon, 0, 2, None);
+    assert_eq!(
+        fresh
+            .iter()
+            .find(|d| d.id == "s-ask")
+            .and_then(|d| d.refused.as_deref()),
+        Some("an ask is open"),
+        "{fresh:?}"
+    );
+    assert_eq!(operator_asks(&store.todos("s-ask").unwrap()).len(), 1);
+
+    let dry = autoarchive::sweep(&store, &here(), &autoarchive::no_daemon, 0, LATER, None);
+    let shown = dry.iter().find(|d| d.id == "s-ask").expect("a decision");
+    assert_eq!(shown.refused, None);
+    assert_eq!(shown.expired_asks, vec!["which database?".to_string()]);
+    assert!(
+        shown.line().contains("s-ask") && shown.line().contains("which database?"),
+        "{}",
+        shown.line()
+    );
+    assert_eq!(
+        operator_asks(&store.todos("s-ask").unwrap()).len(),
+        1,
+        "a dry run expired the ask"
+    );
+
+    let write = autoarchive::write_to(&store);
+    let out = autoarchive::sweep(
+        &store,
+        &here(),
+        &autoarchive::no_daemon,
+        0,
+        LATER,
+        Some(&write),
+    );
+    let done = out.iter().find(|d| d.id == "s-ask").expect("a decision");
+    assert!(done.archived, "{out:?}");
+    assert_eq!(done.expired_asks, vec!["which database?".to_string()]);
+    assert_eq!(
+        reason_of(&store, "s-ask").as_deref(),
+        Some("result collected")
+    );
+    let todos = store.todos("s-ask").unwrap();
+    assert!(
+        operator_asks(&todos).is_empty(),
+        "the ask is still open: {todos:?}"
+    );
+    let kept = todos
+        .iter()
+        .flat_map(|t| &t.needs)
+        .find_map(|n| match n {
+            TodoNeed::Answered {
+                question, reply, ..
+            } => Some((question.clone(), reply.clone())),
+            _ => None,
+        })
+        .expect("the question is kept as an expired edge");
+    assert_eq!(kept.0, "which database?");
+    assert!(kept.1.contains("expired"), "{}", kept.1);
+}
+
+/// The daemon's backfill archives older settled rows a bounded batch at a time.
+#[test]
+fn backfill_archives_older_settled_rows_in_bounded_batches() {
+    let d = Dir::new("backfill");
+    let store = Store::open_set(&d.0, "aaaaaaaaaaaa").expect("a set");
+    for i in 0..205 {
+        package(&store, &format!("s-pkg-{i:03}"), None);
+    }
+    let write = autoarchive::write_to(&store);
+    let first = autoarchive::backfill(
+        &store,
+        &here(),
+        &autoarchive::no_daemon,
+        3,
+        LATER,
+        Some(&write),
+        200,
+    );
+    assert_eq!(first.iter().filter(|d| d.archived).count(), 200);
+    assert_eq!(store.unarchived_stubs().unwrap().len(), 5);
+    let second = autoarchive::backfill(
+        &store,
+        &here(),
+        &autoarchive::no_daemon,
+        3,
+        LATER,
+        Some(&write),
+        200,
+    );
+    assert_eq!(second.iter().filter(|d| d.archived).count(), 5);
+    assert_eq!(store.unarchived_stubs().unwrap().len(), 0);
+    let third = autoarchive::backfill(
+        &store,
+        &here(),
+        &autoarchive::no_daemon,
+        3,
+        LATER,
+        Some(&write),
+        200,
+    );
+    assert!(third.is_empty(), "{third:?}");
 }

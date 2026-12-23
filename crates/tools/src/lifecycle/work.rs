@@ -201,6 +201,7 @@ fn settle_worktree(
         host: super::box_id(),
         pid: std::process::id(),
         proc_root: places.proc_root.clone(),
+        rundir: places.rundir.clone(),
     };
     if let Some(why) = super::in_use::why_kept(&path, Some(store), &here) {
         report

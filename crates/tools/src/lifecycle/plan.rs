@@ -697,6 +697,7 @@ pub fn plan(store: &Store, places: &Places, only: Option<&str>, now_ms: i64) -> 
         host: places.box_id.clone(),
         pid: std::process::id(),
         proc_root: places.proc_root.clone(),
+        rundir: places.rundir.clone(),
     };
     let in_use = InUse { store, here: &here };
     let mut out = Plan {
@@ -1312,6 +1313,7 @@ mod tests {
             host: "lab2x1".into(),
             pid: std::process::id(),
             proc_root: "/proc".into(),
+            rundir: places.rundir.clone(),
         };
         let executor = crate::lifecycle::in_use::why_kept(&wt, Some(&store), &here);
         let plan = plan(&store, &places, Some("s-plan"), now).unwrap();

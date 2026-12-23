@@ -80,10 +80,14 @@ letibot gc [OWNER] [--folder DIR] [--json] [--log | --now [--json]]
   --archive-settled
                    the sessions whose work is over (a reviewer's verdict delivered or superseded,
                    a one-shot ended, a subagent's result collected, a package landed or
-                   abandoned), each with its reason; with `--now`, archive them. Never the
-                   operator's own sessions, and never one a writer, a job or an ask holds - but a
-                   package's worktree that is gone is archived whatever its row says. Archive
-                   only hides: `letibot --session ID` resumes one
+                   abandoned, a closed or settled owner row, a row from before the owner table
+                   whose parent is over or whose folder is old and idle 7 days), each with its
+                   reason; with `--now`, archive them. Never the operator's own sessions, and
+                   never one a writer or a job holds - but a package's worktree that is gone is
+                   archived whatever its row says. An ask that held an otherwise settled session
+                   for more than 7 days is expired to the operator (the line names the session and
+                   the question, which stays on its board) and the session archives. Archive only
+                   hides: `letibot --session ID` resumes one
 
   example:
     letibot gc
@@ -319,6 +323,7 @@ fn holds(args: &[String]) -> Result<(), String> {
             host: places.box_id.clone(),
             pid: std::process::id(),
             proc_root: places.proc_root.clone(),
+            rundir: places.rundir.clone(),
         },
     );
     let owners: Vec<_> = plan
@@ -844,6 +849,7 @@ fn gc(args: &[String]) -> Result<(), String> {
         host: places.box_id.clone(),
         pid: std::process::id(),
         proc_root: places.proc_root.clone(),
+        rundir: places.rundir.clone(),
     };
     plan.read_gate_caches(
         &letibot_harnessd::mergequeue::gate_cache::roots_for(parsed.folder.as_deref()),

@@ -188,26 +188,55 @@ fn firecode_half(store: &Store, now_ms: i64) -> Vec<String> {
     said
 }
 
-/// Put away what settled since this daemon came up (plan 1.6). Older facts are the
-/// backfill's, `letibot gc --archive-settled`, which lists before it writes.
+/// Put away what settled since this daemon came up (plan 1.6), then backfill a bounded batch of
+/// older settled rows so a reboot never leaves a backlog. `letibot gc --archive-settled` lists
+/// everything first, for a person who wants to see the whole plan.
 pub fn auto_archive(store: &Store, registry: &Registry, now: i64) -> Vec<String> {
     use letibot_tools::lifecycle::autoarchive;
     let live = |id: &str| live_hold(registry, id);
     // The row only: an idle session this daemon serves stays served, so a parent can still
     // send to the child it collected, and the open that follows takes it back into the list.
     let act = autoarchive::write_to(store);
-    autoarchive::sweep(
+    let here = autoarchive::Here::this_process();
+    let started = registry.started_ms() as i64;
+    let fresh = autoarchive::sweep(store, &here, &live, started, now, Some(&act));
+    let mut said = Vec::new();
+    for d in fresh.iter().filter(|d| d.archived) {
+        said.push(d.line());
+        say_expired_ask(registry, d);
+    }
+    let older = autoarchive::backfill(
         store,
-        &autoarchive::Here::this_process(),
+        &here,
         &live,
-        registry.started_ms() as i64,
+        started,
         now,
         Some(&act),
-    )
-    .into_iter()
-    .filter(|d| d.archived)
-    .map(|d| d.line())
-    .collect()
+        autoarchive::BACKFILL_BATCH,
+    );
+    let archived_old: Vec<_> = older.iter().filter(|d| d.archived).collect();
+    if !archived_old.is_empty() {
+        for d in &archived_old {
+            said.push(d.line());
+            say_expired_ask(registry, d);
+        }
+        said.push(format!(
+            "backfill: archived {} older settled session(s) (at most {} per pass)",
+            archived_old.len(),
+            autoarchive::BACKFILL_BATCH
+        ));
+    }
+    said
+}
+
+/// A stale ask expired to the operator: a head this daemon holds reads the line that names the
+/// session and the question. A session with no hub still has its line in the reaper log.
+fn say_expired_ask(registry: &Registry, d: &letibot_tools::lifecycle::autoarchive::Decision) {
+    if !d.expired_asks.is_empty()
+        && let Some(hub) = registry.get(&d.id)
+    {
+        hub.warn("operator_ask_expired", d.line());
+    }
 }
 
 /// What this daemon's own hub says holds a session: a head, a turn or an open card.
@@ -550,5 +579,54 @@ mod tests {
         d.ran(5);
         assert!(!d.due(6));
         assert!(d.due(3), "a clock that went back is due");
+    }
+
+    /// The daemon's pass backfills older settled rows a bounded batch at a time, and says the
+    /// count once per pass so a reboot never leaves a backlog silently.
+    #[test]
+    fn a_daemon_pass_backfills_older_settled_rows_in_a_bounded_batch() {
+        use letibot_tokencore::store::{OwnerKind, OwnerRow, OwnerState, SessionRecord};
+        let store = Store::open_in_memory().unwrap();
+        for i in 0..205 {
+            let id = format!("s-old-{i:03}");
+            store
+                .put_session(&SessionRecord {
+                    id: id.clone(),
+                    title: None,
+                    model_id: "qwen".into(),
+                    dialect_sha: "d".into(),
+                    workspace_root: "/repo".into(),
+                    owner: "tester".into(),
+                    role: None,
+                    approvers: vec![],
+                    parent_session_id: None,
+                })
+                .unwrap();
+            let mut o = OwnerRow::live(&id, OwnerKind::Package, Some("/repo".into()), 1);
+            o.state = OwnerState::Settled;
+            o.settled_ms = Some(2);
+            store.put_owner(&o).unwrap();
+        }
+        let registry = Registry::new();
+        let first = auto_archive(&store, &registry, i64::MAX / 2);
+        assert_eq!(
+            store.unarchived_stubs().unwrap().len(),
+            5,
+            "one pass archives at most a batch: {first:?}"
+        );
+        assert!(
+            first
+                .iter()
+                .any(|l| l.contains("backfill") && l.contains("200")),
+            "the pass logs its count once: {first:?}"
+        );
+        let second = auto_archive(&store, &registry, i64::MAX / 2);
+        assert_eq!(store.unarchived_stubs().unwrap().len(), 0);
+        assert!(
+            second
+                .iter()
+                .any(|l| l.contains("backfill") && l.contains("5")),
+            "the next pass logs the rest: {second:?}"
+        );
     }
 }

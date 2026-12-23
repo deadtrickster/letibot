@@ -2,7 +2,7 @@
 //! so a restart replays spans and an append is one insert. Triggers enforce append-only. The
 //! prefix is addressed on the dialect too. WAL with `synchronous = FULL`: this is the only copy.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 /// A session's context row as [`Store::set_context`] takes it: `(session id, tokens, cached, ledger)`.
@@ -4714,6 +4714,56 @@ impl Store {
                 "the name {title:?} was taken a moment ago and is free now - try it again"
             ))),
         }
+    }
+
+    /// Every session id the store knows, and whether it is out of sight: what a legacy row's
+    /// parent check reads, because a parent that is archived, closed or gone is a tree whose
+    /// children are over.
+    pub fn session_archive_flags(&self) -> Result<HashMap<String, bool>> {
+        let conn = self.conn();
+        let mut st = conn.prepare("SELECT id, archived_ms FROM session")?;
+        let rows = st.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<i64>>(1)?.is_some(),
+            ))
+        })?;
+        let mut out = HashMap::new();
+        for r in rows {
+            let (id, archived) = r?;
+            out.insert(id, archived);
+        }
+        Ok(out)
+    }
+
+    /// The last activity of each named session, read from the file that holds its transcript:
+    /// the last row of its newest transcript, falling back to nothing (the caller uses the
+    /// session's own start). One statement per chunk, so a legacy sweep asks its candidates in
+    /// one call per project file rather than one per session.
+    pub fn session_last_activity_many(&self, ids: &[String]) -> Result<HashMap<String, i64>> {
+        let mut out = HashMap::new();
+        if ids.is_empty() {
+            return Ok(out);
+        }
+        let conn = self.at("transcript");
+        for chunk in ids.chunks(400) {
+            let holes = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT t.session_id, MAX((SELECT i.created_at FROM transcript_item i
+                   WHERE i.transcript_id = t.id ORDER BY i.seq DESC LIMIT 1))
+                   FROM transcript t WHERE t.session_id IN ({holes}) GROUP BY t.session_id"
+            );
+            let mut st = conn.prepare(&sql)?;
+            let mut rows = st.query(rusqlite::params_from_iter(chunk.iter()))?;
+            while let Some(r) = rows.next()? {
+                let id: String = r.get(0)?;
+                let at: Option<i64> = r.get(1)?;
+                if let Some(at) = at {
+                    out.insert(id, at);
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Every session still in the list, as the few columns an archive rule reads. No transcript

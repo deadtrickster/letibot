@@ -509,3 +509,183 @@ fn archive_settled_lists_first_and_archives_only_with_now() {
     assert_eq!(archived("s-oneshot").as_deref(), Some("one-shot ended"));
     assert_eq!(archived("s-mine"), None);
 }
+
+/// The dry run names the legacy and owner-state reasons, and writes nothing.
+#[test]
+fn archive_settled_dry_run_shows_legacy_and_owner_reasons() {
+    let f = Fixture::new("archive-reasons");
+    let data = f.at("data");
+    let store = Store::open_set(&data, "0123456789ab").expect("a split store");
+    let ws = f.at("gc/lab/s-1/wt/pkg-old");
+    std::fs::create_dir_all(&ws).expect("the old package worktree");
+    for (id, parent, workspace, role) in [
+        (
+            "s-legacy-old",
+            None,
+            ws.display().to_string(),
+            Some("leticode".to_string()),
+        ),
+        (
+            "s-child",
+            Some("s-parent".to_string()),
+            "/repo".to_string(),
+            None,
+        ),
+        (
+            "s-owner-closed",
+            Some("s-parent".to_string()),
+            "/repo".to_string(),
+            None,
+        ),
+    ] {
+        store
+            .put_session(&letibot_tokencore::store::SessionRecord {
+                id: id.into(),
+                title: None,
+                model_id: "qwen".into(),
+                dialect_sha: "d".into(),
+                workspace_root: workspace,
+                owner: "dead".into(),
+                role,
+                approvers: vec![],
+                parent_session_id: parent,
+            })
+            .expect("a session row");
+    }
+    store
+        .put_session(&letibot_tokencore::store::SessionRecord {
+            id: "s-parent".into(),
+            title: None,
+            model_id: "qwen".into(),
+            dialect_sha: "d".into(),
+            workspace_root: "/repo".into(),
+            owner: "dead".into(),
+            role: None,
+            approvers: vec![],
+            parent_session_id: None,
+        })
+        .expect("the parent row");
+    store
+        .set_archived("s-parent", true, Some("old"))
+        .expect("the parent archived");
+    let mut closed = OwnerRow::live(
+        "s-owner-closed",
+        OwnerKind::Subagent,
+        Some("/repo".into()),
+        1,
+    );
+    closed.state = OwnerState::Closed;
+    closed.closed_ms = Some(2);
+    store.put_owner(&closed).expect("the closed owner");
+    let old = letibot_metrics::now_ms() as i64 - 8 * 24 * 60 * 60 * 1000;
+    store
+        .connection_of("session")
+        .execute(
+            "UPDATE session SET created_at = ?1 WHERE id = ?2",
+            (old, "s-legacy-old"),
+        )
+        .expect("an old start");
+    drop(store);
+
+    let (ok, out, err) = f.run(&["gc", "--archive-settled"]);
+    assert!(ok, "stderr:\n{err}");
+    assert!(
+        out.contains("s-legacy-old  would archive: legacy, no owner row"),
+        "{out}"
+    );
+    assert!(
+        out.contains("s-child  would archive: legacy, no owner row"),
+        "{out}"
+    );
+    assert!(
+        out.contains("s-owner-closed  would archive: owner closed"),
+        "{out}"
+    );
+    let after = Store::open_set(&data, "0123456789ab").unwrap();
+    assert_eq!(
+        after
+            .session("s-legacy-old")
+            .unwrap()
+            .unwrap()
+            .archived_reason,
+        None,
+        "a dry run wrote"
+    );
+}
+
+/// With `--now`, a stale ask in a project file is expired and surfaced, and the session archives:
+/// the project file a read-only sweep opens is reopened for that one write.
+#[test]
+fn archive_settled_now_expires_a_stale_ask_in_a_project_file() {
+    let f = Fixture::new("archive-ask");
+    let data = f.at("data");
+    let store = Store::open_set(&data, "0123456789ab").expect("a split store");
+    store
+        .put_session(&letibot_tokencore::store::SessionRecord {
+            id: "s-ask".into(),
+            title: None,
+            model_id: "qwen".into(),
+            dialect_sha: "d".into(),
+            workspace_root: "/repo".into(),
+            owner: "dead".into(),
+            role: None,
+            approvers: vec![],
+            parent_session_id: None,
+        })
+        .expect("a session row");
+    store.set_session_origin("s-ask", "one_shot").unwrap();
+    store
+        .put_todos(
+            "s-ask",
+            &[letibot_tokencore::store::TodoItem {
+                content: "deploy".into(),
+                status: letibot_tokencore::store::TodoStatus::Pending,
+                by: letibot_tokencore::store::TodoBy::Model,
+                when: None,
+                needs: vec![letibot_tokencore::store::TodoNeed::Operator {
+                    question: "which database?".into(),
+                    options: vec![],
+                }],
+            }],
+        )
+        .expect("the board");
+    let old = letibot_metrics::now_ms() as i64 - 8 * 24 * 60 * 60 * 1000;
+    store
+        .connection_of("session")
+        .execute(
+            "UPDATE session SET created_at = ?1 WHERE id = ?2",
+            (old, "s-ask"),
+        )
+        .expect("an old start");
+    drop(store);
+
+    let (ok, out, err) = f.run(&["gc", "--archive-settled", "--now"]);
+    assert!(ok, "stderr:\n{err}");
+    assert!(
+        out.contains("s-ask  archived: one-shot ended; expired ask(s): \"which database?\""),
+        "{out}"
+    );
+    let after = Store::open_set(&data, "0123456789ab").unwrap();
+    assert_eq!(
+        after
+            .session("s-ask")
+            .unwrap()
+            .unwrap()
+            .archived_reason
+            .as_deref(),
+        Some("one-shot ended")
+    );
+    let todos = after.todos("s-ask").unwrap();
+    assert!(
+        letibot_tokencore::store::operator_asks(&todos).is_empty(),
+        "the ask is still open: {todos:?}"
+    );
+    assert!(
+        todos.iter().flat_map(|t| &t.needs).any(|n| matches!(
+            n,
+            letibot_tokencore::store::TodoNeed::Answered { question, reply, .. }
+                if question == "which database?" && reply.contains("expired")
+        )),
+        "the question is kept as an expired edge: {todos:?}"
+    );
+}

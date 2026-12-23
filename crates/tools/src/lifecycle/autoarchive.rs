@@ -7,12 +7,22 @@ use std::path::{Path, PathBuf};
 
 use letibot_tokencore::store::{
     OwnerKind, OwnerRow, OwnerState, QueueTransition, ReviewRow, ReviewState, SessionStub, Store,
-    SubagentRun,
+    SubagentRun, TodoNeed, operator_asks,
 };
 
 /// A reviewer with no verdict, no successor and a row that moved on is only judged abandoned
 /// after this long, so the moment between its start and the queue naming it is never read as one.
 pub const ORPHAN_GRACE_MS: i64 = 10 * 60 * 1000;
+
+/// A legacy row with no owner row is idle once it has gone this long without a row written.
+pub const LEGACY_IDLE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// An ask that has held an otherwise settled session this long is expired to the operator, not
+/// dropped: the question stays on the board with the expiry written on it.
+pub const ASK_STALE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// How many older settled rows one daemon pass backfills, so a reboot never leaves a backlog.
+pub const BACKFILL_BATCH: usize = 200;
 
 /// Why a session's work is over.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +43,14 @@ pub enum Settled {
     ReviewAbandoned,
     /// A package whose worktree is no longer on this disk: there is nothing left to reopen.
     WorktreeGone,
+    /// A row from before the owner table, whose parent is over or whose own folder is old.
+    LegacyNoOwner,
+    /// An owner row whose compute ended (`closed`).
+    OwnerClosed,
+    /// An owner row whose work is over (`settled`).
+    OwnerSettled,
+    /// An owner row whose records are all that is left (`swept`).
+    OwnerSwept,
 }
 
 impl Settled {
@@ -48,6 +66,10 @@ impl Settled {
             Settled::Superseded(by) => format!("superseded by {by}"),
             Settled::ReviewAbandoned => "review abandoned".into(),
             Settled::WorktreeGone => "worktree gone".into(),
+            Settled::LegacyNoOwner => "legacy, no owner row".into(),
+            Settled::OwnerClosed => "owner closed".into(),
+            Settled::OwnerSettled => "owner settled".into(),
+            Settled::OwnerSwept => "owner swept".into(),
         }
     }
 }
@@ -63,16 +85,30 @@ pub struct Decision {
     pub refused: Option<String>,
     /// Written: false on a dry run, on a refusal and on a failed write.
     pub archived: bool,
+    /// The questions a stale ask held it with, expired so the row could be archived. Empty when
+    /// the session was not held by an ask, or when the ask is not stale yet.
+    pub expired_asks: Vec<String>,
 }
 
 impl Decision {
     /// One line for a listing.
     pub fn line(&self) -> String {
         let reason = self.rule.reason();
+        let expired = match self.expired_asks.is_empty() {
+            true => String::new(),
+            false => format!(
+                "; expired ask(s): {}",
+                self.expired_asks
+                    .iter()
+                    .map(|q| format!("\"{}\"", q.trim()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        };
         match (&self.refused, self.archived) {
-            (Some(why), _) => format!("{}  kept ({reason}): {why}", self.id),
-            (None, true) => format!("{}  archived: {reason}", self.id),
-            (None, false) => format!("{}  would archive: {reason}", self.id),
+            (Some(why), _) => format!("{}  kept ({reason}): {why}{expired}", self.id),
+            (None, true) => format!("{}  archived: {reason}{expired}", self.id),
+            (None, false) => format!("{}  would archive: {reason}{expired}", self.id),
         }
     }
 }
@@ -90,6 +126,9 @@ pub struct Here {
     pub host: String,
     pub pid: u32,
     pub proc_root: PathBuf,
+    /// `$XDG_RUNTIME_DIR/letibot`: a folder's daemon record is `<key>.json` in it. A legacy row
+    /// whose folder still has a live record and socket is a session a daemon serves.
+    pub rundir: PathBuf,
 }
 
 impl Here {
@@ -98,8 +137,16 @@ impl Here {
             host: super::box_id(),
             pid: std::process::id(),
             proc_root: PathBuf::from("/proc"),
+            rundir: super::rundir(),
         }
     }
+}
+
+/// Which facts a sweep looks at, and how many it may take.
+struct Window {
+    since_ms: i64,
+    before_ms: Option<i64>,
+    limit: Option<usize>,
 }
 
 /// What the rules read, gathered once per sweep.
@@ -108,6 +155,13 @@ struct Facts {
     reviews: HashMap<String, ReviewRow>,
     transitions: HashMap<String, Vec<QueueTransition>>,
     runs: HashMap<String, SubagentRun>,
+    /// Every session id the store knows, and whether it is archived: a legacy child's parent is
+    /// over when its row is archived or gone.
+    archived: HashMap<String, bool>,
+    /// The canonical folders a live daemon record and socket name.
+    live_daemons: HashSet<PathBuf>,
+    /// The last row written per session, for the legacy top-level idle rule.
+    activity: HashMap<String, i64>,
 }
 
 /// The rule that applies to `s`, if any, with when its fact happened.
@@ -130,15 +184,34 @@ fn rule_for(s: &SessionStub, f: &Facts, now_ms: i64) -> Option<(Settled, i64)> {
     {
         return Some((Settled::ResultCollected, run.updated_ms as i64));
     }
-    if let Some(o) = f.owners.get(&s.id)
-        && o.kind == OwnerKind::Package
-        && matches!(o.state, OwnerState::Settled | OwnerState::Swept)
-    {
-        let at = o.settled_ms.unwrap_or(o.created_ms);
-        return Some(match &o.landed_sha {
-            Some(sha) => (Settled::Landed(Some(sha.clone())), at),
-            None => (Settled::Abandoned, at),
-        });
+    if let Some(o) = f.owners.get(&s.id) {
+        // The operator's own interactive session is never a rule's, whatever its owner row says.
+        if operators_own(s, Some(o)) {
+            return None;
+        }
+        if o.kind == OwnerKind::Package
+            && matches!(o.state, OwnerState::Settled | OwnerState::Swept)
+        {
+            let at = o.settled_ms.unwrap_or(o.created_ms);
+            return Some(match &o.landed_sha {
+                Some(sha) => (Settled::Landed(Some(sha.clone())), at),
+                None => (Settled::Abandoned, at),
+            });
+        }
+        // A closed or settled owner row is a session whose work is over. The package arm above
+        // keeps its landed/abandoned words; every other kind says what its owner state is.
+        match o.state {
+            OwnerState::Closed => {
+                return Some((Settled::OwnerClosed, o.closed_ms.unwrap_or(o.created_ms)));
+            }
+            OwnerState::Settled => {
+                return Some((Settled::OwnerSettled, o.settled_ms.unwrap_or(o.created_ms)));
+            }
+            OwnerState::Swept => {
+                return Some((Settled::OwnerSwept, o.settled_ms.unwrap_or(o.created_ms)));
+            }
+            _ => {}
+        }
     }
     // A worktree that is gone: nothing on this box can open it again, and no owner row is needed -
     // an old package predates the origin column and its row, so the tree it was opened in is the
@@ -151,7 +224,70 @@ fn rule_for(s: &SessionStub, f: &Facts, now_ms: i64) -> Option<(Settled, i64)> {
     {
         return Some((Settled::WorktreeGone, s.created_ms));
     }
+    if let Some(found) = legacy_rule(s, f, now_ms) {
+        return Some(found);
+    }
     None
+}
+
+/// A row from before the owner table: no owner row, no live daemon, and either a child whose
+/// parent is archived, closed or gone, or a top-level non-interactive session idle for 7 days.
+/// The operator's own interactive session is never picked (see [`operators_own`]).
+fn legacy_rule(s: &SessionStub, f: &Facts, now_ms: i64) -> Option<(Settled, i64)> {
+    if is_reviewer(s) || f.owners.contains_key(&s.id) {
+        return None;
+    }
+    if daemon_live(&s.workspace_root, &f.live_daemons) {
+        return None;
+    }
+    if let Some(parent) = s.parent_id.as_deref() {
+        let parent_over = match f.archived.get(parent) {
+            // A parent row that is gone is a tree nobody can reopen.
+            None => true,
+            Some(archived) => {
+                *archived
+                    || f.owners.get(parent).is_some_and(|o| {
+                        matches!(
+                            o.state,
+                            OwnerState::Closed | OwnerState::Settled | OwnerState::Swept
+                        )
+                    })
+            }
+        };
+        return parent_over.then_some((Settled::LegacyNoOwner, s.created_ms));
+    }
+    let gone_worktree = !Path::new(&s.workspace_root).exists()
+        && super::worktree::is_worktree_path(&s.workspace_root);
+    let non_interactive = matches!(
+        s.role.as_deref(),
+        Some("leticode" | "orchestrator" | "coder")
+    ) || matches!(s.origin.as_deref(), Some("package" | "queue"));
+    if !(non_interactive || gone_worktree) || operators_own(s, None) {
+        return None;
+    }
+    let at = f.activity.get(&s.id).copied().unwrap_or(s.created_ms);
+    (now_ms.saturating_sub(at) > LEGACY_IDLE_MS).then_some((Settled::LegacyNoOwner, at))
+}
+
+/// Does a live daemon record name this folder? A record whose socket exists or whose pid is alive
+/// is a daemon that is running; a record whose socket is gone and pid dead is not.
+fn daemon_live(workspace: &str, live: &HashSet<PathBuf>) -> bool {
+    let p = std::fs::canonicalize(workspace).unwrap_or_else(|_| PathBuf::from(workspace));
+    live.contains(&p)
+}
+
+/// The canonical folders a live daemon record and socket name, read once per sweep.
+fn live_daemon_folders(here: &Here) -> HashSet<PathBuf> {
+    let mut out = HashSet::new();
+    for (_, workspace, pid, socket) in super::daemon_records_in(&here.rundir) {
+        let socket_live = !socket.is_empty() && Path::new(&socket).exists();
+        let pid_live = pid.is_some_and(|p| crate::firecode::held::alive(&here.proc_root, p));
+        if socket_live || pid_live {
+            let p = std::fs::canonicalize(&workspace).unwrap_or_else(|_| PathBuf::from(workspace));
+            out.insert(p);
+        }
+    }
+    out
 }
 
 /// A child of the review queue's session. A `claude -p` reviewer (the daemon's
@@ -278,13 +414,13 @@ fn project_stores(store: &Store) -> Vec<Store> {
 /// Sessions with an open job and sessions with an open board ask, in every project file.
 struct Holds {
     jobs: HashSet<String>,
-    asks: HashSet<String>,
+    asks: HashMap<String, Vec<String>>,
 }
 
 fn holds(store: &Store, others: &[Store]) -> Holds {
     let mut h = Holds {
         jobs: HashSet::new(),
-        asks: HashSet::new(),
+        asks: HashMap::new(),
     };
     for s in std::iter::once(store).chain(others.iter()) {
         for p in s.open_processes().unwrap_or_default() {
@@ -292,11 +428,27 @@ fn holds(store: &Store, others: &[Store]) -> Holds {
                 h.jobs.insert(p.session.clone());
             }
         }
-        h.asks.extend(
-            s.sessions_waiting_on_operator()
-                .unwrap_or_default()
-                .into_keys(),
-        );
+        for id in s
+            .sessions_waiting_on_operator()
+            .unwrap_or_default()
+            .into_keys()
+        {
+            if let Ok(todos) = s.todos(&id) {
+                let questions: Vec<String> = operator_asks(&todos)
+                    .into_iter()
+                    .map(|(_, q, _)| q.trim().to_string())
+                    .filter(|q| !q.is_empty())
+                    .collect();
+                if !questions.is_empty() {
+                    let entry = h.asks.entry(id).or_default();
+                    for q in questions {
+                        if !entry.contains(&q) {
+                            entry.push(q);
+                        }
+                    }
+                }
+            }
+        }
     }
     h
 }
@@ -337,7 +489,7 @@ fn refusal(
     if holds.jobs.contains(&s.id) {
         return Some("a job is open".into());
     }
-    if holds.asks.contains(&s.id) {
+    if holds.asks.contains_key(&s.id) {
         return Some("an ask is open".into());
     }
     None
@@ -356,7 +508,49 @@ pub fn sweep(
     let Ok(stubs) = store.unarchived_stubs() else {
         return Vec::new();
     };
-    decide(store, here, live, &stubs, since_ms, now_ms, act)
+    decide(
+        store,
+        here,
+        live,
+        &stubs,
+        Window {
+            since_ms,
+            before_ms: None,
+            limit: None,
+        },
+        now_ms,
+        act,
+    )
+}
+
+/// The daemon's bounded backfill: settled rows whose fact happened before `before_ms`, oldest
+/// first, at most `limit` of them chosen for the archive in one pass. Refused rows do not use a
+/// place, so a held session cannot stall the backlog behind it.
+pub fn backfill(
+    store: &Store,
+    here: &Here,
+    live: LiveFn<'_>,
+    before_ms: i64,
+    now_ms: i64,
+    act: Option<ActFn<'_>>,
+    limit: usize,
+) -> Vec<Decision> {
+    let Ok(stubs) = store.unarchived_stubs() else {
+        return Vec::new();
+    };
+    decide(
+        store,
+        here,
+        live,
+        &stubs,
+        Window {
+            since_ms: 0,
+            before_ms: Some(before_ms),
+            limit: Some(limit),
+        },
+        now_ms,
+        act,
+    )
 }
 
 /// [`sweep`] for one session, as a terminal event calls it.
@@ -374,9 +568,21 @@ pub fn settle_one(
         .into_iter()
         .filter(|s| s.id == id)
         .collect();
-    decide(store, here, live, &stubs, 0, now_ms, act)
-        .into_iter()
-        .next()
+    decide(
+        store,
+        here,
+        live,
+        &stubs,
+        Window {
+            since_ms: 0,
+            before_ms: None,
+            limit: None,
+        },
+        now_ms,
+        act,
+    )
+    .into_iter()
+    .next()
 }
 
 fn decide(
@@ -384,10 +590,15 @@ fn decide(
     here: &Here,
     live: LiveFn<'_>,
     stubs: &[SessionStub],
-    since_ms: i64,
+    window: Window,
     now_ms: i64,
     act: Option<ActFn<'_>>,
 ) -> Vec<Decision> {
+    let Window {
+        since_ms,
+        before_ms,
+        limit,
+    } = window;
     let reviews: HashMap<String, ReviewRow> = store
         .review_rows(None)
         .unwrap_or_default()
@@ -410,12 +621,42 @@ fn decide(
             }
         }
     }
+    let live_daemons = live_daemon_folders(here);
+    let archived = store.session_archive_flags().unwrap_or_default();
     let mut f = Facts {
         owners,
         reviews,
         transitions: HashMap::new(),
         runs,
+        archived,
+        live_daemons,
+        activity: HashMap::new(),
     };
+    // Only the legacy top-level candidates need their last row written: every other rule reads a
+    // fact the index already carries. One call per project file, and only for the few ids.
+    let legacy_ids: Vec<String> = stubs
+        .iter()
+        .filter(|s| {
+            s.parent_id.is_none()
+                && !f.owners.contains_key(&s.id)
+                && !daemon_live(&s.workspace_root, &f.live_daemons)
+                && !operators_own(s, None)
+                && (matches!(
+                    s.role.as_deref(),
+                    Some("leticode" | "orchestrator" | "coder")
+                ) || matches!(s.origin.as_deref(), Some("package" | "queue"))
+                    || (!Path::new(&s.workspace_root).exists()
+                        && super::worktree::is_worktree_path(&s.workspace_root)))
+        })
+        .map(|s| s.id.clone())
+        .collect();
+    if !legacy_ids.is_empty() {
+        for s in std::iter::once(store).chain(others.iter()) {
+            if let Ok(found) = s.session_last_activity_many(&legacy_ids) {
+                f.activity.extend(found);
+            }
+        }
+    }
     // Only the rows a reviewer here can name, and only rows that moved inside the window.
     let wanted: HashSet<String> = stubs
         .iter()
@@ -431,31 +672,111 @@ fn decide(
         let moves = store.transitions("review", &id).unwrap_or_default();
         f.transitions.insert(id, moves);
     }
-    let picked: Vec<(&SessionStub, Settled, i64)> = stubs
+    let mut picked: Vec<(&SessionStub, Settled, i64)> = stubs
         .iter()
         .filter_map(|s| rule_for(s, &f, now_ms).map(|(rule, at)| (s, rule, at)))
-        .filter(|(_, _, at)| *at >= since_ms)
+        .filter(|(_, _, at)| *at >= since_ms && before_ms.is_none_or(|b| *at < b))
         .collect();
+    if limit.is_some() {
+        picked.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.0.id.cmp(&b.0.id)));
+    }
     if picked.is_empty() {
         return Vec::new();
     }
     let held = holds(store, &others);
     let mut out = Vec::new();
+    let mut taken = 0usize;
     for (s, rule, at_ms) in picked {
-        let refused = refusal(store, s, f.owners.get(&s.id), &held, here, live, &rule);
+        if limit.is_some_and(|l| taken >= l) {
+            break;
+        }
+        let mut refused = refusal(store, s, f.owners.get(&s.id), &held, here, live, &rule);
+        let mut expired_asks = Vec::new();
+        // A stale ask stops holding an otherwise settled session: it is expired on the board
+        // (the question stays, with the expiry written as its reply) and said on the line.
+        if refused.as_deref() == Some("an ask is open")
+            && now_ms.saturating_sub(at_ms) > ASK_STALE_MS
+        {
+            let questions = held.asks.get(&s.id).cloned().unwrap_or_default();
+            match act {
+                Some(_) => match expire_asks(store, &others, &s.id) {
+                    Ok(qs) if !qs.is_empty() => {
+                        refused = None;
+                        expired_asks = qs;
+                    }
+                    Ok(_) => {}
+                    Err(why) => refused = Some(format!("the ask could not be expired: {why}")),
+                },
+                None => {
+                    refused = None;
+                    expired_asks = questions;
+                }
+            }
+        }
         let archived = match (&refused, act) {
             (None, Some(act)) => act(&s.id, &rule.reason()).is_ok(),
             _ => false,
         };
+        if refused.is_none() {
+            taken += 1;
+        }
         out.push(Decision {
             id: s.id.clone(),
             rule,
             at_ms,
             refused,
             archived,
+            expired_asks,
         });
     }
     out
+}
+
+/// Expire every operator ask on `id`'s board: the question stays as the edge's `question`, and
+/// the reply says it expired, so nothing is deleted and `operator_asks` no longer counts it. The
+/// project file a sweep opened read-only is reopened for this one write.
+fn expire_asks(store: &Store, others: &[Store], id: &str) -> Result<Vec<String>, String> {
+    let mut questions = Vec::new();
+    for s in std::iter::once(store).chain(others.iter()) {
+        let Ok(mut todos) = s.todos(id) else {
+            continue;
+        };
+        let mut changed = false;
+        for item in &mut todos {
+            for need in &mut item.needs {
+                if let TodoNeed::Operator { question, .. } = need {
+                    let q = question.trim().to_string();
+                    let reply = format!(
+                        "expired — the question waited more than 7 days with no answer and the \
+                         session was archived; reopen it with `letibot --session {id}`"
+                    );
+                    *need = TodoNeed::Answered {
+                        question: q.clone(),
+                        reply,
+                        ask: None,
+                    };
+                    if !q.is_empty() && !questions.contains(&q) {
+                        questions.push(q);
+                    }
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            continue;
+        }
+        match s.put_todos(id, &todos) {
+            Ok(()) => {}
+            Err(_) => {
+                let Some(path) = s.path() else {
+                    return Err("the board is in a store with no path".into());
+                };
+                let w = Store::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                w.put_todos(id, &todos).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(questions)
 }
 
 /// The plain write, for a caller with no roster to update.

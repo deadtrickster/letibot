@@ -330,6 +330,7 @@ mod tests {
             host: crate::lifecycle::box_id(),
             pid: std::process::id(),
             proc_root: proc.clone(),
+            rundir: dir.path().join("run"),
         };
         let why = why_kept(&wt, None, &here);
         let _ = std::fs::set_permissions(&proc, std::fs::Permissions::from_mode(0o700));
@@ -354,6 +355,7 @@ mod tests {
             host: crate::lifecycle::box_id(),
             pid: std::process::id(),
             proc_root: proc.clone(),
+            rundir: dir.path().join("run"),
         };
         assert_eq!(
             why_kept(&wt, None, &here),
