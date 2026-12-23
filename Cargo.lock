@@ -1666,6 +1666,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "letibot-blob"
+version = "0.7.2"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "letibot-bridge"
 version = "0.7.2"
 dependencies = [

@@ -8,6 +8,9 @@ members = [
     # The config options reference: tables, renderers and the TOML header splice.
     "crates/config-ref",
     "crates/transcript",
+    # **The box's blob store**: content-addressed bytes on disk, below every crate that keeps
+    # big or binary output out of a row. Depends on nothing of ours.
+    "crates/blob",
     "crates/dialect",
     "crates/dialect-glm",
     "crates/dialect-qwen",
@@ -168,6 +171,7 @@ letibot-vt = { path = "crates/vt" }
 letibot-config-ref = { path = "crates/config-ref" }
 letibot-llama = { path = "crates/llama" }
 letibot-transcript = { path = "crates/transcript" }
+letibot-blob = { path = "crates/blob" }
 letibot-dialect = { path = "crates/dialect" }
 letibot-dialect-glm = { path = "crates/dialect-glm" }
 letibot-dialect-qwen = { path = "crates/dialect-qwen" }
