@@ -7,19 +7,28 @@ set -u
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 LAUNCHER="$ROOT/scripts/letibot"
 T="$(mktemp -d)"
-# The daemon stubs are named by `$T` and nothing else on the box is, so cleanup kills by it and
-# does not depend on a case reaching its own `kill`.
+# The fake daemons cannot outlive this run, and neither half of that is enough on its own: each
+# stub carries its own way out (`support/lbt_stub.py`: the owner poll and a bounded life), and the
+# guard behind them SIGKILLs the whole process group - the only thing that reaches a `--deaf` stub.
+# Ten deaf fakes found alive on lab1x2 on 2026-12-23 came from this file: the guard sent SIGTERM,
+# which that stub refuses by design, and the stubs started under `env -i` had no owner to poll.
+# shellcheck source=support/leak-guard.sh
+. "$ROOT/tests/support/leak-guard.sh"
+LBT_OWNER="" # this run owns its fakes outright; `guard_setup` keeps an owner it was handed for
+# a child run of one, and this suite is not a child run of anything
+guard_setup "$T"
 cleanup() {
-  ps -eo pid=,args= 2> /dev/null | awk -v d="$T/bin/harnessd" 'index($0, d) { print $1 }' \
-    | while read -r _stub; do kill "$_stub" 2> /dev/null || true; done
+  leak_guard
   rm -rf "$T"
 }
 trap cleanup EXIT
-# The python stubs poll this and leave once it is gone, so a run killed past its trap (SIGKILL, a
-# runner's timeout) does not leave them listening for weeks.
-export LBT_OWNER=$$
+trap 'cleanup; exit 143' TERM
+trap 'cleanup; exit 130' INT
 
 mkdir -p "$T/bin" "$T/home/.config/letibot" "$T/run" "$T/ws"
+# The stubs import it by name: python puts a script's own directory on its path, and they all live
+# in `$T/bin` beside it.
+cp "$ROOT/tests/support/lbt_stub.py" "$T/bin/"
 # A coordinator stub that binds `$LETIBOT_ROOM_SOCKET` and writes the lease, so every later
 # case's `room_up` answers yes. `exec -a harnessd`: `--stop --all` judges liveness by argv's
 # first word, and `room_up` reads the argv for `--room`.
@@ -36,19 +45,8 @@ s = socket.socket(socket.AF_UNIX); s.bind(p); s.listen(4)
 now = int(time.time() * 1000)
 with open(p[:-5] + ".lease", "w") as f:
     f.write("box/%d/1\t%d\t%d\t%d\n" % (os.getpid(), os.getpid(), now, now))
-def owner_alive():
-    o = os.environ.get("LBT_OWNER")
-    if not o:
-        return True
-    try:
-        os.kill(int(o), 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        pass
-    return True
-while owner_alive():
-    time.sleep(0.2)
+import lbt_stub
+lbt_stub.wait()
 STUB
 cat > "$T/bin/harnessd" << 'STUB'
 #!/usr/bin/env bash
@@ -121,7 +119,10 @@ run() {
   while IFS= read -r kv; do [ -n "$kv" ] && env_extra+=("$kv"); done <<<"${RUN_ENV:-}"
   # Every model file is looked for under $T/models, on every box: one row's default is lab2x1's
   # /build/models, and a case that meant that file's absence was red on that box alone.
+  # `env -i` is on purpose: nothing of this harness reaches the launcher. The two leak guards are
+  # the exception, because the daemon the launcher starts inherits them and must answer to THIS run.
   (cd "${RUN_WS:-$T/ws}" && env -i PATH="${RUN_PATH_EXTRA:-}$RUN_PATH" HOME="$T/home" XDG_RUNTIME_DIR="$T/run" \
+    LBT_OWNER="$LBT_OWNER" LBT_TTL="$LBT_TTL" \
     LETIBOT_BIN="$T/bin" LETIBOT_ENDPOINT= STUB_ARGV="$T/argv.log" STUB_PROPS="${RUN_STUB_PROPS:-}" LANG=C \
     XDG_DATA_HOME="${RUN_XDG_DATA_HOME:-$T/xdgdata}" XDG_CONFIG_HOME="${RUN_XDG_CONFIG_HOME:-}" \
     LETIBOT_PROVIDERS="${RUN_LETIBOT_PROVIDERS:-}" \
@@ -862,7 +863,7 @@ fi
 if command -v python3 > /dev/null 2>&1; then
   cat > "$T/bin/harnessd" << 'STUB'
 #!/usr/bin/env python3
-import os, socket, sys, time
+import os, socket, sys
 # Only a start names a socket; the launcher's other calls (a store query) answer and exit.
 if "--socket" not in sys.argv:
     print("harnessd", *sys.argv[1:], flush=True)
@@ -872,19 +873,8 @@ try: os.unlink(p)
 except FileNotFoundError: pass
 s = socket.socket(socket.AF_UNIX); s.bind(p); s.listen(1)
 print("harnessd", *sys.argv[1:], flush=True)
-def owner_alive():
-    o = os.environ.get("LBT_OWNER")
-    if not o:
-        return True
-    try:
-        os.kill(int(o), 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        pass
-    return True
-while owner_alive():
-    time.sleep(0.2)
+import lbt_stub
+lbt_stub.wait()
 STUB
   chmod +x "$T/bin/harnessd"
 
@@ -899,6 +889,7 @@ STUB
   # until this test lets it go.
   bash -c 'while [ ! -e "$1" ]; do sleep 0.05; done' _ "$T/let-go" bash --socket "$sock" &
   going=$!
+  fake_pid "$going" # unbounded until `let-go` appears, so it is the guard's, not only the case's
   printf '{"pid": %s, "workspace": "%s", "socket": "%s"}' "$going" "$ws_p" "$sock" \
     > "$T/run/letibot/$key.json"
 
@@ -967,7 +958,7 @@ if command -v python3 > /dev/null 2>&1; then
   # argv down, and stays until this test kills it.
   cat > "$T/bin/harnessd" << 'STUB'
 #!/usr/bin/env python3
-import os, resource, socket, sys, time
+import os, resource, socket, sys
 # `--providers` first and unlogged: it is the ask a `--model` makes of every door, not a start,
 # and a line for it in STUB_ARGV would sit beside the argv of the daemon a case is reading.
 if "--providers" in sys.argv:
@@ -1097,19 +1088,8 @@ except FileNotFoundError:
 s = socket.socket(socket.AF_UNIX)
 s.bind(p)
 s.listen(4)
-def owner_alive():
-    o = os.environ.get("LBT_OWNER")
-    if not o:
-        return True
-    try:
-        os.kill(int(o), 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        pass
-    return True
-while owner_alive():
-    time.sleep(0.2)
+import lbt_stub
+lbt_stub.wait()
 STUB
   # The head the operator quits: it records what it was handed and exits at once. `--probe` is the
   # launcher's own question and answers 0 ("a daemon here, speaking this build").
@@ -1640,7 +1620,7 @@ model = "darwin-180b"
   # --bash" warning and its five seconds.
   cat > "$T/bin/fake-daemon.py" <<'STUB'
 #!/usr/bin/env python3
-import os, socket, sys, time
+import os, socket, sys
 a = sys.argv[1:]
 p = a[a.index("--socket") + 1]
 try:
@@ -1650,19 +1630,8 @@ except FileNotFoundError:
 s = socket.socket(socket.AF_UNIX)
 s.bind(p)
 s.listen(4)
-def owner_alive():
-    o = os.environ.get("LBT_OWNER")
-    if not o:
-        return True
-    try:
-        os.kill(int(o), 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        pass
-    return True
-while owner_alive():
-    time.sleep(0.2)
+import lbt_stub
+lbt_stub.wait()
 STUB
   chmod +x "$T/bin/fake-daemon.py"
   # The head, with `--list-sessions` answered from a file the case writes - `id<TAB>title<TAB>
@@ -1691,6 +1660,7 @@ STUB
     sock="$T/run/letibot/$(key_of "$d").sock"
     python3 "$T/bin/fake-daemon.py" --socket "$sock" "$@" > /dev/null 2>&1 &
     DC_PID=$!
+    fake_pid "$DC_PID"
     printf '{"pid": %s, "workspace": "%s", "socket": "%s"}' \
       "$DC_PID" "$(cd "$d" && pwd -P)" "$sock" >"$T/run/letibot/$(key_of "$d").json"
     # The launcher's `live` is `ss`, so the case waits for the LISTEN rather than for a sleep.
@@ -1908,19 +1878,8 @@ if late:
     signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
     time.sleep(8)
     signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGTERM})
-def owner_alive():
-    o = os.environ.get("LBT_OWNER")
-    if not o:
-        return True
-    try:
-        os.kill(int(o), 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        pass
-    return True
-while owner_alive():
-    time.sleep(0.2)
+import lbt_stub
+lbt_stub.wait()
 STUB
   chmod +x "$T/bin/harnessd"
   # The tui stub: `--stop` calls it for the interrupt and the start path for its probe — both
@@ -1938,8 +1897,9 @@ STUB
     ws_p="$(cd "$dir" && pwd -P)"
     key="$(printf '%s' "$ws_p" | key12)"
     sock="$T/run/letibot/$key.sock"
-    env -i PATH="$RUN_PATH" HOME="$T/home" "$T/bin/harnessd" \
-      --workspace "$ws_p" --socket "$sock" ${extra:+"$extra"} > /dev/null 2>&1 &
+    env -i PATH="$RUN_PATH" HOME="$T/home" LBT_OWNER="$LBT_OWNER" LBT_TTL="$LBT_TTL" \
+      "$T/bin/harnessd" --workspace "$ws_p" --socket "$sock" ${extra:+"$extra"} > /dev/null 2>&1 &
+    fake_pid "$!"
     printf '{"pid": %s, "workspace": "%s", "socket": "%s"}' "$!" "$ws_p" "$sock" \
       > "$T/run/letibot/$key.json"
     echo "$!"
@@ -2115,6 +2075,7 @@ STUB
   # the lock file with its own pid, so /proc/locks names the parent. `--new` must record the
   # daemon's pid, and `--restart` must proceed on the old record that named the parent.
   mkdir -p "$T/bin-lock" "$T/lockfold"
+  cp "$ROOT/tests/support/lbt_stub.py" "$T/bin-lock/" # its daemon stub imports the wait loop
   cp "$T/bin/letibot-multi.default" "$T/bin-lock/letibot-multi"
   cp "$T/bin/where-json" "$T/bin-lock/where-json"
   cat > "$T/bin-lock/letibot-tui" << 'STUB'
@@ -2125,7 +2086,7 @@ echo "letibot-tui: THE HEAD RAN"
 STUB
   cat > "$T/bin-lock/harnessd" << 'STUB'
 #!/usr/bin/env python3
-import fcntl, os, socket, sys, time
+import fcntl, os, socket, sys
 if "--latest-session" in sys.argv:
     print("s-latest")
     sys.exit(0)
@@ -2164,19 +2125,8 @@ except FileNotFoundError:
 s = socket.socket(socket.AF_UNIX)
 s.bind(sock)
 s.listen(4)
-def owner_alive():
-    o = os.environ.get("LBT_OWNER")
-    if not o:
-        return True
-    try:
-        os.kill(int(o), 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        pass
-    return True
-while owner_alive():
-    time.sleep(0.2)
+import lbt_stub
+lbt_stub.wait()
 STUB
   chmod +x "$T/bin-lock/letibot-tui" "$T/bin-lock/harnessd"
   : > "$T/argv.log"
@@ -2699,7 +2649,7 @@ if command -v python3 > /dev/null 2>&1; then
   mkdir -p "$T/r583/bin" "$T/r583/run"
   cat > "$T/bin/harnessd" << 'STUB'
 #!/usr/bin/env python3
-import os, signal, socket, sys, time
+import os, signal, socket, sys
 argv = sys.argv[1:]
 def arg(name):
     return argv[argv.index(name) + 1] if name in argv else None
@@ -2766,8 +2716,8 @@ except FileNotFoundError:
 s = socket.socket(socket.AF_UNIX)
 s.bind(sock)
 s.listen(4)
-while True:
-    time.sleep(0.2)
+import lbt_stub
+lbt_stub.wait()
 STUB
   cat > "$T/bin/letibot-tui" << 'STUB'
 #!/usr/bin/env bash
