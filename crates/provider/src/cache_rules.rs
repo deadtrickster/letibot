@@ -244,7 +244,12 @@ impl CacheRule {
 /// An override with no record behind it is honoured and says so in `source`: the operator's word
 /// has no page date, so [`CacheRule::fetched`] is `0` and the door is not presented as transcribed.
 pub fn rule(name: &str, file: Option<&Path>) -> Option<CacheRule> {
-    let reg = crate::registry::Registry::read(file);
+    rule_in(name, &crate::registry::Registry::read(file))
+}
+
+/// [`rule`] with `providers.toml` already read, for a caller that holds a [`crate::registry::Registry`]
+/// for other reasons and should not read the file twice for the cache rule.
+pub fn rule_in(name: &str, reg: &crate::registry::Registry) -> Option<CacheRule> {
     let stated_ttl = reg.cache_ttl_s(name);
     let stated_cached = reg.cached_price_per_mille(name);
     let base = match door(name) {

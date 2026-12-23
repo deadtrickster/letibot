@@ -202,6 +202,7 @@ mod import_rows;
 mod intent;
 mod item_pairing;
 mod jobs;
+mod keep_warm;
 mod kept_jobs;
 mod late_notice;
 mod limit_child;

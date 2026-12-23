@@ -385,3 +385,133 @@ fn a_cloud_door_gets_no_warm_up() {
         new.bodies()
     );
 }
+
+/// One door, with whatever cache keys the test wants written beside it.
+fn held_door(dir: &std::path::Path, port: u16, cache_keys: &str) -> std::path::PathBuf {
+    let file = dir.join("providers.toml");
+    std::fs::write(
+        &file,
+        format!(
+            "[provider.held]\nprotocol = \"chat-completions\"\nkey = \"k\"\n\
+             url = \"http://127.0.0.1:{port}/v1/chat/completions\"\nmodel = \"held-model\"\n\
+             window = 32768\n{cache_keys}"
+        ),
+    )
+    .unwrap();
+    file
+}
+
+/// R742: the same request goes out again on a clock while the session waits past the door's TTL.
+/// Nothing about the conversation moves: no item, no ledger row, no turn - only the door's cache
+/// and the instrument row, which carries `keep-warm` so the two reasons are told apart.
+#[test]
+fn a_wait_past_the_ttl_holds_the_door_open_with_the_same_request() {
+    let dir = Scratch::new("keep-warm");
+    let (port, rec) = door(false);
+    let file = held_door(
+        &dir.0,
+        port,
+        "cache_ttl_s = 300\ncached_price_per_mille = 100\n",
+    );
+    let mut cfg = config(&dir, "held", &file);
+    cfg.provider = Some(on("held", "held-model"));
+    let mut h = open(&cfg);
+    h.submit_operator("remember the prefix")
+        .expect("the first turn");
+    assert_eq!(rec.bodies().len(), 1, "the turn, and nothing else");
+    // No wake at a known instant: there is no gap to hold a cache across.
+    assert_eq!(h.keep_warm_check(), None);
+    h.nag_next = Some(Duration::from_secs(6 * 60));
+    assert_eq!(
+        h.keep_warm_check(),
+        Some(Duration::from_secs(270)),
+        "a six-minute wait on a five-minute TTL is one keep, sent 90% into the TTL",
+    );
+    let items = h.session.items.len();
+    let ledger = h.session.ledger.len();
+    assert!(h.keep_warm_now(), "the keep goes out");
+    wait("the keep-warm request", || rec.bodies().len() >= 2);
+    let bodies = rec.bodies();
+    assert_eq!(
+        bodies[1]["max_tokens"], 1,
+        "one token, as the switch's warm-up"
+    );
+    assert!(
+        bodies[1]["messages"]
+            .to_string()
+            .contains("remember the prefix"),
+        "the keep carries the session's own prefix: {}",
+        bodies[1]["messages"]
+    );
+    wait("the keep-warm warning", || {
+        h.hub.retained().iter().any(|e| {
+            matches!(
+                &e.event,
+                SessionEvent::Warning { code, detail, .. }
+                    if code == "model_warm" && detail.contains("keep-warm")
+            )
+        })
+    });
+    assert_eq!(h.session.items.len(), items, "a keep appends nothing");
+    assert_eq!(h.session.ledger.len(), ledger, "and spends no ledger rows");
+}
+
+/// The same door and the same wait, priced by the record's own arithmetic: at a tenth of the
+/// uncached rate, fifty-five minutes of keeps cost more than the one refill they would replace, so
+/// the cache is left to lapse and the wake pays it.
+#[test]
+fn a_wait_too_long_for_the_doors_rates_is_left_to_lapse() {
+    let dir = Scratch::new("keep-warm-costly");
+    let (port, rec) = door(false);
+    let file = held_door(
+        &dir.0,
+        port,
+        "cache_ttl_s = 300\ncached_price_per_mille = 100\n",
+    );
+    let mut cfg = config(&dir, "costly", &file);
+    cfg.provider = Some(on("held", "held-model"));
+    let mut h = open(&cfg);
+    h.submit_operator("remember the prefix")
+        .expect("the first turn");
+    h.nag_next = Some(Duration::from_secs(55 * 60));
+    assert_eq!(h.keep_warm_check(), None);
+    assert!(
+        !h.keep_warm_now() || rec.bodies().len() == 1,
+        "the send is refused by the check, and the pass never reaches it"
+    );
+    assert_eq!(rec.bodies().len(), 1, "no keep-warm request went out");
+}
+
+/// `keep_warm = false` on the door ends it whatever the numbers say, and a door with no
+/// `cache_ttl_s` and no record is never held open.
+#[test]
+fn a_door_the_operator_said_no_to_holds_nothing_open() {
+    let dir = Scratch::new("keep-warm-off");
+    let (port, rec) = door(false);
+    let file = held_door(
+        &dir.0,
+        port,
+        "cache_ttl_s = 300\ncached_price_per_mille = 100\nkeep_warm = false\n",
+    );
+    let mut cfg = config(&dir, "off", &file);
+    cfg.provider = Some(on("held", "held-model"));
+    let mut h = open(&cfg);
+    h.submit_operator("remember the prefix")
+        .expect("the first turn");
+    h.nag_next = Some(Duration::from_secs(6 * 60));
+    assert_eq!(h.keep_warm_check(), None);
+    assert_eq!(rec.bodies().len(), 1);
+
+    // And the same door with no TTL written: silence is kept as silence.
+    let dir = Scratch::new("keep-warm-silent");
+    let (port, rec) = door(false);
+    let file = held_door(&dir.0, port, "");
+    let mut cfg = config(&dir, "silent", &file);
+    cfg.provider = Some(on("held", "held-model"));
+    let mut h = open(&cfg);
+    h.submit_operator("remember the prefix")
+        .expect("the first turn");
+    h.nag_next = Some(Duration::from_secs(6 * 60));
+    assert_eq!(h.keep_warm_check(), None);
+    assert_eq!(rec.bodies().len(), 1);
+}

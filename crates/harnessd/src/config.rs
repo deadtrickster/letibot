@@ -246,6 +246,22 @@ impl ProviderConfig {
         letibot_provider::registry::mid_system(&self.name, file)
     }
 
+    /// R742: what this box applies to this door's prompt cache - the record transcribed from the
+    /// door's page with the file's `cache_ttl_s` and `cached_price_per_mille` over it. `None` is a
+    /// door with neither, which is never keep-warmed.
+    pub fn cache_rule(
+        &self,
+        reg: &letibot_provider::registry::Registry,
+    ) -> Option<letibot_provider::cache_rules::CacheRule> {
+        letibot_provider::cache_rules::rule_in(&self.name, reg)
+    }
+
+    /// `keep_warm` as `providers.toml` states it for this door: `None` leaves the arithmetic to
+    /// decide, `Some(false)` is the operator's word that no background request is worth it here.
+    pub fn keep_warm(&self, file: Option<&std::path::Path>) -> Option<bool> {
+        letibot_provider::registry::keep_warm(&self.name, file)
+    }
+
     /// This provider's context window, from the catalogue - the same models.dev number
     /// `Harness::retune_window` moves to on `/models`, so a session that STARTS on a provider plans
     /// against the same wall. `None` when the catalogue has no number, which is honest, not large.

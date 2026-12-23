@@ -562,6 +562,24 @@ pub fn max_concurrent(name: &str, file: Option<&Path>) -> Option<usize> {
     Registry::read(file).max_concurrent(name)
 }
 
+/// What `file`'s `[provider.<name>] cache_ttl_s` says about `name`: how long the operator says the
+/// door holds a cached prefix. `None` leaves the transcribed record's answer in force.
+pub fn cache_ttl_s(name: &str, file: Option<&Path>) -> Option<u64> {
+    Registry::read(file).cache_ttl_s(name)
+}
+
+/// What `file`'s `[provider.<name>] cached_price_per_mille` says: a cached input token's price as a
+/// thousandth of an uncached one.
+pub fn cached_price_per_mille(name: &str, file: Option<&Path>) -> Option<u64> {
+    Registry::read(file).cached_price_per_mille(name)
+}
+
+/// What `file`'s `[provider.<name>] keep_warm` says: whether this box may send the background
+/// request that holds the door's cache open. `None` leaves the arithmetic to decide.
+pub fn keep_warm(name: &str, file: Option<&Path>) -> Option<bool> {
+    Registry::read(file).keep_warm(name)
+}
+
 /// Every usable door, with `file`'s entries over the built-ins.
 pub fn all(file: Option<&Path>) -> Vec<&'static Preset> {
     Registry::read(file).doors()

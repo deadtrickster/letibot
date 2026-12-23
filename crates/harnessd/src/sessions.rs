@@ -83,6 +83,12 @@ pub const SWEEP_AFTER: Duration = Duration::from_secs(2);
 /// session has no row unread and no call outstanding.
 pub const SWEEP_STALE_AFTER: Duration = Duration::from_secs(60);
 
+/// R742: how far off a wake has to be before holding a door's cache across the gap is worth a request
+/// at all. A keep costs a fraction of a re-prefill on the doors that publish a cached rate, and a wake
+/// inside a minute is not a gap: the entry outlives it without help, and the turn that wakes refreshes
+/// it anyway.
+pub const KEEP_WARM_MIN_GAP: Duration = Duration::from_secs(60);
+
 /// How long the orderly stop waits for one session's thread to settle its placement. A session
 /// mid-turn answers when the interrupt lands; one that never answers is said rather than waited
 /// on, because the process is already on its way out.
@@ -384,6 +390,9 @@ pub struct Sessions<'a> {
     /// Each session's idle plan-check clock - absent for a session with nothing to check. See
     /// [`TodoNagClock`], the one clock shared with the thread that serves a subagent.
     nags: HashMap<String, TodoNagClock>,
+    /// R742: for each session whose door cache is being held open, the instant to look at it again.
+    /// Absent for a session nothing is holding a cache for. See [`Sessions::keep_warms_due`].
+    keep_warms: HashMap<String, Instant>,
     /// The numbers every session's clock is made with: `[nag]`'s three over the clock's own, and
     /// the census's repeat from `[queue]` - [`NagTimings::default`] is the daemon that shipped, and
     /// a field so a test can drive a delivery without sleeping through a minute.
@@ -659,6 +668,10 @@ fn court_main(
                 let pass = Instant::now();
                 let ran = s.deliver_due_nags();
                 crate::instruments::worker_pass("todo-check", pass, ran);
+                // And the doors' caches, on the same clock the plan-check's next instant gives.
+                let pass = Instant::now();
+                let kept = s.keep_warms_due();
+                crate::instruments::worker_pass("keep-warm", pass, kept);
                 // And the room's held lines, as the daemon's idle pass does: one digest turn once
                 // the quiet window has passed.
                 let pass = Instant::now();
@@ -823,6 +836,7 @@ impl<'a> Sessions<'a> {
             seated: HashMap::new(),
             fabric_seen: HashMap::new(),
             nags: HashMap::new(),
+            keep_warms: HashMap::new(),
             nag: cfg.leticode.nag_timings(),
             held_quiet: cfg.leticode.held_room_quiet(),
             sweep_at: None,
@@ -1153,6 +1167,7 @@ impl<'a> Sessions<'a> {
             seated: HashMap::new(),
             fabric_seen: HashMap::new(),
             nags: HashMap::new(),
+            keep_warms: HashMap::new(),
             nag: self.nag,
             held_quiet: self.held_quiet,
             sweep_at: None,
@@ -3236,9 +3251,16 @@ impl<'a> Sessions<'a> {
             .min()
     }
 
+    /// R742: the earliest keep-warm lapse armed here (`Sessions::keep_warms_due`). It is its own
+    /// clock because the wake it is timed against is FURTHER off than the keeps: a worker that slept
+    /// to the plan-check's deadline would arrive with the cache already gone.
+    pub fn next_keep_warm_at(&self) -> Option<Instant> {
+        self.keep_warms.values().min().copied()
+    }
+
     /// Every clock [`Sessions::next_idle_at`] reads, by name, so a deadline that stays in the past
     /// can be named in the log instead of found with a profiler.
-    pub fn idle_clocks(&self) -> [(&'static str, Option<Instant>); 9] {
+    pub fn idle_clocks(&self) -> [(&'static str, Option<Instant>); 10] {
         [
             ("todo check or sweep", self.next_nag_at()),
             ("reviews", self.reviews_at),
@@ -3257,6 +3279,8 @@ impl<'a> Sessions<'a> {
             // expensive hours begin while the session is idle, so the turn is a deadline of its
             // own and not the next turn's coincidence.
             ("price window", self.next_price_at()),
+            // And the next moment a door's cache would lapse with a session still waiting to wake.
+            ("keep warm", self.next_keep_warm_at()),
         ]
     }
 
@@ -3861,6 +3885,7 @@ impl<'a> Sessions<'a> {
         self.seated.remove(session_id);
         self.fabric_seen.remove(session_id);
         self.nags.remove(session_id);
+        self.keep_warms.remove(session_id);
         self.bangs.remove(session_id);
         self.armed.remove(session_id);
         // And the plugin host, which nothing else removed. `open_plugins` installs one per session
@@ -4232,6 +4257,69 @@ impl<'a> Sessions<'a> {
         if let (Some(next), Some(clock)) = (next, self.nags.get_mut(session_id)) {
             clock.arm_in(the_next_check(next, self.nag), Instant::now());
         }
+    }
+
+    /// R742: send every keep-warm whose moment has come, and answer how many went.
+    ///
+    /// A keep-warm is not a turn and never touches a plan: it is the one-token background request a
+    /// switch's warm-up already sends (`Harness::keep_warm_now`), sent again on a clock so the door's
+    /// cache does not lapse while the session waits for something it cannot act on. The clock is the
+    /// plan-check's own next instant, the only place this daemon knows when a session is about to
+    /// wake, and the decision is arithmetic on what the door published
+    /// (`crate::harness::warm::keep_warm_gap`): Kimi's five-minute tier is refused for a wait past
+    /// about fifty minutes because the keeps cost more than the re-prefill they replace, and a door
+    /// that publishes no TTL is refused for every wait, because silence is kept as silence.
+    ///
+    /// The look is what costs - it reads the provider table - so a session is looked at when its
+    /// lapse is due or when it is seen for the first time, never at every tick. A session that stops
+    /// waiting is dropped: a plan with nothing in it holds nothing open.
+    pub fn keep_warms_due(&mut self) -> usize {
+        let mut sent = self.ask_courts(|s| s.keep_warms_due());
+        let now = Instant::now();
+        // Only a session waiting at a KNOWN instant has a gap worth holding a cache across, and
+        // `nag_next` is a field read: a pass with nothing waiting reads no provider table at all.
+        let waiting: Vec<(String, Duration)> = self
+            .open
+            .iter()
+            .filter_map(|(id, h)| {
+                let wake_in = h.nag_next()?;
+                (wake_in >= KEEP_WARM_MIN_GAP).then(|| (id.clone(), wake_in))
+            })
+            .collect();
+        for (session_id, wake_in) in waiting {
+            let lapse = self.keep_warms.get(&session_id).copied();
+            if lapse.is_some_and(|l| l > now) {
+                continue;
+            }
+            // A session seen for the first time was just refreshed by the turn that armed the wait,
+            // so its first keep goes one lapse from now rather than now.
+            let first_look = lapse.is_none();
+            let Some(gap) = self
+                .open
+                .get(&session_id)
+                .and_then(Harness::keep_warm_check)
+            else {
+                // Nothing to hold for this door. Look again when the wake arrives, not every tick.
+                self.keep_warms
+                    .insert(session_id, now + wake_in.max(KEEP_WARM_MIN_GAP));
+                continue;
+            };
+            if !first_look {
+                // A turn already open refreshes the cache better than a keep does and says so by
+                // refusing the send; this looks again at the next lapse.
+                sent += self
+                    .open
+                    .get_mut(&session_id)
+                    .is_some_and(|h| h.keep_warm_now()) as usize;
+            }
+            self.keep_warms.insert(session_id, now + gap);
+        }
+        self.keep_warms.retain(|id, _| {
+            self.open
+                .get(id)
+                .is_some_and(|h| h.nag_next().is_some_and(|w| w >= KEEP_WARM_MIN_GAP))
+        });
+        sent
     }
 
     /// Ring every session that has held room lines for a whole quiet window, and answer how many.
