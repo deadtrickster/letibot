@@ -388,6 +388,43 @@ fn the_provider_table_is_listed() {
     );
 }
 
+/// R742: the cache keys say what the page did not, and a number out of range is refused by name
+/// rather than moving a keep-warm quietly. An entry that says nothing leaves the transcribed record
+/// in force, and `keep_warm = false` is the door's own word that it is never worth a request.
+#[test]
+fn the_cache_keys_override_the_record_and_a_bad_number_is_refused() {
+    let f = file(
+        "cache",
+        "[provider.kimi-code]\ncache_ttl_s = 3600\ncached_price_per_mille = 50\nkeep_warm = false\n\n\
+         [provider.mysrv]\nprotocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\n\
+         model = \"m\"\nhosting = \"self\"\ncache_ttl_s = 900\n\n\
+         [provider.badttl]\nprotocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\n\
+         model = \"m\"\ncache_ttl_s = 0\n\n\
+         [provider.badratio]\nprotocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\n\
+         model = \"m\"\ncached_price_per_mille = 1200\n",
+    );
+    let r = Registry::read_with(Some(&f), &no_env);
+    assert_eq!(r.cache_ttl_s("kimi-code"), Some(3600));
+    assert_eq!(r.cached_price_per_mille("kimi-code"), Some(50));
+    assert_eq!(r.keep_warm("kimi-code"), Some(false));
+    assert_eq!(r.cache_ttl_s("mysrv"), Some(900));
+    // A door the file says nothing about keeps the page's answer, silence included.
+    assert_eq!(r.cache_ttl_s("deepseek"), None);
+    for (name, key) in [
+        ("badttl", "cache_ttl_s"),
+        ("badratio", "cached_price_per_mille"),
+    ] {
+        let why = r.find(name).unwrap_err();
+        assert!(why.contains(&format!("[provider.{name}] {key}")), "{why}");
+    }
+    // The merged rule is the operator's number over the page's, and it is the number the keep-warm
+    // budget is read from: a twentieth buys twenty keeps per re-prefill.
+    let rule = crate::cache_rules::rule("kimi-code", Some(&f)).expect("kimi-code has a record");
+    assert_eq!(rule.ttl_s, Some(3600));
+    assert_eq!(rule.cached_per_mille, 50);
+    assert_eq!(rule.keep_warm_budget(), Some(20));
+}
+
 /// Quirks are keys: an entry over a built-in changes only what it names, and a bad value is
 /// refused with the file and the key.
 #[test]

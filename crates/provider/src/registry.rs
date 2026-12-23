@@ -72,6 +72,9 @@ const KEYS: &[&str] = &[
     "thinking_off",
     "tail_share",
     "max_concurrent",
+    "cache_ttl_s",
+    "cached_price_per_mille",
+    "keep_warm",
 ];
 
 /// Sampling keys `fixed` may name: the ones a cloud request carries.
@@ -157,6 +160,16 @@ struct Entry {
     /// behaviour — send whenever the round is ready. The busy count is the SERVER's (`/slots`), so
     /// a session on another host holding a seat is counted here too.
     max_concurrent: Option<usize>,
+    /// `cache_ttl_s`: how long the operator says this door holds a prompt-cache entry, in seconds,
+    /// over what [`crate::cache_rules`] transcribed from the door's own page. `None` leaves the
+    /// record's answer (including its silence, which is an answer).
+    cache_ttl_s: Option<u64>,
+    /// `cached_price_per_mille`: what a cached input token costs as a thousandth of an uncached
+    /// one, the operator's word over the page's. `None` leaves the record's.
+    cached_price_per_mille: Option<u64>,
+    /// `keep_warm = true | false`: whether this box sends the background request that holds the
+    /// door's cache open. `None` leaves the door's kind and the arithmetic to decide.
+    keep_warm: Option<bool>,
 }
 
 /// The doors as read once: built-ins first (each changed by its entry, if any), then env doors,
@@ -231,6 +244,9 @@ impl Registry {
                 mid_system,
                 tail_share: kv.and_then(stated_tail_share),
                 max_concurrent: kv.and_then(stated_max_concurrent),
+                cache_ttl_s: kv.and_then(stated_cache_ttl_s),
+                cached_price_per_mille: kv.and_then(stated_cached_price_per_mille),
+                keep_warm: kv.and_then(stated_keep_warm),
             });
         }
         for (name, spec) in env_doors(env) {
@@ -258,6 +274,9 @@ impl Registry {
                 mid_system,
                 tail_share: kv.and_then(stated_tail_share),
                 max_concurrent: kv.and_then(stated_max_concurrent),
+                cache_ttl_s: kv.and_then(stated_cache_ttl_s),
+                cached_price_per_mille: kv.and_then(stated_cached_price_per_mille),
+                keep_warm: kv.and_then(stated_keep_warm),
             });
         }
         for (i, (name, kv)) in sections.iter().enumerate() {
@@ -283,6 +302,9 @@ impl Registry {
                 mid_system: stated_mid_system(kv),
                 tail_share: stated_tail_share(kv),
                 max_concurrent: stated_max_concurrent(kv),
+                cache_ttl_s: stated_cache_ttl_s(kv),
+                cached_price_per_mille: stated_cached_price_per_mille(kv),
+                keep_warm: stated_keep_warm(kv),
             });
         }
         // A running daemon says each new sentence once and moves on with the file it can read; a
@@ -460,6 +482,40 @@ impl Registry {
             })
             .filter(|e| e.door.is_ok())
             .and_then(|e| e.max_concurrent)
+    }
+
+    /// `cache_ttl_s` as this entry stated it: how long the operator says this door holds a cached
+    /// prefix, in seconds. `None` when the file said nothing, which leaves the transcribed record
+    /// in force - and a record that says nothing stays silent.
+    pub fn cache_ttl_s(&self, name: &str) -> Option<u64> {
+        self.stated(name, |e| e.cache_ttl_s)
+    }
+
+    /// `cached_price_per_mille` as this entry stated it: a cached input token's price as a
+    /// thousandth of an uncached one. `None` when the file said nothing.
+    pub fn cached_price_per_mille(&self, name: &str) -> Option<u64> {
+        self.stated(name, |e| e.cached_price_per_mille)
+    }
+
+    /// `keep_warm` as this entry stated it: whether this box may send the background request that
+    /// holds this door's cache open. `None` when the file said nothing, which leaves the door's
+    /// kind and [`crate::cache_rules::CacheRule::keep_warm_is_cheaper`] to decide.
+    pub fn keep_warm(&self, name: &str) -> Option<bool> {
+        self.stated(name, |e| e.keep_warm)
+    }
+
+    /// What the entry for `name` states through `f`: the lookup every one of these keys uses - the
+    /// entry whose name or alias matches, and only a door that built cleanly.
+    fn stated<T>(&self, name: &str, f: impl Fn(&Entry) -> Option<T>) -> Option<T> {
+        let want = name.trim();
+        self.entries
+            .iter()
+            .find(|e| {
+                e.name.eq_ignore_ascii_case(want)
+                    || e.aliases.iter().any(|a| a.eq_ignore_ascii_case(want))
+            })
+            .filter(|e| e.door.is_ok())
+            .and_then(f)
     }
 
     /// Every door that can be used, in listing order.
@@ -679,6 +735,28 @@ fn stated_mid_system(kv: &BTreeMap<String, String>) -> Option<crate::mid_system:
         .and_then(|v| crate::mid_system::MidSystem::parse(v))
 }
 
+/// `cache_ttl_s` on this entry, in seconds, when [`build`] accepted the number.
+fn stated_cache_ttl_s(kv: &BTreeMap<String, String>) -> Option<u64> {
+    kv.get("cache_ttl_s")
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|n| *n > 0)
+}
+
+/// `cached_price_per_mille` on this entry, when [`build`] accepted the number.
+fn stated_cached_price_per_mille(kv: &BTreeMap<String, String>) -> Option<u64> {
+    kv.get("cached_price_per_mille")
+        .and_then(|v| v.trim().parse::<u64>().ok())
+}
+
+/// `keep_warm` on this entry, when it said `true` or `false`.
+fn stated_keep_warm(kv: &BTreeMap<String, String>) -> Option<bool> {
+    match kv.get("keep_warm").map(|v| v.trim()) {
+        Some("true") => Some(true),
+        Some("false") => Some(false),
+        _ => None,
+    }
+}
+
 /// One `[provider.<name>]` entry over `base` (a built-in or env door), or a door of its own.
 ///
 /// A key this build does not read is refused by name under `Reading::Check` and pushed to
@@ -822,6 +900,36 @@ fn build(
                 ));
             }
         }
+    }
+    // R742: these override a transcribed page, so a value out of range is refused by name rather
+    // than quietly moving a keep-warm. A week is longer than any span a door publishes; past that
+    // the key is a mistake, and a mistake here spends real requests on a schedule nobody meant.
+    if let Some(n) = kv.get("cache_ttl_s") {
+        match n.trim().parse::<u64>() {
+            Ok(n) if (1..=604_800).contains(&n) => {}
+            _ => {
+                return Err(at(
+                    "cache_ttl_s",
+                    format!("`{n}` is not a span of seconds between 1 and a week"),
+                ));
+            }
+        }
+    }
+    // A cached token at the uncached price is not a cache; a thousandth above 1000 is a mistake.
+    if let Some(n) = kv.get("cached_price_per_mille") {
+        match n.trim().parse::<u64>() {
+            Ok(n) if n <= 1000 => {}
+            _ => {
+                return Err(at(
+                    "cached_price_per_mille",
+                    format!("`{n}` is not a thousandth of the uncached price (0 to 1000)"),
+                ));
+            }
+        }
+    }
+    match kv.get("keep_warm").map(|w| w.trim()) {
+        None | Some("true") | Some("false") => {}
+        Some(w) => return Err(at("keep_warm", format!("`{w}` is not `true` or `false`"))),
     }
     // `mid_system` says whether a system message after the first may go as a `system` turn. Both
     // halves are refused by name: a word this build does not know, and `native` on a wire that has

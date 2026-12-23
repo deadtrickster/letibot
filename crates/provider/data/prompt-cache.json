@@ -1,0 +1,65 @@
+{
+  "note": "Prompt-cache rules, transcribed from each door's own published page on the fetched_at date below. Nothing here is remembered from a model or written down from code. A door with no record is `CacheRule::Unknown` and is never keep-warmed, and a record that cannot be read is `CacheRule::Refused` with the reason, rather than a guessed default. `ttl_s` is how long the door holds a cached prefix after the last request that touched it, in seconds, and it is null when the door says nothing: a door that says nothing is not assumed to hold a cache for an hour. `cached_per_mille` is what a cached input token costs as a thousandth of an uncached one, and `write_per_mille` what writing the prefix costs, both as the source publishes them (a door that bills no separate write says 1000). `refreshes_on_hit` is whether a request that HITS the cache restarts its clock, which is the whole basis of a keep-warm, and it is null when the source does not say. `self_hosted` marks a meter the operator runs, where the probe answers warmth and no page does. `also` names the other doors the SAME meter is reached by (one price, two protocols or two hosts), so two doors cannot drift apart.",
+  "doors": {
+    "kimi-code": {
+      "also": ["kimi-code-global", "kimi-coding"],
+      "source": "https://platform.moonshot.ai/docs/pricing",
+      "fetched_at": "2026-12-23",
+      "ttl_s": 300,
+      "ttl_tiers_s": [300, 3600],
+      "cached_per_mille": 100,
+      "write_per_mille": 1000,
+      "refreshes_on_hit": true,
+      "self_hosted": false,
+      "says": "For K3 series models, cache writes are billed separately by TTL (5min / 1h); cached input is billed at the cache-hit price only, with no additional cache write charge. kimi-k3.1-pro: Input $2.00 / MTok, Cached Input $0.20 / MTok, 5m writes $2.00 / MTok, 1h writes $4.00 / MTok. Note: The Kimi API automatically enables context caching billing for repeated request prefixes, with a default TTL (time-to-live) of 5m. Cached Input: Cached input is billed at this rate; each hit automatically refreshes the cache entry's TTL (time-to-live).",
+      "except": "These are the Open Platform's per-token rates for the model. The Kimi Code plan hosts (`api.kimi.ai/coding`, `api.kimi.com/coding`) publish no per-token rate of their own, so on a plan door the same ratio is what a cached token costs against a re-prefilled one in quota, not in dollars."
+    },
+    "deepseek": {
+      "also": ["deepseek-anthropic"],
+      "source": "https://api-docs.deepseek.com/quick_start/pricing",
+      "fetched_at": "2026-12-23",
+      "ttl_s": null,
+      "cached_per_mille": 20,
+      "write_per_mille": 1000,
+      "refreshes_on_hit": null,
+      "self_hosted": false,
+      "says": "1M INPUT TOKENS (CACHE HIT) OFF-PEAK $0.003 PEAK $0.006; 1M INPUT TOKENS (CACHE MISS) OFF-PEAK $0.15 PEAK $0.3 (deepseek-flash). The page states no time a cache entry is held for.",
+      "except": "The page publishes no TTL and no rule for when an entry is evicted, so this record carries none and a keep-warm cannot be timed against it."
+    },
+    "glm": {
+      "source": "https://docs.z.ai/guides/overview/pricing",
+      "fetched_at": "2026-12-23",
+      "ttl_s": null,
+      "cached_per_mille": 200,
+      "write_per_mille": 1000,
+      "refreshes_on_hit": null,
+      "self_hosted": false,
+      "says": "Prices per 1M tokens. GLM-5.3-Flash: Input $0.15, Cached Input $0.03, Cached Input Storage Limited-time Free, Output $0.50. Context caching: Automatic Cache Recognition: Implicit caching that intelligently identifies repeated context content without manual configuration.",
+      "except": "No TTL is published for the implicit cache, and the page gives no eviction rule, so this record carries none."
+    },
+    "glm-coding": {
+      "also": ["glm-coding-cn", "glm-anthropic"],
+      "source": "https://docs.z.ai/guides/overview/pricing",
+      "fetched_at": "2026-12-23",
+      "ttl_s": null,
+      "cached_per_mille": 186,
+      "write_per_mille": 1000,
+      "refreshes_on_hit": null,
+      "self_hosted": false,
+      "says": "Prices per 1M tokens. GLM-5.3: Input $1.4, Cached Input $0.26, Cached Input Storage Limited-time Free, Output $4.4.",
+      "except": "The ratio is $0.26 against $1.4 rounded to the thousandth (185.7). No TTL is published, so this record carries none."
+    },
+    "anthropic": {
+      "source": "https://docs.claude.com/en/docs/about-claude/pricing",
+      "fetched_at": "2026-12-23",
+      "ttl_s": 300,
+      "ttl_tiers_s": [300, 3600],
+      "cached_per_mille": 50,
+      "write_per_mille": 1250,
+      "refreshes_on_hit": true,
+      "self_hosted": false,
+      "says": "Cache operation / Multiplier / Duration: 5-minute cache write 1.25x base input price, Cache valid for 5 minutes; 1-hour cache write 2x base input price, Cache valid for 1 hour; Cache read (hit) 0.025x to 0.1x base input price, Same duration as the preceding write. Claude Opus 5.5: Input $5 / MTok, 5m writes $6.25 / MTok, 1h writes $10 / MTok, Hits and refreshes $0.20 / MTok. The 5-minute cache saves money after one read, and the 1-hour cache after two.",
+      "except": "The hit multiplier is per model (0.025x on Fable and Mythos 5.2/5.1, 0.05x on Opus 5.6/5.5 and Sonnet 5.6/5.5, 0.1x on the rest); 50 here is the door's own model, `claude-opus-5-5`. A refresh is billed at the hit rate, which the page's column names `Hits and refreshes`."
+    }
+  }
+}

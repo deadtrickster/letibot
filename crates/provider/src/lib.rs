@@ -6,6 +6,7 @@ pub mod agent;
 pub mod anthropic;
 pub(crate) mod beat;
 pub mod budget;
+pub mod cache_rules;
 pub mod catalogue;
 pub mod doors;
 pub mod effort;
