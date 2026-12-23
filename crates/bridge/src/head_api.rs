@@ -215,6 +215,7 @@ pub use letibot_wire::fence::DELIVERY as DELIVERY_FENCE;
 /// The box's rooms, for a chat (P20): the list, and the one stream that is not a room's own path.
 pub const PATH_ROOMS: &str = "/v1/rooms";
 pub const PATH_ROOMS_EVENTS: &str = "/v1/rooms/events";
+pub const PATH_ROOMS_WHO: &str = "/v1/rooms/who";
 /// R734: the seats routes - the list, each seat's board and DM thread, and the live stream.
 pub const PATH_SEATS: &str = "/v1/seats";
 pub const PATH_SEATS_EVENTS: &str = "/v1/seats/events";
@@ -3214,6 +3215,12 @@ fn handle(stream: &mut TcpStream, server: &Server) {
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
+    if path == PATH_ROOMS_WHO {
+        return match req.method.as_str() {
+            "GET" => rooms_who_route(stream, server),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
+    }
     if let Some(room) = room_path(path) {
         return match req.method.as_str() {
             "GET" => rooms_read_route(stream, server, &room, &req.path),
@@ -3393,7 +3400,7 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         ("POST", PATH_SESSIONS) => sessions_start_route(stream, server, &label, &req.body),
         ("GET", PATH_HOSTS) => hosts_route(stream),
         ("GET", PATH_FOLDERS) => folders_route(stream, server),
-        ("GET", PATH_ROOMS) => rooms_list_route(stream, server),
+        ("GET", PATH_ROOMS) => rooms_list_route(stream, server, &req.path),
         ("GET", PATH_SEATS) => seats::list_route(stream, server, &req.path),
         ("GET", PATH_CARDS) => cards_route(stream, server, &req.path),
         ("POST", PATH_CARDS_ANSWER) => cards_answer_route(stream, server, &label, &req.body),
@@ -3951,11 +3958,30 @@ fn panel_rows(
         .collect())
 }
 
-/// `GET /v1/rooms` (owner-only): every room the operator may read, with the four numbers a
-/// sidebar draws. `dm` is not on the list — it is read by name, as the room itself lists rooms.
-fn rooms_list_route(stream: &mut TcpStream, server: &Server) {
-    match server.rooms.list() {
+/// `GET /v1/rooms?read=<room>:<seq>,…` (owner-only): every room the operator may read, with what
+/// a sidebar draws. `dm` is not on the list — it is read by name, as the room itself lists rooms.
+fn rooms_list_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
+    match server.rooms.list(&list_read_marks(path_and_query)) {
         Ok(rows) => reply::json(stream, 200, None, &rows),
+        Err(why) => room_error(stream, &why),
+    }
+}
+
+/// The `read` marks of a list request. Each room is percent-encoded inside the value, because a
+/// project room's id holds a `/`, so it is decoded again after the pairs are split.
+fn list_read_marks(path_and_query: &str) -> Vec<(String, u64)> {
+    query_param(path_and_query, "read")
+        .map(|v| rooms::read_marks(&v))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(room, seq)| (decode_segment(&room).trim().to_string(), seq))
+        .collect()
+}
+
+/// `GET /v1/rooms/who` (owner-only): the live seats a person can message, one row each.
+fn rooms_who_route(stream: &mut TcpStream, server: &Server) {
+    match server.rooms.who() {
+        Ok(v) => reply::json(stream, 200, None, &v),
         Err(why) => room_error(stream, &why),
     }
 }
@@ -9687,6 +9713,19 @@ mod tests {
     /// A board card's `seat` reads the way `room_who` prints the seat - its nick at its box - and
     /// the title, the fence and the fallback agree; the raw id stays in `seat_id`. The room is asked
     /// once per seat however many cards name it, and without a roster the id is drawn short at its box.
+    #[test]
+    fn list_read_marks_decode_each_room_after_the_pairs_are_split() {
+        assert_eq!(
+            list_read_marks("/v1/rooms?read=host%3A12%2Cproject%252Fabc%3A40"),
+            vec![("host".to_string(), 12), ("project/abc".to_string(), 40)]
+        );
+        assert_eq!(
+            list_read_marks("/v1/rooms?read=host:3,project/abc:4"),
+            vec![("host".to_string(), 3), ("project/abc".to_string(), 4)]
+        );
+        assert!(list_read_marks("/v1/rooms").is_empty());
+    }
+
     #[test]
     fn a_board_cards_seat_is_what_the_room_calls_it_and_the_id_drawn_short_without_one() {
         const SEAT: &str = "box1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab";

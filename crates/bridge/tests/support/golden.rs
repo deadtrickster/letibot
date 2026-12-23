@@ -97,6 +97,7 @@ pub fn normalise(text: &str, v: &Volatile) -> String {
     });
     s = map_json_string(&s, "message", mask_row_ids);
     s = mask_runs(&s, "\"ts\":", |c| c.is_ascii_digit(), TS);
+    s = mask_runs(&s, "\"last_ts\":", |c| c.is_ascii_digit(), TS);
     s = mask_runs(&s, "\"chatcmpl-", |c| c.is_ascii_hexdigit(), ID);
     s = mask_runs(&s, "\"created\":", |c| c.is_ascii_digit(), CREATED);
     // A row's creation time, compact (the body as sent) and pretty (a fixture a person reads).

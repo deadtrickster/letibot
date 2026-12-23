@@ -15,14 +15,18 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use letibot_room::chat::Presence;
 use letibot_room::client::Client;
 use letibot_room::{
-    Event, Message, OPERATOR, Refused, Request, Response, RoomInfo, SayKind, Seat, Speaker,
+    Event, Message, OPERATOR, Refused, Request, Response, RoomInfo, SayKind, Seat, SeatId, Speaker,
 };
 use serde_json::{Value, json};
 
 /// How long an events stream waits for a message before it says it is still there.
 pub const KEEPALIVE: Duration = Duration::from_secs(15);
+
+/// The most a room's `unread_since_read` counts: past this a badge reads "99+" anyway.
+pub const UNREAD_CAP: u32 = 100;
 
 /// The words a body may name as a `kind`, and the one refusal for anything else. The room's own
 /// list: a word this build does not know is refused here rather than sent as a frame to read.
@@ -107,13 +111,58 @@ impl Rooms {
         &self.inner.socket
     }
 
-    /// The rooms this seat may read, with what is unread in each.
-    pub fn list(&self) -> Result<Value, RoomError> {
-        match self.ask(&Request::Rooms)? {
-            Response::Rooms { rows } => Ok(json!({
-                "rooms": rows.iter().map(room_row).collect::<Vec<Value>>()
+    /// The rooms this seat may read, with what is unread in each. `marks` are the reader's own
+    /// last-read seqs by room: the operator cursor is one for every room, so a chat keeps its own.
+    pub fn list(&self, marks: &[(String, u64)]) -> Result<Value, RoomError> {
+        let rows = match self.ask(&Request::Rooms)? {
+            Response::Rooms { rows } => rows,
+            other => return Err(wrong_answer("the room list", &other)),
+        };
+        let mut out = Vec::with_capacity(rows.len());
+        for info in &rows {
+            let mut row = room_row(info);
+            let newest = self.history(&info.id, 0, Some(1))?;
+            row["last_ts"] = json!(newest.last().map(|m| m.ts).unwrap_or(0));
+            if let Some((_, mark)) = marks.iter().find(|(room, _)| *room == info.id) {
+                let after = self.history(&info.id, *mark, Some(UNREAD_CAP))?;
+                let unread = after
+                    .iter()
+                    .filter(|m| m.seq > *mark && m.author != OPERATOR)
+                    .count();
+                row["unread_since_read"] = json!(unread);
+            }
+            out.push(row);
+        }
+        Ok(json!({ "rooms": out }))
+    }
+
+    /// The live seats on every linked box, as the room's `who` prints them (`name` is `name@box`).
+    pub fn who(&self) -> Result<Value, RoomError> {
+        match self.ask(&Request::Who { all: false })? {
+            Response::Who { rows, you } => Ok(json!({
+                "you": you,
+                "seats": rows.iter().map(seat_row).collect::<Vec<Value>>(),
             })),
-            other => Err(wrong_answer("the room list", &other)),
+            other => Err(wrong_answer("who", &other)),
+        }
+    }
+
+    fn history(
+        &self,
+        room: &str,
+        since: u64,
+        last: Option<u32>,
+    ) -> Result<Vec<Message>, RoomError> {
+        let request = Request::Read {
+            room: room.to_string(),
+            since,
+            last,
+            thread: None,
+            before: None,
+        };
+        match self.ask(&request)? {
+            Response::History(history) => Ok(history.rows),
+            other => Err(wrong_answer("the room's messages", &other)),
         }
     }
 
@@ -224,7 +273,7 @@ impl Rooms {
     }
 
     /// R734: the coordinator's discovery read, every seat across the boxes it knows.
-    pub fn who(&self, all: bool) -> Result<Value, RoomError> {
+    pub fn who_rows(&self, all: bool) -> Result<Value, RoomError> {
         match self.ask(&Request::Who { all })? {
             Response::Who { rows, you } => Ok(json!({ "rows": rows, "you": you })),
             other => Err(wrong_answer("the who list", &other)),
@@ -343,15 +392,54 @@ fn seat_event(message: &Message) -> Option<Value> {
     }))
 }
 
-/// One room, as the chat reads it. The room's own `kind` and `label` are left out: a sidebar that
-/// wants them asks the room, and this list is the four numbers a badge is drawn from.
+/// One room, as the chat reads it: the four numbers a badge is drawn from, and the names a person
+/// knows the room by.
 fn room_row(room: &RoomInfo) -> Value {
-    json!({
+    let mut row = json!({
         "room": room.id,
         "members": room.members,
         "last_seq": room.last_seq,
         "unread": room.unread,
+        "kind": room.kind,
+        "project": room.project,
+        "label": room.label,
+    });
+    if let Some(at) = room.archived_ms {
+        row["archived_ms"] = json!(at);
+    }
+    row
+}
+
+/// One seat of `who`, with its box split out so a chat can group by it.
+fn seat_row(seat: &Presence) -> Value {
+    let host = SeatId::parse(&seat.seat_id)
+        .map(|id| id.host().to_string())
+        .unwrap_or_default();
+    json!({
+        "name": seat.name,
+        "id": seat.id,
+        "seat_id": seat.seat_id,
+        "kind": seat.kind,
+        "connected": seat.connected,
+        "project": seat.project,
+        "label": seat.label,
+        "doing": seat.doing,
+        "box": host,
     })
+}
+
+/// Parse `read=<room>:<seq>,…` into marks. A pair that does not parse is skipped, never refused:
+/// a stale mark must not cost the reader its room list.
+pub fn read_marks(value: &str) -> Vec<(String, u64)> {
+    value
+        .split(',')
+        .filter_map(|pair| {
+            let (room, seq) = pair.rsplit_once(':')?;
+            let room = room.trim();
+            let seq = seq.trim().parse::<u64>().ok()?;
+            (!room.is_empty()).then(|| (room.to_string(), seq))
+        })
+        .collect()
 }
 
 /// One message, as the chat reads it: the seven facts a line is drawn from.
@@ -401,6 +489,19 @@ mod tests {
             assert!(why.contains("`fyi`"), "the list of what fits: {why}");
             assert!(why.contains("nothing was sent"), "{why}");
         }
+    }
+
+    #[test]
+    fn read_marks_split_on_the_last_colon_and_skip_what_does_not_parse() {
+        assert_eq!(
+            read_marks("host:12,project/abc:40, dm : 3,bad,x:y,:4"),
+            vec![
+                ("host".to_string(), 12),
+                ("project/abc".to_string(), 40),
+                ("dm".to_string(), 3),
+            ]
+        );
+        assert!(read_marks("").is_empty());
     }
 
     #[test]

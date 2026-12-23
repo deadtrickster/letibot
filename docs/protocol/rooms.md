@@ -28,18 +28,34 @@ Consequences, all of them IS:
 
 ## Routes
 
-IS. All four are behind the owner gate (`head_api.rs:2989-3008`), and all four answer for the **box**,
+IS. All five are behind the owner gate (`head_api.rs:2989-3008`), and all four answer for the **box**,
 not for one session (`docs/remote-control.md:657-660`).
 
 | route | answers | golden |
 |---|---|---|
-| `GET /v1/rooms` | `{"rooms":[{"room","members","last_seq","unread"}]}`; `dm` is not on the list, it is read by name | `rooms-list.json` (`head_api.rs:3128`, `room_row` `rooms.rs:261-268`) |
+| `GET /v1/rooms?read=<room>:<seq>,…` | `{"rooms":[{"room","members","last_seq","unread","kind","project","label","last_ts","archived_ms"?,"unread_since_read"?}]}`; `dm` is not on the list, it is read by name | `rooms-list.json` (`rooms_list_route`, `Rooms::list`, `room_row`) |
+| `GET /v1/rooms/who` | `{"you","seats":[{"name","id","seat_id","kind","connected","project","label","doing","box"}]}`, the room's `who` | `Rooms::who`, `seat_row` |
 | `GET /v1/rooms/{room}/messages?since=&last=&thread=` | `{"messages":[…],"last_seq"}`, oldest first | `rooms-read.json` (`head_api.rs:3021`, `rooms.rs:115-141`) |
 | `POST /v1/rooms/{room}/messages` `{"text","to"?,"thread"?,"kind"?}` | `201 {"seq":<the line's seq>}` | `rooms-post-201.json` (`head_api.rs:3022`, `rooms.rs:144-174`) |
 | `GET /v1/rooms/events` | an SSE stream, one `message` event per line said in the operator's rooms, `data` being one row of the shape above, keepalive every 15 s | `head_api.rs:3784-3787` |
 
-The four keys of a room row are exactly what a badge is drawn from; the room's own `kind` and `label`
-are left out on purpose (`rooms.rs:259-260`).
+A room row carries the badge numbers and the names a person knows the room by: `kind` (`host` or
+`project`), `project` (the key, empty for `host`), `label` (the project's folder name, empty for
+`host`), and `last_ts`, the `ts` of the newest line (0 when empty). `archived_ms` is present only on
+an archived room.
+
+`unread` is the operator principal's cursor, one cursor for every room. A chat that wants a count
+per room since it last read that room sends its own marks: `read=<room>:<seq>` pairs, comma
+separated, each split on its last `:`. Every room a mark names gets `unread_since_read`, the lines
+after that `seq` not said by `operator`, capped at 100. A pair that does not parse is skipped.
+
+A `who` row's `name` is already the printed `name@box` handle, which is what `to` takes; `box` is
+the host half of `seat_id`, empty when the seat has none.
+
+### DMs
+
+IS. A dm is a post to `dm` with `to`: `POST /v1/rooms/dm/messages {"text","to":"<seat>"}`. The
+seat reads it in its own `dm`, and `GET /v1/rooms/dm/messages` reads it back with `to` set.
 
 A message row is the seven facts a line is drawn from (`rooms.rs:270-281`):
 
@@ -111,7 +127,7 @@ has no `text`, is `400 invalid_request` before the room is asked anything (`head
 ## L2 underneath, in brief
 
 IS, and only as far as head-api exposes it. Frames are one line of JSON, `Request` and `Response`
-tagged by `type` (`docs/room.md:515-520`). The requests head-api uses are `rooms`,
+tagged by `type` (`docs/room.md:515-520`). The requests head-api uses are `rooms`, `who`,
 `read {room, since, last, thread, before}` and `say {id, room, text, to, thread, refs, attachments,
 kind}` (`rooms.rs:105-174`); `id` is `head-api-<n>`, one per post, so a frame the room replays is
 recognisable (`rooms.rs:150-155`). A repeated `(author, id)` inside a window of 256 requests returns
@@ -143,6 +159,5 @@ so it dials the coordinator directly (`rooms.rs:4-8`).
    (`docs/room.md:744-746`, `docs/room.md:805-818`); head-api sends `refs: []` and
    `attachments: []` (`rooms.rs:157-162`). PROPOSED: a media upload route that mints a blob id, and
    `refs` on the post body, so a phone app can say a line with a picture in it.
-4. **`who` and `roster`.** The room has a discovery frame (`Request::Who`, room protocol 17,
-   `docs/room.md:972-974`) and a `roster {room}` (`docs/room.md:751`). Neither is exposed. A chat UI
-   cannot show who is in a room, which is the first thing one needs.
+4. **`roster`.** `who` is exposed as `GET /v1/rooms/who` (IS, above). A room's own
+   `roster {room}` (`docs/room.md:751`) is not, so a chat cannot yet show who is in one room.

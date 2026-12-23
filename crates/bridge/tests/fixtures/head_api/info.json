@@ -46,6 +46,7 @@
     "rooms.read",
     "rooms.say",
     "rooms.events",
+    "rooms.who",
     "seats.list",
     "seats.todos",
     "seats.messages",

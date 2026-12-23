@@ -1,2 +1,2 @@
 HTTP/1.1 200
-{"rooms":[{"room":"host","members":1,"last_seq":1,"unread":0}]}
+{"rooms":[{"room":"host","members":1,"last_seq":1,"unread":0,"kind":"host","project":"","label":"","last_ts":<ts>}]}

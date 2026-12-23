@@ -90,7 +90,9 @@ Rules the set pins:
   `notice`, `priority`), and `stopped` for a session the store holds and no daemon answers with;
   `modes` lists the three points a chat has words for and says where this session stands.
 - The box's rooms are owner-only too, and they answer for the BOX rather than a session: `GET
-  /v1/rooms` lists `{"room","members","last_seq","unread"}` rows, `GET /v1/rooms/{room}/messages`
+  /v1/rooms` lists `{"room","members","last_seq","unread","kind","project","label","last_ts"}` rows
+  (`archived_ms` when archived, `unread_since_read` for each room a `read=<room>:<seq>,…` mark
+  names), `GET /v1/rooms/who` lists the live seats as `{"you","seats":[…]}`, `GET /v1/rooms/{room}/messages`
   answers `{"messages":[…],"last_seq"}` with each row `{"seq","ts","author","kind","to","thread",
   "text"}` (`kind` is the AUTHOR's seat), and `POST /v1/rooms/{room}/messages` says the line **as
   the operator** - `author` and `kind` are `operator`, whatever the body says - answering `201

@@ -315,7 +315,7 @@ fn live_sessions(server: &Server, boards: &Boards) -> HashSet<String> {
 /// its open board rows and when it was last active. Subagents are added only with `?all=1`.
 pub fn list_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
     let all = query_flag(path_and_query, "all");
-    let who = match server.rooms.who(true) {
+    let who = match server.rooms.who_rows(true) {
         Ok(v) => v,
         Err(why) => return room_error(stream, &why),
     };
@@ -350,7 +350,7 @@ pub fn list_route(stream: &mut TcpStream, server: &Server, path_and_query: &str)
 
 /// The coordinator's row for `id`, by seat id, principal id or printed handle.
 fn find_seat(server: &Server, id: &str) -> Result<Option<Value>, rooms::RoomError> {
-    let who = server.rooms.who(true)?;
+    let who = server.rooms.who_rows(true)?;
     let host = seat_host();
     for row in who["rows"].as_array().into_iter().flatten() {
         let canonical = canonical_id(row);

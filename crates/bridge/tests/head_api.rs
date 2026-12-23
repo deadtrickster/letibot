@@ -7408,6 +7408,26 @@ fn seat_says(who: &letibot_room::client::Client, room: &str, text: &str) -> u64 
     }
 }
 
+/// One line said by a session under its own frame id: the room drops a repeated `(author, id)`.
+fn seat_says_n(who: &letibot_room::client::Client, room: &str, text: &str, n: usize) -> u64 {
+    match who
+        .request(&letibot_room::Request::Say {
+            id: format!("w-n-{n}"),
+            room: room.into(),
+            text: text.into(),
+            to: None,
+            thread: None,
+            refs: Vec::new(),
+            attachments: Vec::new(),
+            kind: letibot_room::SayKind::Announce,
+        })
+        .expect("the line lands")
+    {
+        letibot_room::Response::Said { message, .. } => message.seq,
+        other => panic!("the seat was refused: {other:?}"),
+    }
+}
+
 /// Every JSON body on an events stream, in the order they came.
 fn sse_events(body: &str) -> Vec<Value> {
     body.lines()
@@ -7433,8 +7453,25 @@ fn the_room_routes_list_read_and_say_as_the_operator() {
     let v: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(
         v["rooms"],
-        json!([{"room": "host", "members": 1, "last_seq": seq, "unread": 0}]),
+        json!([{
+            "room": "host",
+            "members": 1,
+            "last_seq": seq,
+            "unread": 0,
+            "kind": "host",
+            "project": "",
+            "label": "",
+            "last_ts": v["rooms"][0]["last_ts"],
+        }]),
         "{body}"
+    );
+    assert!(
+        v["rooms"][0]["last_ts"].as_u64().unwrap_or(0) > 0,
+        "the newest line's time: {body}"
+    );
+    assert!(
+        v["rooms"][0].get("unread_since_read").is_none(),
+        "no mark, no count: {body}"
     );
     assert_golden(
         "rooms-list.json",
@@ -7635,6 +7672,141 @@ fn the_events_stream_delivers_what_the_rooms_say() {
 }
 
 #[test]
+fn a_rooms_read_mark_counts_what_others_said_after_it_and_caps_at_a_hundred() {
+    let _env = lock_env();
+    let world = World::start("rmmark", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rmmark");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let writer = seat(&room.socket(), "s-writer");
+    let mark = seat_says_n(&writer, "host", "read up to here", 0);
+    seat_says_n(&writer, "host", "one", 1);
+    seat_says_n(&writer, "host", "two", 2);
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/rooms/host/messages",
+        Some(TOKEN_A),
+        Some(r#"{"text":"the operator's own line is not unread"}"#),
+    );
+    assert_eq!(status, 201, "{body}");
+
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/rooms?read=host:{mark}"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["rooms"][0]["unread_since_read"], 2, "{body}");
+
+    // A mark that does not parse is skipped, never a refused list.
+    let (status, body) = call(addr, "GET", "/v1/rooms?read=host:x,:3", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert!(v["rooms"][0].get("unread_since_read").is_none(), "{body}");
+
+    // A seat's post budget is 10 a window, so the hundred lines come from a dozen seats.
+    let others: Vec<_> = (0..12)
+        .map(|i| seat(&room.socket(), &format!("s-many-{i}")))
+        .collect();
+    for n in 0..108 {
+        seat_says_n(&others[n / 9], "host", &format!("line {n}"), n);
+    }
+    let (_, body) = call(addr, "GET", "/v1/rooms?read=host%3A0", Some(TOKEN_A), None);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["rooms"][0]["unread_since_read"], 100, "{body}");
+}
+
+#[test]
+fn who_lists_the_live_seats_with_their_box() {
+    let _env = lock_env();
+    let world = World::start("rmwho", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rmwho");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let seat_a = seat(&room.socket(), "s-alex");
+
+    let (status, body) = call(addr, "GET", "/v1/rooms/who", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert!(v["you"].is_string(), "{body}");
+    let seats = v["seats"].as_array().expect("seats");
+    let alex = seats
+        .iter()
+        .find(|s| s["id"] == "s-alex")
+        .unwrap_or_else(|| panic!("the live seat is listed: {body}"));
+    for key in [
+        "name", "seat_id", "kind", "project", "label", "doing", "box",
+    ] {
+        assert!(alex.get(key).is_some(), "{key}: {body}");
+    }
+    assert_eq!(alex["connected"], true, "{body}");
+    assert!(
+        alex["name"].as_str().unwrap_or("").starts_with("s-alex"),
+        "{body}"
+    );
+    drop(seat_a);
+
+    let (status, _) = call(addr, "POST", "/v1/rooms/who", Some(TOKEN_A), Some("{}"));
+    assert_eq!(status, 405);
+    let (status, body) = call(addr, "GET", "/v1/rooms/who", Some(TOKEN_B), None);
+    assert_eq!(status, 403, "{body}");
+}
+
+#[test]
+fn a_dm_said_through_the_api_reaches_the_seat_and_reads_back() {
+    let _env = lock_env();
+    let world = World::start("rmdm", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rmdm");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let sam = seat(&room.socket(), "s-sam");
+
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/rooms/dm/messages",
+        Some(TOKEN_A),
+        Some(r#"{"text":"a word for sam","to":"s-sam"}"#),
+    );
+    assert_eq!(status, 201, "{body}");
+
+    let read = sam
+        .request(&letibot_room::Request::Read {
+            room: "dm".into(),
+            since: 0,
+            last: None,
+            thread: None,
+            before: None,
+        })
+        .expect("the seat reads its dms");
+    match read {
+        letibot_room::Response::History(h) => assert!(
+            h.rows
+                .iter()
+                .any(|m| m.text == "a word for sam" && m.author == "operator"),
+            "{h:?}"
+        ),
+        other => panic!("the seat's dm read: {other:?}"),
+    }
+
+    let (status, body) = call(addr, "GET", "/v1/rooms/dm/messages", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let line = v["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["text"] == "a word for sam")
+        .unwrap_or_else(|| panic!("the operator reads its own dm back: {body}"));
+    // The room resolves `to` to the printed handle, `name@box`.
+    assert!(
+        line["to"].as_str().unwrap_or("").starts_with("s-sam@"),
+        "{body}"
+    );
+}
+
+#[test]
 fn the_room_routes_are_owner_only() {
     let _env = lock_env();
     let world = World::start("rmown", vec![Script::Text("ok".into())]);
@@ -7645,6 +7817,7 @@ fn the_room_routes_are_owner_only() {
         ("GET", "/v1/rooms/host/messages", None),
         ("POST", "/v1/rooms/host/messages", Some(r#"{"text":"hi"}"#)),
         ("GET", "/v1/rooms/events", None),
+        ("GET", "/v1/rooms/who", None),
     ] {
         let (status, body) = call(addr, method, path, Some(TOKEN_B), body);
         assert_eq!(status, 403, "{method} {path}: {body}");
