@@ -126,6 +126,8 @@ pub struct Activity {
     /// The daemon running this pass is inside its [`START_GRACE_MS`]: the owner it is opening may
     /// not have renewed its lease yet.
     pub starting: bool,
+    /// A person drives it from a chat (`/remote-control` on): it is theirs to end, like a session.
+    pub remote_control: bool,
 }
 
 impl Activity {
@@ -145,6 +147,9 @@ impl Activity {
 /// operator's own conversation is theirs to end.
 pub fn close_due(o: &OwnerRow, a: &Activity, now_ms: i64) -> Option<String> {
     if o.state != OwnerState::Live || o.held(now_ms) {
+        return None;
+    }
+    if a.remote_control {
         return None;
     }
     if let Some(parent) = &o.parent_id
@@ -383,6 +388,7 @@ pub fn activity(store: &Store, o: &OwnerRow, places: &Places) -> Activity {
         }),
         served_by: served_elsewhere(o, places),
         starting: false,
+        remote_control: store.remote_control(&o.id).unwrap_or(false),
     }
 }
 

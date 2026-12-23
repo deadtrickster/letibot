@@ -123,6 +123,7 @@ fn activity(busy: bool) -> Activity {
         kept: false,
         served_by: None,
         starting: false,
+        remote_control: false,
     }
 }
 
@@ -972,4 +973,18 @@ fn stop_saw_the_marker(name: &str, keep_jobs: bool) -> bool {
         "a marker the daemon left would keep a later plain stop's jobs"
     );
     seen.exists()
+}
+
+/// A session a person drives from a chat is never closed by the hard TTL or idleness, however
+/// old: a reboot leaves its owner row live with the old clock, and the wake must stick.
+#[test]
+fn a_remote_controlled_session_is_never_closed_automatically() {
+    let old = package("s-rc", 0, 60 * 60 * 1000);
+    let a = Activity {
+        remote_control: true,
+        ..activity(false)
+    };
+    let week = 7 * 24 * 60 * 60 * 1000;
+    assert_eq!(close_due(&old, &a, week), None);
+    assert!(close_due(&old, &activity(false), week).is_some());
 }
