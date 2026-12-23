@@ -3020,10 +3020,13 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
 }
 
 fn handle(stream: &mut TcpStream, server: &Server) {
+    // R734: every non-2xx answer the reply wrapper writes logs one line naming this request.
+    let log = reply::RequestScope::enter();
     let req = match crate::browser::http::read_request(stream, MAX_BODY) {
         Ok(r) => r,
         Err(r) => return openai_error(stream, r.status, &r.why),
     };
+    log.set(&req.method, &req.path);
     let path = req.path.split('?').next().unwrap_or("");
     // Pairing's two doors first: the client half needs no bearer (its device secret is the
     // credential), the operator half needs the operator secret, and neither is the token file's.

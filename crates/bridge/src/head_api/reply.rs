@@ -11,8 +11,114 @@
 //! `the_file_head_is_browser_http_plus_the_stamps` and `the_sse_head_is_the_old_head_plus_the_stamps`
 //! answer to that, against the shared writer itself.
 
+use std::cell::RefCell;
 use std::io::Write;
 use std::net::TcpStream;
+
+thread_local! {
+    /// The request this thread is answering: `handle` sets it before dispatch, and the reply
+    /// wrapper is the one place every answer passes through, so the failed-request log names the
+    /// method and path without every route carrying them.
+    static REQUEST: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+}
+
+/// R734: the scope one request's answers are logged under. `handle` holds it for the thread that
+/// reads the request; dropping it clears what the next answer on this thread would have named.
+pub struct RequestScope;
+
+impl RequestScope {
+    /// Start logging this thread's answers. The method and path are set once the request is read;
+    /// an answer before that logs them as `-`.
+    pub fn enter() -> RequestScope {
+        REQUEST.with(|r| *r.borrow_mut() = Some((String::new(), String::new())));
+        RequestScope
+    }
+
+    pub fn set(&self, method: &str, path: &str) {
+        REQUEST.with(|r| *r.borrow_mut() = Some((method.to_string(), path.to_string())));
+    }
+}
+
+impl Drop for RequestScope {
+    fn drop(&mut self) {
+        REQUEST.with(|r| *r.borrow_mut() = None);
+    }
+}
+
+/// The one line a non-2xx answer logs, or `None` for a 2xx. Only `error.code` (else `error.type`)
+/// and `error.message` are read out of the body; the body itself is never written, so no token or
+/// whole request can reach the log through it.
+pub fn failure_line(
+    method: &str,
+    path: &str,
+    status: u16,
+    body: &serde_json::Value,
+) -> Option<String> {
+    if (200..300).contains(&status) {
+        return None;
+    }
+    let (code, reason) = error_words(body);
+    let method = if method.trim().is_empty() {
+        "-"
+    } else {
+        method
+    };
+    let path = if path.trim().is_empty() { "-" } else { path };
+    Some(format!("{method} {path} {status} {code}: {reason}"))
+}
+
+/// The `code` and `reason` a failed answer carries, both one line and bounded. A body that is not
+/// this server's error shape contributes nothing.
+fn error_words(body: &serde_json::Value) -> (String, String) {
+    let Some(error) = body.get("error") else {
+        return ("-".into(), "-".into());
+    };
+    match error {
+        serde_json::Value::String(s) => (clean(s, 80), clean(s, 200)),
+        serde_json::Value::Object(o) => {
+            let code = o
+                .get("code")
+                .and_then(serde_json::Value::as_str)
+                .or_else(|| o.get("type").and_then(serde_json::Value::as_str))
+                .unwrap_or("-");
+            let reason = o
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("-");
+            (clean(code, 80), clean(reason, 200))
+        }
+        _ => ("-".into(), "-".into()),
+    }
+}
+
+fn clean(s: &str, max: usize) -> String {
+    let one = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() <= max {
+        return one;
+    }
+    let mut cut: String = one.chars().take(max.saturating_sub(1)).collect();
+    cut.push('…');
+    cut
+}
+
+/// Log one line to stderr for a non-2xx answer, when this thread is inside a request.
+fn log_failure(status: u16, body: &serde_json::Value) {
+    if let Some(line) = logged_failure(status, body) {
+        eprintln!("head-api: {line}");
+    }
+}
+
+/// The line a non-2xx answer would log, under the request scope this thread is in.
+fn logged_failure(status: u16, body: &serde_json::Value) -> Option<String> {
+    if (200..300).contains(&status) {
+        return None;
+    }
+    REQUEST.with(|r| {
+        let borrow = r.borrow();
+        let (method, path) = borrow.as_ref()?;
+        failure_line(method, path, status, body)
+    })
+}
 
 /// The two stamp lines, as the head wants them: `\r\n` after each, in the order a log reads them:
 /// which protocol, which build.
@@ -44,6 +150,7 @@ pub fn json_with(
         extra,
     );
     let _ = stream.flush();
+    log_failure(status, body);
 }
 
 /// A JSON answer with nothing added but the stamps.
@@ -79,6 +186,7 @@ pub fn file(
     );
     let _ = stream.write_all(body);
     let _ = stream.flush();
+    log_failure(status, &serde_json::Value::Null);
 }
 
 /// An SSE stream's head, with the stamps: a stream is a response, and whoever opened it should be
@@ -229,5 +337,72 @@ mod tests {
         );
         // No `scope=`: this server enforces no scope, so it has none to name (step 2 introduces them).
         assert!(!said.contains("scope="), "{said}");
+    }
+
+    /// R734: one line per non-2xx answer, with the method, the path (the model id included), the
+    /// status, the code and the reason - and never a body field that is not those two.
+    #[test]
+    fn a_failed_answer_logs_one_line_and_never_a_body_or_a_token() {
+        let path = "/v1/sessions/alice@lab1x1/status";
+        assert!(failure_line("GET", path, 200, &serde_json::json!({})).is_none());
+        let api = serde_json::json!({
+            "error": {"code": "no_session", "message": "no exposed session `alice@lab1x1`"},
+            "token": "tok-secret-not-for-the-log",
+            "body": "a whole request body"
+        });
+        let line = failure_line("GET", path, 404, &api).expect("a 404 logs");
+        assert_eq!(
+            line,
+            "GET /v1/sessions/alice@lab1x1/status 404 no_session: no exposed session `alice@lab1x1`"
+        );
+        assert!(!line.contains('\n'), "one line: {line}");
+        assert!(!line.contains("tok-secret"), "never a token: {line}");
+        assert!(!line.contains("whole request body"), "never a body: {line}");
+
+        let openai = serde_json::json!({
+            "error": {"type": "invalid_request_error", "message": "no bearer token: send `Authorization: Bearer <token>`"}
+        });
+        let line = failure_line("GET", "/v1/models", 401, &openai).expect("a 401 logs");
+        assert_eq!(
+            line,
+            "GET /v1/models 401 invalid_request_error: no bearer token: send `Authorization: Bearer <token>`"
+        );
+        let card = serde_json::json!({"error": "pattern_not_allowed"});
+        assert_eq!(
+            failure_line("POST", "/v1/cards/answer", 400, &card).unwrap(),
+            "POST /v1/cards/answer 400 pattern_not_allowed: pattern_not_allowed"
+        );
+        let odd = serde_json::json!({"ok": false, "text": "not an error shape"});
+        assert_eq!(
+            failure_line("GET", "/v1/x", 500, &odd).unwrap(),
+            "GET /v1/x 500 -: -"
+        );
+    }
+
+    /// The wrapper logs only inside a request scope, under the method and path `handle` set, and
+    /// a 2xx logs nothing at all.
+    #[test]
+    fn the_reply_wrapper_logs_under_the_request_scope() {
+        let body = serde_json::json!({"error": {"code": "no_session", "message": "gone"}});
+        assert!(
+            logged_failure(404, &body).is_none(),
+            "no request scope, no line"
+        );
+        let scope = RequestScope::enter();
+        assert_eq!(
+            logged_failure(404, &body).unwrap(),
+            "- - 404 no_session: gone"
+        );
+        scope.set("GET", "/v1/sessions/alice@lab1x1/status");
+        assert_eq!(
+            logged_failure(404, &body).unwrap(),
+            "GET /v1/sessions/alice@lab1x1/status 404 no_session: gone"
+        );
+        assert!(logged_failure(200, &body).is_none(), "a 2xx logs nothing");
+        drop(scope);
+        assert!(
+            logged_failure(404, &body).is_none(),
+            "the scope ends with the request"
+        );
     }
 }
