@@ -62,8 +62,8 @@ The rules that make this safe to extend:
 * A client that parses no JSON still reads the fallback line (`docs/remote-control.md:206-208`).
 * Every fence carries `version`, and it says which shape the client is reading
   (`docs/remote-control.md:459-461`).
-* **Every key of a fence's current version keeps its meaning.** A v2 tool fence kept every v1 key
-  (`docs/remote-control.md:459-460`). New keys are additive; a change of meaning is a new version.
+* **Every key of a fence's current version keeps its meaning.** The tool fence gained its preview keys
+  and stayed version 1, because deployed clients drop a version they do not know. New keys are additive; a change of meaning is a new version.
 * A fence a client does not know is a json code block, which is what an unknown fence is *for*
   (`docs/remote-control.md:227-228`).
 
@@ -81,7 +81,7 @@ The rules that make this safe to extend:
 IS (`docs/remote-control.md:438-461`, `fixtures/completion-tool-media-image.sse`):
 
 ```json
-{"version":2,"id":"call_…","name":"bash","target":"cargo test -p x","outcome":"ok",
+{"version":1,"id":"call_…","name":"bash","target":"cargo test -p x","outcome":"ok",
  "summary":"412 passed","output":"…first 4000 characters…","output_bytes":18412,
  "output_truncated":true,"args":{"command":"cargo test -p x"},"args_bytes":26,
  "args_truncated":false,"spill":"0123456789abcdef","label":"Bash","server":null,

@@ -1,7 +1,8 @@
 # Open questions
 
 Every place the design has a choice that is not settled by the code, with the options and what I
-would do. Nothing here is decided. The `blocks` column says what cannot be specified precisely until
+would do. Decided 2026-12-23: the operator took every recommendation below, Q1-Q24; each
+`recommend` is now the decision. The `blocks` column says what cannot be specified precisely until
 the question is answered - ` - ` means the documents are complete as they stand and the answer only
 changes a PROPOSED section.
 
