@@ -43,7 +43,11 @@ impl Notice {
     /// What this notice does to the one standing before it.
     pub fn effect(&self) -> Effect {
         match self.level {
-            INFO if self.code == "model_fallback_skip" => Effect::Remark,
+            // A wake is a fact about how the stream started, said once: it is not news the status
+            // chip holds, and it must not take a standing trouble down with it.
+            INFO if self.code == "model_fallback_skip" || self.code == "session_woken" => {
+                Effect::Remark
+            }
             INFO => Effect::Lift,
             _ => Effect::Trouble,
         }
@@ -73,11 +77,7 @@ pub fn notice_block(notice: &Notice, since_ms: u64) -> String {
 /// it asked for did not start; `activity` is what the daemon last said the session waits on, so
 /// the notice names the card, job or limit that holds it.
 pub fn no_reply_notice(patience: std::time::Duration, taken: bool, activity: &Activity) -> Notice {
-    let waited = if patience.subsec_nanos() == 0 {
-        format!("{}s", patience.as_secs())
-    } else {
-        format!("{:.1}s", patience.as_secs_f64())
-    };
+    let waited = waited_words(patience);
     let what = if taken {
         "the turn started and the model has not replied"
     } else {
@@ -93,6 +93,30 @@ pub fn no_reply_notice(patience: std::time::Duration, taken: bool, activity: &Ac
         level: WARN,
         code: "completion_no_reply".into(),
         text,
+        model: String::new(),
+    }
+}
+
+/// A waited bound in the words a person reads: whole seconds when it is whole, one decimal when
+/// it was set in millis.
+fn waited_words(patience: std::time::Duration) -> String {
+    if patience.subsec_nanos() == 0 {
+        format!("{}s", patience.as_secs())
+    } else {
+        format!("{:.1}s", patience.as_secs_f64())
+    }
+}
+
+/// R731: the session was stopped when the chat spoke, and this completion woke it. `info`: nothing
+/// is wrong. The wait is `since_ms` of the block rather than a number in the sentence - a resume is
+/// a measured thing, and a sentence with a measurement in it cannot be a contract a client replays.
+pub fn woken_notice() -> Notice {
+    Notice {
+        level: INFO,
+        code: "session_woken".into(),
+        text: "this session was stopped; it was woken to answer this message, which is the first \
+               thing it has answered since"
+            .into(),
         model: String::new(),
     }
 }

@@ -123,8 +123,8 @@ store and the box - never a token.
 
 ### `GET /v1/models`
 
-Lists the exposed sessions of this box's daemons: rows with `remote_control` on whose daemon is
-answering on its socket. Each entry is
+Lists the sessions of this box a chat may speak to: every session with `remote_control` on that is
+not archived - whether or not a daemon is standing behind it. Each entry is
 
 ```json
 {
@@ -132,7 +132,8 @@ answering on its socket. Each entry is
   "object": "model",
   "created": 1700000000,
   "owned_by": "letibot",
-  "session_id": "s-..."
+  "session_id": "s-...",
+  "state": "running"
 }
 ```
 
@@ -140,6 +141,13 @@ The id is the session's title once it has one, else its head short id (`…last8
 this box's short name. A client that fetched the list while a session was untitled keeps
 resolving after the session is auto-titled: its id, its short id and its current display id all
 name the session in `model`.
+
+`state` (R731) is `running` when a daemon is answering for the session and `stopped` when the
+session is on disk only. The key is additive: a client that does not read it lists the model
+exactly as it always did. It is what lets a conversation outlive a reboot - a client that checks
+the model id a chat stored against this list would otherwise refuse the whole conversation, where
+the truth is that the session is asleep and the next message wakes it. An archived session is on
+no list at all.
 
 ### `POST /v1/chat/completions`
 
@@ -230,6 +238,34 @@ it is never sent to the model, and the turn carries on underneath it. Only a lif
 notice down; a skipped name is said once and forgotten, because the session is no less in trouble
 for it.
 
+#### A stopped session wakes for the message
+
+When `model` names a session the store holds with `/remote-control` on but no daemon is answering
+for, an **owner's** message wakes it and is then sent as any other message is. The wake is the
+same call `POST /v1/sessions/{id}/wake` makes, in the session's own folder, and it names no model:
+the model, its endpoint, the dialect and the point the conversation stands at are the session row's
+own and the daemon restores them as it opens. The stream then opens with one notice of its own
+before the answer, and carries on as any completion does:
+
+````markdown
+```letibot-notice
+{"version":1,"level":"info","code":"session_woken","text":"this session was stopped; it was woken to answer this message, which is the first thing it has answered since","model":"","since_ms":4200}
+```
+````
+
+That fence is the stream's first paragraph, at the same version as every other notice; the wake is
+said to the person reading the chat and is not held as the session's standing notice. The wait is
+`since_ms` - how long the resume took - rather than a number inside the sentence, which is what
+keeps the sentence something a client can replay. A token that is not the owner's gets
+`404 {"error":{"code":"session_stopped"}}` and starts nothing. A wake whose daemon answers but has
+not finished the resume is `503 session_waking` - send it again in a moment, nothing was sent - and
+one whose daemon cannot come up at all is `502 wake_failed` with the reason.
+The bound a wake waits on is 180 s, the resume's own rather than a head's patience: a long
+conversation is a minute of replay, and the 30 s this used to allow answered "the session did not
+wake" for a session that was still coming up. Waking also restarts the session's own TTL clock,
+which is what a deliberate reopen means: a session brought back is not closed a minute later by a
+bound that kept running while its daemon was down.
+
 #### Delivery lanes
 
 A body may name the lane its prompt travels on: `"delivery": "steer"` or `"delivery": "queue"`.
@@ -311,6 +347,40 @@ answer to, a host whose daemon already holds the folder on another machine, or `
 needs a person's yes in a head and is refused by the daemon in its own words (the session it had
 opened stays at the daemon's own point, unexposed, and nothing ran). A valid token not marked
 `owner` is `403 not_owner`.
+
+### `GET /v1/sessions`: the operator's sessions panel
+
+Owner-only. This is the remote-control panel, so it lists the conversations a remote operator can
+act on: the **top-level** sessions with `/remote-control` on, live or stopped, each row `{id, title,
+model_id, llm, workspace, host, state, live, remote_control, last_activity_ms, open_cards}`.
+"Top-level" is the one test `--continue` and the sidebar read
+(`letibot_sessionlog::is_operator_top_level`, applied to the store's row), so a session is not in
+the panel and out of the picker: a subagent, a shadow and the review queue's own work are not a
+conversation to return to, and a session nobody exposed is not remote control's business. A panel
+that listed every row of the box was a task manager. `?all=1` is the escape for a caller that wants
+every row the head can see (still no subagent - `head_rows` has never listed one); `?archived=1`
+adds the archived ones, which are still only the exposed top-level ones.
+
+### `POST /v1/sessions/{id}/wake`: bring a stopped session back
+
+Owner-only, and `{id}` is the raw `s-…` the panel row carries, not a model id. It resumes the
+session in its folder's daemon - starting that daemon when nothing is answering there - turns
+`/remote-control` on, and restarts the session's own TTL clock. The model, its endpoint, the
+dialect and the recorded point come from the session's row, so a wake that names nothing brings the
+session back exactly as it was; an optional `{"model": "provider/model"}` body switches it for the
+next turn (an unreadable name is `400 invalid_model` before anything starts).
+
+- `200` answers the row `GET /v1/sessions` spells for it, live.
+- `202 {"waking":true,"session":"s-…","message":…}` when a daemon is answering and still working
+  through the resume. **This is not a failure**: the session is coming, and
+  `GET /v1/sessions/{id}/status` says when it has arrived. A chat that sends its message then is
+  answered by it.
+- `409 held_elsewhere` when another box holds it, `404 not_in_store` for an id the store does not
+  know, `502 wake_failed` with the daemon's own sentence for everything else - a daemon that
+  cannot come up, or one that is gone by the time the bound passes.
+
+One line per wake goes to the head-api log: what woke, how long it took, and the folder it came up
+in - or why it did not.
 
 ### `GET /v1/sessions/{model}/verbs` and `POST /v1/sessions/{model}/verb`
 

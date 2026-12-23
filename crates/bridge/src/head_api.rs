@@ -175,7 +175,7 @@ use letibot_tokencore::store::{RowJson, StoreError, StoredSession};
 use letibot_transcript::{
     Speaker, ToolCall, ToolEditExcerpt, ToolOutcome, TranscriptItem, UserPart,
 };
-use notices::{Notice, no_reply_notice, notice_block, notice_of};
+use notices::{Notice, no_reply_notice, notice_block, notice_of, woken_notice};
 use serde_json::{Value, json};
 
 /// The most bytes one completion body may be. LibreChat resends the whole history on every
@@ -2434,6 +2434,56 @@ pub fn exposed(store_path: &Path, rundir: &Path, host: &str) -> Result<Vec<Expos
     Ok(out)
 }
 
+/// One row of `/v1/models`, and whether a daemon is standing behind it.
+#[derive(Debug, Clone)]
+pub struct ModelRow {
+    pub session_id: String,
+    pub model_id: String,
+    pub created_ms: i64,
+    pub running: bool,
+}
+
+/// Everything `/v1/models` lists: the live exposed sessions, and the ones the store holds with
+/// `/remote-control` on whose daemon is down. The stopped rows are what lets a chat survive a
+/// reboot - LibreChat validates the model id it stored against this list and refuses the whole
+/// conversation when it is not there, so a session that is merely asleep has to stay listed and
+/// say so. Archived sessions are not: `remote_control_sessions` leaves them out.
+pub fn model_rows(store_path: &Path, rundir: &Path, host: &str) -> Result<Vec<ModelRow>, String> {
+    let mut out: Vec<ModelRow> = exposed(store_path, rundir, host)?
+        .into_iter()
+        .map(|r| ModelRow {
+            session_id: r.session_id,
+            model_id: r.model_id,
+            created_ms: r.created_ms,
+            running: true,
+        })
+        .collect();
+    let live: HashSet<String> = out.iter().map(|r| r.session_id.clone()).collect();
+    if crate::store::exists(store_path) {
+        let store = crate::store::open_read(store_path, "session", None)
+            .map_err(|e| format!("{}: {e}", store_path.display()))?;
+        let rows = store
+            .remote_control_sessions()
+            .map_err(|e| format!("{}: {e}", store_path.display()))?;
+        out.extend(rows.into_iter().filter(|s| !live.contains(&s.id)).map(|s| {
+            let title = s.title.clone().unwrap_or_default();
+            let name = if title.trim().is_empty() {
+                letibot_sessionlog::registry::short_id(&s.id)
+            } else {
+                title.trim().to_string()
+            };
+            ModelRow {
+                model_id: format!("{name}@{host}"),
+                session_id: s.id,
+                created_ms: s.created_ms,
+                running: false,
+            }
+        }));
+    }
+    out.sort_by_key(|r| std::cmp::Reverse(r.created_ms));
+    Ok(out)
+}
+
 /// A model id names an exposed session by its current display id, its id, or the short id an
 /// untitled conversation was listed under before its first turn gave it a title: a chat a client
 /// started under `…abcd@box` keeps resolving after the session is auto-titled.
@@ -3106,7 +3156,7 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         ("GET", PATH_CARDS) => cards_route(stream, server, &req.path),
         ("POST", PATH_CARDS_ANSWER) => cards_answer_route(stream, server, &label, &req.body),
         ("POST", PATH_CARDS_SECRET) => cards_secret_route(stream, server, &label, &req.body),
-        ("POST", PATH_CHAT) => chat_route(stream, server, &label, &req.body),
+        ("POST", PATH_CHAT) => chat_route(stream, server, &label, owner, &req.body),
         (_, PATH_MODELS | PATH_CARDS | PATH_SESSIONS | PATH_HOSTS | PATH_FOLDERS | PATH_ROOMS) => {
             openai_error(stream, 405, "wrong method")
         }
@@ -3416,7 +3466,7 @@ fn operator_revoke_route(stream: &mut TcpStream, server: &Server, body: &[u8]) {
 }
 
 fn models_route(stream: &mut TcpStream, server: &Server) {
-    match exposed(&server.store, &server.rundir, &server.host) {
+    match model_rows(&server.store, &server.rundir, &server.host) {
         Ok(rows) => {
             let data: Vec<Value> = rows
                 .iter()
@@ -3427,6 +3477,9 @@ fn models_route(stream: &mut TcpStream, server: &Server) {
                         "created": r.created_ms / 1000,
                         "owned_by": "letibot",
                         "session_id": r.session_id,
+                        // Additive (R731): a chat that does not know the key lists the model as it
+                        // always did; one that does says "stopped" instead of hiding the model.
+                        "state": if r.running { "running" } else { "stopped" },
                     })
                 })
                 .collect();
@@ -3441,8 +3494,15 @@ fn models_route(stream: &mut TcpStream, server: &Server) {
     }
 }
 
+/// `GET /v1/sessions` - the operator's sessions panel. The panel is remote control, so by default
+/// it lists the conversations a remote operator can act on: the top-level ones with
+/// `/remote-control` on. A subagent, a shadow, the review queue's work and a plain session that was
+/// never exposed are not panel rows - the panel that showed all of them was a task manager, not a
+/// way back to a conversation. `?all=1` is the old answer, every row the head can see; `?archived=1`
+/// asks for the archived ones as well, which are still only the exposed top-level ones.
 fn sessions_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
     let archived = query_param(path_and_query, "archived").is_some_and(|v| v == "1");
+    let all = query_param(path_and_query, "all").is_some_and(|v| v == "1");
     match crate::fleet::head_rows(
         &server.store,
         &server.rundir,
@@ -3451,11 +3511,65 @@ fn sessions_route(stream: &mut TcpStream, server: &Server, path_and_query: &str)
         crate::fleet::ATTACH_TIMEOUT,
     ) {
         Ok(rows) => {
-            let sessions: Vec<Value> = rows.iter().map(|r| r.to_json()).collect();
+            // The panel's own test is the store's row, not the head's: the same words `--continue`
+            // and the sidebar read, so a session cannot be in one list and not the other.
+            let picked = if all {
+                None
+            } else {
+                match panel_rows(&server.store, &rows) {
+                    Ok(ids) => Some(ids),
+                    Err(why) => return api_error(stream, 500, "store_unreadable", &why),
+                }
+            };
+            let sessions: Vec<Value> = rows
+                .iter()
+                .filter(|r| picked.as_ref().is_none_or(|ids| ids.contains(&r.id)))
+                .map(|r| r.to_json())
+                .collect();
             crate::browser::http::json(stream, 200, None, &json!({ "sessions": sessions }));
         }
         Err(why) => api_error(stream, 500, "store_unreadable", &why),
     }
+}
+
+/// Which of the head's rows belong in the remote-control panel: the ones the head already says are
+/// exposed, and the shape a conversation has - `is_operator_top_level`, the one test the launcher,
+/// the picker and the sidebar read, applied to the store's own row so the panel cannot disagree
+/// with them. A subagent, a shadow and the review queue's work are not a conversation to return to.
+fn panel_rows(
+    store_path: &Path,
+    rows: &[crate::fleet::HeadRow],
+) -> Result<HashSet<String>, String> {
+    if !crate::store::exists(store_path) || rows.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let store = crate::store::open_read(store_path, "session", None)
+        .map_err(|e| format!("{}: {e}", store_path.display()))?;
+    let top: HashSet<String> = store
+        .list_sessions()
+        .map_err(|e| e.to_string())?
+        .iter()
+        .filter(|s| {
+            let origin = s
+                .origin
+                .as_deref()
+                .and_then(letibot_sessionlog::SessionOrigin::parse)
+                .unwrap_or_default();
+            letibot_sessionlog::is_operator_top_level(&letibot_sessionlog::GroupRow {
+                id: &s.id,
+                parent: s.parent_session_id.as_deref(),
+                origin,
+                role: s.role.as_deref(),
+                title: s.title.as_deref().unwrap_or_default(),
+            })
+        })
+        .map(|s| s.id.clone())
+        .collect();
+    Ok(rows
+        .iter()
+        .filter(|r| r.remote_control && top.contains(&r.id))
+        .map(|r| r.id.clone())
+        .collect())
 }
 
 /// `GET /v1/rooms` (owner-only): every room the operator may read, with the four numbers a
@@ -3671,15 +3785,36 @@ fn sessions_wake_route(stream: &mut TcpStream, server: &Server, id: &str, body: 
         },
         Err(why) => return api_error(stream, 500, "store_unreadable", &why),
     };
-    if let Err(why) = wake_session(&server.store, id, &row.workspace_root, model.as_deref()) {
-        let (status, code) = if why.starts_with(REJECT_HELD_ELSEWHERE) {
-            (409, "held_elsewhere")
-        } else if why.starts_with(REJECT_NOT_IN_STORE) {
-            (404, "not_in_store")
-        } else {
-            (502, "wake_failed")
-        };
-        return api_error(stream, status, code, &why);
+    match wake_session(&server.store, id, &row.workspace_root, model.as_deref()) {
+        Ok(Wake::Live) => {}
+        // Not a failure, and not to be reported as one: the daemon is up and replaying the
+        // conversation. `202` says so, and `GET /v1/sessions/<id>/status` is how the caller sees it
+        // arrive.
+        Ok(Wake::Waking) => {
+            return crate::browser::http::json(
+                stream,
+                202,
+                None,
+                &json!({
+                    "waking": true,
+                    "session": id,
+                    "message": format!(
+                        "`{id}` is being resumed and is not live yet; `GET \
+                         /v1/sessions/{id}/status` answers `stopped` until it is"
+                    ),
+                }),
+            );
+        }
+        Err(why) => {
+            let (status, code) = if why.starts_with(REJECT_HELD_ELSEWHERE) {
+                (409, "held_elsewhere")
+            } else if why.starts_with(REJECT_NOT_IN_STORE) {
+                (404, "not_in_store")
+            } else {
+                (502, "wake_failed")
+            };
+            return api_error(stream, status, code, &why);
+        }
     }
     match crate::fleet::head_rows(
         &server.store,
@@ -3720,15 +3855,58 @@ fn wake_model(body: &[u8]) -> Result<Option<String>, String> {
     }
 }
 
-/// Wake `session` of `worktree`: the daemon first (one started on the id opens the session itself),
-/// a resume when an up daemon holds none of it, then `/remote-control on` and the model when one was
-/// asked for. It returns once the session is live, so the row read next is that session's own.
+/// How long a wake waits for the session to be live. A resume replays the conversation before the
+/// daemon answers with the session, and a long one is a minute of work: the 30s this used to allow
+/// answered "The session did not wake." for a wake that was still running, while the daemon came up
+/// behind the refusal.
+pub const WAKE_PATIENCE: Duration = Duration::from_secs(180);
+
+/// How far a wake got. `Waking` is not a failure: the daemon is up and working through the resume,
+/// and a caller that reports it as one is the defect this enum ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wake {
+    Live,
+    Waking,
+}
+
+/// Wake `session`, saying one line about how it went: the wake is the one thing a chat does that
+/// starts a process, and a panel that says "did not wake" wants a log line that says what did.
 fn wake_session(
     store: &Path,
     session: &str,
     worktree: &str,
     model: Option<&str>,
-) -> Result<(), String> {
+) -> Result<Wake, String> {
+    let at = Instant::now();
+    let woke = wake_now(store, session, worktree, model);
+    let said = match &woke {
+        Ok(Wake::Live) => format!(
+            "woke `{session}` in {}s, its own daemon at {worktree}",
+            at.elapsed().as_secs()
+        ),
+        Ok(Wake::Waking) => format!(
+            "`{session}` is still being resumed after {}s ({worktree})",
+            at.elapsed().as_secs()
+        ),
+        Err(why) => format!("waking `{session}` failed: {why}"),
+    };
+    eprintln!("head-api: {said}");
+    woke
+}
+
+/// Wake `session` of `worktree`: the daemon first (one started on the id opens the session itself),
+/// a resume when an up daemon holds none of it, then `/remote-control on` and the model when one was
+/// asked for. The model, its endpoint and the dialect are the session row's own and the daemon
+/// restores them at both open paths, and the point it stands at is the recorded one, so a wake that
+/// names no model brings the session back exactly as it was. It returns `Live` once a head can
+/// attach, `Waking` when the bound passed with the daemon still working, and `Err` only for a wake
+/// that cannot come up at all.
+fn wake_now(
+    store: &Path,
+    session: &str,
+    worktree: &str,
+    model: Option<&str>,
+) -> Result<Wake, String> {
     let (d, session) = crate::tools::daemon_for_session(worktree, session, None)?;
     let live = || -> bool {
         crate::fleet::briefs(&d.socket, "", crate::fleet::ATTACH_TIMEOUT)
@@ -3739,12 +3917,10 @@ fn wake_session(
     if !d.started && !live() {
         crate::head::resume_session_under(&d, &session, "")?;
     }
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + WAKE_PATIENCE;
     while !live() {
         if Instant::now() >= deadline {
-            return Err(format!(
-                "`{session}` did not come up in its daemon within 30s"
-            ));
+            return wake_bound_passed(crate::daemon::is_up(&d.socket), &session, &d.socket);
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -3752,11 +3928,31 @@ fn wake_session(
     if let Some(m) = model {
         h.set_model(m, letibot_tools::builtins::task::ModelWhen::TurnEnd)?;
     }
-    crate::store::open(store, "session", None).and_then(|s| {
-        s.set_remote_control(&session, true)
-            .map_err(|e| e.to_string())
-    })?;
-    Ok(())
+    let s = crate::store::open(store, "session", None).map_err(|e| e.to_string())?;
+    s.set_remote_control(&session, true)
+        .map_err(|e| e.to_string())?;
+    // A wake is a deliberate reopen, so the owner's own clock starts again here: a session somebody
+    // brought back is not closed a minute later by a bound that kept running while its daemon was
+    // down. An id with no owner row has nothing to reset, and that is not a failed wake.
+    if let Err(why) = s.reopen_owner(&session, now_ms() as i64) {
+        eprintln!("head-api: `{session}` is live but its TTL clock was not reset: {why}");
+    }
+    Ok(Wake::Live)
+}
+
+/// What a wake says when its bound passes. A daemon that answers is still working through the
+/// resume: that is a wait and not a failure, so the wake route answers `202` and a chat tells the
+/// person to send it again. A daemon that does not answer is a wake that is not coming, and that is
+/// the failure. The two are not the same answer and were one until R731.
+fn wake_bound_passed(daemon_up: bool, session: &str, socket: &Path) -> Result<Wake, String> {
+    if daemon_up {
+        Ok(Wake::Waking)
+    } else {
+        Err(format!(
+            "no daemon is answering on {} and `{session}` is not live: the resume did not finish",
+            socket.display()
+        ))
+    }
 }
 
 /// The three points a chat has words for, in widening order. The harness names six points and a
@@ -5842,7 +6038,7 @@ fn consent_answer(
     }
 }
 
-fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8]) {
+fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool, body: &[u8]) {
     let v: Value = match serde_json::from_slice(body) {
         Ok(v) => v,
         Err(e) => return openai_error(stream, 400, &format!("the body is not JSON: {e}")),
@@ -5893,17 +6089,74 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8])
         };
         Some(text)
     };
+    // R731: how long the session took to come back, when this request had to wake it. The stream
+    // says so, because the wait is the resume's own and a minute of silence needs a reason.
+    let mut woken: Option<Duration> = None;
     let row = match resolve_exposed(server, &model) {
         Ok(Some(r)) => r,
         Ok(None) => {
-            return openai_error(
-                stream,
-                404,
-                &format!(
-                    "no exposed session `{model}`; `GET /v1/models` lists the sessions with \
-                     `/remote-control on`"
-                ),
-            );
+            // Not up. It may still be a session the store exposes and `/v1/models` lists as
+            // `stopped`. An owner's token wakes it through the same path
+            // `POST /v1/sessions/<id>/wake` takes - same folder, same stored model and point - and
+            // the stream opens by saying it happened. Every other token gets the refusal and no
+            // wake it did not ask for.
+            let Some(stored) = exposed_row_in_store(server, &model) else {
+                return openai_error(
+                    stream,
+                    404,
+                    &format!(
+                        "no exposed session `{model}`; `GET /v1/models` lists the sessions with \
+                         `/remote-control on`"
+                    ),
+                );
+            };
+            if !owner {
+                return api_error(
+                    stream,
+                    404,
+                    "session_stopped",
+                    &format!(
+                        "`{model}` is stopped: its daemon is not running. An owner token wakes it \
+                         with `POST /v1/sessions/{}/wake`; this one may not, so nothing was sent.",
+                        stored.id
+                    ),
+                );
+            }
+            let at = Instant::now();
+            match wake_session(&server.store, &stored.id, &stored.workspace_root, None) {
+                Ok(Wake::Live) => woken = Some(at.elapsed()),
+                Ok(Wake::Waking) => {
+                    return api_error(
+                        stream,
+                        503,
+                        "session_waking",
+                        &format!(
+                            "`{model}` is being resumed and is not live yet; send it again in a \
+                             moment - nothing was sent."
+                        ),
+                    );
+                }
+                Err(why) => {
+                    return api_error(
+                        stream,
+                        502,
+                        "wake_failed",
+                        &format!("`{model}` is stopped and waking it did not work: {why}"),
+                    );
+                }
+            }
+            match resolve_exposed(server, &model) {
+                Ok(Some(r)) => r,
+                Ok(None) => {
+                    return api_error(
+                        stream,
+                        502,
+                        "wake_failed",
+                        &format!("`{model}` was woken and `GET /v1/models` still does not list it"),
+                    );
+                }
+                Err(why) => return openai_error(stream, 500, &why),
+            }
         }
         Err(why) => return openai_error(stream, 500, &why),
     };
@@ -5932,7 +6185,7 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8])
             }
             return;
         }
-        return run_completion(stream, server, &row, &mut live, streaming, None, None);
+        return run_completion(stream, server, &row, &mut live, streaming, None, Vec::new());
     }
     let text = text.expect("a non-follow completion has a user message");
     if text == "/stop" {
@@ -5971,7 +6224,15 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8])
             Ok(id) => id,
             Err(e) => return openai_error(stream, 502, &format!("could not send the prompt: {e}")),
         };
-    let steer_notice = steered.then(|| delivery_block(live.running.as_deref().unwrap_or_default()));
+    // The stream's opening paragraphs, in order: that the session had to be woken, then that this
+    // prompt joined a turn that was already running.
+    let mut opening: Vec<String> = Vec::new();
+    if let Some(waited) = woken {
+        opening.push(notice_block(&woken_notice(), waited.as_millis() as u64));
+    }
+    if steered {
+        opening.push(delivery_block(live.running.as_deref().unwrap_or_default()));
+    }
     run_completion(
         stream,
         server,
@@ -5979,14 +6240,14 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8])
         &mut live,
         streaming,
         Some((text.clone(), client_request_id)),
-        steer_notice,
+        opening,
     );
 }
 
 /// Follow the attached turn as a completion and write its answer, then detach. `wait` is the
 /// prompt's own row to skip past; `None` follows the turn already running from now on (R695).
-/// `steer_notice` is the delivery fence, said as the stream's first paragraph when the prompt
-/// joined a turn that was already running; `None` says nothing.
+/// `opening` is what the stream says before it follows the turn - the wake, the delivery - each in
+/// a paragraph of its own.
 fn run_completion(
     stream: &mut TcpStream,
     server: &Server,
@@ -5994,20 +6255,21 @@ fn run_completion(
     live: &mut Live,
     streaming: bool,
     wait: Option<(String, String)>,
-    steer_notice: Option<String>,
+    opening: Vec<String>,
 ) {
     let outcome = {
         let mut emitter = Emitter::new(stream, streaming, &row.model_id);
-        let end = match &steer_notice {
-            Some(block) if !emit_notice(&mut emitter, block) => FollowEnd::ClientGone,
-            _ => follow_turn(
+        let end = if emit_opening(&mut emitter, &opening) {
+            follow_turn(
                 &mut emitter,
                 live,
                 server,
                 &row.session_id,
                 Path::new(&row.workspace),
                 wait,
-            ),
+            )
+        } else {
+            FollowEnd::ClientGone
         };
         match end {
             FollowEnd::Card => Ok(emitter.conclude("stop")),
@@ -7843,6 +8105,12 @@ fn emit_fenced_block(emitter: &mut Emitter<'_>, block: &str) -> bool {
     emitter.content(&format!("{prefix}{block}\n"))
 }
 
+/// Say the stream's opening paragraphs, in order, each in a paragraph of its own: that the session
+/// had to be woken, that the prompt joined a running turn. False once the client is gone.
+fn emit_opening(emitter: &mut Emitter<'_>, opening: &[String]) -> bool {
+    opening.iter().all(|block| emit_notice(emitter, block))
+}
+
 /// Append a provider notice to the content in its own paragraph: a fence is only a markdown block
 /// when it opens a line of its own, and the text the turn says after it must not be glued to its
 /// close.
@@ -9561,5 +9829,29 @@ mod tests {
             },
             "test"
         ));
+    }
+
+    /// R731: a resume that has not finished is a wait, not a failure. The daemon was coming up
+    /// behind the "The session did not wake." this build used to answer with.
+    #[test]
+    fn a_resume_still_running_is_not_reported_as_a_failed_wake() {
+        let socket = std::path::Path::new("/run/letibot/testbox/daemon.sock");
+        assert_eq!(
+            wake_bound_passed(true, "s-asleep", socket),
+            Ok(Wake::Waking),
+            "an answering daemon is still working through the resume"
+        );
+        let why = wake_bound_passed(false, "s-asleep", socket)
+            .expect_err("a daemon that is not there at all is the failure");
+        assert!(
+            why.contains("s-asleep") && why.contains("daemon.sock"),
+            "{why}"
+        );
+        // The bound is the resume's own. A conversation with hundreds of rows is a minute of
+        // replay, and the 30s this used to allow was a head's patience, not a session's startup.
+        assert!(
+            WAKE_PATIENCE >= Duration::from_secs(120),
+            "a long conversation's resume outlives a {WAKE_PATIENCE:?} bound"
+        );
     }
 }

@@ -49,13 +49,27 @@ Rules the set pins:
   card showed. A turn that changed nothing writes no fence and no tool fence carries `edits`.
 - `GET /v1/sessions`, `/v1/hosts` and `/v1/folders` are owner-only: a valid non-owner token is
   `403` `{"error":{"code":"not_owner",...}}`. A session the daemon does not hold is `stopped`
-  and `live: false`; rows are newest activity first.
+  and `live: false`; rows are newest activity first. The panel's own filter (R731) is the store's:
+  by default `/v1/sessions` lists only the top-level sessions with `/remote-control` on, live or
+  stopped - a session nobody exposed, a subagent and a shadow are not rows - and `?all=1` is the
+  old answer, every row the head can see (still no subagent).
 - `POST /v1/sessions/<id>/wake {"model"?: "<name>"}` is owner-only like those lists, and wakes a
   stored session: its folder's daemon is started on the id when down, the session resumed when an
   up daemon holds none of it, then `/remote-control on` and, when asked, the model moved (resolved
   first, so a word this box cannot answer to is `400` `invalid_model` and wakes nothing). A session
   the store does not hold is `404` `not_in_store`, one another live process holds is `409`
-  `held_elsewhere`, and anything else is `502` `wake_failed`.
+  `held_elsewhere`, and anything else is `502` `wake_failed`. A wake whose daemon is answering and
+  still working through the resume is `202 {"waking":true,"session":<id>,"message":…}` - a wait,
+  not a failure (R731): the bound is `WAKE_PATIENCE`, 180 s, the resume's own.
+- `GET /v1/models` lists every session the store exposes, daemon or none, and says which is which
+  with `state` (R731): `"running"` for one a daemon answers with, `"stopped"` for one on disk only.
+  The key is additive - a client that ignores it lists the model exactly as it did - and an archived
+  session is on no list at all.
+- A chat message addressed to a stopped session wakes it when the token is the owner's, and the
+  stream opens with one notice of its own before the answer: `code: session_woken`, `level: info`,
+  `since_ms` the wake's own wait (the sentence carries no number, so it replays). A non-owner token
+  is `404` `session_stopped` and starts nothing; a wake still resuming is `503` `session_waking`;
+  one whose daemon cannot come up is `502` `wake_failed`.
 - `POST /v1/sessions {"folder","host","model"?,"mode"?,"prompt"?}` is owner-only like those
   lists, and opens a NEW session through the chain `leticode_start` runs. `folder` must be one of
   `GET /v1/folders` and `host` one of `GET /v1/hosts`, or the answer is `400` `unknown_folder` /
@@ -225,7 +239,10 @@ Rules the set pins:
 | `notify-secret-card.json` | the POST body when a value ask opens with no completion attached (R706): the fence is the card, with `kind`, `masked: true` and no options - and no value, in the body or in the fence. |
 | `notify-board-card.json` | the same for a board question relayed onto the session, from a seat the room knows as `letibot`. |
 | `notify-resolved.json` | the POST body when an own card is answered at a terminal head. |
-| `sessions-list.json` | `GET /v1/sessions` for an owner with one live session and one stored session the daemon does not hold. |
+| `sessions-list.json` | `GET /v1/sessions` for an owner with one live session and one stored session the daemon does not hold. Also the panel's filter: a session with `/remote-control` off and a subagent, present in the store and in no row. |
+| `models-stopped.json` | `GET /v1/models` with one live session and one the store exposes with no daemon behind it: both listed, `state` saying `running` and `stopped`. |
+| `completion-wake.sse` | `POST /v1/chat/completions` addressed to a stopped session with an owner token: the stream opens with the `session_woken` notice fence, then answers. |
+| `chat-stopped-not-owner.json` | the same completion with a valid token not marked `owner`: `404` `session_stopped`, naming the call that would have woken it, nothing started. |
 | `hosts.json` | `GET /v1/hosts` for an owner: `local` then every `hosts.toml` name. |
 | `folders.json` | `GET /v1/folders` for an owner: distinct workspace roots, newest first, at most 20. |
 | `sessions-403-not-owner.json` | `GET /v1/sessions`, and `POST /v1/sessions`, with a valid token not marked `owner`: the same refusal to the byte. |

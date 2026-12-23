@@ -1,0 +1,2 @@
+HTTP/1.1 404
+{"error":{"code":"session_stopped","message":"`s-head-chat-sleeping-2` is stopped: its daemon is not running. An owner token wakes it with `POST /v1/sessions/s-head-chat-sleeping-2/wake`; this one may not, so nothing was sent."}}

@@ -1,0 +1,8 @@
+data: {"id":"chatcmpl-<id>","object":"chat.completion.chunk","created":<created>,"model":"<model>","choices":[{"index":0,"delta":{"content":"```letibot-notice\n{\"version\":1,\"level\":\"info\",\"code\":\"session_woken\",\"text\":\"this session was stopped; it was woken to answer this message, which is the first thing it has answered since\",\"model\":\"\",\"since_ms\":<since_ms>}\n```\n"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-<id>","object":"chat.completion.chunk","created":<created>,"model":"<model>","choices":[{"index":0,"delta":{"content":"the woken answer"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-<id>","object":"chat.completion.chunk","created":<created>,"model":"<model>","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: [DONE]
+

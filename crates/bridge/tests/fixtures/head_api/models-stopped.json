@@ -1,0 +1,2 @@
+HTTP/1.1 200
+{"object":"list","data":[{"id":"<model>","object":"model","created":<created>,"owned_by":"letibot","session_id":"s-head-model-sleeping","state":"stopped"},{"id":"<model>","object":"model","created":<created>,"owned_by":"letibot","session_id":"<session>","state":"running"}]}

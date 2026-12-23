@@ -464,6 +464,40 @@ fn the_sessions_list_shows_a_stopped_session_and_the_live_one() {
             parent_session_id: None,
         })
         .expect("a stopped stored session");
+    store
+        .set_remote_control(stopped, true)
+        .expect("remote control on the stopped row");
+    // R731: the panel is remote control. A session nobody exposed is not one of its rows, and
+    // neither is a subagent - not even one with `/remote-control` on by somebody's hand.
+    store
+        .put_session(&SessionRecord {
+            id: "s-head-plain".into(),
+            title: Some("plain one".into()),
+            model_id: "glm".into(),
+            dialect_sha: String::new(),
+            workspace_root: world.worktree(),
+            owner: "operator".into(),
+            approvers: Vec::new(),
+            role: None,
+            parent_session_id: None,
+        })
+        .expect("a session that was never exposed");
+    store
+        .put_session(&SessionRecord {
+            id: "s-head-child".into(),
+            title: Some("a child".into()),
+            model_id: "glm".into(),
+            dialect_sha: String::new(),
+            workspace_root: world.worktree(),
+            owner: "operator".into(),
+            approvers: Vec::new(),
+            role: None,
+            parent_session_id: Some(world.session.clone()),
+        })
+        .expect("a subagent");
+    store
+        .set_remote_control("s-head-child", true)
+        .expect("remote control on the child row");
     let addr = start_server(&world);
     let (status, body) = call(addr, "GET", "/v1/sessions", Some(TOKEN_A), None);
     assert_eq!(status, 200, "{body}");
@@ -480,7 +514,7 @@ fn the_sessions_list_shows_a_stopped_session_and_the_live_one() {
     assert_eq!(stopped_row["llm"], "glm", "{body}");
     assert_eq!(stopped_row["host"], "local", "{body}");
     assert_eq!(stopped_row["workspace"], world.worktree(), "{body}");
-    assert_eq!(stopped_row["remote_control"], false, "{body}");
+    assert_eq!(stopped_row["remote_control"], true, "{body}");
     let live_row = sessions
         .iter()
         .find(|r| r["id"] == world.session.as_str())
@@ -488,9 +522,37 @@ fn the_sessions_list_shows_a_stopped_session_and_the_live_one() {
     assert_eq!(live_row["live"], true, "{body}");
     assert_eq!(live_row["remote_control"], true, "{body}");
     assert_eq!(live_row["state"], "idle", "{body}");
+    assert!(
+        sessions.iter().all(|r| r["id"] != "s-head-plain"),
+        "a session with `/remote-control` off is not a panel row: {body}"
+    );
+    assert!(
+        sessions.iter().all(|r| r["id"] != "s-head-child"),
+        "a subagent is not a panel row: {body}"
+    );
     assert_golden(
         "sessions-list.json",
         &normalise(&reply(status, &body), &volatile(&world)),
+    );
+    // `?all=1` is the escape for a caller that wants the whole box: the panel's filter off, the
+    // head's own list. A subagent stays off it - `head_rows` has never listed one.
+    let (status, body) = call(addr, "GET", "/v1/sessions?all=1", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let all: Vec<&str> = v["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["id"].as_str())
+        .collect();
+    assert!(
+        all.contains(&stopped),
+        "the exposed row is still here: {body}"
+    );
+    assert!(all.contains(&"s-head-plain"), "`?all=1`: {body}");
+    assert!(
+        !all.contains(&"s-head-child"),
+        "a subagent never is: {body}"
     );
 }
 
@@ -552,6 +614,188 @@ fn waking_a_stored_session_resumes_it_and_exposes_it() {
             .iter()
             .any(|m| m["session_id"] == WOKEN),
         "the woken session answers `/v1/models`: {body}"
+    );
+}
+
+/// A stored session with `/remote-control` on that no daemon holds, under the given title.
+fn stored_and_exposed(world: &World, id: &str, title: &str) {
+    stored_session(world, id, title);
+    let store = Store::open(&world.store_path).expect("the store");
+    store
+        .set_remote_control(id, true)
+        .expect("remote control on the stored row");
+}
+
+/// R731: a stopped session is still a model, and the list says which is which. LibreChat refuses a
+/// whole conversation whose stored model id is not on the list, so a session that is merely asleep
+/// has to stay there - with the word that says it is. The key is additive: every other field of a
+/// running row is what it was.
+#[test]
+fn models_lists_a_stopped_session_and_says_it_is_stopped() {
+    let _env = lock_env();
+    let world = World::start("mdl-stopped", vec![Script::Text("ok".into())]);
+    expose(&world);
+    const SLEEPING: &str = "s-head-model-sleeping";
+    stored_and_exposed(&world, SLEEPING, "sleeping one");
+    let addr = start_server(&world);
+    let (status, body) = call(addr, "GET", "/v1/models", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let data = v["data"].as_array().unwrap();
+    let live = data
+        .iter()
+        .find(|m| m["session_id"] == world.session.as_str())
+        .expect("the live row");
+    assert_eq!(live["state"], "running", "{body}");
+    let stopped = data
+        .iter()
+        .find(|m| m["session_id"] == SLEEPING)
+        .expect("the stopped row is listed too");
+    assert_eq!(stopped["state"], "stopped", "{body}");
+    assert_eq!(stopped["id"], "sleeping one@testbox", "{body}");
+    assert_eq!(stopped["object"], "model", "{body}");
+    assert_eq!(stopped["owned_by"], "letibot", "{body}");
+    assert_golden(
+        "models-stopped.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+}
+
+/// R731: the chat itself wakes. The id stayed on `/v1/models` as `stopped`, the owner's message
+/// arrives, and the stream opens by saying the session was stopped and what waking it cost - then
+/// answers, with the model and the point the session's own row holds.
+#[test]
+fn a_chat_on_a_stopped_session_wakes_it_says_so_and_answers() {
+    let _env = lock_env();
+    let world = World::start("chatwake", vec![Script::Text("the woken answer".into())]);
+    expose(&world);
+    const SLEEPING: &str = "s-head-chat-sleeping";
+    stored_and_exposed(&world, SLEEPING, "sleeping chat");
+    let addr = start_server(&world);
+    let body = json!({
+        "model": SLEEPING,
+        "stream": true,
+        "messages": [{"role": "user", "content": "are you back?"}],
+    })
+    .to_string();
+    let (status, out) = call(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&body));
+    assert_eq!(status, 200, "{out}");
+    let content = streamed_content(&sse_chunks(&out));
+    let notice = fence_json(&content, "notice").expect("the wake says itself: {out}");
+    assert_eq!(notice["code"], "session_woken", "{out}");
+    assert_eq!(notice["level"], "info", "{out}");
+    assert_eq!(notice["version"], 1, "{out}");
+    assert!(
+        notice["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("was stopped")
+    );
+    assert!(
+        content.starts_with("```letibot-notice"),
+        "the wake is the stream's first paragraph: {content}"
+    );
+    assert!(content.contains("the woken answer"), "{content}");
+    // The prompt went to the session that was asleep, not to the world's own: its words are in
+    // the body the fake provider was asked with.
+    let asked = world.fake.requests();
+    assert!(
+        asked.iter().any(|r| r.contains("are you back?")),
+        "the prompt reached the woken session: {asked:?}"
+    );
+    assert_golden("completion-wake.sse", &normalise(&out, &volatile(&world)));
+    // And it is a running model now - the same id, no longer `stopped`.
+    let (_, out) = call(addr, "GET", "/v1/models", Some(TOKEN_A), None);
+    let v: Value = serde_json::from_str(&out).unwrap();
+    let row = v["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["session_id"] == SLEEPING)
+        .expect("the woken row");
+    assert_eq!(row["state"], "running", "{out}");
+}
+
+/// R731: only the owner wakes a stopped session. A token that reaches the port but is not the
+/// owner gets the refusal, with the call that would have worked, and nothing is started.
+#[test]
+fn a_chat_on_a_stopped_session_is_refused_to_a_token_that_is_not_the_owner() {
+    let _env = lock_env();
+    let world = World::start("chatwake404", vec![Script::Text("ok".into())]);
+    expose(&world);
+    const SLEEPING: &str = "s-head-chat-sleeping-2";
+    stored_and_exposed(&world, SLEEPING, "sleeping two");
+    let addr = start_server(&world);
+    let body = json!({
+        "model": SLEEPING,
+        "stream": false,
+        "messages": [{"role": "user", "content": "wake up"}],
+    })
+    .to_string();
+    let (status, out) = call(addr, "POST", PATH_CHAT, Some(TOKEN_B), Some(&body));
+    assert_eq!(status, 404, "{out}");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["error"]["code"], "session_stopped", "{out}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("/wake"),
+        "the refusal says what would wake it: {out}"
+    );
+    let rows = head_api::exposed(&world.store_path, &world.rundir, HOST).expect("exposed rows");
+    assert!(
+        rows.iter().all(|r| r.session_id != SLEEPING),
+        "a token that may not wake it started nothing: {rows:?}"
+    );
+    assert_golden(
+        "chat-stopped-not-owner.json",
+        &normalise(&reply(status, &out), &volatile(&world)),
+    );
+}
+
+/// R731: a wake that cannot bring its daemon up is a failure, and it says so with the reason rather
+/// than answering as if the message had been sent.
+#[test]
+fn a_chat_on_a_session_whose_daemon_cannot_come_up_is_wake_failed() {
+    let _env = lock_env();
+    let world = World::start("chatwake502", vec![Script::Text("ok".into())]);
+    expose(&world);
+    const NOWHERE: &str = "s-head-chat-nowhere";
+    let store = Store::open(&world.store_path).expect("the store");
+    store
+        .put_session(&SessionRecord {
+            id: NOWHERE.into(),
+            title: Some("nowhere one".into()),
+            model_id: "glm".into(),
+            dialect_sha: String::new(),
+            workspace_root: format!("{}/no-such-tree", world.worktree()),
+            owner: "operator".into(),
+            approvers: Vec::new(),
+            role: None,
+            parent_session_id: None,
+        })
+        .expect("a session on a tree that is not there");
+    store
+        .set_remote_control(NOWHERE, true)
+        .expect("remote control on the row");
+    let addr = start_server(&world);
+    let body = json!({
+        "model": NOWHERE,
+        "stream": false,
+        "messages": [{"role": "user", "content": "wake up"}],
+    })
+    .to_string();
+    let (status, out) = call(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&body));
+    assert_eq!(status, 502, "{out}");
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["error"]["code"], "wake_failed", "{out}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(NOWHERE),
+        "the failure names the session it could not wake: {out}"
     );
 }
 
