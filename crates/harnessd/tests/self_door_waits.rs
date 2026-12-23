@@ -1,6 +1,9 @@
 //! R568: a `hosting = "self"` door that refuses a connection is usually our own server restarting,
 //! so a refused connection is retried briefly (R683: three tries over five seconds) and answers
 //! when the door comes back inside that bound. A cloud door keeps the fail-fast.
+//!
+//! R737: the self door's brief bound became a restart ladder - 2 s doubling, capped at 30 s per
+//! wait, up to four minutes in total - and the waiting is said once as a notice, not per attempt.
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
@@ -146,6 +149,112 @@ fn a_self_door_that_refuses_for_longer_than_the_short_ladder_waits_and_answers()
     assert!(
         !said.iter().any(|s| s.starts_with("endpoint_wait:")),
         "a self door with nothing behind it sat on the minute endpoint waits (R683): {said:?}"
+    );
+}
+
+/// R737: the server refuses for twenty seconds - far past R683's five - then answers. The turn
+/// waits the restart out and completes, and the waiting is said once.
+#[test]
+fn a_self_door_that_refuses_for_twenty_seconds_then_answers() {
+    let scratch = letibot_sessionlog::testing::scratch("letibot-self-door-restart");
+    let dir = scratch.join("letibot");
+    std::fs::create_dir_all(&dir).expect("config dir");
+    let port = dead_port();
+    std::fs::write(
+        dir.join("providers.toml"),
+        format!(
+            "# Written by self_door_waits.rs. Nothing here is the operator's file.\n\
+             [provider.selfy]\nprotocol = \"chat-completions\"\nkey = \"sk-test\"\n\
+             model = \"m\"\nwindow = 32768\nhosting = \"self\"\n\
+             url = \"http://127.0.0.1:{port}/v1/chat/completions\"\n"
+        ),
+    )
+    .expect("providers.toml");
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(20));
+        serve_on(port);
+    });
+
+    let cfg = config(&scratch, "restart20", "selfy");
+    let parts = Parts::load(&cfg).expect("parts load");
+    let hub = Hub::new(cfg.session_id.clone());
+    let mut h = Harness::open(&parts, cfg, hub.clone()).expect("session opens");
+    let out = run_turn(&mut h, &mut Bare, Door::Prompt, |h| {
+        h.submit_operator(PROMPT).map(Some)
+    })
+    .expect("a turn runs");
+    let said = warnings(&hub);
+    assert!(
+        out.is_ok(),
+        "a self-hosted door restarting for 20s ended the turn instead of waiting it out: \
+         {out:?}; warnings: {said:?}"
+    );
+    let restarts: Vec<&String> = said
+        .iter()
+        .filter(|s| s.starts_with("self_door_restart:"))
+        .collect();
+    assert_eq!(
+        restarts.len(),
+        1,
+        "the restart notice must be said once, not once per attempt: {said:?}"
+    );
+    assert!(
+        restarts[0].contains("restarting") && restarts[0].contains("4m 00s"),
+        "the notice names the restart and the bound it will wait: {said:?}"
+    );
+}
+
+/// R737: refused past the whole budget, the turn fails with R683's sentence carrying this ladder's
+/// own count and waited time. The budget is shortened here so the test does not wait four minutes;
+/// the waits are still the real 2 s doubling.
+#[test]
+fn a_self_door_refused_past_the_budget_fails_with_todays_sentence_and_the_waited_time() {
+    let scratch = letibot_sessionlog::testing::scratch("letibot-self-door-over-budget");
+    let dir = scratch.join("letibot");
+    std::fs::create_dir_all(&dir).expect("config dir");
+    let port = dead_port();
+    std::fs::write(
+        dir.join("providers.toml"),
+        format!(
+            "# Written by self_door_waits.rs. Nothing here is the operator's file.\n\
+             [provider.selfy]\nprotocol = \"chat-completions\"\nkey = \"sk-test\"\n\
+             model = \"m\"\nwindow = 32768\nhosting = \"self\"\n\
+             url = \"http://127.0.0.1:{port}/v1/chat/completions\"\n"
+        ),
+    )
+    .expect("providers.toml");
+
+    let mut cfg = config(&scratch, "overbudget", "selfy");
+    cfg.self_door_restart_budget = Duration::from_secs(6);
+    let parts = Parts::load(&cfg).expect("parts load");
+    let hub = Hub::new(cfg.session_id.clone());
+    let mut h = Harness::open(&parts, cfg, hub.clone()).expect("session opens");
+    let started = Instant::now();
+    let out = run_turn(&mut h, &mut Bare, Door::Prompt, |h| {
+        h.submit_operator(PROMPT).map(Some)
+    })
+    .expect("a turn runs");
+    let took = started.elapsed();
+    let said = warnings(&hub);
+    let err = out.err().map(|e| e.to_string()).unwrap_or_default();
+    // 2 s + 4 s of waits, then the ending: today's sentence, with this ladder's own numbers.
+    assert!(
+        err.contains("connection refused - the model server is not running")
+            && err.contains("tried 3 times over 6s, then gave up"),
+        "the ending is R683's sentence with the restart ladder's count and waiting: {err}"
+    );
+    assert!(
+        took >= Duration::from_secs(6),
+        "the turn gave up before the waits it counted: {took:?}"
+    );
+    let restarts: Vec<&String> = said
+        .iter()
+        .filter(|s| s.starts_with("self_door_restart:"))
+        .collect();
+    assert_eq!(restarts.len(), 1, "the notice is said once: {said:?}");
+    assert!(
+        restarts[0].contains("6s"),
+        "the notice carries the bound in force: {said:?}"
     );
 }
 

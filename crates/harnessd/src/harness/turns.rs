@@ -3962,6 +3962,8 @@ impl Harness {
         // not the self door's minute waits: nothing starts a listener by waiting.
         let mut unreachable_attempts = 0u32;
         let mut unreachable_waited = std::time::Duration::ZERO;
+        // R737: whether the one "the model server is restarting" notice has been said this round.
+        let mut restart_said = false;
         // The ending a spent bound decides, said by `judge_the_round` in place of the ladder's,
         // which counted none of these attempts. Cleared here so it cannot outlive this round.
         self.first_byte_ending = None;
@@ -4307,7 +4309,14 @@ impl Harness {
             // one the attempt was SENT to: a `/models` taken at the boundary above moves `self.provider`, and a
             // failure filed against the door the session moved TO is the wrong endpoint at the wrong instant
             // (R514, mac1 #4531).
-            self.outage_failed(&e, &attempt_host);
+            // R737: a self door that is restarting - refused, reset before the first byte, or a
+            // 503 while it loads - waits out its own bound instead of R683's three tries over five
+            // seconds. Read here because the outage row's bound depends on it. A daemon that
+            // retries nothing means it, as the offline budget reads it.
+            let restart_wait = self_door
+                && self.cfg.http_retries > 0
+                && restarting_door(&e, spoke.load(Ordering::SeqCst));
+            self.outage_failed(&e, &attempt_host, restart_wait);
             // R542: a door that is not there is not a SLOW one. A refused connection (and a name
             // that does not resolve, and an address no route reaches) answers in microseconds:
             // there is nothing on the other end to be working on the prompt, so no first-byte
@@ -4318,8 +4327,9 @@ impl Harness {
             let nothing_listens = letibot_http::retry::Policy::nothing_listens(&e);
             // A refused connection is said on every attempt of its short ladder; a name or a
             // route the box cannot reach at all waits on the offline budget, which can ask a
-            // hundred times in an hour, and that one is said once.
-            let every_attempt = !letibot_http::retry::Policy::is_offline(&e);
+            // hundred times in an hour, and that one is said once. A restarting self door is
+            // also said once (R737): its notice is the one that carries the waiting.
+            let every_attempt = !letibot_http::retry::Policy::is_offline(&e) && !restart_wait;
             if nothing_listens && (every_attempt || !refusal_said) {
                 refusal_said = true;
                 self.hub.warn(
@@ -4358,7 +4368,43 @@ impl Harness {
                 FIRST_BYTE_ATTEMPTS
             };
             let d = self.cfg.deadlines_for(self.cfg.provider.as_ref());
-            let wait = if refused_connection(&e) {
+            let wait = if restart_wait {
+                // R737: the operator's own door is restarting. The waits double from two seconds
+                // and cap at thirty, until `self_door_restart_budget` is spent; the notice is said
+                // once, before the first wait, and the ending is R683's sentence carrying this
+                // ladder's own count and waiting.
+                unreachable_attempts += 1;
+                if !restart_said {
+                    restart_said = true;
+                    self.hub.warn(
+                        "self_door_restart",
+                        format!(
+                            "the model server at {attempt_host} is restarting; retrying for up \
+                             to {} before the turn ends and says so. esc esc stops the turn. \
+                             Nothing was recorded by the round that failed.",
+                            crate::restart::span(self.cfg.self_door_restart_budget)
+                        ),
+                    );
+                }
+                let left = self
+                    .cfg
+                    .self_door_restart_budget
+                    .saturating_sub(unreachable_waited);
+                if left.is_zero() {
+                    self.connect_ending = Some(unreachable_ending(
+                        &self.model_name(),
+                        &attempt_host,
+                        &e,
+                        unreachable_attempts,
+                        unreachable_waited,
+                    ));
+                    None
+                } else {
+                    let w = letibot_http::retry::self_door_backoff(unreachable_attempts).min(left);
+                    unreachable_waited += w;
+                    Some(w)
+                }
+            } else if refused_connection(&e) {
                 // R683: a port with nothing behind it is retried briefly and then the turn ends
                 // naming it (or moves to `[fallback]`). Every further call reaches the same empty
                 // port in microseconds, so a ladder or an endpoint wait buys nothing. A name that
@@ -5080,7 +5126,7 @@ impl Harness {
     /// door that took it (R514).
     /// From the second failure it moves the session's ONE live line - never a row: the line is withdrawn when
     /// the ladder ends, and a failure the ladder never retried is not an outage at all.
-    fn outage_failed(&mut self, e: &letibot_turn::HttpError, host: &str) {
+    fn outage_failed(&mut self, e: &letibot_turn::HttpError, host: &str, restarting: bool) {
         let host = host.to_string();
         let now = letibot_sessionlog::event::now_ms();
         let reason = letibot_http::retry::Policy::brief(e);
@@ -5111,7 +5157,9 @@ impl Harness {
                 reason: reason.clone(),
                 log: vec![stamp(&reason)],
                 // R683: the bound a refused connect is retried to, so the line says `retry n/N`.
-                unreachable_of: refused_connection(e)
+                // A restarting self door is not bounded by a count (R737), so its line says the
+                // count alone.
+                unreachable_of: (refused_connection(e) && !restarting)
                     .then(|| UNREACHABLE_ATTEMPTS.min(self.cfg.http_retries.saturating_add(1))),
             }),
         };
@@ -6664,6 +6712,23 @@ fn refused_connection(e: &letibot_turn::HttpError) -> bool {
     letibot_http::retry::Policy::what(e) == "the connection was refused"
 }
 
+/// R737: a failure a restarting self-hosted door produces BEFORE any byte of an answer: a refused
+/// connection, a connection reset before the first byte, or the `503` a server answers while it is
+/// still loading. A round that started streaming and then broke keeps today's rule, which is why
+/// `spoke` is part of the question.
+fn restarting_door(e: &letibot_turn::HttpError, spoke: bool) -> bool {
+    if refused_connection(e) {
+        return true;
+    }
+    match e {
+        letibot_turn::HttpError::Io(_) => {
+            !spoke && letibot_http::retry::Policy::what(e) == "the connection was reset"
+        }
+        letibot_turn::HttpError::Status { code, .. } => *code == 503,
+        letibot_turn::HttpError::Malformed(_) => false,
+    }
+}
+
 /// R683: an address with nothing behind it, in the sentence a turn's ending and a `[fallback]`
 /// notice carry: the model, the address, and why nothing answered.
 fn unreachable_ending(
@@ -6680,6 +6745,11 @@ fn unreachable_ending(
         "the host could not be reached" => {
             "no route to the host - the model server is not reachable from this box"
         }
+        // R737: the restarting self door's own failures, said as what they are. Only a refused
+        // connect, a pre-first-byte reset and a 503 reach these arms: every other caller of this
+        // sentence hands it a name, a route or a refusal.
+        "the connection was reset" => "connection reset - the model server is restarting",
+        "the provider said to try again" => "the server answered 503 - it is still loading",
         _ => "connection refused - the model server is not running",
     };
     format!(
@@ -9079,5 +9149,51 @@ mod ssh_history_tests {
         assert_eq!(calls[0].seq, 40);
         assert_eq!(calls[0].target, "arango");
         assert_eq!(calls[0].operand, "pgrep -f arangod");
+    }
+}
+#[cfg(test)]
+mod restarting_door_tests {
+    use super::*;
+
+    fn io(kind: std::io::ErrorKind) -> letibot_turn::HttpError {
+        letibot_turn::HttpError::Io(std::io::Error::new(kind, "the wire said"))
+    }
+
+    fn status(code: u16) -> letibot_turn::HttpError {
+        letibot_turn::HttpError::Status {
+            code,
+            body: String::new(),
+            retry_after: None,
+        }
+    }
+
+    /// R737: refused always; a reset only before the first byte; a 503 while it loads. A round
+    /// that spoke keeps today's rule, and so does everything else.
+    #[test]
+    fn a_restarting_door_is_refused_a_pre_first_byte_reset_or_a_503() {
+        assert!(restarting_door(
+            &io(std::io::ErrorKind::ConnectionRefused),
+            false
+        ));
+        assert!(restarting_door(
+            &io(std::io::ErrorKind::ConnectionRefused),
+            true
+        ));
+        assert!(restarting_door(
+            &io(std::io::ErrorKind::ConnectionReset),
+            false
+        ));
+        assert!(!restarting_door(
+            &io(std::io::ErrorKind::ConnectionReset),
+            true
+        ));
+        assert!(restarting_door(&status(503), false));
+        assert!(!restarting_door(&status(500), false));
+        assert!(!restarting_door(&status(429), false));
+        assert!(!restarting_door(&io(std::io::ErrorKind::TimedOut), false));
+        assert!(!restarting_door(
+            &letibot_turn::HttpError::Malformed("stopped".into()),
+            false
+        ));
     }
 }
