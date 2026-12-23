@@ -2,7 +2,9 @@
 //! and the head says so. The force path signals a pid, and a head may signal only the process at the
 //! other end of its socket, so the daemon here is this executable run again as `fixture_daemon`.
 
+use std::io::BufRead;
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -24,6 +26,10 @@ const OLDER: u32 = PROTOCOL_VERSION - 2;
 /// How long a wait for a CONDITION may take, and never a rate: the fixture here is a fork of this
 /// test binary on a shared box, so what a stop costs in wall time is the box's fact.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// How long a fixture daemon may live whatever its test is doing. Nothing here needs minutes: it
+/// is the bound that keeps a daemon whose owner died by a means the guards cannot see - a harness
+/// that kills the test process outright - off the box for good.
+const FIXTURE_MAX_LIFE: Duration = Duration::from_secs(600);
 
 // ---------------------------------------------------------------------------
 // The fixture daemon - this executable, run again
@@ -37,6 +43,7 @@ fn fixture_daemon() {
     let Ok(mode) = std::env::var(FIXTURE_MODE) else {
         return;
     };
+    watch_owner();
     let socket = PathBuf::from(std::env::var(FIXTURE_SOCKET).expect("the fixture's socket"));
     let registry = Registry::new();
     registry
@@ -80,6 +87,37 @@ fn fixture_daemon() {
 
 fn wait_closed(registry: &Registry) {
     wait_until("the registry to close", || registry.is_closed());
+}
+
+/// The fixture's own way out, for the case no guard reaches: a harness that kills the test process
+/// outright - which is what nextest does on a timeout, `.config/nextest.toml` asking for no process
+/// group - runs no `Drop`, and `wedged` ignores the polite kill. So the daemon bounds itself: parent
+/// gone, or life up. The parent here, where `tests/support/lbt_stub.py` polls the run's pid instead:
+/// this fixture is a direct child of its test and is never handed off, so its parent leaving IS its
+/// own leaving.
+fn watch_owner() {
+    // SAFETY: getppid reads the kernel's fact and touches no Rust state.
+    let owner = unsafe { libc::getppid() };
+    let born = Instant::now();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            // SAFETY: as above.
+            if unsafe { libc::getppid() } != owner || born.elapsed() >= FIXTURE_MAX_LIFE {
+                std::process::exit(0);
+            }
+        }
+    });
+}
+
+/// The process group a pid belongs to: field 5 of its stat line, counted from after the comm,
+/// which may itself hold brackets and spaces.
+fn pgid(pid: i32) -> Option<i32> {
+    let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    s[s.rfind(')')? + 1..]
+        .split_whitespace()
+        .nth(2)
+        .and_then(|f| f.parse().ok())
 }
 
 /// An older build, as far as a head can tell: every `Hello` names [`OLDER`], and a `Stop`
@@ -161,6 +199,13 @@ impl FixtureDaemon {
 impl Drop for FixtureDaemon {
     fn drop(&mut self) {
         if matches!(self.0.try_wait(), Ok(None)) {
+            let pid = self.0.id() as i32;
+            // The whole group when the fixture leads it, which is how `spawn_daemon` starts it: a
+            // fixture that forked then leaves nothing behind. Only a leader's own group is safe
+            // to signal - any other group would be this test's.
+            if pgid(pid) == Some(pid) {
+                let _ = unsafe { libc::kill(-pid, libc::SIGKILL) };
+            }
             let _ = self.0.kill();
             let _ = self.0.wait();
         }
@@ -179,6 +224,8 @@ fn spawn_daemon(mode: &str, dir: &Path) -> (FixtureDaemon, PathBuf) {
         ])
         .env(FIXTURE_MODE, mode)
         .env(FIXTURE_SOCKET, &socket)
+        // Its own process group, so one signal from the guard covers whatever it grows into.
+        .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -209,6 +256,11 @@ fn a_fixture_daemon_that_the_test_did_not_wait_for_is_killed() {
         Path::new(&format!("/proc/{pid}")).exists(),
         "the fixture daemon was running when the handle dropped"
     );
+    assert_eq!(
+        pgid(pid),
+        Some(pid),
+        "the fixture leads its own process group, so the guard's one signal covers anything it grows"
+    );
     drop(daemon);
     let deadline = Instant::now() + PATIENCE;
     while Path::new(&format!("/proc/{pid}")).exists() {
@@ -217,6 +269,94 @@ fn a_fixture_daemon_that_the_test_did_not_wait_for_is_killed() {
             "the fixture daemon outlived the guard: pid {pid}"
         );
         std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The same guard seen from the failure that needs it: a test that panics mid-way. Unwinding runs
+/// `Drop`, and that is what keeps a `wedged` fixture - deaf to `SIGTERM` on purpose - out of the
+/// pile of daemons no one owns. The panic is caught so this test passes; what it asserts is that
+/// the daemon did not outlive the unwind.
+#[test]
+fn a_panicking_test_leaks_no_fixture_daemon() {
+    let dir = scratch("panic");
+    let daemon = spawn_daemon("wedged", &dir).0;
+    let pid = daemon.id() as i32;
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _daemon = daemon;
+        panic!("the test failed on an assert of its own");
+    }));
+    assert!(unwound.is_err(), "the inner test really did panic");
+    let deadline = Instant::now() + PATIENCE;
+    while !is_gone(pid) {
+        assert!(
+            Instant::now() < deadline,
+            "the deaf fixture outlived the panic that ended its test: pid {pid}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The case `Drop` cannot reach: the owner process is killed outright - a harness timeout does
+/// exactly that - so nothing is left to signal the fixture, and the daemon's own bound is what ends
+/// it. The intermediate `bash` is that owner here so this test can end it the rude way, and the
+/// fixture is `wedged`, so nothing polite would have done the job either.
+#[test]
+fn a_fixture_whose_owner_is_killed_leaves_on_its_own() {
+    let dir = scratch("owner");
+    let socket = letibot_sessionlog::testing::socket_path(&dir, "harnessd.sock");
+    let exe = std::env::current_exe()
+        .expect("this test executable")
+        .to_string_lossy()
+        .into_owned();
+    let mut owner = Command::new("bash")
+        .arg("-c")
+        .arg(format!(
+            "{FIXTURE_MODE}=wedged {FIXTURE_SOCKET}='{}' '{exe}' --exact fixture_daemon \
+             --nocapture --test-threads=1 </dev/null >/dev/null 2>&1 & echo \"$$ $!\"; wait",
+            socket.display(),
+        ))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the intermediate owner starts");
+    let mut line = String::new();
+    std::io::BufReader::new(owner.stdout.take().expect("the owner's stdout"))
+        .read_line(&mut line)
+        .expect("the owner names itself and the fixture");
+    let mut pids = line.split_whitespace();
+    let owner_pid: i32 = pids
+        .next()
+        .expect("the owner's pid")
+        .parse()
+        .expect("a pid");
+    let pid: i32 = pids
+        .next()
+        .expect("the fixture's pid")
+        .parse()
+        .expect("a pid");
+
+    let deadline = Instant::now() + PATIENCE;
+    while UnixStream::connect(&socket).is_err() {
+        assert!(
+            Instant::now() < deadline,
+            "the fixture never listened: {line}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // The owner, not the fixture: this is the death no guard is standing in for.
+    let _ = unsafe { libc::kill(owner_pid, libc::SIGKILL) };
+    let _ = owner.wait();
+    let deadline = Instant::now() + PATIENCE;
+    while !is_gone(pid) {
+        assert!(
+            Instant::now() < deadline,
+            "the fixture outlived the owner that started it: pid {pid}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
