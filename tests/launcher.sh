@@ -12,7 +12,7 @@ T="$(mktemp -d)"
 # guard behind them SIGKILLs the whole process group - the only thing that reaches a `--deaf` stub.
 # Ten deaf fakes found alive on lab1x2 on 2026-12-23 came from this file: the guard sent SIGTERM,
 # which that stub refuses by design, and the stubs started under `env -i` had no owner to poll.
-# shellcheck source=support/leak-guard.sh
+# shellcheck source=tests/support/leak-guard.sh
 . "$ROOT/tests/support/leak-guard.sh"
 LBT_OWNER="" # this run owns its fakes outright; `guard_setup` keeps an owner it was handed for
 # a child run of one, and this suite is not a child run of anything

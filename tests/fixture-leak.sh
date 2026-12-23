@@ -9,7 +9,7 @@
 set -u
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 T="$(mktemp -d)"
-# shellcheck source=support/leak-guard.sh
+# shellcheck source=tests/support/leak-guard.sh
 . "$ROOT/tests/support/leak-guard.sh"
 guard_setup "$T"
 trap 'leak_guard; rm -rf "$T"' EXIT
@@ -23,7 +23,10 @@ if ! command -v python3 > /dev/null 2>&1; then
 fi
 
 ok() { echo "ok   $1"; }
-no() { echo "FAIL $1"; fails=$((fails + 1)); }
+no() {
+  echo "FAIL $1"
+  fails=$((fails + 1))
+}
 # An empty or zero pid is never "up": `kill -0 0` would ask about the caller's whole group.
 up() { [ -n "${1:-}" ] && [ "$1" != 0 ] && kill -0 "$1" 2> /dev/null; }
 gone() { ! up "${1:-}"; }
