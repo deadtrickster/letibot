@@ -991,6 +991,9 @@ fn contents(
                 origin,
                 ..
             } => {
+                // R732: an over-cap body is carried as its bounded form, never at the stored size.
+                let sent = messages::sent_payload(name, payload);
+                let payload: &str = sent.as_ref();
                 if !out.answers(call_id) {
                     // An orphan has no model turn above it naming this call, and Gemini would be
                     // handed a response to a call it never made. The operator's own runs become

@@ -5,6 +5,22 @@
 use letibot_transcript::{TranscriptItem, UserPart};
 use serde_json::{Value, json};
 
+/// R732: what a request carries for a tool result's payload. A body inside its tool's stored cap is
+/// sent exactly as it is; one over it is sent as the bounded form - a head and a tail around a seam
+/// naming where the whole of it is - so an old store's giant row is never the prompt the model gets
+/// cut from. One rule for every protocol, because the cap belongs to the row and not to the door.
+pub(crate) fn sent_payload<'a>(name: &str, payload: &'a str) -> std::borrow::Cow<'a, str> {
+    let cap = letibot_transcript::stored::cap_for(name);
+    if payload.len() <= cap {
+        return std::borrow::Cow::Borrowed(payload);
+    }
+    let hash = letibot_transcript::stored::content_hash(payload.as_bytes());
+    match letibot_transcript::stored::bounded_form(payload, cap, &hash) {
+        Some(form) => std::borrow::Cow::Owned(form),
+        None => std::borrow::Cow::Borrowed(payload),
+    }
+}
+
 /// Whether the target model takes pictures. A parameter so the catalogue is read in one place.
 /// Pictures are sent unless the catalogue says text-only or a provider refused an `image_url`
 /// ([`mark_text_only`]); the refusal outranks the table, and a placeholder loses the picture.
@@ -884,7 +900,7 @@ pub fn convert_with_tail(
             TranscriptItem::ToolResult {
                 call_id,
                 // The payload names its own outcome, so neither is needed here.
-                name: _,
+                name,
                 outcome: _,
                 payload,
                 // Display-only; the prompt never sees it.
@@ -902,9 +918,11 @@ pub fn convert_with_tail(
                 }
                 // The payload already names its outcome in its own envelope, so no prefix here.
                 // Some servers (Kimi's) refuse an empty string, so empty output says so instead.
-                let content = match payload.trim().is_empty() {
+                // R732: an over-cap body is carried as its bounded form, never at the stored size.
+                let sent = sent_payload(name, payload);
+                let content = match sent.trim().is_empty() {
                     true => "(no output)".to_string(),
-                    false => payload.clone(),
+                    false => sent.into_owned(),
                 };
                 out.push(json!({"role": "tool", "tool_call_id": call_id, "content": content}));
                 // When the call read a picture, the picture follows as its own user message, the
@@ -1191,6 +1209,56 @@ mod pairing_tests {
             ran_ms: None,
             decision: None,
         }
+    }
+
+    /// R732: a stored row over its tool's cap is carried as its bounded form, never at its stored
+    /// size, and a body inside the cap is sent exactly as the tool wrote it.
+    #[test]
+    fn an_over_cap_tool_result_is_sent_as_its_bounded_form() {
+        let giant = "x".repeat(4 * 1024 * 1024);
+        let m = convert(
+            "sys",
+            &[
+                user("go"),
+                calls(&["big-1"]),
+                ran_by_the_operator("big-1", &giant),
+            ],
+            false,
+        );
+        assert_paired(&m);
+        let sent = m
+            .iter()
+            .find(|r| r["tool_call_id"] == "big-1")
+            .expect("the result answers the call");
+        let content = sent["content"].as_str().expect("a string body");
+        let cap = letibot_transcript::stored::cap_for("bash");
+        assert!(
+            content.len() <= cap,
+            "{} byte(s) sent where the cap is {cap}",
+            content.len()
+        );
+        assert!(
+            content.contains("read_spill hash="),
+            "the seam names where the whole of it is: {}",
+            &content[..content.len().min(200)]
+        );
+        let small = "done".repeat(10);
+        let m = convert(
+            "sys",
+            &[
+                user("go"),
+                calls(&["small-1"]),
+                ran_by_the_operator("small-1", &small),
+            ],
+            false,
+        );
+        assert_eq!(
+            m.iter()
+                .find(|r| r["tool_call_id"] == "small-1")
+                .expect("the small result answers the call")["content"],
+            small,
+            "a body inside the cap is sent verbatim"
+        );
     }
 
     /// The operator's `!` line and its output reached the transcript and the screen, and the model

@@ -269,6 +269,7 @@ fn a_folds_summary_request_carries_the_same_head_as_the_live_turn() {
         &mut quiet,
         &answerer,
         None,
+        usize::MAX,
     )
     .expect("the fold's summary is answered");
 

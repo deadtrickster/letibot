@@ -365,6 +365,55 @@ pub fn reduce(items: &[TranscriptItem], rows: &[String], store: &dyn BodyStore) 
     }
 }
 
+/// Every body bigger than `ceiling` bytes stands as a one-line stub, so a fold's prompt can always be
+/// built whatever an old store holds: the same stub [`shrink`] writes, naming where the whole body is
+/// so `recall` reaches it. A body the store will not keep is left whole - an eviction nobody can undo
+/// is the hole a summary was supposed to prevent.
+pub fn clip_oversized(items: &[TranscriptItem], ceiling: usize, store: &dyn BodyStore) -> Eviction {
+    let calls = calls_of(items);
+    let mut out = items.to_vec();
+    let mut units: Vec<Unit> = Vec::new();
+    for (at, item) in items.iter().enumerate() {
+        let TranscriptItem::ToolResult {
+            call_id,
+            name,
+            outcome,
+            payload,
+            ..
+        } = item
+        else {
+            continue;
+        };
+        if payload.len() <= ceiling || payload.len() < BODY_FLOOR {
+            continue;
+        }
+        let args = calls
+            .get(call_id)
+            .map(|c| c.arguments.as_str())
+            .unwrap_or("");
+        let Some(id) = store.keep(name, payload.as_bytes()) else {
+            continue;
+        };
+        let stub = stub_of(name, args, outcome, payload.len(), &id, &Why::TooLarge);
+        // A stub that costs what the body did frees nothing: the body stays.
+        if stub.len() >= payload.len() {
+            continue;
+        }
+        let gone = payload.len() - stub.len();
+        out[at] = body_stubbed(item, stub).unwrap_or_else(|| item.clone());
+        units.push(Unit {
+            id,
+            call_id: call_id.clone(),
+            tool: name.clone(),
+            named: Subject::of(name, args).named(None),
+            why: Why::TooLarge,
+            gone,
+            bytes: payload.len(),
+        });
+    }
+    Eviction { items: out, units }
+}
+
 /// The kept span with its largest bodies replaced by one-line stubs until `cost` sums to no more
 /// than `target` - the last cut a fold makes before it drops its verbatim part entirely, and the
 /// one that keeps the item the session is inside.

@@ -261,6 +261,7 @@ pub(super) fn messages(
             }
             TranscriptItem::ToolResult {
                 call_id,
+                name,
                 outcome,
                 payload,
                 origin,
@@ -271,11 +272,13 @@ pub(super) fn messages(
                     own_author.push(call_id.clone());
                 }
                 let failed = is_error(outcome);
+                // R732: an over-cap body is carried as its bounded form, never at the stored size.
+                let sent = crate::messages::sent_payload(name, payload);
                 // An empty text block is refused by some servers of this API (Kimi's): a command
                 // that printed nothing says so instead.
-                let said = match payload.trim().is_empty() {
+                let said = match sent.trim().is_empty() {
                     true => "(no output)",
-                    false => payload.as_str(),
+                    false => sent.as_ref(),
                 };
                 let mut content: Vec<Value> = vec![json!({"type": "text", "text": said})];
                 if let Some(m) = media {

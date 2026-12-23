@@ -472,7 +472,7 @@ impl Harness {
     /// then the whole ledger is the prompt and reserving for it twice would fold a conversation that
     /// fits.
     pub(crate) fn pending_since_the_last_round(&self) -> u64 {
-        let len = self.session.prompt_len() as u64;
+        let len = self.sent_len();
         self.wall_anchor
             .as_ref()
             .filter(|a| a.transcript == self.session.transcript_id)
@@ -523,7 +523,10 @@ impl Harness {
     /// Called before every wall decision, since the ledger moves between rounds and a stale pair would convert
     /// those rows by a ratio they have nothing to do with. With nothing measured, it is the estimate.
     pub fn measure_resident(&mut self) -> Resident {
-        let len = self.session.prompt_len() as u64;
+        // R732: what the next request will actually SEND, never the stored ledger's size: a tool
+        // result a provider door carries capped is counted capped.
+        let len = self.sent_len();
+        let sent = self.sent_sizes();
         if self.cfg.ledger_scale.is_none() {
             // A switch cleared the scale (`set_provider`, `set_own_server`): the anchor
             // was a measurement on the model before, and goes with it.
@@ -567,6 +570,7 @@ impl Harness {
             &self.session.transcript_id,
             &self.session.ledger,
             &self.session.items,
+            &sent,
             self.session.late_tokens().len() as u64,
             self.provider.is_some(),
             self.echoes_reasoning(),
@@ -598,7 +602,7 @@ impl Harness {
     /// of the old conversation is dropped rather than rolled onto one it never saw.
     fn reported_now(&self) -> Option<ReportedUsage> {
         let reported = self.reported.as_ref()?;
-        let len = self.session.prompt_len() as u64;
+        let len = self.sent_len();
         (reported.transcript == self.session.transcript_id && reported.ledger <= len)
             .then(|| reported.clone())
     }
@@ -727,7 +731,7 @@ impl Harness {
         // ledger and the provider-sized count, and `should_compact` on the ledger figure below is then exactly the
         // provider's count against the provider's window.
         let now = self.measure_resident();
-        let resident = self.session.prompt_len() as u64;
+        let resident = self.sent_len();
         // The tool results in hand, which the round about to run carries: the one count this door needs
         // and could not derive, since it is a fact about the rounds and not about the ledger.
         let pending = self.pending_since_the_last_round();
@@ -2111,7 +2115,7 @@ impl Harness {
                         window,
                         self.session.prompt_prefix_len() as u64,
                         self.cfg.headroom(),
-                        self.session.prompt_len() as u64,
+                        self.sent_len(),
                     ),
                     carried: "",
                     // A re-seat that summarises is not a compaction: the `compact_` hook is not asked, so
@@ -2295,6 +2299,7 @@ impl Harness {
         &mut self,
         items: &[TranscriptItem],
         split: usize,
+        ceiling: usize,
         sink: &mut CapturingSink,
     ) -> Result<(Harvest, Vec<TranscriptItem>, Option<TailSplit>), HarnessError> {
         let split = letibot_turn::whole_calls_from(items, split);
@@ -2322,6 +2327,7 @@ impl Harness {
             sink,
             &answerer,
             self.cfg.scale(),
+            ceiling,
         )
         .map_err(HarnessError::Turn)?;
         Ok((
@@ -2341,15 +2347,6 @@ impl Harness {
         // then `/reseat` two summaries instead of one. `None` when the seated prompt is the one being spoken.
         let reseat = self.reseat_target()?;
 
-        let per_item: Vec<u64> = (0..self.session.ledger.rows().len())
-            .map(|i| {
-                self.session
-                    .ledger
-                    .item_tokens(i)
-                    .map(|t| t.len() as u64)
-                    .unwrap_or(0)
-            })
-            .collect();
         let prefix_tokens = self.session.prompt_prefix_len() as u64;
         let rows = self.plan_rows();
 
@@ -2361,14 +2358,7 @@ impl Harness {
         let mut said = DoorSay::default();
         loop {
             tried += 1;
-            match self.fold_at(
-                fold,
-                reseat.clone(),
-                &per_item,
-                prefix_tokens,
-                &rows,
-                window,
-            ) {
+            match self.fold_at(fold, reseat.clone(), prefix_tokens, &rows, window) {
                 Ok(report) => return Ok(report),
                 Err(e) => match self.note_fold_refusal(&e, window, tried, &mut said) {
                     Some(next) => window = next,
@@ -2457,7 +2447,6 @@ impl Harness {
         &mut self,
         fold: crate::wall::Fold,
         reseat: Option<(StablePrefix, String)>,
-        per_item: &[u64],
         prefix_tokens: u64,
         rows: &[String],
         window: u64,
@@ -2467,12 +2456,29 @@ impl Harness {
         // window, so an attempt the door cut down reserves against the number that cut it.
         let headroom = crate::config::headroom_of(window);
 
+        // R732: before anything is planned or a prompt is built, every body over the fold ceiling
+        // stands as the stub `recall` reaches it by. The planner reads the CLIPPED history sized as
+        // the fold will carry it, so an old store's giant row costs its stub and never its stored
+        // size; the fold's own prompt reads the same items.
+        let ceiling = letibot_turn::fold_item_ceiling(window);
+        let clipped = letibot_turn::evict::clip_oversized(
+            &self.session.items,
+            ceiling,
+            &Spilled(&*self.runtime.spiller.store),
+        );
+        let clipped_any = !clipped.units.is_empty();
+        let items = clipped.items;
+        let per_item = self.fold_sizes(&items);
+
         // The fold the controller named. The ordinary one is the fold the size calls for; the sliced fold is the
         // two-half plan asked for by NAME, since a history that fits one summary call never reaches it by size.
+        // A history holding a body the fold had to clip cannot be folded in place - the in-place summary
+        // reads the session itself, whose ledger still holds that body - so it takes the off-to-the-side
+        // fold, whose prompt is built from the clipped items.
         use crate::wall::Fold;
         let smaller = fold == Fold::SmallerTail;
-        let plan = if fold == Fold::Sliced {
-            plan_cut(per_item, prefix_tokens, window)
+        let plan = if fold == Fold::Sliced || clipped_any {
+            plan_cut(&per_item, prefix_tokens, window)
         } else {
             // The thought the summary turn may spend before its record, in ledger units like the rest.
             let thinking = match self.cfg.scale() {
@@ -2484,7 +2490,7 @@ impl Harness {
                         * crate::config::ledger_ids_a_token(self.engine.vocab().is_bytes())
                 }
             };
-            letibot_turn::plan_overrun_beside(per_item, prefix_tokens, window, thinking)
+            letibot_turn::plan_overrun_beside(&per_item, prefix_tokens, window, thinking)
         };
         match plan {
             // The ordinary path, and the one that runs almost always.
@@ -2508,11 +2514,11 @@ impl Harness {
                 // a resumed session does not have the whole history summarised down to a 15,000-token tail.
                 let raw_fold = self
                     .cloud_cache()
-                    .then(|| plan_fold(per_item, prefix_tokens, window, headroom))
+                    .then(|| plan_fold(&per_item, prefix_tokens, window, headroom))
                     .flatten()
                     .map(|split| {
                         if smaller {
-                            smaller_tail(per_item, prefix_tokens, window, split)
+                            smaller_tail(&per_item, prefix_tokens, window, split)
                         } else {
                             split
                         }
@@ -2541,7 +2547,7 @@ impl Harness {
                 // at or past the newest of these two is never read - and scoring it is one forward
                 // pass per item on this box, with no provider call anywhere in it.
                 let mut tail_plan =
-                    tail_allowance.map_or(TailPlan::None, |b| plan_tail(&items, per_item, b));
+                    tail_allowance.map_or(TailPlan::None, |b| plan_tail(&items, &per_item, b));
                 // The work in hand, scored against the old half. With the second tier on, an
                 // old exchange that is about a row on the board is kept whole instead of
                 // summarised; mode `off` scores nothing and both plans below stay as they were.
@@ -2561,14 +2567,14 @@ impl Harness {
                 let folded = raw_fold
                     .map(|split| match &relevant {
                         Some(scores) => crate::compaction_relevance::keep(
-                            &items, per_item, split, fold_room, scores,
+                            &items, &per_item, split, fold_room, scores,
                         ),
                         None => split,
                     })
                     // The residue, before a turn is spent on it: a fold that keeps so much
                     // verbatim that the wall is still there has freed nothing.
                     .and_then(|split| {
-                        fold_split_with_room(split, per_item, prefix_tokens, window, headroom)
+                        fold_split_with_room(split, &per_item, prefix_tokens, window, headroom)
                     });
                 if let Some(fold) = folded {
                     let split = fold.split;
@@ -2577,7 +2583,7 @@ impl Harness {
                         format!("at the wall: {}", fold.said(per_item.len())),
                     );
                     let (harvest, tail, tail_split) =
-                        self.compact_by_folding(&items, split, &mut sink)?;
+                        self.compact_by_folding(&items, split, ceiling, &mut sink)?;
                     // What the record stands on: the bodies are in the store under these ids, and the
                     // next fork writes their map under the record it carries.
                     self.note_evicted(&harvest.units);
@@ -2636,7 +2642,7 @@ impl Harness {
                             let allowance =
                                 tail_allowance.expect("a plan was made under an allowance");
                             crate::compaction_relevance::keep(
-                                &items, per_item, from, allowance, scores,
+                                &items, &per_item, from, allowance, scores,
                             )
                         }
                         _ => from,
@@ -2827,7 +2833,7 @@ impl Harness {
                     // record really took. A plan that carries nothing is not taken here - the
                     // bodies below are the better cut, because they keep the exchange.
                     let left = target.saturating_sub(prefix_tokens).saturating_sub(record);
-                    let smaller = plan_tail(&items, per_item, left);
+                    let smaller = plan_tail(&items, &per_item, left);
                     if let Some(from) = smaller.from() {
                         tail = items[from..].to_vec();
                         kept = per_item[from..].to_vec();
@@ -2954,7 +2960,7 @@ impl Harness {
             }
 
             OverrunPlan::Cut { .. } => {
-                let items: Vec<TranscriptItem> = self.session.items.clone();
+                // R732: the clipped history the planner sized, so the fold reads what the plan planned.
                 let prefix = self.prefix.clone();
                 let scratch = format!("{}#overrun", self.transcript_id);
 
@@ -2966,11 +2972,19 @@ impl Harness {
                     // one this arm was asked about. The sliced fold skips the verbatim half, which is what the gentler
                     // folds were measured leaving at the wall.
                     let split = (fold != Fold::Sliced)
-                        .then(|| plan_fold(per_item, prefix_tokens, window, headroom))
+                        .then(|| plan_fold(&per_item, prefix_tokens, window, headroom))
                         .flatten()
+                        // A history the fold had to clip fits after clipping, so the ordinary fold
+                        // declines it: the operator asked for a compaction and the first half still
+                        // folds, keeping the tail. Both halves are checked by the split itself.
+                        .or_else(|| {
+                            clipped_any
+                                .then(|| plan_fold_split(&per_item, prefix_tokens, window))
+                                .flatten()
+                        })
                         .map(|split| {
                             if smaller {
-                                smaller_tail(per_item, prefix_tokens, window, split)
+                                smaller_tail(&per_item, prefix_tokens, window, split)
                             } else {
                                 split
                             }
@@ -2978,7 +2992,7 @@ impl Harness {
                         // And the same residue test: a tail that alone sits at the wall frees
                         // nothing, and this arm's answer is the record with no tail at all.
                         .and_then(|split| {
-                            fold_split_with_room(split, per_item, prefix_tokens, window, headroom)
+                            fold_split_with_room(split, &per_item, prefix_tokens, window, headroom)
                         });
                     match split {
                         Some(chosen) => {
@@ -2987,7 +3001,7 @@ impl Harness {
                                 "compacting",
                                 format!("over budget: {}", chosen.said(per_item.len())),
                             );
-                            self.compact_by_folding(&items, split, &mut sink)?
+                            self.compact_by_folding(&items, split, ceiling, &mut sink)?
                         }
                         // No workable fold from the two-half plan: the history is longer than the
                         // two windows that plan can read, so it is rolled instead.
@@ -3001,7 +3015,7 @@ impl Harness {
                             );
                             let runtime = self.runtime.clone();
                             let rolling =
-                                rolling_plan(&items, per_item, prefix_tokens, window, |n| {
+                                rolling_plan(&items, &per_item, prefix_tokens, window, |n| {
                                     self.fold_shown(n)
                                 })?;
                             let h = summarise_rolling(
@@ -3018,6 +3032,7 @@ impl Harness {
                                 // the MODEL's count, and a fold off to one side is the one whose
                                 // prompt the server reports no prefill frame for.
                                 self.cfg.scale(),
+                                ceiling,
                             )
                             .map_err(HarnessError::Turn)?;
                             (h, Vec::new(), None)
@@ -3026,7 +3041,7 @@ impl Harness {
                 } else {
                     // The rolling plan, asked for before the sentence that names it: the count on the
                     // progress line and the count in the announcement are this one number.
-                    let rolling = rolling_plan(&items, per_item, prefix_tokens, window, |n| {
+                    let rolling = rolling_plan(&items, &per_item, prefix_tokens, window, |n| {
                         self.fold_shown(n)
                     })?;
                     self.hub.warn(
@@ -3060,6 +3075,7 @@ impl Harness {
                         &mut sink,
                         &answerer,
                         self.cfg.scale(),
+                        ceiling,
                     )
                     .map_err(HarnessError::Turn)?;
                     (h, Vec::new(), None)
@@ -3232,7 +3248,7 @@ impl Harness {
         }
         let tail_split = tail.split;
         let old_id = self.transcript_id.clone();
-        let was_tokens = self.session.prompt_len();
+        let was_tokens = self.sent_len() as usize;
         // Whether this fork carries the conversation verbatim - a re-ingest (`/reseat`):
         // no summary, no first item of its own, every row of the history in the tail. Then the
         // provider's last measurement still describes the conversation, and is kept (below).
@@ -3357,7 +3373,10 @@ impl Harness {
         let mut body: Vec<TranscriptItem> = Vec::with_capacity(1 + tail_items.len());
         body.push(note);
         body.extend_from_slice(tail_items);
-        let tail_turns = wire_turns(tail_items);
+        // R732: the tail is a WRITE into the new transcript, so every tool result in it is bounded
+        // by the cap its tool renders under before a row is rendered or stored.
+        let body = self.bounded_items(&body).unwrap_or(body);
+        let tail_turns = wire_turns(&body[1..]);
 
         // A carry the head can watch: rendering and writing the new transcript is the long half of a fork, and the
         // worker is inside this command until it ends. Said from the first moment, then once per committed chunk and
@@ -3480,7 +3499,7 @@ impl Harness {
                 estimated: !verbatim || prefix_delta != 0,
             },
             None => letibot_sessionlog::event::ContextAfter {
-                tokens: self.wall_count(self.session.prompt_len() as u64),
+                tokens: self.wall_count(self.sent_len()),
                 estimated: self.provider.is_some() || self.engine.vocab().is_bytes(),
             },
         };
@@ -3574,6 +3593,7 @@ impl Harness {
             + sent_since(
                 ledger,
                 &self.session.items,
+                &self.sent_sizes(),
                 prefix,
                 late,
                 self.provider.is_some(),
@@ -4077,18 +4097,21 @@ impl WallAnchor {
 
 /// The sent-sized prompt tokens between two row boundaries, `[from, to)` - see
 /// [`sent_since`].
+#[allow(clippy::too_many_arguments)] // every one of these is a fact about ONE count, and a struct
 fn sent_between(
     ledger: &letibot_tokencore::ledger::TokenLedger,
     items: &[TranscriptItem],
+    sent: &[u64],
     from: u64,
     to: u64,
     late: u64,
     metered: bool,
     echo_reasoning: bool,
 ) -> u64 {
-    sent_since(ledger, items, from, late, metered, echo_reasoning).saturating_sub(sent_since(
+    sent_since(ledger, items, sent, from, late, metered, echo_reasoning).saturating_sub(sent_since(
         ledger,
         items,
+        sent,
         to,
         late,
         metered,
@@ -4096,12 +4119,15 @@ fn sent_between(
     ))
 }
 
-/// The measured ratio for a prompt of `ledger_at` prompt tokens counted as `provider` - `None`
+/// The measured ratio for a prompt of `ledger_at` sent tokens counted as `provider` - `None`
 /// on a local session, where the ledger is the prompt. `late` is the size of the late block
-/// seated between the prefix and the rows (R602/R614).
+/// seated between the prefix and the rows (R602/R614). `sent` is the per-row sent sizes (see
+/// [`sent_since`]); an empty slice means the ledger's own row counts.
+#[allow(clippy::too_many_arguments)] // every one of these is a fact about ONE count, and a struct
 pub(crate) fn sent_scale(
     ledger: &letibot_tokencore::ledger::TokenLedger,
     items: &[TranscriptItem],
+    sent: &[u64],
     ledger_at: u64,
     late: u64,
     provider: u64,
@@ -4116,6 +4142,7 @@ pub(crate) fn sent_scale(
         + sent_between(
             ledger,
             items,
+            sent,
             prefix,
             ledger_at,
             late,
@@ -4154,32 +4181,64 @@ impl Resident {
     }
 }
 
-/// What the prompt holds after `from` that the next request carries, in prompt tokens: the provider-sized estimate of an append.
-/// On a metered session it drops what the request omits (segment mark, unechoed reasoning); on a local one the request is the prompt. A row starting before `from` is not counted.
-/// `from` and row offsets are prompt-space: the late block sits between the prefix and the rows, so it shifts every row by `late` (R602/R614).
+/// What the prompt holds after `from` that the next request actually carries, in prompt tokens: the
+/// provider-sized estimate of an append. `sent` is the per-row sent sizes, aligned with `items`; an
+/// empty slice means the ledger's own row counts. On a metered session it drops what the request omits
+/// (segment mark, unechoed reasoning); on a local one the request is the prompt. A row starting
+/// before `from` is not counted. `from` and row offsets are prompt-space: the late block sits between
+/// the prefix and the rows, so it shifts every row by `late` (R602/R614).
 fn sent_since(
     ledger: &letibot_tokencore::ledger::TokenLedger,
     items: &[TranscriptItem],
+    sent: &[u64],
     from: u64,
     late: u64,
     metered: bool,
     echo_reasoning: bool,
 ) -> u64 {
-    let len = ledger.len() as u64 + late;
+    let sent_at = |at: usize, row: &letibot_tokencore::ledger::LedgerRow| -> u64 {
+        sent.get(at).copied().unwrap_or(u64::from(row.tok_len))
+    };
+    let mut at = u64::from(ledger.prefix_len());
+    let mut total = 0u64;
     if !metered {
-        return len.saturating_sub(from);
+        // The local prompt IS the ledger, so every row after `from` is sent: sized as sent, so an
+        // over-cap body an old store holds counts what the request carries rather than what was stored.
+        if from < at + late {
+            total += at + late - from;
+        }
+        for (i, row) in ledger.rows().iter().enumerate() {
+            let n = sent_at(i, row);
+            if at + late >= from {
+                total += n;
+            }
+            at += n;
+        }
+        return total;
     }
+    for (i, (row, item)) in ledger.rows().iter().zip(items).enumerate() {
+        let n = sent_at(i, row);
+        let after = at + late >= from;
+        at += n;
+        if !after {
+            continue;
+        }
+        match item {
+            TranscriptItem::Reasoning { .. } if !echo_reasoning => {}
+            TranscriptItem::SegmentMark { .. } => {}
+            _ => total += n,
+        }
+    }
+    total
+}
+
+/// The sum of the per-row sent sizes, aligned with `items`; an empty `sent` is the ledger's own.
+fn sent_total(ledger: &letibot_tokencore::ledger::TokenLedger, sent: &[u64]) -> u64 {
     ledger
         .rows()
         .iter()
-        .zip(items)
-        .filter(|(row, _)| u64::from(row.tok_offset) + late >= from)
-        .filter(|(_, item)| match item {
-            TranscriptItem::Reasoning { .. } => echo_reasoning,
-            TranscriptItem::SegmentMark { .. } => false,
-            _ => true,
-        })
-        .map(|(row, _)| u64::from(row.tok_len))
+        .enumerate()
+        .map(|(at, row)| sent.get(at).copied().unwrap_or(u64::from(row.tok_len)))
         .sum()
 }
 
@@ -4200,20 +4259,23 @@ pub(crate) fn reasoning_text(items: &[TranscriptItem]) -> String {
 /// The resident count, rolled forward from `anchor` to the ledger as it stands. If the anchor is on this transcript
 /// it is the provider's count plus what was sent since; if not, a fork replaced it, so the estimate starts over from
 /// the new base and the anchor is re-based there, rather than dividing it by a ratio from another conversation.
+#[allow(clippy::too_many_arguments)] // every one of these is a fact about ONE count, and a struct
 pub(crate) fn roll_resident(
     anchor: &WallAnchor,
     transcript_now: &str,
     ledger: &letibot_tokencore::ledger::TokenLedger,
     items: &[TranscriptItem],
+    sent: &[u64],
     late: u64,
     metered: bool,
     echo_reasoning: bool,
 ) -> (WallAnchor, Resident) {
-    let len = ledger.len() as u64 + late;
+    let len = u64::from(ledger.prefix_len()) + late + sent_total(ledger, sent);
     if anchor.transcript == transcript_now && anchor.ledger <= len {
         let since = anchor.convert(sent_since(
             ledger,
             items,
+            sent,
             anchor.ledger,
             late,
             metered,
@@ -4229,8 +4291,8 @@ pub(crate) fn roll_resident(
         );
     }
     let prefix = u64::from(ledger.prefix_len()) + late;
-    let tokens =
-        anchor.convert(prefix + sent_since(ledger, items, prefix, late, metered, echo_reasoning));
+    let tokens = anchor
+        .convert(prefix + sent_since(ledger, items, sent, prefix, late, metered, echo_reasoning));
     (
         WallAnchor {
             transcript: transcript_now.to_string(),

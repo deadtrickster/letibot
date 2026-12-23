@@ -412,7 +412,7 @@ fn input_items(
             TranscriptItem::ToolResult {
                 call_id,
                 // The payload names its own outcome, so neither is needed here.
-                name: _,
+                name,
                 outcome: _,
                 payload,
                 // Display-only; the prompt never sees it.
@@ -422,6 +422,9 @@ fn input_items(
                 origin,
                 media,
             } => {
+                // R732: an over-cap body is carried as its bounded form, never at the stored size.
+                let sent = crate::messages::sent_payload(name, payload);
+                let payload: &str = sent.as_ref();
                 let own_author = matches!(
                     origin,
                     Some(letibot_transcript::CallOrigin::Operator { .. })

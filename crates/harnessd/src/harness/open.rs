@@ -4755,12 +4755,17 @@ impl Harness {
         // provider's count for the last prompt and `context_ledger` this box's count for the SAME prompt, so the pair is
         // recovered rather than recomputed. A row written before the column existed is refused rather than guessed at.
         let mut wall_anchor = None;
+        // R732: the stored pair is the SENT prompt's count and this box's sent-sized ledger for the
+        // same prompt, so the validity bound is the prompt as the next request will send it.
+        let sent_now =
+            crate::harness::stored::sent_len_of(&parts.vocab, &session, cfg.provider.is_some())
+                as usize;
         if cfg.provider.is_some()
             && cfg.ledger_scale.is_none()
             && let Some(store) = &store
             && let Ok(Some(row)) = store.session(&cfg.session_id)
             && let Some((ledger, provider)) =
-                recovered_scale(row.context_tokens, row.context_ledger, session.prompt_len())
+                recovered_scale(row.context_tokens, row.context_ledger, sent_now)
         {
             cfg.ledger_scale = Some((ledger, provider));
             wall_anchor = Some(WallAnchor {
@@ -4771,6 +4776,11 @@ impl Harness {
                 scale: sent_scale(
                     &session.ledger,
                     &session.items,
+                    &crate::harness::stored::sent_sizes_of(
+                        &parts.vocab,
+                        &session,
+                        cfg.provider.is_some(),
+                    ),
                     ledger,
                     session.late_tokens().len() as u64,
                     provider,
@@ -4788,8 +4798,7 @@ impl Harness {
             && let Ok(Some(row)) = store.session(&cfg.session_id)
             && row.context_tokens.is_some()
         {
-            let estimate =
-                crate::config::estimated_before_a_scale(None, session.prompt_len() as u64, true);
+            let estimate = crate::config::estimated_before_a_scale(None, sent_now as u64, true);
             let _ = store.set_context(&cfg.session_id, Some(estimate), None, None);
         }
         // Fill the harness view's slot, now that there is something to disclose: the tool was registered before the

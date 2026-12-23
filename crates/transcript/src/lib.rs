@@ -36,6 +36,10 @@ pub mod pending;
 /// it, so its spelling lives here once.
 pub mod seam;
 
+/// What a stored tool result may hold, bounded by bytes at write: the write path, the request path
+/// and the accounting that judges a window all read this one shape.
+pub mod stored;
+
 /// A tool id's human words, in one table: the bridge's tool fence and the head's tool row word the
 /// same id, and `tools` mounts it, so none of the three can own it. See the module.
 pub mod tool_labels;

@@ -333,6 +333,7 @@ fn bodies_of(
             &mut quiet,
             &answerer,
             None,
+            letibot_turn::fold_item_ceiling(1_000_000),
         )
         .expect("the fold is answered");
     } else {
@@ -348,6 +349,7 @@ fn bodies_of(
             &mut quiet,
             &answerer,
             None,
+            letibot_turn::fold_item_ceiling(1_000_000),
         )
         .expect("the fold is answered");
     }

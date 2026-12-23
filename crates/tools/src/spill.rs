@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use letibot_transcript::seam::Seam;
-use sha2::{Digest, Sha256};
+pub use letibot_transcript::stored::{
+    BINARY_INLINE_FLOOR, STORED_CEILING_BYTES, STORED_SLACK_BYTES, content_hash, stored_cap,
+};
 
 mod durable;
 pub use durable::{
@@ -94,7 +96,7 @@ impl InlineBudget for PerToolBudget {
 }
 
 /// The daemon's default ceiling, opencode's numbers: 50 KiB and 2000 lines.
-pub const DEFAULT_INLINE_BYTES: usize = 50 * 1024;
+pub const DEFAULT_INLINE_BYTES: usize = letibot_transcript::stored::DEFAULT_INLINE_BYTES;
 pub const DEFAULT_INLINE_LINES: usize = 2000;
 
 /// The generic cap every tool falls under, a new or plugin tool included. A tool's own tighter
@@ -113,7 +115,10 @@ impl Default for OutputCap {
         OutputCap {
             bytes: Some(DEFAULT_INLINE_BYTES),
             lines: Some(DEFAULT_INLINE_LINES),
-            exempt: vec!["job_output".into(), "recall".into()],
+            exempt: letibot_transcript::stored::EXEMPT_TOOLS
+                .iter()
+                .map(|t| (*t).to_string())
+                .collect(),
         }
     }
 }
@@ -214,14 +219,6 @@ pub trait SpillStore: Send + Sync {
             .find(|e| e.hash == hash)
             .map(|e| e.bytes)
     }
-}
-
-/// SHA-256 truncated for legibility: the hash the ledger uses too, and long enough
-/// that a collision is not the failure mode anybody meets.
-pub fn content_hash(bytes: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(bytes);
-    format!("{:x}", h.finalize())[..16].to_string()
 }
 
 /// In-process storage, for tests and for a headless run with no session directory.
@@ -518,6 +515,49 @@ fn ceil_char_boundary(s: &str, mut i: usize) -> usize {
     i
 }
 
+/// What a stored row holds after the bound, and where the rest went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredOutput {
+    pub payload: String,
+    pub spill: Option<SpillRef>,
+}
+
+/// The one function that turns an over-cap output into the stored form: progress redraws collapse
+/// to their last state, binary never inlines, and text keeps a head and a tail around a seam. The
+/// shape is [`letibot_transcript::stored::bound`]'s; this only hands it the store. Blob storage
+/// replaces the pointer this returns, not the callers.
+pub fn stored_output(
+    payload: &str,
+    tool: &str,
+    cap: usize,
+    store: &dyn SpillStore,
+) -> StoredOutput {
+    struct StoreLocator<'a> {
+        tool: &'a str,
+        store: &'a dyn SpillStore,
+    }
+    impl letibot_transcript::stored::Locator for StoreLocator<'_> {
+        fn keep(&self, body: &str) -> Option<String> {
+            self.store.put(self.tool, body.as_bytes()).ok()
+        }
+    }
+    let locator = StoreLocator { tool, store };
+    match letibot_transcript::stored::bound(payload, cap, &locator) {
+        None => StoredOutput {
+            payload: payload.to_string(),
+            spill: None,
+        },
+        Some(b) => StoredOutput {
+            payload: b.payload,
+            spill: b.hash.map(|hash| SpillRef {
+                hash,
+                full_bytes: b.full_bytes,
+                inline_bytes: b.inline_bytes,
+            }),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -654,5 +694,121 @@ mod tests {
             bytes: 5,
         };
         assert_eq!(b.max_inline_bytes(&g), Some(100));
+    }
+
+    /// Invariant 1: one stored row is bounded by bytes, not by lines, and a single megabyte line is
+    /// cut rather than dropped.
+    #[test]
+    fn a_single_huge_line_is_stored_bounded_with_a_pointer() {
+        let store = MemoryStore::new();
+        let line = "x".repeat(5 * 1024 * 1024);
+        let out = stored_output(&line, "bash", 58 * 1024, &store);
+        assert!(
+            out.payload.len() <= 58 * 1024,
+            "{} bytes",
+            out.payload.len()
+        );
+        let spill = out.spill.expect("the full line is in the spill store");
+        assert_eq!(spill.full_bytes, line.len());
+        assert!(out.payload.contains("read_spill hash="), "{}", out.payload);
+        assert!(store.get(&spill.hash, None).is_ok());
+    }
+
+    /// A stored row never holds more than its cap, whatever the cap is set to.
+    #[test]
+    fn a_stored_row_never_exceeds_its_cap() {
+        let store = MemoryStore::new();
+        for cap in [1, 16, 200, 1_000, 58 * 1024] {
+            let out = stored_output(&"y".repeat(300_000), "bash", cap, &store);
+            assert!(
+                out.payload.len() <= cap,
+                "cap {cap}: {} bytes",
+                out.payload.len()
+            );
+        }
+        // The ceiling when the inline cap is off is the ceiling, not a window-sized body.
+        assert_eq!(stored_cap(Some(0)), STORED_CEILING_BYTES);
+        assert_eq!(stored_cap(None), STORED_CEILING_BYTES);
+        assert_eq!(stored_cap(Some(50 * 1024)), 58 * 1024);
+    }
+
+    /// Binary output is never inlined: the row is a summary of type, size and head, plus the seam.
+    #[test]
+    fn binary_output_is_a_summary_and_a_pointer() {
+        let store = MemoryStore::new();
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.extend(std::iter::repeat_n(0u8, 4_000));
+        let lossy = String::from_utf8_lossy(&bytes).into_owned();
+        let out = stored_output(&lossy, "bash", 58 * 1024, &store);
+        assert!(
+            out.payload.starts_with("[binary output: image/png, "),
+            "{}",
+            out.payload
+        );
+        assert!(out.payload.contains("First bytes:"), "{}", out.payload);
+        let spill = out.spill.expect("binary bytes go to the store");
+        assert_eq!(spill.full_bytes, lossy.len());
+        assert!(store.get(&spill.hash, None).is_ok());
+        // A binary body under the floor stays as the tool wrote it.
+        let tiny = stored_output("\u{FFFD}\u{FFFD}", "read", 58 * 1024, &store);
+        assert_eq!(tiny.payload, "\u{FFFD}\u{FFFD}");
+    }
+
+    /// Progress redraws collapse to the last state and a count, not a megabyte of frames.
+    #[test]
+    fn progress_redraws_collapse_to_the_last_state() {
+        let store = MemoryStore::new();
+        let mut frames = String::new();
+        for i in 0..10_000 {
+            frames.push_str(&format!("\rprogress {i}%"));
+        }
+        frames.push_str("\rdone\n");
+        let out = stored_output(&frames, "bash", 58 * 1024, &store);
+        assert!(out.payload.starts_with("done"), "{}", out.payload);
+        assert!(
+            out.payload.contains("redraw(s) collapsed"),
+            "{}",
+            out.payload
+        );
+        assert!(out.payload.len() < 200, "{}", out.payload.len());
+    }
+
+    /// A line repeated many times stands once with its count.
+    #[test]
+    fn repeated_lines_collapse_with_a_count() {
+        let store = MemoryStore::new();
+        let spam = "waiting for the door\n".repeat(500);
+        let out = stored_output(&spam, "bash", 58 * 1024, &store);
+        assert!(out.payload.contains("[x500]"), "{}", out.payload);
+        assert!(out.payload.len() < 100, "{}", out.payload.len());
+    }
+
+    /// A store that refuses still leaves a bounded row, never the whole body.
+    #[test]
+    fn a_refusing_store_still_bounds_the_row() {
+        struct Refuse;
+        impl SpillStore for Refuse {
+            fn put(&self, _: &str, _: &[u8]) -> Result<String, SpillError> {
+                Err(SpillError::NotFound("no store".into()))
+            }
+            fn get(
+                &self,
+                _: &str,
+                _: Option<std::ops::Range<usize>>,
+            ) -> Result<Vec<u8>, SpillError> {
+                Err(SpillError::NotFound("no store".into()))
+            }
+            fn list(&self) -> Vec<SpillEntry> {
+                vec![]
+            }
+        }
+        let out = stored_output(&"z".repeat(200_000), "bash", 4_000, &Refuse);
+        assert!(out.payload.len() <= 4_000, "{} bytes", out.payload.len());
+        assert!(out.spill.is_none());
+        assert!(
+            out.payload.contains("could not be stored"),
+            "{}",
+            out.payload
+        );
     }
 }

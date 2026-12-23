@@ -2589,6 +2589,9 @@ pub fn summarise_rolling(
     sink: &mut dyn EventSink,
     answerer: &Answerer<'_>,
     measured: Option<(u64, u64)>,
+    // R732: the most bytes one item of a pass may carry into its prompt; anything over it stands as
+    // a stub naming where its body is.
+    ceiling: usize,
 ) -> Result<Harvest, TurnFailure> {
     let n = plan.n();
     let mut carried = String::new();
@@ -2608,6 +2611,7 @@ pub fn summarise_rolling(
             answerer,
             measured,
             rolling_output_tokens(),
+            ceiling,
         )?;
         // The record this pass wrote is what the next one is handed. Text is the record: the
         // units a pass evicted are the fork's, and they are put under their ids once, by the
@@ -2829,6 +2833,10 @@ fn summarise_one(
     // The `max_tokens` this summary turn is sent: [`summary_output_tokens`] for the overrun halves,
     // [`rolling_output_tokens`] for a pass, whose room is held back against exactly this number.
     cap: u32,
+    // R732: the most bytes one item of this slice may carry into the fold's prompt. Anything over it
+    // stands as a stub naming where its body is, so an old store's giant row can never make a fold
+    // prompt that no door will hold.
+    ceiling: usize,
 ) -> Result<Harvest, TurnFailure> {
     if engine.cancel_requested() {
         return Err(TurnFailure::Cancelled);
@@ -2836,10 +2844,13 @@ fn summarise_one(
     // The rows go to a `NullSink` and stay there; see `CompactionSink` for why that is
     // the right answer for the slice and the wrong one for the progress.
     let mut quiet = NullSink;
+    // R732: the fold's prompt is built from the CLIPPED slice: every body over the ceiling stands as
+    // the stub `recall` reaches it by, so the prompt this pass is sent always fits its room.
+    let clipped = crate::evict::clip_oversized(slice, ceiling, store);
     // R615: the request carries the slice as the live turn sent it. `reduce` still names the
     // bodies the fork drops, but its stubs must not rewrite the prompt: a server-rendered
     // template caches from the first token, so a stubbed result re-prefills everything after it.
-    let reduced = crate::evict::reduce(slice, rows, store);
+    let reduced = crate::evict::reduce(&clipped.items, rows, store);
     let mut scratch = engine.open(scratch_id, prefix).map_err(TurnFailure::from)?;
     // The scratch opens on the shared prefix alone; install the live session's late tier too, so
     // the fold's prompt matches the cached turn up to where the slice itself is cut.
@@ -2864,7 +2875,7 @@ fn summarise_one(
             .map_err(TurnFailure::from)?;
     }
     scratch
-        .append_items(engine, slice, &mut quiet)
+        .append_items(engine, &clipped.items, &mut quiet)
         .map_err(TurnFailure::from)?;
     let instruction = TranscriptItem::System {
         text: SUMMARY_INSTRUCTION.to_string(),
@@ -2916,10 +2927,14 @@ fn summarise_one(
             }
         })
     })?;
+    let gone = clipped.gone();
+    let reduced_gone = reduced.gone();
+    let mut units = clipped.units;
+    units.extend(reduced.units);
     Ok(Harvest {
-        evicted: reduced.units.len(),
-        gone: reduced.gone(),
-        units: reduced.units,
+        evicted: units.len(),
+        gone: gone + reduced_gone,
+        units,
         ..harvest(&ok.items)
     })
 }
@@ -2951,6 +2966,14 @@ pub fn fold_tail_room(window: u64, prefix_tokens: u64, headroom: u64) -> u64 {
         .saturating_sub(headroom.max(WRITE_ROOM + CUT_MARGIN))
 }
 
+/// The most BYTES one item of a fold's slice may carry: a quarter of the folding door's window, in
+/// bytes (the byte ledger counts one byte a token, so a real vocabulary's item is smaller still). An
+/// item over it is clipped to a stub before the fold prompt is built, so a fold can always be planned
+/// however big a body an old store holds.
+pub fn fold_item_ceiling(window: u64) -> usize {
+    ((window / 4).min(usize::MAX as u64) as usize).max(crate::evict::BODY_FLOOR)
+}
+
 /// Summarise the first half, then continue on `summary ++ second half`: the operator's design
 /// for a conversation that must be folded without losing its tail.
 pub fn plan_fold(
@@ -2967,6 +2990,15 @@ pub fn plan_fold(
     if prefix_tokens + total + reserve <= window {
         return None;
     }
+    plan_fold_split(item_tokens, prefix_tokens, window)
+}
+
+/// The halfway split of a fold that is asked for even though the history fits: a compaction asked
+/// for by the operator, or a fold forced by an item an old store holds over the ceiling. Both halves
+/// still have to be workable - the first summarisable, the second with room for the record in front
+/// of it and a turn after it.
+pub fn plan_fold_split(item_tokens: &[u64], prefix_tokens: u64, window: u64) -> Option<usize> {
+    let total: u64 = item_tokens.iter().sum();
     let half = total / 2;
     let mut acc = 0u64;
     let mut split = 0usize;
@@ -2978,8 +3010,6 @@ pub fn plan_fold(
         acc += t;
         split = i + 1;
     }
-    // Both halves have to be workable. The first must be summarisable; the second
-    // must leave room for the summary in front of it and a turn after it.
     let first: u64 = item_tokens[..split].iter().sum();
     let second: u64 = item_tokens[split..].iter().sum();
     if prefix_tokens + first + WRITE_ROOM > window
@@ -3005,6 +3035,7 @@ pub fn summarise_first_half(
     sink: &mut dyn EventSink,
     answerer: &Answerer<'_>,
     measured: Option<(u64, u64)>,
+    ceiling: usize,
 ) -> Result<Harvest, TurnFailure> {
     summarise_one(
         engine,
@@ -3020,6 +3051,7 @@ pub fn summarise_first_half(
         answerer,
         measured,
         summary_output_tokens(None),
+        ceiling,
     )
 }
 

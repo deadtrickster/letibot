@@ -384,6 +384,8 @@ impl Harness {
 
     /// Append imported rows through the one writer, exactly as a turn's rows go in.
     pub(crate) fn append_imported(&mut self, items: &[TranscriptItem]) -> Result<(), HarnessError> {
+        let bounded = self.bounded_items(items);
+        let items = bounded.as_deref().unwrap_or(items);
         let mut sink = CapturingSink::new(self.hub.clone());
         self.session.append_items(&self.engine, items, &mut sink)?;
         self.reconcile(&mut sink, items);

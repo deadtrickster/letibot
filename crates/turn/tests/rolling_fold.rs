@@ -436,6 +436,7 @@ fn fold_with<B: MessagesBackend>(
         &mut sink,
         &answerer,
         None,
+        usize::MAX,
     )
     .expect("every pass answers");
     (sink, harvest)

@@ -78,7 +78,8 @@ fn a_reasoning_heavy_history_meets_the_wall_at_the_providers_count() {
     let at_round = w.len();
     w.thought(200_000).sent(12_000);
 
-    let (_, now) = super::roll_resident(&anchor, "t-wall", &w.ledger, &w.items, 0, true, false);
+    let (_, now) =
+        super::roll_resident(&anchor, "t-wall", &w.ledger, &w.items, &[], 0, true, false);
     assert_eq!(
         now.tokens, 892_000,
         "the provider's 880k + the 12k it will be sent"
@@ -106,7 +107,8 @@ fn a_reasoning_heavy_history_meets_the_wall_at_the_providers_count() {
 
     // And at the real edge it fires: a 50k tool result takes it to 942k.
     w.sent(50_000);
-    let (_, now) = super::roll_resident(&anchor, "t-wall", &w.ledger, &w.items, 0, true, false);
+    let (_, now) =
+        super::roll_resident(&anchor, "t-wall", &w.ledger, &w.items, &[], 0, true, false);
     assert_eq!(now.tokens, 942_000);
     cfg.ledger_scale = Some((w.len(), now.tokens));
     assert!(
@@ -139,7 +141,8 @@ fn a_restart_after_a_notice_recovers_the_providers_count_and_does_not_compact() 
         measured: true,
         scale: None,
     };
-    let (_, now) = super::roll_resident(&anchor, "t-wall", &w.ledger, &w.items, 0, true, false);
+    let (_, now) =
+        super::roll_resident(&anchor, "t-wall", &w.ledger, &w.items, &[], 0, true, false);
     assert_eq!(now.tokens, 742_100, "740k + the answer and the notice");
 
     let mut cfg = deepseek_window();
@@ -174,7 +177,7 @@ fn a_fork_rebases_the_count_and_a_local_session_counts_the_ledger() {
         scale: None,
     };
     let (rebased, now) =
-        super::roll_resident(&stale, "t-wall", &w.ledger, &w.items, 0, true, false);
+        super::roll_resident(&stale, "t-wall", &w.ledger, &w.items, &[], 0, true, false);
     assert_eq!(
         now.tokens, 8_000,
         "prefix + what is sent, the thought left out"
@@ -184,7 +187,8 @@ fn a_fork_rebases_the_count_and_a_local_session_counts_the_ledger() {
     assert!(!rebased.measured);
     // The next roll adds only what came after the re-base.
     w.sent(500);
-    let (_, next) = super::roll_resident(&rebased, "t-wall", &w.ledger, &w.items, 0, true, false);
+    let (_, next) =
+        super::roll_resident(&rebased, "t-wall", &w.ledger, &w.items, &[], 0, true, false);
     assert_eq!(next.tokens, 8_500);
 
     // Local: the ledger is the prompt, reasoning and all.
@@ -195,7 +199,8 @@ fn a_fork_rebases_the_count_and_a_local_session_counts_the_ledger() {
         measured: true,
         scale: None,
     };
-    let (_, local) = super::roll_resident(&anchor, "t-wall", &w.ledger, &w.items, 0, false, false);
+    let (_, local) =
+        super::roll_resident(&anchor, "t-wall", &w.ledger, &w.items, &[], 0, false, false);
     assert_eq!(local.tokens, w.len(), "ratio 1 by construction");
 }
 
@@ -209,7 +214,7 @@ fn a_fork_of_a_byte_ledger_is_sized_by_the_last_measured_ratio() {
         w.sent(11_569).thought(7_906);
     }
     let at = w.len();
-    let scale = super::sent_scale(&w.ledger, &w.items, at, 0, 598_000, true, false);
+    let scale = super::sent_scale(&w.ledger, &w.items, &[], at, 0, 598_000, true, false);
     assert_eq!(
         scale,
         Some((1_276_900, 598_000)),
@@ -223,8 +228,16 @@ fn a_fork_of_a_byte_ledger_is_sized_by_the_last_measured_ratio() {
         scale,
     };
     // The reseat carries the same rows onto a new transcript.
-    let (rebased, now) =
-        super::roll_resident(&measured, "t-wall", &w.ledger, &w.items, 0, true, false);
+    let (rebased, now) = super::roll_resident(
+        &measured,
+        "t-wall",
+        &w.ledger,
+        &w.items,
+        &[],
+        0,
+        true,
+        false,
+    );
     assert_eq!(now.tokens, 598_000, "the same conversation, the same count");
     assert_eq!(rebased.scale, scale, "the ratio rides the fork");
     let mut cfg = deepseek_window();
@@ -238,6 +251,7 @@ fn a_fork_of_a_byte_ledger_is_sized_by_the_last_measured_ratio() {
         "t-before-the-reseat",
         &w.ledger,
         &w.items,
+        &[],
         0,
         true,
         false,
@@ -247,7 +261,7 @@ fn a_fork_of_a_byte_ledger_is_sized_by_the_last_measured_ratio() {
 
     // Local: no ratio, the ledger is the prompt.
     assert_eq!(
-        super::sent_scale(&w.ledger, &w.items, at, 0, 598_000, false, false),
+        super::sent_scale(&w.ledger, &w.items, &[], at, 0, 598_000, false, false),
         None
     );
 }
@@ -262,7 +276,8 @@ fn a_round_that_carries_tools_counts_the_reasoning_it_echoes() {
     let anchor = w.anchor(9_000);
     w.thought(40_000).sent(2_000);
 
-    let (_, echoed) = super::roll_resident(&anchor, "t-wall", &w.ledger, &w.items, 0, true, true);
+    let (_, echoed) =
+        super::roll_resident(&anchor, "t-wall", &w.ledger, &w.items, &[], 0, true, true);
     assert_eq!(
         echoed.tokens,
         9_000 + 42_000,
@@ -271,7 +286,7 @@ fn a_round_that_carries_tools_counts_the_reasoning_it_echoes() {
     assert_eq!(echoed.since, 42_000);
 
     let (_, withheld) =
-        super::roll_resident(&anchor, "t-wall", &w.ledger, &w.items, 0, true, false);
+        super::roll_resident(&anchor, "t-wall", &w.ledger, &w.items, &[], 0, true, false);
     assert_eq!(
         withheld.tokens, 11_000,
         "no tools, so the thought is not sent"
@@ -285,7 +300,8 @@ fn a_round_that_carries_tools_counts_the_reasoning_it_echoes() {
         measured: true,
         scale: None,
     };
-    let (_, counted) = super::roll_resident(&local, "t-wall", &w.ledger, &w.items, 0, false, false);
+    let (_, counted) =
+        super::roll_resident(&local, "t-wall", &w.ledger, &w.items, &[], 0, false, false);
     assert_eq!(counted.tokens, w.len(), "the ledger IS the prompt");
 }
 

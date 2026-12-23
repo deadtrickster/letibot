@@ -2566,7 +2566,7 @@ impl Harness {
             && self.cfg.auto_compact
             && !self.cfg.wall.is_stuck()
         {
-            let resident = self.session.prompt_len() as u64;
+            let resident = self.sent_len();
             let prefix = self.session.prompt_prefix_len() as u64;
             // The reserve is the ROUND's, not the turn's: the tool results already in hand plus what
             // this door may generate (see `Config::round_reserve`). A turn's sixteenth was measured
@@ -2601,7 +2601,7 @@ impl Harness {
                     // is the round's permission to run. Anything else - a fold that did not help, a
                     // refusal, a stood-down controller - falls through to the stop below.
                     let after = self.measure_resident();
-                    let resident = self.session.prompt_len() as u64;
+                    let resident = self.sent_len();
                     if !self.compacting
                         && !self.cfg.wall.is_stuck()
                         && !wall_stops_this_round(
@@ -3017,11 +3017,10 @@ impl Harness {
                 let after = ok.items.len() + ok.steering_applied.len();
                 match rows.len().checked_sub(after) {
                     Some(0) => self.session.prompt_prefix_len() as u64,
-                    // Row offsets are ledger-space; the anchor is prompt-space (R602/R614).
-                    Some(n) => {
-                        u64::from(rows[n - 1].end()) + self.session.late_tokens().len() as u64
-                    }
-                    None => self.session.prompt_len() as u64,
+                    // R732: the anchor is the prompt as the next request would SEND, so a tool result
+                    // a provider door carries capped counts capped, never at the stored row's size.
+                    Some(n) => self.sent_len_at(n),
+                    None => self.sent_len(),
                 }
             };
             // The pair rides the rows' own commit: a second fsync per round for one UPDATE was the larger half of the
@@ -3063,6 +3062,7 @@ impl Harness {
                     scale: sent_scale(
                         &self.session.ledger,
                         &self.session.items,
+                        &self.sent_sizes(),
                         rendered_at,
                         self.session.late_tokens().len() as u64,
                         ok.metrics.prompt_tokens,
@@ -3077,7 +3077,7 @@ impl Harness {
                 // estimate rolls from until the new model reports, so a switch is not a fold on bytes.
                 self.reported = Some(crate::config::ReportedUsage {
                     transcript: self.session.transcript_id.clone(),
-                    ledger: self.session.prompt_len() as u64,
+                    ledger: self.sent_len(),
                     tokens: ok.metrics.prompt_tokens + ok.metrics.predicted_tokens,
                 });
                 self.measure_resident();
@@ -3364,6 +3364,8 @@ impl Harness {
         context_claim: Option<(String, Facts)>,
         nudges_left: &mut usize,
     ) -> Result<(), HarnessError> {
+        let bounded = self.bounded_items(results);
+        let results = bounded.as_deref().unwrap_or(results);
         let mut sink = CapturingSink::new(self.hub.clone());
         self.session
             .append_items(&self.engine, results, &mut sink)?;
@@ -3809,7 +3811,7 @@ impl Harness {
                     && let Some(refusal) = context_length_refusal(body)
                 {
                     let r = self.measure_resident().tokens;
-                    let resident = self.session.prompt_len() as u64;
+                    let resident = self.sent_len();
                     let window = self
                         .cfg
                         .planning_window()
@@ -5097,7 +5099,7 @@ impl Harness {
         let cold = !self.doors_sent.contains(&host);
         let tokens = self
             .measured_prompt()
-            .unwrap_or_else(|| self.wall_count(self.session.prompt_len() as u64));
+            .unwrap_or_else(|| self.wall_count(self.sent_len()));
         // The round's own bound, which `take_the_round` counts in and the head only draws: a
         // session that retries nothing says one, and a door with no first-byte knob (the local
         // one, whose silence is its own prefill) has no deadline to show.
@@ -5796,7 +5798,7 @@ impl Harness {
         // ledger's reasoning-heavy length.
         self.measure_resident();
         self.cfg.planning_window()?;
-        let resident = self.session.prompt_len() as u64;
+        let resident = self.sent_len();
         Some(crate::context_claim::Fill {
             resident: self.wall_count(resident),
             // The window as it was GIVEN (`shown_wall`, the rule for a line), not

@@ -195,6 +195,8 @@ mod fold_keeps_late_tier;
 mod fold_window;
 mod follow_providers;
 mod fork_carry;
+// R732: a giant tool result (16 MB measured) neither walls the session nor makes a fold refuse.
+mod giant_tool_result;
 mod head_stable;
 mod import_rows;
 mod intent;

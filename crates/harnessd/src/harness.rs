@@ -47,7 +47,7 @@ use letibot_transcript::{SystemOrigin, ToolCall, TranscriptItem, UserPart};
 use letibot_turn::{
     CompactionOutcome, Endpoint, EventSink, Harvest, OverrunPlan, PrefixWitness, Session,
     SteeringMessage, SteeringSource, TailPlan, TailSplit, TurnEngine, TurnEvent, TurnFailure,
-    TurnMetrics, TurnOk, local_no_tail_because, plan_cut, plan_fold, plan_tail,
+    TurnMetrics, TurnOk, local_no_tail_because, plan_cut, plan_fold, plan_fold_split, plan_tail,
     summarise_first_half, summarise_rolling, tail_because, tail_budget, tail_split_of,
 };
 use sha2::{Digest, Sha256};
@@ -968,11 +968,26 @@ impl Harness {
 
     /// Append rows the way the round loop does, so a swept call lands like any other.
     fn append_results(&mut self, results: Vec<TranscriptItem>) -> Result<(), HarnessError> {
+        let bounded = self.bounded_items(&results);
+        let results = bounded.as_deref().unwrap_or(&results);
         let mut sink = CapturingSink::new(self.hub.clone());
         self.session
-            .append_items(&self.engine, &results, &mut sink)?;
-        self.reconcile(&mut sink, &results);
+            .append_items(&self.engine, results, &mut sink)?;
+        self.reconcile(&mut sink, results);
         Ok(())
+    }
+
+    /// R732: the rows with every tool result bounded at write, or `None` when all are already inside
+    /// their cap. The one seam every append path goes through, so no writer can put a multi-megabyte
+    /// body in the ledger and none has to remember the cap.
+    pub(crate) fn bounded_items(&self, items: &[TranscriptItem]) -> Option<Vec<TranscriptItem>> {
+        let mut out: Option<Vec<TranscriptItem>> = None;
+        for (at, item) in items.iter().enumerate() {
+            if let Some(bounded) = stored::bound_item(&self.runtime.spiller, item) {
+                out.get_or_insert_with(|| items.to_vec())[at] = bounded;
+            }
+        }
+        out
     }
 
     /// Move THIS session to another point, now, rather than from the next session: the gate needs a
@@ -2410,9 +2425,11 @@ impl Harness {
     }
 
     /// The ledger's size in token units: the four-bytes-a-token estimate on a byte ledger,
-    /// a measured conversion when one exists, and the exact count on a real tokenizer.
+    /// a measured conversion when one exists, and the exact count on a real tokenizer. R732: sized
+    /// as the next request will SEND it, so an over-cap tool result a provider door carries capped
+    /// counts capped and never at its stored row's size.
     pub fn shown_ledger_tokens(&self) -> u64 {
-        self.wall_count(self.session.prompt_len() as u64)
+        self.wall_count(self.sent_len())
     }
 
     /// The stable prefix in the units the start banner prints: the same conversion as
@@ -3017,6 +3034,8 @@ mod room;
 // hosts count too. Refuses a move onto a full door, skips one as a `[fallback]` candidate, and
 // waits out a round already on it, said.
 pub(crate) mod seats;
+// R732: every tool result is bounded at write in BYTES by the cap its tool renders under.
+mod stored;
 mod trail;
 mod turns;
 pub use turns::Voice;
