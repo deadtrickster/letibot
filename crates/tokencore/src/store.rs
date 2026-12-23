@@ -260,7 +260,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 74;
+pub const SCHEMA_VERSION: i64 = 75;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -437,6 +437,10 @@ CREATE TABLE IF NOT EXISTS session (
                                      -- v74; `/remote-control on`: the operator exposed this
                                      -- session to the head API (LibreChat). Off by default and
                                      -- never inherited by a child.
+    priority_set TEXT,               -- v75; `/priority interactive|background`: which of the box's
+                                     -- server queues this session's model requests claim. NULL is
+                                     -- `auto` - the reading of who is looking at it - so every row
+                                     -- written before the verb keeps the rule it was under.
     late_tool_notes TEXT             -- v73; the seat's tool-policy block as this session was
                                      -- seated with it (its bash policy and the roles, doors,
                                      -- reach and room it was given). NULL = seated before the
@@ -3362,6 +3366,19 @@ impl Store {
                 )?;
             }
         }
+        if from < 75 {
+            // v75: `/priority`, the operator's own word about which server queue this session's
+            // model requests claim. Additive: a NULLed column an older reader never names, so every
+            // existing row reads as `auto`, the rule it has always been under.
+            let table = self
+                .probe("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session'")?;
+            let have = self
+                .probe("SELECT 1 FROM pragma_table_info('session') WHERE name = 'priority_set'")?;
+            if table && !have {
+                self.conn()
+                    .execute_batch("ALTER TABLE session ADD COLUMN priority_set TEXT")?;
+            }
+        }
         Ok(())
     }
 
@@ -4933,6 +4950,34 @@ impl Store {
         let n = self.exec(
             "UPDATE session SET remote_control = ?2 WHERE id = ?1",
             params![id, if on { 1i64 } else { 0i64 }],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NotFound(format!("session {id}")));
+        }
+        Ok(())
+    }
+
+    /// What `/priority` this session carries: the operator's own word about which of the box's
+    /// server queues its model requests claim. `None` is `auto` - the reading of who is looking at
+    /// it. A child's row is its own; nothing inherits a parent's word.
+    pub fn priority_set(&self, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT priority_set FROM session WHERE id = ?1",
+                params![id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    /// Record the operator's word. `None` writes `auto`: the row goes back to NULL rather than to
+    /// a word, so a session that was never set and one that was set and cleared read the same.
+    pub fn set_priority_set(&self, id: &str, set: Option<&str>) -> Result<()> {
+        let n = self.exec(
+            "UPDATE session SET priority_set = ?2 WHERE id = ?1",
+            params![id, set],
         )?;
         if n == 0 {
             return Err(StoreError::NotFound(format!("session {id}")));
