@@ -497,9 +497,29 @@ fn cap_lines(cgroups: bool) -> Vec<String> {
 /// not printed by the `harnessd` binary's `main`, or every short-lived invocation of that
 /// binary would say it.
 fn say_memory_caps() {
+    // The descriptor limit first, and whatever the platform's cgroups have to say after it: a
+    // daemon that ran out of descriptors says only `Too many open files`, on every accept, for as
+    // long as it is up.
+    if let Some(line) = fd_limit_line(letibot_room::peer::raise_fd_limit()) {
+        eprintln!("{line}");
+    }
     for line in cap_lines(CGROUPS_EXIST) {
         eprintln!("{line}");
     }
+}
+
+/// What the daemon says when raising its soft descriptor limit to the hard one changed it, and
+/// nothing when there was nothing to raise. One descriptor per head, per job and per ssh link,
+/// against a manager's soft 1024 under a hard limit in the six figures, is a daemon that closes
+/// the accept it cannot make - so the change is said, once, in the log an operator reads.
+fn fd_limit_line(raised: Option<(libc::rlim_t, libc::rlim_t)>) -> Option<String> {
+    let (was, now) = raised?;
+    Some(format!(
+        "harnessd: file descriptors raised from {} to {}, the hard limit - a head, a job and an \
+         ssh link each cost one",
+        letibot_room::peer::fd_words(was),
+        letibot_room::peer::fd_words(now)
+    ))
 }
 
 /// Nothing this process booted on another machine outlives it. A guest is booted by a

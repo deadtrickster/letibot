@@ -2658,3 +2658,21 @@ fn a_platform_with_no_cgroups_has_no_cap_lines_to_say() {
         "there are no cgroups to report, so there is nothing to report"
     );
 }
+
+/// The descriptor limit is said when it moved and not otherwise: a daemon whose soft limit is a
+/// manager's 1024 under a hard limit of ten times that answers `Too many open files` on the accept
+/// it cannot make, and the log line is the only place the raised limit is written down.
+#[test]
+fn the_daemon_says_when_it_raises_its_descriptor_limit() {
+    let line = super::fd_limit_line(Some((1024, 1_048_576))).expect("a change is said");
+    assert!(
+        line.starts_with("harnessd: file descriptors raised from 1024 to 1048576"),
+        "{line}"
+    );
+    assert!(line.contains("the hard limit"), "{line}");
+    assert_eq!(
+        super::fd_limit_line(None),
+        None,
+        "a limit already at the hard one has nothing to say"
+    );
+}
