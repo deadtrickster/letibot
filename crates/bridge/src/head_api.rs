@@ -2672,6 +2672,9 @@ struct Emitter<'a> {
     content: String,
     reasoning: String,
     gone: bool,
+    /// The client named `letibot-media` in `letibot.fences`. A chat that never asked reads the
+    /// fallback lines alone, so a fence it cannot parse is never drawn as raw JSON.
+    reads_media: bool,
 }
 
 impl<'a> Emitter<'a> {
@@ -2686,6 +2689,7 @@ impl<'a> Emitter<'a> {
             content: String::new(),
             reasoning: String::new(),
             gone: false,
+            reads_media: false,
         }
     }
 
@@ -6304,6 +6308,14 @@ fn consent_answer(
     }
 }
 
+/// The client listed `fence` in `letibot.fences`: a fence newer than a deployed chat is sent only
+/// to a chat that said it reads it.
+fn reads_fence(body: &Value, fence: &str) -> bool {
+    body.pointer("/letibot/fences")
+        .and_then(Value::as_array)
+        .is_some_and(|fences| fences.iter().any(|f| f.as_str() == Some(fence)))
+}
+
 fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool, body: &[u8]) {
     let v: Value = match serde_json::from_slice(body) {
         Ok(v) => v,
@@ -6316,6 +6328,7 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool,
         .trim()
         .to_string();
     let streaming = v.get("stream").and_then(Value::as_bool).unwrap_or(false);
+    let reads_media = reads_fence(&v, MEDIA_FENCE);
     let follow = v
         .get("letibot")
         .and_then(|l| l.get("follow"))
@@ -6451,7 +6464,15 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool,
             }
             return;
         }
-        return run_completion(stream, server, &row, &mut live, streaming, None, Vec::new());
+        return run_completion(
+            stream,
+            server,
+            &row,
+            &mut live,
+            (streaming, reads_media),
+            None,
+            Vec::new(),
+        );
     }
     let text = text.expect("a non-follow completion has a user message");
     if text == "/stop" {
@@ -6504,7 +6525,7 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool,
         server,
         &row,
         &mut live,
-        streaming,
+        (streaming, reads_media),
         Some((text.clone(), client_request_id)),
         opening,
     );
@@ -6519,12 +6540,13 @@ fn run_completion(
     server: &Server,
     row: &Exposed,
     live: &mut Live,
-    streaming: bool,
+    (streaming, reads_media): (bool, bool),
     wait: Option<(String, String)>,
     opening: Vec<String>,
 ) {
     let outcome = {
         let mut emitter = Emitter::new(stream, streaming, &row.model_id);
+        emitter.reads_media = reads_media;
         let end = if emit_opening(&mut emitter, &opening) {
             follow_turn(
                 &mut emitter,
@@ -8611,12 +8633,12 @@ fn follow_turn(
                                             workspace,
                                             media.as_ref(),
                                         );
-                                        if !made.is_empty()
-                                            && !emit_fenced_block(
-                                                emitter,
-                                                &media::block(call_id, &made),
-                                            )
-                                        {
+                                        let block = if emitter.reads_media {
+                                            media::block(call_id, &made)
+                                        } else {
+                                            media::plain(&made)
+                                        };
+                                        if !made.is_empty() && !emit_fenced_block(emitter, &block) {
                                             return FollowEnd::ClientGone;
                                         }
                                     }

@@ -221,6 +221,11 @@ pub fn block(call_id: &str, items: &[Item]) -> String {
     )
 }
 
+/// What a chat that does not read the fence gets: the fallback lines alone, no markers.
+pub fn plain(items: &[Item]) -> String {
+    items.iter().map(Item::line).collect::<Vec<_>>().join("\n")
+}
+
 /// Why the route said no: the status, the code, and the sentence the owner reads.
 #[derive(Debug)]
 pub enum NoBytes {

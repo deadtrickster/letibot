@@ -324,6 +324,18 @@ fn chat(addr: SocketAddr, model: &str, text: &str) -> (u16, String) {
         "model": model,
         "stream": true,
         "messages": [{ "role": "user", "content": text }],
+        "letibot": { "fences": ["letibot-media"] },
+    })
+    .to_string();
+    call(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&body))
+}
+
+/// A chat as a client that names no fences sends it: a deployed chat older than the newest fence.
+fn chat_plain(addr: SocketAddr, model: &str, text: &str) -> (u16, String) {
+    let body = json!({
+        "model": model,
+        "stream": true,
+        "messages": [{ "role": "user", "content": text }],
     })
     .to_string();
     call(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&body))
@@ -9031,6 +9043,44 @@ fn media_id(fence: &Value, item: usize) -> String {
 
 /// A tetrahedron as ASCII STL: small enough to pin in a test, real enough for `model/stl`.
 const CUBE_STL: &str = "solid tetra\n facet normal 0 0 1\n  outer loop\n   vertex 0 0 1\n   vertex 0 1 0\n   vertex 1 0 0\n  endloop\n endfacet\nendsolid tetra\n";
+
+/// A chat that never named `letibot-media` reads the picture as its plain line: no fence it would
+/// draw as raw JSON and no fallback markers it would draw as text.
+#[test]
+fn a_chat_that_reads_no_media_fence_gets_the_plain_line_alone() {
+    let _env = lock_env();
+    let png = letibot_transcript::testing::png(8, 8);
+    let world = World::start(
+        "mediaplain",
+        vec![
+            Script::ToolCall {
+                id: "call_read_pic".into(),
+                name: "read".into(),
+                arguments: json!({"path": "shot.png"}),
+            },
+            Script::Text("done-marker".into()),
+        ],
+    );
+    std::fs::write(world.worktree.join("shot.png"), &png).expect("write the picture");
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, body) = chat_plain(addr, &model, "what is in shot.png");
+    assert_eq!(status, 200, "{body}");
+    let content = streamed_content(&sse_chunks(&body));
+    assert!(fence_jsons(&content, "media").is_empty(), "{content}");
+    // The tool fence keeps its own fallback; the media line stands outside any fallback block.
+    let at = content.find("media: ").expect("the plain media line");
+    let before = &content[..at];
+    assert!(
+        before.rfind("letibot:fallback:start") <= before.rfind("letibot:fallback:end"),
+        "the media line is not inside a fallback block: {content}"
+    );
+    assert!(
+        content.contains("shot.png"),
+        "the plain line names the picture: {content}"
+    );
+}
 
 /// A picture a tool read is a `letibot-media` fence after that call's own tool fence: it names
 /// the item and carries no byte of it, and the bytes come from the media route as the mime the
