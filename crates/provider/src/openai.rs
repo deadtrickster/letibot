@@ -208,12 +208,23 @@ impl OpenAiProvider {
     /// the operator runs has replicas to choose between - a remote API has one queue and would only
     /// be handed a header it does not read. And a call made ABOUT a session (a guard, a judge) is
     /// never one a person is waiting on, whatever that session is doing.
+    ///
+    /// On such a door the answer is never `None`: the router's scheduler reads an ABSENT header as
+    /// `interactive` (`llama-router`, `rt-sched`), so saying nothing is what puts a headless child's
+    /// turn and a side call in the front queue. A door we host says which queue it joins on every
+    /// request, and `batch` is what it says whenever the reading is not interactive - including
+    /// when nobody ever installed a reading, which is the same thing as nobody waiting.
     pub fn priority_claim(&self) -> Option<crate::priority::Priority> {
         if !self.self_hosted {
             return None;
         }
         match self.class.as_deref() {
-            Some("agent") | None => self.waiting.as_ref().map(crate::priority::Waiting::read),
+            Some("agent") | None => Some(
+                self.waiting
+                    .as_ref()
+                    .map(crate::priority::Waiting::read)
+                    .unwrap_or(crate::priority::Priority::Batch),
+            ),
             Some(_) => Some(crate::priority::Priority::Batch),
         }
     }

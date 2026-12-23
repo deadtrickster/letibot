@@ -1,7 +1,8 @@
 //! `X-Llama-Priority`: which of the box's server queues a chat-completions request joins. The
-//! replicas honour it - `interactive` while a person is waiting on the answer, `batch` for work
-//! nobody is watching, and no header at all counts as `interactive` - so a side call has to say
-//! `batch` out loud, and a remote API is told nothing.
+//! scheduler reads it - `interactive` while a person is waiting on the answer, `batch` for work
+//! nobody is watching, and **no header at all counts as `interactive`** - so on a door the operator
+//! runs (`hosting = "self"`) the header is present on EVERY request, and a remote API is told
+//! nothing.
 //!
 //! Every assertion reads the HEAD the door was sent, not a field of the provider: the class is only
 //! worth anything on the wire.
@@ -224,7 +225,8 @@ fn a_remote_door_is_told_nothing() {
 }
 
 /// A loopback door that is not `hosting = "self"` is not the operator's fleet either, and a door
-/// whose caller said nothing claims nothing rather than guessing.
+/// whose caller said nothing claims nothing rather than guessing. (A door WE host is the other
+/// case: see `an_unattended_request_says_batch_rather_than_saying_nothing`.)
 #[test]
 fn a_door_that_was_told_nothing_sends_no_priority() {
     let (url, heads) = stub();
@@ -242,21 +244,58 @@ fn a_door_that_was_told_nothing_sends_no_priority() {
         "not our fleet, no header: {:?}",
         heads.lock().unwrap()[0]
     );
+}
 
-    // And on our own door, a caller that set no reading sends nothing, exactly as `class` does.
+/// The scheduler counts a request with NO header as `interactive`, so on a door the operator runs
+/// the header is present on every unattended request. Each of these was sent with no header at all
+/// and joined the front queue: a bridged or packaged seat's turn (a reading that always says
+/// batch), a turn nobody installed a reading for, a summary round on the session's own door, and a
+/// call made ABOUT the session however busy that session is.
+#[test]
+fn an_unattended_request_says_batch_rather_than_saying_nothing() {
     let (url, heads) = stub();
-    let f = providers_toml("silent", &entry("darwin", &url, Some("self")));
+    let f = providers_toml("loud", &entry("darwin", &url, Some("self")));
     let preset = door("darwin", &f);
-    turn(
-        &provider(preset, &f)
-            .with_self_hosted(true)
-            .with_session("s-alpha")
-            .with_class("agent"),
-    );
-    assert_eq!(
-        priority(&heads, 0),
-        None,
-        "no reading, no claim: {:?}",
-        heads.lock().unwrap()[0]
-    );
+    let shapes: [(&str, OpenAiProvider); 4] = [
+        (
+            "a bridge's or a package's seat waits for nobody",
+            provider(preset, &f)
+                .with_self_hosted(true)
+                .with_session("s-package")
+                .with_class("agent")
+                .with_waiting(Waiting::nobody()),
+        ),
+        (
+            "a turn nobody installed a reading for",
+            provider(preset, &f)
+                .with_self_hosted(true)
+                .with_session("s-bare")
+                .with_class("agent"),
+        ),
+        (
+            "a compaction summary's round on the session's own door",
+            provider(preset, &f)
+                .with_self_hosted(true)
+                .with_session("s-fold")
+                .with_class("agent")
+                .with_waiting(always(Priority::Batch)),
+        ),
+        (
+            "a call made ABOUT the session, whatever its reading says",
+            provider(preset, &f)
+                .with_self_hosted(true)
+                .with_session("s-guard")
+                .with_class("guard")
+                .with_waiting(always(Priority::Interactive)),
+        ),
+    ];
+    for (n, (what, door)) in shapes.iter().enumerate() {
+        turn(door);
+        assert_eq!(
+            priority(&heads, n).as_deref(),
+            Some("batch"),
+            "{what} must say `batch`, not say nothing: {:?}",
+            heads.lock().unwrap()[n]
+        );
+    }
 }
