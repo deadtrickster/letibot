@@ -428,6 +428,7 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
                     "letibot_room::chat::short_id(",
                     "letibot_room::chat::DM_ROOM",
                     "letibot_room::SeatId;",
+                    "letibot_room::chat::handle_of;",
                     "letibot_room::chat::NICK)",
                     "letibot_room::chat::SAY\n",
                     // The kind a chat posts with when it names none (P20).

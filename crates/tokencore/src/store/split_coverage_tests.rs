@@ -307,6 +307,7 @@ const EXERCISED: &[&str] = &[
     "set_reseat_at_compaction",
     "late_tool_notes",
     "set_late_tool_notes",
+    "session_last_activity_many",
 ];
 
 #[test]
