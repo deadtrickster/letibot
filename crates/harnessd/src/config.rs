@@ -1336,6 +1336,30 @@ pub fn seat_working(f: &SeatFacts) -> Option<String> {
     (!rules.is_empty()).then(|| format_working(rules))
 }
 
+/// How to offer text the person may edit before it is used: a ```proposal fence, which the heads
+/// draw as an editable card. letichat gives its agent the same words (`agents/proposals.ts`).
+pub const PROPOSAL_GUIDANCE: &str = "\
+When you offer text for the person to accept or edit before it is used (a commit message, a pull \
+request body, a reply draft, a config snippet), put it in a proposal fence:
+```proposal kind=commit id=p1
+Subject line
+
+Body
+```
+kind is one of commit, pr, reply, config, text. id is short and unique in the conversation (p1, \
+p2, ...); reuse the id when you revise the same proposal. Optional: title=\"...\".
+The person can edit it in place. Their answer arrives as their own message: \"edited proposal p1 \
+(commit) v1 -> v2\" with a diff and the final text, \"accepted proposal p1 (commit) v1 \
+unchanged\", or \"restored proposal p1 ... to v1 as v3\". Use the final text they send, not your \
+draft.
+Use plain code blocks for code to read or run. Use a proposal fence only for text that is an offer.";
+
+/// The proposal guidance for the late tier: every session a person talks to, never a subagent,
+/// whose reply goes to the session that started it.
+pub fn seat_proposals(f: &SeatFacts) -> Option<String> {
+    (!f.subagent).then(|| PROPOSAL_GUIDANCE.to_string())
+}
+
 /// The built-in prompt for one seat, with no `prompts.toml`. What
 /// [`Prompts::compose`] returns when nothing overrides anything.
 pub fn default_system(f: &SeatFacts) -> String {
@@ -2898,6 +2922,9 @@ impl Config {
         if let Some(seat) = seat_working(seat) {
             late.push(seat);
         }
+        if let Some(proposals) = seat_proposals(seat) {
+            late.push(proposals);
+        }
         if let Some(notes) = shared_notes.filter(|n| !n.trim().is_empty()) {
             late.push(notes.to_string());
         }
@@ -2932,6 +2959,9 @@ impl Config {
         }
         if let Some(seat) = seat_working(seat) {
             late.push(seat);
+        }
+        if let Some(proposals) = seat_proposals(seat) {
+            late.push(proposals);
         }
         if let Some(notes) = shared_notes.filter(|n| !n.trim().is_empty()) {
             late.push(notes.to_string());

@@ -2698,3 +2698,41 @@ fn the_wordfreq_list_is_loaded_from_the_data_dir_and_off_falls_back() {
             .is_some_and(|s| s.contains("mode = \"off\""))
     );
 }
+
+/// The proposal guidance rides in the late tier of every session a person talks to, in the words
+/// letichat gives its agent (`agents/proposals.ts`, `PROPOSAL_GUIDANCE`), and never in a subagent's
+/// prompt or in the head every session shares.
+#[test]
+fn the_proposal_guidance_reaches_root_sessions_only_in_letichats_words() {
+    let letichat = [
+        "When you offer text for the person to accept or edit before it is used (a commit message, a pull request body, a reply draft, a config snippet), put it in a proposal fence:",
+        "```proposal kind=commit id=p1",
+        "Subject line",
+        "",
+        "Body",
+        "```",
+        "kind is one of commit, pr, reply, config, text. id is short and unique in the conversation (p1, p2, ...); reuse the id when you revise the same proposal. Optional: title=\"...\".",
+        "The person can edit it in place. Their answer arrives as their own message: \"edited proposal p1 (commit) v1 -> v2\" with a diff and the final text, \"accepted proposal p1 (commit) v1 unchanged\", or \"restored proposal p1 ... to v1 as v3\". Use the final text they send, not your draft.",
+        "Use plain code blocks for code to read or run. Use a proposal fence only for text that is an offer.",
+    ]
+    .join("\n");
+    assert_eq!(PROPOSAL_GUIDANCE, letichat);
+
+    let mut cfg = Config::for_this_box("/tmp");
+    cfg.compose_for_seat(&seat(), &SeatOverlay::default(), None);
+    assert!(
+        !cfg.system.contains("proposal fence"),
+        "not in the shared head"
+    );
+    assert!(cfg.system_late.contains(PROPOSAL_GUIDANCE));
+
+    let mut child = seat();
+    child.subagent = true;
+    let mut cfg = Config::for_this_box("/tmp");
+    cfg.compose_for_seat(&child, &SeatOverlay::default(), None);
+    assert!(!cfg.system_late.contains("proposal fence"));
+    assert!(
+        cfg.late_for_no_overlay(&seat(), None, None)
+            .contains(PROPOSAL_GUIDANCE)
+    );
+}
