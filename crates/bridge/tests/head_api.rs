@@ -1005,7 +1005,7 @@ fn a_completion_sends_only_the_last_message_and_streams_text_reasoning_tools_in_
     }
     let content = streamed_content(&chunks);
     let tool = fence_json(&content, "tool").expect("a letibot-tool fence");
-    assert_eq!(tool["version"], 2, "{tool}");
+    assert_eq!(tool["version"], 1, "{tool}");
     assert_eq!(tool["name"], "read", "{tool}");
     assert_eq!(tool["target"], "notes.txt", "{tool}");
     assert_eq!(tool["outcome"], "ok", "{tool}");
@@ -1464,7 +1464,7 @@ fn a_tool_fence_is_a_preview_of_what_the_tool_route_holds() {
     let addr = start_server(&world);
     let tool = read_a_large_file(&world, addr, "call_read_preview");
     assert_eq!(
-        tool["version"], 2,
+        tool["version"], 1,
         "the fence says which shape it is: {tool}"
     );
     assert_eq!(
@@ -6890,7 +6890,7 @@ fn the_history_replays_a_finished_turn_as_the_chat_drew_it() {
     // Version 2, as the stream sends it: the arguments the model sent and their weight, the tool's
     // own words beside its id, and no `edits` and no `spill` for a read that changed nothing and
     // never left the row.
-    assert_eq!(tool["version"], 2, "{tool}");
+    assert_eq!(tool["version"], 1, "{tool}");
     assert_eq!(tool["args"], json!({ "path": "notes.txt" }), "{tool}");
     assert_eq!(tool["args_truncated"], false, "{tool}");
     assert_eq!(tool["label"], "Read", "{tool}");

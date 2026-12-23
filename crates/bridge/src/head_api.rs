@@ -7658,12 +7658,15 @@ fn args_value(raw: &str) -> (Value, bool) {
 
 /// The JSON contract of one tool call, followed by the blockquote fallback in comment markers.
 ///
-/// Version 2 is a PREVIEW contract: the arguments and the front of the output, each bounded, and
-/// how big each one was whole. `GET /v1/sessions/{model}/tool/{id}` answers the whole of both.
+/// The fence is a preview: the arguments and the front of the output, each bounded, and how big
+/// each one was whole. `GET /v1/sessions/{model}/tool/{id}` answers the whole of both.
 /// `edits` is the array `diffs::file_diffs` built from the row's excerpts, so a chat card draws
 /// the diff from the fence alone; empty for a call that changed no file, which leaves the key out
 /// rather than assert an empty list. The plain-text fallback line says the same thing a non-parser
 /// can read: the payload's own first line.
+/// The tool fence's `version`, kept at 1 so deployed clients keep parsing it.
+pub const TOOL_FENCE_VERSION: u64 = 1;
+
 pub fn tool_block(
     call_id: &str,
     name: &str,
@@ -7679,7 +7682,9 @@ pub fn tool_block(
     // row, and the row is all there is.
     let output_bytes = facts.full_bytes.unwrap_or(payload.len() as u64);
     let mut json = json!({
-        "version": 2,
+        // Still version 1 on the wire: a deployed chat drops a fence whose version it does not
+        // know, and every key added since is one an older parser ignores.
+        "version": TOOL_FENCE_VERSION,
         "id": call_id,
         "name": name,
         "target": target.trim(),
@@ -9084,7 +9089,7 @@ mod tests {
             &facts,
         );
         let v = fenced(&block, TOOL_FENCE);
-        assert_eq!(v["version"], 2);
+        assert_eq!(v["version"], TOOL_FENCE_VERSION);
         assert_eq!(v["id"], "call_1");
         assert_eq!(v["name"], "read");
         assert_eq!(v["target"], "notes.txt");

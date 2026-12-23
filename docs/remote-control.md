@@ -393,7 +393,7 @@ page of the child's rows:
    {"i":4,"kind":"user","speaker":"operator","text":"fix the fence","ts":1797947401000},
    {"i":6,"kind":"assistant","text":"Reading it now.","truncated":false,
     "calls":[{"id":"call_…","name":"read"}]},
-   {"i":7,"kind":"tool","call_id":"call_…","block":"<the letibot-tool fence, version 2>"}]}
+   {"i":7,"kind":"tool","call_id":"call_…","block":"<the letibot-tool fence>"}]}
 ```
 
 `?limit=` is how many rows (default 50, at most 200) and `?before=` the ordinal to stop at: a page
@@ -402,7 +402,7 @@ ordinal to ask with for the page one row older - `null` when the page reaches th
 every row the read handed over and `dropped` the ones its view no longer carries. `i` is the row's
 place in the transcript, so a kind the page does not draw - a system row, an offer, a segment mark,
 and reasoning unless `?reasoning=1` - is a hole the cursor walks over, never a renumbering. A tool
-row's `block` is the same version 2 fence [the completion stream](#the-tool-fence) sends, so it is a
+row's `block` is the same fence [the completion stream](#the-tool-fence) sends, so it is a
 preview; `open_cards`, when the child has any, is the dock list `GET /v1/cards` answers for it. A
 `{child}` that is not this session's child is `404 no_child`, and the rows come from the daemon's
 own read (`Peek` with `PeekShape::Rows`), which answers a child this daemon holds from its hub and
@@ -439,10 +439,10 @@ the five words is `400 bad_status`.
 
 Each tool call arrives in the assistant's content as a fenced JSON block (`letibot-tool`) followed
 by the plain-text line between comment markers, so a client that does not parse the fence still
-shows `> bash: cargo test -p x - ok, 412 passed`. Version 2 of the fence is a **preview**:
+shows `> bash: cargo test -p x - ok, 412 passed`. The fence is a **preview**. Its `version` stays 1: a deployed client drops a fence whose version it does not know, and every key added since is one an older parser ignores, so new keys are added without a bump:
 
 ```json
-{"version":2,"id":"call_…","name":"bash","target":"cargo test -p x","outcome":"ok",
+{"version":1,"id":"call_…","name":"bash","target":"cargo test -p x","outcome":"ok",
  "summary":"412 passed","output":"…first 4000 characters…\n… truncated","output_bytes":18412,
  "output_truncated":true,"args":{"command":"cargo test -p x"},"args_bytes":26,
  "args_truncated":false,"spill":"0123456789abcdef"}
