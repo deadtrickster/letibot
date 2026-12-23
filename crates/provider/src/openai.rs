@@ -278,6 +278,22 @@ impl OpenAiProvider {
         self.self_hosted && self.prompt_cache_key_value().is_some()
     }
 
+    /// The `X-Session-Id` every request to this door carries: the session's id on a door the
+    /// operator runs, and nothing anywhere else.
+    ///
+    /// Deliberately NOT [`Self::prompt_cache_key_value`]. That one answers what the BODY keys its
+    /// cache on, and `cache_key = false` turns it off - a conversation with no cached prefix is
+    /// still one conversation's request, and the header is the half a proxy that rewrites the body
+    /// cannot lose. A cloud door is told nothing: its key is a per-instance name, and the session's
+    /// id is not a fact a third-party API was ever given here.
+    pub fn session_header_value(&self) -> Option<&str> {
+        if self.self_hosted {
+            self.session.as_deref().filter(|s| !s.is_empty())
+        } else {
+            None
+        }
+    }
+
     /// What `[provider.<name>] mid_system` said, when it said anything - see
     /// [`crate::mid_system`]. `None` leaves the door's own default in force.
     pub fn with_mid_system(mut self, mid: Option<crate::mid_system::MidSystem>) -> Self {
@@ -1106,11 +1122,13 @@ impl OpenAiProvider {
         let client_gate = self.preset.compat.client_gate;
         // A router in front of a fleet of the same weights reads the session from EITHER half of the
         // wire - its `session_key` takes the `x-session-id` header first and the body's
-        // `prompt_cache_key` second - and a body a proxy rewrites keeps its headers. So a door we
-        // host names itself in both places, with one value. Without the header a conversation whose
-        // body key was lost is placed by round-robin, and the turn lands on a replica that holds none
-        // of its prefix: a full re-prefill of a prompt the other replica already had warm.
-        let session_id = self.prompt_cache_key_value().map(str::to_string);
+        // `prompt_cache_key` second - and a body a proxy rewrites keeps its headers. The header is
+        // the door's own answer ([`Self::session_header_value`]), not the body's: a door we host
+        // names itself on every request, even one whose cache key the operator turned off, and a
+        // door we do not host says nothing. Without the header a conversation whose body key was
+        // lost is placed by round-robin, and the turn lands on a replica that holds none of its
+        // prefix: a full re-prefill of a prompt the other replica already had warm.
+        let session_id = self.session_header_value().map(str::to_string);
         let cls = self.class.clone();
         // Read once per request, so a retry carries the claim it began with: which of a replica's
         // queues this joins - a person is waiting on it, or nobody is.
