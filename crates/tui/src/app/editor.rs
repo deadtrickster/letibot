@@ -856,6 +856,8 @@ impl App {
     /// What rano decided, acted on: an exit closes the pane - and only the pane - and each
     /// send lands in the composer.
     fn after_editor(&mut self) {
+        // A proposal draft saved in the pane is that proposal's Done.
+        self.proposal_saved();
         let Some(p) = self.edit_pane.as_mut() else {
             return;
         };

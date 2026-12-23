@@ -1137,6 +1137,8 @@ impl App {
         // And a mermaid card's rows, for the same reason: no conversation, no card.
         self.mermaid_rows.clear();
         self.mermaid_refs.clear();
+        self.proposal_rows.clear();
+        self.proposal_refs.clear();
         // And a model or video card's rows: no conversation, no card.
         self.media_rows.clear();
         self.media_refs.clear();

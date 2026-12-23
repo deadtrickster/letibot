@@ -55,13 +55,23 @@ pub(crate) fn assistant_row_lines(
     // block-by-block path a finished document goes through. A reply with none of them is drawn by
     // the incremental cache exactly as before, byte for byte.
     let fences = crate::ui::transcript::mermaid::fences(text);
-    let mut out = if fences.is_empty() {
+    // A ```proposal fence is a card with versions and keys, drawn on the same path.
+    let proposals = crate::app::proposal::fences(text);
+    let mut out = if fences.is_empty() && proposals.is_empty() {
         let mut md = IncrementalMarkdown::with_max_unfrozen(text.len().saturating_add(1));
         md.push(&crate::ui::render::finished_text(text));
         let mut cache = ProseCache::new();
         cache.lines(&md, cfg, limit)
     } else {
-        crate::ui::transcript::mermaid::reply_rows(&it.item_id, text, &fences, cfg, limit, ctx)
+        crate::ui::transcript::mermaid::reply_rows(
+            &it.item_id,
+            text,
+            &fences,
+            &proposals,
+            cfg,
+            limit,
+            ctx,
+        )
     };
     let spoke = !out.iter().all(|l| l.trim().is_empty());
     // The pictures the reply's markdown named, drawn where the terminal can show them, and only for

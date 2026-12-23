@@ -326,6 +326,7 @@ impl App {
             | Target::Picture
             | Target::Document
             | Target::Mermaid
+            | Target::Proposal
             | Target::Media
             | Target::CallArgs => {
                 let k = hit.stop_at(row)?;
@@ -334,6 +335,7 @@ impl App {
                     Target::NoteCard => &self.card_rows,
                     Target::Document => &self.document_rows,
                     Target::Mermaid => &self.mermaid_rows,
+                    Target::Proposal => &self.proposal_rows,
                     Target::Media => &self.media_rows,
                     Target::CallArgs => &self.brief_rows,
                     _ => &self.picture_rows,

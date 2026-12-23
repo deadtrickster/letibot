@@ -39,6 +39,7 @@ impl App {
             | Target::Picture
             | Target::Document
             | Target::Mermaid
+            | Target::Proposal
             | Target::Media
             | Target::CallArgs => self.drawn() == Drawn::Conversation,
             // A finished child's line is a row of the conversation - the same test, and for
@@ -341,6 +342,13 @@ impl App {
             }
             // A mermaid card opens its picture whole in the viewer that scrolls: the diagram is
             // the card's reading, and the source is its `s` key there.
+            // A proposal card takes the keyboard: its keys are named on its last row.
+            (Target::Proposal, Some(k)) => {
+                if let Some(key) = self.proposal_refs.get(k).cloned() {
+                    self.focus_proposal(key);
+                }
+                return ControlFlow::Break(None);
+            }
             (Target::Mermaid, Some(k)) => {
                 if let Some((id, index)) = self.mermaid_refs.get(k).cloned() {
                     self.open_mermaid(&id, index);
@@ -376,6 +384,7 @@ impl App {
                 | Target::Picture
                 | Target::Document
                 | Target::Mermaid
+                | Target::Proposal
                 | Target::CallArgs,
                 None,
             ) => {
@@ -485,6 +494,7 @@ impl App {
             Target::Conversation | Target::Notice | Target::NoteCard | Target::Picture
             | Target::Document
             | Target::Mermaid
+            | Target::Proposal
             | Target::Media
             | Target::CallArgs
             | Target::TaskAgent
@@ -497,6 +507,7 @@ impl App {
             Target::Conversation | Target::Notice | Target::NoteCard | Target::Picture
             | Target::Document
             | Target::Mermaid
+            | Target::Proposal
             | Target::Media
             | Target::CallArgs
             | Target::TaskAgent

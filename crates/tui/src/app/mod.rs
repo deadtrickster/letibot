@@ -594,6 +594,12 @@ pub struct App {
     pub(crate) mermaid_rows: Vec<(usize, usize)>,
     /// One entry per row of a mermaid card: the message row and which fence of it.
     pub(crate) mermaid_refs: Vec<mermaid::MermaidKey>,
+    /// The proposal fences' later versions, the card the keyboard is on and where each was drawn.
+    /// See `app::proposal`.
+    pub(crate) proposals: proposal::ProposalCards,
+    /// The proposal cards' rows the last frame drew, as `(screen row, index into proposal_refs)`.
+    pub(crate) proposal_rows: Vec<(usize, usize)>,
+    pub(crate) proposal_refs: Vec<proposal::ProposalKey>,
     /// The models and videos the conversation carries, the canvases their cards are filled from,
     /// and where the last frame drew each. See `app::media`.
     pub(crate) media_cards: MediaCards,
@@ -1794,6 +1800,9 @@ impl App {
             mermaid: mermaid::MermaidCards::default(),
             mermaid_rows: Vec::new(),
             mermaid_refs: Vec::new(),
+            proposals: proposal::ProposalCards::default(),
+            proposal_rows: Vec::new(),
+            proposal_refs: Vec::new(),
             media_cards: MediaCards::default(),
             media_rows: Vec::new(),
             media_refs: Vec::new(),
@@ -2169,6 +2178,8 @@ impl App {
         // And a mermaid fence's render: the cache or the render service answers on the worker, and
         // the picture is swapped in on the frame that collects it. See `app::mermaid`.
         self.pump_mermaid();
+        // And the person's edits of proposals, read back off the transcript. See `app::proposal`.
+        self.pump_proposals();
         // And the model and video cards' canvases: parsing a model and decoding a frame are not a
         // frame's work. See `app::media`.
         self.pump_media();
@@ -2317,6 +2328,7 @@ mod plugin;
 mod pointer;
 mod prefs;
 pub(crate) mod preview;
+pub(crate) mod proposal;
 /// The one query a list is narrowed by - a `"phrase"`, a `re:` pattern, and the ladder - shared by
 /// the session list, every pane a `/` filter narrows and the model card.
 pub(crate) mod query;

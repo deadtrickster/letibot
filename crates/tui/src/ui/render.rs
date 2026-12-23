@@ -739,6 +739,16 @@ impl ProseCache {
 /// One block's rows for assistant prose; over `limit` it folds to a title, an elision count and
 /// the HEAD rows, so the start of the answer - never its tail - is what the reader sees.
 pub(crate) fn prose_block_rows(b: &Block, cfg: &RenderConfig, limit: usize) -> Vec<String> {
+    // A proposal fence is a card on every prose path, never a code block with its info string.
+    if let Block::Code {
+        lang,
+        lines,
+        closed,
+    } = b
+        && crate::app::proposal::is_proposal_lang(lang)
+    {
+        return crate::ui::transcript::proposal::block_rows(lang, lines, *closed, cfg, limit);
+    }
     let full = markdown_rows(
         &rano::markdown::render_block(b, cfg.width, &md_options(cfg, usize::MAX)),
         cfg,

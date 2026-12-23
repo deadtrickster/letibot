@@ -45,6 +45,11 @@ impl App {
     }
 
     fn key_dispatch(&mut self, k: Key) -> Option<Action> {
+        // A focused proposal card owns its few keys ahead of the composer; it yields to every
+        // card in front and to anything covering the conversation (`App::key_proposal`).
+        if let ControlFlow::Break(r) = self.key_proposal(&k) {
+            return r;
+        }
         // The terminal talking about itself, not the person: focus and the background
         // colour. Recorded, and the focus half is said to the daemon as well - they must not
         // dismiss a notice, end a recall or reach a pane the way a keystroke does.
@@ -108,12 +113,19 @@ impl App {
                     && self.drawn() == Drawn::Conversation
                     && (!self.picture_rows.is_empty()
                         || !self.mermaid_rows.is_empty()
-                        || !self.media_rows.is_empty()) =>
+                        || !self.media_rows.is_empty()
+                        || !self.proposal_rows.is_empty()) =>
             {
                 let picture = self.picture_rows.iter().map(|(y, _)| *y).max();
                 let mermaid = self.mermaid_rows.iter().map(|(y, _)| *y).max();
                 let media = self.media_rows.iter().map(|(y, _)| *y).max();
-                if media > picture && media > mermaid {
+                let proposal = self.proposal_rows.iter().map(|(y, _)| *y).max();
+                // A proposal card takes the keyboard rather than opening anything.
+                if proposal > picture && proposal > mermaid && proposal > media {
+                    if let Some(key) = self.newest_proposal_ref() {
+                        self.focus_proposal(key);
+                    }
+                } else if media > picture && media > mermaid {
                     if let Some((_, k)) = self.media_rows.iter().max_by_key(|(y, _)| *y)
                         && let Some(key) = self.media_refs.get(*k).cloned()
                     {

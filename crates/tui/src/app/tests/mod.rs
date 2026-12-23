@@ -523,6 +523,7 @@ fn item_rendered(
         pdf: &crate::app::pdf::PdfCards::default(),
         preview: &crate::app::preview::Previews::default(),
         mermaid: &crate::app::mermaid::MermaidCards::default(),
+        proposals: &crate::app::proposal::ProposalCards::default(),
         media: &crate::app::media::MediaCards::default(),
         cfg: &cfg,
         pending: &Default::default(),
@@ -1511,6 +1512,7 @@ mod plugin_pane;
 mod plugin_trust;
 mod price;
 mod priority_mark;
+mod proposal;
 mod queue;
 mod queue_fuel;
 mod queue_plugin;

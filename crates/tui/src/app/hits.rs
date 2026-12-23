@@ -126,6 +126,9 @@ pub(crate) enum Target {
     /// A mermaid picture card's rows in the conversation (`app::mermaid`): the header and the
     /// picture. A click - or Enter over the newest - opens the raw mermaid source in the popup.
     Mermaid,
+    /// A proposal card's rows in the conversation (`app::proposal`): a click - or Enter over the
+    /// newest - puts the keyboard on the card.
+    Proposal,
     /// A model or video card's rows in the conversation (`app::media`): the picture and its two
     /// status lines. A click - or Enter over the newest - opens the viewer popup.
     Media,
@@ -488,6 +491,19 @@ impl App {
                             h: 1,
                         },
                         target: Target::Mermaid,
+                        stops: vec![(y, k)],
+                    });
+                }
+                // A proposal card's rows: the whole card takes the keyboard.
+                for (y, k) in self.proposal_rows.clone() {
+                    self.hits.push(Hit {
+                        rect: Rect {
+                            x: 0,
+                            y,
+                            w: term_w,
+                            h: 1,
+                        },
+                        target: Target::Proposal,
                         stops: vec![(y, k)],
                     });
                 }

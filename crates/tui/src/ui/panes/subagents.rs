@@ -252,6 +252,7 @@ impl App {
                 // A child's mermaid cards are not this head's: its fences are not rendered here,
                 // so they draw as source exactly as before.
                 mermaid: &self.mermaid,
+                proposals: &self.proposals,
                 // Nor its models and videos: no canvas of this head's is the child's.
                 media: &self.media_cards,
                 cfg: &cfg,

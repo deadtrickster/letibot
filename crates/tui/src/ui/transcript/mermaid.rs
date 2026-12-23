@@ -413,18 +413,20 @@ pub(crate) fn reason_row(kind: Kind, reason: &str, cfg: &RenderConfig) -> String
     row(&rano::render::truncate(&line, cfg.width), cfg.palette())
 }
 
-/// An assistant reply's rows when it carries mermaid fences: the same block-by-block rendering
+/// An assistant reply's rows when it carries diagram or proposal fences: the same block-by-block rendering
 /// `ProseCache` gives a finished document (one blank row between blocks, no trailing blank), with
 /// each mermaid fence drawn as its card, or as its source plus a reason.
 pub(crate) fn reply_rows(
     item_id: &str,
     text: &str,
     fences: &[Fence],
+    proposals: &[crate::app::proposal::Fence],
     cfg: &RenderConfig,
     limit: usize,
     ctx: &ItemCtx<'_>,
 ) -> Vec<String> {
     let blocks = crate::ui::render::finished_blocks(text);
+    let mut pi = 0usize;
     let blocks_mermaid = blocks.iter().filter(|b| is_diagram_block(b)).count();
     // The two readers of the same text must agree on which fence is which; when they do, each
     // mermaid block is drawn as its fence. A disagreement draws the text as source, never a card
@@ -434,6 +436,28 @@ pub(crate) fn reply_rows(
     let mut mi = 0usize;
     for b in &blocks {
         let at = out.len();
+        if let Block::Code { lang, .. } = b
+            && crate::app::proposal::is_proposal_lang(lang)
+        {
+            // `proposals` is read off the same blocks, so the n-th proposal block is the n-th
+            // fence.
+            if let Some(fence) = proposals.get(pi) {
+                let key = (item_id.to_string(), pi);
+                out.extend(crate::ui::transcript::proposal::card_rows(
+                    &key,
+                    fence,
+                    at,
+                    cfg,
+                    limit,
+                    ctx.proposals,
+                ));
+            } else {
+                out.extend(prose_block_rows(b, cfg, limit));
+            }
+            pi += 1;
+            out.push(String::new());
+            continue;
+        }
         let mut kind = Kind::Mermaid;
         let drawn = if paired && is_diagram_block(b) {
             let fence = &fences[mi];

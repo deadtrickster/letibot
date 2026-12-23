@@ -22,6 +22,8 @@ impl App {
         self.picture_refs.clear();
         self.mermaid_rows.clear();
         self.mermaid_refs.clear();
+        self.proposal_rows.clear();
+        self.proposal_refs.clear();
         self.view_top = 0;
         self.view_room = room;
         self.view_pad = 0;
@@ -829,6 +831,15 @@ impl App {
             .enumerate()
             .map(|(k, (y, _))| (*y, k))
             .collect();
+        // And which of them are a proposal card's rows, for a click or Enter to focus the card
+        // (`app::proposal`).
+        let proposals = self.proposal_rows_in(start, end);
+        self.proposal_refs = proposals.iter().map(|(_, k)| k.clone()).collect();
+        self.proposal_rows = proposals
+            .iter()
+            .enumerate()
+            .map(|(k, (y, _))| (*y, k))
+            .collect();
         // And which of them are a model or video card's rows, for a click or Enter to open the
         // viewer (`app::media`): the same spans read back, the same row a click lands on.
         let medias = self.media_rows_in(start, end);
@@ -864,6 +875,7 @@ impl App {
             self.picture_rows.retain(|(r, _)| *r != 0);
             self.document_rows.retain(|(r, _)| *r != 0);
             self.mermaid_rows.retain(|(r, _)| *r != 0);
+            self.proposal_rows.retain(|(r, _)| *r != 0);
             self.media_rows.retain(|(r, _)| *r != 0);
             self.brief_rows.retain(|(r, _)| *r != 0);
             self.payload_rows.retain(|(r, _)| *r != 0);
@@ -906,6 +918,9 @@ impl App {
                 *r += pad;
             }
             for (r, _) in self.mermaid_rows.iter_mut() {
+                *r += pad;
+            }
+            for (r, _) in self.proposal_rows.iter_mut() {
                 *r += pad;
             }
             for (r, _) in self.media_rows.iter_mut() {
@@ -1240,6 +1255,7 @@ impl App {
                             pdf: &self.pdf,
                             preview: &self.preview,
                             mermaid: &self.mermaid,
+                            proposals: &self.proposals,
                             media: &self.media_cards,
                             cfg: &row_cfg,
                             pending: &self.pending_rows,

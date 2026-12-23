@@ -184,6 +184,8 @@ pub(crate) struct ItemCtx<'a> {
     /// The mermaid cards in the conversation: which fences have a picture, and where the last draw
     /// put each card. See `app::mermaid`.
     pub(crate) mermaid: &'a crate::app::mermaid::MermaidCards,
+    /// The proposal cards: their later versions, the focused one, and where each was drawn.
+    pub(crate) proposals: &'a crate::app::proposal::ProposalCards,
     /// The models and videos in the conversation, their canvases and where the last draw put each
     /// card. See `app::media`.
     pub(crate) media: &'a crate::app::media::MediaCards,
