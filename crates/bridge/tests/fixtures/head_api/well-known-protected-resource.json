@@ -1,0 +1,11 @@
+{
+  "resource": "http://<addr>/",
+  "authorization_servers": [
+    "http://<addr>"
+  ],
+  "resource_name": "letibot head-api",
+  "bearer_methods_supported": [
+    "header"
+  ],
+  "scopes_supported": []
+}

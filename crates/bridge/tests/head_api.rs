@@ -415,6 +415,277 @@ fn wrong_or_missing_token_is_401() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// ---------------------------------------------------------------------------
+// Discovery and the protocol stamps: `docs/protocol/auth.md` step 1, issue #6750.
+// ---------------------------------------------------------------------------
+
+/// A head-api with tokens and no daemon behind it: discovery and the head bytes are the server's
+/// own knowledge, so nothing else is needed to answer them.
+fn bare_server(tag: &str) -> (SocketAddr, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("head-api-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("tokens");
+    std::fs::write(&path, format!("alice {TOKEN_A}\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let server = Arc::new(head_api::Server::new(
+        head_api::read_tokens(&path).unwrap(),
+        dir.join("no-store"),
+        dir.join("no-run"),
+        HOST.into(),
+    ));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || head_api::serve(listener, server));
+    (addr, dir)
+}
+
+/// One round trip that keeps the head. `call` and `read_all` drop the headers, and here the head
+/// is the thing under test.
+fn ask(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+) -> (u16, Vec<String>, String) {
+    let mut stream = request(addr, method, path, token, None);
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .expect("a read timeout");
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).expect("read the answer");
+    let text = String::from_utf8_lossy(&raw).into_owned();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((text.as_str(), ""));
+    let lines: Vec<String> = head.lines().map(str::to_string).collect();
+    let status = lines
+        .first()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    (status, lines, body.to_string())
+}
+
+fn header(lines: &[String], name: &str) -> Option<String> {
+    let name = format!("{name}: ");
+    lines
+        .iter()
+        .find(|l| l.starts_with(&name))
+        .map(|l| l[name.len()..].to_string())
+}
+
+/// The two facts a golden cannot pin: the build this test binary was compiled from, and the
+/// ephemeral port the server landed on. Everything else goes through the suite's `normalise`.
+fn unpin(text: String, addr: SocketAddr) -> String {
+    // None of these answers carries a session, a title or a workspace, so the volatile facts are
+    // filled with strings that cannot appear in them: the masking is then a no-op.
+    let v = Volatile {
+        session: "no-session".into(),
+        title: String::new(),
+        workspace: String::new(),
+    };
+    normalise(
+        &text
+            .replace(letibot_bridge::exe_stamp::mine(), "<build>")
+            .replace(&format!("http://{addr}"), "http://<addr>"),
+        &v,
+    )
+}
+
+/// The three discovery routes answer an unauthenticated request (Q13: "only the two well-known
+/// routes plus `/v1/info`").
+#[test]
+fn the_discovery_routes_answer_without_a_token() {
+    let _env = lock_env();
+    let (addr, dir) = bare_server("discovery");
+    for path in [
+        "/v1/info",
+        "/.well-known/oauth-protected-resource",
+        "/.well-known/oauth-authorization-server",
+    ] {
+        let (status, head, body) = ask(addr, "GET", path, None);
+        assert_eq!(status, 200, "{path}: {body}");
+        assert_eq!(header(&head, "X-Letibot-Protocol").as_deref(), Some("1"));
+        assert!(body.starts_with('{'), "{path}: {body}");
+    }
+    // A `POST` is not a discovery answer, and the route says so rather than pretending.
+    let (status, _, _) = ask(addr, "POST", "/v1/info", None);
+    assert_eq!(status, 405);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `/v1/info` is the one round trip that tells a client everything it needs before it authenticates
+/// (Q15: yes, it lists every route name, not paths).
+#[test]
+fn info_names_the_version_the_build_the_fences_and_the_routes() {
+    let _env = lock_env();
+    let (addr, dir) = bare_server("info");
+    let (status, _, body) = ask(addr, "GET", "/v1/info", None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).expect("/v1/info is JSON");
+    assert_eq!(v["protocol"], "1");
+    // Q16: the L3 floor, named, and today the version itself.
+    assert_eq!(v["oldest_client"], "1");
+    assert_eq!(v["build"], letibot_bridge::exe_stamp::mine());
+    assert_eq!(v["box"], HOST);
+    assert_eq!(v["scopes_supported"], json!([]));
+    assert_eq!(v["auth"]["bearer"], "opaque");
+    assert_eq!(
+        v["auth"]["authorization_servers"],
+        json!([format!("http://{addr}")])
+    );
+    // Every fence is version 1: the `letibot-tool` bump to 2 was reverted in `8ebcbd2bf`, so the
+    // `2` in the spec's example is not what this box writes.
+    let fences = v["fences"].as_object().expect("fences is an object");
+    assert_eq!(fences.len(), 6, "{body}");
+    for name in [
+        "letibot-tool",
+        "letibot-card",
+        "letibot-files",
+        "letibot-notice",
+        "letibot-media",
+        "letibot-delivery",
+    ] {
+        assert_eq!(fences[name], json!(1), "{name}");
+    }
+    // Route NAMES, not paths, and only ones that exist today.
+    let routes: Vec<&str> = v["routes"]
+        .as_array()
+        .expect("routes is an array")
+        .iter()
+        .map(|r| r.as_str().expect("a route name is a string"))
+        .collect();
+    assert!(routes.contains(&"chat.completions"), "{routes:?}");
+    assert!(routes.contains(&"sessions.interrupt"), "{routes:?}");
+    assert!(!routes.iter().any(|r| r.contains('/')), "{routes:?}");
+    assert!(
+        !routes.contains(&"token"),
+        "{routes:?}: step 2 has no token endpoint"
+    );
+    assert!(
+        !routes.contains(&"authorize"),
+        "{routes:?}: step 2 has no authorize endpoint"
+    );
+    assert_golden("info.json", &unpin(pretty(&body), addr));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The two documents describe only what exists: nothing step 2 has not built is named, and the
+/// one thing that does exist - an opaque bearer token issued by pairing - is.
+#[test]
+fn the_well_known_documents_name_only_what_exists() {
+    let _env = lock_env();
+    let (addr, dir) = bare_server("well-known");
+
+    let (status, _, body) = ask(addr, "GET", "/.well-known/oauth-protected-resource", None);
+    assert_eq!(status, 200, "{body}");
+    let prm: Value = serde_json::from_str(&body).expect("the PRM is JSON");
+    assert_eq!(prm["resource"], json!(format!("http://{addr}/")));
+    assert_eq!(
+        prm["authorization_servers"],
+        json!([format!("http://{addr}")])
+    );
+    assert_eq!(prm["bearer_methods_supported"], json!(["header"]));
+    assert_eq!(prm["scopes_supported"], json!([]));
+    assert_golden(
+        "well-known-protected-resource.json",
+        &unpin(pretty(&body), addr),
+    );
+
+    let (status, _, body) = ask(addr, "GET", "/.well-known/oauth-authorization-server", None);
+    assert_eq!(status, 200, "{body}");
+    let as_doc: Value = serde_json::from_str(&body).expect("the metadata is JSON");
+    assert_eq!(as_doc["issuer"], json!(format!("http://{addr}")));
+    // RFC 8414 makes this REQUIRED; there is none to name, so it answers the empty set.
+    assert_eq!(as_doc["response_types_supported"], json!([]));
+    assert_eq!(as_doc["grant_types_supported"], json!([]));
+    for absent in [
+        "authorization_endpoint",
+        "token_endpoint",
+        "device_authorization_endpoint",
+        "registration_endpoint",
+        "introspection_endpoint",
+        "revocation_endpoint",
+    ] {
+        assert!(
+            as_doc.get(absent).is_none(),
+            "{absent} is a step 2 endpoint and this document describes today: {body}"
+        );
+    }
+    assert!(
+        as_doc["note"]
+            .as_str()
+            .is_some_and(|n| n.contains("/v1/pair/start")),
+        "the document must say where the token comes from: {body}"
+    );
+    assert_golden(
+        "well-known-authorization-server.json",
+        &unpin(pretty(&body), addr),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The stamps are on every answer, the challenge is on the `401` only, and the `401`'s body is
+/// the one the browser of today reads: this step adds a head, it changes no answer.
+#[test]
+fn every_answer_carries_the_stamps_and_only_the_401_carries_the_challenge() {
+    let _env = lock_env();
+    let (addr, dir) = bare_server("stamps");
+    let build = letibot_bridge::exe_stamp::mine().to_string();
+
+    // (method, path, token, what the answer must be, whether it challenges)
+    let cases = [
+        ("GET", "/v1/models", Some(TOKEN_A), 200, false),
+        ("GET", "/v1/models", None, 401, true),
+        ("GET", "/v1/models", Some("wrong-token"), 401, true),
+        ("GET", "/v1/no-such-route", Some(TOKEN_A), 404, false),
+        ("POST", "/v1/models", Some(TOKEN_A), 405, false),
+        ("GET", "/v1/info", None, 200, false),
+    ];
+    let mut said = String::new();
+    for (method, path, token, want, challenges) in cases {
+        let (status, head, body) = ask(addr, method, path, token);
+        assert_eq!(status, want, "{method} {path}: {body}");
+        assert_eq!(
+            header(&head, "X-Letibot-Protocol").as_deref(),
+            Some("1"),
+            "{path}"
+        );
+        assert_eq!(
+            header(&head, "X-Letibot-Build").as_deref(),
+            Some(build.as_str()),
+            "{path}"
+        );
+        let challenge = header(&head, "WWW-Authenticate");
+        assert_eq!(challenge.is_some(), challenges, "{method} {path}: {head:?}");
+        if challenges {
+            assert_eq!(
+                challenge.as_deref(),
+                Some(format!("Bearer resource_metadata=\"http://{addr}/.well-known/oauth-protected-resource\"").as_str()),
+                "{path}",
+            );
+        }
+        said.push_str(&format!("{method} {path} -> {}\n", head.join("\n")));
+        said.push_str(&body);
+        said.push('\n');
+    }
+    assert_golden("stamps-on-every-answer.txt", &unpin(said.clone(), addr));
+
+    // The body a client of today parses is unchanged by this step: the same message, the same
+    // type, the same shape - only the head grew.
+    let (_, _, body) = ask(addr, "GET", "/v1/models", None);
+    let v: Value = serde_json::from_str(&body).expect("the 401 body is JSON");
+    assert_eq!(
+        v,
+        json!({"error": {"message": "no bearer token: send `Authorization: Bearer <token>`", "type": "invalid_request_error"}}),
+        "the 401 body changed"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_non_owner_token_is_403_not_owner_on_the_session_routes() {
     let _env = lock_env();

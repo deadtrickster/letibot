@@ -1,0 +1,6 @@
+{
+  "issuer": "http://<addr>",
+  "response_types_supported": [],
+  "grant_types_supported": [],
+  "note": "no OAuth authorization endpoint is served by this box yet: a bearer token comes from `POST /v1/pair/start` or from the operator's token file (`letibot-mcp head-api --token-file`). The plan for the endpoints is step 2 of docs/protocol/auth.md."
+}

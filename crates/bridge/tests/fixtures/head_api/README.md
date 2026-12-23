@@ -295,6 +295,10 @@ Rules the set pins:
 | `mode-200.json` | `POST /v1/sessions/{model}/mode` with `{"mode":"writes-allowed"}`: the point as the daemon's `mode` row spells it. |
 | `mode-202-consent.json` | the same route with `{"mode":"allow-all"}` while a person's head is attached: nothing moved, and `pending_card` is the id the terminal was shown. |
 | `visibility-200.json` | `POST /v1/sessions/{model}/visibility` with `{"visible":true}`: the page's word that a person is looking, carried to the daemon and echoed back - the word is the whole of the answer. |
+| `info.json` | `GET /v1/info` with no token at all: the protocol version, the L3 floor (`oldest_client`), this build, this box, the six fences at the version each is written at, the 39 route NAMES (never paths), and `scopes_supported: []` because no scope is enforced yet (`docs/protocol/versioning.md` PROPOSED 1 and 5). |
+| `well-known-protected-resource.json` | `GET /.well-known/oauth-protected-resource` (RFC 9728) with no token: this resource, the issuer its tokens come from (the box itself), `bearer_methods_supported: ["header"]`, and `scopes_supported: []`. No `scope` appears in the `401` challenge for the same reason. |
+| `well-known-authorization-server.json` | `GET /.well-known/oauth-authorization-server` (RFC 8414) with no token: the issuer and the two REQUIRED lists, both EMPTY - this box serves no `/authorize`, no `/token`, no `/device_authorization`, no `/revoke`, no `/introspection_endpoint`. Those are step 2 of `docs/protocol/auth.md`, and a document that named them would point a client at a 404. The `note` says how a token is got today. |
+| `stamps-on-every-answer.txt` | five answers on one server - `200`, the `401` with no token, the `401` with a wrong one, a `404`, a `405` - each as its request line, its whole head, and its body: `X-Letibot-Protocol` and `X-Letibot-Build` on all five, `WWW-Authenticate` on the two `401`s and nowhere else, and the `401` body byte-identical to what it was before the headers existed. The streaming head is pinned by `head_api::reply::tests::the_sse_head_is_the_old_head_plus_the_stamps` instead, because a stream has no end to read to. |
 
 ## Formats
 
@@ -303,6 +307,9 @@ Rules the set pins:
 - every other `.json`: line 1 is `HTTP/1.1 <status>`, then the body as sent.
 - `notify-*.json`: the POST body pretty-printed. The `Authorization: Bearer <notify secret>` header
   travels with every push and is not part of the files.
+- `stamps-on-every-answer.txt`: the one file here that pins HEADS. Each block is `METHOD PATH ->
+  HTTP/1.1 <status>`, the head lines exactly as sent, then the body. The head is what step 1 of
+  `docs/protocol/auth.md` added, so it is the one thing a body-only golden could not show.
 
 ## Placeholders
 
@@ -320,6 +327,8 @@ Rules the set pins:
 | `<deadline_ms>` | a value card's `deadline_ms`: when the program waiting on the value gives up |
 | `<ts>` | a history item's `ts`: the transcript row's own creation time, in ms |
 | `<llm>` | a session row's `llm`: its provider choice, else its model id - a session started on the box default carries that default, which differs between boxes |
+| `<build>` | `X-Letibot-Build` and `/v1/info`'s `build`: `v<version>+<commit>` (`+unknown` with no commit), which is not the same in two builds of the same version |
+| `<addr>` | the `host:port` a discovery document was served from: a test binds port 0, and the absolute URLs in the metadata and in the `401` challenge carry it |
 | `q-<req_id>`, `adj-<req_id>`, `relay-ask:<req_id>`, `seat-ask:<req_id>`, `secret-<req_id>`, `<req_id>` | a card's id: a question's number is a sequence over the whole daemon, a relay's hash is its ask's, a value ask's number is per session; a bare `<req_id>` is a mode confirmation's, which is the asking head and that head's request - both one connection's counting |
 | `<turn_id>` | the turn an interrupt stopped, or a steer's fence names: the daemon's id for it |
 | `<turn_id>` | the turn an interrupt stopped: the daemon's id for it. In a history item it is the transcript row that opened the turn (`<session>#t0#<seq>`): any string stable per turn replays it |

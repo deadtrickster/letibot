@@ -1,0 +1,50 @@
+GET /v1/models -> HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 27
+X-Letibot-Protocol: 1
+X-Letibot-Build: <build>
+Cache-Control: no-store
+Connection: close
+{"object":"list","data":[]}
+GET /v1/models -> HTTP/1.1 401 Unauthorized
+Content-Type: application/json
+Content-Length: 108
+X-Letibot-Protocol: 1
+X-Letibot-Build: <build>
+WWW-Authenticate: Bearer resource_metadata="http://<addr>/.well-known/oauth-protected-resource"
+Cache-Control: no-store
+Connection: close
+{"error":{"message":"no bearer token: send `Authorization: Bearer <token>`","type":"invalid_request_error"}}
+GET /v1/models -> HTTP/1.1 401 Unauthorized
+Content-Type: application/json
+Content-Length: 92
+X-Letibot-Protocol: 1
+X-Letibot-Build: <build>
+WWW-Authenticate: Bearer resource_metadata="http://<addr>/.well-known/oauth-protected-resource"
+Cache-Control: no-store
+Connection: close
+{"error":{"message":"the bearer token is not this server's","type":"invalid_request_error"}}
+GET /v1/no-such-route -> HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 81
+X-Letibot-Protocol: 1
+X-Letibot-Build: <build>
+Cache-Control: no-store
+Connection: close
+{"error":{"message":"no route /v1/no-such-route","type":"invalid_request_error"}}
+POST /v1/models -> HTTP/1.1 405 Method Not Allowed
+Content-Type: application/json
+Content-Length: 67
+X-Letibot-Protocol: 1
+X-Letibot-Build: <build>
+Cache-Control: no-store
+Connection: close
+{"error":{"message":"wrong method","type":"invalid_request_error"}}
+GET /v1/info -> HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 988
+X-Letibot-Protocol: 1
+X-Letibot-Build: <build>
+Cache-Control: no-store
+Connection: close
+{"protocol":"1","oldest_client":"1","build":"<build>","box":"testbox","fences":{"letibot-tool":1,"letibot-card":1,"letibot-files":1,"letibot-notice":1,"letibot-media":1,"letibot-delivery":1},"routes":["info","chat.completions","models.list","cards.list","cards.answer","cards.secret","sessions.list","sessions.start","sessions.wake","sessions.status","sessions.modes","sessions.history","sessions.queue","sessions.queue.withdraw","sessions.children","child.transcript","sessions.todos","sessions.verbs","sessions.verb","sessions.model","sessions.mode","sessions.visibility","sessions.interrupt","tool.payload","media.bytes","hosts.list","folders.list","rooms.list","rooms.read","rooms.say","rooms.events","pair.start","pair.poll","pair.cancel","operator.pair.lookup","operator.pair.approve","operator.pair.deny","operator.links","operator.revoke"],"scopes_supported":[],"auth":{"bearer":"opaque","authorization_servers":["http://<addr>"]}}
