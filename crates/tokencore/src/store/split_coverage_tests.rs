@@ -422,6 +422,7 @@ fn every_project_method_runs_on_a_split_set() {
     s.set_remote_control("s1", true).unwrap();
     assert_eq!(s.remote_control_sessions().unwrap().len(), 1);
     s.set_remote_control("s1", false).unwrap();
+    assert!(s.session_last_activity_many(&["s1".to_string()]).is_ok());
     assert!(!s.reseat_at_compaction("s1").unwrap());
     s.set_reseat_at_compaction("s1", true).unwrap();
     assert!(s.reseat_at_compaction("s1").unwrap());

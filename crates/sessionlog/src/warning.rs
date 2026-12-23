@@ -364,6 +364,8 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // A usage limit the provider put a time on: the session is parked until the reset and the turn
     // is owed again there. Nothing failed and nothing was lost - the wait IS the handling.
     ("limit_park", Class::Routine, Action::Nothing),
+    // A self-hosted door refused or reset while its server restarts: the turn waits and retries.
+    ("self_door_restart", Class::Routine, Action::Nothing),
     // The reset came, and the turn the park stopped went on by itself.
     ("limit_resumed", Class::Routine, Action::Nothing),
     // A switch a limit forced was undone once the limited model's own instant had passed.
