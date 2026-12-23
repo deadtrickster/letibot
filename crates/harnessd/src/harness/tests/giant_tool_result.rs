@@ -348,7 +348,7 @@ fn a_giant_tool_result_is_bounded_before_it_enters_the_ledger() {
         payload.len()
     );
     assert!(
-        payload.contains("read_spill hash="),
+        payload.contains("read_blob id="),
         "the row points at the whole body: {payload}"
     );
     assert!(

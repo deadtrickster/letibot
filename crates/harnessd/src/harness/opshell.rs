@@ -150,7 +150,7 @@ impl Harness {
         let spilled = match &result.spill {
             Some(s) => format!(
                 "; {} byte(s) were produced and the rest went to the spill store \
-                 (`read_spill hash={}`)",
+                 (`read_blob id={}`)",
                 s.full_bytes, s.hash
             ),
             None => String::new(),
@@ -270,7 +270,7 @@ impl Harness {
         let spilled = match &spill {
             Some((full_bytes, hash)) => format!(
                 "; {full_bytes} byte(s) were produced and the rest went to the spill store \
-                 (`read_spill hash={hash}`)"
+                 (`read_blob id={hash}`)"
             ),
             None => String::new(),
         };

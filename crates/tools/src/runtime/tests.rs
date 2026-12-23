@@ -815,7 +815,7 @@ fn the_gatekeeper_seat_has_no_writing_tool() {
 #[test]
 fn the_notes_keeper_seat_reads_and_repairs_memory_but_never_code() {
     let seat = roles::notes_keeper();
-    for want in ["read", "grep", "glob", "read_spill", "notes"] {
+    for want in ["read", "grep", "glob", "read_blob", "notes"] {
         assert!(
             seat.tools.iter().any(|t| t == want),
             "the notes keeper seat must name `{want}`: {:?}",

@@ -46,12 +46,21 @@ impl SpillPolicy {
 /// Where a spilled payload is kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpillStorage {
-    /// In this process. Dies with the daemon, so `read_spill` fails across a restart; the
+    /// In this process. Dies with the daemon, so `read_blob` fails across a restart; the
     /// daemon discloses that at startup. A fixture's default, so no test writes the data dir.
     Memory,
     /// Under a directory, one subdirectory per project: `<data dir>/spills` for the daemon,
     /// `--spill-dir` to move it.
     Dir(PathBuf),
+}
+
+/// The blob store for a spill root: `<data dir>/spills` gives `<data dir>/blobs`, and a
+/// `--spill-dir` gets a `blobs` sibling, so a test's store never lands in the box's.
+pub fn blob_dir_of(spill_root: &Path) -> PathBuf {
+    spill_root
+        .parent()
+        .unwrap_or(spill_root)
+        .join(letibot_blob::DIR)
 }
 
 /// Which role a session seats, and therefore what it can reach. Nothing widens by default
@@ -3768,7 +3777,7 @@ impl Config {
                     "spill store",
                     "MEMORY",
                     "no data directory, so a spilled payload does not survive a restart \
-                     and `read_spill` fails after one. Pass --spill-dir.",
+                     and `read_blob` fails after one. Pass --spill-dir.",
                 ));
             }
         }

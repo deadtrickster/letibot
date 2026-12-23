@@ -1463,11 +1463,26 @@ pub struct Role {
 /// raised for a seat that carries a dozen and again for `recall`, the compacted base's door.
 pub const DEFAULT_MAX_TOOLS: usize = 17;
 
+/// Old tool names a call or a role may still use, and the tool each now is. A row written before a
+/// rename replays a call by its old name, so the old name has to keep dispatching.
+pub const TOOL_ALIASES: &[(&str, &str)] = &[("read_spill", "read_blob")];
+
+/// The registered name `name` stands for.
+pub fn canonical_tool(name: &str) -> &str {
+    TOOL_ALIASES
+        .iter()
+        .find(|(old, _)| *old == name)
+        .map_or(name, |(_, now)| now)
+}
+
 impl Role {
     pub fn new(name: &str, tools: &[&str]) -> Self {
         Role {
             name: name.to_string(),
-            tools: tools.iter().map(|t| t.to_string()).collect(),
+            tools: tools
+                .iter()
+                .map(|t| canonical_tool(t).to_string())
+                .collect(),
             max_tools: DEFAULT_MAX_TOOLS,
         }
     }
@@ -1530,7 +1545,7 @@ pub mod roles {
                 "job_extend",
                 "job_resume",
                 "monitor",
-                "read_spill",
+                "read_blob",
                 "recall",
                 // A subagent seats this role and arrives with none of the conversation it is
                 // working on. `transcript` is how it can be told what was decided earlier and
@@ -1678,7 +1693,7 @@ pub mod roles {
         r
     }
 
-    /// What M1 can actually seat: the `orchestrator` table without `task`, plus `read_spill`.
+    /// What M1 can actually seat: the `orchestrator` table without `task`, plus `read_blob`.
     /// `room` is seated here because this is the seat a session actually runs on, so a `room`
     /// missing here is an arbiter told to call a tool it does not have.
     pub fn m1_orchestrator() -> Role {
@@ -1690,7 +1705,7 @@ pub mod roles {
                 "glob",
                 "ask_code",
                 "ask_corpus",
-                "read_spill",
+                "read_blob",
                 "recall",
                 "todo_write",
                 "todo_read",
@@ -1728,7 +1743,7 @@ pub mod roles {
                 "web_fetch",
                 "read",
                 "grep",
-                "read_spill",
+                "read_blob",
                 "recall",
                 "todo_write",
                 "todo_read",
@@ -1775,7 +1790,7 @@ pub mod roles {
                 "edit",
                 "grep",
                 "glob",
-                "read_spill",
+                "read_blob",
                 "recall",
                 "todo",
                 "bash",
@@ -1814,7 +1829,7 @@ pub mod roles {
 
     /// The only role that can run a command: the exec surface is five seats, `monitor` the
     /// sixth, and the rest read. `glob` is given up on purpose, because a shell has `find` and
-    /// nothing substitutes for `read_spill`. `max_tools` is this role's own number, and it took
+    /// nothing substitutes for `read_blob`. `max_tools` is this role's own number, and it took
     /// `job_extend` and `job_resume` with the rest of the job surface (R513).
     pub fn m2_runner() -> Role {
         let mut r = Role::new(
@@ -1822,7 +1837,7 @@ pub mod roles {
             &[
                 "read",
                 "grep",
-                "read_spill",
+                "read_blob",
                 "recall",
                 "bash",
                 "job_list",
@@ -1860,7 +1875,7 @@ pub mod roles {
                 "job_extend",
                 "job_resume",
                 "monitor",
-                "read_spill",
+                "read_blob",
                 "recall",
                 crate::builtins::verdict::TOOL,
             ],
@@ -1873,7 +1888,7 @@ pub mod roles {
     pub fn notes_keeper() -> Role {
         Role::new(
             "notes_keeper",
-            &["read", "grep", "glob", "read_spill", "recall", "notes"],
+            &["read", "grep", "glob", "read_blob", "recall", "notes"],
         )
     }
 
@@ -2024,6 +2039,7 @@ impl Registry {
     }
 
     pub fn get(&self, name: &str) -> Option<&dyn Tool> {
+        let name = canonical_tool(name);
         let i = self.names.iter().position(|n| n == name)?;
         self.tools.get(i).map(|t| t.as_ref())
     }
@@ -2035,6 +2051,7 @@ impl Registry {
     /// Whether this seat holds `tool`: the question every sentence that names a tool asks, so that
     /// advice a seat cannot take is never said to it (R513).
     pub fn has(&self, tool: &str) -> bool {
+        let tool = canonical_tool(tool);
         self.names.iter().any(|n| n == tool)
     }
 
@@ -2110,6 +2127,8 @@ impl Registry {
     /// `skill.allowed-tools` may call those names and no others, so the rest leave the prompt.
     /// An empty set narrows to nothing, which is what a declaration of no tools means.
     pub fn only_tools(self, allowed: &std::collections::BTreeSet<String>) -> Registry {
+        let allowed: std::collections::BTreeSet<&str> =
+            allowed.iter().map(|n| canonical_tool(n)).collect();
         self.retain(|name, _| allowed.contains(name))
     }
 
@@ -2131,6 +2150,20 @@ impl Registry {
                 ..role.clone()
             };
             &one_plan
+        } else {
+            role
+        };
+        let canonical;
+        let role = if role.tools.iter().any(|t| canonical_tool(t) != t) {
+            canonical = Role {
+                tools: role
+                    .tools
+                    .iter()
+                    .map(|t| canonical_tool(t).to_string())
+                    .collect(),
+                ..role.clone()
+            };
+            &canonical
         } else {
             role
         };

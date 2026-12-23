@@ -117,13 +117,7 @@ pub fn bound(payload: &str, cap: usize, store: &dyn Locator) -> Option<Bounded> 
             inline_bytes: 0,
         });
     };
-    let widest = Seam {
-        bytes: n,
-        lines: n,
-        hash: "0".repeat(16),
-        offset: n,
-    };
-    let reserve = widest.render().len() + 2;
+    let reserve = Seam::widest_len(n) + 2;
     let Some(byte_budget) = cap.checked_sub(reserve).filter(|b| *b > 0) else {
         return Some(Bounded {
             payload: clip_to_cap(body, cap, "the full output is in the spill store"),
@@ -463,7 +457,7 @@ mod tests {
         let out = bounded_form(&line, 58 * 1024, &hash).expect("over the cap, so bounded");
         assert!(out.len() <= 58 * 1024, "{} bytes", out.len());
         assert!(
-            out.contains("read_spill hash="),
+            out.contains("read_blob id="),
             "{}",
             &out[..200.min(out.len())]
         );

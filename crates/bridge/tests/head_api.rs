@@ -1962,18 +1962,15 @@ fn a_turn_that_changed_no_files_carries_neither_edits_nor_a_files_fence() {
     assert!(!content.contains("letibot-files"), "{content}");
 }
 
-/// The spill file a daemon wrote for `hash`, wherever under this world's spill root it landed.
-fn spill_file(world: &World, hash: &str) -> Option<std::path::PathBuf> {
-    let root = world.dir.path().join("data/letibot/spills");
-    for project in std::fs::read_dir(root).ok()?.flatten() {
-        for name in [hash.to_string(), format!("{hash}.out")] {
-            let candidate = project.path().join(name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
+/// The blob a daemon wrote for `id` in this world's blob store.
+fn spill_file(world: &World, id: &str) -> Option<std::path::PathBuf> {
+    let path = world
+        .dir
+        .path()
+        .join("data/letibot/blobs")
+        .join(id.get(..2)?)
+        .join(id);
+    path.is_file().then_some(path)
 }
 
 /// One completion that reads a file of a hundred long lines, and the fence it streamed.
@@ -2124,11 +2121,7 @@ fn the_tool_route_reads_a_spilled_output_from_the_spill_store() {
     let hash = tool["spill"]
         .as_str()
         .expect("the fence names the spill locator");
-    assert_eq!(
-        hash.len(),
-        16,
-        "the locator is the spill's 16-hex name: {hash}"
-    );
+    assert_eq!(hash.len(), 64, "the locator is the spill's blob id: {hash}");
     assert!(
         hash.chars().all(|c| c.is_ascii_hexdigit()),
         "not a path: {hash}"
@@ -2139,7 +2132,7 @@ fn the_tool_route_reads_a_spilled_output_from_the_spill_store() {
         .expect("the whole output's size");
     let seam = tool["output"].as_str().expect("the row's own text");
     assert!(seam.len() < whole as usize, "{seam}");
-    let file = spill_file(&world, hash).expect("the spill landed in the project's spill directory");
+    let file = spill_file(&world, hash).expect("the spill landed in the blob store");
 
     let model = model_id(&world);
     let route = format!("/v1/sessions/{model}/tool/call_read_spilled");
@@ -2151,7 +2144,7 @@ fn the_tool_route_reads_a_spilled_output_from_the_spill_store() {
     let output = full["output"].as_str().expect("the whole output");
     assert_eq!(output.len() as u64, whole, "the whole file, not the seam");
     assert!(
-        !output.contains("read_spill hash="),
+        !output.contains("read_blob id="),
         "the seam is the row's shorthand, not the answer"
     );
 

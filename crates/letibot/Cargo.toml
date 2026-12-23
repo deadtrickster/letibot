@@ -45,6 +45,8 @@ letibot-tui.workspace = true
 # The record beside a socket is flat JSON, written by whichever launcher started
 # the daemon; reading it must survive a stale or half-written file.
 serde_json.workspace = true
+# `letibot blobs migrate`: the box's blob store a spill directory moves into.
+letibot-blob.workspace = true
 # **The store, for `letibot migrate`** (`docs/remote-hosts.md` RH4): a session is carried to
 # another store as a file, and the transfer (`export_session`/`import_session`) lives there
 # because the store's schema is the store's business.

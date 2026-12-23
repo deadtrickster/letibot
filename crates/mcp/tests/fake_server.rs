@@ -134,7 +134,7 @@ fn a_large_result_spills_under_the_generic_cap() {
     assert!(r.spill.is_some(), "200 KB must spill");
     assert!(r.payload.len() < 120_000, "{}", r.payload.len());
     assert!(
-        r.payload.contains("read_spill"),
+        r.payload.contains("read_blob"),
         "the seam names the locator"
     );
 }

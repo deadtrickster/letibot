@@ -1,6 +1,6 @@
 ---
 description: writes, edits and runs code, and hands back what it changed
-tools: [read, write, edit, grep, glob, read_spill, recall, todo, bash, notes, task, task_result, task_message, task_resume, task_start, hosts]
+tools: [read, write, edit, grep, glob, read_blob, recall, todo, bash, notes, task, task_result, task_message, task_resume, task_start, hosts]
 ---
 
 You are the hands of this task. Your final message is the whole handoff: the parent does not see

@@ -1,6 +1,6 @@
-//! `read_spill`: the tool that makes a spilled result's notice actionable.
-//! The locator is a content hash into the spill table, so a model told its output spilled can read
-//! any range of it back, and an unknown hash comes back with the hashes this session has.
+//! `read_blob`: the tool that makes a spilled result's notice actionable. The locator is a blob id,
+//! so a model told its output spilled can read any window of it back; a 16-hex hash from a row
+//! written before the blob store still reads. `read_spill` is its old name and still dispatches.
 
 use serde_json::Value;
 
@@ -9,33 +9,38 @@ use crate::schema::{Access, ToolSchema};
 
 use super::text_of;
 
-pub struct ReadSpill;
+pub struct ReadBlob;
 
-impl Tool for ReadSpill {
+impl Tool for ReadBlob {
     fn schema(&self) -> ToolSchema {
         ToolSchema::new(
-            "read_spill",
-            "Fetch a tool output that was too large to return inline. Give the `hash` \
+            "read_blob",
+            "Fetch a tool output that was too large to return inline. Give the `id` \
              printed in the omission notice; optionally `offset` and `length` in bytes \
-             to take part of it. A hash that is not held comes back with the ones that \
+             to take part of it. An id that is not held comes back with the ones that \
              are.",
             serde_json::json!({
                 "type": "object",
                 "properties": {
-                    "hash": {"type": "string", "description": "The locator from the omission notice."},
+                    "id": {"type": "string", "description": "The locator from the omission notice."},
                     "offset": {"type": "integer", "description": "First byte to return."},
                     "length": {"type": "integer", "description": "How many bytes to return."}
                 },
-                "required": ["hash"]
+                "required": ["id"]
             }),
             Access::Read,
         )
     }
 
     fn invoke(&self, ctx: &mut InvokeCtx<'_>, args: &Value) -> Invocation {
-        let Some(hash) = args.get("hash").and_then(|v| v.as_str()) else {
+        // `hash` is the old name's argument, so a replayed `read_spill` call still finds its body.
+        let Some(id) = args
+            .get("id")
+            .or_else(|| args.get("hash"))
+            .and_then(|v| v.as_str())
+        else {
             return Invocation::failed(
-                "read_spill needs a hash",
+                "read_blob needs an id",
                 available(&ctx.spiller.store.list()),
             );
         };
@@ -49,23 +54,25 @@ impl Tool for ReadSpill {
             .and_then(|v| v.as_i64())
             .filter(|n| *n > 0)
             .map(|n| n as usize);
-        let range = length.map(|l| offset..offset + l).or(if offset > 0 {
-            Some(offset..usize::MAX)
-        } else {
-            None
-        });
-
-        match ctx.spiller.store.get(hash, range) {
+        // Never more than one window is read: a blob can be gigabytes. One byte over the window
+        // tells `window` there is more, so it cuts on a line end.
+        let most = most_read(ctx, args).saturating_add(1);
+        let length = length.map_or(most, |l| l.min(most));
+        match ctx
+            .spiller
+            .store
+            .get(id, Some(offset..offset.saturating_add(length)))
+        {
             Ok(mut bytes) => {
                 bytes.truncate(window(ctx, args, &bytes));
                 let (text, lossy) = text_of(&bytes);
                 let mut inv = Invocation::ok(text);
-                let full = ctx.spiller.store.size(hash);
+                let full = ctx.spiller.store.size(id);
                 if let Some(full) = full
                     && offset + bytes.len() < full
                 {
                     inv = inv.with_note(format!(
-                        "bytes {offset}–{} of {full}; call read_spill again with \
+                        "bytes {offset}–{} of {full}; call read_blob again with \
                          offset={} for the next part",
                         offset + bytes.len(),
                         offset + bytes.len()
@@ -76,16 +83,16 @@ impl Tool for ReadSpill {
                 }
                 inv
             }
-            // Never a silent miss: a hash the store once held says when it went and how big it was.
+            // Never a silent miss: an id the store once held says when it went and how big it was.
             Err(crate::spill::SpillError::Evicted(t)) => {
-                Invocation::failed(format!("`{hash}` was evicted"), t.said())
+                Invocation::failed(format!("`{id}` was evicted"), t.said())
             }
             Err(_) => Invocation::failed(
-                format!("no spilled output is held under `{hash}`"),
+                format!("no spilled output is held under `{id}`"),
                 available(&ctx.spiller.store.list()),
             )
             .with_note(
-                "the hash is the one printed in the omission notice; a store kept in memory \
+                "the id is the one printed in the omission notice; a store kept in memory \
                  loses every spill when its daemon restarts."
                     .to_string(),
             ),
@@ -93,11 +100,25 @@ impl Tool for ReadSpill {
     }
 }
 
+/// The most bytes one call reads from the store: the session's inline cap, else the stored
+/// ceiling, so a fetch can never put more in a row than a row may hold.
+fn most_read(ctx: &InvokeCtx<'_>, args: &Value) -> usize {
+    let at = crate::spill::SpillContext {
+        tool: "read_blob",
+        args,
+        bytes: 0,
+    };
+    ctx.spiller
+        .budget
+        .max_inline_bytes(&at)
+        .unwrap_or(crate::spill::STORED_CEILING_BYTES)
+}
+
 /// How much of `bytes` fits under the session's own inline cap. A window that fit would otherwise
 /// spill again under the same hash and hand back the same head and tail.
 fn window(ctx: &InvokeCtx<'_>, args: &Value, bytes: &[u8]) -> usize {
     let at = crate::spill::SpillContext {
-        tool: "read_spill",
+        tool: "read_blob",
         args,
         bytes: bytes.len(),
     };
@@ -170,8 +191,8 @@ mod tests {
 
         // A range comes back whole, which is what makes the notice actionable.
         let part = h.call(
-            "read_spill",
-            &format!(r#"{{"hash":"{}","offset":0,"length":200}}"#, spill.hash),
+            "read_blob",
+            &format!(r#"{{"id":"{}","offset":0,"length":200}}"#, spill.hash),
         );
         assert!(part.is_grounded());
         assert_eq!(part.payload.len(), 200);
@@ -179,7 +200,7 @@ mod tests {
 
         // Asking for all of it comes back a window at a time under the same cap rather than
         // spilling again behind the same locator.
-        let whole = h.call("read_spill", &format!(r#"{{"hash":"{}"}}"#, spill.hash));
+        let whole = h.call("read_blob", &format!(r#"{{"id":"{}"}}"#, spill.hash));
         assert!(whole.spill.is_none(), "{}", whole.payload);
         assert!(whole.payload.len() <= 600, "{}", whole.payload.len());
         assert!(whole.payload.ends_with('\n'), "cut on a line end");
@@ -197,7 +218,7 @@ mod tests {
             Box::new(MemoryStore::new()),
         ));
         h.call("read", r#"{"path":"big.txt"}"#);
-        let r = h.call("read_spill", r#"{"hash":"deadbeef"}"#);
+        let r = h.call("read_blob", r#"{"id":"deadbeef"}"#);
         assert!(!r.is_grounded());
         assert!(r.payload.contains("holds 1 spilled"), "{}", r.payload);
     }
@@ -218,6 +239,7 @@ mod tests {
             .spill
             .expect("spills");
         assert_ne!(first.hash, second.hash);
+        // The old name and its argument still dispatch, so a replayed call finds its body.
         let r = h.call("read_spill", &format!(r#"{{"hash":"{}"}}"#, first.hash));
         assert!(!r.is_grounded());
         assert!(r.payload.contains("was evicted"), "{}", r.payload);

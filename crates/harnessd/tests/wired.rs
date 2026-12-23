@@ -110,7 +110,7 @@ fn the_default_session_is_read_only_and_seats_exactly_what_it_did() {
             "glob",
             "ask_code",
             "ask_corpus",
-            "read_spill",
+            "read_blob",
             "recall",
             "todo_write",
             // The board's read, seated with its write: a session that can only WRITE its plan

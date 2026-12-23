@@ -45,6 +45,8 @@ toml.workspace = true
 # the daemon then refused at its own start. `Placement` comes with it: one spelling of `host` and
 # `host:NAME` for the bridge, the daemon and a recorded subagent.
 letibot-tools.workspace = true
+# The blob store a spilled row's id names, for the tool route.
+letibot-blob.workspace = true
 # `letibot-mcp web`: the two web tools over MCP for a foreign client (LibreChat). The tools are
 # `letibot-tools`' own; these two crates are what attaches a provider and a fetcher behind them,
 # and the same pair the daemon attaches - a second implementation here would be a second answer.

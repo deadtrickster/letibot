@@ -151,8 +151,8 @@ pub fn read_only_tools(
     reg.register(Box::new(builtins::outline::OutlineTool))?;
     reg.register(Box::new(Ask::code(retrieval.clone())))?;
     reg.register(Box::new(Ask::corpus(retrieval)))?;
-    reg.register(Box::new(builtins::read_spill::ReadSpill))?;
-    // `recall` reads the map a compaction leaves, out of the same store `read_spill` reads, so
+    reg.register(Box::new(builtins::read_blob::ReadBlob))?;
+    // `recall` reads the map a compaction leaves, out of the same store `read_blob` reads, so
     // the two are registered together: what a compaction emptied out of the prompt is reachable
     // by one name or the other, and a map whose id no seat can open is a page of dead ends.
     reg.register(Box::new(builtins::recall::RecallTool))?;

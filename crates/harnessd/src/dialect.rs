@@ -199,7 +199,7 @@ const OPTIONAL_TOOLS: &[&str] = &[
     "web_fetch",
     "ask_code",
     "ask_corpus",
-    "read_spill",
+    "read_blob",
     "recall",
     "outline",
     "todo",

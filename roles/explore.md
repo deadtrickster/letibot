@@ -2,7 +2,7 @@
 description: surveys the tree read-only and reports what is there, without changing it
 seat: coder
 access: no-write
-tools: [read, grep, glob, bash, read_spill, recall]
+tools: [read, grep, glob, bash, read_blob, recall]
 subagents: []
 ---
 

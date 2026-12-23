@@ -32,7 +32,7 @@ fn a_role_narrows_the_tools_its_child_is_seated_with() {
     let role = super::super::open::role_for(&a_child("explore", parent));
     let has = |t: &str| role.tools.iter().any(|s| s == t);
 
-    for want in ["read", "grep", "glob", "bash", "read_spill", "recall"] {
+    for want in ["read", "grep", "glob", "bash", "read_blob", "recall"] {
         assert!(
             has(want),
             "`{want}` is in the profile's list: {:?}",
@@ -70,7 +70,7 @@ fn a_role_narrows_the_tools_its_child_is_seated_with() {
 fn a_role_cannot_hand_over_a_tool_its_parent_lacks() {
     let parent = vec!["read".to_string(), "grep".to_string()];
     let role = super::super::open::role_for(&a_child("explore", parent));
-    for gone in ["bash", "glob", "read_spill", "recall", "write"] {
+    for gone in ["bash", "glob", "read_blob", "recall", "write"] {
         assert!(
             !role.tools.iter().any(|s| s == gone),
             "`{gone}` is not the parent's: {:?}",

@@ -6577,11 +6577,18 @@ pub(crate) fn build_spiller(cfg: &Config) -> Result<letibot_tools::Spiller, Harn
             {
                 eprintln!("letibot: spill root {root:?} not recorded for `letibot holds`: {e}");
             }
-            let mut store = letibot_tools::spill::DirStore::new(dir, cfg.spill_budget());
+            // New spills are blobs; the project directory is only read, for a 16-hex hash an
+            // older row names.
+            let mut legacy = letibot_tools::spill::DirStore::new(dir, cfg.spill_budget());
             if let Some(old) = cfg.legacy_spill_dir() {
-                store = store.with_legacy(old);
+                legacy = legacy.with_legacy(old);
             }
-            Box::new(store)
+            let blobs = letibot_blob::Store::open(crate::config::blob_dir_of(root));
+            Box::new(
+                letibot_tools::spill::BlobSpill::new(blobs)
+                    .with_legacy(legacy)
+                    .with_session(&cfg.session_id),
+            )
         }
         _ => Box::new(MemoryStore::new()),
     };

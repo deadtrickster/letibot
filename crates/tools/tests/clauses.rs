@@ -199,7 +199,7 @@ fn clause4_every_built_in_declares_read_and_none_of_them_reaches_the_gate() {
         ("glob", r#"{"pattern":"**/*.rs"}"#),
         ("ask_code", r#"{"question":"anything"}"#),
         ("ask_corpus", r#"{"question":"anything"}"#),
-        ("read_spill", r#"{"hash":"none"}"#),
+        ("read_blob", r#"{"id":"none"}"#),
     ] {
         h.call(tool, args);
     }
@@ -233,7 +233,7 @@ fn clause5_a_large_output_is_bounded_recoverable_and_never_silently_cut() {
         .expect("a 30 KB file under a 1 KB cap must spill");
 
     let seen = r.render();
-    assert!(seen.contains("omitted; read_spill"), "{seen}");
+    assert!(seen.contains("omitted; read_blob"), "{seen}");
     assert!(seen.contains(&spill.hash), "{seen}");
     // The inline body respects the cap; the notice and the repair lines are the envelope around
     // it.

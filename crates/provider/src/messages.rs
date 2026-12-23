@@ -1238,7 +1238,7 @@ mod pairing_tests {
             content.len()
         );
         assert!(
-            content.contains("read_spill hash="),
+            content.contains("read_blob id="),
             "the seam names where the whole of it is: {}",
             &content[..content.len().min(200)]
         );

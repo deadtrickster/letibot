@@ -32,6 +32,8 @@ pub mod text;
 /// shape, and the room and the session log cannot see each other.
 pub mod pending;
 
+/// A row's reference to bytes in the box's blob store.
+pub mod blob;
 /// The one line a spill leaves where it took the middle out. The tools write it and a head draws
 /// it, so its spelling lives here once.
 pub mod seam;

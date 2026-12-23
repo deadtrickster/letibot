@@ -40,7 +40,7 @@ const MENTIONABLE: &[&str] = &[
     "pkill",
     "ps",
     "read",
-    "read_spill",
+    "read_blob",
     "recall",
     "scenario",
     "screen",

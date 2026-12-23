@@ -52,6 +52,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::process::ExitCode;
 
+mod blobs;
 mod boundary;
 mod browser;
 mod catalogue;
@@ -271,6 +272,7 @@ fn lookup(name: &str, kind: Kind) -> Option<Role> {
 /// these and nothing invokes them by path, so they have no symlink and no row in the table above.
 pub const VERB_WORDS: &[&str] = &[
     "attach",
+    "blobs",
     "boundary",
     "browser",
     "catalogue",
@@ -536,6 +538,8 @@ fn main() -> ExitCode {
                     // Which daemon serves a folder, for a program that drives letibot and must
                     // not re-derive the socket's hash. `scripts/letibot --where` execs it.
                     whereis::run(&tail())
+                } else if word == "blobs" {
+                    blobs::run(&tail())
                 } else if word == "boundary" {
                     boundary::run(&tail())
                 } else if word == "notes" {

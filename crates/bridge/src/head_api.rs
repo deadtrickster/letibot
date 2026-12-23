@@ -6844,16 +6844,18 @@ fn whole_bytes_of(payload: &str, seam: &letibot_transcript::seam::Seam) -> usize
     seam.offset + seam.bytes + tail
 }
 
-/// Read one spilled output out of the project's spill directory - `<data>/spills/<project key>`,
-/// the directory the daemon's `spill_dir()` names, with the older per-session directory beside it.
-/// The 16-hex hash is the only locator a row carries, and the store refuses a name that is not one,
-/// so nothing in a payload can point out of that directory.
+/// Read one spilled output: a blob id from the box's blob store, a 16-hex hash from the project's
+/// spill directory - `<data>/spills/<project key>`, with the older per-session directory beside it.
+/// Both stores refuse a name that is not a hash, so nothing in a payload can point out of them.
 fn spilled_bytes(row: &Exposed, hash: &str) -> Option<Vec<u8>> {
-    use letibot_tools::spill::{DirStore, SPILLS_DIR, content_hash};
-    let root = letibot_paths::data_dir()?.join(SPILLS_DIR);
+    use letibot_tools::spill::{BlobSpill, DirStore, SPILLS_DIR, content_hash};
+    let data = letibot_paths::data_dir()?;
+    let root = data.join(SPILLS_DIR);
     let project = letibot_tools::notes_repo::project_key(Path::new(&row.workspace));
-    let store = DirStore::new(root.join(project), None)
+    let legacy = DirStore::new(root.join(project), None)
         .with_legacy(root.join(content_hash(row.session_id.as_bytes())));
+    let store =
+        BlobSpill::new(letibot_blob::Store::open(data.join(letibot_blob::DIR))).with_legacy(legacy);
     letibot_tools::SpillStore::get(&store, hash, None).ok()
 }
 

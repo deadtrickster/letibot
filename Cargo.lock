@@ -1611,6 +1611,7 @@ name = "letibot"
 version = "0.7.2"
 dependencies = [
  "letibot-activation",
+ "letibot-blob",
  "letibot-bridge",
  "letibot-config-ref",
  "letibot-dialect-glm",
@@ -1680,6 +1681,7 @@ name = "letibot-bridge"
 version = "0.7.2"
 dependencies = [
  "letibot-activation",
+ "letibot-blob",
  "letibot-builtins",
  "letibot-config-ref",
  "letibot-harnessd",
@@ -1809,6 +1811,7 @@ version = "0.7.2"
 dependencies = [
  "letibot-activation",
  "letibot-backend",
+ "letibot-blob",
  "letibot-builtins",
  "letibot-claude",
  "letibot-code",
@@ -2004,6 +2007,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "ignore",
+ "letibot-blob",
  "letibot-code",
  "letibot-config-ref",
  "letibot-embeddings",

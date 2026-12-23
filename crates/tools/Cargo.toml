@@ -16,6 +16,8 @@ path = "src/bin/letibot-test-changes.rs"
 [dependencies]
 letibot-paths.workspace = true
 letibot-transcript.workspace = true
+# Spilled output and evicted bodies live in the box's blob store.
+letibot-blob.workspace = true
 # **The `on_tool_call` contract, in the crate that owns the path through the gate.** The hook
 # itself is a trait here ([`runtime::CallHook`]) and the plugin stack that answers it lives in the
 # daemon; what this crate needs is the shape of the input and the answer, so that a rewrite is a

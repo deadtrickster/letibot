@@ -35,10 +35,21 @@ pub struct Tombstone {
     pub hash: String,
     pub bytes: u64,
     pub at_ms: i64,
+    /// Why it went, when it was not this store's budget: a blob store's own reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 impl Tombstone {
     pub fn said(&self) -> String {
+        if let Some(why) = &self.why {
+            return format!(
+                "blob {} was deleted on {}, {} bytes: {why}",
+                self.hash,
+                crate::lifecycle::stamp_of(self.at_ms),
+                self.bytes
+            );
+        }
         format!(
             "spill {} was evicted on {}, {} bytes: its project's spill store went over its budget \
              and this was the least recently read",
@@ -187,7 +198,12 @@ impl DirStore {
             }
             if std::fs::remove_file(self.path(&hash)).is_ok() {
                 total -= bytes;
-                let stone = Tombstone { hash, bytes, at_ms };
+                let stone = Tombstone {
+                    hash,
+                    bytes,
+                    at_ms,
+                    why: None,
+                };
                 stones.push_str(&serde_json::to_string(&stone).unwrap_or_default());
                 stones.push('\n');
             }

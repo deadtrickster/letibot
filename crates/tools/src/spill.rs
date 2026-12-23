@@ -10,6 +10,8 @@ pub use letibot_transcript::stored::{
     BINARY_INLINE_FLOOR, STORED_CEILING_BYTES, STORED_SLACK_BYTES, content_hash, stored_cap,
 };
 
+mod blob;
+pub use blob::{BlobSpill, Migrated, migrate};
 mod durable;
 pub use durable::{
     DEFAULT_SPILL_BUDGET, DirStore, ROOTS, SPILLS_DIR, TOMBSTONE_CAP, TOMBSTONES, Tombstone, Usage,
@@ -386,13 +388,7 @@ impl Spiller {
         // Every number in the seam is at most the payload's length, so a seam drawn with that
         // number everywhere is the widest one this payload can get.
         let n = payload.len();
-        let widest = Seam {
-            bytes: n,
-            lines: n,
-            hash: "0".repeat(16),
-            offset: n,
-        };
-        let reserve = widest.render().len() + 2;
+        let reserve = Seam::widest_len(n) + 2;
 
         // Preview, seam and joins must fit the cap; if they cannot, spill is abandoned and the
         // original is left inline untruncated.
@@ -558,6 +554,47 @@ pub fn stored_output(
     }
 }
 
+/// What a tool result becomes when it is admitted to a row: the text the row keeps, the blobs it
+/// references, and the media it carries.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Admitted {
+    pub payload: String,
+    pub blobs: Vec<letibot_transcript::blob::BlobRef>,
+    pub media: Option<letibot_transcript::media::Media>,
+}
+
+/// The one place a tool result's bytes are placed: inline under `cap`, or in the store with a
+/// seam naming the blob. Every row a call leaves passes through here.
+pub fn admit(
+    payload: &str,
+    media: Option<&letibot_transcript::media::Media>,
+    tool: &str,
+    cap: usize,
+    store: &dyn SpillStore,
+) -> Admitted {
+    use letibot_transcript::blob::{BlobRef, is_blob_id, text_alt};
+    let out = stored_output(payload, tool, cap, store);
+    let blobs = out
+        .spill
+        .iter()
+        .filter(|s| is_blob_id(&s.hash))
+        .map(|s| {
+            let mime = letibot_blob::sniff(&payload.as_bytes()[..payload.len().min(64)]);
+            let mut r = BlobRef::text(&s.hash, tool, "");
+            r.mime = mime.to_string();
+            r.kind = letibot_blob::kind_of(mime).to_string();
+            r.bytes = s.full_bytes as u64;
+            r.alt = text_alt(tool, payload);
+            r
+        })
+        .collect();
+    Admitted {
+        payload: out.payload,
+        blobs,
+        media: media.cloned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -710,7 +747,7 @@ mod tests {
         );
         let spill = out.spill.expect("the full line is in the spill store");
         assert_eq!(spill.full_bytes, line.len());
-        assert!(out.payload.contains("read_spill hash="), "{}", out.payload);
+        assert!(out.payload.contains("read_blob id="), "{}", out.payload);
         assert!(store.get(&spill.hash, None).is_ok());
     }
 

@@ -3,7 +3,7 @@
 //! full output goes to the session's spill store with a pointer the model can follow.
 
 use letibot_tokencore::Vocab;
-use letibot_tools::spill::{SpillContext, Spiller, stored_cap, stored_output};
+use letibot_tools::spill::{SpillContext, Spiller, admit, stored_cap};
 use letibot_transcript::TranscriptItem;
 
 use super::Harness;
@@ -183,7 +183,8 @@ pub(crate) fn bound_item(spiller: &Spiller, item: &TranscriptItem) -> Option<Tra
         return None;
     };
     let cap = cap_of(spiller, name, payload.len());
-    let out = stored_output(payload, name, cap, &*spiller.store);
+    // The refs ride the row once it has a field for them; until then its seam line names the blob.
+    let out = admit(payload, media.as_ref(), name, cap, &*spiller.store);
     (out.payload != *payload).then(|| TranscriptItem::ToolResult {
         call_id: call_id.clone(),
         name: name.clone(),
@@ -191,7 +192,7 @@ pub(crate) fn bound_item(spiller: &Spiller, item: &TranscriptItem) -> Option<Tra
         payload: out.payload,
         edits: edits.clone(),
         origin: origin.clone(),
-        media: media.clone(),
+        media: out.media,
         ran_ms: *ran_ms,
         decision: decision.clone(),
     })
@@ -236,10 +237,7 @@ mod tests {
             "{} bytes in the row",
             payload.len()
         );
-        assert!(
-            payload.contains("read_spill hash="),
-            "no pointer in the row"
-        );
+        assert!(payload.contains("read_blob id="), "no pointer in the row");
         let hash = letibot_transcript::stored::content_hash(line.as_bytes());
         assert_eq!(
             s.store

@@ -39,7 +39,7 @@ pub mod plugin;
 pub mod ps;
 pub mod queue;
 pub mod read;
-pub mod read_spill;
+pub mod read_blob;
 pub mod recall;
 pub mod retrieval;
 /// `rg`: the one-command half of `grep`, where the machine the backend reads already has it.

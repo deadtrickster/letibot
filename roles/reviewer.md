@@ -2,7 +2,7 @@
 description: reads a change and reports what is wrong with it; never fixes it
 seat: coder
 access: no-write
-tools: [read, grep, glob, bash, read_spill, recall]
+tools: [read, grep, glob, bash, read_blob, recall]
 subagents: []
 ---
 

@@ -63,14 +63,14 @@ fn an_uncapped_tool_returning_200_kib_keeps_50_kib_and_one_seam_and_read_spill_r
     while middle.len() < seam.bytes {
         let left = seam.bytes - middle.len();
         let part = h.call(
-            "read_spill",
+            "read_blob",
             &format!(
-                r#"{{"hash":"{}","offset":{},"length":{left}}}"#,
+                r#"{{"id":"{}","offset":{},"length":{left}}}"#,
                 seam.hash,
                 seam.offset + middle.len()
             ),
         );
-        assert!(part.spill.is_none(), "a read_spill window must not spill");
+        assert!(part.spill.is_none(), "a read_blob window must not spill");
         assert!(!part.payload.is_empty());
         middle.push_str(&part.payload);
     }

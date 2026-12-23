@@ -18,6 +18,8 @@ local = ["dep:letibot-llama", "letibot-sessionlog/local", "letibot-turn/local"]
 [dependencies]
 letibot-paths.workspace = true
 letibot-transcript.workspace = true
+# The box's blob store, which the session's spiller writes to.
+letibot-blob.workspace = true
 letibot-dialect.workspace = true
 letibot-dialect-glm.workspace = true
 letibot-dialect-qwen.workspace = true
