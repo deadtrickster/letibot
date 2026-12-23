@@ -455,6 +455,18 @@ pub(crate) fn tool_result_row_lines(
             ctx,
         ));
     }
+    // A draw.io file this call read or wrote: its picture card, the one a ```drawio fence gets.
+    {
+        let at = rendered.len();
+        let named = targets.get(call_id).map(String::as_str).unwrap_or("");
+        rendered.extend(crate::ui::transcript::mermaid::file_card(
+            &it.item_id,
+            name,
+            named,
+            at,
+            ctx,
+        ));
+    }
     // The exact id the header's words stand for, and only with the fold open: the folded row's point
     // is that it does not read `mcp__github__create_issue`, and an unfolded one has to be traceable
     // to the tool it names - the split the head-api fence makes between `label` and `name`.

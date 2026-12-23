@@ -2291,6 +2291,7 @@ mod commands;
 mod composer;
 mod context;
 pub(crate) mod diff_popup;
+pub(crate) mod drawio;
 mod editor;
 pub(crate) mod events;
 mod feedback;

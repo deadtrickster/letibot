@@ -1,5 +1,6 @@
-//! ```mermaid fences in an assistant reply: where the text opens and closes one, and the card
-//! drawn in place of that fence once the render service has answered with a picture.
+//! ```mermaid and ```drawio fences in an assistant reply: where the text opens and closes one, and
+//! the card drawn in place of that fence once its picture has rendered. A draw.io file a tool read
+//! or wrote gets the same card under the tool's row.
 //!
 //! The fence scanner mirrors rano's own fence rules (`markdown/parse.rs`) - container prefixes,
 //! longer outer fences, closing only on a line of the same character at least as long - so the
@@ -12,6 +13,8 @@ use crate::ui::*;
 use rano::markdown::Block;
 use rano::render::{Line, Span};
 use rano::style::Role;
+
+pub(crate) use crate::app::mermaid::Kind;
 
 /// The glyph a picture card starts with, in the same column the tool cards' glyphs use.
 pub(crate) const GLYPH: &str = "◆";
@@ -31,11 +34,12 @@ pub(crate) const CLICK: &str = "click to open";
 /// What a cropped card's last row says: the picture continues below.
 pub(crate) const MORE: &str = "… click to see all";
 
-/// One fenced block whose info string names mermaid, as the reply wrote it.
+/// One fenced block whose info string names a diagram, as the reply wrote it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Fence {
-    /// Which mermaid fence of the reply it is, in document order.
+    /// Which diagram fence of the reply it is, in document order.
     pub(crate) index: usize,
+    pub(crate) kind: Kind,
     /// Whether a closing fence arrived. An unterminated fence is still being streamed: it stays
     /// source, because a picture drawn from half a diagram is a wrong diagram.
     pub(crate) closed: bool,
@@ -50,16 +54,22 @@ impl Fence {
     }
 }
 
-/// A fence's first info word, case-insensitive - `mermaid`, never `mermaid2`.
-pub(crate) fn is_mermaid_lang(lang: &str) -> bool {
-    lang.split_whitespace()
-        .next()
-        .is_some_and(|w| w.eq_ignore_ascii_case("mermaid"))
+/// The diagram a fence's first info word names, case-insensitive: `mermaid` (never `mermaid2`),
+/// or `drawio` / `draw.io`.
+pub(crate) fn diagram_kind(lang: &str) -> Option<Kind> {
+    let w = lang.split_whitespace().next()?;
+    if w.eq_ignore_ascii_case("mermaid") {
+        Some(Kind::Mermaid)
+    } else if w.eq_ignore_ascii_case("drawio") || w.eq_ignore_ascii_case("draw.io") {
+        Some(Kind::Drawio)
+    } else {
+        None
+    }
 }
 
-/// A block the markdown engine lexed as a mermaid fence.
-pub(crate) fn is_mermaid_block(b: &Block) -> bool {
-    matches!(b, Block::Code { lang, .. } if is_mermaid_lang(lang))
+/// A block the markdown engine lexed as any diagram fence.
+pub(crate) fn is_diagram_block(b: &Block) -> bool {
+    matches!(b, Block::Code { lang, .. } if diagram_kind(lang).is_some())
 }
 
 /// The container syntax a line carries, and what follows - rano's own split, mirrored so an
@@ -147,14 +157,14 @@ fn opening_run(marker: &str, rest: &str) -> Option<(usize, u8, usize)> {
     None
 }
 
-/// Every mermaid fence in `text`, in order. Non-mermaid fences are tracked too: a ```mermaid
-/// inside another fence is content of that fence, not a diagram.
+/// Every diagram fence in `text`, in order. Other fences are tracked too: a ```mermaid inside
+/// another fence is content of that fence, not a diagram.
 pub(crate) fn fences(text: &str) -> Vec<Fence> {
     struct Open {
         ch: u8,
         n: usize,
         prefix: String,
-        mermaid: bool,
+        kind: Option<Kind>,
         lines: Vec<String>,
     }
     let mut out = Vec::new();
@@ -168,10 +178,11 @@ pub(crate) fn fences(text: &str) -> Vec<Fence> {
         if let Some(o) = &mut open {
             if is_closing(line, o.ch, o.n) {
                 let o = open.take().expect("checked");
-                if o.mermaid {
+                if let Some(kind) = o.kind {
                     let index = out.len();
                     out.push(Fence {
                         index,
+                        kind,
                         closed: true,
                         lines: o.lines,
                     });
@@ -199,15 +210,16 @@ pub(crate) fn fences(text: &str) -> Vec<Fence> {
                 .map(|j| (j, after_run[j..].bytes().take_while(|b| *b == ch).count()));
             let label_end = trail.map_or(after_run.len(), |(j, _)| j);
             let lang = marker[at + n..at + n + label_end].trim().to_string();
-            let mermaid = is_mermaid_lang(&lang);
+            let kind = diagram_kind(&lang);
             if let Some((j, m)) = trail
                 && m >= n
             {
                 // ` ```mermaid``` ` - closed on its own line, with no body between the runs.
-                if mermaid {
+                if let Some(kind) = kind {
                     let index = out.len();
                     out.push(Fence {
                         index,
+                        kind,
                         closed: true,
                         lines: vec![after_run[..j].trim().to_string()],
                     });
@@ -219,18 +231,19 @@ pub(crate) fn fences(text: &str) -> Vec<Fence> {
                 ch,
                 n,
                 prefix,
-                mermaid,
+                kind,
                 lines: Vec::new(),
             });
         }
         rest = after;
     }
     if let Some(o) = open
-        && o.mermaid
+        && let Some(kind) = o.kind
     {
         let index = out.len();
         out.push(Fence {
             index,
+            kind,
             closed: false,
             lines: o.lines,
         });
@@ -302,8 +315,9 @@ pub(crate) enum Drawn {
     Picture { rows: Vec<String> },
 }
 
-/// How a mermaid fence draws: the picture card when the head holds one, and the source plus the
-/// reason whenever the terminal, the config or the renderer cannot give one.
+/// How a diagram fence draws: the picture card when the head holds one, and the source plus the
+/// reason whenever the terminal, the config or the renderer cannot give one. A draw.io fence needs
+/// no config: it renders in-process.
 pub(crate) fn draw_fence(
     item_id: &str,
     fence: &Fence,
@@ -320,6 +334,7 @@ pub(crate) fn draw_fence(
         };
     }
     match mermaid.config_state() {
+        _ if fence.kind == Kind::Drawio => {}
         crate::app::mermaid::Config::Off => {
             return Drawn::Source {
                 reason: Some(
@@ -337,7 +352,14 @@ pub(crate) fn draw_fence(
     }
     if let Some(held) = mermaid.held(item_id, fence.index) {
         let card = card(held.px, card_width(cfg.width));
-        let header = header_row(held.px, cfg);
+        let mut what = fence.kind.label().to_string();
+        if fence.kind == Kind::Drawio {
+            let pages = crate::app::drawio::page_count(&fence.source());
+            if pages > 1 {
+                what.push_str(&format!(" · page 1 of {pages}"));
+            }
+        }
+        let header = header_row(&what, held.px, cfg);
         let mut out = vec![header];
         out.extend(
             rano::term::graphics::image_rows(held.id, card.cols, card.rows)
@@ -366,10 +388,10 @@ pub(crate) fn draw_fence(
 }
 
 /// The card's header: the glyph, what the card is, its pixel size, and how it opens.
-fn header_row(px: (u32, u32), cfg: &RenderConfig) -> String {
+fn header_row(what: &str, px: (u32, u32), cfg: &RenderConfig) -> String {
     let line = Line::new(vec![
         Span::role(format!("{GLYPH} "), Role::Faint),
-        Span::role("mermaid".to_string(), Role::Strong),
+        Span::role(what.to_string(), Role::Strong),
         Span::role(format!(" · {}×{} · {CLICK}", px.0, px.1), Role::Faint),
     ]);
     row(&rano::render::truncate(&line, cfg.width), cfg.palette())
@@ -383,9 +405,9 @@ fn more_row(cfg: &RenderConfig) -> String {
 }
 
 /// The one faint line under a fence whose picture could not be drawn, saying why.
-pub(crate) fn reason_row(reason: &str, cfg: &RenderConfig) -> String {
+pub(crate) fn reason_row(kind: Kind, reason: &str, cfg: &RenderConfig) -> String {
     let line = Line::new(vec![Span::role(
-        format!("{INSET}mermaid · {reason}"),
+        format!("{INSET}{} · {reason}", kind.label()),
         Role::Faint,
     )]);
     row(&rano::render::truncate(&line, cfg.width), cfg.palette())
@@ -403,7 +425,7 @@ pub(crate) fn reply_rows(
     ctx: &ItemCtx<'_>,
 ) -> Vec<String> {
     let blocks = crate::ui::render::finished_blocks(text);
-    let blocks_mermaid = blocks.iter().filter(|b| is_mermaid_block(b)).count();
+    let blocks_mermaid = blocks.iter().filter(|b| is_diagram_block(b)).count();
     // The two readers of the same text must agree on which fence is which; when they do, each
     // mermaid block is drawn as its fence. A disagreement draws the text as source, never a card
     // over the wrong block.
@@ -412,12 +434,14 @@ pub(crate) fn reply_rows(
     let mut mi = 0usize;
     for b in &blocks {
         let at = out.len();
-        let drawn = if paired && is_mermaid_block(b) {
+        let mut kind = Kind::Mermaid;
+        let drawn = if paired && is_diagram_block(b) {
             let fence = &fences[mi];
             mi += 1;
+            kind = fence.kind;
             draw_fence(item_id, fence, at, cfg, ctx.mermaid)
         } else {
-            if is_mermaid_block(b) {
+            if is_diagram_block(b) {
                 mi += 1;
             }
             Drawn::Source { reason: None }
@@ -427,7 +451,7 @@ pub(crate) fn reply_rows(
             Drawn::Source { reason } => {
                 out.extend(prose_block_rows(b, cfg, limit));
                 if let Some(why) = reason {
-                    out.push(reason_row(&why, cfg));
+                    out.push(reason_row(kind, &why, cfg));
                 }
             }
         }
@@ -438,4 +462,67 @@ pub(crate) fn reply_rows(
         out.pop();
     }
     out
+}
+
+/// The card a tool's row draws when the call read or wrote a draw.io file: the picture, or one
+/// line saying why there is none. Nothing while the render is pending or for any other file.
+/// `target` is the row's display target, which decides only the no-pictures line.
+pub(crate) fn file_card(
+    item_id: &str,
+    tool: &str,
+    target: &str,
+    at: usize,
+    ctx: &ItemCtx<'_>,
+) -> Vec<String> {
+    let cfg = ctx.cfg;
+    let mermaid = ctx.mermaid;
+    if !crate::app::mermaid::is_file_tool(tool) {
+        return Vec::new();
+    }
+    if !cfg.images {
+        let named = target
+            .split_whitespace()
+            .any(crate::app::drawio::is_drawio_path);
+        return if named {
+            vec![reason_row(
+                Kind::Drawio,
+                "this terminal draws no pictures",
+                cfg,
+            )]
+        } else {
+            Vec::new()
+        };
+    }
+    let Some((name, pages)) = mermaid.file(item_id) else {
+        return Vec::new();
+    };
+    if let Some(held) = mermaid.held(item_id, 0) {
+        let card = card(held.px, card_width(cfg.width));
+        let mut what = format!("drawio · {name}");
+        if pages > 1 {
+            what.push_str(&format!(" · page 1 of {pages}"));
+        }
+        let mut out = vec![header_row(&what, held.px, cfg)];
+        out.extend(
+            rano::term::graphics::image_rows(held.id, card.cols, card.rows)
+                .into_iter()
+                .map(|r| format!("{INSET}{r}")),
+        );
+        if card.crop.is_some() {
+            out.push(more_row(cfg));
+        }
+        mermaid.place(
+            item_id,
+            0,
+            crate::app::mermaid::Where {
+                at,
+                lines: out.len(),
+            },
+        );
+        return out;
+    }
+    match mermaid.failed(item_id, 0) {
+        Some(why) => vec![reason_row(Kind::Drawio, &format!("{name} · {why}"), cfg)],
+        None => Vec::new(),
+    }
 }

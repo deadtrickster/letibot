@@ -788,7 +788,7 @@ impl App {
         }
     }
 
-    fn media_path(&self, path: &str) -> PathBuf {
+    pub(crate) fn media_path(&self, path: &str) -> PathBuf {
         let p = Path::new(path);
         if p.is_absolute() || self.wiring.workspace.is_empty() {
             p.to_path_buf()

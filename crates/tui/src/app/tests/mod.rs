@@ -1466,6 +1466,7 @@ mod detected;
 mod diagnostics;
 mod diffcard;
 mod draft;
+mod drawio;
 mod editor;
 mod elided;
 mod feedback;

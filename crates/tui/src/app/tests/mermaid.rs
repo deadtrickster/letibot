@@ -152,7 +152,7 @@ fn an_unterminated_mermaid_fence_is_found_and_marked_open() {
 fn another_language_fence_is_not_mermaid() {
     assert!(fences("```yaml\nkey: mermaid\n```\n").is_empty());
     let blocks = crate::ui::render::finished_blocks("```mermaid\ngraph TD\nA-->B\n```\n");
-    assert!(crate::ui::transcript::mermaid::is_mermaid_block(&blocks[0]));
+    assert!(crate::ui::transcript::mermaid::is_diagram_block(&blocks[0]));
 }
 
 // --- cache key and hit -------------------------------------------------------------

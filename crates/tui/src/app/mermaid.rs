@@ -1,5 +1,6 @@
-//! Mermaid fences drawn as pictures: the render service in `[render]`, the disk cache keyed by
-//! hash(source, theme, width), and the one render in flight.
+//! Diagram fences drawn as pictures: mermaid through the render service in `[render]`, draw.io
+//! in-process (`app::drawio`), the disk cache keyed by hash(source, theme, width), and the one
+//! render in flight. A draw.io file a tool read or wrote takes the same path.
 //!
 //! Rendering runs in the HEAD, not the daemon. The head is what draws a picture (the kitty
 //! protocol is the head's connection to a terminal), the theme is the terminal's own background
@@ -16,6 +17,38 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
+
+/// Which diagram language a card draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Mermaid,
+    Drawio,
+}
+
+impl Kind {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Kind::Mermaid => "mermaid",
+            Kind::Drawio => "drawio",
+        }
+    }
+}
+
+/// Tools whose row names a file they read or wrote: the rows a draw.io file card goes under.
+pub(crate) fn is_file_tool(name: &str) -> bool {
+    ["read", "write", "edit", "multiedit", "multi_edit"]
+        .iter()
+        .any(|t| name.eq_ignore_ascii_case(t))
+}
+
+/// The path a file tool's call named, from its arguments.
+pub(crate) fn file_tool_path(arguments: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(arguments).ok()?;
+    ["path", "file_path", "filePath"]
+        .iter()
+        .find_map(|k| v.get(k).and_then(|p| p.as_str()))
+        .map(str::to_string)
+}
 
 /// What names a fence: the row that carries the reply, and which mermaid fence of it. A row's
 /// index is document order, so two fences in one reply are two cards and re-rendering the row
@@ -95,6 +128,7 @@ pub(crate) struct Where {
 /// What one render is asked for: the source, the theme and the pixel width, and where it goes.
 #[derive(Debug, Clone)]
 pub(crate) struct MermaidRequest {
+    pub(crate) kind: Kind,
     pub(crate) source: String,
     pub(crate) theme: String,
     pub(crate) width: u32,
@@ -147,6 +181,10 @@ pub(crate) struct MermaidCards {
     scanned: usize,
     /// The production reader, or a test's fixture.
     pub(crate) reader: Option<MermaidReader>,
+    /// The draw.io renderer when a test replaces it; `drawio::render` otherwise.
+    pub(crate) drawio_reader: Option<MermaidReader>,
+    /// The draw.io files tool rows carry: the file's name and its page count.
+    files: BTreeMap<String, (String, usize)>,
 }
 
 impl Default for MermaidCards {
@@ -162,6 +200,8 @@ impl Default for MermaidCards {
             generation: 0,
             scanned: 0,
             reader: None,
+            drawio_reader: None,
+            files: BTreeMap::new(),
         }
     }
 }
@@ -280,6 +320,52 @@ pub(crate) fn swap_tall_source(source: &str) -> Option<String> {
     Some(out)
 }
 
+/// The key a picture of `kind` is cached under. Mermaid keys are unchanged; a draw.io key hashes
+/// its own tag first so the two languages never share a file.
+pub(crate) fn cache_key_of(kind: Kind, source: &str, theme: &str, width: u32) -> String {
+    match kind {
+        Kind::Mermaid => cache_key(source, theme, width),
+        Kind::Drawio => cache_key(&format!("letibot-drawio-v1\0{source}"), theme, width),
+    }
+}
+
+/// The draw.io reader: in-process, so a request is the renderer's own call.
+pub(crate) fn render_drawio(req: &MermaidRequest) -> Result<Vec<u8>, String> {
+    crate::app::drawio::render(&req.source, &req.theme, req.width)
+}
+
+/// What a draw.io file is to the scan: text to render, a PNG export to show as it is, or the
+/// reason it is neither.
+enum FileFound {
+    Text(String),
+    Png(Vec<u8>),
+    Failed(String),
+}
+
+fn read_drawio_file(path: &std::path::Path) -> FileFound {
+    let len = match std::fs::metadata(path) {
+        Ok(m) => m.len(),
+        Err(e) => return FileFound::Failed(format!("the file is not readable ({e})")),
+    };
+    if len > crate::app::drawio::MAX_SOURCE as u64 {
+        return FileFound::Failed(format!(
+            "the file is over {} MiB",
+            crate::app::drawio::MAX_SOURCE >> 20
+        ));
+    }
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) => return FileFound::Failed(format!("the file is not readable ({e})")),
+    };
+    if is_png(&bytes) {
+        return FileFound::Png(bytes);
+    }
+    match String::from_utf8(bytes) {
+        Ok(t) => FileFound::Text(t),
+        Err(_) => FileFound::Failed("the file is neither text nor PNG".to_string()),
+    }
+}
+
 /// The theme the renderer is asked for, from the terminal's own background.
 pub(crate) fn theme_of(light: bool) -> &'static str {
     if light { "light" } else { "dark" }
@@ -288,6 +374,15 @@ pub(crate) fn theme_of(light: bool) -> &'static str {
 /// A cache file's path.
 pub(crate) fn cache_path(dir: &std::path::Path, key: &str) -> PathBuf {
     dir.join(format!("{key}.png"))
+}
+
+/// The key a picture that needs no render is held under: a hash of its own bytes.
+fn bytes_key(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"letibot-drawio-png-v1\0");
+    h.update(bytes);
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn is_png(bytes: &[u8]) -> bool {
@@ -473,6 +568,11 @@ impl MermaidCards {
         }
     }
 
+    /// A tool row's draw.io file: its name and page count, once the scan found it.
+    pub(crate) fn file(&self, item_id: &str) -> Option<(&str, usize)> {
+        self.files.get(item_id).map(|(n, p)| (n.as_str(), *p))
+    }
+
     pub(crate) fn failed(&self, item_id: &str, index: usize) -> Option<&str> {
         match self.cards.get(&(item_id.to_string(), index)) {
             Some(State::Failed(why)) => Some(why),
@@ -506,6 +606,7 @@ impl MermaidCards {
     /// Forget the cards whose rows left the transcript - the rule `PdfCards::retain_rows` keeps.
     pub(crate) fn retain_rows(&mut self, held: &std::collections::HashSet<String>) {
         self.cards.retain(|(id, _), _| held.contains(id));
+        self.files.retain(|id, _| held.contains(id));
         if let Ok(mut drawn) = self.drawn.try_borrow_mut() {
             drawn.retain(|(id, _), _| held.contains(id));
         }
@@ -544,6 +645,7 @@ impl App {
             self.mermaid.fingerprint = Some(fp);
             self.mermaid.generation += 1;
             self.mermaid.cards.clear();
+            self.mermaid.files.clear();
             self.mermaid.pending.clear();
             self.mermaid.job = None;
             self.mermaid.scanned = 0;
@@ -599,12 +701,32 @@ impl App {
         }
         let start = self.mermaid.scanned;
         let mut scanned = start;
-        let mut found: Vec<(MermaidKey, String, String, u32, Config)> = Vec::new();
-        for it in &self.items[start..] {
+        let mut found: Vec<(MermaidKey, Kind, String)> = Vec::new();
+        let mut files: Vec<(MermaidKey, String, FileFound)> = Vec::new();
+        for (at, it) in self.items.iter().enumerate().skip(start) {
             // A row whose body has not arrived stops the walk and is looked at next tick: a mark
             // moved past an announced row would never come back for the diagram in it.
             let Some(item) = it.item.as_ref() else { break };
             scanned += 1;
+            if let letibot_transcript::TranscriptItem::ToolResult { name, call_id, .. } = item {
+                let key = (it.item_id.clone(), 0);
+                if !is_file_tool(name) || self.mermaid.cards.contains_key(&key) {
+                    continue;
+                }
+                let Some(path) = self.call_path(at, call_id) else {
+                    continue;
+                };
+                if !crate::app::drawio::is_drawio_path(&path) {
+                    continue;
+                }
+                let full = self.media_path(&path);
+                if !full.is_file() {
+                    continue;
+                }
+                let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+                files.push((key, name, read_drawio_file(&full)));
+                continue;
+            }
             let letibot_transcript::TranscriptItem::Assistant { text, .. } = item else {
                 continue;
             };
@@ -623,31 +745,54 @@ impl App {
                 if self.mermaid.cards.contains_key(&key) {
                     continue;
                 }
-                if !matches!(self.mermaid.config, Config::On { .. }) {
+                if fence.kind == Kind::Mermaid && !matches!(self.mermaid.config, Config::On { .. })
+                {
                     continue;
                 }
-                let theme = theme_of(self.cfg.light).to_string();
-                let width = width_px(self.cfg.width);
-                found.push((key, source, theme, width, self.mermaid.config.clone()));
+                found.push((key, fence.kind, source));
             }
         }
         self.mermaid.scanned = scanned;
+        let theme = theme_of(self.cfg.light).to_string();
+        let width = width_px(self.cfg.width);
+        for (key, name, file) in files {
+            let source = match file {
+                FileFound::Text(t) => t,
+                FileFound::Png(bytes) => {
+                    self.mermaid.files.insert(key.0.clone(), (name, 1));
+                    let ck = bytes_key(&bytes);
+                    self.mermaid_land_cached(key, ck, String::new(), bytes);
+                    continue;
+                }
+                FileFound::Failed(why) => {
+                    self.mermaid.files.insert(key.0.clone(), (name, 1));
+                    self.mermaid_failed(key, why);
+                    continue;
+                }
+            };
+            let pages = crate::app::drawio::page_count(&source);
+            self.mermaid.files.insert(key.0.clone(), (name, pages));
+            found.push((key, Kind::Drawio, source));
+        }
         let cache_dir = self.mermaid.cache_dir.clone();
-        for (key, source, theme, width, cfg) in found {
-            let ck = cache_key(&source, &theme, width);
+        for (key, kind, source) in found {
+            let ck = cache_key_of(kind, &source, &theme, width);
             if let Some(bytes) = read_cache(&cache_dir, &ck) {
                 self.mermaid_land_cached(key, ck, source, bytes);
                 continue;
             }
-            let Config::On { url, token_file } = cfg else {
-                continue;
+            let (url, token_file) = match (kind, self.mermaid.config.clone()) {
+                (Kind::Drawio, _) => (String::new(), String::new()),
+                (Kind::Mermaid, Config::On { url, token_file }) => (url, token_file),
+                _ => continue,
             };
             self.mermaid.cards.insert(key.clone(), State::Pending);
             self.mermaid.pending.push_back(Task {
                 key,
                 req: MermaidRequest {
+                    kind,
                     source,
-                    theme,
+                    theme: theme.clone(),
                     width,
                     url,
                     token_file,
@@ -659,6 +804,22 @@ impl App {
         }
     }
 
+    /// The path a file tool's call named, read off the reply that made the call: the nearest
+    /// assistant row before the result that carries `call_id`.
+    fn call_path(&self, at: usize, call_id: &str) -> Option<String> {
+        self.items[..at].iter().rev().take(256).find_map(|it| {
+            let letibot_transcript::TranscriptItem::Assistant { tool_calls, .. } =
+                it.item.as_ref()?
+            else {
+                return None;
+            };
+            tool_calls
+                .iter()
+                .find(|c| c.id == call_id)
+                .and_then(|c| file_tool_path(&c.arguments))
+        })
+    }
+
     /// Start the next queued render on a thread of its own, unless one is still in flight.
     fn start_mermaid_render(&mut self) {
         if self.mermaid.job.is_some() {
@@ -667,11 +828,18 @@ impl App {
         let Some(task) = self.mermaid.pending.pop_front() else {
             return;
         };
-        let reader: MermaidReader = self
-            .mermaid
-            .reader
-            .clone()
-            .unwrap_or_else(|| Arc::new(render_http));
+        let reader: MermaidReader = match task.req.kind {
+            Kind::Mermaid => self
+                .mermaid
+                .reader
+                .clone()
+                .unwrap_or_else(|| Arc::new(render_http)),
+            Kind::Drawio => self
+                .mermaid
+                .drawio_reader
+                .clone()
+                .unwrap_or_else(|| Arc::new(render_drawio)),
+        };
         let (tx, rx) = std::sync::mpsc::channel();
         let req = task.req.clone();
         let cache_key = task.req.cache_key.clone();
@@ -798,6 +966,7 @@ impl App {
         self.mermaid.pending.push_back(Task {
             key,
             req: MermaidRequest {
+                kind: Kind::Mermaid,
                 source: lr,
                 theme,
                 width,
@@ -871,22 +1040,23 @@ impl App {
         out
     }
 
-    /// A click on a mermaid card, or Enter over the newest one: the picture whole, in the viewer
+    /// A click on a diagram card, or Enter over the newest one: the picture whole, in the viewer
     /// that scrolls a diagram taller than the pane - or, while no picture has landed, the raw
-    /// source in the popup it used to open.
+    /// source in the popup it used to open. A tool row's draw.io file has no fence: only its
+    /// picture opens.
     pub(crate) fn open_mermaid(&mut self, item_id: &str, index: usize) {
         let Some(item) = self.items.iter().find(|i| i.item_id == item_id) else {
             return;
         };
-        let Some(letibot_transcript::TranscriptItem::Assistant { text, .. }) = item.item.as_ref()
-        else {
-            return;
+        let fence = match item.item.as_ref() {
+            Some(letibot_transcript::TranscriptItem::Assistant { text, .. }) => {
+                crate::ui::transcript::mermaid::fences(text)
+                    .into_iter()
+                    .nth(index)
+            }
+            _ => None,
         };
-        let fences = crate::ui::transcript::mermaid::fences(text);
-        let Some(fence) = fences.get(index) else {
-            return;
-        };
-        let source = fence.source();
+        let source = fence.as_ref().map(|f| f.source());
         if let Some(held) = self.mermaid.held(item_id, index) {
             let (id, px, png) = (held.id, held.px, held.png.to_string());
             let pad = png.ends_with("==") as usize + png.ends_with('=') as usize;
@@ -897,7 +1067,7 @@ impl App {
                 media_type: "image/png".to_string(),
                 px: (Some(px.0), Some(px.1)),
                 bytes,
-                source: Some(source),
+                source,
                 whole: true,
             });
             // The terminal already holds the bytes at the card's box: the viewer's first frame
@@ -909,12 +1079,16 @@ impl App {
             }
             return;
         }
+        let (Some(fence), Some(source)) = (fence, source) else {
+            return;
+        };
         let lines = source.lines().count();
         self.open_text_popup(
             source,
             (
                 format!(
-                    "mermaid · {lines} line{}",
+                    "{} · {lines} line{}",
+                    fence.kind.label(),
                     if lines == 1 { "" } else { "s" }
                 ),
                 rano::style::Role::Strong,
