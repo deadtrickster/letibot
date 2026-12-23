@@ -215,6 +215,12 @@ pub const REMOTE_CONTROL_KEY: &str = "remote_control";
 /// moves. Absent is `auto`, which is what a daemon older than the verb answers.
 pub const PRIORITY_KEY: &str = "priority";
 
+/// The settings row that says what this session's NEXT model request claims - `interactive` or
+/// `batch` - which under `auto` is the reading of who is looking, not the setting. A head draws one
+/// and answers with the other: `/priority auto` with a focused terminal is a session that goes
+/// first, and a person asking "what is this session doing" wants the fact, not the rule.
+pub const PRIORITY_EFFECTIVE_KEY: &str = "priority.effective";
+
 /// How many subagents THIS session's tree runs at once, as the number in force: the value is the
 /// count, and `source` says whether it is this session's `/subagents` or the config's own. A row of
 /// the session's own like [`SUBAGENT_MODEL_KEY`], because the cap is the session's rather than the

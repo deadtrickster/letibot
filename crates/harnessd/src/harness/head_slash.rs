@@ -123,6 +123,9 @@ impl Harness {
             // The gate takes this verb while a turn runs, so without this arm the line was
             // consumed and dropped: no answer and no exposure mark until the turn ended.
             Slash::RemoteControl(want) => self.remote_control_verb(want, by),
+            // Which queue this session's requests join. Read at every request, so a head that sets
+            // it needs the answer now, not at the end of the turn.
+            Slash::Priority(want) => self.priority_verb(want, by),
             Slash::LoginChat(want) => self.login_chat_verb(want, by),
             Slash::LogoutChat { label } => self.logout_chat_verb(&label, by),
             Slash::DefaultModel(want) => crate::slash::default_model(want.as_deref(), None),

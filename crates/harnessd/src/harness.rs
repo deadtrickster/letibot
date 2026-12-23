@@ -2022,6 +2022,11 @@ impl Harness {
         // `/remote-control`: exposure to the head API, which the head draws as a mark on its
         // status line. A row because a head attaching after the toggle must still know.
         rows.push(self.remote_control_row());
+        // `/priority`: the operator's word about which queue this session's requests join, and what
+        // the next one claims. Two rows because under `auto` those are different facts - one is a
+        // setting nobody has to have set, the other moves when a window is focused.
+        rows.push(self.priority_row());
+        rows.push(self.priority_effective_row());
         // How many children this session's tree runs at once, as the number IN FORCE: the head cannot
         // derive it, because a `/subagents` cap lives in the daemon's allowance and the config's
         // number lives in a file the head does not read.
@@ -2957,6 +2962,9 @@ pub(crate) mod admission;
 // `/remote-control`: the session's exposure to the head API - its store row and the settings row
 // a head draws the status mark from.
 mod remote_control;
+// `/priority`: which of the box's server queues this session's model requests claim - the
+// operator's word over the reading of who is looking at it.
+mod priority;
 // `/login chat` and `/logout chat`: link a LibreChat account to the head API by its pairing code,
 // and revoke a linked label.
 mod login_chat;

@@ -135,6 +135,7 @@ pub const VERBS: &[&str] = &[
     "nag",
     "note",
     "permissions",
+    "priority",
     "prune",
     "queue",
     "remote-control",
@@ -153,6 +154,17 @@ pub enum RemoteControlVerb {
     On,
     Off,
     Toggle,
+}
+
+/// What `/priority` asks for: which of the box's server queues this session's model requests
+/// claim. Bare is the state rather than a cycle: the three words are a choice, not a switch, and a
+/// person who types the verb to find out should not have typed it twice to put it back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PriorityVerb {
+    Status,
+    Interactive,
+    Background,
+    Auto,
 }
 
 /// What `/login chat` asks for: the linked accounts, a code to approve, or a code to decline.
@@ -297,6 +309,10 @@ pub enum Slash {
     /// `/remote-control [on|off|status]`: expose this session to the head API (LibreChat). Bare
     /// toggles. The operator's verb, persisted on the session's row, never inherited by a child.
     RemoteControl(RemoteControlVerb),
+    /// `/priority [interactive|background|auto]`: which of the box's server queues this session's
+    /// model requests claim. Bare is the state. The operator's verb, persisted on the session's
+    /// row, never inherited by a child - a child's queue is its own reading of who is watching it.
+    Priority(PriorityVerb),
     /// `/login chat [CODE|deny CODE]`: link a LibreChat account to `letibot-mcp head-api` by the
     /// code LibreChat shows. Bare lists the linked labels; a code approves it (the head confirms
     /// first); `deny CODE` declines it so LibreChat hears denied at once.
@@ -848,6 +864,17 @@ impl Slash {
                         "/subagents [N|default] — `{w}` is neither a number nor `default`"
                     )),
                 },
+            },
+            Some("priority") => match words.get(1).copied() {
+                None | Some("status") | Some("?") => Slash::Priority(PriorityVerb::Status),
+                Some("interactive") | Some("front") => Slash::Priority(PriorityVerb::Interactive),
+                // `batch` is the word the wire and the door use, so it is accepted here too.
+                Some("background") | Some("batch") => Slash::Priority(PriorityVerb::Background),
+                Some("auto") | Some("default") => Slash::Priority(PriorityVerb::Auto),
+                Some(other) => Slash::Help(format!(
+                    "/priority [interactive|background|auto] — `{other}` is none; bare says what \
+                     the next request claims and why"
+                )),
             },
             Some("remote-control") => match words.get(1).copied() {
                 None | Some("toggle") => Slash::RemoteControl(RemoteControlVerb::Toggle),

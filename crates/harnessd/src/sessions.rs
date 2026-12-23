@@ -1799,6 +1799,15 @@ impl<'a> Sessions<'a> {
                     ok: false,
                 },
             },
+            // Which of the box's server queues this session's model requests claim: the operator's
+            // word on this session's row, live in its provider's door the moment it is said.
+            Slash::Priority(want) => match self.open.get_mut(session_id) {
+                Some(h) => h.priority_verb(want, by),
+                None => SlashReply {
+                    lines: vec![format!("session {session_id} is not open")],
+                    ok: false,
+                },
+            },
             // The head API's pairing, by the operator's word: a link the daemon asks the server
             // for, and a label it revokes there.
             Slash::LoginChat(want) => match self.open.get_mut(session_id) {

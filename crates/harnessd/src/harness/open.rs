@@ -4707,6 +4707,18 @@ impl Harness {
         // The queues this session's requests join, read at every request: a head attaches after this
         // point, and a summary runs inside a turn somebody is watching.
         let waiting = crate::waiting::PersonWaiting::new(hub.clone());
+        // `/priority`, if the operator said one for this session: the row is the record, the door
+        // reads the live copy, so the word survives a restart without a store read per request. A
+        // child's row is its own - a parent's background never makes a child's turn background.
+        waiting.set_priority(
+            store
+                .as_ref()
+                .and_then(|s| s.priority_set(&cfg.session_id).ok())
+                .flatten()
+                .as_deref()
+                .and_then(crate::waiting::PrioritySet::of_word)
+                .unwrap_or(crate::waiting::PrioritySet::Auto),
+        );
         let provider: Option<Box<dyn letibot_backend::MessagesBackend>> = match &cfg.provider {
             None => None,
             Some(pc) => match build_provider(

@@ -141,6 +141,7 @@ pub const HOST_VERBS: &[&str] = &[
     "note",
     "permissions",
     "grants",
+    "priority",
     "prune",
     "reconnect",
     "remote-control",
