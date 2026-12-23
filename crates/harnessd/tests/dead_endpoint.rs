@@ -122,26 +122,12 @@ fn failed_turns(hub: &Hub) -> Vec<String> {
         .collect()
 }
 
-fn retry_lines(hub: &Hub) -> Vec<(u32, String, bool)> {
-    hub.retained()
-        .into_iter()
-        .filter_map(|e| match &e.event {
-            SessionEvent::ModelRetry {
-                attempts,
-                said,
-                gone,
-                ..
-            } => Some((*attempts, said.clone(), *gone)),
-            _ => None,
-        })
-        .collect()
-}
-
-/// R683: a self-hosted door with nothing behind it is three tries over five seconds, then the
-/// turn fails naming the model, the address and the cause - never the minute endpoint waits, and
-/// never silent: the head sees a `provider unreachable, retry n/N` line while it tries.
+/// R683 as R737 left it: a self-hosted door with nothing behind it is waited out for the session's
+/// restart budget (minutes in production, a few seconds here), said once as `self_door_restart`,
+/// and then the turn fails naming the model, the address and the cause - never the minute endpoint
+/// waits, and never silent.
 #[test]
-fn a_dead_endpoint_fails_fast_naming_the_cause_and_the_head_sees_the_retries() {
+fn a_dead_self_endpoint_waits_its_restart_budget_then_fails_naming_the_cause() {
     let scratch = letibot_sessionlog::testing::scratch("letibot-dead-endpoint-fail");
     let dir = scratch.join("letibot");
     std::fs::create_dir_all(&dir).expect("config dir");
@@ -157,7 +143,9 @@ fn a_dead_endpoint_fails_fast_naming_the_cause_and_the_head_sees_the_retries() {
     )
     .expect("providers.toml");
 
-    let cfg = config(&scratch, "dead", "dead");
+    let mut cfg = config(&scratch, "dead", "dead");
+    let budget = Duration::from_secs(4);
+    cfg.self_door_restart_budget = budget;
     let parts = Parts::load(&cfg).expect("parts load");
     let hub = Hub::new(cfg.session_id.clone());
     let mut h = Harness::open(&parts, cfg, hub.clone()).expect("session opens");
@@ -169,7 +157,6 @@ fn a_dead_endpoint_fails_fast_naming_the_cause_and_the_head_sees_the_retries() {
     let took = started.elapsed();
     let said = warnings(&hub);
     let failures = failed_turns(&hub);
-    let lines = retry_lines(&hub);
 
     assert!(
         out.is_err(),
@@ -191,29 +178,20 @@ fn a_dead_endpoint_fails_fast_naming_the_cause_and_the_head_sees_the_retries() {
         !said.iter().any(|s| s.starts_with("endpoint_wait:")),
         "a dead address took the minute endpoint waits: {said:?}"
     );
+    assert_eq!(
+        said.iter()
+            .filter(|s| s.starts_with("self_door_restart:"))
+            .count(),
+        1,
+        "the restart wait is said once: {said:?}"
+    );
     assert!(
-        said.iter().any(|s| s.starts_with("endpoint_refused:")),
-        "the refused connect was not said: {said:?}"
+        took >= budget,
+        "the turn gave up after {took:?}, before its restart budget {budget:?}: {said:?}"
     );
     assert!(
         took < Duration::from_secs(15),
-        "the turn sat {took:?} on an address with nothing behind it: {said:?}"
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|(_, said, gone)| !gone && said.starts_with("provider unreachable, retry 1/3")),
-        "the head was not told `provider unreachable, retry 1/3` while it tried: {lines:?}"
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|(_, said, gone)| !gone && said.starts_with("provider unreachable, retry 2/3")),
-        "and then `retry 2/3`: {lines:?}"
-    );
-    assert!(
-        lines.last().is_some_and(|(_, _, gone)| *gone),
-        "and the line was withdrawn when the turn ended: {lines:?}"
+        "the turn sat {took:?}, far past its restart budget {budget:?}: {said:?}"
     );
 }
 
