@@ -81,6 +81,9 @@ struct Inner {
     /// One end of every open `GET /v1/rooms/events`, by the id this hands its owner.
     streams: Mutex<Vec<(u64, Sender<Value>)>>,
     next_stream: AtomicU64,
+    /// R734: one end of every open `GET /v1/seats/events`, carrying the operator's DMs.
+    seat_streams: Mutex<Vec<(u64, Sender<Value>)>>,
+    next_seat_stream: AtomicU64,
     /// The `Say` frame's id: one per post, so a frame the room replays is recognisable.
     next_said: AtomicU64,
 }
@@ -93,6 +96,8 @@ impl Rooms {
                 client: Mutex::new(None),
                 streams: Mutex::new(Vec::new()),
                 next_stream: AtomicU64::new(0),
+                seat_streams: Mutex::new(Vec::new()),
+                next_seat_stream: AtomicU64::new(0),
                 next_said: AtomicU64::new(0),
             }),
         }
@@ -196,6 +201,61 @@ impl Rooms {
             .retain(|(stream, _)| *stream != id);
     }
 
+    /// R734: one end of `GET /v1/seats/events`: the operator's DMs, as the coordinator pushes them
+    /// to the operator's connection. Subscribe before opening the connection, so a DM in between
+    /// is lost to nobody.
+    pub fn subscribe_seats(&self) -> (u64, Receiver<Value>) {
+        let (tx, rx) = mpsc::channel();
+        let id = self.inner.next_seat_stream.fetch_add(1, Ordering::SeqCst);
+        self.inner
+            .seat_streams
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((id, tx));
+        (id, rx)
+    }
+
+    pub fn unsubscribe_seats(&self, id: u64) {
+        self.inner
+            .seat_streams
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(stream, _)| *stream != id);
+    }
+
+    /// R734: the coordinator's discovery read, every seat across the boxes it knows.
+    pub fn who(&self, all: bool) -> Result<Value, RoomError> {
+        match self.ask(&Request::Who { all })? {
+            Response::Who { rows, you } => Ok(json!({ "rows": rows, "you": you })),
+            other => Err(wrong_answer("the who list", &other)),
+        }
+    }
+
+    /// R734: one direct message said as the operator, and its `seq`. The room never pushes an
+    /// author their own words back, so the line is fanned to every seats stream here.
+    pub fn dm(&self, to: &str, text: &str) -> Result<u64, RoomError> {
+        let id = format!(
+            "head-api-{}",
+            self.inner.next_said.fetch_add(1, Ordering::SeqCst)
+        );
+        let request = Request::Dm {
+            id,
+            to: to.to_string(),
+            text: text.to_string(),
+            thread: None,
+            attachments: Vec::new(),
+        };
+        match self.ask(&request)? {
+            Response::Said { message, .. } => {
+                if let Some(event) = seat_event(&message) {
+                    fan_seats(&self.inner, event);
+                }
+                Ok(message.seq)
+            }
+            other => Err(wrong_answer("the room's answer to a dm", &other)),
+        }
+    }
+
     /// Open the operator's connection now, so a stream that cannot have one fails at once instead
     /// of sitting open and silent.
     pub fn ensure(&self) -> Result<(), RoomError> {
@@ -220,6 +280,9 @@ impl Rooms {
                 let inner = Arc::clone(&self.inner);
                 client.on_chat(Arc::new(move |message, _names_you| {
                     fan(&inner, message_row(message));
+                    if let Some(event) = seat_event(message) {
+                        fan_seats(&inner, event);
+                    }
                 }));
                 let client = Arc::new(client);
                 *slot = Some(Arc::clone(&client));
@@ -254,6 +317,30 @@ impl Rooms {
 fn fan(inner: &Arc<Inner>, row: Value) {
     let mut streams = inner.streams.lock().unwrap_or_else(|e| e.into_inner());
     streams.retain(|(_, tx)| tx.send(row.clone()).is_ok());
+}
+
+/// Each open seats stream gets the DM row; one that has gone comes off the list.
+fn fan_seats(inner: &Arc<Inner>, row: Value) {
+    let mut streams = inner.seat_streams.lock().unwrap_or_else(|e| e.into_inner());
+    streams.retain(|(_, tx)| tx.send(row.clone()).is_ok());
+}
+
+/// R734: the one message a seats stream carries from the hub - a direct message, as the room
+/// pushes it to the operator. A room line is the rooms stream's, not this one's.
+fn seat_event(message: &Message) -> Option<Value> {
+    if message.room != letibot_room::chat::DM_ROOM {
+        return None;
+    }
+    Some(json!({
+        "seq": message.seq,
+        "ts": message.ts,
+        "room": message.room,
+        "author": message.author,
+        "kind": message.kind,
+        "to": message.to,
+        "thread": message.thread,
+        "text": message.text,
+    }))
 }
 
 /// One room, as the chat reads it. The room's own `kind` and `label` are left out: a sidebar that

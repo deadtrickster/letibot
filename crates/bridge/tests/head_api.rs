@@ -7273,6 +7273,12 @@ impl Coordinator {
         let server =
             letibot_room::server::Server::serve(&Self::path(&dir), letibot_room::Room::new())
                 .expect("a coordinator on the test socket");
+        // A fixed seat host, so a seat id is the same string on every box the suite runs on. The
+        // bridge mints its ids from the host file in the data dir, so that is pinned to match.
+        let _ = server.with_seat_host("lab2x1");
+        let data = letibot_bridge::channel::data_dir();
+        let _ = std::fs::create_dir_all(&data);
+        let _ = std::fs::write(data.join(letibot_room::id::HOST_FILE), "lab2x1\n");
         Coordinator { dir, server }
     }
 
@@ -7581,6 +7587,425 @@ fn the_room_routes_are_owner_only() {
         assert_eq!(status, 403, "{method} {path}: {body}");
         let v: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(v["error"]["code"], "not_owner", "{method} {path}: {body}");
+    }
+}
+
+// ──────────────────────── R734: the seats routes, for a chat ────────────────────────
+
+/// One seated connection on the test coordinator: the stable seat id and the label it is drawn by.
+fn seated(
+    socket: &std::path::Path,
+    session: &str,
+    seat: letibot_room::Seat,
+    id: &str,
+    nick: &str,
+) -> letibot_room::client::Client {
+    let wake = Arc::new(|_: &letibot_room::Event| {});
+    letibot_room::client::Client::connect_seated(
+        socket,
+        letibot_room::Speaker::top_level(session),
+        letibot_room::host_key(),
+        seat,
+        id,
+        nick,
+        wake,
+    )
+    .expect("a seated client on the test coordinator")
+}
+
+/// A child session the store holds, as a subagent row: its parent is named.
+fn stored_subagent(world: &World, parent: &str, id: &str, title: &str) {
+    Store::open(&world.store_path)
+        .expect("the store")
+        .put_session(&SessionRecord {
+            id: id.into(),
+            title: Some(title.into()),
+            model_id: "glm".into(),
+            dialect_sha: String::new(),
+            workspace_root: world.worktree(),
+            owner: "operator".into(),
+            approvers: Vec::new(),
+            role: None,
+            parent_session_id: Some(parent.into()),
+        })
+        .expect("a stored subagent");
+}
+
+/// R734: `GET /v1/seats` lists every seat the coordinator knows, with its printed handle, kind,
+/// box, liveness, who line, open board rows and last activity; subagents only with `?all=1`.
+#[test]
+fn the_seats_list_shows_the_rooms_seats_and_their_open_rows() {
+    let _env = lock_env();
+    let world = World::start("seats", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let room = Coordinator::start("seats");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let session_seat = letibot_room::SeatId::of_session("lab2x1", &world.session).to_string();
+    const CC_SEAT: &str = "lab2x1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab";
+    let _session = seated(
+        &room.socket(),
+        &world.session,
+        letibot_room::Seat::Session,
+        &session_seat,
+        "sess",
+    );
+    let _cc = seated(
+        &room.socket(),
+        "cc",
+        letibot_room::Seat::External,
+        CC_SEAT,
+        "cc-seat",
+    );
+    put_board(
+        &world,
+        &[
+            board_row("ship the seats list", TodoStatus::InProgress, TodoBy::Model),
+            board_row("write the fixture", TodoStatus::Completed, TodoBy::Model),
+        ],
+    );
+    Store::open(&world.store_path)
+        .expect("the store")
+        .put_seat_todos(
+            CC_SEAT,
+            &[board_row(
+                "review the routes",
+                TodoStatus::Pending,
+                TodoBy::Operator,
+            )],
+        )
+        .expect("the seat's board");
+    stored_subagent(&world, &world.session, "s-head-seats-kid", "a child");
+    Store::open(&world.store_path)
+        .expect("the store")
+        .put_todos(
+            "s-head-seats-kid",
+            &[board_row(
+                "the child's row",
+                TodoStatus::Pending,
+                TodoBy::Model,
+            )],
+        )
+        .expect("the child's board");
+
+    let (status, body) = call(addr, "GET", "/v1/seats", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let seats = v["seats"].as_array().expect("seats");
+    assert_eq!(seats.len(), 2, "the operator is no seat: {body}");
+    let sess = seats
+        .iter()
+        .find(|s| s["kind"] == "session")
+        .expect("the session seat");
+    assert_eq!(sess["id"], session_seat, "{body}");
+    assert_eq!(sess["name"], "sess@lab2x1", "{body}");
+    assert_eq!(sess["box"], "lab2x1", "{body}");
+    assert_eq!(sess["live"], true, "{body}");
+    assert_eq!(
+        sess["open_rows"].as_array().expect("open rows").len(),
+        1,
+        "only the unfinished row: {body}"
+    );
+    assert_eq!(sess["open_rows"][0]["content"], "ship the seats list");
+    assert_eq!(sess["open_rows"][0]["status"], "in_progress");
+    assert!(sess["who"].as_str().unwrap_or("").contains("sess@lab2x1"));
+    assert!(
+        sess.get("last_activity_ms").is_some(),
+        "the key is always drawn: {body}"
+    );
+    let cc = seats
+        .iter()
+        .find(|s| s["kind"] == "cc-seat")
+        .expect("the cc seat");
+    assert_eq!(cc["id"], CC_SEAT, "{body}");
+    assert_eq!(cc["name"], "cc@lab2x1", "{body}");
+    assert_eq!(cc["open_rows"][0]["content"], "review the routes", "{body}");
+    assert_eq!(cc["open_rows"][0]["by"], "operator", "{body}");
+    assert_eq!(cc["last_activity_ms"], Value::Null, "{body}");
+    assert_golden(
+        "seats-list.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+
+    // `?all=1` adds the subagent session the coordinator's `who` never lists.
+    let (status, body) = call(addr, "GET", "/v1/seats?all=1", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let seats = v["seats"].as_array().expect("seats");
+    assert_eq!(seats.len(), 3, "the child is a seat only with all: {body}");
+    let kid = seats
+        .iter()
+        .find(|s| s["subagent"] == true)
+        .expect("the child");
+    assert_eq!(kid["id"], "lab2x1/s-head-seats-kid", "{body}");
+    assert_eq!(kid["kind"], "session", "{body}");
+    assert_eq!(kid["live"], false, "{body}");
+    assert_eq!(kid["open_rows"][0]["content"], "the child's row", "{body}");
+    assert!(
+        kid["who"].as_str().unwrap_or("").contains("child of"),
+        "{body}"
+    );
+}
+
+/// R734: a seat's board is the MCP `todos` tool's own board (`?all=1` includes finished rows),
+/// and a seat's messages are the operator's DM thread in both directions.
+#[test]
+fn a_seats_board_and_dm_thread_are_the_tools_and_the_operators_own() {
+    let _env = lock_env();
+    let world = World::start("seatmsg", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let room = Coordinator::start("seatmsg");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    const SEAT: &str = "lab2x1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab";
+    let heard: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let client = seated(
+        &room.socket(),
+        "cc",
+        letibot_room::Seat::External,
+        SEAT,
+        "cc-seat",
+    );
+    let inbox = heard.clone();
+    client.on_chat(Arc::new(move |m, _| {
+        inbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(m.text.clone());
+    }));
+    Store::open(&world.store_path)
+        .expect("the store")
+        .put_seat_todos(
+            SEAT,
+            &[
+                board_row("review the routes", TodoStatus::InProgress, TodoBy::Model),
+                board_row("write the doc", TodoStatus::Completed, TodoBy::Operator),
+            ],
+        )
+        .expect("the seat's board");
+
+    // Default: the rows that are work, exactly as `todos` shows them.
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/seats/{SEAT}/todos"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["seat"], SEAT, "{body}");
+    let rows = v["rows"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1, "the finished row is history: {body}");
+    assert_eq!(rows[0]["content"], "review the routes");
+    assert_eq!(rows[0]["status"], "in_progress");
+    assert_eq!(rows[0]["by"], "model");
+    assert!(rows[0].get("needs").is_some(), "the waits travel: {body}");
+    assert_golden(
+        "seats-todos.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/seats/{SEAT}/todos?all=1"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["rows"].as_array().expect("rows").len(), 2, "{body}");
+
+    // A DM from the chat lands on the seat's channel as the operator's words.
+    let (status, body) = call(
+        addr,
+        "POST",
+        &format!("/v1/seats/{SEAT}/messages"),
+        Some(TOKEN_A),
+        Some(r#"{"text":"the gate is green"}"#),
+    );
+    assert_eq!(status, 201, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert!(v["seq"].is_number(), "{body}");
+    wait_until("the seat's channel to hear the dm", || {
+        heard
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|t| t == "the gate is green")
+    });
+    // A DM the seat says back is in the same thread, and the thread is only this seat's.
+    let sent = client
+        .request(&letibot_room::Request::Dm {
+            id: "seat-dm-1".into(),
+            to: "operator".into(),
+            text: "the board is clear".into(),
+            thread: None,
+            attachments: Vec::new(),
+        })
+        .expect("a dm to the operator");
+    assert!(
+        matches!(sent, letibot_room::Response::Said { .. }),
+        "{sent:?}"
+    );
+    let (status, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/seats/{SEAT}/messages?since=0"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let messages = v["messages"].as_array().expect("messages");
+    assert_eq!(messages.len(), 2, "the thread is two lines: {body}");
+    assert_eq!(messages[0]["text"], "the gate is green", "{body}");
+    assert_eq!(messages[1]["text"], "the board is clear", "{body}");
+    assert_golden(
+        "seats-messages.json",
+        &normalise(&reply(status, &body), &volatile(&world)),
+    );
+}
+
+/// R734: `GET /v1/seats/events` carries the operator's DMs as `message` and a board that moved as
+/// `board`.
+#[test]
+fn the_seats_events_stream_carries_a_dm_and_a_board_change() {
+    let _env = lock_env();
+    let world = World::start("seatse", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let room = Coordinator::start("seatse");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    const SEAT: &str = "lab2x1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab";
+    let client = seated(
+        &room.socket(),
+        "cc",
+        letibot_room::Seat::External,
+        SEAT,
+        "cc-seat",
+    );
+    Store::open(&world.store_path)
+        .expect("the store")
+        .put_seat_todos(
+            SEAT,
+            &[board_row("first row", TodoStatus::Pending, TodoBy::Model)],
+        )
+        .expect("the seat's board");
+
+    let mut stream = request(addr, "GET", "/v1/seats/events", Some(TOKEN_A), None);
+    let head = read_until(&mut stream, "\r\n\r\n");
+    assert!(head.contains("text/event-stream"), "{head}");
+
+    // A DM the chat says is fanned to the stream (the room never pushes an author their own words).
+    let (status, body) = call(
+        addr,
+        "POST",
+        &format!("/v1/seats/{SEAT}/messages"),
+        Some(TOKEN_A),
+        Some(r#"{"text":"a line from the chat"}"#),
+    );
+    assert_eq!(status, 201, "{body}");
+    let seen = read_until(&mut stream, "a line from the chat\"}\n\n");
+    assert!(seen.contains("event: message"), "{seen}");
+    let events = sse_events(&seen);
+    assert_eq!(events[0]["room"], "dm", "{seen}");
+    assert_eq!(events[0]["text"], "a line from the chat", "{seen}");
+
+    // A board that moved is read from the store and said as its open rows.
+    Store::open(&world.store_path)
+        .expect("the store")
+        .put_seat_todos(
+            SEAT,
+            &[
+                board_row("first row", TodoStatus::Completed, TodoBy::Model),
+                board_row("second row", TodoStatus::InProgress, TodoBy::Model),
+            ],
+        )
+        .expect("the seat's board moved");
+    let seen = read_until(&mut stream, "}]}\n\n");
+    assert!(seen.contains("event: board"), "{seen}");
+    let events = sse_events(&seen);
+    let board = events
+        .iter()
+        .find(|e| e["seat"] == SEAT)
+        .unwrap_or_else(|| panic!("the board event names the seat: {seen}"));
+    assert_eq!(board["rows"].as_array().expect("rows").len(), 1, "{seen}");
+    assert_eq!(board["rows"][0]["content"], "second row", "{seen}");
+
+    // A DM the seat says reaches the operator's connection and rides the stream.
+    let sent = client
+        .request(&letibot_room::Request::Dm {
+            id: "seat-dm-e1".into(),
+            to: "operator".into(),
+            text: "a line from the seat".into(),
+            thread: None,
+            attachments: Vec::new(),
+        })
+        .expect("a dm to the operator");
+    assert!(
+        matches!(sent, letibot_room::Response::Said { .. }),
+        "{sent:?}"
+    );
+    let seen = read_until(&mut stream, "a line from the seat\"}\n\n");
+    assert!(seen.contains("event: message"), "{seen}");
+}
+
+/// R734: the seats routes are the owner's alone, a dark coordinator is `503 room_unreachable`, a
+/// seat nobody knows is `404 no_seat`, and a seat on another box has no board in this store.
+#[test]
+fn the_seats_routes_are_owner_only_and_answer_by_name() {
+    let _env = lock_env();
+    let world = World::start("seats403", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("seats403");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    for (method, path, body) in [
+        ("GET", "/v1/seats", None),
+        ("GET", "/v1/seats/nowhere/todos", None),
+        ("GET", "/v1/seats/nowhere/messages", None),
+        (
+            "POST",
+            "/v1/seats/nowhere/messages",
+            Some(r#"{"text":"hi"}"#),
+        ),
+        ("GET", "/v1/seats/events", None),
+    ] {
+        let (status, body) = call(addr, method, path, Some(TOKEN_B), body);
+        assert_eq!(status, 403, "{method} {path}: {body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["error"]["code"], "not_owner", "{method} {path}: {body}");
+    }
+    let (status, body) = call(
+        addr,
+        "GET",
+        "/v1/seats/nobody@lab2x1/todos",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 404, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], "no_seat", "{body}");
+    let _remote = seated(
+        &room.socket(),
+        "s-remote",
+        letibot_room::Seat::Session,
+        "lab9/s-remote",
+        "remote",
+    );
+    let (status, body) = call(
+        addr,
+        "GET",
+        "/v1/seats/lab9/s-remote/todos",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 404, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["error"]["code"], "no_board", "{body}");
+    let missing = world.dir.path().join("no-room.sock");
+    let dark = start_server_full(&world, None, None, Some(missing));
+    for path in ["/v1/seats", "/v1/seats/events"] {
+        let (status, body) = call(dark, "GET", path, Some(TOKEN_A), None);
+        assert_eq!(status, 503, "{path}: {body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["error"]["code"], "room_unreachable", "{path}: {body}");
     }
 }
 

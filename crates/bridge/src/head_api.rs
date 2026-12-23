@@ -212,6 +212,11 @@ pub const DELIVERY_FENCE: &str = "letibot-delivery";
 /// The box's rooms, for a chat (P20): the list, and the one stream that is not a room's own path.
 pub const PATH_ROOMS: &str = "/v1/rooms";
 pub const PATH_ROOMS_EVENTS: &str = "/v1/rooms/events";
+/// R734: the seats routes - the list, each seat's board and DM thread, and the live stream.
+pub const PATH_SEATS: &str = "/v1/seats";
+pub const PATH_SEATS_EVENTS: &str = "/v1/seats/events";
+pub const SEAT_TODOS_TAIL: &str = "/todos";
+pub const SEAT_MESSAGES_TAIL: &str = "/messages";
 /// `PATH_ROOMS/<room>/` + this tail. A room id holds a `/` (`project/<key>`), so the room is
 /// whatever stands between the two, percent-encoded or not.
 pub const ROOM_MESSAGES_TAIL: &str = "/messages";
@@ -269,6 +274,7 @@ pub mod notices;
 pub mod pair;
 pub mod reply;
 pub mod rooms;
+pub mod seats;
 
 /// Device-code pairing: a LibreChat account links itself to a token without copying one across.
 /// The client-facing half needs no bearer (the device secret is the credential); the operator half
@@ -3091,9 +3097,10 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         }
         return interrupt_route(stream, server, &label, &model);
     }
-    let owner_path = matches!(path, PATH_SESSIONS | PATH_HOSTS | PATH_FOLDERS)
+    let owner_path = matches!(path, PATH_SESSIONS | PATH_HOSTS | PATH_FOLDERS | PATH_SEATS)
         || path.starts_with("/v1/sessions/")
-        || path.starts_with(PATH_ROOMS);
+        || path.starts_with(PATH_ROOMS)
+        || path.starts_with("/v1/seats/");
     if owner_path && !require_owner(stream, owner) {
         return;
     }
@@ -3110,6 +3117,32 @@ fn handle(stream: &mut TcpStream, server: &Server) {
             "POST" => rooms_post_route(stream, server, &room, &req.body),
             _ => openai_error(stream, 405, "wrong method"),
         };
+    }
+    // R734: the seats routes, owner-only like the rooms above. A seat id is `<host>/<local>` and
+    // may carry a `/`, so the tail names the route and everything before it is the id.
+    if path == PATH_SEATS_EVENTS {
+        return match req.method.as_str() {
+            "GET" => seats::events_route(stream, server),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
+    }
+    if let Some(rest) = path.strip_prefix("/v1/seats/") {
+        if let Some(id) = rest.strip_suffix(SEAT_TODOS_TAIL) {
+            let id = decode_segment(id);
+            return match req.method.as_str() {
+                "GET" => seats::todos_route(stream, server, &id, &req.path),
+                _ => openai_error(stream, 405, "wrong method"),
+            };
+        }
+        if let Some(id) = rest.strip_suffix(SEAT_MESSAGES_TAIL) {
+            let id = decode_segment(id);
+            return match req.method.as_str() {
+                "GET" => seats::messages_read_route(stream, server, &id, &req.path),
+                "POST" => seats::messages_post_route(stream, server, &id, &req.body),
+                _ => openai_error(stream, 405, "wrong method"),
+            };
+        }
+        return openai_error(stream, 404, &format!("no route {}", req.path));
     }
     if let Some((model, tail)) = session_verb_path(path) {
         return match (req.method.as_str(), tail) {
@@ -3219,6 +3252,7 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         ("GET", PATH_HOSTS) => hosts_route(stream),
         ("GET", PATH_FOLDERS) => folders_route(stream, server),
         ("GET", PATH_ROOMS) => rooms_list_route(stream, server),
+        ("GET", PATH_SEATS) => seats::list_route(stream, server, &req.path),
         ("GET", PATH_CARDS) => cards_route(stream, server, &req.path),
         ("POST", PATH_CARDS_ANSWER) => cards_answer_route(stream, server, &label, &req.body),
         ("POST", PATH_CARDS_SECRET) => cards_secret_route(stream, server, &label, &req.body),
@@ -3226,6 +3260,7 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         (_, PATH_MODELS | PATH_CARDS | PATH_SESSIONS | PATH_HOSTS | PATH_FOLDERS | PATH_ROOMS) => {
             openai_error(stream, 405, "wrong method")
         }
+        (_, PATH_SEATS) => openai_error(stream, 405, "wrong method"),
         (_, PATH_CHAT | PATH_CARDS_ANSWER | PATH_CARDS_SECRET) => {
             openai_error(stream, 405, "wrong method")
         }
@@ -3317,6 +3352,11 @@ const ROUTE_NAMES: &[&str] = &[
     "rooms.read",
     "rooms.say",
     "rooms.events",
+    "seats.list",
+    "seats.todos",
+    "seats.messages",
+    "seats.message",
+    "seats.events",
     "pair.start",
     "pair.poll",
     "pair.cancel",

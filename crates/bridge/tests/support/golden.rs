@@ -245,7 +245,9 @@ fn mask_runs(text: &str, prefix: &str, is: impl Fn(char) -> bool, placeholder: &
             .map(char::len_utf8)
             .sum::<usize>();
         if run == 0 {
-            break;
+            // A null or a string under this key: keep looking, since the same key later in the
+            // body may still carry the clock.
+            continue;
         }
         out.push_str(placeholder);
         rest = &rest[run..];

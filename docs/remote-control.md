@@ -845,6 +845,41 @@ room never pushes an author their own words back, and every stream here IS the a
 `POST /v1/rooms/host/messages` with `{"text":"the gate is green","kind":"decision"}` answers
 `201 {"seq":413}`.
 
+## The seats
+
+The seats are what a chat's seat pane draws: every seat the coordinator knows across the boxes it
+is linked to, each one's board, and the operator's DM thread with it. The list and the thread come
+from the coordinator's operator seat, the same connection the rooms routes use; the boards come
+from this box's store, where the daemon and the Claude Code bridge write them. A seat on another
+box has no board here and its `open_rows` is `null` rather than an empty board it never read.
+
+| route | what it answers |
+|---|---|
+| `GET /v1/seats?all=1` | `{"seats":[…]}`: every seat the coordinator knows, each `{"id","name","kind","box","live","who","open_rows","last_activity_ms"}` - the stable seat id, the printed `name@box` handle, `cc-seat` or `session`, the box it is on, whether the coordinator holds its connection, its `who` line, its open board rows (`null` off this box) and when it was last active. `?all=1` adds the local store's subagent sessions (`"subagent": true`, the parent named in `who`), which the coordinator's `who` never lists. |
+| `GET /v1/seats/{id}/todos?all=1` | `{"seat","rows"}`: that seat's board as the MCP `todos` tool shows it - every row with its `status`, `by`, `when` and `needs`. Finished and struck-off rows are left out unless `?all=1`. |
+| `GET /v1/seats/{id}/messages?since=&last=` | `{"messages":[…],"last_seq"}`: the operator's DM thread with that seat, both directions, in the room's own message shape. Reading moves no cursor. |
+| `POST /v1/seats/{id}/messages` | `{"text"}` in, `201 {"seq"}` out: one DM said **as the operator** to that seat, over the same connection the rooms route uses. |
+| `GET /v1/seats/events` | an SSE stream: `event: message` for a DM the operator sends or a seat says to the operator (the room's DM row), `event: board` for a board that moved (`{"seat","rows"}`, the seat's open rows), and a keepalive comment every 15 s. The boards are read from the store once a second, because a bridge's board never reaches the coordinator. |
+
+`{id}` is the seat's stable id (`lab1x1/s-…`, `lab2x1/cc-…`), its principal, or its printed
+`name@box` handle; a `/` in the id is the seat's own and is percent-encoded or not.
+
+An id no seat answers to is `404` `no_seat`, naming the list that would have shown it. A seat on
+another box whose board this store does not hold is `404` `no_board`, naming the box. A dark
+coordinator is `503` `room_unreachable`, as on the rooms routes, and every seat route is the
+owner's alone (`403` `not_owner`).
+
+```json
+{"seats":[{"id":"lab2x1/cc-2e4a9c1b","name":"cc@lab2x1","kind":"cc-seat","box":"lab2x1",
+"live":true,"who":"cc@lab2x1 · building the parser","open_rows":[{"content":"review the
+routes","status":"pending","by":"operator","when":null,"needs":[]}],
+"last_activity_ms":null}]}
+```
+
+`GET /v1/seats/lab2x1/cc-2e4a9c1b/todos` answers `{"seat":"lab2x1/cc-2e4a9c1b","rows":[…]}`,
+and `POST /v1/seats/lab2x1/cc-2e4a9c1b/messages` with `{"text":"the gate is green"}` answers
+`201 {"seq":413}`.
+
 ## The record
 
 A completion is an ephemeral head attached over the head protocol (`Attach`, `Prompt`,
@@ -932,6 +967,13 @@ its buttons. The next message in the chat answers the card through the ordinary 
   room is `404` and a coordinator nobody can reach is `503`, never an empty list; the `events`
   stream delivers a session's line and the operator's own posted one; every room route is `403
   not_owner` to a token without the `owner` marker.
+- the seats routes against the same coordinator: `GET /v1/seats` lists a session seat and a Claude
+  Code seat with their printed handles, kinds, liveness and open rows, and `?all=1` adds a stored
+  subagent with its parent named; `GET …/todos` reads the seat's board (finished rows only with
+  `?all=1`); `POST …/messages` reaches the seat's channel and the seat's own DM back is in the
+  same thread; `GET /v1/seats/events` carries the DM and a board that moved; every seat route is
+  `403 not_owner`, an unknown seat `404 no_seat`, a seat whose board is on another box `404
+  no_board`, and a dark coordinator `503 room_unreachable`.
 - `crates/bridge/src/head_api/rooms.rs` unit tests: the `kind` word list and the refusal that
   names what fits, and which room refusal is a 404, which a 400 and which a 503.
 - `crates/bridge/src/head_api/notices.rs` unit tests: the sentence each trouble and each limit

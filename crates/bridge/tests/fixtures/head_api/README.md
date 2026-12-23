@@ -98,6 +98,19 @@ Rules the set pins:
   sentence; a room no derivation would have written is `404` `unknown_chat_room`, a word `kind` does
   not name is `400` `invalid_kind`, and no coordinator at the socket is `503` `room_unreachable`.
   Reading moves no cursor: the room's `unread` does not fall because a chat looked.
+- The seats are the owner's alone too, and answer for the coordinator's whole roster: `GET /v1/seats`
+  lists `{"seats":[…]}` with each row `{"id","name","kind","box","live","who","open_rows",
+  "last_activity_ms"}` - the stable seat id, the printed `name@box` handle, `cc-seat` or `session`,
+  the box, whether the coordinator holds its connection, the `who` line, the open board rows (`null`
+  for a seat on another box) and when it was last active. `?all=1` adds the local store's subagent
+  sessions (`"subagent": true`, the parent named in `who`). `GET /v1/seats/{id}/todos` answers
+  `{"seat","rows"}` from this store's board for that seat, finished rows only with `?all=1`;
+  `GET /v1/seats/{id}/messages` is the operator's DM thread with that seat, `POST` says one as the
+  operator; `GET /v1/seats/events` is an SSE stream of `message` (a DM) and `board` (a board that
+  moved, polled every second). An id no seat answers to is `404` `no_seat`, a seat whose board is on
+  another box `404` `no_board`, a dark coordinator `503` `room_unreachable`. The test coordinator
+  pins its seat host to `lab2x1` and writes the same name into the data dir's `seat-host`, so a seat
+  id in a golden is the same string on every box.
 - `GET /v1/sessions/{model}/children` and
   `GET /v1/sessions/{model}/children/{child}/transcript` are owner-only like those lists, and read
   a session's subagents the way the TUI's subagent pane folds them - the same `is_child_of` rule
@@ -289,6 +302,9 @@ Rules the set pins:
 | `rooms-post-201.json` | `POST /v1/rooms/host/messages` with `{"text":…, "kind":"fyi"}`: the `seq` the room gave the line, whose author and kind are `operator`. |
 | `rooms-post-400-too-long.json` | the same route with a line over the room's 4000-byte cap: the room's own `chat_too_long` refusal and sentence, and nothing was said. |
 | `rooms-read-404.json` | `GET /v1/rooms/nowhere/messages`: the room's own `unknown_chat_room` refusal. |
+| `seats-list.json` | `GET /v1/seats` for an owner with a session seat and a Claude Code seat connected, each holding an open board row: both rows with their printed handles, kinds, liveness and open rows. |
+| `seats-todos.json` | `GET /v1/seats/{id}/todos` for a cc seat whose board holds one open row and one finished row: the open row only, with its status, author and waits. |
+| `seats-messages.json` | `GET /v1/seats/{id}/messages?since=0` after one DM from the chat and one the seat said back: the two lines of that thread, oldest first, and `last_seq`. |
 | `history-turn.json` | `GET /v1/sessions/{model}/history` after one turn with a question answered mid-way: prompt, tool row, settled card, reply - the four items those eight rows hold, oldest first, `before` null. The tool row's fence is the one the completion of that turn streamed. |
 | `history-page.json` | the same with `?limit=3` over ten rows: the three newest, `before` 7, `total` 10. |
 | `history-403-not-owner.json` | the same GET with a valid token not marked `owner`. |
