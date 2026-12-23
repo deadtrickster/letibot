@@ -1509,6 +1509,7 @@ mod pictures;
 mod plugin_pane;
 mod plugin_trust;
 mod price;
+mod priority_mark;
 mod queue;
 mod queue_fuel;
 mod queue_plugin;
