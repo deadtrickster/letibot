@@ -2642,10 +2642,26 @@ pub fn parked_on_the_operator(
 /// to move. It names no act, because the answer is the person's and it wakes the session itself.
 fn parked_said(question: &str) -> String {
     format!(
-        "[todo check] parked: waiting on the operator's answer to \"{}\" — every row left waits on \
+        "{PARKED_SAID} waiting on the operator's answer to \"{}\" — every row left waits on \
          it, so there is nothing to start and nothing here to unblock.",
         question.trim()
     )
+}
+
+/// The prefix of the check's line for a plan PARKED on a person's answer, and of the one for an
+/// all-waiting plan being RE-asked. The prefix is the sentence's identity: a door that would wake
+/// the model reads it and needs no flag carried beside the text (R742).
+pub const PARKED_SAID: &str = "[todo check] parked:";
+pub const WAITING_SAID: &str = "[todo check] waiting:";
+
+/// Whether this check says something but names NO act the model can take: the PARKED line and the
+/// WAITING re-ask. Both are said for the record and open no turn - a session woken to read either
+/// one spends its whole prompt on a sentence that tells it to wait, and the answer or the ending
+/// that wakes it arrives on its own. [`nothing_can_start`] is NOT one of them: it names an act on
+/// the board. Nor is a check that names a row.
+pub fn check_names_no_act(text: &str) -> bool {
+    let body = text.trim_start();
+    body.starts_with(PARKED_SAID) || body.starts_with(WAITING_SAID)
 }
 
 /// Is everything that is blocked waiting, in the end, on something no pass of this check can move?
@@ -2798,7 +2814,7 @@ fn reask_said(
         )
     }));
     format!(
-        "[todo check] waiting: every row left waits on something that cannot be moved from here, so \
+        "{WAITING_SAID} every row left waits on something that cannot be moved from here, so \
          there is nothing to start and nothing is wrong with the plan. Asked once per window, never \
          once per pass:\n{}",
         lines.join("\n")

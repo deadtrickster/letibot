@@ -2,6 +2,7 @@
 //! and the nudge it delivers as a turn of its own.
 use super::*;
 use letibot_plugin::notice::Facts;
+use letibot_tools::builtins::todo::check_names_no_act;
 use letibot_tools::exec::procs;
 use std::time::Duration;
 
@@ -435,6 +436,14 @@ impl Harness {
         self.nag_next
     }
 
+    /// Take the fact that the last plan-check was SAID FOR THE RECORD (R742): it named no act, so
+    /// `nag_turn` published the line and opened no turn. Whoever holds the clock records that
+    /// delivery as said here, because the shared tail - which would have done it - never ran.
+    /// Taken rather than read, so one check cannot be said for two.
+    pub fn take_nag_for_the_record(&mut self) -> bool {
+        std::mem::take(&mut self.nag_for_the_record)
+    }
+
     /// What the idle clock counts a delivered check AS: the plan's sentence read the way the clock's arming reads it,
     /// so the same notice again means the same plan and not the same wording. Recording the wording would make every
     /// check after the second come due at the base window, the metronome the ladder exists to prevent.
@@ -557,7 +566,6 @@ impl Harness {
         // The interval the layer asked for, for the clock's owner to clamp and arm - recorded even
         // when the notice below is dropped, since the layer asked for it either way.
         self.nag_next = next;
-        self.meter_nag(names.first().map(String::as_str));
         // The plan-check goes through the one notice door like every other model-facing sentence:
         // a layer may reword it, and may drop it, since it is the harness's own reminder and not a
         // fact somebody is owed. Dropped, no turn is opened.
@@ -570,6 +578,30 @@ impl Harness {
         // A plan-check is a turn the model takes anyway, so it carries the held batch, which is
         // what reaches a session that has a plan and nobody typing.
         let riding = self.batch_riding_in();
+        // R742: two checks say something and name NOTHING for the model to do - the plan is PARKED
+        // on a person's answer, or every row waits on a wait that reports its own ending and this is
+        // its re-ask. Either one is a whole prompt spent to read "keep waiting": on a 900k-token
+        // session whose provider cache had lapsed, a 900k-token prefill for a sentence that moves no
+        // row (the `arangodb` session of 2026-12-24: 24 such turns in two days, 21.7M of its 52M
+        // input tokens uncached). The line is said for the record instead - a warning, which is
+        // never a row of the conversation - and this door's owner records it as said, so the parked
+        // plan is not asked again and the re-ask moves to its next window. What ends the wait wakes
+        // the session by itself. Two things still spend the turn: a batch waiting to ride in (the
+        // model gets real content, not only "keep waiting"), and a stale-prompt sentence the check
+        // owes - that sentence is a fact the model has not heard. The test is on the WORDS, after
+        // the layer has had them, so a layer that turns either line into an act gets its turn.
+        if riding.is_none() && self.stale_untold().is_none() && check_names_no_act(&text) {
+            self.nag_for_the_record = true;
+            self.meter_nag_quiet();
+            self.hub.warn(
+                "todo_check_quiet",
+                text.strip_prefix("[todo check] ")
+                    .unwrap_or(&text)
+                    .to_string(),
+            );
+            return Ok(None);
+        }
+        self.meter_nag(names.first().map(String::as_str));
         if let Some(now) = &riding {
             let batch = now.text();
             if !batch.is_empty() {

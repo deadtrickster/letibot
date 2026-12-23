@@ -718,6 +718,94 @@ fn a_wait_naming_no_row_is_a_wait_and_not_a_plan_to_fix() {
     );
 }
 
+/// R742: which checks say something the model can ACT on. The two that name no act - PARKED on the
+/// operator's answer, and the WAITING re-ask of a wait that reports its own ending - are said for
+/// the record and open no turn; a free head and "nothing can start" both name a move on the board,
+/// and their turn runs. The one predicate both doors read is pinned here, where the sentences are.
+#[test]
+fn only_the_parked_line_and_the_re_ask_name_no_act() {
+    let none = ChildSessions::none();
+    let jobs = no_jobs();
+
+    // A plan parked on a question the operator has not answered.
+    let parked = vec![TodoItem {
+        needs: vec![TodoNeed::Operator {
+            question: "which branch?".into(),
+            options: Vec::new(),
+        }],
+        ..item("land the branch", TodoStatus::Pending)
+    }];
+    let said = unfinished_plan(&parked, &parked, &none, &jobs).expect("parked, said once");
+    assert!(said.starts_with(PARKED_SAID), "{said}");
+    assert!(
+        check_names_no_act(&said),
+        "the answer is the person's and it wakes the session itself"
+    );
+
+    // An all-waiting plan past an `external` wait's window: the re-ask.
+    let t0 = 1_700_000_000_000_u64;
+    let waiting = vec![TodoItem {
+        needs: vec![TodoNeed::External {
+            what: "the fork's CI".into(),
+            since_ms: Some(t0),
+        }],
+        ..item("ship it once CI is green", TodoStatus::InProgress)
+    }];
+    let past = RunningJobs::none().at(t0 + 3 * 3_600_000);
+    let said = unfinished_plan(&waiting, &waiting, &none, &past).expect("the wait is re-asked");
+    assert!(said.starts_with(WAITING_SAID), "{said}");
+    assert!(
+        check_names_no_act(&said),
+        "the re-ask asks whether something outside ended; it names no row to do"
+    );
+
+    // A free head names a row: the turn runs.
+    let free = vec![item("land the branch", TodoStatus::Pending)];
+    let said = unfinished_plan(&free, &free, &none, &jobs).expect("one free head");
+    assert!(
+        !check_names_no_act(&said),
+        "a row is named to start: {said}"
+    );
+
+    // And the "nothing can start" sentence names the act of unblocking it (R671): the turn runs.
+    let blocked = vec![
+        needs(
+            "write the answer up",
+            TodoStatus::Pending,
+            &["collect the child's work"],
+        ),
+        TodoItem {
+            needs: vec![TodoNeed::Child {
+                id: "s-pkg".to_string(),
+            }],
+            ..item("collect the child's work", TodoStatus::InProgress)
+        },
+    ];
+    // A child gone quiet past its room to breathe: the plan is not all waits, so it is a plan to fix.
+    let stuck = ChildSessions::none().running("s-pkg", child(45 * 60, Some(45 * 60), true));
+    let said = unfinished_plan(&blocked, &blocked, &stuck, &jobs).expect("a plan to fix, said");
+    assert!(
+        !check_names_no_act(&said),
+        "a plan to fix names what to fix: {said}"
+    );
+
+    // And the sentence for a plan whose ready set is EMPTY names the act of unblocking a row (R671):
+    // going quiet there would read as "nothing to do", the one wrong reading.
+    let cycle = vec![
+        needs("deploy", TodoStatus::Pending, &["run the tests"]),
+        needs("run the tests", TodoStatus::Pending, &["deploy"]),
+    ];
+    let said = unfinished_plan(&cycle, &cycle, &none, &jobs).expect("nothing can start, said");
+    assert!(
+        said.contains("NOTHING can start"),
+        "the premise: the head-of-line sentence: {said}"
+    );
+    assert!(
+        !check_names_no_act(&said),
+        "an empty ready set names what to unblock: {said}"
+    );
+}
+
 /// The first bullet of a check: the row it names first, with whose it is.
 fn first_bullet(text: &str) -> Option<&str> {
     text.lines().find_map(|l| l.strip_prefix("  - "))

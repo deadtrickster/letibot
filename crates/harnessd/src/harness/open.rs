@@ -4922,6 +4922,7 @@ impl Harness {
             nag_clock: Default::default(),
             operator_added_at: None,
             nag_next: None,
+            nag_for_the_record: false,
             stale_told: None,
             monitor_told: Default::default(),
             auto_reseat_refused: None,

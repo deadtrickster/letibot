@@ -224,6 +224,20 @@ impl TurnMeter {
             .emit();
     }
 
+    /// A plan check that named no act was said FOR THE RECORD and opened no turn (R742). The same
+    /// kind as [`Self::nag`] with a different outcome, so "how many checks, how many of them
+    /// without a model" is one query and a quiet check is never counted as a sent one.
+    pub fn nag_quiet(&mut self, session: &str) {
+        if !letibot_metrics::enabled() {
+            return;
+        }
+        Event::new(kind::NAG)
+            .session(session)
+            .name("plan-check")
+            .outcome("quiet")
+            .emit();
+    }
+
     /// One model endpoint's outage, once its ladder is over - `Harness::settle_outage`. The record a
     /// recovered retry would have been, as a number: the line that counted it is withdrawn, so this
     /// row and `turn.end`'s `retries` are where the ladder is answerable at all. `outcome` is the

@@ -13,7 +13,8 @@ use letibot_tokencore::store::{Store, TodoItem, TodoNeed, TodoStatus};
 use letibot_tools::builtins::jobs::{Found, JobLookup, JobTable, SeatTasks, TASK_ID_SHAPE};
 use letibot_tools::builtins::todo::{
     Board, Boards, ChildSessions, ChildTodos, RunningChild, RunningJobs, TodoBoard, TodoNagClock,
-    TodoWriteTool, board_of, resolved_waits_note, the_plan_as_checked, unfinished_plan, wait_ended,
+    TodoWriteTool, board_of, check_names_no_act, resolved_waits_note, the_plan_as_checked,
+    unfinished_plan, wait_ended,
 };
 use letibot_tools::exec::procs;
 use letibot_tools::runtime::Invocation;
@@ -778,12 +779,11 @@ fn a_pass_holding(
     // still counts as said, or it would come back at every pass. Recorded by the PLAN, so that the
     // packages' jobs coming and going are not twenty reasons to ask one plan again.
     clock.said_plan(&askable, notice.clone(), now);
-    // A plan parked on the operator wakes nobody: the answer is the person's, and a seat woken to
-    // be told so spends a turn on it. Recorded above, so it is not asked again either.
-    if notice
-        .as_deref()
-        .is_some_and(|n| n.starts_with("[todo check] parked:"))
-    {
+    // A check that names no act wakes nobody, and the seat's model spends a whole prompt reading it:
+    // the PARKED line waits on the person's answer, and the WAITING re-ask asks whether a wait that
+    // reports its own ending has ended. The daemon's door reads the same predicate (R742), so the two
+    // doors cannot disagree about who is left alone. Recorded above, so it is not asked again either.
+    if notice.as_deref().is_some_and(check_names_no_act) {
         return Some(None);
     }
     Some(notice)
@@ -1301,6 +1301,54 @@ mod tests {
             .is_some(),
             "a plan that moved is asked about"
         );
+    }
+
+    /// The other check that names no act, R742: a plan whose only row waits on something outside
+    /// letibot, asked about again once its quiet window closes. The seat's model cannot answer that
+    /// from a cold turn, and spends its whole prompt reading the question.
+    #[test]
+    fn a_seat_asking_again_for_an_outside_wait_is_left_alone_too() {
+        let window = Duration::from_millis(50);
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| u64::try_from(d.as_millis()).unwrap_or(0))
+            .unwrap_or(0);
+        let mut waiting = row(
+            "ship it once the fork's CI is green",
+            TodoStatus::InProgress,
+        );
+        waiting.needs = vec![TodoNeed::External {
+            what: "the fork's CI".into(),
+            // A hundred ms short of the two-hour quiet window: the clock arms the re-ask at its end
+            // plus a second of drift, so a pass at two seconds is that re-ask (R453's schedule).
+            since_ms: Some(now_ms - (2 * 3_600_000 - 100)),
+        }];
+        let mut clock = TodoNagClock::with_window(window).keyed_by_plan();
+        let t0 = Instant::now();
+        assert_eq!(
+            a_pass(
+                &mut clock,
+                &[waiting.clone()],
+                &ChildSessions::none(),
+                &RunningJobs::none(),
+                true,
+                t0,
+                t0 + window,
+            ),
+            None,
+            "the premise: the re-ask is not due while its window holds"
+        );
+        let said = a_pass(
+            &mut clock,
+            &[waiting],
+            &ChildSessions::none(),
+            &RunningJobs::none(),
+            true,
+            t0,
+            t0 + Duration::from_secs(2),
+        )
+        .expect("the re-ask is due");
+        assert_eq!(said, None, "a re-asked wait wakes nobody: {said:?}");
     }
 
     /// A plan parked on the operator wakes the seat with nothing, and is never called

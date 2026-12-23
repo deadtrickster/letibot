@@ -406,6 +406,10 @@ pub struct Harness {
     /// The interval a `nag_` layer asked for. `Sessions` clamps it to the config's bounds and arms
     /// the clock with it - the bounds are the clock's, and the clock lives there.
     nag_next: Option<Duration>,
+    /// R742: the last plan-check was SAID FOR THE RECORD - it named no act, so `nag_turn` published
+    /// the line and ran no turn. Whoever holds the clock takes this to record the delivery it would
+    /// have recorded, since the shared tail never ran. Taken, so one check is not said twice.
+    nag_for_the_record: bool,
     /// The stale-prompt sentence the model has already been told, so it is told ONCE. The decision is
     /// the person's and it stares at them from their own head. Compared by text, so a different
     /// sentence is told again, and cleared by the fork that re-seats.
@@ -2742,6 +2746,13 @@ impl Harness {
         let operators = named.is_some_and(|r| self.row_is_operators(r));
         let session = self.cfg.session_id.clone();
         self.meter.nag(&session, named, status, operators);
+    }
+
+    /// The plan check that opened no turn (R742): the same instrument, the other outcome, so a
+    /// quiet check is counted and is never read as a round that was sent.
+    fn meter_nag_quiet(&mut self) {
+        let session = self.cfg.session_id.clone();
+        self.meter.nag_quiet(&session);
     }
 
     /// `causes` in the order `wake` gathers them: queue, monitor, result, due row.

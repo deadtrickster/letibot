@@ -4179,13 +4179,27 @@ impl<'a> Sessions<'a> {
             };
             // The shared tail arms the sweep and the wake, records the notice as said and
             // re-arms the clock.
-            match self.turn(&session_id, Door::Nag(notice), |h| h.nag_turn()) {
+            match self.turn(&session_id, Door::Nag(notice.clone()), |h| h.nag_turn()) {
                 Some(Ok(_)) => ran += 1,
                 Some(Err(e)) => eprintln!("  {session_id} · todo check -> {e}"),
                 // The layer held the check back, or said nothing after all. The deadline was spent
                 // by `due_now`, so this door owes the clock an arming - at the interval the layer
                 // asked for, clamped, or at the clock's own from the plan as it stands.
-                None => self.arm_a_quiet_nag(&session_id),
+                None => {
+                    // R742: a check that named no act was SAID FOR THE RECORD - the line reached
+                    // the head and the log and no turn ran. The tail records a delivery, and there
+                    // was no tail, so it is recorded here: without it the parked plan is read as
+                    // news at every window and the re-ask ladder never moves to its next one.
+                    if self
+                        .open
+                        .get_mut(&session_id)
+                        .is_some_and(Harness::take_nag_for_the_record)
+                        && let Some(clock) = self.nags.get_mut(&session_id)
+                    {
+                        clock.said(notice, Instant::now());
+                    }
+                    self.arm_a_quiet_nag(&session_id);
+                }
             }
         }
         ran

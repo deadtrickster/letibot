@@ -1863,8 +1863,17 @@ pub(crate) fn serve_child_with(
                 // The clock's own numbers, written before the turn, so a `nag_` layer decides on
                 // the same facts this child's clock does.
                 sub.nag_readings(turns.nag.readings(std::time::Instant::now()));
-                if later_turn(sub, turns, Door::Nag(notice), |h| h.nag_turn()).is_none() {
-                    turns.rearm(sub, false);
+                if later_turn(sub, turns, Door::Nag(notice.clone()), |h| h.nag_turn()).is_none() {
+                    // R742: the check may have been SAID FOR THE RECORD - it named no act, so no turn
+                    // ran and the tail that records a delivery never did. The clock still has to learn
+                    // it was said, or a parked plan comes due again and a re-asked wait stays in its
+                    // window: `said` here, then the re-arm the tail would have done - on the delivery,
+                    // which is what `turned` means to `rearm` from this door.
+                    let for_the_record = sub.take_nag_for_the_record();
+                    if for_the_record {
+                        turns.nag.said(notice, std::time::Instant::now());
+                    }
+                    turns.rearm(sub, for_the_record);
                     // A check the layer held back still owes the clock an arming - at the interval
                     // it asked for, clamped to the config's bounds.
                     if let Some(next) = sub.nag_next() {

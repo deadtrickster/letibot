@@ -109,6 +109,9 @@ v41 gains the table at its next open, empty.
   the operator's answer to "<question>"`, once and not again on the ladder, and never
   `NOTHING can start`. The answer is what wakes the seat. A plan with a row that can start, or one
   waiting on a job, a child, a peer or another board, is not parked and keeps the check it had.
+   Neither a parked line nor a `waiting:` re-ask is pushed in as a prompt at all, in a seat or a
+   session: `check_names_no_act` reads the two prefixes and the daemon says the line as a
+   `todo_check_quiet` warning instead of spending a turn on a sentence with no act in it (R742).
 - **`row` / `monitor` / `room`** - unchanged and free: the board is the same type, so an edge between
   its own rows resolves as it does in a session, and the check already honours a `Room` edge
   (`crates/tools/src/builtins/todo.rs:1014`). Nothing writes one for a seat yet: answer waits
