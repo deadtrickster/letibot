@@ -155,6 +155,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::head::SlashSaid;
 use crate::tools::{CHAT_HEAD_VERBS, CHAT_VERBS};
+use letibot_sessionlog::activity::Activity;
 use letibot_sessionlog::client::{HeadClient, Inbound, pump};
 use letibot_sessionlog::event::{
     Decider, DecisionOption, Envelope, OptionKind, SessionEvent, SubagentAsk, TodoBy, TodoEntry,
@@ -171,8 +172,10 @@ use letibot_sessionlog::view::{
     CallState, OpenDecision, OpenSecretAsk, Snapshot, SnapshotItem, TurnState,
 };
 use letibot_tokencore::store::{RowJson, StoreError, StoredSession};
-use letibot_transcript::{ToolCall, ToolEditExcerpt, ToolOutcome, TranscriptItem, UserPart};
-use notices::{Notice, notice_block, notice_of};
+use letibot_transcript::{
+    Speaker, ToolCall, ToolEditExcerpt, ToolOutcome, TranscriptItem, UserPart,
+};
+use notices::{Notice, no_reply_notice, notice_block, notice_of};
 use serde_json::{Value, json};
 
 /// The most bytes one completion body may be. LibreChat resends the whole history on every
@@ -975,6 +978,8 @@ struct Live {
     /// R697: the session's seq at the attach. An event at or below it is the log replayed to a new
     /// head, never an answer to a frame this head sent.
     baseline: u64,
+    /// What the daemon last said the session is waiting on, for the deadline notice (R719).
+    activity: Activity,
     detached: bool,
 }
 
@@ -1162,7 +1167,7 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
         ));
     };
     let baseline = snapshot.as_ref().map(|s| s.seq).unwrap_or(0);
-    let (open, secrets, turn_in_flight, running) = match &snapshot {
+    let (open, secrets, turn_in_flight, running, activity) = match &snapshot {
         Some(s) => (
             s.open_decisions.clone(),
             s.open_secrets.clone(),
@@ -1171,8 +1176,9 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
                 .as_ref()
                 .filter(|t| t.state.is_running())
                 .map(|t| t.turn_id.clone()),
+            s.activity.clone(),
         ),
-        None => (Vec::new(), Vec::new(), false, None),
+        None => (Vec::new(), Vec::new(), false, None, Activity::Quiet),
     };
     let (tx, rx) = mpsc::channel();
     std::thread::Builder::new()
@@ -1190,6 +1196,7 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
         proto: protocol_version,
         head_id,
         baseline,
+        activity,
         detached: false,
     })
 }
@@ -5924,14 +5931,20 @@ fn run_completion(
                  this head detached without interrupting it"
                     .to_string(),
             )),
-            FollowEnd::NoFirstToken(patience) => Err((
-                emitter,
-                format!(
-                    "no answer within {}s (the first-token deadline); the session still has the \
-                     message - this head detached without interrupting it",
-                    patience.as_secs()
-                ),
-            )),
+            FollowEnd::NoReply {
+                patience,
+                taken,
+                activity,
+            } => {
+                // R719: the deadline ends the completion with the notice in its text, not a 502
+                // an empty chat bubble hides and a client retries.
+                let notice = no_reply_notice(patience, taken, &activity);
+                let _ = emit_notice(
+                    &mut emitter,
+                    &notice_block(&notice, patience.as_millis() as u64),
+                );
+                Ok(emitter.conclude("stop"))
+            }
         }
     };
     live.detach();
@@ -7507,25 +7520,53 @@ enum FollowEnd {
     Card,
     Failed(String),
     Timeout,
-    /// R683: no first token (or the prompt's own row) before the first-token deadline.
-    NoFirstToken(Duration),
+    /// R683/R719: no reply before the first-token deadline. `taken` is false when the prompt's own
+    /// row was never seen - the turn it asked for did not start; `activity` is what the session
+    /// last said it waits on.
+    NoReply {
+        patience: Duration,
+        taken: bool,
+        activity: Activity,
+    },
     ClientGone,
 }
 
-fn user_text(item: &TranscriptItem) -> Option<(String, bool)> {
-    match item {
-        TranscriptItem::User { parts, speaker } => Some((
-            parts
-                .iter()
-                .filter_map(|p| match p {
-                    UserPart::Text { text } => Some(text.as_str()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-            speaker.is_operator(),
-        )),
-        _ => None,
+/// The words a `User` row carries: its text parts joined, which is what the daemon stored.
+fn row_said(item: &TranscriptItem) -> Option<String> {
+    let TranscriptItem::User { parts, .. } = item else {
+        return None;
+    };
+    Some(
+        parts
+            .iter()
+            .filter_map(|p| match p {
+                UserPart::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
+}
+
+/// R719: whether this row is the prompt this stream sent. The daemon records a person's words as
+/// typed and a peer's under the sender's handle ([`Speaker::signed`]), so the binding cannot ask
+/// for the operator's signature: a chat head an older daemon classifies as a peer records the
+/// operator's prompt as `Peer`, and its row carries the handle in front. A steer that coalesced
+/// with the operator's prompt before it is one row with both lines.
+fn prompt_row_matches(item: &TranscriptItem, want: &str) -> bool {
+    let Some(said) = row_said(item) else {
+        return false;
+    };
+    if said.trim() == want.trim() {
+        return true;
+    }
+    let TranscriptItem::User { speaker, .. } = item else {
+        return false;
+    };
+    match speaker {
+        Speaker::Peer { from } => Speaker::signed(from, want).trim() == said.trim(),
+        Speaker::Operator => said.lines().any(|line| line.trim() == want.trim()),
+        Speaker::Agent => false,
     }
 }
 
@@ -7730,9 +7771,9 @@ fn follow_turn(
     wait: Option<(String, String)>,
 ) -> FollowEnd {
     let deadline = Instant::now() + TURN_PATIENCE;
-    // R683: the first-token deadline. A model endpoint that is down or stuck may not hold this
-    // stream open for the whole half hour; before the first token (or the prompt's own row) the
-    // stream ends with an error instead.
+    // R683/R719: the first-token deadline. A model endpoint that is down or stuck, or a prompt
+    // still queued behind a card, may not hold this stream open for the whole half hour: before
+    // the first token (or the prompt's own row) the stream ends with a notice saying what held it.
     let first_token_at = Instant::now() + server.first_token;
     let mut spoke = false;
     let mut taken = wait.is_none();
@@ -7760,7 +7801,11 @@ fn follow_turn(
             } else if spoke {
                 FollowEnd::Timeout
             } else {
-                FollowEnd::NoFirstToken(server.first_token)
+                FollowEnd::NoReply {
+                    patience: server.first_token,
+                    taken,
+                    activity: live.activity.clone(),
+                }
             };
         }
         let inbound = match live.rx.recv_timeout(left.min(HEARTBEAT)) {
@@ -7786,6 +7831,9 @@ fn follow_turn(
                     rendered: 1,
                     filtered: 0,
                 });
+                if let SessionEvent::ActivityChanged { activity } = &event {
+                    live.activity = activity.clone();
+                }
                 // A provider trouble rides the stream as one `letibot-notice` line and never ends
                 // it: a chat has no status line, and the notice is said to the person reading the
                 // message, never into the model's context. The turn goes on underneath it.
@@ -7818,15 +7866,11 @@ fn follow_turn(
                     _ => None,
                 };
                 if !taken {
-                    // R683: the turn failed before this prompt's own row was appended. Said now,
-                    // not swallowed while the stream waits for a row that is never coming.
-                    if let SessionEvent::TurnFailed { error, .. } = &event {
-                        return FollowEnd::Failed(error.clone());
-                    }
+                    // R719: the row is matched by the words this stream sent, whatever speaker the
+                    // daemon recorded - a chat head an older daemon classifies as a peer signs it.
+                    // A failed turn before our row is the turn we are queued behind, not ours.
                     if let (Some(want), Some(row)) = (&wait_text, row)
-                        && let Some((said, operator)) = user_text(row)
-                        && operator
-                        && said.trim() == want.trim()
+                        && prompt_row_matches(row, want)
                     {
                         taken = true;
                     }
@@ -9384,5 +9428,41 @@ mod tests {
         assert_eq!(head_identity("librechat:dead"), "librechat:dead");
         assert_eq!(head_identity("  librechat:dead  "), "librechat:dead");
         assert_eq!(head_identity("librechat"), "librechat:librechat");
+    }
+
+    /// R719: the stream binds by the words it sent, not by the speaker the daemon recorded. A
+    /// chat head an older daemon classifies as a peer is stored under the sender's handle; a
+    /// coalesced operator steer is one row with both lines.
+    #[test]
+    fn a_completion_binds_to_its_prompt_row_whatever_the_speaker() {
+        let user = |text: &str, speaker: Speaker| TranscriptItem::User {
+            parts: vec![UserPart::Text { text: text.into() }],
+            speaker,
+        };
+        let peer = Speaker::Peer {
+            from: "librechat:librechat:dead".into(),
+        };
+        let signed = Speaker::signed("librechat:librechat:dead", "test");
+        assert_eq!(signed, "librechat:librechat:dead: test");
+        assert!(prompt_row_matches(&user(&signed, peer.clone()), "test"));
+        assert!(prompt_row_matches(&user("test", Speaker::Operator), "test"));
+        assert!(prompt_row_matches(&user("test", Speaker::Agent), "test"));
+        assert!(prompt_row_matches(
+            &user("first\nsecond", Speaker::Operator),
+            "second"
+        ));
+        assert!(!prompt_row_matches(
+            &user("another question", Speaker::Operator),
+            "test"
+        ));
+        assert!(!prompt_row_matches(&user("other: test", peer), "test"));
+        assert!(!prompt_row_matches(
+            &TranscriptItem::Assistant {
+                text: "test".into(),
+                tool_calls: vec![],
+                truncated: false,
+            },
+            "test"
+        ));
     }
 }

@@ -3418,24 +3418,42 @@ fn a_failed_turn_reaches_librechat_as_an_openai_error() {
     );
 }
 
-/// R683: a daemon whose model endpoint never answers ends the completion with an error at the
-/// first-token deadline instead of holding the stream open for half an hour.
+/// R683/R719: a daemon whose model endpoint never answers ends the completion at the first-token
+/// deadline with a `letibot-notice` in its text instead of holding the stream open for half an
+/// hour - the chat draws what happened rather than saving an empty bubble.
 #[test]
-fn a_turn_with_no_first_token_ends_at_the_deadline_with_an_error() {
+fn a_turn_with_no_first_token_ends_at_the_deadline_with_a_notice() {
     let _env = lock_env();
     let gate = Gate::new();
-    let world = World::start("nft", vec![Script::Silent(gate.clone())]);
-    let addr = start_server_patience(&world, Some(Duration::from_millis(800)));
+    // A warm-up turn first: the worker opens the session before it takes its first prompt, and a
+    // short deadline started during that open would see a prompt still on the queue.
+    let world = World::start(
+        "nft",
+        vec![Script::Text("warm-up".into()), Script::Silent(gate.clone())],
+    );
     expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, body) = chat(addr, &model, "warm up");
+    assert_eq!(status, 200, "the warm-up turn did not answer: {body}");
+    let short = start_server_patience(&world, Some(Duration::from_secs(2)));
     let started = std::time::Instant::now();
-    let (status, body) = chat(addr, &model_id(&world), "say hello");
+    let (status, body) = chat(short, &model, "say hello");
     let took = started.elapsed();
-    assert_eq!(status, 502, "a silent turn was not an error: {body}");
-    let v: Value = serde_json::from_str(&body).expect("an OpenAI error body");
-    let msg = v["error"]["message"].as_str().unwrap_or_default();
-    assert!(msg.contains("first-token deadline"), "{body}");
+    assert_eq!(status, 200, "the deadline ends the completion: {body}");
+    let content = streamed_content(&sse_chunks(&body));
+    let notice = fence_json(&content, "notice").expect("a letibot-notice fence");
+    assert_eq!(notice["code"], "completion_no_reply", "{content}");
+    assert_eq!(notice["level"], "warn", "{content}");
     assert!(
-        took >= Duration::from_millis(700),
+        notice["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("the turn started"),
+        "the turn started, so the notice says so: {content}"
+    );
+    assert!(
+        took >= Duration::from_millis(1500),
         "returned before the deadline: {took:?}"
     );
     assert!(
@@ -3617,7 +3635,7 @@ fn own_question_plain_text_is_the_next_prompt() {
     ];
     let world = World::start("ownq", script);
     expose(&world);
-    let addr = start_server_patience(&world, Some(Duration::from_millis(700)));
+    let addr = start_server(&world);
     let model = model_id(&world);
     let (status, first) = chat(addr, &model, "start a question");
     assert_eq!(status, 200, "{first}");
@@ -3636,12 +3654,20 @@ fn own_question_plain_text_is_the_next_prompt() {
         .expect("the own question card is open");
     assert!(req_id.starts_with("q-"), "an own question's id: {req_id}");
 
-    // Plain text is no answer: the card stays open and the text is queued as a prompt.
-    let (status, body) = chat(addr, &model, "hello");
+    // Plain text is no answer: the card stays open, the text is queued as a prompt, and the
+    // completion ends on its deadline with a notice naming what holds it.
+    let short = start_server_patience(&world, Some(Duration::from_secs(2)));
+    let (status, body) = chat(short, &model, "hello");
     assert_eq!(
-        status, 502,
-        "a prompt queued behind an open card waits past the first-token deadline: {body}"
+        status, 200,
+        "a prompt queued behind an open card ends with a notice at the first-token deadline: {body}"
     );
+    let content = streamed_content(&sse_chunks(&body));
+    let notice = fence_json(&content, "notice").expect("a letibot-notice fence");
+    assert_eq!(notice["code"], "completion_no_reply", "{content}");
+    let said = notice["text"].as_str().unwrap_or_default();
+    assert!(said.contains("has not started a turn"), "{said}");
+    assert!(said.contains("waiting on:"), "{said}");
     let hub = world.registry.get(&world.session).expect("the hub");
     assert!(
         hub.snapshot()
@@ -3679,7 +3705,7 @@ fn own_permission_plain_text_is_the_next_prompt() {
     ];
     let world = World::start("ownp", script);
     expose(&world);
-    let addr = start_server_patience(&world, Some(Duration::from_millis(700)));
+    let addr = start_server(&world);
     let model = model_id(&world);
     let (status, first) = chat(addr, &model, "write the file");
     assert_eq!(status, 200, "{first}");
@@ -3695,11 +3721,23 @@ fn own_permission_plain_text_is_the_next_prompt() {
         .map(|d| d.req_id.clone())
         .expect("the permission card is open");
 
-    // Not an option: delivered as a prompt (queued behind the card), never a chat reply.
-    let (status, body) = chat(addr, &model, "hello");
+    // Not an option: delivered as a prompt (queued behind the card), never a chat reply; the
+    // completion ends on its deadline with a notice saying the prompt has not started a turn.
+    let short = start_server_patience(&world, Some(Duration::from_secs(2)));
+    let (status, body) = chat(short, &model, "hello");
     assert_eq!(
-        status, 502,
-        "a prompt queued behind an open card waits past the first-token deadline: {body}"
+        status, 200,
+        "a prompt queued behind an open card ends with a notice at the first-token deadline: {body}"
+    );
+    let content = streamed_content(&sse_chunks(&body));
+    let notice = fence_json(&content, "notice").expect("a letibot-notice fence");
+    assert_eq!(notice["code"], "completion_no_reply", "{content}");
+    assert!(
+        notice["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("has not started a turn"),
+        "{content}"
     );
     assert!(
         !body.contains("waiting on a permission card"),
@@ -6177,7 +6215,8 @@ fn a_queued_prompt_waits_behind_the_turn_then_runs_as_its_own() {
 }
 
 /// A named take-back before the turn: 200 with the id, the row never reaches the model, and the
-/// completion that queued it closes on its first-token patience without an answer.
+/// completion that queued it closes on its first-token patience with a notice saying the prompt
+/// never started a turn.
 #[test]
 fn a_queued_row_taken_back_before_its_turn_never_reaches_the_model() {
     let _env = lock_env();
@@ -6222,12 +6261,18 @@ fn a_queued_row_taken_back_before_its_turn_never_reaches_the_model() {
     assert_eq!(first_status, 200);
     assert!(streamed_content(&sse_chunks(&first_body)).contains("first-turn-answer"));
     // The queued stream gets no turn and never spoke a token, so it closes on the first-token
-    // deadline: the same 502 refusal any prompt whose turn never starts gets.
+    // deadline with a notice saying the prompt has not started a turn.
     let (second_status, second_body) = read_all(second);
-    assert_eq!(second_status, 502, "{second_body}");
+    assert_eq!(second_status, 200, "{second_body}");
+    let second_content = streamed_content(&sse_chunks(&second_body));
+    let notice = fence_json(&second_content, "notice").expect("a letibot-notice fence");
+    assert_eq!(notice["code"], "completion_no_reply", "{second_content}");
     assert!(
-        second_body.contains("first-token deadline"),
-        "{second_body}"
+        notice["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("has not started a turn"),
+        "{second_content}"
     );
     assert!(
         !second_body.contains("no-script-answer"),

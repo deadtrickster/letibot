@@ -9,6 +9,7 @@
 //! The sentences are the log's: [`letibot_sessionlog::warning::limit_words`] is the one spelling
 //! the TUI draws its status row from, so the two heads say one thing about one event.
 
+use letibot_sessionlog::activity::Activity;
 use letibot_sessionlog::event::SessionEvent;
 use letibot_sessionlog::view::Warned;
 use letibot_sessionlog::warning::{limit_words, quota_sentence};
@@ -65,6 +66,35 @@ impl Notice {
 /// The block one notice is: the fence, the object, the fence, and nothing beside it.
 pub fn notice_block(notice: &Notice, since_ms: u64) -> String {
     format!("```{NOTICE_FENCE}\n{}\n```", notice.body(since_ms))
+}
+
+/// R719: the completion's own ending when the turn it asked for has not answered by the
+/// first-token deadline. `taken` is false when the prompt's own row never appeared, so the turn
+/// it asked for did not start; `activity` is what the daemon last said the session waits on, so
+/// the notice names the card, job or limit that holds it.
+pub fn no_reply_notice(patience: std::time::Duration, taken: bool, activity: &Activity) -> Notice {
+    let waited = if patience.subsec_nanos() == 0 {
+        format!("{}s", patience.as_secs())
+    } else {
+        format!("{:.1}s", patience.as_secs_f64())
+    };
+    let what = if taken {
+        "the turn started and the model has not replied"
+    } else {
+        "the prompt has not started a turn"
+    };
+    let waiting = activity.line();
+    let text = if waiting.is_empty() {
+        format!("no answer within {waited}: {what}")
+    } else {
+        format!("no answer within {waited}: {what} ({waiting})")
+    };
+    Notice {
+        level: WARN,
+        code: "completion_no_reply".into(),
+        text,
+        model: String::new(),
+    }
 }
 
 /// What a notice does to the one the chip holds. Every notice is said in the stream; only the
@@ -484,6 +514,40 @@ mod tests {
             "the caller takes the notice down on a lift"
         );
         assert!(latest_filed(&[]).is_none());
+    }
+
+    #[test]
+    fn a_deadline_notice_says_whether_the_turn_started_and_what_holds_it() {
+        use letibot_sessionlog::activity::Waiting;
+
+        let quiet = no_reply_notice(std::time::Duration::from_secs(120), false, &Activity::Quiet);
+        assert_eq!(quiet.code, "completion_no_reply");
+        assert_eq!(quiet.level, "warn");
+        assert!(
+            quiet.text.contains("has not started a turn"),
+            "{}",
+            quiet.text
+        );
+        assert!(!quiet.text.contains("waiting on"), "{}", quiet.text);
+
+        let held = Activity::of(vec![Waiting::Ask("adj-s1-0001".into())]);
+        let waiting = no_reply_notice(std::time::Duration::from_secs(120), false, &held);
+        assert!(
+            waiting.text.contains("waiting on: ask adj-s1-0001"),
+            "{}",
+            waiting.text
+        );
+
+        let started = no_reply_notice(
+            std::time::Duration::from_secs(120),
+            true,
+            &Activity::of(vec![Waiting::Turn]),
+        );
+        assert!(
+            started.text.contains("the turn started"),
+            "{}",
+            started.text
+        );
     }
 
     #[test]

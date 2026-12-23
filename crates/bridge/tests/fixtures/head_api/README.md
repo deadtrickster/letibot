@@ -109,7 +109,11 @@ Rules the set pins:
 - A provider trouble published mid-turn rides the completion as one `letibot-notice` fence, on its
   own paragraph, and never ends the stream; it never reaches the model's next read. A limit park is
   what `status` answers as `notice` until its lift takes it down, and a name the ladder skipped is
-  said once and leaves the standing trouble standing.
+  said once and leaves the standing trouble standing. A completion that gets no reply before its
+  first-token deadline ends with one `letibot-notice` fence of its own (`code: completion_no_reply`)
+  instead of a 502: the text says whether the turn started and what `status` says holds the
+  session. The stream binds to the turn its prompt started or joined by the words it sent, whatever
+  speaker the daemon recorded - a chat head an older daemon classifies as a peer signs the row.
 - A tool fence (`version: 2`) is a PREVIEW: `args` is the object the model sent while its whole raw
   text is JSON and fits 2000 characters, and that text bounded as a string when it does not (a cut
   call is never half an object), with `args_bytes` and `args_truncated` saying what it weighed and
@@ -138,7 +142,8 @@ Rules the set pins:
   characters. A row whose turn started is not in the list. `DELETE /v1/sessions/{model}/queue/{id}`
   takes that row back: `200 {"withdrawn":"<id>"}` while it waits, `404` `not_queued` when its turn
   started, it was taken back, or it was never queued here. A withdrawn row never reaches the
-  model; the completion that queued it closes on its first-token patience without an answer.
+  model; the completion that queued it closes on its first-token patience with a `letibot-notice`
+  saying the prompt has not started a turn.
 - A chat that opens a session it did not start replays it from `GET /v1/sessions/{model}/history`
   (P13): exactly `{"items": […], "before": <cursor|null>, "total": <rows>}`, the newest rows and the
   items inside a page oldest first. An item is `{"seq", "role", "text", "ts", "turn_id"}` with `role`
