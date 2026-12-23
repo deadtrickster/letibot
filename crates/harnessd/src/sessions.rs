@@ -2020,11 +2020,17 @@ impl<'a> Sessions<'a> {
                 when,
                 subagents,
             } => {
-                let Some(h) = self.open.get_mut(session_id) else {
-                    return SlashReply {
-                        lines: vec![format!("session {session_id} is not open")],
-                        ok: false,
-                    };
+                // Open the session if nothing has, the way a prompt does:
+                // `leticode_start` queues this line ahead of the brief, and a queue that
+                // refuses its first frames while its last one runs is not a queue (R722).
+                let h = match self.harness(session_id) {
+                    Ok(h) => h,
+                    Err(e) => {
+                        return SlashReply {
+                            lines: vec![format!("session {session_id} is not open: {e}")],
+                            ok: false,
+                        };
+                    }
                 };
                 // A plain line with no turn in flight is the one switch a PERSON at a head should be
                 // asked about: the next turn's request goes to a door with nothing cached, while the
@@ -5776,8 +5782,14 @@ impl<'a> Sessions<'a> {
                         return Outcome::Failed("unknown mode".into());
                     }
                 };
-                let Some(harness) = self.open.get_mut(session_id) else {
-                    return Outcome::Failed(format!("session {session_id} is not open"));
+                // The point is a field of a harness, so this opens the session for it as a
+                // prompt does: the start queues this frame ahead of the brief and nothing
+                // resends a refusal (R722). `move_mode` judges `consented` as before.
+                let harness = match self.harness(session_id) {
+                    Ok(h) => h,
+                    Err(e) => {
+                        return Outcome::Failed(format!("session {session_id} is not open: {e}"));
+                    }
                 };
                 match harness.move_mode(mode, *consented) {
                     Ok(said) => {
