@@ -29,6 +29,25 @@ pub const OFFLINE_BUDGET: Duration = Duration::from_secs(60 * 60);
 /// The longest one wait for the network to come back.
 pub const OFFLINE_STEP: Duration = Duration::from_secs(30);
 
+/// R737: how long a turn keeps retrying a `hosting = "self"` door that is restarting - a refused
+/// connection, a reset before the first byte, or a `503` while it loads - before the turn ends and
+/// says so. The operator's own door answering `connection refused` for ~150 s during a planned
+/// restart ended every session on it; this is the bound that waits the restart out.
+pub const SELF_DOOR_RESTART_BUDGET: Duration = Duration::from_secs(4 * 60);
+
+/// The first wait on a restarting self door, doubling from there per attempt (R737).
+pub const SELF_DOOR_RESTART_STEP: Duration = Duration::from_secs(2);
+
+/// The longest one wait on a restarting self door, however far the doubling has run (R737).
+pub const SELF_DOOR_RESTART_CAP: Duration = Duration::from_secs(30);
+
+/// R737: the wait before the `attempts`-th retry of a restarting self door (`1` on the first):
+/// doubling from [`SELF_DOOR_RESTART_STEP`], capped at [`SELF_DOOR_RESTART_CAP`].
+pub fn self_door_backoff(attempts: u32) -> Duration {
+    let rung = 2u64 << attempts.saturating_sub(1).min(31);
+    Duration::from_secs(rung.min(SELF_DOOR_RESTART_CAP.as_secs()))
+}
+
 /// What one failure is, in the only terms a retry can use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Class {
@@ -746,6 +765,20 @@ fn span(d: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// R737: 2 s doubling, capped at 30 s per wait.
+    #[test]
+    fn the_self_door_backoff_doubles_from_two_seconds_and_caps_at_thirty() {
+        let secs = |d: Duration| d.as_secs();
+        assert_eq!(secs(self_door_backoff(1)), 2);
+        assert_eq!(secs(self_door_backoff(2)), 4);
+        assert_eq!(secs(self_door_backoff(3)), 8);
+        assert_eq!(secs(self_door_backoff(4)), 16);
+        assert_eq!(secs(self_door_backoff(5)), 30);
+        assert_eq!(secs(self_door_backoff(6)), 30);
+        assert_eq!(secs(self_door_backoff(0)), 2);
+        assert_eq!(secs(self_door_backoff(u32::MAX)), 30);
+    }
 
     fn status(code: u16) -> HttpError {
         HttpError::Status {
