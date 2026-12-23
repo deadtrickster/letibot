@@ -98,6 +98,9 @@ pub struct HeadClient {
     /// The name this head attached under, kept so a frame that has to say WHO
     /// asked can take it from the attach rather than from a caller's guess.
     identity: String,
+    /// The protocol the DAEMON speaks, read from its `Hello`. Zero until one has been read, and a
+    /// connection that has not met its daemon sends nothing a version is asked for.
+    peer_version: u32,
 }
 
 impl HeadClient {
@@ -132,14 +135,20 @@ impl HeadClient {
             other => ClientError::Wire(other),
         })?;
         match &hello {
-            ServerFrame::Hello { head_id, .. } => {
+            ServerFrame::Hello {
+                head_id,
+                protocol_version,
+                ..
+            } => {
                 let head_id = head_id.clone();
+                let peer_version = *protocol_version;
                 Ok((
                     HeadClient {
                         writer,
                         head_id,
                         next_request: 0,
                         identity: identity.to_string(),
+                        peer_version,
                     },
                     hello,
                     reader,
@@ -181,6 +190,7 @@ impl HeadClient {
                 head_id: String::new(),
                 next_request: 0,
                 identity: identity.to_string(),
+                peer_version: 0,
             },
             reader,
         ))
@@ -190,8 +200,14 @@ impl HeadClient {
     /// [`Self::start_attach`], and whichever loop reads that `Hello` must say the name back or
     /// every later `Ack` is unattributed.
     pub fn seated_by(&mut self, hello: &ServerFrame) {
-        if let ServerFrame::Hello { head_id, .. } = hello {
+        if let ServerFrame::Hello {
+            head_id,
+            protocol_version,
+            ..
+        } = hello
+        {
             self.head_id = head_id.clone();
+            self.peer_version = *protocol_version;
         }
     }
 
@@ -1157,6 +1173,24 @@ impl HeadClient {
     /// The model picker opened. No answer: the readings arrive as a pushed `Settings`.
     pub fn poll_usage(&mut self) -> Result<(), ClientError> {
         self.writer.write(&ClientFrame::PollUsage)?;
+        Ok(())
+    }
+
+    /// This head's own word about whether a person can SEE the conversation right now: terminal
+    /// focus for a TUI, `document.visibilitychange` for a chat page. Nothing is answered - it
+    /// decides which of the operator's server queues this session's model requests join (R723).
+    ///
+    /// Sent only to a daemon at
+    /// [`HEAD_VISIBILITY_SINCE`](crate::protocol::HEAD_VISIBILITY_SINCE) or past. Below it the
+    /// frame would end the connection, and a focus change is far too ordinary a thing to lose a
+    /// head over; such a daemon keeps the rule it has always run by, that a head attached is a
+    /// head looked at. A caller does not check the version - one place remembers it.
+    pub fn head_visible(&mut self, visible: bool) -> Result<(), ClientError> {
+        if self.peer_version < crate::protocol::HEAD_VISIBILITY_SINCE {
+            return Ok(());
+        }
+        self.writer
+            .write(&ClientFrame::HeadVisibility { visible })?;
         Ok(())
     }
 

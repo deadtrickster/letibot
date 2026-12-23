@@ -12,7 +12,15 @@ use crate::view::Snapshot;
 /// Bumped when a frame's meaning changes in a way the other side cannot parse: a new variant is a
 /// deserialisation fault in the middle of a turn. The daemon accepts a differing head and says so,
 /// translates for an older one (`compat::SINCE`), and refuses by name only below `OLDEST_HEAD`.
-pub const PROTOCOL_VERSION: u32 = 94;
+pub const PROTOCOL_VERSION: u32 = 95;
+
+/// The first version whose daemons read [`ClientFrame::HeadVisibility`]: a head's own word about
+/// whether a person is LOOKING at it, which is what decides the queue a session's model requests
+/// join (R723). Additive: a head older than it sends nothing, and the daemon falls back to what it
+/// believed before - a terminal's head counts as looked at while it is attached, which is the rule
+/// every build up to this one ran by. Nothing is translated for an older head: it never sends the
+/// frame, and the daemon sends nothing back.
+pub const HEAD_VISIBILITY_SINCE: u32 = 95;
 
 /// The first version whose snapshots carry [`Snapshot::open_secrets`]: the value asks (a `sudo`
 /// password, an `ssh` passphrase, a `letibot-secret` by name) open right now, so a head that
@@ -199,6 +207,13 @@ pub const SUBAGENT_MODEL_KEY: &str = "subagents.model";
 /// head API (LibreChat). A row rather than a wire variant, because it is a setting a head draws
 /// and the rows are already pushed to every head when one moves.
 pub const REMOTE_CONTROL_KEY: &str = "remote_control";
+
+/// The settings row `/priority` writes: the operator's own word about which queue this session's
+/// model requests join - `interactive`, `background`, or `auto` for the rule (a head that says a
+/// person is looking, or one that said it within the grace). A row rather than a wire variant for
+/// `remote_control`'s reason: a head draws it, and the rows are pushed to every head when one
+/// moves. Absent is `auto`, which is what a daemon older than the verb answers.
+pub const PRIORITY_KEY: &str = "priority";
 
 /// How many subagents THIS session's tree runs at once, as the number in force: the value is the
 /// count, and `source` says whether it is this session's `/subagents` or the config's own. A row of
@@ -857,6 +872,16 @@ pub enum ClientFrame {
     /// The head gave up on its own state and wants a fresh snapshot. Also what a
     /// head sends after it receives [`ServerFrame::Resync`].
     Resync,
+    /// This head's own word about whether a person can SEE the conversation right now: terminal
+    /// focus for a TUI, `document.visibilitychange` for a chat page. It decides the queue a
+    /// session's model requests join and nothing else - nothing is written to the log, nothing is
+    /// announced, and the frame is cheap enough to send on every change. A head that never sends it
+    /// is believed to be looked at while it is attached, which is the rule every build up to 95 ran
+    /// by.
+    HeadVisibility {
+        /// True while the person's window holds this session and is the window they are looking at.
+        visible: bool,
+    },
     /// A user message. If a turn is running this is queued as a follow-up user item rather than
     /// rejected, and the queuing is announced. `attachments` is defaulted, because a head built
     /// before the field sends a prompt with nothing attached and must keep parsing.

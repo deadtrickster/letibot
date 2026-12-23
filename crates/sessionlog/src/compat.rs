@@ -8,10 +8,10 @@ use letibot_transcript::{Speaker, TranscriptItem};
 use crate::event::{Envelope, FinishReason, SessionEvent, Timings, TodoBy, TodoEntry, Usage};
 use crate::protocol::{
     CHAT_HEAD_SINCE, COMPACTION_PREFILL_SINCE, DOOR_QUEUE_SINCE, FIRST_BYTE_SINCE,
-    FOLD_PROMPT_SIZE_SINCE, MODE_CONFIRM_SEAT_SINCE, MODE_WITHDRAW_SINCE, OPEN_SECRETS_SINCE,
-    OPERATOR_SHELL_INTERRUPT_SINCE, OPERATOR_SHELL_STARTED_SINCE, QUEUE_PROMPT_SINCE,
-    QUEUE_READ_SINCE, RESEAT_AT_COMPACTION_SINCE, SEARCH_SINCE, SUMMARY_TAIL_SINCE,
-    TURN_ENDED_SINCE, USAGE_POLL_SINCE,
+    FOLD_PROMPT_SIZE_SINCE, HEAD_VISIBILITY_SINCE, MODE_CONFIRM_SEAT_SINCE, MODE_WITHDRAW_SINCE,
+    OPEN_SECRETS_SINCE, OPERATOR_SHELL_INTERRUPT_SINCE, OPERATOR_SHELL_STARTED_SINCE,
+    QUEUE_PROMPT_SINCE, QUEUE_READ_SINCE, RESEAT_AT_COMPACTION_SINCE, SEARCH_SINCE,
+    SUMMARY_TAIL_SINCE, TURN_ENDED_SINCE, USAGE_POLL_SINCE,
 };
 use crate::view::{Snapshot, TurnState};
 
@@ -30,6 +30,17 @@ pub const PARKED_SINCE: u32 = 75;
 pub const TODO_BY_PEER_SINCE: u32 = 77;
 
 pub const SINCE: &[Since] = &[
+    Since {
+        version: HEAD_VISIBILITY_SINCE,
+        what: "`ClientFrame::HeadVisibility`: a head's own word about whether a person is looking \
+               at it, which is what decides the queue a session's model requests join (R723). The \
+               daemon sends NOTHING for it - the frame is head-to-daemon and a head older than it \
+               never sends one, so there is nothing here to translate. A daemon below it fails the \
+               frame and answers `Bye`, so a head sends it only to one at 95 or past; below, the \
+               reading falls back to the head count, which is the rule every build up to this one \
+               ran by",
+        translated: true,
+    },
     Since {
         version: CHAT_HEAD_SINCE,
         what: "no frame changed: 94 says this daemon's `peer::Role::of` admits the `chat` head kind, so a chat head's prompt is the operator's own row. R714 put the kind on the wire at 93 with no bump, and a daemon from before it reads `chat` as just another unknown kind - `Role::Peer` - and files the person's words under the head's identity and signs them with it. A head that types as a person asks nothing of a daemon below 94 and says why, so there is nothing here to translate",

@@ -110,6 +110,9 @@ pub fn door(frame: &ClientFrame) -> Option<&'static str> {
         ClientFrame::FetchDiagnostic { .. } => "a decision's evidence",
         ClientFrame::Settings => "the settings rows",
         ClientFrame::PollUsage => "a usage poll",
+        // A head's report about its own window. A tool call has no window, so this is a head's
+        // door and not one a connection from inside a tool tree reaches.
+        ClientFrame::HeadVisibility { .. } => "saying whether a person is looking at this head",
         ClientFrame::ReadJobOutput { .. } => "a job's output",
         ClientFrame::TermOpen { .. } => "!term opening a pane",
         ClientFrame::TermInput { .. } => "!term keys",

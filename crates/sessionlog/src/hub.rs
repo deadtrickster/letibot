@@ -749,11 +749,31 @@ impl std::ops::Index<usize> for CommandQueue {
     }
 }
 
+/// One head's own word about whether a person is looking at it, for the queue reading
+/// (`harnessd::waiting`) and nothing else: it decides which of the operator's server queues a
+/// request joins, and never what the conversation says.
+///
+/// `visible` is `None` for a head that never says - a build older than protocol 95's
+/// `ClientFrame::HeadVisibility`, or a terminal that does not report focus - and such a head is
+/// read as looked at while it is attached, which is the rule every build up to that bump ran by.
+/// `seen_ms` is the last moment anything said a person WAS looking at it: a report that says so, or
+/// a prompt typed there. A report that says they are not looking does not move it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeadWord {
+    pub visible: Option<bool>,
+    pub seen_ms: u64,
+}
+
 struct Head {
     id: String,
     kind: String,
     identity: String,
     caps: Caps,
+    /// What this head last said about whether a person can SEE it, and the last moment anything
+    /// said a person was looking at it. `None` is a head that never says: a build older than the
+    /// frame, or a terminal that does not report focus. See [`HeadWord`].
+    visible: Option<bool>,
+    seen_ms: u64,
     queue: VecDeque<Envelope>,
     /// Frames addressed to this head alone and never to the log: the pane's byte stream. Drained
     /// before the record, because a terminal that falls behind is a terminal that is wrong.
@@ -770,6 +790,11 @@ struct Inner {
     /// The durable copy of the warnings that say how to recover, once the daemon set one.
     disclosures: Option<Disclosures>,
     heads: Vec<Head>,
+    /// The last word each IDENTITY has said about being looked at: `(identity, visible, seen_ms)`,
+    /// newest last. Keyed by identity rather than by head because a chat page says it on a
+    /// connection of its own and the completion that follows is a DIFFERENT head with the same
+    /// identity, and because a hidden page says it once, on its way to the background.
+    visibility: Vec<(String, bool, u64)>,
     /// Admitted operator calls their head has not reported yet, keyed by the head's own
     /// `call_id` -> `(owning head, name, who)`. See [`Hub::detach`].
     operator_calls: std::collections::HashMap<String, (String, String, String)>,
@@ -1033,6 +1058,7 @@ impl Hub {
                 view: SessionView::new(id, view),
                 disclosures: None,
                 heads: Vec::new(),
+                visibility: Vec::new(),
                 operator_calls: std::collections::HashMap::new(),
                 next_head: 0,
                 commands: CommandQueue::default(),
@@ -1977,10 +2003,20 @@ impl Hub {
             };
 
             // 3. Register, with an empty queue: everything up to `at` has just been
-            //    handed over, and anything after it will be pushed here.
+            //    handed over, and anything after it will be pushed here. Its word about being
+            //    looked at is the last one said under this identity - a chat page pinged it
+            //    between completions, and this head is the same window seen again.
+            let (visible, seen_ms) = g
+                .visibility
+                .iter()
+                .find(|(who, _, _)| *who == identity)
+                .map(|(_, vis, seen)| (Some(*vis), *seen))
+                .unwrap_or((None, 0));
             g.heads.push(Head {
                 id: head_id.clone(),
                 kind,
+                visible,
+                seen_ms,
                 identity,
                 caps,
                 queue: VecDeque::new(),
@@ -2246,6 +2282,64 @@ impl Hub {
     /// Heads whose kind passes `is`: for a caller that cares who is attached, not how many.
     pub fn heads_where(&self, is: impl Fn(&str) -> bool) -> usize {
         self.lock().heads.iter().filter(|h| is(&h.kind)).count()
+    }
+
+    /// The heads whose kind passes `is`, each with its own word about being looked at. This is
+    /// what `harnessd::waiting` reads to decide which queue this session's requests join.
+    pub fn head_words_where(&self, is: impl Fn(&str) -> bool) -> Vec<HeadWord> {
+        self.lock()
+            .heads
+            .iter()
+            .filter(|h| is(&h.kind))
+            .map(|h| HeadWord {
+                visible: h.visible,
+                seen_ms: h.seen_ms,
+            })
+            .collect()
+    }
+
+    /// A head's own word about whether a person can see it (`ClientFrame::HeadVisibility`).
+    /// Nothing is appended and nothing is fanned: the frame decides a queue and no row. It is kept
+    /// under the head's IDENTITY as well, because a chat page says it on a connection of its own
+    /// and the completion it is about arrives as a different head.
+    pub fn set_head_visible(&self, head_id: &str, visible: bool) {
+        let at = crate::event::now_ms();
+        let mut g = self.lock();
+        let Some(h) = g.heads.iter_mut().find(|h| h.id == head_id) else {
+            return;
+        };
+        // The grace runs from the last moment a person was known to be looking, so the report that
+        // says they are not does not move it - a hidden page that pings again changes nothing.
+        if visible {
+            h.seen_ms = at;
+        }
+        h.visible = Some(visible);
+        let (identity, seen) = (h.identity.clone(), h.seen_ms);
+        g.visibility.retain(|(who, _, _)| *who != identity);
+        g.visibility.push((identity, visible, seen));
+        // A window outlives nobody's patience: the newest 32 identities are kept, which is every
+        // window a person has this session in.
+        if g.visibility.len() > 32 {
+            let keep = g.visibility.len() - 32;
+            g.visibility.drain(0..keep);
+        }
+    }
+
+    /// A head said something that is a person's ACT - the prompt they typed - which is a sign
+    /// somebody was looking at that window a moment ago whatever it last reported. Acks are not
+    /// this: a head that is drawing a turn acks continually, and a hidden terminal that reads a
+    /// turn must not keep its seat by keeping up with the stream.
+    pub fn note_head_spoke(&self, head_id: &str) {
+        let at = crate::event::now_ms();
+        let mut g = self.lock();
+        let Some(h) = g.heads.iter_mut().find(|h| h.id == head_id) else {
+            return;
+        };
+        h.seen_ms = at;
+        let identity = h.identity.clone();
+        if let Some(e) = g.visibility.iter_mut().find(|(who, _, _)| *who == identity) {
+            e.2 = at;
+        }
     }
 
     /// Heads that said they will answer a decision, by identity. Not `attached_heads`: a connector

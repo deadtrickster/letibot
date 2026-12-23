@@ -253,6 +253,9 @@ pub fn client_frames() -> Vec<String> {
             filtered: 2,
         }),
         ClientFrame::Resync,
+        // A head saying a person is NOT looking at it: the frame that decides which queue this
+        // session's model requests join, and the one a chat page sends on its way to the background.
+        ClientFrame::HeadVisibility { visible: false },
         ClientFrame::Prompt {
             client_request_id: "p1".into(),
             expected_seq: 12,

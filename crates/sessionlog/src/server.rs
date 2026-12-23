@@ -1464,6 +1464,13 @@ pub fn serve_conn_on(
                 };
                 writer.lock().unwrap().write(&f)?;
             }
+            Ok(ClientFrame::HeadVisibility { visible }) => {
+                // A head's own word about whether a person can see it. Nothing is written, nothing
+                // is fanned and nothing is answered: it decides which of the operator's server
+                // queues this session's next model request joins (R723), and a report a terminal
+                // sends because a window changed does not deserve a round trip.
+                seat.hub.set_head_visible(&seat.head_id, visible);
+            }
             // The standing-notes pane's bootstrap read: the rows are published into the registry
             // wherever the section can have changed.
             Ok(ClientFrame::ListNotes) => {
@@ -2347,6 +2354,11 @@ pub fn serve_conn_on(
                 from,
                 delivery,
             }) => {
+                // A prompt is somebody at that window: it is the other half of the sign a head
+                // gives that a person is looking (R723), and it refreshes the grace even for a
+                // terminal that said it lost focus a moment ago. An ack is NOT this - a head keeps
+                // up with the stream whether or not anyone is reading it.
+                seat.hub.note_head_spoke(&seat.head_id);
                 let f = seat.hub.submit(
                     &seat.head_id,
                     client_request_id,

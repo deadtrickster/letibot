@@ -22,6 +22,7 @@ fn every_frame_is_accounted_for_at_this_version() {
             | ClientFrame::FetchDiagnostic { .. }
             | ClientFrame::FetchRow { .. }
             | ClientFrame::FetchRows { .. }
+            | ClientFrame::HeadVisibility { .. }
             | ClientFrame::Interrupt { .. }
             | ClientFrame::InterruptShell { .. }
             | ClientFrame::ListJobs
@@ -171,8 +172,15 @@ fn every_frame_is_accounted_for_at_this_version() {
     let _ = event;
     let _ = server;
     assert_eq!(
-        PROTOCOL_VERSION, 94,
-        "the match above was last reconciled with the frame list at 94. 94 changed no frame at all: \
+        PROTOCOL_VERSION, 95,
+        "the match above was last reconciled with the frame list at 95. 95 added \
+             `ClientFrame::HeadVisibility`: a head's own word about whether a person can SEE the \
+             conversation right now - terminal focus for a TUI, `document.visibilitychange` for a \
+             chat page - which is what decides the queue a session's model requests join (R723). \
+             Nothing is sent back and nothing is written to the log, so there is nothing to \
+             translate; the number moves because the variant is new, and a daemon older than it \
+             fails the frame and says goodbye. A head that never sends it is read as looked at \
+             while it is attached, which is the rule every build up to this one ran by. 94 changed no frame at all: \
              it says this daemon's `peer::Role::of` admits the `chat` head kind, so a chat head's \
              prompt is the operator's own row and not the head's. R714 put that kind on the wire at \
              93 with no bump, and a daemon from before it reads `chat` as an unknown kind and files \
