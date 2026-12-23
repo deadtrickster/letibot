@@ -19,20 +19,20 @@ phone 3a91… 2026-12-01 owner
 
 * The grammar is `[label token]`, `[label token owner]`, `[label token YYYY-MM-DD]` or
   `[label token YYYY-MM-DD owner]`, in that order; `label:token` as one field is the other spelling
-  of the separator; blank lines and `#` comments are skipped (`parse_tokens` `head_api.rs:608-635`).
+  of the separator; blank lines and `#` comments are skipped (`parse_tokens` `head_api.rs:626-653`).
 * A malformed line is refused **with its line number** and a token is never printed
-  (`head_api.rs:629-635`, `docs/remote-control.md:44-46`).
+  (`head_api.rs:647-653`, `docs/remote-control.md:44-46`).
 * A token that appears twice is refused: one token has one label and one source
-  (`head_api.rs:643-648`). A label that is empty or holds a control character is refused
-  (`head_api.rs:637-642`). An empty file starts the server with no tokens at all, so `/login chat`
-  can link the first (`head_api.rs:656-659`, `docs/remote-control.md:52-53`).
+  (`head_api.rs:661-666`). A label that is empty or holds a control character is refused
+  (`head_api.rs:655-660`). An empty file starts the server with no tokens at all, so `/login chat`
+  can link the first (`head_api.rs:674-677`, `docs/remote-control.md:52-53`).
 * The file is re-read whenever its stamp (size, mtime) moves, with no restart, so a line `/login
   chat` adds is accepted at once and one `/logout chat` removes stops working at once. A malformed
-  edit keeps the last good list and is said once (`TokenBook` `head_api.rs:707-762`).
+  edit keeps the last good list and is said once (`TokenBook` `head_api.rs:725-780`).
 * Comparison is constant time per entry, and every entry is compared
-  (`authorize` `head_api.rs:764-778`, `crate::browser::same`).
+  (`authorize` `head_api.rs:782-796`, `crate::browser::same`).
 * The label becomes the identity this request attaches under, `librechat:<label>`, so the session's
-  log says which account spoke (`head_api.rs:141-143`, `IDENTITY_PREFIX` `:273-274`), and the words
+  log says which account spoke (`head_api.rs:141-143`, `IDENTITY_PREFIX` `:291-292`), and the words
   stay the operator's (`Voice::Operator`): a LibreChat account is an operator's own head, not an
   agent (`head_api.rs:143-145`).
 
@@ -46,7 +46,7 @@ IS.
 | scope | one bit: `owner` |
 | audience | none. The same token works on every route of that server, and nothing stops it being replayed against another head-api on the same box |
 | rotation | none |
-| revocation | delete the line, or `POST /v1/operator/revoke {"label":…}` (`head_api.rs:3358-3386`) |
+| revocation | delete the line, or `POST /v1/operator/revoke {"label":…}` (`head_api.rs:3580-3606`) |
 | introspection | none. There is no way to ask a server what a token may do except to try a route |
 | client identity | the label, which the operator writes or the pairing derives; there is no client id, so a phone and a laptop holding the same line are the same principal |
 | refresh | none, and none needed, because nothing expires |
@@ -54,15 +54,15 @@ IS.
 ## The owner bit
 
 IS. `authorize_with_owner` answers the label and whether the line carries `owner`
-(`head_api.rs:2341-2342`). One bit gates a lot:
+(`head_api.rs:2368-2369`). One bit gates a lot:
 
 | gate | routes |
 |---|---|
-| owner only | `GET /v1/sessions`, `POST /v1/sessions`, `GET /v1/hosts`, `GET /v1/folders`, `POST /v1/sessions/{id}/wake`, **every** path under `/v1/sessions/` except `interrupt`, and **every** path under `/v1/rooms` (`head_api.rs:2954-2959`) |
-| any valid token | `GET /v1/models`, `POST /v1/chat/completions`, `GET /v1/cards`, `POST /v1/cards/answer`, `POST /v1/cards/secret`, `POST /v1/sessions/{model}/interrupt` (`head_api.rs:2946-2953`, and the fact that the gate at `:2954` lists only the paths above) |
+| owner only | `GET /v1/sessions`, `POST /v1/sessions`, `GET /v1/hosts`, `GET /v1/folders`, `POST /v1/sessions/{id}/wake`, **every** path under `/v1/sessions/` except `interrupt`, and **every** path under `/v1/rooms` (`head_api.rs:2989-3008`) |
+| any valid token | `GET /v1/models`, `POST /v1/chat/completions`, `GET /v1/cards`, `POST /v1/cards/answer`, `POST /v1/cards/secret`, `POST /v1/sessions/{model}/interrupt` (`head_api.rs:2981-2988`, and the fact that the gate at `:2989` lists only the paths above) |
 
 Refusal is `403 {"error":{"code":"not_owner","message":"this token is not marked owner: only an
-owner line may list, start or wake sessions"}}` (`require_owner` `head_api.rs:3106-3118`,
+owner line may list, start or wake sessions"}}` (`require_owner` `head_api.rs:3158-3170`,
 `fixtures/sessions-403-not-owner.json`, `fixtures/history-403-not-owner.json`).
 
 Two consequences worth stating plainly, because they are the reason for the scope proposal:
@@ -95,7 +95,7 @@ time (`pair.rs:1-4`).
 | finished pairs remembered | 3600 s: a late poll still hears `denied` for an hour, then the secret is simply unknown | `KEEP_FOR` `pair.rs:27-29` |
 | label of a paired token | `librechat:<account_hint>`, or `librechat:<code>` with no hint | `LABEL_PREFIX` `pair.rs:31-36` |
 
-The routes and their answers (`head_api.rs:251-258`, `:2908-2933`, `:3130-3224`):
+The routes and their answers (`head_api.rs:269-276`, `:2943-2968`, `:3347-3441`):
 
 | route | in | out |
 |---|---|---|
@@ -119,8 +119,8 @@ at once, and Esc puts the card away and links nothing (`docs/remote-control.md:6
 the server mints `random_hex(32)`, appends `<label> <token> <YYYY-MM-DD>` to the token file, and
 marks the pair approved; if the mark fails the line it just wrote is removed, because a token in the
 file no poll can ever hand out is a line an operator would have to find by hand
-(`head_api.rs:3283-3325`). A paired line is written with `owner: false`
-(`TokenBook::append` `head_api.rs:788-807`).
+(`head_api.rs:3505-3547`). A paired line is written with `owner: false`
+(`TokenBook::append` `head_api.rs:806-825`).
 
 `/login chat` with no code lists the linked labels with their dates, and `/logout chat LABEL` removes
 that label's line so its token stops working on the next request (`docs/remote-control.md:74-81`).
@@ -131,14 +131,14 @@ Codes and tokens are never written to a log line (`docs/remote-control.md:80-81`
 IS. A separate credential for the operator half of pairing. On start the server writes
 `head-api.json`, mode 0600, into the letibot data directory (`~/.local/share/letibot/head-api.json`,
 `--state-file PATH` moves it): its listen address, the token file and the operator secret, which is
-24 random bytes (`write_state_file` `head_api.rs:922-935`, generation `:8091-8092`,
+24 random bytes (`write_state_file` `head_api.rs:940-953`, generation `:8303-8304`,
 `docs/remote-control.md:49-53`).
 
 * Every operator route needs `Authorization: Bearer <operator secret>` and refuses without it
-  **before looking at the body** (`operator_route` `head_api.rs:3226-3246`).
-* The comparison is constant time (`:3236-3238`).
+  **before looking at the body** (`operator_route` `head_api.rs:3447-3467`).
+* The comparison is constant time (`:3451-3453`).
 * With no operator secret configured, all five operator routes are refused
-  (`head_api.rs:1886`, `:1991-1993`).
+  (`head_api.rs:1913`, `:2018-2020`).
 * The secret is never printed (`docs/remote-control.md:53`).
 
 ## The notify secret
@@ -147,7 +147,7 @@ IS. A third credential, on the other side: head-api POSTs card announcements to 
 `Authorization: Bearer <secret>` from a separate 0600 file (`--notify-url` and
 `--notify-token-file`, `docs/remote-control.md:83-100`). It is retried with backoff on a transport
 failure or a 5xx and not on a 4xx (`docs/remote-control.md:102-106`, `LONGEST_BACKOFF`
-`head_api.rs:270-271`), and its contents are never printed, in the startup line or in an error
+`head_api.rs:288-289`), and its contents are never printed, in the startup line or in an error
 (`docs/remote-control.md:104-105`, `:118-119`).
 
 ## The trust boundary this all sits inside
@@ -200,19 +200,29 @@ and a phone app meet the same server.
 
 ## Discovery
 
-PROPOSED, following MCP's rules so a client needs one implementation for both:
+IS for the first two bullets since step 1 of the migration below; PROPOSED for the third. The shape
+follows MCP's rules so a client needs one implementation for both.
 
 * head-api serves **OAuth 2.0 Protected Resource Metadata (RFC 9728)** at
-  `/.well-known/oauth-protected-resource`, and returns `401` with
-  `WWW-Authenticate: Bearer resource_metadata="https://box/.well-known/oauth-protected-resource"`
-  plus a `scope` parameter naming what the route needs (RFC 6750 §3), which MCP also recommends
-  (Authorization §Discovery).
-* The authorization server serves **OAuth 2.0 Authorization Server Metadata (RFC 8414)** at
-  `/.well-known/oauth-authorization-server`. A client tries the well-known endpoints in the order MCP
-  spells, path-containing issuer first (Authorization §Authorization Server Metadata Discovery).
-* `insufficient_scope` from a route answers `403` with
+  `/.well-known/oauth-protected-resource` (`head_api.rs:3300`), and every `401` carries
+  `WWW-Authenticate: Bearer resource_metadata="http://box:3080/.well-known/oauth-protected-resource"`
+  (`head_api/reply.rs:99`). The base is the `Host` the requester used, so a box behind a terminator
+  names itself as its clients reach it (`head_api.rs:3177`), and the scheme is `http` because that is
+  what this server speaks - RFC 9728 expects `https`, and Q5 is the answer for a box that has one.
+  There is no `scope` parameter (RFC 6750 §3) because no route needs a scope yet; step 2 writes them.
+* The same box answers **OAuth 2.0 Authorization Server Metadata (RFC 8414)** at
+  `/.well-known/oauth-authorization-server` (`head_api.rs:3320`) with **itself** as the issuer: today
+  the bearer comes from pairing (`POST /v1/pair/start`) or the operator's token file, and the document
+  says that in a `note` instead of naming endpoints that do not exist. RFC 8414 makes
+  `response_types_supported` REQUIRED and there is no response type to name, so it answers `[]`, and
+  `grant_types_supported` is `[]` for the same reason. Step 2 replaces the `note` with
+  `/authorize`, `/token`, `/device_authorization`, `/revoke` and `/introspect`. A client tries the
+  well-known endpoints in the order MCP spells, path-containing issuer first (Authorization
+  §Authorization Server Metadata Discovery).
+* PROPOSED: `insufficient_scope` from a route answers `403` with
   `WWW-Authenticate: Bearer error="insufficient_scope", scope="…", error_uri="…"` (MCP Authorization
-  §Scope Errors; RFC 6750 §3.1).
+  §Scope Errors; RFC 6750 §3.1). Nothing answers it yet: a server with no scope has no way to be
+  insufficient of one.
 
 ## Grants
 
@@ -226,7 +236,7 @@ resource-owner password grant, no client-credentials grant for a person's token.
 
 | RFC 8628 | letibot today | gap |
 |---|---|---|
-| `POST /device_authorization` | `POST /v1/pair/start` (`pair.rs`, `head_api.rs:3130`) | none in shape |
+| `POST /device_authorization` | `POST /v1/pair/start` (`pair.rs`, `head_api.rs:3353`) | none in shape |
 | `device_code` | `device_secret` | rename only |
 | `user_code` | `code`, `XXX-XXX`, 6 chars from a 31-character unambiguous alphabet | RFC 8628 §3.2 wants a code with enough entropy to resist brute force and rate limiting to match; 6 of 31 characters is about 30 bits, and there is **no limit on guesses at the operator route today** |
 | `expires_in` | `expires_in`, 300 s | none |
@@ -278,7 +288,7 @@ Deliberately **not** scopes, and this matters:
 
 * `allow-all`. `POST …/mode {"mode":"allow-all"}` is asked, never granted, and the daemon refuses a
   program's consent even from an owner (`fixtures/mode-202-consent.json`, refusal at
-  `head_api.rs:5722-5723`). No token can carry it, and no scope should imply it.
+  `head_api.rs:5934-5935`). No token can carry it, and no scope should imply it.
 * Anything that names a session. Which sessions are reachable stays the `remote_control` flag
   (`docs/remote-control.md:14-28`), which is per session, persisted and not inherited. A scope set
   that also enumerated sessions would be a second source of truth for one fact.
@@ -329,7 +339,7 @@ PROPOSED.
   `exp`, `sub`. This is also the answer to the "there is no way to ask what a token may do" gap in
   part one.
 * **Revocation (RFC 7009)** at `/revoke`, plus the operator's `admin` view: `GET /v1/operator/links`
-  today lists `{label, created}` (`head_api.rs:3348-3356`); PROPOSED it also lists
+  today lists `{label, created}` (`head_api.rs:3570-3578`); PROPOSED it also lists
   `client_id`, `scopes`, `last_used_ms` and `expires`, and `POST /v1/operator/revoke` takes a
   `client_id` as well as a `label`.
 * **Tokens never in a URI query string** (MCP Authorization §Access Token Requirements).
@@ -351,12 +361,12 @@ the order MCP recommends (Authorization §Client Registration Approaches).
 1. **Authorization inside a turn is not an OAuth decision.** OAuth answers "may this client call this
    endpoint". letibot's real gate is a card raised mid-turn and answered by a person, and it must stay
    that way for a client that holds every scope in this document. The daemon already refuses to accept
-   `allow-all` from a program's word (`head_api.rs:80-83`, `:5500`, and the refusal at
-   `:5722-5723`). **No token, no scope, and
+   `allow-all` from a program's word (`head_api.rs:80-83`, `:5714`, and the refusal at
+   `:5928-5929`). **No token, no scope, and
    no `admin` grant may ever stand in for that card.** This is the one non-negotiable in the proposal,
    and it is the reason the proposal does not simply put an ACL in the token.
 2. **A turn outlives the access token, by design.** A detached stream does not interrupt the turn
-   (`head_api.rs:6-13`), and a turn can run 30 minutes (`TURN_PATIENCE`, `head_api.rs:293-295`) while
+   (`head_api.rs:6-13`), and a turn can run 30 minutes (`TURN_PATIENCE`, `head_api.rs:311-313`) while
    a 15-minute access token expires mid-flight. PROPOSED: an expiring or revoked token stops **new**
    requests; it never interrupts a running turn. The alternative, interrupting on expiry, would make
    the token lifetime a functional limit and would fight the detach rule that makes the whole design
@@ -408,12 +418,16 @@ The constraint that shapes it: LibreChat stores one opaque string per account
 account unless the fork learns to refresh. That is the whole difficulty, and it is
 `OPEN-QUESTIONS.md` Q12.
 
-PROPOSED, four steps, each of which is a shippable release:
+Four steps, each of which is a shippable release. Step 1 is shipped; the rest are PROPOSED.
 
-**Step 1. Say what you speak, and accept everything.** Add RFC 9728 metadata, the
-`WWW-Authenticate` challenge on `401`, RFC 8414 metadata, `X-Letibot-Protocol` and
-`X-Letibot-Build` headers, and `GET /v1/info`. **No behaviour change**: every current token keeps
-working, byte for byte. Cost: one release, no client change.
+**Step 1. Say what you speak, and accept everything.** Shipped (issue #6750). Added:
+`GET /v1/info` (`head_api.rs:3269`), RFC 9728 metadata (`head_api.rs:3300`), RFC 8414 metadata
+(`head_api.rs:3320`), the `WWW-Authenticate` challenge on every `401` (`head_api/reply.rs:99`), and
+`X-Letibot-Protocol` and `X-Letibot-Build` on every response (`head_api/reply.rs:19`), with the floor
+named in one constant (`head_api.rs:255`). **No behaviour change**: every current token keeps working,
+byte for byte, and a `401` answers the body it always answered - the goldens a client of today reads
+are unchanged. What step 2 still owes this step is the `scope=` parameter on the challenge and
+`insufficient_scope` on a `403`.
 
 **Step 2. The authorization server exists, in the same process.** New: `/authorize`, `/token`,
 `/device_authorization`, `/revoke`, `/introspect`, and the token table. Pairing switches to the RFC

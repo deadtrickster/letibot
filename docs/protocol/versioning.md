@@ -11,9 +11,9 @@ IS.
 |---|---|---|---|
 | head protocol (L1) | 93 | `OLDEST_HEAD` = 66 | `crates/sessionlog/src/protocol.rs:15`; floor computed at `crates/sessionlog/src/compat.rs:176`, asserted 66 at `compat.rs:443` |
 | room coordinator (L2) | 17 | `OLDEST_CLIENT` = 11 | `docs/room.md:972-978` |
-| head-api (L3) | unversioned | - | see below |
-| fences (inside L3) | `letibot-tool` 2; `letibot-card`, `letibot-files`, `letibot-notice`, `letibot-media`, `letibot-delivery` 1 | - | `head_api.rs:1728-1734`, `:7609`; `head_api/notices.rs:18`; `head_api/media.rs:211` |
-| token file grammar | `<label> <token> [YYYY-MM-DD] [owner]` | the two-word form | `crates/bridge/src/head_api.rs:608-635` |
+| head-api (L3) | 1 (`X-Letibot-Protocol`) | `HEAD_API_OLDEST_CLIENT` = 1 | `head_api.rs:254-255`, answered by `GET /v1/info` |
+| fences (inside L3) | `letibot-tool`, `letibot-card`, `letibot-files`, `letibot-notice`, `letibot-media`, `letibot-delivery` all 1 | - | `head_api.rs:1781-1785`, `:7964`; `head_api/notices.rs:18`; `head_api/media.rs:211` |
+| token file grammar | `<label> <token> [YYYY-MM-DD] [owner]` | the two-word form | `crates/bridge/src/head_api.rs:626-653` |
 
 ## L1: how the head protocol moves
 
@@ -41,7 +41,7 @@ Three mechanisms carry a change, and they are chosen by what breaks:
    the head asks by name instead: `Caps.features` in, `ServerFrame::Features {accepted}` back, once
    per attach after `Hello`, and "a head must not use a feature missing here"
    (`protocol.rs:1524-1527`). The names today are `queue_prompt_v1` and `usage_poll_v1`
-   (`FEATURE_QUEUE_PROMPT` `:464`, `FEATURE_USAGE_POLL` `:468`, `DAEMON_FEATURES` `:472`), and the
+   (`FEATURE_QUEUE_PROMPT` `:482`, `FEATURE_USAGE_POLL` `:486`, `DAEMON_FEATURES` `:490`), and the
    reason is documented: `Prompt.delivery` "arrived under 76 without a bump, so a head asks for
    `FEATURE_QUEUE_PROMPT` and queues only when the daemon echoed it" (`protocol.rs:70-73`).
 
@@ -100,47 +100,66 @@ Neither number moved for a `serde(default)` addition: `evidence` on a say is a `
 kind, and the `note` a `said` carries is defaulted and empty for every post the room has nothing to
 add to (`docs/room.md:992-995`).
 
-## L3: head-api has no version
+## L3: head-api has a version
 
-IS. There is no version on the HTTP surface. What a client has instead:
+IS. Since step 1 of `auth.md`'s migration (issue #6750) the HTTP surface carries its own number. What a
+client has:
 
+* **Two headers on every response.** `X-Letibot-Protocol: 1` and `X-Letibot-Build: v0.7.2+<sha>`,
+  written by the head-api writer (`head_api/reply.rs:19-24`) so they are on a `401` and a `404` as
+  much as on a `200`. The build is `exe_stamp::mine()` (`exe_stamp.rs:29`) - the same string
+  `exe_stamp` compares - and not a bare sha, so a bug report names a build a person can find. The
+  shared `browser::http` writer is untouched: the browser, the guide and the docs server speak no
+  protocol and say nothing about one.
+* **A discovery route.** `GET /v1/info`, unauthenticated because it names no session
+  (`head_api.rs:2994-3003`), answering:
+
+  ```json
+  {"protocol":"1","oldest_client":"1","build":"v0.7.2+e5847bfda…","box":"lab1x2",
+   "fences":{"letibot-tool":1,"letibot-card":1,"letibot-files":1,"letibot-notice":1,
+             "letibot-media":1,"letibot-delivery":1},
+   "routes":["info","chat.completions","models.list","cards.list","cards.answer","cards.secret",
+             "sessions.list","…","operator.links","operator.revoke"],
+   "scopes_supported":[],
+   "auth":{"bearer":"opaque","authorization_servers":["http://lab1x2:3080"]}}
+  ```
+
+  Three things differ from the JSON this section proposed, and each is the code being right rather
+  than the document being wrong: `oldest_client` is a field of its own (the floor below), the
+  `letibot-tool` fence is **1** because the bump to 2 was reverted in `8ebcbd2bf`, and
+  `scopes_supported` is empty because no scope is enforced yet - step 2 writes them.
+  `routes` is a set of stable names, not paths, so a path can move under a client that knows the
+  name (`head_api.rs:3219-3224`). This is the L3 equivalent of `ServerFrame::Features`
+  (`protocol.rs:1524-1527`) and of the room's `rooms` frame. Q15.
+* **The floor, named.** `HEAD_API_PROTOCOL` and `HEAD_API_OLDEST_CLIENT` sit next to the routes
+  (`head_api.rs:254-255`); `/v1/info` answers the floor and the startup line prints both
+  (`head_api.rs:8495-8499`). L3 has never moved, so both are 1: nothing that speaks 1 is refused for
+  speaking 1. Q16.
+* **The `401` names the metadata.** `WWW-Authenticate: Bearer resource_metadata="<base>/.well-known/
+  oauth-protected-resource"` on every `401` (`head_api/reply.rs:99`), with no `scope` parameter
+  because there is no scope to name yet. The body is the one this server always answered with.
 * **Fence versions.** Every structured block carries `version`, and every key of a fence's current
   version keeps its meaning; `version` says which shape a client is reading
-  (`docs/remote-control.md:459-461`).
+  (`docs/remote-control.md:459-461`). The six are answered from the constants the writers emit
+  (`head_api.rs:3208-3217`, `:1781-1785`, `:7964`), so `/v1/info` cannot claim a version the wire
+  does not carry.
 * **A 404 for an unknown route**: `{"error":{"message":"no route /x","type":…}}`
-  (`head_api.rs:3087`). A client learns a route is missing by asking for it.
+  (`head_api.rs:3168`). A client learns a route is missing by asking for it.
 * **The goldens** (`crates/bridge/tests/fixtures/head_api/`, README there): the byte-level contract,
   regenerated only by `UPDATE_FIXTURES=1` and reviewed as a diff.
 * **A daemon-version door on two routes**: the queue read and take-back answer `502 daemon_too_old`
-  when the daemon holding the session speaks below 93 (`head_api.rs:3837-3846`, `:3912-3921`). That
+  when the daemon holding the session speaks below 93 (`head_api.rs:4098-4107`, `:4173-4182`). That
   is L1's number leaking into L3 because the bridge cannot ask a daemon a frame it cannot parse.
 
-This is the weakest versioning in the stack, and it is the one a third-party client depends on. The
-proposal is below.
+What is still missing is a `Sunset` on a route being retired and a rule for a fence version that
+cannot keep every key: both below.
 
 ## PROPOSED: versioning head-api
 
-1. **A discovery route.** `GET /v1/info` (unauthenticated; it names no session), answering:
-
-   ```json
-   {"protocol":"1","build":"e5847bfda","box":"lab1x2",
-    "fences":{"letibot-tool":2,"letibot-card":1,"letibot-files":1,"letibot-notice":1,
-              "letibot-media":1,"letibot-delivery":1},
-    "routes":["chat.completions","sessions.list","sessions.start","sessions.wake","cards.list",
-              "cards.answer","cards.secret","rooms.list","rooms.read","rooms.say","rooms.events",
-              "sessions.history","sessions.queue","sessions.children","sessions.todos",
-              "sessions.verbs","sessions.model","sessions.mode","media.bytes","pair.start"],
-    "scopes_supported":["openid","sessions:read","sessions:drive","cards:answer","secrets:write",
-                       "rooms:read","rooms:say","admin"],
-    "auth":{"bearer":"opaque-or-jwt","authorization_servers":["https://…"]}}
-   ```
-
-   `routes` is a set of stable names, not paths, so a path can move under a client that knows the
-   name. This is the L3 equivalent of `ServerFrame::Features` (`protocol.rs:1524-1527`) and of the
-   room's `rooms` frame. `OPEN-QUESTIONS.md` Q15.
-2. **Two response headers on every response.** `X-Letibot-Protocol: 1` and `X-Letibot-Build: <git
-   sha>`, so a client can log what it talked to without a second round trip and a bug report says
-   what the server was. Headers, not a body field, because they are on the 401 too.
+1. **A discovery route.** Shipped: see L3 above, with the three places the answer differs from the
+   JSON proposed here. Q15.
+2. **Two response headers on every response.** Shipped: see L3 above. Headers, not a body field,
+   because they are on the 401 too.
 3. **The `Sunset` header on a route being retired.** RFC 8594 defines exactly this case: a resource
    with a limited lifetime known in advance, decommissioning rather than a replacement offered at the
    same URI. A `Sunset: <HTTP-date>` plus `Link: <…/docs/protocol/…>; rel="sunset"` is the standard
@@ -152,13 +171,13 @@ proposal is below.
    When a fence gains a version, the server emits **both** blocks for one release (the old one and
    the new one, adjacent, each with its own `version`), which is exactly how the `letibot-tool` v1 to
    v2 move was made safe: v2 kept every v1 key (`docs/remote-control.md:459-461`), so no client
-   needed a dual emission in the first place. The rule is stated for the case where a future change
+   needed a dual emission in the first place. The bump was then reverted in `8ebcbd2bf` and the fence
+   is still 1, which is what `/v1/info` answers. The rule is stated for the case where a future change
    cannot keep every key.
-5. **A floor, and a number to say it.** PROPOSED: head-api keeps `HEAD_API_OLDEST_CLIENT` in one
-   constant next to the routes, and `GET /v1/info` answers it, so a client can refuse to start
-   against a server too old for it instead of discovering a missing route mid-turn. L1 and L2 both
-   already publish a floor (`compat.rs:176`, `docs/room.md:972-978`); L3 is the only one that does
-   not.
+5. **A floor, and a number to say it.** Shipped: `HEAD_API_OLDEST_CLIENT` (`head_api.rs:255`),
+   answered by `GET /v1/info`, printed at startup, and asserted in a test
+   (`head_api.rs:9783`). L1 and L2 both already publish a floor (`compat.rs:176`,
+   `docs/room.md:972-978`); L3 no longer lags them. Q16.
 6. **Never reuse a version number.** L1's history shows the cost: `Prompt.delivery` arrived under 76
    without a bump and `Speaker::Peer` under 74 without one, and the consequence is written into the
    constants to this day ("a 74 daemon may still store a peer's line as the operator's",

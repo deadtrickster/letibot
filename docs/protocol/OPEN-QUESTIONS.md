@@ -74,7 +74,7 @@ coordinator side is a seat-name change, not a new capability.
 
 ## Q3. May a non-operator answer a permission card?
 
-IS: yes. `POST /v1/cards/answer` is not on the owner list (`crates/bridge/src/head_api.rs:2946-2959`),
+IS: yes. `POST /v1/cards/answer` is not on the owner list (`crates/bridge/src/head_api.rs:2981-3008`),
 so any valid token can approve a write, and `POST /v1/cards/secret` is likewise open, so any valid
 token can type a `sudo` password.
 
@@ -88,7 +88,7 @@ This is the question the whole proposal turns on. Two separate decisions:
 | B. cards answerable only by `admin` | the highest-privilege act stays with the operator | kills the main use of a phone client |
 
 **Recommend A**, with two additions: the answer row records **which token** answered (IS: the identity
-is `librechat:<label>`, `head_api.rs:273-274`, so the material exists), and `GET /v1/cards` shows the
+is `librechat:<label>`, `head_api.rs:291-292`, so the material exists), and `GET /v1/cards` shows the
 `answered_by` on a resolved card. An answer that cannot be traced to a token is the failure mode, not
 the scope.
 
@@ -105,7 +105,7 @@ correct outcome: the prompt waits for the operator's head, which is where it wai
 ## Q4. Does reachability stay a flag?
 
 IS: a per-session `remote_control` flag, persisted, not inherited by a child
-(`docs/remote-control.md:14-28`), checked on every route (`exposed` `head_api.rs:2360`).
+(`docs/remote-control.md:14-28`), checked on every route (`exposed` `head_api.rs:2387`).
 
 | option | for | against |
 |---|---|---|
@@ -138,7 +138,7 @@ page waits for this.
 ## Q6. A 15-minute token against a 30-minute turn
 
 IS: a detached stream does not interrupt the turn (`head_api.rs:6-13`), and a turn can hold a stream
-for `TURN_PATIENCE` = 30 minutes (`head_api.rs:293-295`).
+for `TURN_PATIENCE` = 30 minutes (`head_api.rs:311-313`).
 
 | option | for | against |
 |---|---|---|
@@ -245,11 +245,11 @@ client before it learns short tokens for everyone, because that is what makes st
 ## Q13. Does media need its own scope?
 
 IS, measured: the byte route is **session-scoped**  - 
-`GET /v1/sessions/<model>/media/<id>` (`head_api.rs:3056-3068`) - so it inherits both the owner gate
-that covers every path under `/v1/sessions/` (`:2954-2959`) and the exposure check, because the
-address is resolved through `addressed` → `resolve_exposed` → `exposed` (`:4611-4617`, `:2434-2435`,
-`:2360`). The id is then looked up **in that session's own rows**
-(`media::find(&snap, &row.session_id, media_id, workspace)` `head_api.rs:6062`), so a token cannot
+`GET /v1/sessions/<model>/media/<id>` (`head_api.rs:3108-3120`) - so it inherits both the owner gate
+that covers every path under `/v1/sessions/` (`:2989-3008`) and the exposure check, because the
+address is resolved through `addressed` → `resolve_exposed` → `exposed` (`:4819-4825`, `:2461-2462`,
+`:2387`). The id is then looked up **in that session's own rows**
+(`media::find(&snap, &row.session_id, media_id, workspace)` `head_api.rs:6274`), so a token cannot
 read a media id through a session that does not hold it. The ids are content-derived
 (`head_api/media.rs:180-206`), which means two exposed sessions holding the same screenshot answer the
 same id - and reading it through either is reading bytes both of them hold. There is no hole here;
@@ -281,8 +281,12 @@ id.
 
 ## Q15. `GET /v1/info` and stable route names
 
-IS: `GET /v1/status` reports a turn state and nothing else; route names exist only as prose
-(`head_api.rs:184`, `docs/remote-control.md:122-127`).
+IS since step 1 of `auth.md`'s migration (issue #6750): `GET /v1/info` answers the version, the
+floor, the build, the box, the six fence versions, the route names and the (empty) scope set,
+unauthenticated (`head_api.rs:3269`), and the names are one list of stable words rather than paths
+(`:3224`). Two halves of the recommendation are not landed: the **caller's** scope set - the route
+answers before the token is read, so it names the box's set, and a per-token one needs step 2's
+introspection - and a `404` that lists the names.
 
 **Recommend both**: `GET /v1/info` answers the version triple, the build string, the scope set the
 caller's token carries (which is introspection for a client that has no other way to ask), the fence
@@ -293,9 +297,12 @@ tags, and the route names; and the route names become a real registry so a `404`
 
 ## Q16. A version floor for L3
 
-IS: L1 has `OLDEST_HEAD = 66` (`crates/sessionlog/src/compat.rs:176`), the room has
-`OLDEST_CLIENT = 11` (`docs/room.md:977`), and L3 has nothing - no constant, no `426`, no documented
-floor.
+IS since step 1 of `auth.md`'s migration: L1 has `OLDEST_HEAD = 66`
+(`crates/sessionlog/src/compat.rs:176`), the room has `OLDEST_CLIENT = 11` (`docs/room.md:977`), and
+L3 now has `HEAD_API_OLDEST_CLIENT` beside the routes (`head_api.rs:255`), printed on the startup
+line (`:8497`), answered by `GET /v1/info` and asserted in a test (`:9785`). There is still no `426`
+and the floor is checked on no request: step 1 says what the floor is; using it to refuse anybody is
+a later decision, and it is the one that can break a deployed client.
 
 **Recommend yes**: one named constant, printed at startup, asserted in a test the way
 `crates/sessionlog/src/compat.rs:443` asserts L1's, and surfaced in `GET /v1/info`. Without it nobody
@@ -314,7 +321,7 @@ migration a scheduled event instead of an outage.
 ## Q18. Fence registry and dual emission
 
 IS: six fence tags, hard-coded in two places, and a normaliser that fails on an unknown key inside a
-known tag (`golden.rs:122-135`, `head_api.rs:387-456`).
+known tag (`golden.rs:122-135`, `head_api.rs:405-474`).
 
 | option | for | against |
 |---|---|---|
@@ -345,7 +352,7 @@ IS: a bearer secret to a fixed URL, retried with backoff on transport failure an
 and an HMAC over the body with the shared secret (so the receiver can prove it came from this server,
 which a bearer token already does - the HMAC matters when the URL is behind a proxy that strips
 auth). And state the retry contract in the spec: today it is "backoff on 5xx, give up after
-`LONGEST_BACKOFF`" (`head_api.rs:270-271`), which the receiver needs to know in order to design a
+`LONGEST_BACKOFF`" (`head_api.rs:288-289`), which the receiver needs to know in order to design a
 de-duplication window.
 
 ## Q21. The legacy import and the hole it preserves

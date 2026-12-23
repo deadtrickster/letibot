@@ -13,8 +13,8 @@ IS. `POST /v1/chat/completions`, body up to 16 MiB (`MAX_BODY`, `crates/bridge/s
 | `model` | a `/v1/models` id, or any alias of that session | `docs/remote-control.md:146` |
 | `messages` | LibreChat's history. **Only the last `user` message is used**; the session keeps its own context on its daemon | `docs/remote-control.md:146-150` |
 | `stream` | `true` answers OpenAI SSE; absent or `false` answers one `chat.completion` JSON | `docs/remote-control.md:150` |
-| `delivery` | `"steer"` joins the running turn at its next step boundary; `"queue"` (the default, and what an absent or `null` field means) waits behind it and opens its own turn. A word outside the two is `400 unknown_delivery` and sends nothing | `docs/remote-control.md:233-247`, `head_api.rs:5769` |
-| `letibot.follow` | `true`, with `stream: true`: send no prompt, attach to the session, and stream the turn already running from that moment on, ending at the next own card. On an idle session: one empty `delta.content`, then `stop`. With `stream` false: `400 follow_needs_stream` | `docs/remote-control.md:260-267`, `head_api.rs:5750-5769` |
+| `delivery` | `"steer"` joins the running turn at its next step boundary; `"queue"` (the default, and what an absent or `null` field means) waits behind it and opens its own turn. A word outside the two is `400 unknown_delivery` and sends nothing | `docs/remote-control.md:233-247`, `head_api.rs:5981` |
+| `letibot.follow` | `true`, with `stream: true`: send no prompt, attach to the session, and stream the turn already running from that moment on, ending at the next own card. On an idle session: one empty `delta.content`, then `stop`. With `stream` false: `400 follow_needs_stream` | `docs/remote-control.md:260-267`, `head_api.rs:5962-5981` |
 
 A chat message is always a prompt, and a message that is exactly `/stop` sends an `Interrupt` frame
 and ends its stream when the turn reports its end (`docs/remote-control.md:210-212`).
@@ -34,10 +34,10 @@ IS. Each chunk (`fixtures/completion-*.sse`):
 * The stream closes with a final `delta: {}` and `finish_reason: "stop"`, then `data: [DONE]`
   (`docs/remote-control.md:156-157`).
 * A turn that failed or timed out is reported as an OpenAI-style error chunk:
-  `{"error":{"message":…,"type":"server_error","code":"turn_failed"}}` (`head_api.rs:2496-2506`).
+  `{"error":{"message":…,"type":"server_error","code":"turn_failed"}}` (`head_api.rs:2523-2533`).
   A caller that has not started streaming gets the same body with headers and `502`.
 * A quiet stream sends a comment every 15 s so a vanished client is noticed before the turn ends
-  (`HEARTBEAT`, `head_api.rs:281-282`). A keepalive comment is not part of the contract and the
+  (`HEARTBEAT`, `head_api.rs:299-300`). A keepalive comment is not part of the contract and the
   golden writer drops it (`crates/bridge/tests/support/golden.rs:73-75`).
 * An interrupted turn's following completion ends on one `_Stopped._` content delta
   (`fixtures/completion-interrupted.sse`, `head_api.rs:10-12`).
@@ -46,7 +46,7 @@ IS. Each chunk (`fixtures/completion-*.sse`):
 ## Fences
 
 IS. A fence is a fenced code block whose info string names it, followed by the plain-text fallback
-between two HTML comment markers (`head_api.rs:1725-1736`):
+between two HTML comment markers (`head_api.rs:1743-1754`):
 
 ````text
 ```letibot-<name>
@@ -69,12 +69,12 @@ The rules that make this safe to extend:
 
 | fence | version | where it appears | builder |
 |---|---|---|---|
-| `letibot-tool` | 2 | once per tool call, in the assistant's content | `TOOL_FENCE` `head_api.rs:1729`, json at `:7609` |
-| `letibot-files` | 1 | once, after the turn's last text, only if the turn changed a file | `FILES_FENCE` `head_api.rs:1731`, contract `head_api/diffs.rs:264`, emission `:289` |
-| `letibot-card` | 1 | one own card, ending the stream | `CARD_FENCE` `head_api.rs:1728`, `card_contract` `:1743`, `card_block` `:1825` |
+| `letibot-tool` | 2 | once per tool call, in the assistant's content | `TOOL_FENCE` `head_api.rs:1747`, json at `:7815` |
+| `letibot-files` | 1 | once, after the turn's last text, only if the turn changed a file | `FILES_FENCE` `head_api.rs:1749`, contract `head_api/diffs.rs:264`, emission `:289` |
+| `letibot-card` | 1 | one own card, ending the stream | `CARD_FENCE` `head_api.rs:1746`, `card_contract` `:1761`, `card_block` `:1852` |
 | `letibot-notice` | 1 | one provider trouble, on its own paragraph, never ending the stream | `NOTICE_FENCE` `head_api/notices.rs:18`, json `:55` |
-| `letibot-media` | 1 | once, right after the tool fence of the call that made it | `MEDIA_FENCE` `head_api.rs:1734`, json `head_api/media.rs:211` |
-| `letibot-delivery` | 1 | the first paragraph of a steer's own stream, and only there | `DELIVERY_FENCE` `head_api.rs:206`, json `:4065` |
+| `letibot-media` | 1 | once, right after the tool fence of the call that made it | `MEDIA_FENCE` `head_api.rs:1752`, json `head_api/media.rs:211` |
+| `letibot-delivery` | 1 | the first paragraph of a steer's own stream, and only there | `DELIVERY_FENCE` `head_api.rs:206`, json `:4272` |
 
 ### `letibot-tool` v2, a preview
 
@@ -90,9 +90,9 @@ IS (`docs/remote-control.md:438-461`, `fixtures/completion-tool-media-image.sse`
 
 | key | rule | cite |
 |---|---|---|
-| `args` | the object the model sent while the whole raw text is JSON and fits 2000 characters, and that text bounded as a string when it does not. A cut call is never shown as half an object | `TOOL_ARGS_LIMIT` `head_api.rs:7544`, `:7576` |
+| `args` | the object the model sent while the whole raw text is JSON and fits 2000 characters, and that text bounded as a string when it does not. A cut call is never shown as half an object | `TOOL_ARGS_LIMIT` `head_api.rs:7756`, `:7788` |
 | `args_bytes`, `args_truncated` | what the whole arguments weighed, and whether this fence cut them | `docs/remote-control.md:452-456` |
-| `output` | the first 4000 characters of the row's payload | `TOOL_OUTPUT_LIMIT` `head_api.rs:7540`, `:7603` |
+| `output` | the first 4000 characters of the row's payload | `TOOL_OUTPUT_LIMIT` `head_api.rs:7752`, `:7815` |
 | `output_bytes` | what the whole output weighed | `docs/remote-control.md:453-456` |
 | `output_truncated` | true when this fence cut the preview **or** when the row is itself a seam of a spilled result | `docs/remote-control.md:454-456` |
 | `spill` | the 16-hex locator, said only when there is one | `docs/remote-control.md:456` |
@@ -163,7 +163,7 @@ came back for 90 seconds","model":"glm/glm-5.4","since_ms":12}
 ### `letibot-delivery` v1
 
 IS. A steer that joined a turn opens its own stream with exactly one of these
-(`docs/remote-control.md:249-258`, `head_api.rs:4065`):
+(`docs/remote-control.md:249-258`, `head_api.rs:4278`):
 
 ```json
 {"version":1,"delivery":"steer","turn_id":"t-…"}
@@ -171,12 +171,12 @@ IS. A steer that joined a turn opens its own stream with exactly one of these
 
 `turn_id` is the same id `GET …/status` answers while that turn runs. The block belongs to the
 steer's stream only; the turn's own stream does not carry it, and a steer on an idle session joined
-nothing, so it writes none (`docs/remote-control.md:246-247`, `:256-258`).
+nothing, so it writes none (`docs/remote-control.md:246-247`, `:274-276`).
 
 ### `letibot-card` v1
 
 IS. The card's own contract, and the one case where a fence ends the stream: see
-`cards-and-asks.md`. Shape at `head_api.rs:1743-1822`. In a history replay the same fence comes back
+`cards-and-asks.md`. Shape at `head_api.rs:1761-1849`. In a history replay the same fence comes back
 with `settled: true` and the answer in `note` (`docs/remote-control.md:506-547`).
 
 ### `letibot-media` v1
@@ -197,7 +197,7 @@ History replays through the same builder: a tool row in `GET …/history` is the
 ## PROPOSED
 
 1. **A fence registry.** One file listing every fence name, its version, the routes that may carry
-   it and the keys it owns, generated from the constants at `head_api.rs:1728-1734` and
+   it and the keys it owns, generated from the constants at `head_api.rs:1746-1752` and
    `notices.rs:18`. The goldens already pin the bytes; the registry is what makes "is this fence
    legal in this position" a checkable question instead of tribal knowledge.
 2. **`id:` on every SSE event, resumable by `Last-Event-ID`.** See `transport.md` PROPOSED 1 and MCP

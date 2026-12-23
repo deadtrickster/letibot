@@ -20,7 +20,7 @@ peer's are the TUI's alone (`head_api.rs:53-55`).
 | `mode` | `session` | `<head>:<request>` | a mode confirmation this server posed (R697). Listed from this server's own record; the daemon never poses one in front of a `remote` head |
 
 `kind: "text"` (a plain value, shown unmasked) is a dock kind head-api has no ask for, so `masked` is
-never said to be `false` (`fixtures/head_api/README.md`, `head_api.rs:26-31`, `value_kind` `:1392-1401`).
+never said to be `false` (`fixtures/head_api/README.md`, `head_api.rs:26-31`, `value_kind` `:1410-1419`).
 
 `req_id` is the card's key and a client treats it as opaque. Its prefixes are pinned by the golden
 normaliser, which keeps the prefix and replaces the rest (`crates/bridge/tests/support/golden.rs:178-192`).
@@ -30,7 +30,7 @@ number is per session, and a mode confirmation's two halves are one connection's
 
 ## Reading cards
 
-IS. `GET /v1/cards?model=<model id>` (`head_api.rs:5919-5939`). `model` is required: absent is `400`
+IS. `GET /v1/cards?model=<model id>` (`head_api.rs:6131-6151`). `model` is required: absent is `400`
 with the OpenAI error shape. Rows are oldest first, and both kinds are in the one list
 (`fixtures/cards-list.json`, `fixtures/cards-list-secret.json`).
 
@@ -50,9 +50,9 @@ A decision card:
 * An own permission card lists its `allow_always` rung as a normal choice with `"kind":
   "allow_always"` and `"rule"` (the glob its label backticks) and carries no `allow_always_hidden`.
   A board card keeps `allow_always_hidden: true` and never offers the rung
-  (`fixtures/head_api/README.md`, `card_json` `head_api.rs:6974`).
+  (`fixtures/head_api/README.md`, `card_json` `head_api.rs:7186`).
 * A board card's `title` says whose it is: `"Board question from letibot@lab2x1"`
-  (`card_title` `head_api.rs:7020-7026`).
+  (`card_title` `head_api.rs:7232-7238`).
 
 A value card:
 
@@ -63,7 +63,7 @@ A value card:
 ```
 
 `key`, `keep_ms`, `host` and `for_what` are present only when the ask carried them
-(`value_card_json` `head_api.rs:6931-6959`). `deadline_ms` is when the program waiting on the value
+(`value_card_json` `head_api.rs:7143-7171`). `deadline_ms` is when the program waiting on the value
 gives up.
 
 **No row ever carries a value**, under any key, and head-api holds no copy of one to write: the
@@ -73,20 +73,20 @@ answer goes on one frame to the program waiting for it (`head_api.rs:26-31`,
 ## Answering a decision
 
 IS. `POST /v1/cards/answer` with `{"model","req_id","choice":<1-based>,"pattern"?:"<glob>"}` or
-`{"model","req_id","text":"…"}` (`head_api.rs:7029-7056`). `model` and `req_id` are both required
-(`:7048-7050`); `choice` and `text` together are `400` (`:7057-7059`).
+`{"model","req_id","text":"…"}` (`head_api.rs:7241-7268`). `model` and `req_id` are both required
+(`:7254-7256`); `choice` and `text` together are `400` (`:7263-7265`).
 
 | answer | outcome |
 |---|---|
-| right choice on an own question mid-turn | `200 {"answered":true,"follow":true}`; the turn carries on and `follow: true` tells the client to open a follow-on completion (`fixtures/cards-answer-200.json`, `follow` computed at `head_api.rs:7110`) |
+| right choice on an own question mid-turn | `200 {"answered":true,"follow":true}`; the turn carries on and `follow: true` tells the client to open a follow-on completion (`fixtures/cards-answer-200.json`, `follow` computed at `head_api.rs:7322`) |
 | right choice on a board question | `200 {"answered":true,"follow":false}`; the answer lands on the asking seat's row (`fixtures/cards-answer-board-200.json`) |
 | `allow_always` with a `pattern` on an own card | `200`; the trimmed glob becomes the rule (absent or empty takes the choice's `rule`) (`fixtures/cards-answer-always-200.json`) |
-| `pattern` on any other choice, or on a question | `400 pattern_not_allowed`, the card stays open (`fixtures/cards-answer-pattern-400.json`, `head_api.rs:7060-7063`, `:7112-7113`) |
-| `choice` outside `1..=choices.len()` | `400 choice out of range`, the card stays open (`fixtures/cards-answer-400-out-of-range.json`, `:7121`) |
+| `pattern` on any other choice, or on a question | `400 pattern_not_allowed`, the card stays open (`fixtures/cards-answer-pattern-400.json`, `head_api.rs:7272-7275`, `:7324-7325`) |
+| `choice` outside `1..=choices.len()` | `400 choice out of range`, the card stays open (`fixtures/cards-answer-400-out-of-range.json`, `:7327`) |
 | `text` on a permission card | `400` (`head_api.rs:41-43`) |
 | the `allow_always` rung of a board card | `400` (`head_api.rs:43-44`) |
-| a card that is gone or already answered | `409 stale` (`fixtures/cards-answer-409-stale.json`, `head_api.rs:7095-7108`) |
-| a value card | `400 use_secret_route`, and the card stays open (`fixtures/cards-secret-400-answer.json`, `head_api.rs:7096-7108`) |
+| a card that is gone or already answered | `409 stale` (`fixtures/cards-answer-409-stale.json`, `head_api.rs:7307-7320`) |
+| a value card | `400 use_secret_route`, and the card stays open (`fixtures/cards-secret-400-answer.json`, `head_api.rs:7308-7320`) |
 | a chat message | answers nothing (`fixtures/head_api/README.md`) |
 
 A question answered with `text` is the head's `Reply…` row: the words go back as the person's own
@@ -95,7 +95,7 @@ answer, with no option index (R616, `docs/remote-control.md:646-648`).
 ## Answering a value ask
 
 IS. `POST /v1/cards/secret` is the only door a value card is answered at
-(`head_api.rs:187-188`, `docs/remote-control.md`, `head_api.rs:7184-7188`).
+(`head_api.rs:187-188`, `docs/remote-control.md`, `head_api.rs:7396-7400`).
 
 | body | answer |
 |---|---|
@@ -104,7 +104,7 @@ IS. `POST /v1/cards/secret` is the only door a value card is answered at
 | `{"model","req_id","refuse":true}` | refuses it, this command only |
 | the card no longer open | `404 stale` (`fixtures/cards-secret-404-stale.json`) |
 | both `value` and `refuse`, or neither | `400`; the ask stays open (`fixtures/cards-secret-400-both.json`, `-400-neither.json`) |
-| a value over 1024 bytes (`SECRET_VALUE_MAX`) | `400 value_too_long`, and the reply does not echo what was sent (`fixtures/cards-secret-400-too-long.json`, `head_api.rs:284-287`, `:7221`) |
+| a value over 1024 bytes (`SECRET_VALUE_MAX`) | `400 value_too_long`, and the reply does not echo what was sent (`fixtures/cards-secret-400-too-long.json`, `head_api.rs:302-305`, `:7433`) |
 
 Three properties worth stating as contract, because they are the reason this route exists apart:
 
@@ -114,14 +114,14 @@ Three properties worth stating as contract, because they are the reason this rou
    (`head_api.rs:29-31`).
 3. **One-shot.** The ask settles when the value lands or is refused; a second attempt is `404 stale`
    (`fixtures/cards-secret-404-stale.json`). `POST /v1/cards/answer` on a value card is refused by
-   name so the two routes cannot be confused by a client that got it wrong (`head_api.rs:7098-7099`).
+   name so the two routes cannot be confused by a client that got it wrong (`head_api.rs:7310-7311`).
 
 The settle is published as `SessionEvent::SecretSettled {req_id, given, by}`; a refusal and a helper
 that had given up are both `given: false`, and only a value is reported as an answer
-(`head_api.rs:2866-2882`).
+(`head_api.rs:2901-2917`).
 
 `SECRET_SETTLE_PATIENCE` is 1 s: the settle is published the instant the frame is handled, so this
-bounds a round trip, not a person (`head_api.rs:289-291`).
+bounds a round trip, not a person (`head_api.rs:307-309`).
 
 ## Cards in the stream, and the push
 
@@ -132,7 +132,7 @@ A board question relayed onto the session puts **no card in the text** and the s
 the turn's reply (`fixtures/completion-board-seat-ask.sse`).
 
 When no completion is attached, head-api keeps one watch head on every exposed session
-(`WATCH_IDENTITY` `head_api.rs:260-262`) and posts to the notify URL
+(`WATCH_IDENTITY` `head_api.rs:278-280`) and posts to the notify URL
 (`docs/remote-control.md:83-119`):
 
 * `{type: "card", label, session_id, model_id, title, decision_id, markdown, aliases}` where
@@ -145,7 +145,7 @@ When no completion is attached, head-api keeps one watch head on every exposed s
   announced to sends no resolved notice (`docs/remote-control.md:110-112`).
 * Sent with `Authorization: Bearer <notify secret>`; retried with backoff on a transport failure or
   a 5xx, never on a 4xx; the longest backoff is 8 s (`docs/remote-control.md:102-106`,
-  `head_api.rs:270-271`).
+  `head_api.rs:288-289`).
 * The secret and the value never appear in a log line, a startup line or an error
   (`docs/remote-control.md:104-105`, `docs/remote-control.md:118-119`).
 
@@ -160,18 +160,18 @@ terminal's head only (`head_api.rs:96-100`, `fixtures/mode-202-consent.json`). T
 ask as a `"kind": "mode"` card of this session's, from this server's own record
 (`head_api.rs:98-100`).
 
-Answering it from the dock sends `ModeConsent` (`consent_answer` `head_api.rs:5669-5709`):
+Answering it from the dock sends `ModeConsent` (`consent_answer` `head_api.rs:5881-5921`):
 
 * the daemon refuses a program's consent: `409` with the daemon's own sentence, and the card stands
-  (`head_api.rs:5722-5723`);
+  (`head_api.rs:5934-5935`);
 * a daemon that did let this head answer: `200 {"answered":true,"follow":false}` and the dock's copy
-  is settled (`head_api.rs:5711-5721`);
-* `text` instead of `choice`: `400`; no `choice`: `400` (`head_api.rs:5680-5683`);
-* no answer within `VERB_PATIENCE`: `502`, and the card is still open (`head_api.rs:5724-5728`).
+  is settled (`head_api.rs:5923-5933`);
+* `text` instead of `choice`: `400`; no `choice`: `400` (`head_api.rs:5892-5895`);
+* no answer within `VERB_PATIENCE`: `502`, and the card is still open (`head_api.rs:5936-5940`).
 
 A person's answer at a terminal, or a newer ask superseding it, settles the dock's copy through
 `ServerFrame::ModeSettled`, which a watch sees although the card was never posed in front of it
-(`head_api.rs:2886-2892`).
+(`head_api.rs:2921-2927`).
 
 ## PROPOSED
 

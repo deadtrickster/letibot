@@ -117,9 +117,26 @@ runs only when notifications are configured; with no flags no extra head is atta
 `scripts/letibot-head-api.service` is the systemd `--user` unit: copy it to
 `~/.config/systemd/user/`, edit the address and the token path, then
 `systemctl --user enable --now letibot-head-api.service`. The startup line names the address, the
-store and the box - never a token.
+store, the box, the protocol version and the oldest client it still answers - never a token.
 
 ## OpenAI surface
+
+### What the box says about itself, without a token
+
+Three routes answer before the bearer is read, because a client that has no token yet is the reader
+they are written for:
+
+| route | answers |
+|---|---|
+| `GET /v1/info` | `{"protocol":"1","oldest_client":"1","build":"v0.7.2+<sha>","box":"lab1x2","fences":{…},"routes":["chat.completions",…],"scopes_supported":[],"auth":{"bearer":"opaque","authorization_servers":["http://<the address you asked>"]}}` |
+| `GET /.well-known/oauth-protected-resource` | RFC 9728 metadata: this box as the resource and as the authorization server, `bearer_methods_supported: ["header"]`, no scopes yet |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata: this box as the issuer, and a `note` saying the token comes from `/v1/pair/start` or the token file. No `/authorize`, `/token` or `/revoke` is named: they do not exist yet |
+
+Every answer, including an error, carries `X-Letibot-Protocol: 1` and
+`X-Letibot-Build: v0.7.2+<sha>`, so a bug report says what the server was without a second round
+trip. A `401` also carries `WWW-Authenticate: Bearer resource_metadata="http://<host>/.well-known/
+oauth-protected-resource"`, which is how an OAuth-shaped client finds the documents above; its body
+is the one it has always answered with.
 
 ### `GET /v1/models`
 

@@ -16,11 +16,13 @@ negotiation and its own skew rules. None of them is the other.
 |---|---|---|---|---|
 | L1 | head protocol (daemon) | NDJSON over a Unix socket | `PROTOCOL_VERSION = 93` (`crates/sessionlog/src/protocol.rs:15`) | the TUI, `letibot-mcp`, head-api, any head |
 | L2 | room coordinator | NDJSON over a Unix socket | `ROOM_PROTOCOL_VERSION = 17`, serves from `OLDEST_CLIENT = 11` (`docs/room.md:972-978`) | every seat on the host, the operator's head, `cc@` externals |
-| L3 | head-api | HTTP/1.1, JSON, SSE | unversioned today, see `versioning.md` | LibreChat, a phone app, any OpenAI-shaped client |
+| L3 | head-api | HTTP/1.1, JSON, SSE | `HEAD_API_PROTOCOL = 1`, answers down to `HEAD_API_OLDEST_CLIENT = 1` (`head_api.rs:254-255`); on `X-Letibot-Protocol` and in `GET /v1/info` - see `versioning.md` | LibreChat, a phone app, any OpenAI-shaped client |
 | L4 | MCP bridge | JSON-RPC 2.0 over stdio | MCP's own; `letibot-mcp` implements `initialize`, `tools/list`, `tools/call` (`docs/claude-code-bridge.md:85-90`) | Claude Code |
 
 Inside L3 there is a fifth versioning axis: every structured block a stream carries has its own
-`version` field (`letibot-tool` is at 2, everything else at 1). See `streams-and-fences.md`.
+`version` field. All six are at 1 today, `letibot-tool` included: its bump to 2 was reverted, so a
+deployed chat keeps parsing it (`head_api.rs:7964`, `versioning.md` PROPOSED 4). See
+`streams-and-fences.md`.
 
 L1 is the only place a session's truth lives. L2 is the box's chat, which is not any one session's.
 L3 and L4 are both translators onto L1, and neither stores anything a client needs.
@@ -40,7 +42,7 @@ L3 and L4 are both translators onto L1, and neither stores anything a client nee
 One daemon per workspace folder. Its socket is `<rundir>/<sha256(workspace)[..12]>.sock`, where
 `rundir` is `$XDG_RUNTIME_DIR/letibot` (`crates/bridge/src/daemon.rs:1-3,24-30,59-65`). head-api
 holds no daemon: it reads the session store and dials whichever socket a row names
-(`crates/bridge/src/head_api.rs:2360,2374`).
+(`crates/bridge/src/head_api.rs:2387,2374`).
 
 ## Who is who
 
@@ -48,8 +50,8 @@ holds no daemon: it reads the session store and dials whichever socket a row nam
 |---|---|---|
 | the TUI | `kind: "tui"` (`protocol.rs:840`) | the file-system: the socket is the user's own |
 | `letibot-mcp` (Claude Code bridge) | `kind: "remote"` (`crates/bridge/src/daemon.rs:16-19`) | the file-system; MCP itself is stdio, so there is no network credential |
-| head-api, per request | `kind: "chat"` (`head_api.rs:276-279`), identity `librechat:<label>` (`head_api.rs:273-274`) | `Authorization: Bearer <token>` from a 0600 token file |
-| head-api's watch head | `identity: "head-api-watch"` (`head_api.rs:260-262`) | same socket trust |
+| head-api, per request | `kind: "chat"` (`head_api.rs:294-297`), identity `librechat:<label>` (`head_api.rs:291-292`) | `Authorization: Bearer <token>` from a 0600 token file |
+| head-api's watch head | `identity: "head-api-watch"` (`head_api.rs:278-280`) | same socket trust |
 | a phone app | PROPOSED: `kind: "chat"` through head-api | PROPOSED: an OAuth 2.1 access token, see `auth.md` |
 
 A daemon also distinguishes *who is on the socket* by asking the kernel: `SO_PEERCRED` gives a
@@ -71,10 +73,12 @@ Today:
   A head must not use a feature that is not in that list.
 * **L2.** `hello {protocol, …}` / `welcome`; outside `11..=17` the coordinator answers `Bye` with
   `protocol_refusal` (`docs/room.md:972-978`).
-* **L3.** There is no negotiation. A client is built against the routes it knows and gets `404
-  {"error":{"message":"no route <path>","type":"invalid_request_error"}}` (`head_api.rs:3087`,
-  `openai_error` `:2474-2482`) for one this build does not have. PROPOSED:
-  a discovery route and two response headers, `versioning.md`.
+* **L3.** Nothing to negotiate, and nothing to guess either: every response carries
+  `X-Letibot-Protocol: 1` and `X-Letibot-Build`, and `GET /v1/info` - unauthenticated - answers the
+  version, the floor, the build, the fence versions and the route names (`versioning.md`). A route
+  this build does not have is still `404
+  {"error":{"message":"no route <path>","type":"invalid_request_error"}}` (`head_api.rs:3168`,
+  `openai_error` `:2525-2533`).
 * **L3, blocks.** Each fenced block says which shape it is with `version`, so an unknown block is
   a json code block a client ignores rather than a parse failure.
 * **L4.** MCP's own `initialize`, plus `resources/list`, which names `letibot://rooms`,

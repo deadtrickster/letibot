@@ -72,12 +72,12 @@ routes.
 | fact | value | cite |
 |---|---|---|
 | longest request body | 16 MiB (`MAX_BODY`) | `head_api.rs:178-181` |
-| auth | `Authorization: Bearer <token>`, checked before the route is looked at | `head_api.rs:2934-2945` |
-| JSON responses | `{"error": …}` on a failure, otherwise the route's own body | `head_api.rs:3096-3104` |
+| auth | `Authorization: Bearer <token>`, checked before the route is looked at | `head_api.rs:2969-2980` |
+| JSON responses | `{"error": …}` on a failure, otherwise the route's own body | `head_api.rs:3148-3156` |
 | SSE (completion) | `Content-Type: text/event-stream`, `data: {…}\n\n`, `data: [DONE]` last | goldens `completion-*.sse`, `fixtures/head_api/README.md` |
-| SSE (room events) | same content type, `Cache-Control: no-store`, `Connection: close`, event name `message` | `head_api.rs:3546-3556` |
-| heartbeat | a comment every 15 s (`HEARTBEAT`) so a vanished client is noticed before the turn ends | `head_api.rs:281-282`, `:3557-3559` |
-| the only non-JSON answer | `GET /v1/sessions/{model}/media/{id}` | `head_api.rs:3056-3068`, `media.md` |
+| SSE (room events) | same content type, `Cache-Control: no-store`, `Connection: close`, event name `message` | `head_api/reply.rs:87-94`, `head_api.rs:3787` |
+| heartbeat | a comment every 15 s (`HEARTBEAT`) so a vanished client is noticed before the turn ends | `head_api.rs:299-300`, `:3790-3794` |
+| the only non-JSON answer | `GET /v1/sessions/{model}/media/{id}` | `head_api.rs:3108-3120`, `media.md` |
 
 A keepalive comment is not part of the contract: the golden writer drops it
 (`crates/bridge/tests/support/golden.rs:73-75`).
@@ -104,21 +104,21 @@ what turns a slow daemon into a stampede.
 
 | constant | value | what it bounds | cite |
 |---|---|---|---|
-| `TURN_PATIENCE` | 30 min | how long one completion stream follows a turn | `head_api.rs:293-295` |
-| `FIRST_TOKEN_PATIENCE` | 120 s | how long a completion may go without a first token | `head_api.rs:297-300` |
-| `HEARTBEAT` | 15 s | a quiet stream's keepalive comment | `head_api.rs:281-282` |
-| `STOP_PATIENCE` | 60 s | how long `/stop` waits for the turn's terminal event | `head_api.rs:302-303` |
-| `VERB_PATIENCE` | 30 s | the verb route's wait for the daemon's reply | `head_api.rs:304-305` |
-| `QUEUE_PATIENCE` | 5 s | the queue read and take-back | `head_api.rs:306-309` |
+| `TURN_PATIENCE` | 30 min | how long one completion stream follows a turn | `head_api.rs:311-313` |
+| `FIRST_TOKEN_PATIENCE` | 120 s | how long a completion may go without a first token | `head_api.rs:315-318` |
+| `HEARTBEAT` | 15 s | a quiet stream's keepalive comment | `head_api.rs:299-300` |
+| `STOP_PATIENCE` | 60 s | how long `/stop` waits for the turn's terminal event | `head_api.rs:320-321` |
+| `VERB_PATIENCE` | 30 s | the verb route's wait for the daemon's reply | `head_api.rs:322-323` |
+| `QUEUE_PATIENCE` | 5 s | the queue read and take-back | `head_api.rs:324-327` |
 | `BOARD_PATIENCE` | 10 s | the board read and write | `head_api.rs:239-241` |
-| `SAID_PATIENCE` | `head::MODEL_PATIENCE` | the model and mode routes | `head_api.rs:311-314` |
-| `SECRET_SETTLE_PATIENCE` | 1 s | the secret route's wait for the settle | `head_api.rs:289-291` |
-| `CONSENT_PATIENCE` | 1.5 s | a consent ask's wait for a refusal before it is taken as posed | `head_api.rs:316-318` |
-| `SETTINGS_PATIENCE` / `SETTINGS_ASK` | 10 s / 500 ms | the settings read, and how often it re-asks | `head_api.rs:320-327` |
+| `SAID_PATIENCE` | `head::MODEL_PATIENCE` | the model and mode routes | `head_api.rs:329-332` |
+| `SECRET_SETTLE_PATIENCE` | 1 s | the secret route's wait for the settle | `head_api.rs:307-309` |
+| `CONSENT_PATIENCE` | 1.5 s | a consent ask's wait for a refusal before it is taken as posed | `head_api.rs:334-336` |
+| `SETTINGS_PATIENCE` / `SETTINGS_ASK` | 10 s / 500 ms | the settings read, and how often it re-asks | `head_api.rs:338-345` |
 | `rooms::KEEPALIVE` | 15 s | the room events stream's keepalive | `head_api/rooms.rs:22-23` |
 
 A timeout that ends a stream is reported as an error and the head detaches; it never interrupts the
-turn (`head_api.rs:293-295`).
+turn (`head_api.rs:311-313`).
 
 ## PROPOSED transport additions
 

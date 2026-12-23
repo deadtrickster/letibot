@@ -28,15 +28,15 @@ Consequences, all of them IS:
 
 ## Routes
 
-IS. All four are behind the owner gate (`head_api.rs:2954-2959`), and all four answer for the **box**,
+IS. All four are behind the owner gate (`head_api.rs:2989-3008`), and all four answer for the **box**,
 not for one session (`docs/remote-control.md:657-660`).
 
 | route | answers | golden |
 |---|---|---|
-| `GET /v1/rooms` | `{"rooms":[{"room","members","last_seq","unread"}]}`; `dm` is not on the list, it is read by name | `rooms-list.json` (`head_api.rs:3076`, `room_row` `rooms.rs:261-268`) |
-| `GET /v1/rooms/{room}/messages?since=&last=&thread=` | `{"messages":[…],"last_seq"}`, oldest first | `rooms-read.json` (`head_api.rs:2969`, `rooms.rs:115-141`) |
-| `POST /v1/rooms/{room}/messages` `{"text","to"?,"thread"?,"kind"?}` | `201 {"seq":<the line's seq>}` | `rooms-post-201.json` (`head_api.rs:2970`, `rooms.rs:144-174`) |
-| `GET /v1/rooms/events` | an SSE stream, one `message` event per line said in the operator's rooms, `data` being one row of the shape above, keepalive every 15 s | `head_api.rs:3538-3563` |
+| `GET /v1/rooms` | `{"rooms":[{"room","members","last_seq","unread"}]}`; `dm` is not on the list, it is read by name | `rooms-list.json` (`head_api.rs:3128`, `room_row` `rooms.rs:261-268`) |
+| `GET /v1/rooms/{room}/messages?since=&last=&thread=` | `{"messages":[…],"last_seq"}`, oldest first | `rooms-read.json` (`head_api.rs:3021`, `rooms.rs:115-141`) |
+| `POST /v1/rooms/{room}/messages` `{"text","to"?,"thread"?,"kind"?}` | `201 {"seq":<the line's seq>}` | `rooms-post-201.json` (`head_api.rs:3022`, `rooms.rs:144-174`) |
+| `GET /v1/rooms/events` | an SSE stream, one `message` event per line said in the operator's rooms, `data` being one row of the shape above, keepalive every 15 s | `head_api.rs:3784-3787` |
 
 The four keys of a room row are exactly what a badge is drawn from; the room's own `kind` and `label`
 are left out on purpose (`rooms.rs:259-260`).
@@ -57,7 +57,7 @@ A message row is the seven facts a line is drawn from (`rooms.rs:270-281`):
 IS. `{room}` is whatever the room is called: `host`, `dm`, or `project/<key>`. A project room's id
 holds a `/` of its own, so the room is everything standing between `/v1/rooms/` and `/messages`,
 percent-encoded (`project%2Fa156c9c34c8e`) or not (`docs/remote-control.md:673-675`,
-`ROOM_MESSAGES_TAIL` `head_api.rs:210-212`, `room_path` `:3603`).
+`ROOM_MESSAGES_TAIL` `head_api.rs:210-212`, `room_path` `:3812`).
 
 `<key>` is twelve hex characters of the SHA-256 of the project's canonical root
 (`docs/room.md:527-529`).
@@ -67,7 +67,7 @@ percent-encoded (`project%2Fa156c9c34c8e`) or not (`docs/remote-control.md:673-6
 IS. The body's `kind` is one of the six named say kinds: `post` (the default), `fyi`, `ask`,
 `blocker`, `decision`, `announce` (`docs/remote-control.md:668-670`, `crates/room/src/wire.rs:147-153`).
 A word none of them names is refused **before a frame is sent**: `400 invalid_kind`, whose sentence
-lists the six (`rooms.rs:27-41`, `head_api.rs:3518`).
+lists the six (`rooms.rs:27-41`, `head_api.rs:3738`).
 
 ## Cursors: reading moves nothing
 
@@ -95,7 +95,7 @@ IS, and it is the property that makes a chat client safe to poll
 ## The room's rules are the route's rules
 
 IS. What the room refuses comes back as the room's own code and its own sentence, not head-api's
-paraphrase (`docs/remote-control.md:681-686`, `head_api.rs:3577-3581`, `rooms.rs:56-68`):
+paraphrase (`docs/remote-control.md:681-686`, `head_api.rs:3823-3826`, `rooms.rs:56-68`):
 
 | room refusal | status | code |
 |---|---|---|
@@ -106,7 +106,7 @@ paraphrase (`docs/remote-control.md:681-686`, `head_api.rs:3577-3581`, `rooms.rs
 | no coordinator at the socket | 503 | `room_unreachable`, naming the socket, never an empty list a chat could mistake for a quiet box |
 
 The 404 set is fixed by name in the mapping (`rooms.rs:58-64`). A body that is not a JSON object, or
-has no `text`, is `400 invalid_request` before the room is asked anything (`head_api.rs:3466-3486`).
+has no `text`, is `400 invalid_request` before the room is asked anything (`head_api.rs:3714-3735`).
 
 ## L2 underneath, in brief
 

@@ -70,7 +70,7 @@ scopes needs a third row per scope set.
 
 A `.sse` golden is the SSE body as served, `data: <compact JSON>` per event and a blank line after,
 normalised; the helper parses those lines back into chunks to assert against
-(`fixtures/head_api/README.md`, `sse_chunks` `head_api.rs:205`, `sse_events` `:6355`).
+(`fixtures/head_api/README.md`, `sse_chunks` `head_api.rs:205`, `sse_events` `:6567`).
 
 Regenerate IS, and it is one command (`fixtures/head_api/README.md`):
 
@@ -148,21 +148,21 @@ The suite is thin in three places. PROPOSED rules so it cannot get thinner:
 
    | code | status | cite |
    |---|---|---|
-   | `no_line`, `no_title`, `unknown_verb` | 400 | `head_api.rs:5036`, `:5063`, `:5048` (the verb route) |
-   | `no_content`, `bad_status` | 400 | `head_api.rs:6598`, `:6602` (the board route) |
-   | `bad_when` | 400 | `head_api.rs:5404` |
-   | `invalid_kind` | 400 | `head_api.rs:3518` |
-   | `invalid_model` | 400 | `head_api.rs:3626` |
-   | `invalid_query` | 400 | `head_api.rs:3446` |
-   | `invalid_request` | 400 | `head_api.rs:3468` |
-   | `unknown_delivery` | 400 | `head_api.rs:5769` |
-   | `unknown_mode` | 400 | `head_api.rs:5519` |
-   | `refused` | 409 | `head_api.rs:5545` - mode consent: `mode-202-consent.json` pins the *ask*, not the refusal |
-   | `no_session` | 404 | `head_api.rs:5972` |
-   | `store_unreadable` | 500 | `head_api.rs:3428` |
-   | `no_daemon` | 502 | `head_api.rs:5978` |
-   | `daemon_too_old` | 502 | `head_api.rs:3839` |
-   | `wake_failed` | 502 | `head_api.rs:3666` |
+   | `no_line`, `no_title`, `unknown_verb` | 400 | `head_api.rs:5250`, `:5271`, `:5262` (the verb route) |
+   | `no_content`, `bad_status` | 400 | `head_api.rs:6810`, `:6814` (the board route) |
+   | `bad_when` | 400 | `head_api.rs:5618` |
+   | `invalid_kind` | 400 | `head_api.rs:3738` |
+   | `invalid_model` | 400 | `head_api.rs:3841` |
+   | `invalid_query` | 400 | `head_api.rs:3666` |
+   | `invalid_request` | 400 | `head_api.rs:3688` |
+   | `unknown_delivery` | 400 | `head_api.rs:5981` |
+   | `unknown_mode` | 400 | `head_api.rs:5733` |
+   | `refused` | 409 | `head_api.rs:5759` - mode consent: `mode-202-consent.json` pins the *ask*, not the refusal |
+   | `no_session` | 404 | `head_api.rs:6184` |
+   | `store_unreadable` | 500 | `head_api.rs:3648` |
+   | `no_daemon` | 502 | `head_api.rs:6190` |
+   | `daemon_too_old` | 502 | `head_api.rs:4052` |
+   | `wake_failed` | 502 | `head_api.rs:3881` |
 
    The other refusal families **are** covered, and it is worth naming them so the gap is not
    overstated: media has `media-403-outside.json`, `media-404-no-media.json`,

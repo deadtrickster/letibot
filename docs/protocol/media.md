@@ -53,7 +53,7 @@ did not end `ok` makes none (`fixtures/head_api/README.md`).
 
 ## The byte route
 
-IS. `GET /v1/sessions/{model}/media/{id}` (`head_api.rs:3056-3068`), owner-only like every route
+IS. `GET /v1/sessions/{model}/media/{id}` (`head_api.rs:3108-3120`), owner-only like every route
 under `/v1/sessions/`. This is the one answer that is not JSON, so no golden can hold it
 (`fixtures/head_api/README.md`, formats).
 
@@ -80,7 +80,7 @@ fence's job, and holding the boundary is the route's (`docs/remote-control.md:59
 IS. There is no media table. `id` is `m-` and the first 12 bytes, hex, of a SHA-256 over
 `"letibot-media v1\n"`, the session id, `"\n"`, the call id, `"\n"` and the item's slot
 (`media.rs:98-113`), and the route recomputes it from the session's rows to find the item
-(`docs/remote-control.md:575-577`, `:599-601`, `media.rs:180-206`). So the golden's id is
+(`docs/remote-control.md:575-577`, `:617-619`, `media.rs:180-206`). So the golden's id is
 `m-` plus 24 hex characters. Three properties follow, and a client should rely on all three:
 
 * an id is not a path and leaks none;
