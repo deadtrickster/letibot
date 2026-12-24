@@ -6325,7 +6325,8 @@ fn the_marker_in_the_rendered_history_is_not_a_backfilled_count() {
             .unwrap_or(0)
     };
     assert_eq!(shown(&mut a), 0, "nothing has streamed yet");
-    // Three frames, three chunks, and no row in between - the number must climb on each.
+    // Three frames, three lines, and no row in between - the number must climb on each. A line
+    // each, because the count is of the lines the model wrote and not of the rows they wrap to.
     let mut last = 0;
     for i in 0..3 {
         a.apply(ServerFrame::Event(env(
@@ -6333,7 +6334,7 @@ fn the_marker_in_the_rendered_history_is_not_a_backfilled_count() {
             SessionEvent::Delta {
                 turn_id: "r1".into(),
                 target: DeltaTarget::Reasoning,
-                text: "x".repeat(400),
+                text: format!("{}\n", "x".repeat(400)),
             },
         )));
         let now = shown(&mut a);
@@ -6344,6 +6345,7 @@ fn the_marker_in_the_rendered_history_is_not_a_backfilled_count() {
         );
         last = now;
     }
+    assert_eq!(last, 3, "one line a frame: {last}");
 }
 
 #[test]

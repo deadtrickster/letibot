@@ -1618,11 +1618,13 @@ fn the_thinking_count_moves_while_the_thinking_streams() {
 
     // Nothing yet.
     assert_eq!(shown(&mut a), 0, "no thinking has arrived");
-    // And it grows with the stream, a paragraph at a time - long enough that the wrapped
-    // count must change, and with NO answer text at all.
+    // And it grows with the stream, a line at a time, with NO answer text at all. A chunk with no
+    // newline in it does not move it: the count is of the lines the model wrote, not of the rows
+    // they wrap to (the sweep's US-114), so 200 columns of one line are still one line.
     let mut last = 0;
     for i in 0..6 {
-        let chunk = "x".repeat(200);
+        // Each chunk one line, 200 columns of it: four rows on this 100-column screen, one line.
+        let chunk = format!("{}\n", "x".repeat(200));
         a.apply(ServerFrame::Event(env(
             3 + i,
             SessionEvent::Delta {
@@ -1632,13 +1634,17 @@ fn the_thinking_count_moves_while_the_thinking_streams() {
             },
         )));
         let now = shown(&mut a);
-        assert!(
-            now > last,
-            "the count did not move on chunk {i}: {last} → {now}"
-        );
+        if i == 0 {
+            assert_eq!(now, 1, "the first chunk is one line, however long: {now}");
+        } else {
+            assert!(
+                now > last,
+                "the count did not move on chunk {i}: {last} → {now}"
+            );
+        }
         last = now;
     }
-    assert!(last >= 6, "and it is the stream's own size: {last}");
+    assert_eq!(last, 6, "and it is the stream's own size: {last}");
 }
 
 /// A boundary nobody measured - `TurnStarted` with `began_ms: None`, which is what

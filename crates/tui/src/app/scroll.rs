@@ -262,7 +262,6 @@ impl App {
         let live = live_work(
             self.turn.as_ref(),
             &self.items,
-            &self.cfg,
             !matches!(
                 self.turn.as_ref().and_then(|t| t.state.as_ref()),
                 Some(TurnState::Running) | None
@@ -771,7 +770,7 @@ impl App {
                     .iter()
                     .all(|c| matches!(c.state, CallState::Finished { .. }))
         });
-        live_work(self.turn.as_ref(), &self.items, &self.cfg, superseded)
+        live_work(self.turn.as_ref(), &self.items, superseded)
     }
 
     /// The newest transcript row with a payload to page: the row whose seam offers the key. Newest

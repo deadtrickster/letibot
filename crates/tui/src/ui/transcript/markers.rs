@@ -416,7 +416,6 @@ pub(crate) fn settled_rows(t: &TurnPane, items: &[SnapshotItem]) -> usize {
 pub(crate) fn live_work(
     turn: Option<&TurnPane>,
     items: &[SnapshotItem],
-    cfg: &RenderConfig,
     superseded: bool,
 ) -> LiveWork {
     let Some(t) = turn else {
@@ -444,7 +443,7 @@ pub(crate) fn live_work(
     let think_lines = if t.reasoning.is_empty() {
         0
     } else {
-        reasoning_display_lines(t.reasoning.raw(), cfg.width)
+        reasoning_content_lines(t.reasoning.raw())
     };
     LiveWork {
         calls,
@@ -772,7 +771,7 @@ pub(crate) fn hidden_run_marker(
         match items[r].item.as_ref() {
             Some(letibot_transcript::TranscriptItem::ToolResult { .. }) => calls += 1,
             Some(letibot_transcript::TranscriptItem::Reasoning { text, .. }) => {
-                think_lines += reasoning_display_lines(text, cfg.width);
+                think_lines += reasoning_content_lines(text);
             }
             // A hidden row of any other kind, a system update or a segment mark, is an event: it is counted
             // by no other arm, so a run of nothing but these would draw `[]`.

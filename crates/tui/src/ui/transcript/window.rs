@@ -132,7 +132,7 @@ impl App {
         // The rows the live pane is still drawing. An assistant row in this set does not draw its own unsettled
         // calls: the pane below draws them with a spinner and a clock, and both above and below would be a
         // duplicate and, while the call runs, false.
-        let live = live_work(self.turn.as_ref(), &self.items, &self.cfg, superseded);
+        let live = live_work(self.turn.as_ref(), &self.items, superseded);
         let boundary = self.run_boundary();
         // A change in the live counts puts them in a cached row, so it invalidates that row: the walk bakes the
         // marker into `hist_lines` and nothing in that cache moves when the counts move, since the counts are not

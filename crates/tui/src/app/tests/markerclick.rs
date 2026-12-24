@@ -170,6 +170,24 @@ fn a_click_on_the_tool_calls_opens_them_and_esc_folds_them_back() {
     );
 }
 
+/// The sweep's US-114: the marker counted WRAPPED screen lines, so one run read `[84 thinking
+/// lines]` at 80 columns and `[47]` at 200, and `[13]` became `[5]` when the round's rows
+/// regrouped, the live buffer and the settled row each wrapped to the frame. The count is of the
+/// lines the model wrote: it moves with the thinking and with nothing else.
+#[test]
+fn the_markers_thinking_count_is_the_models_own_lines_whatever_the_width() {
+    // One paragraph the model wrote as ONE line, 400-odd columns of it.
+    let long = "one long paragraph of thought that the model wrote as a single line ".repeat(6);
+    for w in [80usize, 120, 200] {
+        let mut a = a_run_of(long.trim_end(), 0);
+        let screen = a.screen(w, 40).join("\n");
+        assert!(
+            screen.contains("[4 tool calls, 1 thinking line]"),
+            "w={w}: the count moved with the terminal: {screen}"
+        );
+    }
+}
+
 #[test]
 fn a_click_on_the_thinking_lines_opens_them() {
     let mut a = a_run();

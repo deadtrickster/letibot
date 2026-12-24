@@ -50,9 +50,9 @@ pub(crate) fn reasoning_decor(cfg: &RenderConfig) -> Decor {
     }
 }
 
-/// How many display lines a reasoning block is - wrapped, not counted by newline. One implementation
-/// with two callers, because the row's header and the run marker must not disagree about the same
-/// block. The width is the FRAME's; the step and the rail come off inside, as the body's wrap does.
+/// How many display lines a reasoning block is - wrapped, not counted by newline. The row's own
+/// fold header reads it, because that header says how much SCREEN the open body takes and `3 lines`
+/// beside half a screen is a lie. The run marker does NOT: see [`reasoning_content_lines`].
 pub(crate) fn reasoning_display_lines(text: &str, w: usize) -> usize {
     let w = reasoning_body_width(w);
     let text = without_control_lines(text);
@@ -60,6 +60,16 @@ pub(crate) fn reasoning_display_lines(text: &str, w: usize) -> usize {
         .map(|l| visible_width(l).div_ceil(w).max(1))
         .sum::<usize>()
         .max(1)
+}
+
+/// How many lines of thinking a block HOLDS - by newline, whatever the width. The run marker's
+/// `[N tool calls, M thinking lines]` counts these, not display lines: the 12-24 sweep watched one
+/// run read `84` at 80 columns and `47` at 200, and `13` become `5` when the round's rows
+/// regrouped, because the live buffer and the settled row were each re-wrapped to the frame. A
+/// count that moves with the terminal is a count nobody can trust; this one moves only when the
+/// model writes another line.
+pub(crate) fn reasoning_content_lines(text: &str) -> usize {
+    without_control_lines(text).lines().count().max(1)
 }
 
 /// The fold's own header, which is also where its key is advertised: there is no pointer here and no

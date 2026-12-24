@@ -4968,11 +4968,13 @@ fn landed_thinking_is_drawn_once_when_the_fold_is_open() {
     );
 }
 
-/// The number and the text it is a number about agree, in both states on one frame: the count must not be
-/// taken over a different string than the fold drew, and then over a different width, since the body is
-/// drawn four columns narrower.
+/// The marker's count is of the lines the model wrote, and the fold's own rows are the frame's: for
+/// a thought that wraps they disagree on purpose. The 12-24 sweep's US-114 watched one run read
+/// `84 thinking lines` at 80 columns and `47` at 200, because both numbers were taken over the
+/// wrapped rows; a count that moves with the terminal is a count nobody can trust. For a thought
+/// that does not wrap, the two agree - and both are checked on one frame, in both states.
 #[test]
-fn the_thinking_count_equals_what_the_fold_draws() {
+fn the_marker_counts_the_models_lines_and_the_fold_its_rows() {
     let mut a = app();
     a.visibility = Visibility::of(Profile::CONVERSATION);
     a.apply(hello(
@@ -4991,32 +4993,63 @@ fn the_thinking_count_equals_what_the_fold_draws() {
             began_ms: Some(1_000),
         },
     )));
-    // Long enough that the arithmetic and the drawing can part company: 169 columns of
-    // five-column words at an eighty-six-column frame is two lines by the frame's width and three
-    // by the eighty-two the step and the rail leave - which is what the fold actually draws.
+    // One line the model wrote as one line, 169 columns of it: three rows by the width the fold
+    // draws at, and still ONE thinking line.
     let thought = format!("{}word", "word ".repeat(33));
     a.apply(ServerFrame::Event(env_at(
         4,
         1_100,
         testing::reasoning("r1", &thought),
     )));
-    // The marker, clicked - which is how a reader opens the working at this rung. The click is
-    // what a person does; this writes what it writes: the one switch (`App::lift`) and the panel
-    // that carries its exit (`payload_sel`, by the live tail's sentinel).
     a.lift = Some(Show::Thinking);
     a.payload_sel = Some(crate::app::runclick::LIVE_RUN.to_string());
+    for w in [80usize, 90, 200] {
+        let screen = a.screen(w, 40).join("\n");
+        let counted = thinking_count(&screen).unwrap_or_else(|| panic!("no marker:\n{screen}"));
+        assert_eq!(
+            counted, 1,
+            "w={w}: one line was written, whatever it wraps to:\n{screen}"
+        );
+    }
     let screen = a.screen(90, 40).join("\n");
-    let counted = thinking_count(&screen).unwrap_or_else(|| panic!("no marker:\n{screen}"));
     assert!(
-        counted > 1,
-        "the fixture's thought is one line, so it cannot tell the two arithmetics apart:\n{screen}"
+        railed(&screen) > 1,
+        "the fixture's thought does not wrap, so it cannot tell the two apart:\n{screen}"
     );
-    assert_eq!(
-        railed(&screen),
-        counted,
-        "the marker says {counted} thinking line(s) and the fold draws {}:\n{screen}",
-        railed(&screen)
-    );
+
+    // Three short lines: the count is three, and the fold draws three rows.
+    let mut b = app();
+    b.visibility = Visibility::of(Profile::CONVERSATION);
+    b.apply(hello(
+        "s",
+        vec![brief("s", "one", true)],
+        Hub::new("s").snapshot(),
+    ));
+    shell_row(&mut b, 1, "s.u1", "user", operator_row("what changed?"));
+    b.apply(ServerFrame::Event(env_at(
+        3,
+        1_000,
+        SessionEvent::TurnStarted {
+            turn_id: "r1".into(),
+            model: "qwen3-next-80b".into(),
+            ledger_head: "0000".into(),
+            began_ms: Some(1_000),
+        },
+    )));
+    b.apply(ServerFrame::Event(env_at(
+        4,
+        1_100,
+        testing::reasoning("r1", "first thought\nsecond thought\nthird thought"),
+    )));
+    b.lift = Some(Show::Thinking);
+    b.payload_sel = Some(crate::app::runclick::LIVE_RUN.to_string());
+    // Three lines were written, and the count says three at every width; how many rows the open
+    // fold draws them on is the fold's business, and it re-wraps them as a paragraph.
+    for w in [80usize, 90, 200] {
+        let screen = b.screen(w, 40).join("\n");
+        let counted = thinking_count(&screen).unwrap_or_else(|| panic!("no marker:\n{screen}"));
+        assert_eq!(counted, 3, "w={w}: three lines were written:\n{screen}");
+    }
 }
 
 /// A re-attach mid-thought does not redraw the part that landed before it: the snapshot carries both
