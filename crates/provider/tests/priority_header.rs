@@ -299,3 +299,46 @@ fn an_unattended_request_says_batch_rather_than_saying_nothing() {
         );
     }
 }
+
+/// `priority = "batch"` in providers.toml holds a door's agent turns in the batch queue even while
+/// a head is attached, so short calls on the same server go first. A word the file does not know
+/// refuses the entry by name.
+#[test]
+fn a_door_the_file_pins_claims_its_pin_whoever_is_waiting() {
+    let (url, heads) = stub();
+    let f = providers_toml(
+        "pinned",
+        &format!(
+            "{}priority = \"batch\"\n",
+            entry("qwen", &url, Some("self"))
+        ),
+    );
+    let preset = door("qwen", &f);
+    let pin = letibot_provider::registry::priority("qwen", Some(&f));
+    assert_eq!(pin, Some(Priority::Batch));
+    turn(
+        &provider(preset, &f)
+            .with_self_hosted(true)
+            .with_session("s-alpha")
+            .with_class("agent")
+            .with_waiting(always(Priority::Interactive))
+            .with_priority(pin),
+    );
+    assert_eq!(
+        priority(&heads, 0).as_deref(),
+        Some("batch"),
+        "{:?}",
+        heads.lock().unwrap()[0]
+    );
+
+    let bad = providers_toml(
+        "pinned-bad",
+        &format!(
+            "{}priority = \"urgent\"\n",
+            entry("qwen", &url, Some("self"))
+        ),
+    );
+    let refused = letibot_provider::registry::lookup("qwen", Some(&bad))
+        .expect_err("an unknown word refuses the entry");
+    assert!(refused.contains("priority"), "{refused}");
+}

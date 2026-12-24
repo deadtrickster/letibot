@@ -101,6 +101,8 @@ pub struct OpenAiProvider {
     /// is `interactive` while one is and `batch` while none is. `None` claims nothing at all, which
     /// is what a bare door (and every fixture) did before this existed.
     waiting: Option<crate::priority::Waiting>,
+    /// `[provider.<name>] priority`: the operator's fixed claim for this door, over `waiting`.
+    pinned: Option<crate::priority::Priority>,
 }
 
 /// What a provider learned that a person has to read. The KIND is here rather than in the
@@ -174,6 +176,7 @@ impl OpenAiProvider {
             // guard is being asked through.
             class: None,
             waiting: None,
+            pinned: None,
         }
     }
 
@@ -204,6 +207,13 @@ impl OpenAiProvider {
         self
     }
 
+    /// The operator's fixed claim for this door (`priority` in providers.toml). It wins over the
+    /// per-request reading on any door, because the operator stated it.
+    pub fn with_priority(mut self, pinned: Option<crate::priority::Priority>) -> Self {
+        self.pinned = pinned;
+        self
+    }
+
     /// What a request to this door claims from a fleet of the same weights, if anything. Only a door
     /// the operator runs has replicas to choose between - a remote API has one queue and would only
     /// be handed a header it does not read. And a call made ABOUT a session (a guard, a judge) is
@@ -215,6 +225,9 @@ impl OpenAiProvider {
     /// request, and `batch` is what it says whenever the reading is not interactive - including
     /// when nobody ever installed a reading, which is the same thing as nobody waiting.
     pub fn priority_claim(&self) -> Option<crate::priority::Priority> {
+        if self.pinned.is_some() {
+            return self.pinned;
+        }
         if !self.self_hosted {
             return None;
         }

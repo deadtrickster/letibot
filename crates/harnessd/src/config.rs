@@ -255,6 +255,14 @@ impl ProviderConfig {
         letibot_provider::registry::mid_system(&self.name, file)
     }
 
+    /// The `X-Llama-Priority` the file pins for this door, when it pins one.
+    pub fn priority(
+        &self,
+        file: Option<&std::path::Path>,
+    ) -> Option<letibot_provider::priority::Priority> {
+        letibot_provider::registry::priority(&self.name, file)
+    }
+
     /// R742: what this box applies to this door's prompt cache - the record transcribed from the
     /// door's page with the file's `cache_ttl_s` and `cached_price_per_mille` over it. `None` is a
     /// door with neither, which is never keep-warmed.

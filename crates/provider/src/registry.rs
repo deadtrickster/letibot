@@ -76,6 +76,7 @@ const KEYS: &[&str] = &[
     "cached_price_per_mille",
     "keep_warm",
     "vision",
+    "priority",
 ];
 
 /// Sampling keys `fixed` may name: the ones a cloud request carries.
@@ -174,6 +175,9 @@ struct Entry {
     /// `vision`: whether this door's model takes images. Read by placement, which has no catalogue
     /// row for a self-hosted model.
     vision: Option<bool>,
+    /// `priority = "interactive" | "batch"`: the `X-Llama-Priority` every request on this door
+    /// claims, over the per-request reading. `None` leaves the reading.
+    priority: Option<crate::priority::Priority>,
 }
 
 /// The doors as read once: built-ins first (each changed by its entry, if any), then env doors,
@@ -252,6 +256,7 @@ impl Registry {
                 cached_price_per_mille: kv.and_then(stated_cached_price_per_mille),
                 keep_warm: kv.and_then(stated_keep_warm),
                 vision: kv.and_then(stated_vision),
+                priority: kv.and_then(stated_priority),
             });
         }
         for (name, spec) in env_doors(env) {
@@ -283,6 +288,7 @@ impl Registry {
                 cached_price_per_mille: kv.and_then(stated_cached_price_per_mille),
                 keep_warm: kv.and_then(stated_keep_warm),
                 vision: kv.and_then(stated_vision),
+                priority: kv.and_then(stated_priority),
             });
         }
         for (i, (name, kv)) in sections.iter().enumerate() {
@@ -312,6 +318,7 @@ impl Registry {
                 cached_price_per_mille: stated_cached_price_per_mille(kv),
                 keep_warm: stated_keep_warm(kv),
                 vision: stated_vision(kv),
+                priority: stated_priority(kv),
             });
         }
         // A running daemon says each new sentence once and moves on with the file it can read; a
@@ -531,6 +538,11 @@ impl Registry {
         self.stated(name, |e| e.vision)
     }
 
+    /// `priority` as this entry stated it. `None` when the file said nothing.
+    pub fn priority(&self, name: &str) -> Option<crate::priority::Priority> {
+        self.stated(name, |e| e.priority)
+    }
+
     /// Every door that can be used, in listing order.
     pub fn doors(&self) -> Vec<&'static Preset> {
         self.entries
@@ -591,6 +603,11 @@ pub fn cached_price_per_mille(name: &str, file: Option<&Path>) -> Option<u64> {
 /// request that holds the door's cache open. `None` leaves the arithmetic to decide.
 pub fn keep_warm(name: &str, file: Option<&Path>) -> Option<bool> {
     Registry::read(file).keep_warm(name)
+}
+
+/// What `file`'s `[provider.<name>] priority` says: the queue every request on the door claims.
+pub fn priority(name: &str, file: Option<&Path>) -> Option<crate::priority::Priority> {
+    Registry::read(file).priority(name)
 }
 
 /// Every usable door, with `file`'s entries over the built-ins.
@@ -756,6 +773,11 @@ fn stated_max_concurrent(kv: &BTreeMap<String, String>) -> Option<usize> {
     kv.get("max_concurrent")
         .and_then(|v| v.trim().parse::<usize>().ok())
         .filter(|n| *n > 0)
+}
+
+fn stated_priority(kv: &BTreeMap<String, String>) -> Option<crate::priority::Priority> {
+    kv.get("priority")
+        .and_then(|v| crate::priority::Priority::parse(v))
 }
 
 fn stated_vision(kv: &BTreeMap<String, String>) -> Option<bool> {
@@ -930,6 +952,14 @@ fn build(
         && !matches!(v.trim(), "true" | "false")
     {
         return Err(at("vision", format!("`{v}` is not `true` or `false`")));
+    }
+    if let Some(v) = kv.get("priority")
+        && crate::priority::Priority::parse(v).is_none()
+    {
+        return Err(at(
+            "priority",
+            format!("`{v}` is not `interactive` or `batch`"),
+        ));
     }
     // `tail_share` is per-mille of the window, and a share the watch cannot honour is refused by
     // name: above 250 is a tail that spends a quarter of the window on one fold, and zero is a

@@ -513,6 +513,28 @@ fn the_model_is_shown_structure_and_never_the_raw_command() {
     );
 }
 
+/// Two calls share every byte of the question, and the per-call request id comes after the trail,
+/// so a server's prompt cache is not cut at the id.
+#[test]
+fn the_question_is_one_prefix_and_the_request_id_comes_last() {
+    let b = Baseline::of_command("/bin/ls /etc", &env());
+    let one = request("/bin/ls /etc", trail_saying("have a look around", 0));
+    let mut two = request("/bin/ls /etc", trail_saying("have a look around", 0));
+    two.id = "adj-t-0002".into();
+    let (one, two) = (ModelBrief::new(&one, &b), ModelBrief::new(&two, &b));
+    assert_eq!(one.header(), two.header());
+    assert!(!one.header().contains("adj-t-"));
+    for (brief, id) in [(&one, "adj-t-0001"), (&two, "adj-t-0002")] {
+        let body = brief.body();
+        assert!(body.ends_with(&format!("\nrequest: {id}\n")), "{body}");
+        assert!(
+            body.find("request: ") > body.find("[0] [operator"),
+            "{body}"
+        );
+        assert_eq!(brief.render(), format!("{}{}", brief.header(), body));
+    }
+}
+
 /// The brief is sections and their facts, and nothing else: the question, the request, layer A's
 /// reading, what the call does and where it lands, the operator's own record, the agent's claim
 /// outside the trail's numbering, and the trail. Every rule that makes an answer safe is a CHECK

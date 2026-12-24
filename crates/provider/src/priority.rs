@@ -18,6 +18,15 @@ impl Priority {
             Priority::Batch => "batch",
         }
     }
+
+    /// The word as `providers.toml` spells it.
+    pub fn parse(s: &str) -> Option<Priority> {
+        match s.trim() {
+            "interactive" => Some(Priority::Interactive),
+            "batch" => Some(Priority::Batch),
+            _ => None,
+        }
+    }
 }
 
 /// Whether a person is waiting on a door's requests, read at every request rather than at build:

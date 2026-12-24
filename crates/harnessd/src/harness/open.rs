@@ -5753,6 +5753,8 @@ pub fn build_provider(
                 .with_class(class.unwrap_or(""))
                 // `interactive` or `batch`: which of the replica's queues this request joins.
                 .with_waiting(waiting)
+                // `priority` in providers.toml, when the operator pinned this door's queue.
+                .with_priority(pc.priority(profiles))
                 .with_first_byte(deadlines.first_byte)
                 .with_stream_silence(deadlines.stream_silence)
                 .with_response_timeout(deadlines.answer)
