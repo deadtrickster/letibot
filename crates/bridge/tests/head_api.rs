@@ -7524,6 +7524,10 @@ fn the_room_routes_list_read_and_say_as_the_operator() {
     assert_eq!(v["messages"][0]["author"], "operator", "{body}");
     assert_eq!(v["messages"][0]["kind"], "operator", "{body}");
     assert_eq!(v["messages"][0]["text"], "the chat says hi", "{body}");
+    assert_eq!(
+        v["messages"][0]["say"], "fyi",
+        "the line's own kind: {body}"
+    );
 
     // The unread count is the room's own, read off the operator principal's cursor - the same one
     // the TUI moves when its room pane reads. A principal that has never read has its cursor at the
@@ -7818,6 +7822,7 @@ fn the_room_routes_are_owner_only() {
         ("POST", "/v1/rooms/host/messages", Some(r#"{"text":"hi"}"#)),
         ("GET", "/v1/rooms/events", None),
         ("GET", "/v1/rooms/who", None),
+        ("GET", "/v1/rooms/read", None),
     ] {
         let (status, body) = call(addr, method, path, Some(TOKEN_B), body);
         assert_eq!(status, 403, "{method} {path}: {body}");
@@ -8243,6 +8248,218 @@ fn the_seats_routes_are_owner_only_and_answer_by_name() {
         let v: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(v["error"]["code"], "room_unreachable", "{path}: {body}");
     }
+}
+
+#[test]
+fn the_marks_and_attention_routes_are_owner_only() {
+    let _env = lock_env();
+    let world = World::start("atown", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("atown");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    for (method, path, body) in [
+        ("GET", "/v1/rooms/read", None),
+        ("POST", "/v1/rooms/read", Some(r#"{"marks":{"host":1}}"#)),
+        ("GET", "/v1/attention", None),
+        (
+            "POST",
+            "/v1/attention/answer",
+            Some(r#"{"seq":1,"text":"x"}"#),
+        ),
+    ] {
+        let (status, body) = call(addr, method, path, Some(TOKEN_B), body);
+        assert_eq!(status, 403, "{method} {path}: {body}");
+    }
+}
+
+/// A mark stored by one request counts the next list's unread, moves only forward, and is the
+/// caller's own: a `read=` query and the stored mark count from the later of the two.
+#[test]
+fn a_stored_read_mark_counts_unread_and_only_moves_forward() {
+    let _env = lock_env();
+    let world = World::start("rmstore", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rmstore");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let writer = seat(&room.socket(), "s-writer");
+    let mark = seat_says_n(&writer, "host", "read up to here", 0);
+    seat_says_n(&writer, "host", "one", 1);
+    seat_says_n(&writer, "host", "two", 2);
+
+    let (status, body) = call(addr, "GET", "/v1/rooms/read", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap(),
+        json!({"marks": {}})
+    );
+
+    let ack = format!(r#"{{"marks":{{"host":{mark},"dm:sam@box":3}}}}"#);
+    let (status, body) = call(addr, "POST", "/v1/rooms/read", Some(TOKEN_A), Some(&ack));
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["marks"]["host"], mark, "{body}");
+    assert_eq!(v["marks"]["dm:sam@box"], 3, "{body}");
+
+    let (status, body) = call(addr, "GET", "/v1/rooms", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["rooms"][0]["unread_since_read"], 2, "{body}");
+    assert_eq!(v["rooms"][0]["read_seq"], mark, "{body}");
+
+    // Back is no move; a later query mark wins over the stored one.
+    let (_, body) = call(
+        addr,
+        "POST",
+        "/v1/rooms/read",
+        Some(TOKEN_A),
+        Some(r#"{"marks":{"host":0}}"#),
+    );
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["marks"]["host"], mark, "{body}");
+    let (_, body) = call(
+        addr,
+        "GET",
+        &format!("/v1/rooms?read=host:{}", mark + 1),
+        Some(TOKEN_A),
+        None,
+    );
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["rooms"][0]["unread_since_read"], 1, "{body}");
+
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/rooms/read",
+        Some(TOKEN_A),
+        Some(r#"{"host":1}"#),
+    );
+    assert_eq!(status, 400, "{body}");
+}
+
+/// A seat's `blocker` line is on the list until an operator line answers it in its thread; the
+/// seat's own reply in that thread is not an answer.
+#[test]
+fn a_blocker_is_listed_until_the_operator_answers_in_its_thread() {
+    let _env = lock_env();
+    let world = World::start("atblock", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("atblock");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let seat_a = seat(&room.socket(), "s-blocked");
+    let said = |id: &str, text: &str, kind: letibot_room::SayKind, thread: Option<u64>| -> u64 {
+        match seat_a
+            .request(&letibot_room::Request::Say {
+                id: id.into(),
+                room: "host".into(),
+                text: text.into(),
+                to: None,
+                thread,
+                refs: Vec::new(),
+                attachments: Vec::new(),
+                kind,
+            })
+            .expect("the line lands")
+        {
+            letibot_room::Response::Said { message, .. } => message.seq,
+            other => panic!("the seat was refused: {other:?}"),
+        }
+    };
+    let seq = said(
+        "b-1",
+        "the gate needs a key",
+        letibot_room::SayKind::Blocker,
+        None,
+    );
+    said("b-2", "still stuck", letibot_room::SayKind::Post, Some(seq));
+
+    let blockers = |addr| -> Vec<Value> {
+        let (status, body) = call(addr, "GET", "/v1/attention", Some(TOKEN_A), None);
+        assert_eq!(status, 200, "{body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["kind"] == "blocker")
+            .cloned()
+            .collect()
+    };
+    let listed = blockers(addr);
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0]["id"], format!("blocker:host:{seq}"));
+    assert_eq!(listed[0]["seq"], seq);
+    assert_eq!(listed[0]["room"], "host");
+    assert_eq!(listed[0]["body"], "the gate needs a key");
+    assert_eq!(listed[0]["answer"], "room");
+    assert!(listed[0]["since_ms"].as_u64().unwrap_or(0) > 1_000_000_000_000);
+
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/rooms/host/messages",
+        Some(TOKEN_A),
+        Some(&format!(
+            r#"{{"text":"the key is in the vault","thread":{seq}}}"#
+        )),
+    );
+    assert_eq!(status, 201, "{body}");
+    assert!(
+        blockers(addr).is_empty(),
+        "an answered blocker is off the list"
+    );
+}
+
+/// A seat's board question is listed once, as the card it was relayed as and not again as a board
+/// row; a row waiting on something outside the box is listed as `external`.
+#[test]
+fn the_attention_list_has_each_card_once_and_the_external_waits() {
+    let _env = lock_env();
+    let waiting = TodoItem {
+        content: "Land the deploy".into(),
+        status: TodoStatus::Pending,
+        by: TodoBy::Model,
+        when: None,
+        needs: vec![TodoNeed::External {
+            what: "the forge review".into(),
+            since_ms: Some(1_000),
+        }],
+    };
+    let world = World::start_with_seat_board(
+        "atcards",
+        vec![Script::Text("unused".into())],
+        SEAT,
+        vec![asking_row(), waiting],
+    );
+    expose(&world);
+    let req_id = wait_for_seat_ask(&world);
+    let room = Coordinator::start("atcards");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+
+    let (status, body) = call(addr, "GET", "/v1/attention", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let items = v["items"].as_array().unwrap();
+    let cards: Vec<&Value> = items.iter().filter(|i| i["kind"] == "card").collect();
+    assert_eq!(cards.len(), 1, "{body}");
+    assert_eq!(cards[0]["id"], format!("card:{req_id}"), "{body}");
+    assert_eq!(cards[0]["card"]["req_id"], req_id.as_str(), "{body}");
+    assert_eq!(cards[0]["model"], model_id(&world), "{body}");
+    assert_eq!(cards[0]["answer"], "card", "{body}");
+    assert!(
+        !items.iter().any(|i| i["kind"] == "board"),
+        "the relayed question is not listed twice: {body}"
+    );
+    let external = items
+        .iter()
+        .find(|i| i["kind"] == "external")
+        .unwrap_or_else(|| panic!("the external wait is listed: {body}"));
+    assert_eq!(external["title"], "Land the deploy", "{body}");
+    assert_eq!(external["body"], "the forge review", "{body}");
+    assert_eq!(external["since_ms"], 1_000, "{body}");
+    assert_eq!(external["seat_id"], SEAT, "{body}");
+    // Oldest first.
+    let since: Vec<u64> = items
+        .iter()
+        .map(|i| i["since_ms"].as_u64().unwrap())
+        .collect();
+    assert!(since.windows(2).all(|w| w[0] <= w[1]), "{body}");
 }
 
 // ---------------------------------------------------------------------------

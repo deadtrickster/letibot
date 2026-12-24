@@ -221,6 +221,10 @@ pub const PATH_SEATS: &str = "/v1/seats";
 pub const PATH_SEATS_EVENTS: &str = "/v1/seats/events";
 pub const SEAT_TODOS_TAIL: &str = "/todos";
 pub const SEAT_MESSAGES_TAIL: &str = "/messages";
+/// The caller's own room read marks, kept here so every device of one account agrees.
+pub const PATH_ROOMS_READ: &str = "/v1/rooms/read";
+/// Everything on this box waiting on the operator, in one list.
+pub const PATH_ATTENTION: &str = "/v1/attention";
 /// `PATH_ROOMS/<room>/` + this tail. A room id holds a `/` (`project/<key>`), so the room is
 /// whatever stands between the two, percent-encoded or not.
 pub const ROOM_MESSAGES_TAIL: &str = "/messages";
@@ -269,10 +273,12 @@ pub const PATH_INFO: &str = "/v1/info";
 pub const PATH_WK_PR: &str = "/.well-known/oauth-protected-resource";
 pub const PATH_WK_AS: &str = "/.well-known/oauth-authorization-server";
 
+mod attention;
 pub mod capability;
 pub mod marks;
 pub mod notices;
 pub mod pair;
+pub mod read_marks;
 pub mod reply;
 pub mod rooms;
 pub mod seats;
@@ -2044,6 +2050,8 @@ pub struct Server {
     /// R697: the consent ask open on each session, at most one - a newer ask supersedes it. An
     /// `Arc` because the head that waits for the settle outlives the request that posed the ask.
     consents: Arc<std::sync::Mutex<HashMap<String, ConsentAsk>>>,
+    /// Room read marks per token label: in memory, or beside the state file when serving.
+    read_marks: read_marks::Marks,
 }
 
 impl Server {
@@ -2083,7 +2091,14 @@ impl Server {
             turn_patience: TURN_PATIENCE,
             rooms: rooms::Rooms::at(crate::rooms::socket_path()),
             consents: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            read_marks: read_marks::Marks::in_memory(),
         }
+    }
+
+    /// The same server, keeping room read marks in `path` so they outlive a restart.
+    pub fn with_marks_file(mut self, path: PathBuf) -> Server {
+        self.read_marks = read_marks::Marks::at(path);
+        self
     }
 
     /// The same server with the rooms behind `socket` instead of this box's coordinator.
@@ -3206,7 +3221,8 @@ fn handle(stream: &mut TcpStream, server: &Server) {
     let owner_path = matches!(path, PATH_SESSIONS | PATH_HOSTS | PATH_FOLDERS | PATH_SEATS)
         || path.starts_with("/v1/sessions/")
         || path.starts_with(PATH_ROOMS)
-        || path.starts_with("/v1/seats/");
+        || path.starts_with("/v1/seats/")
+        || path.starts_with(PATH_ATTENTION);
     if owner_path && !require_owner(stream, owner) {
         return;
     }
@@ -3225,6 +3241,24 @@ fn handle(stream: &mut TcpStream, server: &Server) {
     }
     if marks::route(stream, server, &req.method, path, &req.path, &req.body) {
         return;
+    }
+    if path == PATH_ROOMS_READ {
+        return match req.method.as_str() {
+            "GET" => reply::json(
+                stream,
+                200,
+                None,
+                &read_marks::marks_json(&server.read_marks.get(&label)),
+            ),
+            "POST" => rooms_marks_route(stream, server, &label, &req.body),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
+    }
+    if path == PATH_ATTENTION {
+        return match req.method.as_str() {
+            "GET" => attention::attention_route(stream, server),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
     }
     if let Some(room) = room_path(path) {
         return match req.method.as_str() {
@@ -3406,7 +3440,7 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         ("POST", PATH_SESSIONS) => sessions_start_route(stream, server, &label, &req.body),
         ("GET", PATH_HOSTS) => hosts_route(stream),
         ("GET", PATH_FOLDERS) => folders_route(stream, server),
-        ("GET", PATH_ROOMS) => rooms_list_route(stream, server, &req.path),
+        ("GET", PATH_ROOMS) => rooms_list_route(stream, server, &label, &req.path),
         ("GET", PATH_SEATS) => seats::list_route(stream, server, &req.path),
         ("GET", PATH_CARDS) => cards_route(stream, server, &req.path),
         ("POST", PATH_CARDS_ANSWER) => cards_answer_route(stream, server, &label, &req.body),
@@ -3966,8 +4000,18 @@ fn panel_rows(
 
 /// `GET /v1/rooms?read=<room>:<seq>,…` (owner-only): every room the operator may read, with what
 /// a sidebar draws. `dm` is not on the list — it is read by name, as the room itself lists rooms.
-fn rooms_list_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
-    match server.rooms.list(&list_read_marks(path_and_query)) {
+/// The caller's stored marks count too: each room counts from the later of the two.
+fn rooms_list_route(stream: &mut TcpStream, server: &Server, label: &str, path_and_query: &str) {
+    let mut marks: std::collections::BTreeMap<String, u64> = server.read_marks.get(label);
+    for (room, seq) in list_read_marks(path_and_query) {
+        let have = marks.entry(room).or_insert(seq);
+        *have = (*have).max(seq);
+    }
+    let marks: Vec<(String, u64)> = marks
+        .into_iter()
+        .filter(|(k, _)| !k.starts_with("dm:"))
+        .collect();
+    match server.rooms.list(&marks) {
         Ok(rows) => reply::json(stream, 200, None, &rows),
         Err(why) => room_error(stream, &why),
     }
@@ -3982,6 +4026,19 @@ fn list_read_marks(path_and_query: &str) -> Vec<(String, u64)> {
         .into_iter()
         .map(|(room, seq)| (decode_segment(&room).trim().to_string(), seq))
         .collect()
+}
+
+/// `POST /v1/rooms/read` `{"marks":{"<room or dm:peer>":<seq>,…}}` (owner-only): move the caller's
+/// marks forward, never back, and answer all of them. The ack a chat sends when a line is on screen.
+fn rooms_marks_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8]) {
+    let given = match json_body(body).and_then(|v| read_marks::marks_of_body(&v)) {
+        Ok(m) => m,
+        Err(why) => return api_error(stream, 400, "invalid_request", &why),
+    };
+    match server.read_marks.advance(label, &given) {
+        Ok(all) => reply::json(stream, 200, None, &read_marks::marks_json(&all)),
+        Err(why) => api_error(stream, 500, "marks_unwritable", &why),
+    }
 }
 
 /// `GET /v1/rooms/who` (owner-only): the live seats a person can message, one row each.
@@ -9139,6 +9196,7 @@ pub fn run(options: Options) -> i32 {
         state_path.display()
     );
     let base = Server::new(tokens, store, rundir, host)
+        .with_marks_file(state_path.with_file_name("head-api-read-marks.json"))
         .with_token_file(&path)
         .with_operator_secret(&operator_secret)
         .with_seat_roster(Arc::new(RoomRoster::new()));

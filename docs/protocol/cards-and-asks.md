@@ -178,6 +178,28 @@ A person's answer at a terminal, or a newer ask superseding it, settles the dock
 `ServerFrame::ModeSettled`, which a watch sees although the card was never posed in front of it
 (`head_api.rs:2921-2927`).
 
+## Waiting on the operator: `GET /v1/attention`
+
+IS. Owner-only. Everything on this box waiting on a person, oldest first:
+`{"items":[…],"errors":[…],"box","as_of_ms"}`. Each item has `kind`, a stable `id`, `since_ms`
+(0 when unknown), `title`, `body` and `answer` - the door that answers it.
+
+| `kind` | `id` | from | `answer` |
+|---|---|---|---|
+| `card` | `card:<req_id>` | the open cards of every exposed session that is asking or running, each card once; `card` is the row `GET /v1/cards` would give, `model` the session to answer it in | `card`: `POST /v1/cards/answer` |
+| `blocker` | `blocker:<room>:<seq>` | a room `blocker` line (the newest 200 of each room and `dm`, under a week old) that no operator line has answered in its thread; `seq`, `room`, `author`, `to` | `room`: `POST /v1/rooms/{room}/messages` with `thread` |
+| `board` | `board:<seat>:<hash>` | a board row's operator question no card carries yet; `seat`, `seat_id`, `options` | `none` |
+| `external` | `external:<seat>:<hash>` | a board row waiting on something outside the box | `none` |
+| `notice` | `notice:<session>:<code>` | provider trouble still standing on a session | `none` |
+
+A source that could not be read is named in `errors` (`{"source","session"?,"why"}`) and the rest is
+listed: a stuck daemon costs its own cards, not the list.
+
+A room ask cannot name the operator (the room refuses it with `AskOperator`: the operator is asked
+through a board row's `operator` need, which is relayed as a card), so a seat stopped on the person
+says a `blocker`, and the list carries it until an operator line answers in its thread. Nothing on
+this list is ever answered by typed chat text.
+
 ## PROPOSED
 
 1. **A `cards:answer` scope that does not imply `sessions:read`.** Today any token that may chat may

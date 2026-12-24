@@ -91,10 +91,10 @@ Rules the set pins:
   `modes` lists the three points a chat has words for and says where this session stands.
 - The box's rooms are owner-only too, and they answer for the BOX rather than a session: `GET
   /v1/rooms` lists `{"room","members","last_seq","unread","kind","project","label","last_ts"}` rows
-  (`archived_ms` when archived, `unread_since_read` for each room a `read=<room>:<seq>,…` mark
-  names), `GET /v1/rooms/who` lists the live seats as `{"you","seats":[…]}`, `GET /v1/rooms/{room}/messages`
+  (`archived_ms` when archived, `unread_since_read` and `read_seq` for each room a `read=<room>:<seq>,…` or stored
+  mark names), `GET /v1/rooms/who` lists the live seats as `{"you","seats":[…]}`, `GET /v1/rooms/{room}/messages`
   answers `{"messages":[…],"last_seq"}` with each row `{"seq","ts","author","kind","to","thread",
-  "text"}` (`kind` is the AUTHOR's seat), and `POST /v1/rooms/{room}/messages` says the line **as
+  "text","say"}` (`kind` is the AUTHOR's seat, `say` the line's own kind), and `POST /v1/rooms/{room}/messages` says the line **as
   the operator** - `author` and `kind` are `operator`, whatever the body says - answering `201
   {"seq"}`. What the room refuses is passed through as `400` with the room's own code and its own
   sentence; a room no derivation would have written is `404` `unknown_chat_room`, a word `kind` does

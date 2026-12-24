@@ -28,12 +28,14 @@ Consequences, all of them IS:
 
 ## Routes
 
-IS. All five are behind the owner gate (`head_api.rs:2989-3008`), and all four answer for the **box**,
+IS. All seven are behind the owner gate (`head_api.rs:2989-3008`), and all four answer for the **box**,
 not for one session (`docs/remote-control.md:657-660`).
 
 | route | answers | golden |
 |---|---|---|
 | `GET /v1/rooms?read=<room>:<seq>,…` | `{"rooms":[{"room","members","last_seq","unread","kind","project","label","last_ts","archived_ms"?,"unread_since_read"?}]}`; `dm` is not on the list, it is read by name | `rooms-list.json` (`rooms_list_route`, `Rooms::list`, `room_row`) |
+| `GET /v1/rooms/read` | `{"marks":{"<room or dm:peer>":<seq>}}`, the caller's stored read marks | `read_marks.rs` |
+| `POST /v1/rooms/read` `{"marks":{…}}` | the same, after each given mark moved forward (never back) | `rooms_marks_route`, `Marks::advance` |
 | `GET /v1/rooms/who` | `{"you","seats":[{"name","id","seat_id","kind","connected","project","label","doing","box"}]}`, the room's `who` | `Rooms::who`, `seat_row` |
 | `GET /v1/rooms/{room}/messages?since=&last=&thread=` | `{"messages":[…],"last_seq"}`, oldest first | `rooms-read.json` (`head_api.rs:3021`, `rooms.rs:115-141`) |
 | `POST /v1/rooms/{room}/messages` `{"text","to"?,"thread"?,"kind"?}` | `201 {"seq":<the line's seq>}` | `rooms-post-201.json` (`head_api.rs:3022`, `rooms.rs:144-174`) |
@@ -47,7 +49,14 @@ an archived room.
 `unread` is the operator principal's cursor, one cursor for every room. A chat that wants a count
 per room since it last read that room sends its own marks: `read=<room>:<seq>` pairs, comma
 separated, each split on its last `:`. Every room a mark names gets `unread_since_read`, the lines
-after that `seq` not said by `operator`, capped at 100. A pair that does not parse is skipped.
+after that `seq` not said by `operator`, capped at 100, and `read_seq`, the mark it counted from.
+A pair that does not parse is skipped.
+
+The server also keeps marks, per token label, so a phone and a desktop on one account count from the
+same place: `POST /v1/rooms/read` is the ack a chat sends when a line is on screen, and `GET
+/v1/rooms` counts from the later of the stored mark and a `read=` mark. A key starting `dm:` is the
+chat's own (`dm:<peer>` per conversation, `dm:` its first-visit floor) and is stored but counted by
+the chat. A mark never moves back. The book is `head-api-read-marks.json` beside the state file.
 
 A `who` row's `name` is already the printed `name@box` handle, which is what `to` takes; `box` is
 the host half of `seat_id`, empty when the seat has none.
@@ -57,12 +66,15 @@ the host half of `seat_id`, empty when the seat has none.
 IS. A dm is a post to `dm` with `to`: `POST /v1/rooms/dm/messages {"text","to":"<seat>"}`. The
 seat reads it in its own `dm`, and `GET /v1/rooms/dm/messages` reads it back with `to` set.
 
-A message row is the seven facts a line is drawn from (`rooms.rs:270-281`):
+A message row is the facts a line is drawn from (`message_row`):
 
 ```json
 {"seq":412,"ts":1766412345,"author":"cc@letibot","kind":"external","to":null,"thread":null,
- "text":"the gate is green"}
+ "text":"the gate is green","say":"decision"}
 ```
+
+`say` is the line's own kind as it was said (`post`, `fyi`, `ask`, `blocker`, `decision`,
+`announce`), which is how a digest finds the `decision` lines.
 
 `kind` here is the **author's seat** (`operator`, `session`, `external`, `harness`; the words are at
 `crates/room/src/chat.rs:368-375`), not the `kind` a post may name: a `fyi` line reads back with

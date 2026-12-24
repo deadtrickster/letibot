@@ -138,6 +138,7 @@ impl Rooms {
                     .filter(|m| m.seq > *mark && m.author != OPERATOR)
                     .count();
                 row["unread_since_read"] = json!(unread);
+                row["read_seq"] = json!(mark);
             }
             out.push(row);
         }
@@ -153,6 +154,36 @@ impl Rooms {
             })),
             other => Err(wrong_answer("who", &other)),
         }
+    }
+
+    /// The `blocker` lines in the newest window of every room the operator reads, and in `dm`,
+    /// that no operator line has answered in their thread: what a seat stopped on, waiting.
+    pub fn open_blockers(&self, window: u32, since_ms: u64) -> Result<Vec<Message>, RoomError> {
+        let rows = match self.ask(&Request::Rooms)? {
+            Response::Rooms { rows } => rows,
+            other => return Err(wrong_answer("the room list", &other)),
+        };
+        let mut rooms: Vec<String> = rows.into_iter().map(|r| r.id).collect();
+        if !rooms.iter().any(|r| r == letibot_room::chat::DM_ROOM) {
+            rooms.push(letibot_room::chat::DM_ROOM.to_string());
+        }
+        let mut out = Vec::new();
+        for room in rooms {
+            let lines = self.history(&room, 0, Some(window))?;
+            let answered: std::collections::HashSet<u64> = lines
+                .iter()
+                .filter(|m| m.author == OPERATOR)
+                .filter_map(|m| m.thread)
+                .collect();
+            out.extend(lines.into_iter().filter(|m| {
+                m.say_kind() == SayKind::Blocker
+                    && m.author != OPERATOR
+                    && m.ts >= since_ms
+                    && !answered.contains(&m.seq)
+            }));
+        }
+        out.sort_by_key(|m| (m.ts, m.seq));
+        Ok(out)
     }
 
     fn history(
@@ -560,6 +591,7 @@ fn message_row(message: &Message) -> Value {
         "thread": message.thread,
         "text": message.text,
         "refs": shown_refs(&message.refs),
+        "say": message.say_kind().word(),
     })
 }
 

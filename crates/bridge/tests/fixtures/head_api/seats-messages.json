@@ -1,2 +1,2 @@
 HTTP/1.1 200
-{"messages":[{"seq":1,"ts":<ts>,"author":"operator","kind":"operator","to":"cc@lab2x1","thread":null,"text":"the gate is green","refs":[]},{"seq":2,"ts":<ts>,"author":"cc@lab2x1","kind":"external","to":"operator","thread":null,"text":"the board is clear","refs":[]}],"last_seq":2}
+{"messages":[{"seq":1,"ts":<ts>,"author":"operator","kind":"operator","to":"cc@lab2x1","thread":null,"text":"the gate is green","refs":[],"say":"post"},{"seq":2,"ts":<ts>,"author":"cc@lab2x1","kind":"external","to":"operator","thread":null,"text":"the board is clear","refs":[],"say":"post"}],"last_seq":2}
