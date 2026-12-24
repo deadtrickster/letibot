@@ -347,7 +347,10 @@ def main(argv=None):
     if a.pipeline_split:
         model_path = pp_stage.stage0_copy(a.model, os.path.join(a.output_dir, f"serve-stage0-{a.pipeline_split}"),
                                           a.pipeline_split)
-    model = load_model(model_path, a.load_in_4bit, a.gpu, a.ngram_device == "cpu")
+    if a.pipeline_split:
+        model = pp_stage.load_stage0(model_path, f"cuda:{a.gpu}" if torch.cuda.is_available() else "cpu")
+    else:
+        model = load_model(model_path, a.load_in_4bit, a.gpu, a.ngram_device == "cpu")
     link = None
     if a.pipeline_split:
         link = pp_stage.Link(a.pipeline_master, 0, "cuda" if torch.cuda.is_available() else "cpu")

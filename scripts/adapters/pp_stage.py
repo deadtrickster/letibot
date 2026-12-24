@@ -270,6 +270,79 @@ class Stage1:
 
 # --- stage 0 -------------------------------------------------------------------------------------
 
+def load_stage0(copy, device, dtype=torch.bfloat16, experts="grouped_mm"):
+    """Stage 0's model from a stage-0 copy (config stops at the split), built uninitialized on its device
+    and filled one tensor at a time, one shard open at a time. The peak is the model plus one tensor;
+    from_pretrained's mmap staging took spark1 to 108 GB for a 69 GB model."""
+    from safetensors import safe_open
+    from transformers import AutoConfig, AutoModelForImageTextToText
+    from transformers.initialization import no_init_weights
+
+    cfg = AutoConfig.from_pretrained(copy)
+    with torch.device(device), no_init_weights():
+        model = AutoModelForImageTextToText.from_config(cfg, dtype=dtype, attn_implementation="sdpa",
+                                                         experts_implementation=experts)
+    index = os.path.join(copy, "model.safetensors.index.json")
+    if os.path.exists(index):
+        with open(index) as f:
+            wmap = json.load(f)["weight_map"]
+    else:
+        with safe_open(os.path.join(copy, "model.safetensors"), framework="pt", device="cpu") as f:
+            wmap = dict.fromkeys(f.keys(), "model.safetensors")
+    own = model.state_dict(keep_vars=True)
+    by_shard, fused = {}, {}
+    for name in own:
+        if name in wmap:
+            by_shard.setdefault(wmap[name], []).append(name)
+    loaded = set()
+    with torch.no_grad():
+        for shard in sorted(by_shard):
+            with safe_open(os.path.join(copy, shard), framework="pt", device="cpu") as f:
+                for name in by_shard[shard]:
+                    t = f.get_tensor(name)
+                    own[name].copy_(t.to(own[name].dtype) if t.is_floating_point() else t)
+                    loaded.add(name)
+                    del t
+        # The n-gram table is one Parameter here and split_ngram_parts shards in the checkpoint, in row order.
+        for name in own:
+            if name in loaded or not name.endswith(".weight"):
+                continue
+            stem = name[: -len(".weight")]
+            parts = sorted((k for k in wmap if k.startswith(stem + ".shard_") and k.endswith(".weight")),
+                           key=lambda k: int(k[len(stem) + len(".shard_"):].split(".")[0]))
+            if not parts:
+                continue
+            row = 0
+            for k in parts:
+                with safe_open(os.path.join(copy, wmap[k]), framework="pt", device="cpu") as f:
+                    t = f.get_tensor(k)
+                own[name][row:row + t.shape[0]].copy_(t.to(own[name].dtype))
+                row += t.shape[0]
+                del t
+            if row != own[name].shape[0]:
+                raise SystemExit(f"{name}: shards give {row} rows, the table has {own[name].shape[0]}")
+            loaded.add(name)
+        # A checkpoint written by save_pretrained keeps experts one by one (the tiny test model).
+        for shard in sorted(set(wmap.values())):
+            with safe_open(os.path.join(copy, shard), framework="pt", device="cpu") as f:
+                for k in f.keys():  # noqa: SIM118 - safe_open is not a dict
+                    m = _EXPERT.match(k)
+                    if m and f"{m.group(1)}.gate_up_proj" in own:
+                        fused.setdefault(m.group(1), {}).setdefault(int(m.group(2)), {})[m.group(3)] = f.get_tensor(k)
+        for prefix, experts_ in fused.items():
+            idx = sorted(experts_)
+            own[f"{prefix}.gate_up_proj"].copy_(torch.stack(
+                [torch.cat([experts_[e]["gate_proj"], experts_[e]["up_proj"]], 0) for e in idx]))
+            own[f"{prefix}.down_proj"].copy_(torch.stack([experts_[e]["down_proj"] for e in idx]))
+            loaded |= {f"{prefix}.gate_up_proj", f"{prefix}.down_proj"}
+    missing = sorted(set(model.state_dict()) - loaded)
+    if missing:
+        raise SystemExit(f"stage 0 is missing {len(missing)} tensors, e.g. {missing[0]}")
+    return model
+
+
+_EXPERT = __import__("re").compile(r"(.+\.mlp\.experts)\.(\d+)\.(gate_proj|up_proj|down_proj)\.weight$")
+
 class _Remote(torch.autograd.Function):
     @staticmethod
     def forward(ctx, hidden, stage):

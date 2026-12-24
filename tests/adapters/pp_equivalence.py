@@ -43,10 +43,9 @@ def stage1(model_dir, split, end):
 
 def stage0(model_dir, split, ids, lora, q):
     from peft import get_peft_model
-    from transformers import AutoModelForImageTextToText
 
     copy = pp_stage.stage0_copy(model_dir, model_dir + f"-stage0-{split}", split)
-    m = AutoModelForImageTextToText.from_pretrained(copy, dtype=torch.float32)
+    m = pp_stage.load_stage0(copy, "cpu", dtype=torch.float32, experts="eager")
     link = pp_stage.Link(PORT, 0, "cpu")
     pp_stage.attach(m, link)
     m = get_peft_model(m, pp_stage.lora_config())

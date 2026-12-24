@@ -20,7 +20,6 @@ from torch.utils.checkpoint import checkpoint
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pp_stage
-from trl_letibot import load_model
 
 
 def host_used_mib():
@@ -50,7 +49,7 @@ def main(argv=None):
     t0 = time.monotonic()
     if a.cuda_fraction and dev == "cuda":
         torch.cuda.set_per_process_memory_fraction(a.cuda_fraction, 0)
-    model = load_model(copy, False, 0 if dev == "cuda" else "cpu", False, a.experts)
+    model = pp_stage.load_stage0(copy, "cuda:0" if dev == "cuda" else "cpu", experts=a.experts)
     link = pp_stage.Link(a.master, 0, dev)
     remote = pp_stage.attach(model, link)
     model = get_peft_model(model, pp_stage.lora_config())

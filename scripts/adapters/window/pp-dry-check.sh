@@ -30,12 +30,20 @@ gate() { on "$S1" "python3 -I $RUN/code/adapters/gate.py $RUN/gate.jsonl $*"; }
 
 # 0. does the cgroup see CUDA memory? 4G cap, 8 x 1 GiB CUDA tensors.
 probe=$(on "$S1" "cd $RUN && $(capped 4G) $PY code/adapters/gpu_cgroup_probe.py 8 2>&1 | tail -n 1; echo rc=\$?")
-if echo "$probe" | grep -q survived; then
-  gate gpu_cgroup red --note "'CUDA memory is not charged to the cgroup: only the CUDA fraction fences the GPU'"
-else
-  gate gpu_cgroup green --note "'a 4G cap killed an 8 GiB CUDA allocation: the cgroup fences GPU memory'"
-fi
 echo "probe: $probe"
+# A hard gate: real stages run only where the cap sees GPU memory. PROBE_ONLY=1 stops here anyway.
+if echo "$probe" | grep -q survived; then
+  gate gpu_cgroup red --note "'CUDA memory is not charged to the cgroup: the window ends here'"
+  exit 3
+fi
+if ! echo "$probe" | grep -q "allocated"; then
+  gate gpu_cgroup red --note "'the probe did not allocate at all: $probe'"
+  exit 4
+fi
+gate gpu_cgroup green --note "'a 4G cap killed an 8 GiB CUDA allocation: the cgroup fences GPU memory'"
+if [ "${PROBE_ONLY:-0}" = 1 ]; then
+  exit 0
+fi
 
 for h in "$S1" "$S2"; do
   on "$h" "cd $RUN && : >logs/mem.log && setsid -f env $env_ code/adapters/window/memguard.sh </dev/null >/dev/null 2>&1"
