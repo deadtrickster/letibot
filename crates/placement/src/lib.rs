@@ -1,0 +1,14 @@
+//! Where a session starts (R743): a brief's needs, read against one snapshot of the fleet, give
+//! a door and a place by an ordered ladder of pure rules.
+
+pub mod ladder;
+pub mod needs;
+pub mod snapshot;
+pub mod time;
+
+pub use ladder::{Candidate, DecidedBy, Decision, Placed, Request, Rule, Seat, Sticky, decide};
+pub use needs::{Builds, HostNeeds, Needs, Priority};
+pub use snapshot::{Door, Files, HostState, Probe, Seats, Snapshot};
+
+#[cfg(test)]
+mod tests;

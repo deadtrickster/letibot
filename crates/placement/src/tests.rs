@@ -1,0 +1,470 @@
+//! The ladder on hand-built snapshots: each rule, the order, refusal by name, the tie-break.
+
+use serde_json::json;
+
+use crate::*;
+
+const DARWIN: &str = "http://192.168.1.79:8084";
+
+fn door(name: &str, pool: &str, window: u64, cap: Option<usize>) -> Door {
+    Door {
+        name: name.into(),
+        model: name.into(),
+        pool: pool.into(),
+        window: Some(window),
+        cap,
+        taken: cap.map(|_| 0),
+        price: Some(0.0),
+        ..Door::default()
+    }
+}
+
+fn host(name: &str, spare: f64) -> HostState {
+    HostState {
+        name: name.into(),
+        cores: Some(32),
+        spare: Some(spare),
+        probe: Probe::Ok,
+        ..HostState::default()
+    }
+}
+
+/// The fleet as lab2x1's files declare it, plus the two flags the operator's rules need.
+fn fleet() -> Snapshot {
+    let mut glm = door("glm-coding", "https://api.z.ai", 200_000, None);
+    glm.metered = true;
+    glm.price = Some(2.2);
+    glm.taken = None;
+    let mut qwen4 = door("qwen4", "http://192.168.1.163:8080", 262_144, None);
+    qwen4.taken = None;
+    let mut lab1x1 = host("lab1x1", 12.0);
+    lab1x1.rust = true;
+    lab1x1.reserve = 4;
+    let mut lab1x2 = host("lab1x2", 20.0);
+    lab1x2.rust = true;
+    let mut lubuntu3 = host("lubuntu3", 8.0);
+    lubuntu3.flags = vec!["deploy-only".into()];
+    let mut xmg = host("xmg", 30.0);
+    xmg.flags = vec!["out".into()];
+    xmg.rust = true;
+    Snapshot {
+        local: "lab2x1".into(),
+        doors: vec![
+            door("darwin", DARWIN, 262_144, None),
+            door("darwin-strata", DARWIN, 262_144, Some(2)),
+            door("darwin-fork", DARWIN, 262_144, Some(2)),
+            door("darwin-fork-l1", DARWIN, 262_144, Some(2)),
+            door("deepseek41", "http://127.0.0.1:8090", 524_288, Some(4)),
+            door("mia", "http://192.168.1.168:8888", 500_000, Some(3)),
+            qwen4,
+            glm,
+        ],
+        hosts: vec![host("lab2x1", 4.0), lab1x1, lab1x2, lubuntu3, xmg],
+        files: Files {
+            providers: "/cfg/providers.toml".into(),
+            hosts: "/cfg/hosts.toml".into(),
+        },
+        default_door: Some("deepseek41".into()),
+        fallback: vec!["glm-coding".into()],
+        ..Snapshot::default()
+    }
+}
+
+fn req(needs: serde_json::Value) -> Request {
+    Request {
+        needs: Needs::parse(&needs).expect("needs parse"),
+        requester: "lab2x1/cc-a".into(),
+        ..Request::default()
+    }
+}
+
+fn placed(d: Decision) -> Placed {
+    match d {
+        Decision::Placed(p) => p,
+        other => panic!("expected a placement, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_unknown_need_is_refused_by_name() {
+    let e = Needs::parse(&json!({"windw": 1})).unwrap_err();
+    assert!(e.contains("`needs.windw` is not a need"), "{e}");
+    let e = Needs::parse(&json!({"host": {"onyl": ["a"]}})).unwrap_err();
+    assert!(e.contains("`needs.host.onyl`"), "{e}");
+}
+
+#[test]
+fn a_model_or_a_vm_in_needs_is_refused_as_a_pin() {
+    for k in ["model", "vm"] {
+        let e = Needs::parse(&json!({ k: "x" })).unwrap_err();
+        assert!(e.contains(&format!("`needs.{k}` is refused")), "{e}");
+    }
+    let e = Needs::parse(&json!({"host": "lab1x1"})).unwrap_err();
+    assert!(e.contains("a bare name is a pin"), "{e}");
+}
+
+#[test]
+fn needs_parse_every_shape_the_design_shows() {
+    let n = Needs::parse(&json!({
+        "window": "512k", "vision": true, "builds": "rust", "jobs": 8,
+        "host": {"only": ["lab1x1"], "avoid": ["lab2x1"], "class": "deploy"},
+        "priority": "interactive", "by": "2026-12-24T08:00Z"
+    }))
+    .unwrap();
+    assert_eq!(n.window, Some(524_288));
+    assert!(n.vision);
+    assert_eq!(n.builds, Builds::Rust);
+    assert_eq!(n.jobs(), 8);
+    assert_eq!(n.host.only, vec!["lab1x1"]);
+    assert_eq!(n.priority, Priority::Interactive);
+    assert_eq!(n.by_ms, Some(1_798_099_200_000));
+    let e = Needs::parse(&json!({"builds": "rust", "staging": "librechat"})).unwrap_err();
+    assert!(e.contains("never a build host"), "{e}");
+}
+
+#[test]
+fn an_only_that_names_no_host_is_refused_naming_the_file() {
+    let n = Needs::parse(&json!({"host": {"only": ["lab9"]}})).unwrap();
+    let e = n.validate(&fleet()).unwrap_err();
+    assert!(e.contains("/cfg/hosts.toml has no such host"), "{e}");
+    assert!(e.contains("lab1x1"), "lists the known names: {e}");
+}
+
+#[test]
+fn the_ladder_is_the_designs_order() {
+    let names: Vec<&str> = Rule::ORDER.iter().map(|r| r.name()).collect();
+    assert_eq!(
+        names,
+        [
+            "operator_pinned",
+            "sticky",
+            "host-hard",
+            "builds-rust",
+            "staging",
+            "vision",
+            "window",
+            "budget",
+            "seat-default",
+            "cheapest-fit",
+            "default"
+        ]
+    );
+}
+
+#[test]
+fn an_operator_pin_is_not_placed() {
+    let mut r = req(json!({}));
+    r.pinned = true;
+    assert_eq!(decide(&fleet(), &r), Decision::Pinned);
+}
+
+#[test]
+fn no_needs_stays_on_this_box_and_takes_the_free_self_hosted_door() {
+    let p = placed(decide(&fleet(), &req(json!({}))));
+    assert_eq!(p.host, None, "no host need: tools on this box");
+    assert!(
+        !p.door.starts_with("glm"),
+        "a free self-hosted seat beats a metered one"
+    );
+    assert_eq!(p.placement(), "host");
+}
+
+#[test]
+fn builds_rust_takes_a_build_host_with_spare_and_never_an_out_one() {
+    let p = placed(decide(&fleet(), &req(json!({"builds": "rust", "jobs": 8}))));
+    assert_eq!(
+        p.host.as_deref(),
+        Some("lab1x2"),
+        "most spare among build hosts; xmg is out"
+    );
+    assert_eq!(p.cargo_jobs, Some(20));
+    let mut s = fleet();
+    s.hosts[2].gate_held = true;
+    let p = placed(decide(&s, &req(json!({"builds": "rust", "jobs": 8}))));
+    assert_eq!(
+        p.host.as_deref(),
+        Some("lab1x1"),
+        "a host holding the gate slot is skipped"
+    );
+    assert_eq!(p.rule, Rule::BuildsRust, "one host left names the rule");
+}
+
+#[test]
+fn builds_rust_waits_for_spare_and_refuses_with_no_build_host() {
+    let d = decide(&fleet(), &req(json!({"builds": "rust", "jobs": 24})));
+    match d {
+        Decision::Wait { rule, why, .. } => {
+            assert_eq!(rule, Rule::BuildsRust);
+            assert!(why.contains("lab1x1 12.0 spare"), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let mut s = fleet();
+    for h in &mut s.hosts {
+        h.rust = false;
+    }
+    match decide(&s, &req(json!({"builds": "rust"}))) {
+        Decision::Refused { rule, why } => {
+            assert_eq!(rule, Rule::BuildsRust);
+            assert!(why.contains("/cfg/hosts.toml"), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_deploy_only_host_takes_staging_and_nothing_else() {
+    let p = placed(decide(&fleet(), &req(json!({"staging": "librechat"}))));
+    assert_eq!(p.host.as_deref(), Some("lubuntu3"));
+    assert_eq!(p.rule, Rule::Staging);
+    let p = placed(decide(
+        &fleet(),
+        &req(json!({"host": {"avoid": ["lab2x1"]}})),
+    ));
+    assert_ne!(
+        p.host.as_deref(),
+        Some("lubuntu3"),
+        "deploy-only takes no other start"
+    );
+    assert_ne!(p.host.as_deref(), Some("xmg"), "an out host takes nothing");
+}
+
+#[test]
+fn host_hard_refuses_by_name_when_nothing_is_left() {
+    match decide(&fleet(), &req(json!({"host": {"only": ["xmg"]}}))) {
+        Decision::Refused { rule, why } => {
+            assert_eq!(rule, Rule::HostHard);
+            assert!(why.contains("xmg (flagged `out`)"), "{why}");
+            assert!(why.contains("/cfg/hosts.toml"), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+    let mut s = fleet();
+    s.hosts[1].probe = Probe::Failed("ssh refused".into());
+    match decide(&s, &req(json!({"host": {"only": ["lab1x1"]}}))) {
+        Decision::Refused { why, .. } => {
+            assert!(why.contains("probe failed: ssh refused"), "{why}")
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn window_and_vision_refuse_naming_the_providers_file() {
+    match decide(&fleet(), &req(json!({"window": "1m"}))) {
+        Decision::Refused { rule, why } => {
+            assert_eq!(rule, Rule::Window);
+            assert!(why.contains("/cfg/providers.toml"), "{why}");
+            assert!(why.contains("largest declared is 512k"), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+    match decide(&fleet(), &req(json!({"vision": true}))) {
+        Decision::Refused { rule, .. } => assert_eq!(rule, Rule::Vision),
+        other => panic!("{other:?}"),
+    }
+    let mut s = fleet();
+    s.doors[7].vision = true;
+    let p = placed(decide(&s, &req(json!({"vision": true}))));
+    assert_eq!((p.door.as_str(), p.rule), ("glm-coding", Rule::Vision));
+}
+
+#[test]
+fn a_512k_window_goes_to_the_only_door_that_has_one() {
+    let p = placed(decide(&fleet(), &req(json!({"window": 524288}))));
+    assert_eq!(p.door, "deepseek41");
+    assert_eq!(p.rule, Rule::Window);
+}
+
+#[test]
+fn a_router_pool_is_one_door_of_summed_seats() {
+    let s = fleet();
+    assert_eq!(
+        s.seats(DARWIN),
+        Seats {
+            cap: Some(6),
+            taken: Some(0)
+        }
+    );
+    let mut s = fleet();
+    for d in s.doors.iter_mut().filter(|d| d.pool == DARWIN) {
+        d.taken = Some(6);
+    }
+    let p = placed(decide(&s, &req(json!({}))));
+    assert!(
+        !p.door.starts_with("darwin"),
+        "a full pool is skipped whole: {}",
+        p.door
+    );
+}
+
+#[test]
+fn a_full_fleet_waits_on_the_pools_it_fits() {
+    let mut s = fleet();
+    for d in &mut s.doors {
+        if d.cap.is_some() {
+            d.taken = d.cap;
+        }
+    }
+    match decide(&s, &req(json!({"window": "512k"}))) {
+        Decision::Wait { rule, why, pools } => {
+            assert_eq!(rule, Rule::Budget);
+            assert_eq!(pools, vec!["http://127.0.0.1:8090".to_string()]);
+            assert!(why.contains("deepseek41 4/4"), "{why}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_door_past_quota_or_failing_is_dropped() {
+    let mut s = fleet();
+    s.doors
+        .retain(|d| d.name == "deepseek41" || d.name == "mia");
+    s.doors[0].quota_out = true;
+    let p = placed(decide(&s, &req(json!({}))));
+    assert_eq!(p.door, "mia");
+    s.doors[1].fail_rate = Some(0.6);
+    match decide(&s, &req(json!({}))) {
+        Decision::Wait { why, .. } => {
+            assert!(
+                why.contains("past its quota") && why.contains("fails 60%"),
+                "{why}"
+            )
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_contention_cap_stops_one_requester_taking_a_contended_door() {
+    let mut s = fleet();
+    s.doors.retain(|d| d.name == "mia");
+    s.held
+        .insert(s.doors[0].pool.clone(), vec!["lab2x1/cc-a".into()]);
+    // Nobody else waits: no cap.
+    let p = placed(decide(&s, &req(json!({}))));
+    assert_eq!(p.door, "mia");
+    s.waiters
+        .entry(s.doors[0].pool.clone())
+        .or_default()
+        .insert("lab2x1/cc-b".into());
+    match decide(&s, &req(json!({}))) {
+        Decision::Wait { why, .. } => assert!(why.contains("contended"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    let mut operator = req(json!({}));
+    operator.exempt = true;
+    assert!(
+        matches!(decide(&s, &operator), Decision::Placed(_)),
+        "the operator is exempt"
+    );
+}
+
+#[test]
+fn sticky_keeps_the_door_until_a_rule_moves_it() {
+    let mut r = req(json!({}));
+    r.sticky = Some(Sticky {
+        door: "mia".into(),
+        host: None,
+    });
+    let p = placed(decide(&fleet(), &r));
+    assert_eq!((p.door.as_str(), p.rule), ("mia", Rule::Sticky));
+    r.needs = Needs::parse(&json!({"window": "512k"})).unwrap();
+    let p = placed(decide(&fleet(), &r));
+    assert_eq!(p.door, "deepseek41", "mia's 500k is under the window asked");
+}
+
+#[test]
+fn cheapest_fit_prefers_the_default_door_among_equals_and_breaks_ties_by_name() {
+    let mut s = fleet();
+    s.doors
+        .retain(|d| d.name == "darwin-fork" || d.name == "deepseek41");
+    for d in &mut s.doors {
+        d.cap = Some(2);
+    }
+    let p = placed(decide(&s, &req(json!({}))));
+    assert_eq!(p.door, "deepseek41", "[default] ranks first");
+    let mut shuffled = s.clone();
+    shuffled.doors.reverse();
+    shuffled.hosts.reverse();
+    assert_eq!(
+        placed(decide(&shuffled, &req(json!({})))).door,
+        p.door,
+        "order-free"
+    );
+    s.default_door = None;
+    let a = placed(decide(&s, &req(json!({}))));
+    s.doors.reverse();
+    let b = placed(decide(&s, &req(json!({}))));
+    assert_eq!(
+        a.door, b.door,
+        "a tie is broken by name, whatever the file order"
+    );
+}
+
+#[test]
+fn a_close_call_between_servers_is_the_defaults_with_candidates() {
+    let mut s = fleet();
+    s.doors
+        .retain(|d| d.name == "darwin-spark1" || d.name == "darwin-spark2");
+    s.doors = vec![
+        door(
+            "darwin-spark1",
+            "http://192.168.1.168:18091",
+            262_144,
+            Some(2),
+        ),
+        door(
+            "darwin-spark2",
+            "http://192.168.1.169:18091",
+            262_144,
+            Some(2),
+        ),
+    ];
+    let p = placed(decide(&s, &req(json!({}))));
+    assert_eq!(p.decided_by, DecidedBy::Default);
+    assert_eq!(p.rule, Rule::Default);
+    assert_eq!(
+        p.door, "darwin-spark1",
+        "rule 9's winner stands until qwen4"
+    );
+    assert_eq!(p.candidates.len(), 2);
+    s.doors[1].taken = Some(1);
+    let p = placed(decide(&s, &req(json!({}))));
+    assert_eq!(
+        p.decided_by,
+        DecidedBy::Ladder,
+        "more free seats is not close"
+    );
+    assert_eq!(p.rule, Rule::CheapestFit);
+}
+
+#[test]
+fn seat_default_keeps_an_interactive_seat_on_the_host_and_a_headless_one_in_a_ready_vm() {
+    let mut s = fleet();
+    s.hosts[0].vm_ready = Some(true);
+    let p = placed(decide(&s, &req(json!({}))));
+    assert_eq!(p.placement(), "vm");
+    let mut r = req(json!({}));
+    r.seat = Seat::Interactive;
+    assert_eq!(placed(decide(&s, &r)).placement(), "host");
+    s.hosts[0].vm_ready = None;
+    assert_eq!(
+        placed(decide(&s, &req(json!({})))).vm,
+        None,
+        "unknown: [seat] default decides"
+    );
+}
+
+#[test]
+fn fitting_pools_names_every_server_a_start_could_wait_on() {
+    let pools = ladder::fitting_pools(&fleet(), &req(json!({"window": "400k"})));
+    assert_eq!(
+        pools,
+        vec![
+            "http://127.0.0.1:8090".to_string(),
+            "http://192.168.1.168:8888".to_string()
+        ]
+    );
+}

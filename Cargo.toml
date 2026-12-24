@@ -82,6 +82,9 @@ members = [
     # reads is a leticode decision* — the operator's ruling is "i want letibot stay a
     # framework, a runtime" — so the daemon asks and does not know.
     "crates/leticode-config",
+    # **Where a session starts** (R743): needs, the ladder over a fleet snapshot, the start queue
+    # and its wire. Pure; harnessd reads the fleet and serves it, the bridge asks it.
+    "crates/placement",
     "crates/harnessd",
     "crates/opencode",
     # **Reading — and writing — a Claude Code transcript** (Package H): the `cc-`
