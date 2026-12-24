@@ -781,6 +781,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     // and nothing could change the session between them, so the one thing worth testing about
     // a mid-session model switch - that the turn AFTER it works - could only be done by hand
     let mut steps: Vec<Step> = Vec::new();
+    let mut claude_deny_named = false;
     // What `--one-shot-budget` said, if it did. Read below, where a run knows it is a one-shot.
     let mut one_shot_budget: Option<std::time::Duration> = None;
     // Where `--summary-json` writes what the one-shot came to, if it was asked.
@@ -1294,6 +1295,15 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             // says so at startup - see `Config::disclosures`.
             "--engine" => cfg.engine = crate::claude_engine::Engine::parse(&next()?)?,
             "--claude-permission-mode" => cfg.claude_mode = next()?,
+            // The first one replaces the built-in list; each further one adds to it.
+            "--claude-deny" => {
+                if !claude_deny_named {
+                    cfg.claude_deny.clear();
+                    claude_deny_named = true;
+                }
+                cfg.claude_deny.push(next()?)
+            }
+            "--claude-arg" => cfg.claude_args.push(next()?),
             "--stall-rounds" => {
                 cfg.stall_rounds = next()?.parse().map_err(|e| format!("{arg}: {e}"))?
             }

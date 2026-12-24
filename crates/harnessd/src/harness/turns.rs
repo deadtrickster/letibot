@@ -810,6 +810,11 @@ impl Harness {
         if self.session_registry.is_stopping() {
             return Ok(None);
         }
+        // Claude Code runs its own monitors and jobs: what wakes this session is Claude Code
+        // speaking between turns.
+        if self.cfg.engine == crate::claude_engine::Engine::Claude {
+            return self.claude_wake();
+        }
         // A "when to switch?" answered after the last turn ended: nothing is in flight, so it is
         // made now, before anything else is taken up.
         self.the_asked_switch_between_turns();

@@ -17,6 +17,9 @@ use serde_json::Value;
 /// original's format and which are ours.
 pub mod handover;
 
+/// Which Claude Code sessions a process on this box holds right now.
+pub mod live;
+
 /// Everything that can stop a read.
 #[derive(Debug)]
 pub enum ImportError {
@@ -836,6 +839,10 @@ fn classify(text: &str, declared: Speaker) -> Said {
     }
     if let Some(f) = frame(t) {
         return classify_frame(&f);
+    }
+    // Claude Code's own record of a stop, written as a user line: the stop, not anybody's words.
+    if t.starts_with("[Request interrupted by user") {
+        return Said::Machinery("interrupt marker".into());
     }
     // Not one element: strip the plumbing off the front and keep what the person said.
     let mut rest = t;
