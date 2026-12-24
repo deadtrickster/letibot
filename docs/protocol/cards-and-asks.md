@@ -85,9 +85,14 @@ IS. `POST /v1/cards/answer` with `{"model","req_id","choice":<1-based>,"pattern"
 | `choice` outside `1..=choices.len()` | `400 choice out of range`, the card stays open (`fixtures/cards-answer-400-out-of-range.json`, `:7327`) |
 | `text` on a permission card | `400` (`head_api.rs:41-43`) |
 | the `allow_always` rung of a board card | `400` (`head_api.rs:43-44`) |
-| a card that is gone or already answered | `409 stale` (`fixtures/cards-answer-409-stale.json`, `head_api.rs:7307-7320`) |
+| a card that is gone or already answered, or whose session is no longer exposed | `409 {"error":"stale","code":"card_expired"}` (`fixtures/cards-answer-409-stale.json`, `card_expired`) |
 | a value card | `400 use_secret_route`, and the card stays open (`fixtures/cards-secret-400-answer.json`, `head_api.rs:7308-7320`) |
 | a chat message | answers nothing (`fixtures/head_api/README.md`) |
+
+`code: "card_expired"` is the stable key for "this card is no longer open": a client locks the card
+and re-reads `GET /v1/cards`. It was added beside the flat `error` word, which stays, so a client
+that matches `stale` still works. The other `409` on this route, the daemon's refusal of a mode
+consent, carries no `code`, and that card stands.
 
 A question answered with `text` is the head's `Reply…` row: the words go back as the person's own
 answer, with no option index (R616, `docs/remote-control.md:646-648`).

@@ -2744,6 +2744,7 @@ fn a_card_streams_numbered_options_and_the_cards_api_answers_it() {
     let (status, stale) = answer_card(addr, &model, &req_id, json!({"choice": 1}));
     assert_eq!(status, 409, "{stale}");
     assert_eq!(stale["error"], "stale", "{stale}");
+    assert_eq!(stale["code"], "card_expired", "{stale}");
 
     // A second card, answered with free text through the card API: R616's Reply… row.
     let (status, third) = chat(addr, &model, "ask again");
@@ -4315,6 +4316,7 @@ fn a_board_question_is_never_answered_by_a_chat_message() {
     let (status, stale) = answer_card(addr, &model, &req_id, json!({"choice": 2}));
     assert_eq!(status, 409, "{stale}");
     assert_eq!(stale["error"], "stale", "{stale}");
+    assert_eq!(stale["code"], "card_expired", "{stale}");
 }
 
 /// R683: plain text is the operator's next prompt, never a silent free answer to the session's
@@ -4835,6 +4837,10 @@ fn the_cards_api_answers_out_of_range_right_then_stale() {
         "cards-answer-409-stale.json",
         &normalise(&reply(status, &body), &v),
     );
+    // A session no longer exposed holds no open card either: the same 409.
+    let (status, gone) = answer_card(addr, "nobody@nowhere", &req_id, json!({"choice": 1}));
+    assert_eq!(status, 409, "{gone}");
+    assert_eq!(gone["code"], "card_expired", "{gone}");
 }
 
 /// R695: answering an own card mid-turn leaves the rest of the turn to a follow-on completion:

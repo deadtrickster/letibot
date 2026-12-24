@@ -274,7 +274,7 @@ Rules the set pins:
 | `cards-answer-200.json` | the right choice on an own question mid-turn: the turn carries on, and `follow: true` tells the client to open a follow-on completion. |
 | `cards-answer-always-200.json` | `allow_always` with a `pattern` on an own permission card: the trimmed glob becomes the rule. |
 | `cards-answer-pattern-400.json` | `pattern` sent with any other choice: 400 `pattern_not_allowed`, the card stays open. |
-| `cards-answer-409-stale.json` | the same card answered again. |
+| `cards-answer-409-stale.json` | the same card answered again: `409`, `error: "stale"` and `code: "card_expired"`. |
 | `cards-answer-board-200.json` | the right choice on a board question: the answer lands on the asking seat's row, with `follow: false` (not an own card's turn). |
 | `notify-card.json` | the POST body to `/api/letibot/notify` when an own card is raised with no completion attached. |
 | `notify-secret-card.json` | the POST body when a value ask opens with no completion attached (R706): the fence is the card, with `kind`, `masked: true` and no options - and no value, in the body or in the fence. |

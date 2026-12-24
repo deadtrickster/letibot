@@ -42,8 +42,8 @@
 //!   not a password.
 //! * `POST /v1/cards/answer` with `{"model","req_id","choice":<index>,"pattern"?: "<glob>"}` or
 //!   `{"model","req_id","text":"..."}` (text only on a `free_reply` card) answers one
-//!   card: 200 `{"answered":true}`, 409 `{"error":"stale"}` when the card is gone or already
-//!   answered, 400 for an out-of-range choice, text on a permission card, `pattern` on any choice
+//!   card: 200 `{"answered":true}`, 409 `{"error":"stale","code":"card_expired"}` when the card is
+//!   gone, already answered or its session is no longer exposed, 400 for an out-of-range choice, text on a permission card, `pattern` on any choice
 //!   but an own `allow_always` (`pattern_not_allowed`), or the `allow_always` rung of a board
 //!   card. An own `allow_always` writes the rule: `pattern` trimmed, else the choice's `rule`.
 //! * Card changes still reach LibreChat through the notify push, whose payloads carry `req_id` so
@@ -7981,7 +7981,7 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
     };
     let row = match resolve_exposed(server, model) {
         Ok(Some(r)) => r,
-        Ok(None) => return card_error(stream, 409, "stale"),
+        Ok(None) => return card_expired(stream),
         Err(why) => return card_error(stream, 500, &why),
     };
     // R697: a mode confirmation answers by `ModeConsent`, not by an `Answer` frame, and it is not
@@ -8014,15 +8014,10 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
         live.detach();
         // R706: a value card is answered only at `/v1/cards/secret`. An option number is not a
         // password, and the two routes must not be confusable by a client that got it wrong.
-        return card_error(
-            stream,
-            if value_card { 400 } else { 409 },
-            if value_card {
-                "use_secret_route"
-            } else {
-                "stale"
-            },
-        );
+        if value_card {
+            return card_error(stream, 400, "use_secret_route");
+        }
+        return card_expired(stream);
     };
     let follow = owner.streams_into_chat() && live.turn_in_flight;
     let answered: Result<(), (u16, String)> = if d.kind == "question" {
@@ -8096,6 +8091,20 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
 
 fn card_error(stream: &mut TcpStream, status: u16, why: &str) {
     reply::json(stream, status, None, &json!({ "error": why }));
+}
+
+/// The `code` of a 409 on `POST /v1/cards/answer` for a card that is no longer open.
+pub const CARD_EXPIRED: &str = "card_expired";
+
+/// A card no longer open: settled, answered elsewhere, or its session gone. `error` keeps the
+/// flat word older clients match; `code` tells a refusal that leaves the card standing apart.
+fn card_expired(stream: &mut TcpStream) {
+    reply::json(
+        stream,
+        409,
+        None,
+        &json!({ "error": "stale", "code": CARD_EXPIRED }),
+    );
 }
 
 /// `POST /v1/cards/secret` (R706): `{"model","req_id","value":"..."}` gives the value a program is

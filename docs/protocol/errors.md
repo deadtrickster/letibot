@@ -12,7 +12,7 @@ IS. head-api answers failures in four different bodies. A client must handle all
 | OpenAI error | `{"error":{"message":…,"type":"invalid_request_error"}}` | the chat route's own refusals, `401`, `405`, `404` for an unknown path, and every route that has not been given a code yet | `openai_error` `crates/bridge/src/head_api.rs:2501-2509` |
 | OpenAI error with a code | the same plus `"code"` | `follow_needs_stream`, `delivery_needs_prompt`, `unknown_delivery` | `openai_error_code` `head_api.rs:2511-2521` |
 | API error | `{"error":{"code":…,"message":…}}` | the session, board, model, mode, verb, start, wake and queue routes | `api_error` `head_api.rs:3148-3156` |
-| card error | `{"error":"<code or sentence>"}` (a **flat string**) | `POST /v1/cards/answer`, `POST /v1/cards/secret`, mode consent | `card_error` `head_api.rs:7392-7394` |
+| card error | `{"error":"<code or sentence>"}` (a **flat string**); the expired card's `409` also carries a top-level `"code":"card_expired"` | `POST /v1/cards/answer`, `POST /v1/cards/secret`, mode consent | `card_error`, `card_expired` |
 
 Two consequences a client will hit:
 
@@ -78,7 +78,7 @@ IS. "Shape" is the one the code arrives in. "Golden" is the pinned file under
 | 404 | `unknown_chat_room` | api | a room no derivation would have written (the room's own code, passed through) | `head_api/rooms.rs:58-64` | `rooms-read-404.json` |
 | 404 | `not_your_room` | api | a project room of another box (the room's own code) | `head_api/rooms.rs:58-64` | - |
 | 405 | *(none)* | openai | `wrong method` on any route, including the pairing routes | `head_api.rs:2948`, `:2985`, `:3016`, `:3023`, `:3030`, `:3041`, `:3062`, `:3070`, `:3092`, `:3105`, `:3119`, `:3134-3138` | - |
-| 409 | `stale` | card | `POST /v1/cards/answer` on a card that is gone or already answered | `head_api.rs:7307-7319` | `cards-answer-409-stale.json` |
+| 409 | `stale`, `code: card_expired` | card | `POST /v1/cards/answer` on a card that is gone, already answered, or whose session is no longer exposed; a client locks the card and re-reads `GET /v1/cards` | `card_expired` | `cards-answer-409-stale.json` |
 | 409 | `window_too_small` | api, plus two extra keys | the door's window cannot hold the conversation; `resident` and `window` ride beside the message (R705) | `head_api.rs:5719-5732` | - |
 | 409 | `already_there` | api | a board row with those exact words already on the board: a row's words are its key | `head_api.rs:6884-6892` | - |
 | 409 | `refused` | api | the daemon's own refusal of a mode move | `head_api.rs:5759` | - |
