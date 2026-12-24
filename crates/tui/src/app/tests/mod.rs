@@ -1465,6 +1465,7 @@ mod composer;
 mod decisions;
 mod detected;
 mod diagnostics;
+mod diagram_sel;
 mod diffcard;
 mod draft;
 mod drawio;

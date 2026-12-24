@@ -324,6 +324,8 @@ impl App {
         // card pinned (`app::reseat`): a state, never given up by the fit ladder while it is
         // true, so it keeps staring while the operator keeps working.
         let reseat_strip = self.reseat_strip(w);
+        // The diagram selection's chips: what the next message carries (`app::diagram_sel`).
+        let sel_line = self.selection_line(w);
         // A stop the person ordered is the loudest thing on the screen while it lasts, above the link line
         // because the two share the slot and only one can be true: `link_down` refuses to run while a stop is in
         // flight.
@@ -393,7 +395,8 @@ impl App {
                 + nag_pause.len()
                 + limit_notice.len()
                 + waiting.len()
-                + reseat_strip.len(),
+                + reseat_strip.len()
+                + sel_line.len(),
             stopping: stopping.len(),
             alarmed: self.alarmed(),
         });
@@ -420,6 +423,7 @@ impl App {
         chrome.extend(limit_notice);
         chrome.extend(waiting);
         chrome.extend(reseat_strip);
+        chrome.extend(sel_line);
         // The `allow-all` confirmation sits at the front of the chrome, because while it is up every key belongs
         // to it. Wrapped rather than trimmed: this one is read, not glanced at.
         if let Some(line) = self.mode_confirm_line() {

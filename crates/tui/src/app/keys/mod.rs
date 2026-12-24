@@ -50,6 +50,10 @@ impl App {
         if let ControlFlow::Break(r) = self.key_proposal(&k) {
             return r;
         }
+        // A focused diagram card the same way: `s` opens its element picker (`app::diagram_sel`).
+        if let ControlFlow::Break(r) = self.key_diagram(&k) {
+            return r;
+        }
         // The terminal talking about itself, not the person: focus and the background
         // colour. Recorded, and the focus half is said to the daemon as well - they must not
         // dismiss a notice, end a recall or reach a pane the way a keystroke does.
@@ -132,8 +136,9 @@ impl App {
                         self.open_media_viewer(&key);
                     }
                 } else if mermaid > picture {
-                    if let Some((id, index)) = self.newest_mermaid_ref() {
-                        self.open_mermaid(&id, index);
+                    // A diagram card takes the keyboard: Enter again opens it, `s` selects in it.
+                    if let Some(key) = self.newest_mermaid_ref() {
+                        self.focus_diagram(key);
                     }
                 } else if let Some(r) = self.newest_picture_ref() {
                     self.open_picture(&r);
@@ -511,6 +516,14 @@ impl App {
             return None;
         }
         if matches!(k, Key::Backspace) && self.backspace_chip() {
+            return None;
+        }
+        // On an empty composer a backspace takes the selection chip: detached first, then gone.
+        if matches!(k, Key::Backspace)
+            && self.drawn() == Drawn::Conversation
+            && self.focused_surface().is_none()
+            && self.backspace_selection()
+        {
             return None;
         }
         // Esc on the operator's own `!` run, in flight: its stop, on the first press. Before the

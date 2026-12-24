@@ -597,6 +597,8 @@ pub struct App {
     /// The proposal fences' later versions, the card the keyboard is on and where each was drawn.
     /// See `app::proposal`.
     pub(crate) proposals: proposal::ProposalCards,
+    /// The session's diagram selection and the cards read for it. See `app::diagram_sel`.
+    pub(crate) diagram_sel: diagram_sel::State,
     /// The proposal cards' rows the last frame drew, as `(screen row, index into proposal_refs)`.
     pub(crate) proposal_rows: Vec<(usize, usize)>,
     pub(crate) proposal_refs: Vec<proposal::ProposalKey>,
@@ -1801,6 +1803,7 @@ impl App {
             mermaid_rows: Vec::new(),
             mermaid_refs: Vec::new(),
             proposals: proposal::ProposalCards::default(),
+            diagram_sel: diagram_sel::State::new(),
             proposal_rows: Vec::new(),
             proposal_refs: Vec::new(),
             media_cards: MediaCards::default(),
@@ -2180,6 +2183,9 @@ impl App {
         self.pump_mermaid();
         // And the person's edits of proposals, read back off the transcript. See `app::proposal`.
         self.pump_proposals();
+        // And the diagram selection: new cards read, entries carried to newer versions, the
+        // focused card's picture marked. See `app::diagram_sel`.
+        self.pump_diagram_sel();
         // And the model and video cards' canvases: parsing a model and decoding a frame are not a
         // frame's work. See `app::media`.
         self.pump_media();
@@ -2301,6 +2307,7 @@ pub(crate) mod chat_plugin;
 mod commands;
 mod composer;
 mod context;
+pub(crate) mod diagram_sel;
 pub(crate) mod diff_popup;
 pub(crate) mod drawio;
 mod editor;

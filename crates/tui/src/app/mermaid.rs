@@ -104,6 +104,8 @@ pub(crate) struct Held {
     pub(crate) px: (u32, u32),
     /// The PNG, base64: what the picture viewer opens the card into.
     pub(crate) png: Arc<str>,
+    /// The cache key it was rendered under: which variant (plain or marked) the card shows.
+    pub(crate) ck: String,
 }
 
 /// What the head knows about one fence.
@@ -136,6 +138,8 @@ pub(crate) struct MermaidRequest {
     pub(crate) token_file: String,
     pub(crate) cache_key: String,
     pub(crate) cache_dir: PathBuf,
+    /// A draw.io render's picker marks; a mermaid variant carries its marks in the source.
+    pub(crate) marks: Option<crate::app::drawio::Marks>,
 }
 
 /// What takes a render: HTTP to the render service in production, a fixture in a test. Runs on a
@@ -149,6 +153,8 @@ struct Task {
     /// This is the left-to-right redraw of a diagram the first render came back too tall for: a
     /// failure of it leaves the picture already shown standing.
     lr: bool,
+    /// A redraw with the picker's marks, or back without them: never turned, never the base.
+    variant: bool,
 }
 
 struct Job {
@@ -158,6 +164,7 @@ struct Job {
     /// the same text, and its landing is what tells the card the shape moved.
     source: String,
     lr: bool,
+    variant: bool,
     generation: u64,
     started_ms: u64,
     rx: std::sync::mpsc::Receiver<Result<Vec<u8>, String>>,
@@ -185,6 +192,19 @@ pub(crate) struct MermaidCards {
     pub(crate) drawio_reader: Option<MermaidReader>,
     /// The draw.io files tool rows carry: the file's name and its page count.
     files: BTreeMap<String, (String, usize)>,
+    /// A draw.io file's text, by row: what the picker reads its cells from.
+    file_sources: BTreeMap<String, String>,
+    /// The source each card's plain picture was drawn from (the LR redraw's when it turned): what
+    /// a marked variant is made from and what closing the picker goes back to.
+    base: BTreeMap<MermaidKey, (Kind, String)>,
+    /// The variant last asked for per card, so a pending one is not asked again every tick.
+    asked: BTreeMap<MermaidKey, String>,
+    /// The diagram card the keyboard is on, and its element picker.
+    pub(crate) focus: Option<crate::app::diagram_sel::Focus>,
+    /// What the open picker draws, rebuilt when it changes.
+    pub(crate) view: Option<crate::app::diagram_sel::View>,
+    /// Cards a marked variant was asked for, until their plain picture is back.
+    marked: std::collections::BTreeSet<MermaidKey>,
 }
 
 impl Default for MermaidCards {
@@ -202,6 +222,12 @@ impl Default for MermaidCards {
             reader: None,
             drawio_reader: None,
             files: BTreeMap::new(),
+            file_sources: BTreeMap::new(),
+            base: BTreeMap::new(),
+            asked: BTreeMap::new(),
+            focus: None,
+            view: None,
+            marked: std::collections::BTreeSet::new(),
         }
     }
 }
@@ -331,7 +357,10 @@ pub(crate) fn cache_key_of(kind: Kind, source: &str, theme: &str, width: u32) ->
 
 /// The draw.io reader: in-process, so a request is the renderer's own call.
 pub(crate) fn render_drawio(req: &MermaidRequest) -> Result<Vec<u8>, String> {
-    crate::app::drawio::render(&req.source, &req.theme, req.width)
+    match &req.marks {
+        Some(m) => crate::app::drawio::render_marked(&req.source, &req.theme, req.width, m),
+        None => crate::app::drawio::render(&req.source, &req.theme, req.width),
+    }
 }
 
 /// What a draw.io file is to the scan: text to render, a PNG export to show as it is, or the
@@ -568,6 +597,33 @@ impl MermaidCards {
         }
     }
 
+    /// A tool row's draw.io file text, once the scan read it.
+    pub(crate) fn file_source(&self, item_id: &str) -> Option<&str> {
+        self.file_sources.get(item_id).map(String::as_str)
+    }
+
+    /// Cards showing, or asked to show, a marked picture: `(key, kind, plain source)`.
+    pub(crate) fn marked_cards(&self) -> Vec<(MermaidKey, Kind, String)> {
+        self.marked
+            .iter()
+            .filter_map(|k| {
+                self.base
+                    .get(k)
+                    .map(|(kind, src)| (k.clone(), *kind, src.clone()))
+            })
+            .collect()
+    }
+
+    /// The source a card's plain picture was drawn from.
+    pub(crate) fn base(&self, key: &MermaidKey) -> Option<&(Kind, String)> {
+        self.base.get(key)
+    }
+
+    /// How far the scan has read: rows past it have no card state yet.
+    pub(crate) fn scanned(&self) -> usize {
+        self.scanned
+    }
+
     /// A tool row's draw.io file: its name and page count, once the scan found it.
     pub(crate) fn file(&self, item_id: &str) -> Option<(&str, usize)> {
         self.files.get(item_id).map(|(n, p)| (n.as_str(), *p))
@@ -607,6 +663,10 @@ impl MermaidCards {
     pub(crate) fn retain_rows(&mut self, held: &std::collections::HashSet<String>) {
         self.cards.retain(|(id, _), _| held.contains(id));
         self.files.retain(|id, _| held.contains(id));
+        self.file_sources.retain(|id, _| held.contains(id));
+        self.base.retain(|(id, _), _| held.contains(id));
+        self.asked.retain(|(id, _), _| held.contains(id));
+        self.marked.retain(|(id, _)| held.contains(id));
         if let Ok(mut drawn) = self.drawn.try_borrow_mut() {
             drawn.retain(|(id, _), _| held.contains(id));
         }
@@ -646,6 +706,10 @@ impl App {
             self.mermaid.generation += 1;
             self.mermaid.cards.clear();
             self.mermaid.files.clear();
+            self.mermaid.file_sources.clear();
+            self.mermaid.base.clear();
+            self.mermaid.asked.clear();
+            self.mermaid.marked.clear();
             self.mermaid.pending.clear();
             self.mermaid.job = None;
             self.mermaid.scanned = 0;
@@ -664,19 +728,34 @@ impl App {
             && self.now_ms.saturating_sub(job.started_ms) >= TIMEOUT_MS
         {
             let job = self.mermaid.job.take().expect("checked");
-            self.mermaid_give_up(job.key, job.lr, "the renderer timed out".to_string());
+            self.mermaid_give_up(
+                job.key,
+                job.lr || job.variant,
+                "the renderer timed out".to_string(),
+            );
         }
         if let Some(job) = self.mermaid.job.take() {
             match job.rx.try_recv() {
                 Ok(res) => {
                     if job.generation == self.mermaid.generation {
-                        self.mermaid_land(job.key, job.cache_key, job.source, job.lr, res);
+                        self.mermaid_land(
+                            job.key,
+                            job.cache_key,
+                            job.source,
+                            job.lr || job.variant,
+                            job.variant,
+                            res,
+                        );
                     }
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => self.mermaid.job = Some(job),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     if job.generation == self.mermaid.generation {
-                        self.mermaid_give_up(job.key, job.lr, "the renderer stopped".to_string());
+                        self.mermaid_give_up(
+                            job.key,
+                            job.lr || job.variant,
+                            "the renderer stopped".to_string(),
+                        );
                     }
                 }
             }
@@ -772,6 +851,9 @@ impl App {
             };
             let pages = crate::app::drawio::page_count(&source);
             self.mermaid.files.insert(key.0.clone(), (name, pages));
+            self.mermaid
+                .file_sources
+                .insert(key.0.clone(), source.clone());
             found.push((key, Kind::Drawio, source));
         }
         let cache_dir = self.mermaid.cache_dir.clone();
@@ -798,8 +880,10 @@ impl App {
                     token_file,
                     cache_key: ck,
                     cache_dir: cache_dir.clone(),
+                    marks: None,
                 },
                 lr: false,
+                variant: false,
             });
         }
     }
@@ -856,6 +940,7 @@ impl App {
                     cache_key,
                     source,
                     lr: task.lr,
+                    variant: task.variant,
                     generation: self.mermaid.generation,
                     started_ms: self.now_ms,
                     rx,
@@ -864,7 +949,7 @@ impl App {
             Err(_) => {
                 self.mermaid_give_up(
                     task.key,
-                    task.lr,
+                    task.lr || task.variant,
                     "no thread could be started to render it".to_string(),
                 );
             }
@@ -879,7 +964,7 @@ impl App {
         source: String,
         bytes: Vec<u8>,
     ) {
-        self.mermaid_store(key, cache_key, source, false, bytes);
+        self.mermaid_store(key, cache_key, source, false, false, bytes);
     }
 
     fn mermaid_land(
@@ -888,10 +973,11 @@ impl App {
         cache_key: String,
         source: String,
         lr: bool,
+        variant: bool,
         res: Result<Vec<u8>, String>,
     ) {
         match res {
-            Ok(bytes) => self.mermaid_store(key, cache_key, source, lr, bytes),
+            Ok(bytes) => self.mermaid_store(key, cache_key, source, lr, variant, bytes),
             Err(why) => self.mermaid_give_up(key, lr, why),
         }
     }
@@ -903,6 +989,7 @@ impl App {
         cache_key: String,
         source: String,
         lr: bool,
+        variant: bool,
         bytes: Vec<u8>,
     ) {
         if !is_png(&bytes) {
@@ -924,7 +1011,19 @@ impl App {
             id,
             px: (pw, ph),
             png: base64.clone(),
+            ck: cache_key.clone(),
         };
+        if !variant && !source.is_empty() {
+            let kind = self
+                .mermaid
+                .base
+                .get(&key)
+                .map(|(k, _)| *k)
+                .unwrap_or_else(|| self.diagram_kind_of(&key));
+            self.mermaid
+                .base
+                .insert(key.clone(), (kind, source.clone()));
+        }
         let before = self.mermaid.cards.insert(key.clone(), State::Held(held));
         // The picture this one replaces - the tall first render an LR redraw supersedes - is no
         // longer drawn by any card: its bytes go, or the terminal holds them for nothing.
@@ -938,7 +1037,7 @@ impl App {
         }
         self.upload_mermaid_picture(id, &base64, (pw, ph));
         self.invalidate_history();
-        if !lr {
+        if !lr && !variant {
             self.mermaid_ask_lr(key, &source, (pw, ph));
         }
     }
@@ -960,7 +1059,7 @@ impl App {
         let width = width_px(self.cfg.width);
         let ck = cache_key(&lr, &theme, width);
         if let Some(bytes) = read_cache(&self.mermaid.cache_dir, &ck) {
-            self.mermaid_store(key, ck, lr, true, bytes);
+            self.mermaid_store(key, ck, lr, true, false, bytes);
             return;
         }
         self.mermaid.pending.push_back(Task {
@@ -974,8 +1073,75 @@ impl App {
                 token_file,
                 cache_key: ck,
                 cache_dir: self.mermaid.cache_dir.clone(),
+                marks: None,
             },
             lr: true,
+            variant: false,
+        });
+    }
+
+    /// Show `source` on a card, with draw.io `marks` when given: a cached picture at once, else a
+    /// render on the clock. A failure leaves the picture already shown; it is never the base.
+    pub(crate) fn mermaid_variant(
+        &mut self,
+        key: MermaidKey,
+        kind: Kind,
+        source: String,
+        marks: Option<crate::app::drawio::Marks>,
+    ) {
+        let theme = theme_of(self.cfg.light).to_string();
+        let width = width_px(self.cfg.width);
+        let ck = match &marks {
+            Some(m) => cache_key_of(kind, &format!("{source}\0marks:{m:?}"), &theme, width),
+            None => cache_key_of(kind, &source, &theme, width),
+        };
+        let plain = marks.is_none()
+            && self
+                .mermaid
+                .base
+                .get(&key)
+                .is_some_and(|(_, b)| *b == source);
+        if !plain {
+            self.mermaid.marked.insert(key.clone());
+        }
+        if self.mermaid.held(&key.0, key.1).is_some_and(|h| h.ck == ck) {
+            self.mermaid.asked.remove(&key);
+            if plain {
+                self.mermaid.marked.remove(&key);
+            }
+            return;
+        }
+        if self.mermaid.asked.get(&key) == Some(&ck) {
+            return;
+        }
+        let (url, token_file) = match (kind, self.mermaid.config.clone()) {
+            (Kind::Drawio, _) => (String::new(), String::new()),
+            (Kind::Mermaid, Config::On { url, token_file }) => (url, token_file),
+            _ => return,
+        };
+        self.mermaid.asked.insert(key.clone(), ck.clone());
+        self.mermaid
+            .pending
+            .retain(|t| !(t.variant && t.key == key));
+        if let Some(bytes) = read_cache(&self.mermaid.cache_dir, &ck) {
+            self.mermaid_store(key, ck, source, true, true, bytes);
+            return;
+        }
+        self.mermaid.pending.push_back(Task {
+            key,
+            req: MermaidRequest {
+                kind,
+                source,
+                theme,
+                width,
+                url,
+                token_file,
+                cache_key: ck,
+                cache_dir: self.mermaid.cache_dir.clone(),
+                marks,
+            },
+            lr: true,
+            variant: true,
         });
     }
 

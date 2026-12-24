@@ -203,6 +203,8 @@ impl App {
         // The places `alt-s` attached, read before the words leave: a prompt that carried them
         // without a word being written is the whole point of the chip.
         let context = self.contexts_to_send();
+        // An attached diagram selection rides after the words, as letichat sends it.
+        let text = self.with_selection(text);
         // Sending scrolls back to the tail: the answer is about to arrive at the
         // bottom, and staying parked in the scrollback while it does looks exactly
         // like nothing happening.

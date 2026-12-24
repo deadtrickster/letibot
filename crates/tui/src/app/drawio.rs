@@ -1365,7 +1365,30 @@ fn draw_edge_label(
 
 /// The model as an SVG document and its size in diagram units.
 pub(crate) fn model_svg(model: &str, theme_name: &str) -> Result<(String, f64, f64), String> {
-    let cells = parse_cells(model)?;
+    model_svg_marked(model, theme_name, None)
+}
+
+fn model_svg_marked(
+    model: &str,
+    theme_name: &str,
+    marks: Option<&Marks>,
+) -> Result<(String, f64, f64), String> {
+    let mut cells = parse_cells(model)?;
+    if let Some(mk) = marks {
+        for c in &mut cells {
+            let on = mk.ticked.contains(&c.id);
+            let here = mk.cursor.as_deref() == Some(c.id.as_str());
+            if !on && !here {
+                continue;
+            }
+            let colour = if on { MARK_TICK } else { MARK_CURSOR };
+            c.style.kv.insert("strokeColor".into(), colour.into());
+            c.style.kv.insert("strokeWidth".into(), "4".into());
+            if here {
+                c.style.kv.insert("dashed".into(), "1".into());
+            }
+        }
+    }
     let by_id: HashMap<&str, usize> = cells
         .iter()
         .enumerate()
@@ -1427,6 +1450,21 @@ pub(crate) fn model_svg(model: &str, theme_name: &str) -> Result<(String, f64, f
     if !b.any {
         return Err("the diagram is empty".to_string());
     }
+    if let Some(mk) = marks {
+        for (id, n) in &mk.numbers {
+            let Some(c) = m.cell(Some(id.as_str())) else {
+                continue;
+            };
+            let at = if c.edge {
+                lines.get(c.id.as_str()).map(|p| along(p, 0.5))
+            } else {
+                m.bounds(c).map(|r| (r.x, r.y))
+            };
+            if let Some((x, y)) = at {
+                badge(&mut body, x, y, *n);
+            }
+        }
+    }
     let (x0, y0) = (b.min.0 - MARGIN, b.min.1 - MARGIN);
     let (w, h) = (
         (b.max.0 - b.min.0 + 2.0 * MARGIN).max(1.0),
@@ -1437,6 +1475,102 @@ pub(crate) fn model_svg(model: &str, theme_name: &str) -> Result<(String, f64, f
         m.t.bg
     );
     Ok((svg, w, h))
+}
+
+/// The outline a ticked cell is drawn with, and the one under the picker's cursor.
+const MARK_TICK: &str = "#e8590c";
+const MARK_CURSOR: &str = "#1c7ed6";
+
+/// What the picker marks on a re-render: ticked cells, the cursor's cell, and each listed cell's
+/// number at its corner (an edge's at its middle).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub(crate) struct Marks {
+    pub(crate) ticked: Vec<String>,
+    pub(crate) cursor: Option<String>,
+    pub(crate) numbers: Vec<(String, usize)>,
+}
+
+/// A small numbered tag, drawn last so no shape covers it.
+fn badge(svg: &mut String, x: f64, y: f64, n: usize) {
+    let text = n.to_string();
+    let w = 6.0 + 6.5 * text.len() as f64;
+    let _ = write!(
+        svg,
+        r##"<rect x="{:.1}" y="{:.1}" width="{w:.1}" height="14" rx="3" fill="{MARK_CURSOR}"/><text x="{:.1}" y="{:.1}" font-size="11" font-family="Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif" fill="#ffffff" text-anchor="middle">{text}</text>"##,
+        x - 2.0,
+        y - 2.0,
+        x - 2.0 + w / 2.0,
+        y + 9.0,
+    );
+}
+
+/// One cell a person can point at: a vertex, an edge, or a label riding an edge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SelCell {
+    pub(crate) id: String,
+    pub(crate) edge: bool,
+    pub(crate) edge_label: bool,
+    pub(crate) label: String,
+    pub(crate) source: Option<String>,
+    pub(crate) target: Option<String>,
+}
+
+/// The first page's name and its cells, in document order. The two root cells (no parent, and
+/// the default layer) are not things a person points at.
+pub(crate) fn select_cells(source: &str) -> Result<(Option<String>, Vec<SelCell>), String> {
+    let xml = match decode(source)? {
+        Decoded::Model { xml, .. } => xml,
+        Decoded::Svg(_) => return Err("an SVG export has no cells to select".to_string()),
+    };
+    let name = roxmltree::Document::parse_with_options(
+        source.trim_start_matches('\u{feff}').trim(),
+        xml_options(),
+    )
+    .ok()
+    .and_then(|d| {
+        d.descendants()
+            .find(|n| n.has_tag_name("diagram"))
+            .and_then(|n| n.attribute("name"))
+            .map(str::to_string)
+    });
+    let cells = parse_cells(&xml)?;
+    let by_id: HashMap<&str, &Cell> = cells.iter().map(|c| (c.id.as_str(), c)).collect();
+    let out = cells
+        .iter()
+        .filter(|c| !c.id.is_empty() && (c.vertex || c.edge))
+        .map(|c| SelCell {
+            id: c.id.clone(),
+            edge: c.edge,
+            edge_label: c
+                .parent
+                .as_deref()
+                .and_then(|p| by_id.get(p))
+                .is_some_and(|p| p.edge),
+            label: label_text(&c.value, c.style.get("html") == Some("1"))
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+            source: c.source.clone(),
+            target: c.target.clone(),
+        })
+        .collect();
+    Ok((name, out))
+}
+
+/// [`render`] with the picker's marks drawn in.
+pub(crate) fn render_marked(
+    source: &str,
+    theme_name: &str,
+    width: u32,
+    marks: &Marks,
+) -> Result<Vec<u8>, String> {
+    match decode(source)? {
+        Decoded::Svg(svg) => rasterise(&strip_foreign_objects(&svg), width, Some("#ffffff")),
+        Decoded::Model { xml, .. } => {
+            let (svg, _, _) = model_svg_marked(&xml, theme_name, Some(marks))?;
+            rasterise(&svg, width, None)
+        }
+    }
 }
 
 /// A draw.io export with its HTML labels taken out: each sits in a `<switch>` before a plain

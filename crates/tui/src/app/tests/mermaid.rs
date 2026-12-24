@@ -449,7 +449,7 @@ fn a_click_on_the_mermaid_card_opens_the_picture_viewer() {
 }
 
 #[test]
-fn enter_opens_the_newest_mermaid_card() {
+fn enter_focuses_then_opens_the_newest_mermaid_card() {
     let mut a = app_with_reply("```mermaid\ngraph TD\nA-->B\n```\n");
     with_pictures(&mut a);
     configure(&mut a);
@@ -457,6 +457,9 @@ fn enter_opens_the_newest_mermaid_card() {
     settle(&mut a);
     let _ = a.screen(100, 48);
     assert!(!a.mermaid_rows.is_empty(), "the card's rows are clickable");
+    // The first Enter puts the keyboard on the card (`s` selects in it); the second opens it.
+    assert_eq!(a.key(Key::Enter), None);
+    assert!(a.mermaid.focus.is_some());
     assert_eq!(a.key(Key::Enter), None);
     match a.diff_popup.as_ref().map(|p| &p.body) {
         Some(crate::app::diff_popup::PopupBody::Picture { px, .. }) => {

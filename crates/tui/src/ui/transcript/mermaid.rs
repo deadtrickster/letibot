@@ -377,6 +377,11 @@ pub(crate) fn draw_fence(
                 lines: out.len(),
             },
         );
+        out.extend(crate::ui::transcript::diagram_pick::rows(
+            &(item_id.to_string(), fence.index),
+            cfg,
+            mermaid,
+        ));
         return Drawn::Picture { rows: out };
     }
     match mermaid.failed(item_id, fence.index) {
@@ -543,6 +548,11 @@ pub(crate) fn file_card(
                 lines: out.len(),
             },
         );
+        out.extend(crate::ui::transcript::diagram_pick::rows(
+            &(item_id.to_string(), 0),
+            cfg,
+            mermaid,
+        ));
         return out;
     }
     match mermaid.failed(item_id, 0) {
