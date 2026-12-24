@@ -270,6 +270,7 @@ pub const PATH_WK_PR: &str = "/.well-known/oauth-protected-resource";
 pub const PATH_WK_AS: &str = "/.well-known/oauth-authorization-server";
 
 pub mod capability;
+pub mod marks;
 pub mod notices;
 pub mod pair;
 pub mod reply;
@@ -3222,6 +3223,9 @@ fn handle(stream: &mut TcpStream, server: &Server) {
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
+    if marks::route(stream, server, &req.method, path, &req.path, &req.body) {
+        return;
+    }
     if let Some(room) = room_path(path) {
         return match req.method.as_str() {
             "GET" => rooms_read_route(stream, server, &room, &req.path),
@@ -3242,6 +3246,7 @@ fn handle(stream: &mut TcpStream, server: &Server) {
             let id = decode_segment(id);
             return match req.method.as_str() {
                 "GET" => seats::todos_route(stream, server, &id, &req.path),
+                "POST" => seats::todos_post_route(stream, server, &id, &label, &req.body),
                 _ => openai_error(stream, 405, "wrong method"),
             };
         }
@@ -4115,8 +4120,13 @@ fn rooms_events_route(stream: &mut TcpStream, server: &Server) {
     let mut open = reply::sse_head(stream).is_ok();
     while open {
         match rx.recv_timeout(rooms::KEEPALIVE) {
-            Ok(message) => {
-                open = crate::browser::http::event(stream, "message", &message).is_ok();
+            Ok(mut message) => {
+                // A pin or a reaction rides the same fan-out, tagged, and goes out as its own event.
+                let name = match message.as_object_mut().and_then(|o| o.remove("event")) {
+                    Some(Value::String(e)) if e == "mark" => "mark",
+                    _ => "message",
+                };
+                open = crate::browser::http::event(stream, name, &message).is_ok();
             }
             Err(RecvTimeoutError::Timeout) => {
                 open = crate::browser::http::heartbeat(stream).is_ok()

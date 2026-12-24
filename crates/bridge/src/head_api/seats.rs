@@ -420,6 +420,176 @@ pub fn todos_route(stream: &mut TcpStream, server: &Server, id: &str, path_and_q
     );
 }
 
+/// The most words one filed row may carry: a row is a title, and the room line keeps the rest.
+pub const FILED_ROW_MAX: usize = 400;
+
+/// `POST /v1/seats/{id}/todos {"content", "room"?, "seq"?}` (owner-only): one row on the seat's
+/// board, written as the operator's. With `room` and `seq` the row names the line it came from
+/// and a thread reply there names the row, so each side links to the other. A letibot session's
+/// board is written through its daemon; a Claude Code seat's through its bridge's filed folder.
+pub fn todos_post_route(
+    stream: &mut TcpStream,
+    server: &Server,
+    id: &str,
+    label: &str,
+    body: &[u8],
+) {
+    let v = match json_body(body) {
+        Ok(v) if v.is_object() => v,
+        Ok(_) => {
+            return api_error(
+                stream,
+                400,
+                "invalid_request",
+                "the body must be a JSON object, e.g. {\"content\":\"rerun the gate\"}",
+            );
+        }
+        Err(why) => return api_error(stream, 400, "invalid_request", &why),
+    };
+    let content: String = v["content"]
+        .as_str()
+        .unwrap_or("")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if content.is_empty() {
+        return api_error(
+            stream,
+            400,
+            "no_content",
+            "`content` is required: the row's words",
+        );
+    }
+    let content: String = content.chars().take(FILED_ROW_MAX).collect();
+    let from = match (v["room"].as_str().map(str::trim), v["seq"].as_u64()) {
+        (Some(room), Some(seq)) if !room.is_empty() => Some((room.to_string(), seq)),
+        (None, None) => None,
+        _ => {
+            return api_error(
+                stream,
+                400,
+                "invalid_request",
+                "`room` and `seq` go together: the line the row comes from",
+            );
+        }
+    };
+    let row = match find_seat(server, id) {
+        Ok(Some(row)) => row,
+        Ok(None) => return api_error(stream, 404, "no_seat", &no_seat_said(id)),
+        Err(why) => return room_error(stream, &why),
+    };
+    let Some(kind) = seat_kind(&row) else {
+        return api_error(stream, 404, "no_seat", &no_seat_said(id));
+    };
+    let host = seat_host();
+    let box_ = seat_box(&row, &host);
+    let boards = boards(server);
+    let raw = row["id"].as_str().unwrap_or("");
+    let seat_id = canonical_id(&row);
+    let held = if kind == "cc-seat" {
+        boards.seats.contains_key(&seat_id) || boards.seats.contains_key(raw)
+    } else {
+        boards.rows.contains_key(&session_of(&row))
+    };
+    if !is_local(&box_, server, &host, held) {
+        return api_error(stream, 404, "no_board", &no_board_said(id, &box_));
+    }
+    let filed = match &from {
+        Some((room, seq)) => format!("{content} (from {room}#{seq})"),
+        None => content.clone(),
+    };
+    let on_board = board_rows(kind, &row, &boards, true).unwrap_or(&[]);
+    if on_board.iter().any(|r| r.content.trim() == filed) {
+        return api_error(
+            stream,
+            409,
+            "already_there",
+            "the board already holds a row with those exact words",
+        );
+    }
+    let written = if kind == "cc-seat" {
+        let key = if boards.seats.contains_key(&seat_id) || !boards.seats.contains_key(raw) {
+            seat_id.clone()
+        } else {
+            raw.to_string()
+        };
+        crate::seat::file_row(&server.store, &key, &filed)
+            .map_err(|why| (502, "no_board".to_string(), why))
+    } else {
+        file_on_session(server, &session_of(&row), &boards, label, &filed)
+    };
+    if let Err((status, code, why)) = written {
+        return api_error(stream, status, &code, &why);
+    }
+    let line_seq = from.and_then(|(room, seq)| {
+        let name = printed(&row, &box_);
+        let text = format!("filed on {name}'s board: {content}");
+        let refs = vec![letibot_room::Ref {
+            kind: "todo".into(),
+            id: todo_ref_id(&seat_id, &filed),
+        }];
+        server
+            .rooms
+            .say_refs(
+                &room,
+                &text,
+                None,
+                Some(seq),
+                letibot_room::SayKind::Fyi,
+                refs,
+            )
+            .ok()
+    });
+    reply::json(
+        stream,
+        201,
+        None,
+        &json!({ "seat": seat_id, "content": filed, "line_seq": line_seq }),
+    );
+}
+
+/// A `todo` ref's id: `<seat id>#<row words>`, cut to the room's bound on a ref id.
+fn todo_ref_id(seat: &str, content: &str) -> String {
+    format!("{seat}#{content}")
+        .chars()
+        .take(letibot_room::chat::MAX_REF_ID)
+        .collect()
+}
+
+/// One operator row on a local session's board, through its daemon: the frame the session todos
+/// route sends, so the daemon's own rules for the operator's half apply.
+fn file_on_session(
+    server: &Server,
+    session: &str,
+    boards: &Boards,
+    label: &str,
+    content: &str,
+) -> Result<(), (u16, String, String)> {
+    let no_daemon = |why: String| (502u16, "no_daemon".to_string(), why);
+    let stored = boards
+        .rows
+        .get(session)
+        .ok_or_else(|| no_daemon(format!("`{session}` is not in this box's store")))?;
+    let socket = crate::daemon::socket_in(
+        &server.rundir,
+        &crate::daemon::key(Path::new(&stored.workspace_root)),
+    );
+    if !crate::daemon::is_up(&socket) {
+        return Err(no_daemon(format!(
+            "`{session}` has no daemon standing, so its board cannot be written"
+        )));
+    }
+    let mut live =
+        super::attach_live(&socket, session, &super::head_identity(label)).map_err(no_daemon)?;
+    let answer = super::add_operator_row(
+        &mut live,
+        content.to_string(),
+        letibot_sessionlog::event::TodoStatus::Pending,
+    );
+    live.detach();
+    answer
+}
+
 /// Every name a DM row may spell the seat by: its principal, its seat id, its printed handle and
 /// its short forms.
 fn seat_names(row: &Value, host: &str) -> Vec<String> {

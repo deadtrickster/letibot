@@ -18,12 +18,16 @@ use std::time::Duration;
 use letibot_room::chat::Presence;
 use letibot_room::client::Client;
 use letibot_room::{
-    Event, Message, OPERATOR, Refused, Request, Response, RoomInfo, SayKind, Seat, SeatId, Speaker,
+    Event, MarkView, Marks, Message, OPERATOR, Refused, Request, Response, RoomInfo, SayKind, Seat,
+    SeatId, Speaker,
 };
 use serde_json::{Value, json};
 
 /// How long an events stream waits for a message before it says it is still there.
 pub const KEEPALIVE: Duration = Duration::from_secs(15);
+
+/// How long a coordinator that could not read a `marks` frame is left unasked.
+pub const MARKS_AGAIN: Duration = Duration::from_secs(300);
 
 /// The most a room's `unread_since_read` counts: past this a badge reads "99+" anyway.
 pub const UNREAD_CAP: u32 = 100;
@@ -90,6 +94,9 @@ struct Inner {
     next_seat_stream: AtomicU64,
     /// The `Say` frame's id: one per post, so a frame the room replays is recognisable.
     next_said: AtomicU64,
+    /// When to ask for marks again after a coordinator could not read the frame. An older one
+    /// closes the connection on it, so asking on every read would cut every stream.
+    marks_again: Mutex<Option<std::time::Instant>>,
 }
 
 impl Rooms {
@@ -103,6 +110,7 @@ impl Rooms {
                 seat_streams: Mutex::new(Vec::new()),
                 next_seat_stream: AtomicU64::new(0),
                 next_said: AtomicU64::new(0),
+                marks_again: Mutex::new(None),
             }),
         }
     }
@@ -183,15 +191,87 @@ impl Rooms {
             before: None,
         };
         match self.ask(&request)? {
-            Response::History(history) => Ok(json!({
-                "messages": history
-                    .rows
-                    .iter()
-                    .map(message_row)
-                    .collect::<Vec<Value>>(),
-                "last_seq": history.last_seq,
-            })),
+            Response::History(history) => {
+                let marks = self.marks(room).unwrap_or_default();
+                Ok(json!({
+                    "messages": with_marks(&history.rows, &marks),
+                    "last_seq": history.last_seq,
+                }))
+            }
             other => Err(wrong_answer("the room's messages", &other)),
+        }
+    }
+
+    /// Every marked message of `room`. A coordinator that predates marks refuses the frame, and
+    /// then a room simply has none.
+    pub fn marks(&self, room: &str) -> Result<Vec<MarkView>, RoomError> {
+        let mut again = self
+            .inner
+            .marks_again
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if again.is_some_and(|at| std::time::Instant::now() < at) {
+            return Ok(Vec::new());
+        }
+        let asked = self.ask(&Request::Marks {
+            room: room.to_string(),
+        });
+        match asked {
+            Ok(Response::Marks { rows, .. }) => Ok(rows),
+            Ok(other) => Err(wrong_answer("the room's marks", &other)),
+            Err(RoomError::Unreachable(why)) => {
+                *again = Some(std::time::Instant::now() + MARKS_AGAIN);
+                Err(RoomError::Unreachable(why))
+            }
+            Err(why) => Err(why),
+        }
+    }
+
+    /// Pin or unpin one line as the operator; every rooms stream here hears the mark.
+    pub fn pin(&self, room: &str, seq: u64, on: bool) -> Result<Marks, RoomError> {
+        self.mark(Request::Pin {
+            room: room.to_string(),
+            seq,
+            on,
+        })
+    }
+
+    /// Put the operator's reaction on one line, or take it off.
+    pub fn react(&self, room: &str, seq: u64, word: &str, on: bool) -> Result<Marks, RoomError> {
+        self.mark(Request::React {
+            room: room.to_string(),
+            seq,
+            word: word.to_string(),
+            on,
+        })
+    }
+
+    fn mark(&self, request: Request) -> Result<Marks, RoomError> {
+        match self.ask(&request)? {
+            Response::Marked { room, seq, marks } => {
+                fan(&self.inner, mark_event(&room, seq, &marks));
+                Ok(marks)
+            }
+            other => Err(wrong_answer("the room's answer to a mark", &other)),
+        }
+    }
+
+    /// `room`'s lines whose text holds `text`, newest first, over the whole log.
+    pub fn search(&self, room: &str, text: &str, last: Option<u32>) -> Result<Value, RoomError> {
+        let request = Request::Search {
+            room: room.to_string(),
+            text: text.to_string(),
+            last,
+        };
+        match self.ask(&request)? {
+            Response::History(history) => {
+                let marks = self.marks(room).unwrap_or_default();
+                Ok(json!({
+                    "messages": with_marks(&history.rows, &marks),
+                    "last_seq": history.last_seq,
+                }))
+            }
+            other => Err(wrong_answer("the room's search", &other)),
         }
     }
 
@@ -204,6 +284,19 @@ impl Rooms {
         thread: Option<u64>,
         kind: SayKind,
     ) -> Result<u64, RoomError> {
+        self.say_refs(room, text, to, thread, kind, Vec::new())
+    }
+
+    /// [`Rooms::say`] with the rows the line is about.
+    pub fn say_refs(
+        &self,
+        room: &str,
+        text: &str,
+        to: Option<String>,
+        thread: Option<u64>,
+        kind: SayKind,
+        refs: Vec<letibot_room::Ref>,
+    ) -> Result<u64, RoomError> {
         let id = format!(
             "head-api-{}",
             self.inner.next_said.fetch_add(1, Ordering::SeqCst)
@@ -214,7 +307,7 @@ impl Rooms {
             text: text.to_string(),
             to,
             thread,
-            refs: Vec::new(),
+            refs,
             attachments: Vec::new(),
             kind,
         };
@@ -449,7 +542,7 @@ pub fn read_marks(value: &str) -> Vec<(String, u64)> {
         .collect()
 }
 
-/// One message, as the chat reads it: the seven facts a line is drawn from.
+/// One message, as the chat reads it: the facts a line is drawn from, and the rows it is about.
 fn message_row(message: &Message) -> Value {
     json!({
         "seq": message.seq,
@@ -459,7 +552,92 @@ fn message_row(message: &Message) -> Value {
         "to": message.to,
         "thread": message.thread,
         "text": message.text,
+        "refs": shown_refs(&message.refs),
     })
+}
+
+/// The refs a reader follows: the room's own bookkeeping kinds (what a line asks, the label it was
+/// said under, a relay) are how it is drawn, not what it is about.
+fn shown_refs(refs: &[letibot_room::Ref]) -> Vec<Value> {
+    refs.iter()
+        .filter(|r| {
+            !matches!(
+                r.kind.as_str(),
+                letibot_room::chat::SAY | letibot_room::NICK | letibot_room::RELAYS
+            )
+        })
+        .map(|r| json!({ "kind": r.kind, "id": r.id }))
+        .collect()
+}
+
+/// Message rows with each one's pin and reactions written in.
+fn with_marks(rows: &[Message], marks: &[MarkView]) -> Vec<Value> {
+    rows.iter()
+        .map(|m| {
+            let mut row = message_row(m);
+            if let Some(mark) = marks.iter().find(|x| x.seq == m.seq) {
+                put_marks(&mut row, &mark.marks);
+            }
+            row
+        })
+        .collect()
+}
+
+/// `reactions` and `pinned` as a message row carries them. `mine` is the operator's own.
+pub fn put_marks(row: &mut Value, marks: &Marks) {
+    row["reactions"] = reactions_json(marks);
+    if let Some(p) = &marks.pinned {
+        row["pinned"] = json!({ "by": p.by, "ms": p.ms });
+    }
+}
+
+fn reactions_json(marks: &Marks) -> Value {
+    Value::Array(
+        marks
+            .reactions
+            .iter()
+            .map(|(word, who)| {
+                json!({
+                    "emoji": word,
+                    "count": who.len(),
+                    "by": who,
+                    "mine": who.contains(OPERATOR),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// The `mark` event a rooms stream carries when a pin or a reaction moved.
+fn mark_event(room: &str, seq: u64, marks: &Marks) -> Value {
+    json!({
+        "event": "mark",
+        "room": room,
+        "seq": seq,
+        "pinned": marks.pinned.as_ref().map(|p| json!({ "by": p.by, "ms": p.ms })),
+        "reactions": reactions_json(marks),
+    })
+}
+
+/// A room's pins as the strip draws them, newest pin first.
+pub fn pins_json(marks: &[MarkView]) -> Value {
+    let mut pins: Vec<&MarkView> = marks.iter().filter(|m| m.marks.pinned.is_some()).collect();
+    pins.sort_by_key(|m| std::cmp::Reverse(m.marks.pinned.as_ref().map_or(0, |p| p.ms)));
+    Value::Array(
+        pins.into_iter()
+            .filter_map(|m| {
+                let p = m.marks.pinned.as_ref()?;
+                Some(json!({
+                    "seq": m.seq,
+                    "by": p.by,
+                    "ms": p.ms,
+                    "author": p.author,
+                    "ts": p.ts,
+                    "text": p.text,
+                }))
+            })
+            .collect(),
+    )
 }
 
 /// The room's own word for a refusal, in the shape a client matches on: the tag of its frame.

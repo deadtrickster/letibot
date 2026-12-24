@@ -10462,3 +10462,196 @@ fn the_selection_is_the_owners() {
     );
     assert_eq!(status, 400, "{v}");
 }
+
+// ──────────────────────── Pins, reactions, search, and rows filed from a line ────────────────────────
+
+/// A line can be pinned and reacted to through the API, both read back on the line and in the
+/// strip, both taken off again; search finds it; a mark on a line the room does not hold is 404.
+#[test]
+fn a_line_is_pinned_reacted_to_and_found() {
+    let _env = lock_env();
+    let world = World::start("marks", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("marks");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let writer = seat(&room.socket(), "s-writer");
+    let seq = seat_says(&writer, "host", "the gate is green on lab");
+    let post = |path: &str, body: Value| {
+        let (status, body) = call(addr, "POST", path, Some(TOKEN_A), Some(&body.to_string()));
+        (
+            status,
+            serde_json::from_str::<Value>(&body).unwrap_or(Value::Null),
+        )
+    };
+
+    let (status, v) = post("/v1/rooms/host/pins", json!({ "seq": seq }));
+    assert_eq!((status, v["pinned"].clone()), (200, json!(true)), "{v}");
+    let (status, body) = call(addr, "GET", "/v1/rooms/host/pins", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let pins: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(pins["pins"][0]["seq"], seq, "{body}");
+    assert_eq!(pins["pins"][0]["by"], "operator", "{body}");
+    assert_eq!(
+        pins["pins"][0]["text"], "the gate is green on lab",
+        "{body}"
+    );
+
+    let (status, v) = post(
+        "/v1/rooms/host/reactions",
+        json!({ "seq": seq, "emoji": "+1" }),
+    );
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        v["reactions"],
+        json!([{ "emoji": "+1", "count": 1, "by": ["operator"], "mine": true }]),
+        "{v}"
+    );
+    let (status, body) = call(addr, "GET", "/v1/rooms/host/messages", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let read: Value = serde_json::from_str(&body).unwrap();
+    let line = &read["messages"][0];
+    assert_eq!(line["pinned"]["by"], "operator", "{body}");
+    assert_eq!(line["reactions"][0]["emoji"], "+1", "{body}");
+
+    let (status, v) = post(
+        "/v1/rooms/host/reactions",
+        json!({ "seq": seq, "emoji": "two words" }),
+    );
+    assert_eq!(
+        (status, v["error"]["code"].clone()),
+        (400, json!("bad_emoji")),
+        "{v}"
+    );
+    let (status, v) = post("/v1/rooms/host/pins", json!({ "seq": 999 }));
+    assert_eq!(
+        (status, v["error"]["code"].clone()),
+        (404, json!("no_message")),
+        "{v}"
+    );
+    let (status, v) = post("/v1/rooms/host/pins", json!({}));
+    assert_eq!(status, 400, "{v}");
+
+    let (status, v) = post("/v1/rooms/host/pins", json!({ "seq": seq, "on": false }));
+    assert_eq!((status, v["pinned"].clone()), (200, json!(false)), "{v}");
+    let (_, v) = post(
+        "/v1/rooms/host/reactions",
+        json!({ "seq": seq, "emoji": "+1", "on": false }),
+    );
+    assert_eq!(v["reactions"], json!([]), "{v}");
+    let (_, body) = call(addr, "GET", "/v1/rooms/host/pins", Some(TOKEN_A), None);
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["pins"],
+        json!([])
+    );
+
+    let (status, body) = call(
+        addr,
+        "GET",
+        "/v1/rooms/host/search?q=GREEN",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let found: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(found["messages"][0]["seq"], seq, "{body}");
+    let (status, _) = call(addr, "GET", "/v1/rooms/host/search?q=", Some(TOKEN_A), None);
+    assert_eq!(status, 400);
+    let (status, _) = call(addr, "GET", "/v1/rooms/host/pins", Some(TOKEN_B), None);
+    assert_eq!(status, 403, "owner-only");
+    drop(writer);
+}
+
+/// A row filed from a room line lands in the Claude Code seat's filed folder under the line's
+/// name, and a thread reply on that line names the row; a row the board holds is 409.
+#[test]
+fn a_row_filed_from_a_line_links_both_ways() {
+    let _env = lock_env();
+    let world = World::start("filed", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("filed");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    const SEAT: &str = "lab2x1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab";
+    let _cc = seated(
+        &room.socket(),
+        "cc",
+        letibot_room::Seat::External,
+        SEAT,
+        "cc-seat",
+    );
+    Store::open(&world.store_path)
+        .expect("the store")
+        .put_seat_todos(
+            SEAT,
+            &[board_row(
+                "review the routes",
+                TodoStatus::Pending,
+                TodoBy::Model,
+            )],
+        )
+        .expect("the seat's board");
+    let writer = seat(&room.socket(), "s-writer");
+    let seq = seat_says(&writer, "host", "the gate went red on the leak guard");
+    let route = format!("/v1/seats/{SEAT}/todos");
+
+    let body = json!({ "content": "rerun  the gate", "room": "host", "seq": seq }).to_string();
+    let (status, answer) = call(addr, "POST", &route, Some(TOKEN_A), Some(&body));
+    assert_eq!(status, 201, "{answer}");
+    let v: Value = serde_json::from_str(&answer).unwrap();
+    let filed = format!("rerun the gate (from host#{seq})");
+    assert_eq!(v["content"], filed, "{answer}");
+    assert_eq!(v["seat"], SEAT, "{answer}");
+    let line_seq = v["line_seq"].as_u64().expect("the thread reply");
+
+    let dir = letibot_bridge::seat::filed_dir(&world.store_path, SEAT);
+    let files: Vec<_> = std::fs::read_dir(&dir)
+        .expect("the filed folder")
+        .flatten()
+        .collect();
+    assert_eq!(files.len(), 1, "one row, one file");
+    let row: Value = serde_json::from_slice(&std::fs::read(files[0].path()).unwrap()).unwrap();
+    assert_eq!(row["content"], filed);
+
+    let (_, body) = call(addr, "GET", "/v1/rooms/host/messages", Some(TOKEN_A), None);
+    let read: Value = serde_json::from_str(&body).unwrap();
+    let reply_line = read["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["seq"] == line_seq)
+        .unwrap_or_else(|| panic!("the reply: {body}"))
+        .clone();
+    assert_eq!(reply_line["thread"], seq, "{body}");
+    assert_eq!(
+        reply_line["refs"],
+        json!([{ "kind": "todo", "id": format!("{SEAT}#{filed}") }]),
+        "{body}"
+    );
+
+    let dup = json!({ "content": "review the routes" }).to_string();
+    let (status, answer) = call(addr, "POST", &route, Some(TOKEN_A), Some(&dup));
+    assert_eq!(status, 409, "{answer}");
+    let (status, _) = call(
+        addr,
+        "POST",
+        &route,
+        Some(TOKEN_A),
+        Some(r#"{"content":" "}"#),
+    );
+    assert_eq!(status, 400);
+    let (status, _) = call(
+        addr,
+        "POST",
+        &route,
+        Some(TOKEN_A),
+        Some(r#"{"content":"x","room":"host"}"#),
+    );
+    assert_eq!(status, 400, "room without seq");
+    let (status, _) = call(
+        addr,
+        "POST",
+        "/v1/seats/nobody/todos",
+        Some(TOKEN_A),
+        Some(r#"{"content":"x"}"#),
+    );
+    assert_eq!(status, 404);
+    let _ = std::fs::remove_dir_all(&dir);
+    drop(writer);
+}

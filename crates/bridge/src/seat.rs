@@ -491,6 +491,59 @@ impl Seat {
         out
     }
 
+    /// Rows the operator filed onto this board from a head (`POST /v1/seats/{id}/todos`). The board
+    /// lives in this process, so a head cannot write the store under it: it drops one file per row
+    /// in [`filed_dir`], and the row joins the operator's half here. One note per row adopted.
+    pub fn adopt_filed(&self) -> Vec<String> {
+        let dir = filed_dir(&self.store, &self.id);
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            return Vec::new();
+        };
+        let mut files: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            .collect();
+        files.sort();
+        let mut out = Vec::new();
+        for file in files {
+            let row = std::fs::read(&file)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+            let _ = std::fs::remove_file(&file);
+            let Some(content) = row
+                .as_ref()
+                .and_then(|v| v["content"].as_str())
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+            else {
+                continue;
+            };
+            if self
+                .board
+                .snapshot()
+                .iter()
+                .any(|r| r.content.trim() == content)
+            {
+                continue;
+            }
+            let mut mine = self.board.operator_snapshot();
+            mine.push(TodoItem {
+                content: content.to_string(),
+                status: TodoStatus::Pending,
+                by: letibot_tokencore::store::TodoBy::Operator,
+                when: None,
+                needs: Vec::new(),
+            });
+            self.board.set_operator(mine);
+            self.persisted(json!({}));
+            out.push(format!(
+                "[filed] the operator put \"{content}\" on your board. Pick it up when it is next."
+            ));
+        }
+        out
+    }
+
     /// What a write leaves behind: the board on disk, the clock re-armed, and the tool's own reply.
     fn settled(&self, invocation: Invocation) -> Result<Value, String> {
         use letibot_transcript::ToolOutcome;
@@ -650,6 +703,13 @@ fn run(seat: &Arc<Seat>, outbox: &Arc<Outbox>) {
             // An answer the operator gave in a head lands in the STORE, because the card is the
             // daemon's (see `letibot_harnessd::seat_asks`): it is adopted here, on the same slow
             // tick, and the note is what wakes a waiting `todo-wait`.
+            for text in seat.adopt_filed() {
+                let n = seat.notes.fetch_add(1, Ordering::SeqCst);
+                if !seat.nag.note(&text) {
+                    outbox.record(format!("filed:{n}"), nag(seat.handle(), &text));
+                }
+                seat.dirty.store(true, Ordering::SeqCst);
+            }
             for text in seat.adopt_answers() {
                 let n = seat.notes.fetch_add(1, Ordering::SeqCst);
                 if !seat.nag.note(&text) {
@@ -1069,6 +1129,33 @@ fn load(store: &std::path::Path, seat: &str) -> Vec<TodoItem> {
 
 /// The store the board is kept in, or the sentence a caller needs: a bridge started before any
 /// daemon has no file yet, and `leticode_start` is what makes one.
+/// Where a head drops the rows it files onto seat `id`'s board: beside the store, one folder per
+/// seat, one file per row, so a write is a rename and never half a line.
+pub fn filed_dir(store: &std::path::Path, id: &str) -> PathBuf {
+    let base = if store.is_dir() {
+        store
+    } else {
+        store.parent().unwrap_or(store)
+    };
+    base.join("seat-filed")
+        .join(id.replace(['/', '@', ':', '.'], "-"))
+}
+
+/// File one row for seat `id`: written to a temporary name, then renamed into the folder.
+pub fn file_row(store: &std::path::Path, id: &str, content: &str) -> Result<(), String> {
+    let dir = filed_dir(store, id);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let name = format!("{stamp:032}-{}", std::process::id());
+    let tmp = dir.join(format!("{name}.tmp"));
+    let body = json!({ "content": content }).to_string();
+    std::fs::write(&tmp, body)
+        .and_then(|()| std::fs::rename(&tmp, dir.join(format!("{name}.json"))))
+        .map_err(|e| format!("{}: {e}", dir.display()))
+}
+
 fn opened(store: &std::path::Path) -> Result<Store, String> {
     if !crate::store::exists(store) {
         return Err(format!(
@@ -1228,6 +1315,47 @@ mod tests {
             !matches!(&said, Some(Some(text)) if text.contains("waits on nothing")),
             "{said:?}"
         );
+    }
+
+    /// A row a head filed lands on the operator's half once, is written through to the store, and
+    /// the file is gone; a row already on the board is not added twice.
+    #[test]
+    fn a_row_filed_from_a_head_joins_the_board_once() {
+        let dir = std::env::temp_dir().join(format!(
+            "letibot-seat-filed-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("sessions.db");
+        let opened = Store::open(&path).expect("the store");
+        opened
+            .put_seat_todos("lab/cc-1", &[row("already here", TodoStatus::Pending)])
+            .expect("the board");
+        let heads = Arc::new(Mutex::new(HashMap::new()));
+        let seat = Seat::new("cc@x", "lab/cc-1", path.clone(), heads);
+        assert!(seat.adopt_filed().is_empty(), "nothing filed yet");
+        file_row(&path, "lab/cc-1", "rerun the gate (from host#4)").expect("filed");
+        file_row(&path, "lab/cc-1", "already here").expect("filed");
+        let notes = seat.adopt_filed();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("rerun the gate"), "{notes:?}");
+        let rows = seat.rows();
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(
+            rows.iter()
+                .any(|r| r.content == "rerun the gate (from host#4)"
+                    && r.by == letibot_tokencore::store::TodoBy::Operator)
+        );
+        let stored = opened.seat_todos("lab/cc-1").expect("the stored board");
+        assert_eq!(stored.len(), 2, "written through: {stored:?}");
+        assert!(seat.adopt_filed().is_empty(), "each file is taken once");
+        let left = std::fs::read_dir(filed_dir(&path, "lab/cc-1"))
+            .expect("dir")
+            .count();
+        assert_eq!(left, 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The operator answers a seat's question in a head, which writes the seat's STORE; the board

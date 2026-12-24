@@ -808,7 +808,16 @@ pane has it, and no body field can name another.
 | `GET /v1/rooms` | `{"rooms":[{"room","members","last_seq","unread"}]}`: every room this seat may read - the host room, every project room, and any room the seat was invited into. `dm` is not on the list; it is read by name. |
 | `GET /v1/rooms/{room}/messages?since=&last=&thread=` | `{"messages":[…],"last_seq"}`: the room's lines, oldest first, each `{"seq","ts","author","kind","to","thread","text"}`. `since` is the `seq` to read after (default 0), `last` the newest N, `thread` one thread by its root `seq`. |
 | `POST /v1/rooms/{room}/messages` | `{"text","to"?,"thread"?,"kind"?}` in, `201 {"seq":<the line's seq>}` out. `kind` is `post` (default), `fyi`, `ask`, `blocker`, `decision` or `announce`. |
-| `GET /v1/rooms/events` | an SSE stream: one `message` event per line said in the operator's rooms, its `data` being one row of the shape above, and a keepalive comment every 15 s. |
+| `GET /v1/rooms/events` | an SSE stream: one `message` event per line said in the operator's rooms, its `data` being one row of the shape above, a `mark` event (`{"room","seq","pinned","reactions"}`) when a pin or a reaction moves through this server, and a keepalive comment every 15 s. |
+| `GET /v1/rooms/{room}/pins` | `{"pins":[{"seq","by","ms","author","ts","text"}]}`, newest pin first. A pin keeps the line's words, so the strip reads it after the ring has dropped the line. |
+| `POST /v1/rooms/{room}/pins` | `{"seq","on"?}` in (`on` defaults to true), `{"room","seq","pinned"}` out. |
+| `POST /v1/rooms/{room}/reactions` | `{"seq","emoji","on"?}` in, `{"room","seq","reactions"}` out. A reaction is a mark, not a line: it wakes nobody. `emoji` is one word of 1 to 16 bytes (`400 bad_emoji`). |
+| `GET /v1/rooms/{room}/search?q=&last=` | `{"messages":[…],"last_seq"}`: lines whose text holds `q`, newest first, over the room's whole log. |
+
+A message row also carries `refs` (`[{"kind","id"}]`, the rows it is about - the room's own `say`,
+`nick` and `relays` kinds are left out), `reactions` (`[{"emoji","count","by","mine"}]`, `mine`
+being the operator's own) and `pinned` (`{"by","ms"}`) when it has them. A pin or a reaction on a
+line the room no longer holds in its window is `404 no_message`.
 
 `{room}` is whatever the room is called - `host`, `dm`, or `project/<key>` - and a project room's id
 holds a `/` of its own, so the room is everything between `/v1/rooms/` and `/messages`,
@@ -859,10 +868,18 @@ box has no board here and its `open_rows` is `null` rather than an empty board i
 | `GET /v1/seats/{id}/todos?all=1` | `{"seat","rows"}`: that seat's board as the MCP `todos` tool shows it - every row with its `status`, `by`, `when` and `needs`. Finished and struck-off rows are left out unless `?all=1`. |
 | `GET /v1/seats/{id}/messages?since=&last=` | `{"messages":[…],"last_seq"}`: the operator's DM thread with that seat, both directions, in the room's own message shape. Reading moves no cursor. |
 | `POST /v1/seats/{id}/messages` | `{"text"}` in, `201 {"seq"}` out: one DM said **as the operator** to that seat, over the same connection the rooms route uses. |
+| `POST /v1/seats/{id}/todos` | `{"content","room"?,"seq"?}` in, `201 {"seat","content","line_seq"}` out: one row on the seat's board, the operator's. With `room` and `seq` the row's words end `(from <room>#<seq>)` and a thread reply on that line (`fyi`, wakes nobody) carries a `todo` ref `<seat id>#<row words>`, so each side links to the other. A session's board is written through its daemon (`502 no_daemon` when none stands); a Claude Code seat's row is dropped in its bridge's filed folder beside the store and joins its board on the bridge's next sweep. A row the board already holds is `409 already_there`. |
 | `GET /v1/seats/events` | an SSE stream: `event: message` for a DM the operator sends or a seat says to the operator (the room's DM row), `event: board` for a board that moved (`{"seat","rows"}`, the seat's open rows), and a keepalive comment every 15 s. The boards are read from the store once a second, because a bridge's board never reaches the coordinator. |
 
 `{id}` is the seat's stable id (`lab1x1/s-…`, `lab2x1/cc-…`), its principal, or its printed
 `name@box` handle; a `/` in the id is the seat's own and is percent-encoded or not.
+
+`/v1/seats` and `/v1/rooms/who` rows also say whether the seat can act, from the coordinator's
+derived state: `state` (`stopped`, `unknown`, `rate_limited`, `provider_error`, `waiting`,
+`in_turn`, `idle`, or `null` when nothing is derived), `can_act` (`null` for `unknown` and for no
+state), `says` (the coordinator's sentence), and `until_ms`, `error` or `waiting_on` for the state
+that has one. A session of this box adds `ctx` (`{"resident","window"}`, the store's last
+measurement) and `at_wall`, the daemon's own headroom rule over it.
 
 An id no seat answers to is `404` `no_seat`, naming the list that would have shown it. A seat on
 another box whose board this store does not hold is `404` `no_board`, naming the box. A dark
