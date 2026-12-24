@@ -454,15 +454,12 @@ fn wrong_or_missing_token_is_401() {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
     let tokens = head_api::read_tokens(&path).unwrap();
-    let server = Arc::new(head_api::Server::new(
+    let (addr, _serving) = serve_until_dropped(head_api::Server::new(
         tokens,
         dir.join("no-store"),
         dir.join("no-run"),
         HOST.into(),
     ));
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    std::thread::spawn(move || head_api::serve(listener, server));
 
     let (status, body) = call(addr, "GET", "/v1/models", None, None);
     assert_eq!(status, 401, "{body}");
@@ -485,9 +482,29 @@ fn wrong_or_missing_token_is_401() {
 // Discovery and the protocol stamps: `docs/protocol/auth.md` step 1, issue #6750.
 // ---------------------------------------------------------------------------
 
+/// A server with no World to stop it: stopped when this drops, so its accept thread and port do
+/// not outlive the test.
+struct Serving(Arc<head_api::Server>, SocketAddr);
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        self.0.stop(self.1);
+    }
+}
+
+/// Serve `server` on a loopback port until the guard drops.
+fn serve_until_dropped(server: head_api::Server) -> (SocketAddr, Serving) {
+    let server = Arc::new(server);
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let addr = listener.local_addr().unwrap();
+    let serving = Serving(server.clone(), addr);
+    std::thread::spawn(move || head_api::serve(listener, server));
+    (addr, serving)
+}
+
 /// A head-api with tokens and no daemon behind it: discovery and the head bytes are the server's
 /// own knowledge, so nothing else is needed to answer them.
-fn bare_server(tag: &str) -> (SocketAddr, std::path::PathBuf) {
+fn bare_server(tag: &str) -> (SocketAddr, std::path::PathBuf, Serving) {
     let dir = std::env::temp_dir().join(format!("head-api-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -498,16 +515,13 @@ fn bare_server(tag: &str) -> (SocketAddr, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
-    let server = Arc::new(head_api::Server::new(
+    let (addr, serving) = serve_until_dropped(head_api::Server::new(
         head_api::read_tokens(&path).unwrap(),
         dir.join("no-store"),
         dir.join("no-run"),
         HOST.into(),
     ));
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = listener.local_addr().unwrap();
-    std::thread::spawn(move || head_api::serve(listener, server));
-    (addr, dir)
+    (addr, dir, serving)
 }
 
 /// One round trip that keeps the head. `call` and `read_all` drop the headers, and here the head
@@ -566,7 +580,7 @@ fn unpin(text: String, addr: SocketAddr) -> String {
 #[test]
 fn the_discovery_routes_answer_without_a_token() {
     let _env = lock_env();
-    let (addr, dir) = bare_server("discovery");
+    let (addr, dir, _serving) = bare_server("discovery");
     for path in [
         "/v1/info",
         "/.well-known/oauth-protected-resource",
@@ -588,7 +602,7 @@ fn the_discovery_routes_answer_without_a_token() {
 #[test]
 fn info_names_the_version_the_build_the_fences_and_the_routes() {
     let _env = lock_env();
-    let (addr, dir) = bare_server("info");
+    let (addr, dir, _serving) = bare_server("info");
     let (status, _, body) = ask(addr, "GET", "/v1/info", None);
     assert_eq!(status, 200, "{body}");
     let v: Value = serde_json::from_str(&body).expect("/v1/info is JSON");
@@ -644,7 +658,7 @@ fn info_names_the_version_the_build_the_fences_and_the_routes() {
 #[test]
 fn the_well_known_documents_name_only_what_exists() {
     let _env = lock_env();
-    let (addr, dir) = bare_server("well-known");
+    let (addr, dir, _serving) = bare_server("well-known");
 
     let (status, _, body) = ask(addr, "GET", "/.well-known/oauth-protected-resource", None);
     assert_eq!(status, 200, "{body}");
@@ -699,7 +713,7 @@ fn the_well_known_documents_name_only_what_exists() {
 #[test]
 fn every_answer_carries_the_stamps_and_only_the_401_carries_the_challenge() {
     let _env = lock_env();
-    let (addr, dir) = bare_server("stamps");
+    let (addr, dir, _serving) = bare_server("stamps");
     let build = letibot_bridge::exe_stamp::mine().to_string();
 
     // (method, path, token, what the answer must be, whether it challenges)
@@ -3663,7 +3677,7 @@ const OP_SECRET: &str = "operator-secret-not-a-real-one";
 static PAIR_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// A head-api on loopback over a real token file and an operator secret: no daemon, no session.
-fn pairing_server(ttl: Option<Duration>) -> (SocketAddr, std::path::PathBuf) {
+fn pairing_server(ttl: Option<Duration>) -> (SocketAddr, std::path::PathBuf, Serving) {
     let n = PAIR_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let dir = std::env::temp_dir().join(format!("head-api-pair-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -3687,10 +3701,8 @@ fn pairing_server(ttl: Option<Duration>) -> (SocketAddr, std::path::PathBuf) {
     if let Some(ttl) = ttl {
         server = server.with_pair_ttl(ttl);
     }
-    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
-    let addr = listener.local_addr().unwrap();
-    std::thread::spawn(move || head_api::serve(listener, Arc::new(server)));
-    (addr, path)
+    let (addr, serving) = serve_until_dropped(server);
+    (addr, path, serving)
 }
 
 fn json_of(body: &str) -> Value {
@@ -3722,7 +3734,7 @@ fn operator(addr: SocketAddr, method: &str, path: &str, body: Option<&str>) -> (
 /// restart, and revoking its label stops it at once.
 #[test]
 fn pairing_links_a_librechat_account_and_the_token_works_once() {
-    let (addr, path) = pairing_server(None);
+    let (addr, path, _serving) = pairing_server(None);
 
     let (status, started) = pair_start(addr, Some("alex"));
     assert_eq!(status, 200, "{started}");
@@ -3833,7 +3845,7 @@ fn pairing_links_a_librechat_account_and_the_token_works_once() {
 /// R673: a code that waits past its life answers expired to the poll and refuses approval.
 #[test]
 fn an_expired_code_never_approves() {
-    let (addr, _) = pairing_server(Some(Duration::from_secs(1)));
+    let (addr, _, _serving) = pairing_server(Some(Duration::from_secs(1)));
     let (status, started) = pair_start(addr, Some("alex"));
     assert_eq!(status, 200, "{started}");
     let code = started["code"].as_str().unwrap().to_string();
@@ -3862,7 +3874,7 @@ fn an_expired_code_never_approves() {
 /// cannot be approved again.
 #[test]
 fn cancel_deny_and_reuse_are_refused_by_name() {
-    let (addr, _) = pairing_server(None);
+    let (addr, _, _serving) = pairing_server(None);
 
     // Client cancel.
     let (_, started) = pair_start(addr, Some("alex"));
@@ -3950,7 +3962,7 @@ fn cancel_deny_and_reuse_are_refused_by_name() {
 /// R673: unknown codes and secrets are 404, bad bodies 400, and starts are rate-limited.
 #[test]
 fn bad_pairing_requests_are_refused() {
-    let (addr, _) = pairing_server(None);
+    let (addr, _, _serving) = pairing_server(None);
     let (status, polled) = pair_poll(addr, "not-a-device-secret");
     assert_eq!(status, 404, "{polled}");
     let (status, _) = pair_poll(addr, "");
