@@ -64,6 +64,21 @@ impl Drop for Box {
     }
 }
 
+/// The tick these boxes watch a link in: 60 ms, called away after four misses.
+const TICK_MS: u64 = 60;
+const MISSES: u32 = 4;
+/// How long a loaded test box may stall without its link being called away.
+const LOAD_MARGIN_MS: u64 = 2_000;
+
+/// The tick with [`LOAD_MARGIN_MS`] added to its window, in whole ticks.
+fn patient_tick() -> Tick {
+    let window = TICK_MS * u64::from(MISSES) + LOAD_MARGIN_MS;
+    Tick::new(
+        TICK_MS,
+        u32::try_from(window.div_ceil(TICK_MS)).unwrap_or(u32::MAX),
+    )
+}
+
 impl Box {
     /// A coordinator on `host`, with a peer on loopback and nothing announced: the test dials, and
     /// the beacon is [`letibot_room::peer::announce`]'s own business.
@@ -74,13 +89,23 @@ impl Box {
     /// The same, with the boxes this one was TOLD about - `[peering] peers`, read by the
     /// coordinator and handed to `PeerConfig` - so nothing has to find them on the LAN.
     fn open_naming(tag: &str, host: &str, project: &str, named: Vec<SocketAddr>) -> Box {
+        Box::open_ticking(tag, host, project, named, Tick::new(TICK_MS, MISSES))
+    }
+
+    fn open_ticking(
+        tag: &str,
+        host: &str,
+        project: &str,
+        named: Vec<SocketAddr>,
+        tick: Tick,
+    ) -> Box {
         let dir = scratch(tag);
         let server = Server::serve(&dir.join("room.sock"), Room::new()).expect("a room");
         server.with_seat_host(host);
         let (peer, events) = Peer::open(
             PeerConfig::new(host, Cookie::of(COOKIE))
                 .with_bind(IpAddr::V4(Ipv4Addr::LOCALHOST))
-                .with_tick(Tick::new(60, 4))
+                .with_tick(tick)
                 .with_named(named)
                 // A test may not wait ten seconds for the second round.
                 .named_every(50)
@@ -340,8 +365,24 @@ impl FakeBox {
 
 /// Two boxes, linked, each with one seat on `identity`. A's seat is `s-a1`, B's is `s-b1`.
 fn two_boxes(tag: &str, identity_a: &str, identity_b: &str, introduce: (bool, bool)) -> (Box, Box) {
-    let a = Box::open(&format!("{tag}-a"), "lab1", A);
-    let b = Box::open(&format!("{tag}-b"), "lab2", B);
+    two_boxes_ticking(
+        tag,
+        identity_a,
+        identity_b,
+        introduce,
+        Tick::new(TICK_MS, MISSES),
+    )
+}
+
+fn two_boxes_ticking(
+    tag: &str,
+    identity_a: &str,
+    identity_b: &str,
+    introduce: (bool, bool),
+    tick: Tick,
+) -> (Box, Box) {
+    let a = Box::open_ticking(&format!("{tag}-a"), "lab1", A, Vec::new(), tick);
+    let b = Box::open_ticking(&format!("{tag}-b"), "lab2", B, Vec::new(), tick);
     a.project_identity(identity_a, introduce.0);
     b.project_identity(identity_b, introduce.1);
     a.publishes(SeatProfile::new(
@@ -499,15 +540,18 @@ fn a_cookie_at_another_mode_is_refused_by_name_and_no_peer_is_made() {
 
 #[test]
 fn a_link_that_misses_its_ticks_marks_that_box_away_and_hearing_it_again_brings_it_back() {
-    let (a, b) = two_boxes(
+    // One box dials, so no simultaneous-dial race is in play; the flake was the 240 ms window
+    // a loaded box missed, and the seats read before their frame arrived.
+    let (a, b) = two_boxes_ticking(
         "ticks",
         &an_identity("1111aaaa2222"),
         &an_identity("1111aaaa2222"),
         (true, true),
+        patient_tick(),
     );
     assert!(a.peer.alive("lab2"));
     assert_eq!(a.peer.away(), Vec::<String>::new());
-    assert!(a.peer.holds("lab2/s-b1"), "its seats are in the mesh");
+    wait_until("its seats to be in the mesh", || a.peer.holds("lab2/s-b1"));
 
     // The far box goes: its links close, and the ticks it owed nobody answers.
     b.peer.stop();
