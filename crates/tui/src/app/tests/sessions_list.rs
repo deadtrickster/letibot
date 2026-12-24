@@ -856,7 +856,7 @@ fn pgdn_moves_one_page_of_the_session_list() {
     assert_eq!(a.picker_sel, 0, "the list opens on its first stop");
     let (lines, _) = a.picker_layout(100, 10);
     assert!(
-        lines[0].contains("(1/31)"),
+        lines[0].contains("· row 1 of 31"),
         "the title says where the cursor is: {:?}",
         lines[0]
     );
@@ -867,7 +867,7 @@ fn pgdn_moves_one_page_of_the_session_list() {
     );
     let (lines, _) = a.picker_layout(100, 10);
     assert!(
-        lines[0].contains("(10/31)"),
+        lines[0].contains("· row 10 of 31"),
         "and the title says so: {:?}",
         lines[0]
     );

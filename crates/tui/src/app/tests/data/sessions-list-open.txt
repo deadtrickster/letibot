@@ -1,4 +1,4 @@
-sessions in this daemon (1/14)
+sessions in this daemon · row 1 of 14
 
 ▸- letibot (10)                                                             1 waiting · 1 generating
       a workspace root, and every session that runs in it

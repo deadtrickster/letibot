@@ -54,17 +54,27 @@ pub const ARCHIVED_KEY: &str = "groups/archived";
 /// sentence does not also name how many rows the list carries: that arithmetic is the host's, and a
 /// number repeated here is a second copy of it.
 pub fn more(count: usize) -> String {
+    // The door, named: the 12-24 sweep read `4619 more sessions not shown` as a dead end. A
+    // session the list cannot hold is still one `/switch` away, by number, id or part of its name.
     format!(
-        "{count} more session{} not shown",
+        "{count} more session{} not shown · /switch NAME reaches one",
         if count == 1 { "" } else { "s" }
     )
 }
 
-/// The list's title with where the cursor stands in it - `sessions in this daemon (3/14)`. A list
-/// longer than the screen has to say how long it is and where on it a reader is, or a page key is
-/// a key with no answer on the screen.
+/// The list's title with where the cursor stands in it - `sessions in this daemon · row 3 of 14`.
+/// A list longer than the screen has to say how long it is and where on it a reader is, or a page
+/// key is a key with no answer on the screen. `row` is the word: the list holds groups as well as
+/// sessions, and sessions of other projects and of the store's past, so `(3/14)` read as *the third
+/// of this daemon's fourteen sessions* and was wrong on both counts (the sweep's US-115).
 pub fn counter(at: usize, of: usize) -> String {
-    format!("{TITLE} ({at}/{of})")
+    counter_in(TITLE, at, of)
+}
+
+/// [`counter`] under a title of the host's choosing: the head names the list in the reader's
+/// language, and the format is still the one the plugin layer draws.
+pub fn counter_in(title: &str, at: usize, of: usize) -> String {
+    format!("{title} · row {at} of {of}")
 }
 
 /// A session id cut to the tail a person recognises: `…` then the last eight characters, because
@@ -136,8 +146,8 @@ mod tests {
     /// and where on it they are.
     #[test]
     fn the_counter_is_the_title_and_the_position() {
-        assert_eq!(counter(3, 14), format!("{TITLE} (3/14)"));
-        assert_eq!(counter(1, 1), format!("{TITLE} (1/1)"));
+        assert_eq!(counter(3, 14), format!("{TITLE} · row 3 of 14"));
+        assert_eq!(counter(1, 1), format!("{TITLE} · row 1 of 1"));
     }
 
     /// The loading line is one sentence with a clock on it, and the session list's is the fixed

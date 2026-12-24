@@ -1330,12 +1330,14 @@ impl App {
         // Where the cursor stands in the list, in the title: the window is drawn around the cursor,
         // so a page key has nowhere else to say how far down the list a reader has got.
         let stops = rows.iter().filter(|r| r.id.is_some()).count();
+        // The counter is the SDK's, the one the plugin layer draws too, so the two lists cannot
+        // spell where the cursor stands two ways.
         let title = match stops {
             0 => crate::i18n::t("sessions.title").to_string(),
-            n => format!(
-                "{} ({}/{n})",
+            n => sdk::counter_in(
                 crate::i18n::t("sessions.title"),
-                self.picker_sel.min(n - 1) + 1
+                self.picker_sel.min(n - 1) + 1,
+                n,
             ),
         };
         let list = TreeList {
