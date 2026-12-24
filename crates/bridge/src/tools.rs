@@ -572,6 +572,76 @@ impl Bridge {
         .map_err(|why| daemon::saying_how_it_ended(&d.socket, why))
     }
 
+    /// A start by `needs`: the box's placement service picks the door and the place, and the
+    /// start runs there. A named `model`, `host` or `vm` is the operator's pin and bypasses it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_with_needs(
+        &self,
+        worktree: &str,
+        brief: &str,
+        needs: &Value,
+        pin: (Option<&str>, Option<&str>, Option<bool>),
+        mode: &str,
+        package: Option<&str>,
+        base: Option<&str>,
+    ) -> Result<Value, String> {
+        use crate::placement::{self as pl, Asked};
+        letibot_placement::Needs::parse(needs)
+            .map_err(|why| format!("nothing was started: {why}"))?;
+        let (model, host, vm) = pin;
+        if model.is_some() || host.is_some() || vm.is_some() {
+            let mut v =
+                self.start_with_base(worktree, brief, model, mode, host, vm, package, base)?;
+            pl::warn(
+                &mut v,
+                pl::PINNED,
+                "`model`, `host` or `vm` was named, so `needs` was not asked of the placement \
+                 service: the start went where it was pinned",
+            );
+            return Ok(v);
+        }
+        let socket = pl::socket();
+        match pl::ask(&socket, worktree, needs, mode, &self.seat_id()) {
+            Asked::Away(said) => {
+                let mut v =
+                    self.start_with_base(worktree, brief, None, mode, None, None, package, base)?;
+                pl::warn(&mut v, pl::AWAY, &said);
+                Ok(v)
+            }
+            Asked::Refused(why) => Err(format!("nothing was started: {why}")),
+            Asked::Queued(a) => Err(format!(
+                "nothing was started: no seat free now ({}). Ask again later",
+                a.why
+            )),
+            Asked::Placed(a) => {
+                let hold = a.hold.clone().unwrap_or_default();
+                let started = self.start_with_base(
+                    worktree,
+                    &pl::brief_for(brief, &a),
+                    a.door.as_deref(),
+                    mode,
+                    a.host.as_deref(),
+                    a.vm,
+                    package,
+                    base,
+                );
+                match started {
+                    Ok(mut v) => {
+                        if let Some(session) = v["session"].as_str() {
+                            pl::started(&socket, &hold, session);
+                        }
+                        v["placed_by"] = pl::answer_field(&a);
+                        Ok(v)
+                    }
+                    Err(why) => {
+                        pl::cancel(&socket, &hold);
+                        Err(why)
+                    }
+                }
+            }
+        }
+    }
+
     /// The second half of a start, once the daemon is up, for `leticode_start` ([`For::Bridge`])
     /// and head-api's `POST /v1/sessions` ([`For::Chat`]) alike: open or join the session, set its
     /// model and its point, and send the brief when there is one.
@@ -2562,7 +2632,8 @@ pub fn list() -> Value {
                     "host": { "type": "string", "description": "A machine from `hosts.toml` (or the `hosts` tool), where this session's tools run. Omitted: on this box." },
                     "package": { "type": "string", "description": "A name: make this a package, a worktree of that repository on its own branch, cut from the repository's queue target (default), the HEAD of `worktree` (`base: head`), or `base`'s ref. Omitted: run in `worktree` as it is." },
                     "base": { "type": "string", "description": "For `package`: where the branch is cut from - `target` (default, the repository's queue target: `origin/<target>` after a fetch, else the local branch), `head` (the HEAD of `worktree`), or a ref." },
-                    "vm": { "type": "boolean", "description": "Run this session's tools inside a firecode VM. Omitted: `[seat] default`, which is a VM for a session with no head; `false` runs them on this box (or on `host`), and a machine that cannot start a VM falls back to this box with a warning saying why." }
+                    "vm": { "type": "boolean", "description": "Run this session's tools inside a firecode VM. Omitted: `[seat] default`, which is a VM for a session with no head; `false` runs them on this box (or on `host`), and a machine that cannot start a VM falls back to this box with a warning saying why." },
+                    "needs": { "type": "object", "description": "What the work needs, instead of `model` and `host`: the box's placement service picks the door and the machine. Keys: `window` (tokens, `512k`), `vision`, `builds` (`none`|`rust`), `jobs`, `staging` (a service to bring up), `host` {`only`, `avoid`, `class`}, `priority` (`interactive`|`batch`), `by` (ISO-8601 UTC). With `model`, `host` or `vm` the pin wins." }
                 },
                 "required": ["worktree", "brief"]
             }),
@@ -3155,6 +3226,17 @@ pub fn call(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, String> 
             let vm = arg_opt_bool(args, "vm")?;
             let package = arg_opt_str(args, "package")?;
             let base = arg_opt_str(args, "base")?;
+            if let Some(needs) = args.get("needs").filter(|v| !v.is_null()) {
+                return bridge.start_with_needs(
+                    &worktree,
+                    &brief,
+                    needs,
+                    (model.as_deref(), host.as_deref(), vm),
+                    &mode,
+                    package.as_deref(),
+                    base.as_deref(),
+                );
+            }
             bridge.start_with_base(
                 &worktree,
                 &brief,
@@ -3815,6 +3897,33 @@ mod tests {
         assert!(placed_as_asked(&Placement::Firecode, None).is_err());
         assert!(placed_as_asked(&Placement::Firecode, Some(&Placement::Firecode)).is_ok());
         assert!(placed_as_asked(&Placement::Host, Some(&Placement::Host)).is_ok());
+    }
+
+    /// `needs` is published, and a need nobody can read is refused before any daemon or socket.
+    #[test]
+    fn a_start_by_needs_is_published_and_a_bad_need_is_refused_first() {
+        let listed = list();
+        let start = listed["tools"]
+            .as_array()
+            .expect("tools")
+            .iter()
+            .find(|t| t["name"] == "leticode_start")
+            .expect("leticode_start");
+        assert_eq!(
+            start["inputSchema"]["properties"]["needs"]["type"],
+            "object"
+        );
+        let b = Bridge::new();
+        let e = call(
+            &b,
+            "leticode_start",
+            &json!({ "worktree": "/tmp", "brief": "x", "needs": { "modle": "darwin" } }),
+        )
+        .expect_err("a need that is not one");
+        assert!(
+            e.contains("nothing was started") && e.contains("`needs.modle`"),
+            "{e}"
+        );
     }
 
     /// A missing or mistyped argument is refused by field name, before anything is sent.

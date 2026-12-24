@@ -25,6 +25,7 @@ pub mod holds;
 pub mod mcp;
 pub mod names;
 pub mod panes;
+pub mod placement;
 pub mod plugins;
 pub mod push;
 pub mod queue;

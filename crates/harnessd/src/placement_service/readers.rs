@@ -447,4 +447,4 @@ fn pid_alive(pid: u32) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

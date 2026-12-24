@@ -149,6 +149,9 @@ pub struct Coordinator {
     socket: PathBuf,
     stop: Arc<std::sync::atomic::AtomicBool>,
     tie_breaker: Option<std::thread::JoinHandle<()>>,
+    /// The placement service on the box socket (R743). `None` is said once: a bridge then starts
+    /// sessions as it always did.
+    placement: Option<crate::placement_service::Service>,
 }
 
 impl Coordinator {
@@ -220,12 +223,23 @@ impl Coordinator {
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let tie_breaker = spawn_tie_breaker(&server, session, &bell, &stop);
         spawn_state_note(&server, session, &stop);
+        let placement = match crate::placement_service::Service::start_for_box() {
+            Ok(p) => {
+                eprintln!("harnessd: placement service on {}", p.path().display());
+                Some(p)
+            }
+            Err(why) => {
+                eprintln!("harnessd: no placement service here: {why}");
+                None
+            }
+        };
         Ok(Coordinator {
             server,
             lease,
             socket,
             stop,
             tie_breaker,
+            placement,
         })
     }
 
@@ -242,6 +256,10 @@ impl Coordinator {
 
     pub fn socket(&self) -> &std::path::Path {
         &self.socket
+    }
+
+    pub fn placement(&self) -> Option<&crate::placement_service::Service> {
+        self.placement.as_ref()
     }
 }
 
@@ -477,6 +495,10 @@ mod tests {
         };
         let coord = Coordinator::start(&arbiter, bell, None).expect("a coordinator");
         assert!(socket.exists(), "the socket is bound");
+        let placement = coord
+            .placement()
+            .expect("the placement service starts with the room");
+        assert_eq!(placement.path(), socket.with_file_name("box.sock"));
 
         // Two sessions: one posts and abandons three times, which raises the item.
         let wake = Arc::new(|_: &letibot_room::Event| {});

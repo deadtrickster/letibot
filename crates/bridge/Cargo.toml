@@ -84,6 +84,7 @@ rano.workspace = true
 # `queue`: the merge queue's own enqueue and status, so an agent's enqueue is checked exactly
 # as a session's is.
 letibot-harnessd = { workspace = true, default-features = false }
+letibot-placement.workspace = true
 
 [dev-dependencies]
 letibot-testenv.workspace = true

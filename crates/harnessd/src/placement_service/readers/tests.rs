@@ -41,8 +41,18 @@ impl FakeFleet {
             probes.insert(h.to_string(), Ok((cores, load.to_string())));
         }
         probes.insert("xmg".into(), Err("ssh: connect timed out".into()));
+        // Every self-hosted server answers, idle.
+        let taken = [
+            "http://192.168.1.79:8084",
+            "http://127.0.0.1:8090",
+            "http://192.168.1.163:8080",
+            "http://192.168.1.168:8888",
+        ]
+        .into_iter()
+        .map(|o| (o.to_string(), 0))
+        .collect();
         FakeFleet {
-            taken: BTreeMap::new(),
+            taken,
             probes,
             asked: Mutex::new(Vec::new()),
             daemons: Vec::new(),
