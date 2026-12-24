@@ -914,6 +914,7 @@ fn a_drawio_file_a_tool_read_gets_a_picture_card() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     with_pictures(&mut a);

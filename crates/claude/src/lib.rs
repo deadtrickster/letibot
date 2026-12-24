@@ -1260,6 +1260,7 @@ fn tool_result_line(
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
         report,
         sink,

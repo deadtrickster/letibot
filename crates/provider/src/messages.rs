@@ -909,6 +909,7 @@ pub fn convert_with_tail(
                 decision: _,
                 media,
                 origin,
+                blobs: _,
             } => {
                 if matches!(
                     origin,
@@ -1192,6 +1193,7 @@ mod pairing_tests {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         }
     }
 
@@ -1208,6 +1210,7 @@ mod pairing_tests {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         }
     }
 

@@ -2289,6 +2289,7 @@ mod tests {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
             // One turn of more than one part: its content is a PARTS shape, not a bare string.
             TranscriptItem::User {

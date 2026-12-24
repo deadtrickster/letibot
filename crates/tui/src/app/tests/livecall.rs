@@ -380,6 +380,7 @@ fn a_cards_change_opens_the_popup_its_landed_row_opens() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));

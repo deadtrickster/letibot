@@ -25,6 +25,7 @@ fn result(a: &mut App, seq: u64, id: &str, call: &str, lines: usize) {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
 }

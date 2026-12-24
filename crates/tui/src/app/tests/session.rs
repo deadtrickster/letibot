@@ -1222,6 +1222,7 @@ fn a_peek_drawn_from_the_session_rows_shows_a_tool_card_and_does_not_claim_degra
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     ];

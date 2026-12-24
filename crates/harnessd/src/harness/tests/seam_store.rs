@@ -106,6 +106,7 @@ fn a_round_is_stored_before_reviews_run() {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     }];
     h.after_the_round(&results, "t-seam", &[], None, &mut 3)
         .expect("the seam runs");

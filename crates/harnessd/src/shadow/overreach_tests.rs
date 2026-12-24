@@ -64,6 +64,7 @@ fn result(name: &str, edits: Vec<ToolEditExcerpt>) -> TranscriptItem {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     }
 }
 

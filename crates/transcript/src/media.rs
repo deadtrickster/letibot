@@ -113,8 +113,13 @@ pub struct Media {
     /// *absent is not 0x0*.
     pub width: Option<u32>,
     pub height: Option<u32>,
-    /// `data:image/png;base64,…` - the form the model server takes, verbatim.
+    /// `data:image/png;base64,…` - the form the model server takes, verbatim. Empty on a row whose
+    /// bytes are in the blob store: [`Media::blob`] names them and a request resolves them.
+    #[serde(default)]
     pub data_ref: String,
+    /// The blob these bytes are, when the row carries a reference instead of the bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blob: Option<String>,
     /// Whether a model was actually given these bytes. A dropped attachment and an ignored
     /// one look identical on a transcript that does not say which, and only one of them is
     /// the operator's to correct. Set by the engine, which builds the request.
@@ -138,6 +143,7 @@ impl Media {
             width: None,
             height: None,
             data_ref: format!("data:{mime};base64,{}", encode_base64(bytes)),
+            blob: None,
             delivered: false,
         })
     }
@@ -163,6 +169,7 @@ impl Media {
             width,
             height,
             data_ref: format!("data:{mime};base64,{}", encode_base64(bytes)),
+            blob: None,
             // Not delivered yet: nobody has sent it. See the field.
             delivered: false,
         })
@@ -429,17 +436,24 @@ pub fn wire_payload(data_ref: &str) -> &str {
 /// Every image in a transcript, in the order a prompt places them, ready for the wire. A
 /// server substitutes `multimodal_data` at the markers in order, so this list and the
 /// renderer's markers have to be one sequence; base64 with no prefix, as the wire wants it.
+/// A row that names a blob is read from the store here, at request time, and never stored back.
 pub fn media_in_order(items: &[crate::TranscriptItem]) -> Vec<String> {
     let mut out = Vec::new();
     for item in items {
         match item {
             crate::TranscriptItem::ToolResult { media: Some(m), .. } => {
-                out.push(m.wire_base64().to_string())
+                out.push(match (&m.blob, m.data_ref.is_empty()) {
+                    (Some(id), true) => crate::blob::base64_of(id).unwrap_or_default(),
+                    _ => m.wire_base64().to_string(),
+                })
             }
             crate::TranscriptItem::User { parts, .. } => {
                 for p in parts {
                     if let crate::UserPart::Image { data_ref, .. } = p {
-                        out.push(wire_payload(data_ref).to_string());
+                        out.push(match crate::blob::data_ref_blob(data_ref) {
+                            Some(id) => crate::blob::base64_of(id).unwrap_or_default(),
+                            None => wire_payload(data_ref).to_string(),
+                        });
                     }
                 }
             }
@@ -585,6 +599,7 @@ mod tests {
                 height: Some(h),
                 data_ref: String::new(),
                 delivered: false,
+                blob: None,
             }
             .vision_tokens()
         };
@@ -604,6 +619,7 @@ mod tests {
             height: None,
             data_ref: String::new(),
             delivered: false,
+            blob: None,
         };
         assert_eq!(no_size.vision_tokens(), None);
     }
@@ -626,6 +642,7 @@ mod tests {
                 media: Some(m),
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
             crate::TranscriptItem::ToolResult {
                 call_id: "c2".into(),
@@ -637,6 +654,7 @@ mod tests {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
         ];
         mark_delivered(&mut items);

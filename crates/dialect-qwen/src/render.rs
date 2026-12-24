@@ -603,6 +603,7 @@ mod tests {
             height: Some(2),
             data_ref: "data:image/png;base64,AAAA".into(),
             delivered: false,
+            blob: None,
         };
         // A tool result that read a picture - the `read` path.
         let read_one = TranscriptItem::ToolResult {
@@ -615,6 +616,7 @@ mod tests {
             media: Some(png.clone()),
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         };
         // And a result that read a file, which is every other call.
         let read_text = TranscriptItem::ToolResult {
@@ -627,6 +629,7 @@ mod tests {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         };
         // A user row carrying two images - the head-attached path, and the case a single-image
         // fixture cannot catch: the second marker is the one a `once` bug would drop.
@@ -683,9 +686,11 @@ mod tests {
                 height: Some(2),
                 data_ref: "data:image/png;base64,AAAA".into(),
                 delivered: false,
+                blob: None,
             }),
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         }];
         let spans = QwenRenderer::new().render(&prefix("s", &[]), &items);
         assert_eq!(media_spans(&spans), 1, "one image");
@@ -915,6 +920,7 @@ mod tests {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
             TranscriptItem::ToolResult {
                 call_id: "c2".into(),
@@ -928,6 +934,7 @@ mod tests {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
             TranscriptItem::Reasoning {
                 text: "They differ.".into(),
@@ -990,6 +997,7 @@ mod tests {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
             TranscriptItem::ToolResult {
                 call_id: "c2".into(),
@@ -1001,6 +1009,7 @@ mod tests {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
             user("Thanks."),
         ];
@@ -1065,6 +1074,7 @@ mod tests {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         }];
         let mut foreign = RenderState::holding(7u8);
         let (spans, ends) = r.render_incremental_from(&history, &mut foreign, &batch);
@@ -1107,6 +1117,7 @@ mod tests {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
             TranscriptItem::ToolResult {
                 call_id: "c2".into(),
@@ -1118,6 +1129,7 @@ mod tests {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
         ];
         let history = [user("Compare a and b."), calls];
@@ -1176,6 +1188,7 @@ mod tests {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         }];
         let got = spans_to_string(&r.render_incremental(&[], &one));
         assert!(got.ends_with("</tool_response><|im_end|>\n"), "{got}");

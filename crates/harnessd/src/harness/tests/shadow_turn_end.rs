@@ -416,6 +416,7 @@ fn a_turn_that_deletes_a_test(h: &mut Harness, answer: &str) {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     });
     h.session.items.push(TranscriptItem::Assistant {
         text: answer.into(),
@@ -562,6 +563,7 @@ fn a_models_overreach_finding_is_one_row() {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     });
     h.session.items.push(TranscriptItem::Assistant {
         text: "The parser is fixed.".into(),

@@ -2853,6 +2853,7 @@ fn result_of(id: &str, name: &str) -> TranscriptItem {
         media: None,
         ran_ms: Some(4),
         decision: None,
+        blobs: Vec::new(),
     }
 }
 

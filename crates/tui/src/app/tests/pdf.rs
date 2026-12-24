@@ -342,6 +342,7 @@ fn a_read_of_a_pdf_draws_the_card_too() {
                 media: Some(media),
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));

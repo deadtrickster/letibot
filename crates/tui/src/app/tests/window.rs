@@ -40,6 +40,7 @@ fn enter_sends_a_typed_line_past_an_open_ctrl_v_window() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));

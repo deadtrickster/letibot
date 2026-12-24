@@ -74,6 +74,7 @@ fn before_attach(hub: &Hub) {
             media: None,
             ran_ms: Some(1_234),
             decision: Some(serde_json::json!({"req_id": "r1", "decision": "allow_once"})),
+            blobs: Vec::new(),
         })),
         body_bytes: 0,
     });

@@ -893,6 +893,7 @@ fn a_long_fake_conversation() -> Vec<TranscriptItem> {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         });
     }
     items

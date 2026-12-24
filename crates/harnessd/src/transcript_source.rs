@@ -413,6 +413,7 @@ mod tests {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         });
         assert!(t.contains("denied"), "{t}");
         assert!(t.contains("r9"), "{t}");

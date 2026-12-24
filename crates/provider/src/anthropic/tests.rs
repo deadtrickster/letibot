@@ -99,6 +99,7 @@ fn result(id: &str, outcome: ToolOutcome, payload: &str) -> TranscriptItem {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     }
 }
 
@@ -544,6 +545,7 @@ fn the_operators_own_result_is_the_persons_turn() {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     };
     let items = vec![user("! ls"), ran];
     let body = provider().body(&request("", &items, &[])).expect("a body");

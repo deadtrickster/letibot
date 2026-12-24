@@ -244,6 +244,7 @@ fn an_expansion_draws_no_notice_the_watermark_covers() {
                     media: None,
                     ran_ms: None,
                     decision: None,
+                    blobs: Vec::new(),
                 }),
             },
         )));
@@ -348,6 +349,7 @@ fn a_settled_runs_expansion_draws_no_notice_the_watermark_covers() {
                     media: None,
                     ran_ms: None,
                     decision: None,
+                    blobs: Vec::new(),
                 }),
             },
         )));

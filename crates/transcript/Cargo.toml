@@ -15,3 +15,6 @@ serde_json.workspace = true
 regex = "1.13"
 # The content hash a spill seam names, here so the write path and the request path spell one hash.
 sha2 = "0.10"
+# A row names a blob by id; a request and a head read its bytes from the box's store.
+letibot-blob.workspace = true
+letibot-paths.workspace = true

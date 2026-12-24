@@ -860,6 +860,7 @@ fn the_conversation_rung_shows_the_conversation_and_nothing_else() {
                     media: None,
                     ran_ms: None,
                     decision: None,
+                    blobs: Vec::new(),
                 }),
             },
         ),
@@ -1072,6 +1073,7 @@ fn a_rung_that_hides_the_held_row_moves_the_view_and_says_so() {
                     media: None,
                     ran_ms: None,
                     decision: None,
+                    blobs: Vec::new(),
                 }),
             },
         )));
@@ -2270,6 +2272,7 @@ fn asked_rows(a: &mut App, seq: u64, id: &str, payload: &str) {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     for (n, speaker, text) in [
@@ -2706,6 +2709,7 @@ fn a_second_round_of_calls_does_not_relabel_the_first_rounds_results() {
                     media: None,
                     ran_ms: None,
                     decision: None,
+                    blobs: Vec::new(),
                 }),
             },
         )));
@@ -2838,6 +2842,7 @@ fn a_settled_call_is_one_row_when_the_round_does_not_start_at_row_zero() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -2912,6 +2917,7 @@ fn a_message_sent_mid_round_does_not_orphan_the_rounds_results() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -2965,6 +2971,7 @@ fn a_turn_is_a_question_a_step_of_working_and_an_answer_back_at_the_margin() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -3259,6 +3266,7 @@ fn a_run_of_hidden_rows_draws_one_line_under_the_sentence() {
                     media: None,
                     ran_ms: None,
                     decision: None,
+                    blobs: Vec::new(),
                 }),
             },
         )));
@@ -3404,6 +3412,7 @@ fn a_tool_heavy_turn_draws_one_marker_however_the_rows_are_interleaved() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         );
     }
@@ -3446,6 +3455,7 @@ fn a_tool_heavy_turn_draws_one_marker_however_the_rows_are_interleaved() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         );
     }
@@ -3532,6 +3542,7 @@ fn a_tool_heavy_turn_draws_one_marker_however_the_rows_are_interleaved() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
         );
     }
@@ -3576,6 +3587,7 @@ fn a_run_longer_than_the_window_still_draws_its_marker() {
                     media: None,
                     ran_ms: None,
                     decision: None,
+                    blobs: Vec::new(),
                 }),
             },
         )));
@@ -4137,6 +4149,7 @@ fn a_marker_is_glued_to_a_line_once_however_many_frames_draw_it() {
                     media: None,
                     ran_ms: None,
                     decision: None,
+                    blobs: Vec::new(),
                 }),
             },
         )));
@@ -4220,6 +4233,7 @@ fn the_work_in_flight_is_counted_by_one_marker_not_two() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -4402,6 +4416,7 @@ fn only_the_newest_runs_marker_is_yellow_in_a_turn_of_many_rounds() {
                     media: None,
                     ran_ms: None,
                     decision: None,
+                    blobs: Vec::new(),
                 }),
             },
         )));
@@ -4563,6 +4578,7 @@ fn the_yellow_does_not_stay_on_a_run_the_work_has_left() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
         );
     }
@@ -4828,6 +4844,7 @@ fn the_calls_count_goes_pending_and_nothing_else_in_the_marker_does() {
                     media: None,
                     ran_ms: None,
                     decision: None,
+                    blobs: Vec::new(),
                 }),
             },
         )));
@@ -5072,6 +5089,7 @@ fn a_call_the_transcript_has_answered_is_not_drawn_executing() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -5289,6 +5307,7 @@ fn settling_call_is_drawn_in_every_frame(tail: bool) {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
         "landed",
@@ -5387,6 +5406,7 @@ fn a_reused_call_id_does_not_inherit_the_last_rounds_answer() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -5479,6 +5499,7 @@ fn the_counts_after_the_operators_own_message_stand_on_their_own_line() {
                     media: None,
                     ran_ms: None,
                     decision: None,
+                    blobs: Vec::new(),
                 }),
             },
         )));
@@ -5631,6 +5652,7 @@ fn the_counts_stand_on_their_own_row_whatever_the_sentence() {
                     media: None,
                     ran_ms: None,
                     decision: None,
+                    blobs: Vec::new(),
                 }),
             },
         )));
@@ -5788,6 +5810,7 @@ fn a_run_of_one_row_is_one_count() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -6075,6 +6098,7 @@ fn the_yellow_arrives_when_the_call_starts_not_when_a_row_lands() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     // Proposed, so the call is counted and not executing. `marker_carries_live` asks for
@@ -6372,6 +6396,7 @@ fn a_new_round_does_not_forget_the_rows_the_turn_already_produced() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
         );
     }
@@ -6481,6 +6506,7 @@ fn a_prompt_that_is_actually_new_still_opens_a_run() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     a.apply(ServerFrame::Event(env(
@@ -6600,6 +6626,7 @@ fn a_run_of_rows_no_count_describes_says_what_it_is_rather_than_nothing() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
         ),
     ] {
@@ -6981,6 +7008,7 @@ fn the_marker_stands_in_its_own_row_with_air_each_side() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
         ),
         (
@@ -7246,6 +7274,7 @@ fn read_edits_draws_the_edits_and_conversation_does_not() {
                     media: None,
                     ran_ms: None,
                     decision: None,
+                    blobs: Vec::new(),
                 }),
             },
         )));
@@ -8147,6 +8176,7 @@ fn ghost_finish(a: &mut App, seq: u64, n: u64, rid: &str) {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
 }
@@ -8291,6 +8321,7 @@ fn the_compaction_note_is_a_door_when_the_carried_tail_starts_hidden() {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     });
     a.items.insert(seam + 1, hidden);
     a.invalidate_history_from(0);

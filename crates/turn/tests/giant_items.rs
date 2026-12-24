@@ -67,6 +67,7 @@ fn a_history(seed: u64, window: u64) -> Vec<TranscriptItem> {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         });
     }
     items

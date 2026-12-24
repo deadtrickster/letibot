@@ -1215,6 +1215,7 @@ mod tests {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
             "the payload"
         );
@@ -1354,6 +1355,7 @@ mod tests {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
         );
         assert_eq!(

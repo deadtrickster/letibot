@@ -828,6 +828,7 @@ fn tool(r: &mut Reader<'_>, conn: &Connection, session: &str, part_id: &str, ts:
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
 }

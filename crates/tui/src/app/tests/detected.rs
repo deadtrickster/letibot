@@ -326,6 +326,7 @@ fn result_item(
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     }
 }
 

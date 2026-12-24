@@ -307,6 +307,7 @@ fn a_result(id: &str, payload: &str) -> TranscriptItem {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     }
 }
 

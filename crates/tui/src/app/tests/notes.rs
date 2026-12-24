@@ -2650,6 +2650,7 @@ fn a_run_with_notices() -> App {
                     media: None,
                     ran_ms: None,
                     decision: None,
+                    blobs: Vec::new(),
                 }),
             },
         )));

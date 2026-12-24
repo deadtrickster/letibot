@@ -97,6 +97,7 @@ impl Harness {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         };
         self.append_imported(&[item])
     }
@@ -303,6 +304,7 @@ impl Harness {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
         ];
         self.append_imported(&rows).map_err(|e| e.to_string())

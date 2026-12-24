@@ -462,6 +462,7 @@ mod tests {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         };
         let prefix = StablePrefix {
             system: "be terse".into(),
@@ -618,6 +619,7 @@ mod tests {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             })
             .collect();
         session

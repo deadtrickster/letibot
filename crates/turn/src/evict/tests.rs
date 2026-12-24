@@ -43,6 +43,7 @@ fn result(id: &str, name: &str, outcome: ToolOutcome, payload: String) -> Transc
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     }
 }
 

@@ -73,6 +73,7 @@ fn row(
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     )
 }
@@ -2594,6 +2595,7 @@ fn result(call: &str, name: &str, payload: &str) -> TranscriptItem {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     }
 }
 

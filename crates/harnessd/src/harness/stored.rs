@@ -176,6 +176,7 @@ pub(crate) fn bound_item(spiller: &Spiller, item: &TranscriptItem) -> Option<Tra
         edits,
         origin,
         media,
+        blobs,
         ran_ms,
         decision,
     } = item
@@ -183,9 +184,17 @@ pub(crate) fn bound_item(spiller: &Spiller, item: &TranscriptItem) -> Option<Tra
         return None;
     };
     let cap = cap_of(spiller, name, payload.len());
-    // The refs ride the row once it has a field for them; until then its seam line names the blob.
     let out = admit(payload, media.as_ref(), name, cap, &*spiller.store);
-    (out.payload != *payload).then(|| TranscriptItem::ToolResult {
+    if out.payload == *payload && out.blobs.is_empty() && out.media == *media {
+        return None;
+    }
+    let mut refs = blobs.clone();
+    refs.extend(
+        out.blobs
+            .into_iter()
+            .filter(|b| !blobs.iter().any(|r| r.id == b.id)),
+    );
+    Some(TranscriptItem::ToolResult {
         call_id: call_id.clone(),
         name: name.clone(),
         outcome: outcome.clone(),
@@ -193,6 +202,7 @@ pub(crate) fn bound_item(spiller: &Spiller, item: &TranscriptItem) -> Option<Tra
         edits: edits.clone(),
         origin: origin.clone(),
         media: out.media,
+        blobs: refs,
         ran_ms: *ran_ms,
         decision: decision.clone(),
     })
@@ -218,6 +228,7 @@ mod tests {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         }
     }
 

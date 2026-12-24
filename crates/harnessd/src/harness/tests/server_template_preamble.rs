@@ -489,6 +489,7 @@ fn a_half_fold_with_tool_results_sends_the_live_bytes_before_its_instruction() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     ];
     h.session

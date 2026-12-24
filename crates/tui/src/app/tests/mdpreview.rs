@@ -53,6 +53,7 @@ fn read_row(name: &str, body: &str) -> App {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     a
@@ -235,6 +236,7 @@ fn a_read_of_a_text_file_renders_the_rows_it_did_before() {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     };
     let rows = item_rows(false, item);
     assert_eq!(

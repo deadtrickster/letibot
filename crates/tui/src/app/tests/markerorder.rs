@@ -70,6 +70,7 @@ fn result(a: &mut App, seq: u64, id: &str, call: &str) {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -183,6 +184,7 @@ fn a_row_landing_later_in_a_run_recounts_its_marker_at_once() {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     };
     row(&mut a, "s.0", "assistant", assistant("Looking:"));
     row(&mut a, "s.1", "tool_result", result("c1"));

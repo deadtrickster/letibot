@@ -20,6 +20,7 @@ fn a_models_tool_row_is_unmarked_and_its_paint_has_not_moved() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     assert!(
@@ -150,6 +151,7 @@ fn content_this_head_did_not_write_cannot_reconfigure_the_terminal() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         ),
         (
@@ -166,6 +168,7 @@ fn content_this_head_did_not_write_cannot_reconfigure_the_terminal() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         ),
         (
@@ -192,6 +195,7 @@ fn content_this_head_did_not_write_cannot_reconfigure_the_terminal() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         ),
     ];
@@ -394,6 +398,7 @@ fn an_expanded_tool_payload_cannot_turn_the_mouse_off() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -529,6 +534,7 @@ fn a_settled_call_is_one_row_and_the_row_is_the_one_with_the_result_on_it() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -572,6 +578,7 @@ fn a_subject_too_long_for_the_row_never_pushes_the_outcome_off_it() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -609,6 +616,7 @@ fn a_result_whose_round_the_head_cannot_see_says_so_rather_than_borrowing() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -916,6 +924,7 @@ fn the_diff_verb_sets_the_style_and_redraws_what_is_already_drawn() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -1119,6 +1128,7 @@ fn a_restarted_head_still_draws_the_last_turns_edit_panels() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     hub.publish(testing::turn_finished("t1"));
@@ -1159,6 +1169,7 @@ fn a_row_from_a_resumed_daemon_draws_its_panel_without_a_turn() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
 
@@ -1321,6 +1332,7 @@ fn the_live_event_path_feeds_the_two_panel_view() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -1385,7 +1397,7 @@ fn a_settled_edit_row_draws_the_diff_and_keeps_it_across_turns() {
                     origin: None,
                     media: None,
                     ran_ms: None,
-                    decision: None,
+                    decision: None, blobs: Vec::new(),
                 }),
             },
         )));
@@ -1563,6 +1575,7 @@ fn a_folded_rows_rest_skips_the_reason_the_row_already_prints() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         }),
         citations: Vec::new(),
     };
@@ -1628,6 +1641,7 @@ fn a_write_that_changed_nothing_says_unchanged_and_shows_its_reason() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -1702,6 +1716,7 @@ fn asked_two_rows(a: &mut App, payload: String) {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     a.apply(ServerFrame::Event(env(5, testing::turn_finished("t1"))));
@@ -1921,6 +1936,7 @@ fn with_call(name: &str, arguments: &str) -> App {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     a
@@ -2149,6 +2165,7 @@ fn an_mcp_tool_row_is_drawn_in_words_and_keeps_its_id_in_the_details() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));

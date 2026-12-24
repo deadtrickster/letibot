@@ -8221,6 +8221,7 @@ mod sweep_cadence {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         }
     }
 

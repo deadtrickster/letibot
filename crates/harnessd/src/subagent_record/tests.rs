@@ -753,6 +753,7 @@ fn a_child_with_no_record_reads_its_own_last_row() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         }),
     ));
     let TaskStatus::Failed { why } = gone else {
@@ -816,6 +817,7 @@ fn how_far_says_where_a_child_with_no_record_stopped() {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     };
 
     // Two children that stopped somewhere different read differently - this is the whole

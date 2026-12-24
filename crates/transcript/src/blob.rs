@@ -1,7 +1,13 @@
 //! A row's reference to bytes kept outside it, in the box's blob store. One shape for a text spill,
 //! an image, a video or a file: the row carries this and a line of text, never the bytes.
 
+use std::borrow::Cow;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use crate::media::{Media, encode_base64};
 use crate::seam::Seam;
+use crate::{TranscriptItem, UserPart};
 
 /// Where the bytes of a ref are. Absent means `here`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -91,6 +97,194 @@ impl BlobRef {
             alt_by: Some(AltBy::Summary),
         }
     }
+}
+
+impl BlobRef {
+    /// A picture's or a document's ref, beside the [`Media`] that names the same id.
+    pub fn media(id: &str, tool: &str, m: &Media) -> BlobRef {
+        BlobRef {
+            id: id.to_string(),
+            kind: if m.is_document() { "document" } else { "image" }.into(),
+            mime: m.mime.clone(),
+            bytes: m.bytes as u64,
+            name: None,
+            width: m.width,
+            height: m.height,
+            duration_ms: None,
+            poster: None,
+            state: None,
+            origin: None,
+            alt: clean_alt(&format!("`{tool}` read {}", m.summary())),
+            alt_by: Some(AltBy::Summary),
+        }
+    }
+}
+
+/// What a prompt part's `data_ref` says when its bytes are in the store: `blob:<id>`, the spelling
+/// a room message already uses for the same ids.
+pub const DATA_REF_PREFIX: &str = "blob:";
+
+pub fn data_ref_of(id: &str) -> String {
+    format!("{DATA_REF_PREFIX}{id}")
+}
+
+/// The blob a `data_ref` names, or `None` for inline bytes.
+pub fn data_ref_blob(data_ref: &str) -> Option<&str> {
+    data_ref
+        .strip_prefix(DATA_REF_PREFIX)
+        .filter(|id| is_blob_id(id))
+}
+
+static ROOTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// A store this process reads blobs from, besides the box's own under the data dir. A daemon whose
+/// store is elsewhere (a test, `--spill-dir`) registers it. Several roots are safe together: an id
+/// names the same bytes in each.
+pub fn register_root(root: impl Into<PathBuf>) {
+    let root = root.into();
+    let mut roots = ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+    if !roots.contains(&root) {
+        roots.push(root);
+    }
+}
+
+fn roots() -> Vec<PathBuf> {
+    let mut out = ROOTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(d) = letibot_paths::data_dir() {
+        out.push(d.join(letibot_blob::DIR));
+    }
+    out
+}
+
+/// The file holding blob `id` on this box, if any store here holds it.
+pub fn path_of(id: &str) -> Option<PathBuf> {
+    if !is_blob_id(id) {
+        return None;
+    }
+    roots()
+        .into_iter()
+        .map(|r| letibot_blob::Store::open(r).path(id))
+        .find(|p| p.is_file())
+}
+
+/// The bytes of blob `id`, up to `cap`; `None` when no store here holds it or it is bigger.
+pub fn read(id: &str, cap: u64) -> Option<Vec<u8>> {
+    let path = path_of(id)?;
+    if std::fs::metadata(&path).ok()?.len() > cap {
+        return None;
+    }
+    std::fs::read(path).ok()
+}
+
+/// A blob's bytes as the bare base64 a multimodal request carries.
+pub fn base64_of(id: &str) -> Option<String> {
+    read(id, u64::MAX).map(|b| encode_base64(&b))
+}
+
+/// Put the bytes back on a row that names a blob, for a reader that takes only `data:` references:
+/// a request to a provider, or a head older than the blob store. A picture over `cap`, or one no
+/// store here holds, stays a reference; the count of those is returned.
+pub fn hydrate_item(item: &mut TranscriptItem, cap: u64) -> usize {
+    let mut missing = 0;
+    let uri = |id: &str, mime: &str| {
+        read(id, cap).map(|b| format!("data:{mime};base64,{}", encode_base64(&b)))
+    };
+    match item {
+        TranscriptItem::ToolResult { media: Some(m), .. } if m.data_ref.is_empty() => {
+            if let Some(id) = m.blob.as_deref() {
+                match uri(id, &m.mime) {
+                    Some(d) => m.data_ref = d,
+                    None => missing += 1,
+                }
+            }
+        }
+        TranscriptItem::User { parts, .. } => {
+            for p in parts {
+                if let UserPart::Image {
+                    media_type,
+                    data_ref,
+                }
+                | UserPart::Document {
+                    media_type,
+                    data_ref,
+                    ..
+                } = p
+                    && let Some(id) = data_ref_blob(data_ref)
+                {
+                    match uri(id, media_type) {
+                        Some(d) => *data_ref = d,
+                        None => missing += 1,
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    missing
+}
+
+/// Whether a row names a blob where an older reader expects bytes.
+pub fn names_blob_bytes(item: &TranscriptItem) -> bool {
+    match item {
+        TranscriptItem::ToolResult { media: Some(m), .. } => {
+            m.data_ref.is_empty() && m.blob.is_some()
+        }
+        TranscriptItem::User { parts, .. } => parts.iter().any(|p| {
+            matches!(
+                p,
+                UserPart::Image { data_ref, .. } | UserPart::Document { data_ref, .. }
+                    if data_ref_blob(data_ref).is_some()
+            )
+        }),
+        _ => false,
+    }
+}
+
+/// The rows with every blob a request carries read back in, or borrowed when none names one.
+pub fn hydrated(items: &[TranscriptItem]) -> Cow<'_, [TranscriptItem]> {
+    if !items.iter().any(names_blob_bytes) {
+        return Cow::Borrowed(items);
+    }
+    let mut out = items.to_vec();
+    for item in out.iter_mut().filter(|i| names_blob_bytes(i)) {
+        hydrate_item(item, u64::MAX);
+    }
+    Cow::Owned(out)
+}
+
+/// Every blob id a row names: its refs, a picture's, a poster's, and a prompt part's.
+pub fn ids_in(item: &TranscriptItem) -> Vec<&str> {
+    let mut out = Vec::new();
+    match item {
+        TranscriptItem::ToolResult { media, blobs, .. } => {
+            out.extend(media.as_ref().and_then(|m| m.blob.as_deref()));
+            for b in blobs {
+                out.push(b.id.as_str());
+                out.extend(b.poster.as_deref());
+            }
+        }
+        TranscriptItem::User { parts, .. } => {
+            for p in parts {
+                if let UserPart::Image { data_ref, .. } | UserPart::Document { data_ref, .. } = p {
+                    out.extend(data_ref_blob(data_ref));
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn clean_alt(s: &str) -> String {
+    let mut alt: String = s.chars().filter(|c| !c.is_control()).collect();
+    if alt.len() > ALT_MAX {
+        let mut cut = ALT_MAX;
+        while !alt.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        alt.truncate(cut);
+    }
+    alt
 }
 
 /// `` `grep` output, 412000 lines, 16.5 MB; first line: ... `` - capped and free of control chars.

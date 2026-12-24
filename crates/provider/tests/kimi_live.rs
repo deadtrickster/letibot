@@ -94,6 +94,7 @@ fn round_trip(p: &dyn MessagesBackend, thinking: Option<bool>, replay: bool) {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     });
     let second = ask(p, &items, thinking);
     eprintln!(

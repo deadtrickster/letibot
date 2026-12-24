@@ -1415,6 +1415,7 @@ fn the_payload_window_keeps_the_arrows_from_a_decision_card() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     a.key(Key::CtrlV);

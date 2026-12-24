@@ -201,6 +201,7 @@ fn a_scrolled_viewport_holds_while_the_transcript_grows() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -509,6 +510,7 @@ fn arrows_walk_the_subagent_output_back_to_its_beginning() {
                     media: None,
                     ran_ms: None,
                     decision: None,
+                    blobs: Vec::new(),
                 }),
             },
         )],
@@ -930,6 +932,7 @@ fn an_open_window_hands_scrolling_on_to_the_conversation_at_its_edges() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     a.screen(80, 24);
@@ -994,6 +997,7 @@ fn an_open_result_window_reaches_its_end_comes_back_at_once_and_fits() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -1082,6 +1086,7 @@ fn scroll_still_works_after_ctrl_t() {
                     media: None,
                     ran_ms: None,
                     decision: None,
+                    blobs: Vec::new(),
                 }),
             },
         )));
@@ -1602,6 +1607,7 @@ fn a_page_through_a_run_of_20_000_hidden_rows_stays_under_a_bound() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
         ));
     }
@@ -2374,6 +2380,7 @@ fn the_marker_takes_its_own_row_when_the_tail_walk_renders_it_first() {
                     media: None,
                     ran_ms: None,
                     decision: None,
+                    blobs: Vec::new(),
                 }),
             },
         )));
@@ -4832,6 +4839,7 @@ fn a_reattach_mid_round_does_not_count_the_working_it_has_rows_for() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
 

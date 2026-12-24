@@ -531,6 +531,7 @@ fn a_gated_calls_row_stores_its_decision_and_not_an_earlier_rounds() {
         media: None,
         ran_ms: Some(12),
         decision: None,
+        blobs: Vec::new(),
     };
     let hub = Hub::new("s");
     hub.publish(requested("r1", "rm -rf /"));

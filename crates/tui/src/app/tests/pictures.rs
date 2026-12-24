@@ -433,6 +433,7 @@ fn a_prompt_and_a_results_picture() -> App {
             media: Some(media),
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     a
@@ -506,6 +507,7 @@ fn a_tool_result_with_a_picture() -> (App, String) {
             media: Some(media),
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     (a, summary)

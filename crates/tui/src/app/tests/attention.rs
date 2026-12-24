@@ -28,6 +28,7 @@ fn a_png_result_is_drawn_inline_and_uploaded_once() {
                 media: Some(media.clone()),
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
         );
     };
@@ -206,6 +207,7 @@ fn copy_takes_the_open_window_else_the_last_reply() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     a.payload_sel = Some("r.0".into());

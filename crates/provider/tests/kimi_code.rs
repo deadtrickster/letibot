@@ -132,6 +132,7 @@ fn a_call_with_no_thought() -> Vec<TranscriptItem> {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     ]
 }

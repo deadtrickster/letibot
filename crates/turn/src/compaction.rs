@@ -3794,6 +3794,7 @@ mod keeping_calls_whole {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         }
     }
 }

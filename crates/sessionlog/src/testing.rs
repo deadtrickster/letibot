@@ -535,6 +535,7 @@ pub fn recorded_items() -> Vec<(String, TranscriptItem)> {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
         ),
         (

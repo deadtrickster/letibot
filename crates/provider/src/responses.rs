@@ -421,6 +421,7 @@ fn input_items(
                 decision: _,
                 origin,
                 media,
+                blobs: _,
             } => {
                 // R732: an over-cap body is carried as its bounded form, never at the stored size.
                 let sent = crate::messages::sent_payload(name, payload);

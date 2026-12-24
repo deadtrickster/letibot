@@ -464,6 +464,7 @@ fn a_payload_window_takes_the_slot_and_its_keys_never_reach_the_card() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     assert_eq!(a.key(Key::CtrlV), None);
@@ -517,6 +518,7 @@ fn the_strip_does_not_offer_alt_p_while_the_slot_is_taken() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     assert_eq!(b.key(Key::CtrlV), None);

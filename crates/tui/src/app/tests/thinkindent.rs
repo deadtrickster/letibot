@@ -16,6 +16,7 @@ fn result(call: &str) -> TranscriptItem {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     }
 }
 

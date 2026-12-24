@@ -197,6 +197,7 @@ fn one_batch_and_many_appends_build_the_same_prompt() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
         user("thanks"),
     ];

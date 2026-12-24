@@ -159,6 +159,7 @@ fn the_branch_deletion() -> Vec<TranscriptItem> {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
         TranscriptItem::Assistant {
             text: "Deleted the stale branch.".into(),
@@ -273,6 +274,7 @@ fn a_different_action_is_told_after_the_first_one() {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     });
     h.submit_turn_end("");
     rang.recv_timeout(Duration::from_secs(10))

@@ -110,6 +110,7 @@ fn a_result_row_without_its_body_draws_its_header_and_what_is_coming() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -232,6 +233,7 @@ fn a_row_below_the_window_is_fetched_back_and_drawn_in_the_same_turn() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         }],
     });

@@ -58,6 +58,7 @@ fn result(text: &str) -> TranscriptItem {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     }
 }
 
@@ -461,6 +462,7 @@ fn the_trigger_is_the_operators_words_and_not_a_tool_result() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
         TranscriptItem::User {
             speaker: Speaker::Operator,

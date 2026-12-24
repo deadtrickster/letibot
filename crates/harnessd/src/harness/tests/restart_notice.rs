@@ -805,6 +805,7 @@ fn a_monitor_notice_filed_after_the_answer_is_not_owed_at_restart() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
             TranscriptItem::Assistant {
                 text: "Deleted the stale branch.".into(),
@@ -1040,6 +1041,7 @@ fn the_rano_restart_loop_does_not_repeat() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
             TranscriptItem::Assistant {
                 text: "Deleted the stale branch.".into(),

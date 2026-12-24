@@ -532,6 +532,7 @@ fn body_stubbed(item: &TranscriptItem, stub: String) -> Option<TranscriptItem> {
         media: media.clone(),
         ran_ms: *ran_ms,
         decision: decision.clone(),
+        blobs: Vec::new(),
     })
 }
 

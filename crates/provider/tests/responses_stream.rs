@@ -259,6 +259,7 @@ fn the_next_request_carries_the_reasoning_item_the_first_round_issued() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     ];
     let second = p

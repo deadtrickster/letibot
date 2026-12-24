@@ -85,6 +85,7 @@ fn a_run_of_tool_results_read_from_a_foreign_conversation_is_one_user_turn() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
             &mut held,
         )

@@ -224,6 +224,10 @@ pub enum TranscriptItem {
         /// round would be a picture the model saw and then forgot.
         #[serde(default)]
         media: Option<media::Media>,
+        /// The blobs this row names instead of holding their bytes: a spilled output, a picture, a
+        /// video. Absent on rows written before the blob store.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        blobs: Vec<blob::BlobRef>,
         /// How long the call ran, from its start to its result, written by the daemon. On the row so
         /// a head that restarts or resyncs still shows it. `None` on older rows and refused calls.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -722,6 +726,7 @@ mod tests {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         };
         let json = serde_json::to_string(&item).unwrap();
         let back: TranscriptItem = serde_json::from_str(&json).unwrap();
@@ -795,6 +800,7 @@ mod tests {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         })
         .unwrap();
         assert!(json.contains("\"edits\":["), "{json}");
@@ -814,6 +820,7 @@ mod tests {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         };
         let old = serde_json::to_string(&bare).unwrap();
         assert!(
@@ -851,6 +858,7 @@ mod tests {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         };
         let json = serde_json::to_string(&mine).unwrap();
         assert!(
@@ -1032,9 +1040,11 @@ mod tests {
                 height: Some(8),
                 data_ref: base64.clone(),
                 delivered: true,
+                blob: None,
             }),
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         };
         assert_eq!(read_a_picture.bytes(), "a picture".len() + base64.len());
 
@@ -1135,6 +1145,7 @@ mod tests {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
             TranscriptItem::Notice {
                 kind: NoticeKind::Monitor,

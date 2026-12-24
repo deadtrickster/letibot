@@ -227,6 +227,7 @@ fn an_item_is_scored_on_its_own_text() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         })
         .len(),
         ITEM_CHARS

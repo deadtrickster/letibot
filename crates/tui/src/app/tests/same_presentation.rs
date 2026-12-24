@@ -102,6 +102,7 @@ fn tool_result_image(a: &mut App) -> (usize, usize) {
             media: Some(media),
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     (100, 30)

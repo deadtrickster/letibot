@@ -50,6 +50,7 @@ fn finish(a: &mut App, seq: u64, n: u64) {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
 }

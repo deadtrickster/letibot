@@ -984,6 +984,7 @@ mod tests {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         };
         assert!(accepted_compaction(&[result(
             "compact_self",

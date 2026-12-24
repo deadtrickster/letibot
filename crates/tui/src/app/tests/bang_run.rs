@@ -450,6 +450,7 @@ fn interrupted_rows(a: &mut App, seq: u64, id: &str, line: &str, job: &str) {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));

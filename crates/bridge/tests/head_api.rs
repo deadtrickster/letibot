@@ -8716,6 +8716,7 @@ fn the_child_page_route_renders_rows_and_pages_back() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
         child_said("it says: run the gate."),
     ];

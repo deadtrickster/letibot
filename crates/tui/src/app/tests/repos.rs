@@ -99,6 +99,7 @@ fn edited(a: &mut App, id: &str, path: &str) {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
 }

@@ -59,6 +59,7 @@ fn tool_app(lines: usize) -> App {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     a

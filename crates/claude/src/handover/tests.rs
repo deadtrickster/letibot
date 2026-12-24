@@ -66,6 +66,7 @@ fn conversation() -> Vec<(u64, TranscriptItem)> {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
         ),
         (
@@ -260,6 +261,7 @@ fn the_markdown_says_who_spoke_and_collapses_a_call_to_one_line() {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     };
     let w = write_handover(&conv, &meta(), &dir).unwrap();
     let md = std::fs::read_to_string(&w.markdown).unwrap();

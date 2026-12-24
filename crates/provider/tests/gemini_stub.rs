@@ -283,6 +283,7 @@ fn a_tool_call_round_trip_carries_the_signature_and_the_id_back() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     ];
     let req = TurnRequest {

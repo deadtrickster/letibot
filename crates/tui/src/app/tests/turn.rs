@@ -1747,6 +1747,7 @@ fn thinking_that_is_still_arriving_is_one_fold_with_the_run_it_will_join() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
         );
         seq += 1;

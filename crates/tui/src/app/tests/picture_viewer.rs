@@ -259,6 +259,7 @@ fn add_tool_result_with_picture(a: &mut App, item_id: &str, png: Vec<u8>, seq: u
             media: Some(media),
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
 }
@@ -505,6 +506,7 @@ fn a_click_that_is_not_a_picture_opens_no_viewer() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     prose.set_proto(rano::term::Proto::Kitty);
@@ -745,6 +747,7 @@ fn a_long_result_under(a: &mut App) {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
 }

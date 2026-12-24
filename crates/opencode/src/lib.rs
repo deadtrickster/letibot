@@ -835,6 +835,7 @@ pub(crate) fn interpret(
                     media: None,
                     ran_ms: None,
                     decision: None,
+                    blobs: Vec::new(),
                 },
                 report,
                 sink,

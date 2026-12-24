@@ -413,6 +413,7 @@ fn result_row(r: &mut Replay, step: &'static str, id: &str) {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         }),
     };
     r.apply(named(format!("the body of {id}")), body);
@@ -1049,6 +1050,7 @@ fn a_calls_diff_preview_arrives_once_with_its_result_and_the_row_is_its_cost() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         }),
     };
     a.apply(ServerFrame::Event(env(5, body)));

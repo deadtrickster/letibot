@@ -58,6 +58,7 @@ fn result(id: &str, name: &str, payload: String) -> TranscriptItem {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     }
 }
 

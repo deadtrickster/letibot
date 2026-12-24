@@ -108,6 +108,7 @@ fn a_run_of(think: &str, extra: usize) -> App {
                     media: None,
                     ran_ms: None,
                     decision: None,
+                    blobs: Vec::new(),
                 }),
             },
         )));
@@ -214,6 +215,7 @@ fn two_steps() -> App {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     };
     let mut a = app();
     a.apply(hello(
@@ -730,6 +732,7 @@ fn esc_on_a_window_does_not_fold_the_thinking() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     a.key(Key::CtrlR);
@@ -783,6 +786,7 @@ fn ctrl_r_will_not_open_a_run_that_holds_no_thinking() {
                     media: None,
                     ran_ms: None,
                     decision: None,
+                    blobs: Vec::new(),
                 }),
             },
         )));

@@ -326,6 +326,7 @@ fn bang_rows(a: &mut App, seq: u64, id: &str, line: &str, payload: &str) {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -353,6 +354,7 @@ fn model_bash_rows(a: &mut App, seq: u64, id: &str, payload: &str) {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -446,6 +448,7 @@ fn bash_result(payload: &str) -> TranscriptItem {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     }
 }
 
@@ -654,6 +657,7 @@ fn a_result_row(a: &mut App, seq: u64, id: &str, payload: &str) {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -1043,6 +1047,7 @@ fn the_counts_are_plain_and_the_seam_is_faint_body() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
         ),
     ] {
@@ -1136,6 +1141,7 @@ fn a_turn_mid_run(a: &mut App) {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     // The work in flight: thinking, and no row of its own - the pane's half of the counts.

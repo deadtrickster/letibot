@@ -965,6 +965,7 @@ fn a_settled_card_keeps_the_decision_that_gated_it() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             }),
         },
     )));
@@ -1062,6 +1063,7 @@ fn results_out_of_order_keep_their_own_call_facts() {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     };
     // c2's row lands first, in the place c1's would take.
     for (seq, id, call) in [(9, "i1", "c2"), (11, "i2", "c1")] {
@@ -1671,6 +1673,7 @@ fn stored_result(call: &str, ran_ms: Option<u64>, decided: bool) -> TranscriptIt
         media: None,
         ran_ms,
         decision,
+        blobs: Vec::new(),
     }
 }
 

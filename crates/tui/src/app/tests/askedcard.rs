@@ -56,6 +56,7 @@ fn with_exchange() -> App {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     shell_row(

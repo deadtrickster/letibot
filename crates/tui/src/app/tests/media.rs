@@ -189,6 +189,7 @@ fn read_round(a: &mut App, item_id: &str, path: &std::path::Path, seq: u64) {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
 }

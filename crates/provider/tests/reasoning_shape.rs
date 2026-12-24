@@ -147,6 +147,7 @@ fn a_history_from_another_door() -> Vec<TranscriptItem> {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
         a_call("c2"),
         TranscriptItem::ToolResult {
@@ -159,6 +160,7 @@ fn a_history_from_another_door() -> Vec<TranscriptItem> {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     ]
 }

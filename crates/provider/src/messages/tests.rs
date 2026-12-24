@@ -390,6 +390,7 @@ fn an_offer_row_is_not_in_the_request() {
         media: None,
         ran_ms: None,
         decision: None,
+        blobs: Vec::new(),
     };
     let user = TranscriptItem::User {
         speaker: Default::default(),
@@ -446,6 +447,7 @@ fn items_become_the_apis_messages_without_tools() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     ];
     let m = convert("be terse", &items, false);
@@ -494,6 +496,7 @@ fn a_stored_transcript_with_positional_ids_still_replays() {
                 media: None,
                 ran_ms: None,
                 decision: None,
+                blobs: Vec::new(),
             },
         ]
     };
@@ -551,9 +554,11 @@ fn a_tool_result_with_an_image_puts_the_image_on_the_wire() {
                 height: Some(2),
                 data_ref: uri.clone(),
                 delivered: false,
+                blob: None,
             }),
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     ];
     let m = convert("be terse", &items, false);
@@ -601,6 +606,7 @@ fn a_tool_result_without_an_image_sends_no_attachment_and_keeps_its_string() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     ];
     let m = convert("be terse", &items, false);
@@ -684,9 +690,11 @@ fn an_unknown_model_is_sent_the_picture() {
                 height: Some(2),
                 data_ref: uri.clone(),
                 delivered: false,
+                blob: None,
             }),
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     ];
     let m = with_mid(
@@ -842,9 +850,11 @@ fn a_tool_results_image_becomes_a_placeholder_message_for_a_text_only_model() {
                 height: Some(2),
                 data_ref: picture_ref(),
                 delivered: false,
+                blob: None,
             }),
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     ];
     let m = with_mid(
@@ -937,9 +947,11 @@ fn a_tool_results_incomplete_picture_is_named_and_not_sent() {
                     &letibot_transcript::testing::png_header_only(640, 480),
                 ),
                 delivered: false,
+                blob: None,
             }),
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     ];
     let m = convert("be terse", &items, false);
@@ -1102,6 +1114,7 @@ fn a_tool_result_that_read_a_pdf_attaches_the_document() {
             media: Some(media),
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     ];
     let m = with_mid(
@@ -1287,6 +1300,7 @@ fn an_empty_tool_result_is_sent_as_no_output() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     ];
     let m = convert("", &items, false);

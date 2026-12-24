@@ -3000,7 +3000,7 @@ impl ToolRuntime {
         }
         enum Msg {
             Event(ToolEvent),
-            Done(usize, ToolResult, std::time::Instant),
+            Done(usize, Box<ToolResult>, std::time::Instant),
         }
         struct Forward(std::sync::mpsc::Sender<Msg>);
         impl ToolEventSink for Forward {
@@ -3027,7 +3027,7 @@ impl ToolRuntime {
                             Some(r) => r,
                             None => self.invoke_from(turn_id, call, &mut fwd, proposed),
                         };
-                        let _ = tx.send(Msg::Done(i, r, started));
+                        let _ = tx.send(Msg::Done(i, Box::new(r), started));
                     }
                 });
             }
@@ -3035,7 +3035,7 @@ impl ToolRuntime {
             for msg in rx {
                 match msg {
                     Msg::Event(e) => sink.emit(e),
-                    Msg::Done(i, r, started) => slots[i] = Some((r, started)),
+                    Msg::Done(i, r, started) => slots[i] = Some((*r, started)),
                 }
             }
         });
@@ -3634,6 +3634,7 @@ impl ToolRuntime {
             ran_ms: result.ran_ms,
             // The daemon fills it: the runtime's gate does not see the settled record.
             decision: None,
+            blobs: Vec::new(),
         }
     }
 }

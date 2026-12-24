@@ -1797,6 +1797,7 @@ mod tests {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         };
         let answer = TranscriptItem::Assistant {
             text: "Deleted the stale branch.".into(),

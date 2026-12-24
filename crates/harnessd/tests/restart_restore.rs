@@ -1354,6 +1354,7 @@ fn a_child_whose_record_was_never_written_is_still_listed_and_readable() {
             media: None,
             ran_ms: None,
             decision: None,
+            blobs: Vec::new(),
         },
     );
     // And the one whose last row IS an answer - the case the review was about: its text is what it
