@@ -213,7 +213,10 @@ fn the_composer_edge_says_where_a_line_in_the_rooms_view_goes() {
         "an empty line is not posting yet"
     );
     let frame = super::reflow::plain_of(&a.screen(100, 30)).join("\n");
-    assert!(frame.contains("╭─ enter posts to host room as operator "), "{frame}");
+    assert!(
+        frame.contains("╭─ enter posts to host room as operator "),
+        "{frame}"
+    );
     a.set_composer("build is green");
     assert_eq!(
         legend(&a),
@@ -1180,6 +1183,32 @@ fn host_roster(a: &mut App) {
     );
 }
 
+/// US-116: the header's `N here` was the room list's member count - every participant the room
+/// knows, offline ones too - and the column under it counted the roster's connected rows, so the
+/// pane said `34 here` over `33 here`. One number now: the connected count, which is what `here`
+/// means, and the list's own count only until the roster arrives.
+#[test]
+fn the_header_and_the_column_say_one_number_for_here() {
+    let mut a = opened(1_000);
+    reply(&mut a, rooms_reply(&[("host", 5, 1, 0)]));
+    let before = screen(&mut a, 120).join("\n");
+    assert!(
+        before.contains("host room  5 here"),
+        "no roster yet, the list's count: {before}"
+    );
+    reply(
+        &mut a,
+        json!({"type": "roster", "room": "host", "rows": [
+            {"name": "s-a", "kind": "session", "connected": false, "project": "", "label": "the doc writer"},
+            {"name": "operator", "kind": "operator", "connected": true, "project": "", "label": ""},
+            {"name": "cc@letibot", "kind": "external", "connected": true, "project": "other", "label": ""},
+            {"name": "gk", "kind": "queue", "connected": true, "project": "", "label": ""}]}),
+    );
+    let all = screen(&mut a, 120).join("\n");
+    assert!(all.contains("host room  3 here"), "{all}");
+    assert!(!all.contains("5 here"), "one number: {all}");
+}
+
 #[test]
 fn the_roster_column_shows_connected_members_with_markers_by_default() {
     let mut a = opened(1_000);
@@ -1715,6 +1744,10 @@ fn the_scorecard_renders_a_line_per_sender() {
     reply(&mut a, signals_reply());
     let screen = a.screen(100, 30).join("\n");
     assert!(screen.contains("Signal 30m"), "{screen}");
+    // And the letters are named under the heading (US-116): the column never said what `r`, `z`,
+    // `t` and `n` were, nor that `/signals` spells the rows in full.
+    assert!(screen.contains("acted/closed · r reply/msg"), "{screen}");
+    assert!(screen.contains("n refused · /signals"), "{screen}");
     assert!(screen.contains("s-alpha 3/5 60% r0.8"), "{screen}");
     assert!(screen.contains("z2/4 410t n1"), "{screen}");
     assert!(screen.contains("operator 2/2 100%"), "{screen}");

@@ -86,11 +86,11 @@ fn a_repository_whose_tip_is_under_a_gate_says_which_machine_and_how_long() {
     let rows = screen(&mut a, 140);
     let (_, y) = pos(&rows, "letibot");
     // The section is a narrow column, so the clause is cut at its right edge like every other fact
-    // there: what the DRAW holds is that the row carries it (the counts, then the gate, cut). The
-    // whole of it is the data above, and `/queue` draws it in full.
+    // there: what the DRAW holds is that the row carries it (the counts in words - US-116 - then
+    // the gate, cut). The whole of it is the data above, and `/queue` draws it in full.
     assert!(
-        rows[usize::from(y) + 1].contains("0w 0g 0p …"),
-        "and the row carries the gate after its counts, cut at the column's edge: {rows:#?}"
+        rows[usize::from(y) + 1].contains("clear · 4"),
+        "an empty queue says so, and the row carries the gate after it, cut at the column's edge: {rows:#?}"
     );
     // Nothing gated: the row is what it always was.
     a.queues_all = snapshot(at, &[]);
@@ -114,8 +114,10 @@ fn the_section_shows_health_and_counts_below_rooms_and_sessions() {
     let (_, sessions) = pos(&rows, "Sessions");
     let (_, name) = pos(&rows, "● letibot");
     assert!(sessions < queues && queues < name, "{rows:#?}");
+    // The counts in words, the operator's first and the zeros left out (US-116): `1w 1g 1p` was three
+    // unexplained letters in a column eighteen cells wide.
     assert!(
-        rows[usize::from(name) + 1].contains("1w 1g 1p"),
+        rows[usize::from(name) + 1].contains("1 on you"),
         "{rows:#?}"
     );
     assert!(rows[usize::from(name)].contains('●'), "{rows:#?}");

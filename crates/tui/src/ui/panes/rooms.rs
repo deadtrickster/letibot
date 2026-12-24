@@ -422,6 +422,28 @@ fn pin_summary(seq: u64, pin: &Pinned, names: &BTreeMap<String, String>) -> Stri
     format!("#{seq} {author}: {}", first.trim())
 }
 
+/// A queue's three counts in words, the zeros left out and the operator's first (US-116): `0w 0g 1p`
+/// was three letters nothing on the pane explained, and the column is too narrow for all three
+/// spelled out - so what stands is what a person can act on, `1 on you · 1 in gate · 2 waiting`, and
+/// the head of the row keeps the first of them where the edge cuts the rest. A queue with nothing in
+/// it says so.
+fn queue_counts(r: &crate::app::queue_rows::QueueRepo) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for (n, word) in [
+        (r.person, "on you"),
+        (r.gating, "in gate"),
+        (r.waiting, "waiting"),
+    ] {
+        if n > 0 {
+            parts.push(format!("{n} {word}"));
+        }
+    }
+    if parts.is_empty() {
+        return "clear".to_string();
+    }
+    parts.join(" · ")
+}
+
 impl RoomsView {
     /// Where a line typed in the rooms view goes, for the composer's edge to say (US-54): the
     /// channel's own name for a room or a dm, and nothing for the two channels that hold the line
@@ -446,7 +468,14 @@ impl RoomsView {
         if let Chan::Room(id) = c
             && let Some(r) = self.rows.iter().find(|r| &r.id == id)
         {
-            spans.push(Span::role(format!("  {} here", r.members), Role::Faint));
+            // ONE number for `here` across the pane (US-116): the roster's connected count, which
+            // is what the member column and the strip draw. The list's `members` counts every
+            // participant the room knows, offline ones too, and the header said `34 here` over a
+            // column that said `33 here`.
+            let here = self.roster.get(id).map_or(r.members, |m| {
+                m.iter().filter(|m| m.connected).count() as u64
+            });
+            spans.push(Span::role(format!("  {here} here"), Role::Faint));
         }
         let l = Line::new(spans);
         if l.width() > rw {
@@ -531,8 +560,8 @@ impl App {
             let held = self.rooms.queue_sel.as_deref() == Some(r.repo.as_str());
             lines.push(if held { pane::picked(l, true) } else { l });
             let facts = match &r.gate {
-                Some(gate) => format!("  {}w {}g {}p · {gate}", r.waiting, r.gating, r.person),
-                None => format!("  {}w {}g {}p", r.waiting, r.gating, r.person),
+                Some(gate) => format!("  {} · {gate}", queue_counts(&r)),
+                None => format!("  {}", queue_counts(&r)),
             };
             let check = if r.muted { "[x]" } else { "[ ]" };
             let mut l2 = Line::new(vec![Span::role(
@@ -568,6 +597,16 @@ impl App {
             pane::faint(trim_to(&format!("Signal {}m", card.window_ms / 60_000), lw)),
             lw,
         ));
+        // What the letters under it are (US-116): `17/869 1% r0.0 z1/53 225164t` was a row nobody
+        // could read without `/signals`, and the column never said that verb existed. Three short
+        // lines, because the column is under thirty cells and one legend line was cut at `z…`.
+        for said in [
+            "  acted/closed · r reply/msg",
+            "  z silent/wakes · t tokens",
+            "  n refused · /signals",
+        ] {
+            lines.push(padded(pane::faint(trim_to(said, lw)), lw));
+        }
         for r in &card.senders {
             lines.push(padded(
                 pane::faint(trim_to(&format!("  {}", r.line()), lw)),
