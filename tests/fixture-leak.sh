@@ -129,7 +129,7 @@ else
   no "a kill of the leader alone leaves the workers up: they went with it, so the case below proves nothing"
 fi
 leak_guard
-if gone "$kid_a" && gone "$kid_b"; then
+if wait_gone "$kid_a" && wait_gone "$kid_b"; then
   ok "the guard's signal to the group ends the workers too"
 else
   no "the guard's signal to the group ends the workers too: ${kid_a:-?} ${kid_b:-?} are still there"
@@ -147,6 +147,29 @@ if wait_gone "$c5"; then
 else
   no "the guard finds a fake no register entry names: pid $c5 is still listening"
 fi
+
+# --- 6. the guard touches nothing that is not this run's ------------------------------------
+# A registered pid can be recycled, and another run's directory can share this one's prefix: a
+# guard that signals either takes down a test running beside it.
+sleep 30 &
+stranger=$!
+fake_pid "$stranger"
+python3 -c 'import time; time.sleep(30)' "${T}-other/c6" &
+sibling=$!
+leak_guard
+if up "$stranger" && up "$sibling"; then
+  ok "the guard leaves a registered pid and a sibling run's process that do not name this run"
+else
+  no "the guard leaves what is not this run's: ${stranger} or ${sibling} was killed"
+fi
+# An empty run directory would make every path on the box look like this run's.
+LEAK_ROOT="" leak_guard
+if up "$stranger" && up "$sibling"; then
+  ok "a guard with no run directory signals nothing"
+else
+  no "a guard with no run directory signals nothing: ${stranger} or ${sibling} was killed"
+fi
+kill -9 "$stranger" "$sibling" 2> /dev/null || true
 
 if [ "$fails" = 0 ]; then
   echo "fixture-leak: all cases passed"

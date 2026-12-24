@@ -31,28 +31,38 @@ fake_pid() { # fake_pid PID -- register a fake. A file, not a variable: a spawne
   printf '%s\n' "$1" >> "$LEAK_ROOT/fakes"
 }
 
-fake_kill() { # fake_kill PID -- SIGKILL a fake and its group: a deaf fake refuses SIGTERM, and a
-  # kill of the leader alone leaves every worker it forked listening on the run's socket.
-  case "${1:-}" in '' | 0 | *[!0-9]*) return 0 ;; esac # `kill -9 -0` is the caller's own group
-  kill -9 -- "-$1" 2> /dev/null || true
-  kill -9 "$1" 2> /dev/null || true
+guard_root_ok() { # the run directory is an absolute directory of its own, never empty or `/`
+  case "$LEAK_ROOT" in '' | / | [!/]*) return 1 ;; esac
+  [ -d "$LEAK_ROOT" ]
 }
 
-leak_guard() { # every fake of this run: the registered ones, then any the register lost
-  local _fake
-  if [ -n "$LEAK_ROOT" ] && [ -f "$LEAK_ROOT/fakes" ]; then
-    while read -r _fake; do
-      [ -n "$_fake" ] && fake_kill "$_fake"
-    done < "$LEAK_ROOT/fakes"
-  fi
-  # Nothing else on the box has this run's directory in its argv, so a fake the register never saw
-  # - one the launcher started itself - is still found by it. `LBT_SWEEP` and not `awk -v d=...`:
-  # the sweeper's own argv would otherwise carry the pattern, match itself, and end the sweep
-  # before it printed the pid it was looking for.
-  ps -eo pid=,args= 2> /dev/null | LBT_SWEEP="$LEAK_ROOT/" \
-    awk 'index($0, ENVIRON["LBT_SWEEP"]) { print $1 }' |
-    while read -r _fake; do
-      [ -n "$_fake" ] && fake_kill "$_fake"
-    done
+ours() { # `PID PGID` of every process of this user whose argv names the run directory
+  # `LBT_SWEEP` and not `awk -v`: the sweeper's own argv would carry the pattern and match itself.
+  ps -o pid=,pgid=,args= -u "$(id -u)" 2> /dev/null | LBT_SWEEP="$LEAK_ROOT/" \
+    awk 'index($0, ENVIRON["LBT_SWEEP"]) { print $1, $2 }'
+}
+
+leak_guard() { # SIGKILL every fake of this run, and nothing that is not one
+  # A fake is a process whose argv names this run's directory, so a recycled pid in the register
+  # is never signalled. Its group goes with it: a deaf fake refuses SIGTERM, and its workers
+  # outlive a kill of the leader alone. A registered leader already gone still names its group.
+  # The guard's own shell and its group are never a fake's.
+  local _pid _pgid _reg _found _self
+  guard_root_ok || return 0
+  _found="$(ours)"
+  [ -n "$_found" ] || return 0
+  _self="$(ps -o pgid= -p "$$" 2> /dev/null | tr -d ' ')"
+  while read -r _pid _pgid; do
+    [ "$_pid" = "$$" ] && continue
+    kill -9 "$_pid" 2> /dev/null || true
+    [ "$_pid" = "$_pgid" ] && [ "$_pgid" != "$_self" ] && kill -9 -- "-$_pgid" 2> /dev/null
+  done <<< "$_found"
+  [ -f "$LEAK_ROOT/fakes" ] || return 0
+  while read -r _reg; do
+    case "$_reg" in '' | 0 | 1 | "$_self" | *[!0-9]*) continue ;; esac
+    while read -r _pid _pgid; do
+      [ "$_pgid" = "$_reg" ] && kill -9 -- "-$_reg" 2> /dev/null && break
+    done <<< "$_found"
+  done < "$LEAK_ROOT/fakes"
   return 0
 }
