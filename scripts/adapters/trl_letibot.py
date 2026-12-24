@@ -201,6 +201,8 @@ def build_parser():
     p.add_argument("--lora-target-modules", default="q_proj,k_proj,v_proj,o_proj")
     p.add_argument("--load-in-4bit", action="store_true", help="variant A: QLoRA NF4 trainer")
     p.add_argument("--gpu", type=int, default=0, help="the trainer's device index under CUDA_VISIBLE_DEVICES")
+    p.add_argument("--ngram-device", choices=("cpu", "gpu"), default="cpu",
+                   help="the frozen 38 GiB n-gram table: cpu on a discrete GPU, gpu on unified memory")
     p.add_argument("--learning-rate", type=float, default=2e-5)
     p.add_argument("--num-generations", type=int, default=8)
     p.add_argument("--gradient-accumulation-steps", type=int, default=16)
@@ -217,7 +219,7 @@ def build_parser():
 NGRAM = "model.language_model.layers.1.ple.ple_embedding.ngram_embedding"
 
 
-def load_model(path, four_bit, gpu=0):
+def load_model(path, four_bit, gpu=0, ngram_on_cpu=True):
     """The trainer's model, with the frozen 38 GiB n-gram table in host memory from the start: loaded
     whole on one 96 GB GPU it does not fit, and vLLM keeps it on the host too. Variant A quantizes
     the rest to NF4 (QLoRA); variant B keeps bf16."""
@@ -231,8 +233,11 @@ def load_model(path, four_bit, gpu=0):
         kw["quantization_config"] = BitsAndBytesConfig(
             load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.bfloat16,
             bnb_4bit_use_double_quant=True, llm_int8_skip_modules=["ngram_embedding", "lm_head", "visual"],
+            llm_int8_enable_fp32_cpu_offload=ngram_on_cpu,
         )
-    return loader.from_pretrained(path, dtype=torch.bfloat16, device_map={NGRAM: "cpu", "": gpu}, **kw)
+    # On unified memory (GB10) "cpu" saves nothing, and bnb would keep the CPU table in fp32 (~76 GB).
+    device_map = {NGRAM: "cpu", "": gpu} if ngram_on_cpu else {"": gpu}
+    return loader.from_pretrained(path, dtype=torch.bfloat16, device_map=device_map, **kw)
 
 
 def main(argv=None):
@@ -263,7 +268,7 @@ def main(argv=None):
     )
     peft_config = LoraConfig(r=a.lora_r, lora_alpha=a.lora_alpha,
                              target_modules=a.lora_target_modules.split(","), task_type="CAUSAL_LM")
-    model = load_model(a.model, a.load_in_4bit, a.gpu)
+    model = load_model(a.model, a.load_in_4bit, a.gpu, a.ngram_device == "cpu")
     letibot = {
         "workload": a.workload,
         "tasks_dir": a.tasks_dir, "split": a.split, "repo": a.repo, "work": a.work, "records": a.records,

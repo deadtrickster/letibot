@@ -14,7 +14,7 @@ UV=${UV:-$HOME/.local/bin/uv}
 what=${1:-all}
 
 vllm_env() {
-  "$UV" venv -q --allow-existing --python 3.12 "$ENVS/vllm"
+  "$UV" venv -q --allow-existing --python-preference only-managed --python 3.12 "$ENVS/vllm"
   "$UV" pip install -q --python "$ENVS/vllm/bin/python" --torch-backend auto \
     --extra-index-url "https://wheels.vllm.ai/$VLLM_COMMIT" vllm "transformers==$VLLM_TRANSFORMERS"
   CUDA_VISIBLE_DEVICES='' "$ENVS/vllm/bin/python" -c 'import vllm, transformers; print("vllm", vllm.__version__, "transformers", transformers.__version__)'
@@ -28,7 +28,7 @@ train_env() {
   git -C "$work/trl" fetch -q --depth 1 https://github.com/huggingface/trl "$TRL_REF"
   git -C "$work/trl" checkout -q FETCH_HEAD
   "$UV" build -q --wheel --out-dir "$work/dist" "$work/trl"
-  "$UV" venv -q --allow-existing --python 3.12 "$ENVS/train"
+  "$UV" venv -q --allow-existing --python-preference only-managed --python 3.12 "$ENVS/train"
   "$UV" pip install -q --python "$ENVS/train/bin/python" --torch-backend auto \
     torch "transformers @ git+https://github.com/huggingface/transformers@$TRANSFORMERS_COMMIT" \
     "$work"/dist/trl-*.whl "peft>=0.22" "bitsandbytes>=0.51" accelerate datasets kernels "triton==3.7.1"

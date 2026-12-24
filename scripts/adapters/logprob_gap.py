@@ -27,6 +27,7 @@ def main(argv=None):
     ap.add_argument("--temperature", type=float, default=0.8)
     ap.add_argument("--max-calls", type=int, default=20)
     ap.add_argument("--gpu", type=int, default=0)
+    ap.add_argument("--ngram-device", choices=("cpu", "gpu"), default="cpu")
     ap.add_argument("--out", help="append the result to this gap.jsonl")
     a = ap.parse_args(argv)
     import torch
@@ -38,7 +39,7 @@ def main(argv=None):
     recs = recs[: a.max_calls]
     if not recs:
         sys.exit("no captured records")
-    model = load_model(a.model, a.load_in_4bit, a.gpu).eval()
+    model = load_model(a.model, a.load_in_4bit, a.gpu, a.ngram_device == "cpu").eval()
     diffs = []
     with torch.no_grad():
         for r in recs:
