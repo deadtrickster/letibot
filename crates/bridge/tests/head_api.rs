@@ -261,6 +261,7 @@ fn read_until(s: &mut TcpStream, needle: &str) -> String {
     let mut buf = [0u8; 4096];
     loop {
         match s.read(&mut buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Ok(0) | Err(_) => return acc,
             Ok(n) => acc.push_str(&String::from_utf8_lossy(&buf[..n])),
         }
@@ -7494,11 +7495,29 @@ fn seat_says_n(who: &letibot_room::client::Client, room: &str, text: &str, n: us
 }
 
 /// Every JSON body on an events stream, in the order they came.
+/// The complete events in what was read: a read can end inside the next event.
 fn sse_events(body: &str) -> Vec<Value> {
-    body.lines()
+    let complete = body.rfind("\n\n").map_or("", |end| &body[..end]);
+    complete
+        .lines()
         .filter_map(|l| l.strip_prefix("data: "))
         .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: {l}")))
         .collect()
+}
+
+/// Read until a complete event passes `done`, and answer what was read. Other events may come
+/// first: the daemon's own sessions move their boards too.
+fn read_until_event(s: &mut TcpStream, done: impl Fn(&Value) -> bool) -> String {
+    let mut acc = String::new();
+    let mut buf = [0u8; 4096];
+    while !sse_events(&acc).iter().any(&done) {
+        match s.read(&mut buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Ok(0) | Err(_) => break,
+            Ok(n) => acc.push_str(&String::from_utf8_lossy(&buf[..n])),
+        }
+    }
+    acc
 }
 
 #[test]
@@ -7728,12 +7747,7 @@ fn the_events_stream_delivers_what_the_rooms_say() {
         Some(r#"{"text":"the chat says hi"}"#),
     );
     assert_eq!(status, 201, "{body}");
-    let mut seen = read_until(&mut stream, "the chat says hi");
-    // The text sits mid-line: read on to the event's end, or a split write parses half a row.
-    let at = seen.find("the chat says hi").expect("the line");
-    if !seen[at..].contains("\n\n") {
-        seen.push_str(&read_until(&mut stream, "\n\n"));
-    }
+    let seen = read_until_event(&mut stream, |e| e["text"] == "the chat says hi");
 
     let events = sse_events(&seen);
     assert_eq!(events.len(), 1, "{seen}");
@@ -8214,11 +8228,14 @@ fn the_seats_events_stream_carries_a_dm_and_a_board_change() {
         Some(r#"{"text":"a line from the chat"}"#),
     );
     assert_eq!(status, 201, "{body}");
-    let seen = read_until(&mut stream, "a line from the chat\"}\n\n");
+    let seen = read_until_event(&mut stream, |e| e["text"] == "a line from the chat");
     assert!(seen.contains("event: message"), "{seen}");
     let events = sse_events(&seen);
-    assert_eq!(events[0]["room"], "dm", "{seen}");
-    assert_eq!(events[0]["text"], "a line from the chat", "{seen}");
+    let dm = events
+        .iter()
+        .find(|e| e["text"] == "a line from the chat")
+        .unwrap_or_else(|| panic!("the chat's line rides the stream: {seen}"));
+    assert_eq!(dm["room"], "dm", "{seen}");
 
     // A board that moved is read from the store and said as its open rows.
     Store::open(&world.store_path)
@@ -8231,7 +8248,7 @@ fn the_seats_events_stream_carries_a_dm_and_a_board_change() {
             ],
         )
         .expect("the seat's board moved");
-    let seen = read_until(&mut stream, "}]}\n\n");
+    let seen = read_until_event(&mut stream, |e| e["seat"] == SEAT);
     assert!(seen.contains("event: board"), "{seen}");
     let events = sse_events(&seen);
     let board = events
@@ -8255,7 +8272,7 @@ fn the_seats_events_stream_carries_a_dm_and_a_board_change() {
         matches!(sent, letibot_room::Response::Said { .. }),
         "{sent:?}"
     );
-    let seen = read_until(&mut stream, "a line from the seat\"}\n\n");
+    let seen = read_until_event(&mut stream, |e| e["text"] == "a line from the seat");
     assert!(seen.contains("event: message"), "{seen}");
 }
 
