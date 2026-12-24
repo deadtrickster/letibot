@@ -227,13 +227,15 @@ impl HubSteering {
     /// `apply_queued_model`, the one door with `&mut self` that can RECORD the moment and pose the
     /// card, so a `when` pick mid-turn is no longer dropped (R500). The plain line is left for the
     /// same door at the next attempt, as it always was - unless the round is stalled, which
-    /// [`Self::switch_asked`] takes up here.
+    /// [`Self::switch_asked`] takes up here. `turn-end` is taken here too, so the line is answered
+    /// while the call in flight is silent rather than when it ends.
     fn asks_when(kind: &CommandKind) -> bool {
         match kind {
             CommandKind::Slash { line } => matches!(
                 crate::slash::Slash::parse(line),
                 crate::slash::Slash::ModelsSet {
-                    when: crate::slash::ModelsWhen::NextRound
+                    when: crate::slash::ModelsWhen::TurnEnd
+                        | crate::slash::ModelsWhen::NextRound
                         | crate::slash::ModelsWhen::Now
                         | crate::slash::ModelsWhen::OnCompaction,
                     ..
