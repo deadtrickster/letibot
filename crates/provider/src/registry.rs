@@ -514,9 +514,6 @@ impl Registry {
     /// What the entry for `name` states through `f`: the lookup every one of these keys uses - the
     /// entry whose name or alias matches, and only a door that built cleanly.
     fn stated<T>(&self, name: &str, f: impl Fn(&Entry) -> Option<T>) -> Option<T> {
-    /// `vision` as this entry stated it. `None` when the file said nothing; the catalogue answers
-    /// for a metered model.
-    pub fn vision(&self, name: &str) -> Option<bool> {
         let want = name.trim();
         self.entries
             .iter()
@@ -526,7 +523,12 @@ impl Registry {
             })
             .filter(|e| e.door.is_ok())
             .and_then(f)
-            .and_then(|e| e.vision)
+    }
+
+    /// `vision` as this entry stated it. `None` when the file said nothing; the catalogue answers
+    /// for a metered model.
+    pub fn vision(&self, name: &str) -> Option<bool> {
+        self.stated(name, |e| e.vision)
     }
 
     /// Every door that can be used, in listing order.
