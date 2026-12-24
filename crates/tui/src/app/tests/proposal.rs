@@ -1,11 +1,9 @@
-//! ```proposal fences: the info string, the diff and the Done bytes letichat's
-//! `buildOperatorEdit` sends (its spec's expected strings, copied), versions read back off the
-//! person's own messages, the card at every width, and its keys.
+//! ```proposal fences in a reply, versions read back off the person's own messages, the card at
+//! every width, and its keys. The bytes a Done sends are the corpus's (`crates/wire/fixtures`).
 
 use super::*;
 use crate::app::proposal::{
-    EditAction, PKind, done, edit_line, fences, fold, parse_meta, restore, unified_diff,
-    versions_in,
+    EditAction, PKind, done, edit_line, fences, fold, restore, versions_in,
 };
 
 const COMMIT_V1: &str = "Fix the login redirect\n\nThe callback dropped the return path.\n";
@@ -62,42 +60,9 @@ fn prompt_text(r: Option<Action>) -> String {
     }
 }
 
-// --- the info string ---------------------------------------------------------------
-
-#[test]
-fn the_info_string_is_read_in_any_order() {
-    let m = parse_meta("kind=commit id=p1");
-    assert_eq!((m.kind, m.id.as_deref()), (PKind::Commit, Some("p1")));
-    let m = parse_meta("id=p2 kind=pr");
-    assert_eq!((m.kind, m.id.as_deref()), (PKind::Pr, Some("p2")));
-    let m = parse_meta(r#"kind=reply id=r1 title="Reply to \"Bob\"""#);
-    assert_eq!(m.title.as_deref(), Some("Reply to \"Bob\""));
-    assert_eq!(
-        parse_meta("kind=text id=x title='one two'")
-            .title
-            .as_deref(),
-        Some("one two")
-    );
-}
-
-#[test]
-fn aliases_map_and_an_unknown_kind_is_text() {
-    assert_eq!(parse_meta("kind=commit-message id=p1").kind, PKind::Commit);
-    assert_eq!(parse_meta("kind=pull-request id=p1").kind, PKind::Pr);
-    assert_eq!(parse_meta("kind=poem id=p1").kind, PKind::Text);
-    let m = parse_meta("");
-    assert_eq!((m.kind, m.id), (PKind::Text, None));
-}
-
-#[test]
-fn an_id_that_is_not_a_plain_token_is_refused() {
-    assert_eq!(parse_meta("kind=text id=<script>").id, None);
-    assert_eq!(
-        parse_meta(&format!("kind=text id={}", "a".repeat(41))).id,
-        None
-    );
-    assert_eq!(parse_meta("kind=text id=<script>").id(), "p1");
-}
+// --- the fences in a reply ------------------------------------------------------------
+// The info string, the diff and the Done bytes are letibot-wire's, pinned by the corpus's
+// `proposal` family that letichat's spec reads too.
 
 #[test]
 fn only_top_level_proposal_fences_are_found_in_order() {
@@ -106,54 +71,6 @@ fn only_top_level_proposal_fences_are_found_in_order() {
     assert_eq!(fs.len(), 2, "{fs:?}");
     assert_eq!((fs[0].meta.id(), fs[0].text.as_str()), ("a", "body a"));
     assert_eq!((fs[1].meta.id(), fs[1].meta.kind), ("b", PKind::Text));
-}
-
-// --- the diff and the Done bytes: letichat's `operatorEdit.spec.ts` ----------------
-
-#[test]
-fn the_diff_is_empty_for_equal_texts_and_one_hunk_around_a_change() {
-    assert_eq!(unified_diff("a\n", "a\n", "a", "b"), "");
-    assert_eq!(
-        unified_diff(COMMIT_V1, COMMIT_V2, "p1 v1", "p1 v2"),
-        [
-            "--- p1 v1",
-            "+++ p1 v2",
-            "@@ -1,3 +1,3 @@",
-            "-Fix the login redirect",
-            "+Keep the return path through login",
-            " ",
-            " The callback dropped the return path.",
-        ]
-        .join("\n")
-    );
-}
-
-#[test]
-fn far_apart_changes_are_two_hunks_with_three_lines_of_context() {
-    let before = (1..=20)
-        .map(|i| format!("line {i}"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let after =
-        before
-            .replacen("line 2\n", "line two\n", 1)
-            .replacen("line 19", "line nineteen", 1);
-    let diff = unified_diff(&before, &after, "a", "b");
-    assert_eq!(diff.lines().filter(|l| l.starts_with("@@ ")).count(), 2);
-    assert!(diff.contains("@@ -1,5 +1,5 @@"), "{diff}");
-    assert!(diff.contains("@@ -16,5 +16,5 @@"), "{diff}");
-}
-
-#[test]
-fn insertions_into_and_deletions_from_empty_text() {
-    assert_eq!(
-        unified_diff("", "a\nb\n", "x", "y"),
-        "--- x\n+++ y\n@@ -0,0 +1,2 @@\n+a\n+b"
-    );
-    assert_eq!(
-        unified_diff("a\n", "", "x", "y"),
-        "--- x\n+++ y\n@@ -1 +0,0 @@\n-a"
-    );
 }
 
 fn edited() -> crate::app::proposal::Edit {
@@ -166,75 +83,6 @@ fn edited() -> crate::app::proposal::Edit {
         text: COMMIT_V2.into(),
         before: COMMIT_V1.into(),
     }
-}
-
-/// The Done line letichat's spec pins, byte for byte.
-#[test]
-fn done_sends_letichats_edited_bytes() {
-    assert_eq!(
-        edit_line(&edited()),
-        [
-            "edited proposal p1 (commit) v1 -> v2",
-            "",
-            "```diff",
-            "--- p1 v1",
-            "+++ p1 v2",
-            "@@ -1,3 +1,3 @@",
-            "-Fix the login redirect",
-            "+Keep the return path through login",
-            " ",
-            " The callback dropped the return path.",
-            "```",
-            "",
-            "final text:",
-            "```text",
-            "Keep the return path through login",
-            "",
-            "The callback dropped the return path.",
-            "```",
-        ]
-        .join("\n")
-    );
-}
-
-#[test]
-fn done_unchanged_sends_letichats_accepted_bytes() {
-    let e = crate::app::proposal::Edit {
-        action: EditAction::Accepted,
-        to: 1,
-        text: COMMIT_V1.into(),
-        ..edited()
-    };
-    assert_eq!(edit_line(&e), "accepted proposal p1 (commit) v1 unchanged");
-}
-
-/// letichat passes `diff: ''` here; the TUI's restore of an identical text builds the same
-/// empty diff, so the bytes agree.
-#[test]
-fn restore_sends_letichats_restored_bytes_with_a_fence_longer_than_the_text() {
-    let e = crate::app::proposal::Edit {
-        id: "c1".into(),
-        kind: PKind::Text,
-        action: EditAction::Restored { from_version: 1 },
-        from: 3,
-        to: 4,
-        text: "run ```make```\n".into(),
-        before: "run ```make```\n".into(),
-    };
-    assert_eq!(
-        edit_line(&e),
-        "restored proposal c1 (text) to v1 as v4\n\nfinal text:\n````text\nrun ```make```\n````"
-    );
-}
-
-#[test]
-fn typed_words_go_first_and_empty_typed_words_are_dropped() {
-    let a = "accepted proposal p1 (commit) v1 unchanged".to_string();
-    assert_eq!(
-        fold("ship it", std::slice::from_ref(&a)),
-        "ship it\n\naccepted proposal p1 (commit) v1 unchanged"
-    );
-    assert_eq!(fold("  ", &["a".into(), "b".into()]), "a\n\nb");
 }
 
 // --- versions: letichat's S7/S12 walk ----------------------------------------------

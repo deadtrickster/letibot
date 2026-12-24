@@ -120,3 +120,61 @@ fn the_info_golden_answers_the_registry() {
     assert_eq!(info["protocol"], letibot_wire::HEAD_API_PROTOCOL);
     assert_eq!(info["oldest_client"], letibot_wire::HEAD_API_OLDEST_CLIENT);
 }
+
+fn kind(word: &str) -> letibot_wire::proposal::ProposalKind {
+    letibot_wire::proposal::parse_meta(&format!("kind={word}")).kind
+}
+
+/// The `proposal` family: the info string, the diff and the person's edit lines, as letichat's
+/// `operatorEdit.ts` writes them.
+#[test]
+fn the_proposal_family_matches_byte_for_byte() {
+    use letibot_wire::proposal::{Edit, EditAction, edit_line, fold, parse_meta, unified_diff};
+    let m = manifest();
+    let p = &m["proposal"];
+    for c in p["meta"].as_array().expect("meta") {
+        let info = c["info"].as_str().unwrap();
+        let meta = parse_meta(info);
+        assert_eq!(meta.kind.as_str(), c["kind"], "{info}");
+        assert_eq!(meta.id.as_deref(), c["id"].as_str(), "{info}");
+        assert_eq!(meta.title.as_deref(), c["title"].as_str(), "{info}");
+    }
+    for c in p["diff"].as_array().expect("diff") {
+        let s = |k: &str| c[k].as_str().unwrap();
+        assert_eq!(
+            unified_diff(s("before"), s("after"), s("from"), s("to")),
+            s("diff"),
+            "{c}"
+        );
+    }
+    for c in p["edit"].as_array().expect("edit") {
+        let s = |k: &str| c[k].as_str().unwrap().to_string();
+        let n = |k: &str| c[k].as_u64().unwrap() as usize;
+        let action = match c["action"].as_str().unwrap() {
+            "edited" => EditAction::Edited,
+            "accepted" => EditAction::Accepted,
+            "restored" => EditAction::Restored {
+                from_version: n("restored_from"),
+            },
+            other => panic!("unknown action {other}"),
+        };
+        let e = Edit {
+            id: s("id"),
+            kind: kind(&s("kind")),
+            action,
+            from: n("from"),
+            to: n("to"),
+            text: s("text"),
+            before: s("before"),
+        };
+        assert_eq!(edit_line(&e), s("line"), "{}", s("name"));
+    }
+    for c in p["fold"].as_array().expect("fold") {
+        let edits: Vec<String> = strs(&c["edits"]).iter().map(|s| s.to_string()).collect();
+        assert_eq!(
+            fold(c["typed"].as_str().unwrap(), &edits),
+            c["prompt"],
+            "{c}"
+        );
+    }
+}

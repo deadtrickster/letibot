@@ -638,7 +638,8 @@
         "version",
         "placeholders",
         "goldens",
-        "blocks"
+        "blocks",
+        "proposal"
       ],
       "type": "object"
     },

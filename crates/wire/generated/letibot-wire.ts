@@ -162,9 +162,28 @@ export type CorpusBlock = {
   fallback: string | null;
   bytes: string;
 };
+/** The person's edit of a proposal, as `buildOperatorEdit` writes it. */
+export type CorpusProposal = {
+  meta: { info: string; kind: string; id: string | null; title: string | null }[];
+  diff: { before: string; after: string; from: string; to: string; diff: string }[];
+  edit: {
+    name: string;
+    id: string;
+    kind: string;
+    action: 'edited' | 'accepted' | 'restored';
+    restored_from?: number;
+    from: number;
+    to: number;
+    text: string;
+    before: string;
+    line: string;
+  }[];
+  fold: { typed: string; edits: string[]; prompt: string }[];
+};
 export type Corpus = {
   version: 1;
   placeholders: string;
   goldens: CorpusGolden[];
   blocks: CorpusBlock[];
+  proposal: CorpusProposal;
 };

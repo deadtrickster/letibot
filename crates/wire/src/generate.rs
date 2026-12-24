@@ -81,11 +81,30 @@ pub fn typescript() -> String {
            fallback: string | null;\n  \
            bytes: string;\n\
          };\n\
+         /** The person's edit of a proposal, as `buildOperatorEdit` writes it. */\n\
+         export type CorpusProposal = {\n  \
+           meta: { info: string; kind: string; id: string | null; title: string | null }[];\n  \
+           diff: { before: string; after: string; from: string; to: string; diff: string }[];\n  \
+           edit: {\n    \
+             name: string;\n    \
+             id: string;\n    \
+             kind: string;\n    \
+             action: 'edited' | 'accepted' | 'restored';\n    \
+             restored_from?: number;\n    \
+             from: number;\n    \
+             to: number;\n    \
+             text: string;\n    \
+             before: string;\n    \
+             line: string;\n  \
+           }[];\n  \
+           fold: { typed: string; edits: string[]; prompt: string }[];\n\
+         };\n\
          export type Corpus = {\n  \
            version: 1;\n  \
            placeholders: string;\n  \
            goldens: CorpusGolden[];\n  \
-           blocks: CorpusBlock[];\n\
+           blocks: CorpusBlock[];\n  \
+           proposal: CorpusProposal;\n\
          };\n",
     );
     out
@@ -140,7 +159,7 @@ pub fn schema() -> Value {
         json!({
             "description": "crates/wire/fixtures/corpus.json",
             "type": "object",
-            "required": ["version", "placeholders", "goldens", "blocks"],
+            "required": ["version", "placeholders", "goldens", "blocks", "proposal"],
             "properties": {
                 "version": {"const": 1},
                 "placeholders": {"type": "string"},

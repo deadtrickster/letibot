@@ -6,6 +6,7 @@ pub mod contract;
 pub mod corpus;
 pub mod fence;
 pub mod generate;
+pub mod proposal;
 
 /// `X-Letibot-Protocol` and `/v1/info`'s `protocol`. On L3 a change a client must know about moves
 /// this number (`docs/protocol/versioning.md` PROPOSED 6).
