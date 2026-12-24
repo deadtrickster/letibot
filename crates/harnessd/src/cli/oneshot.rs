@@ -137,3 +137,98 @@ pub fn drain(
         }
     }
 }
+
+/// `--summary-json PATH`: what a one-shot came to, as one JSON object a script reads instead of
+/// parsing stderr. A rollout runner scores a run from it. Counts cover the `--prompt` steps; turns
+/// run after a job's end are counted in `tail_turns`, and metrics.db has the full per-turn rows.
+pub struct Summary {
+    started: Instant,
+    steps: Vec<serde_json::Value>,
+    tail_turns: usize,
+}
+
+impl Default for Summary {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Summary {
+    pub fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            steps: Vec::new(),
+            tail_turns: 0,
+        }
+    }
+
+    pub fn reply(&mut self, r: &crate::Reply) {
+        let sum = |f: fn(&letibot_turn::TurnMetrics) -> u64| r.metrics.iter().map(f).sum::<u64>();
+        self.steps.push(serde_json::json!({
+            "kind": "prompt",
+            "ok": true,
+            "rounds": r.rounds,
+            "tool_calls": r.tool_calls,
+            "model_calls": r.metrics.len(),
+            "prompt_tokens": sum(|m| m.prompt_tokens),
+            "cached_tokens": sum(|m| m.cached_tokens),
+            "output_tokens": sum(|m| m.predicted_tokens),
+            "truncated": r.truncated,
+        }));
+    }
+
+    pub fn failed(&mut self, why: &str) {
+        self.steps
+            .push(serde_json::json!({"kind": "prompt", "ok": false, "error": why}));
+    }
+
+    pub fn slash(&mut self, verb: &str, ok: bool) {
+        self.steps
+            .push(serde_json::json!({"kind": "slash", "verb": verb, "ok": ok}));
+    }
+
+    pub fn tail(&mut self, turns: usize) {
+        self.tail_turns += turns;
+    }
+
+    pub fn to_json(&self, session: &str, status: i32, jobs_open: &[String]) -> serde_json::Value {
+        let total = |key: &str| {
+            self.steps
+                .iter()
+                .filter_map(|s| s[key].as_u64())
+                .sum::<u64>()
+        };
+        serde_json::json!({
+            "schema": 1,
+            "session": session,
+            "status": status,
+            "failed_steps": self.steps.iter().filter(|s| s["ok"] == false).count(),
+            "jobs_open": jobs_open,
+            "tail_turns": self.tail_turns,
+            "rounds": total("rounds"),
+            "tool_calls": total("tool_calls"),
+            "model_calls": total("model_calls"),
+            "prompt_tokens": total("prompt_tokens"),
+            "cached_tokens": total("cached_tokens"),
+            "output_tokens": total("output_tokens"),
+            "truncated": self.steps.iter().any(|s| s["truncated"] == true),
+            "wall_ms": self.started.elapsed().as_millis() as u64,
+            "steps": self.steps,
+        })
+    }
+
+    /// Written whole or not at all: a reader never sees half a summary.
+    pub fn write(
+        &self,
+        path: &std::path::Path,
+        session: &str,
+        status: i32,
+        jobs_open: &[String],
+    ) -> std::io::Result<()> {
+        let tmp = path.with_extension("json.part");
+        let mut text = serde_json::to_string(&self.to_json(session, status, jobs_open))?;
+        text.push('\n');
+        std::fs::write(&tmp, text)?;
+        std::fs::rename(&tmp, path)
+    }
+}

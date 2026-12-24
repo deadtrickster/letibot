@@ -102,6 +102,12 @@ pub(super) const FLAGS: &[Flag] = &[
         "a --prompt run's wall clock, its jobs included: 6h, else 75",
         None,
     ),
+    flag(
+        &["--summary-json"],
+        Some("PATH"),
+        "a --prompt run's outcome and counts as one JSON object",
+        None,
+    ),
     // --- the model ----------------------------------------------------------------------
     flag(
         &["--model"],

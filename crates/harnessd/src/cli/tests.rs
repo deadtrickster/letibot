@@ -2676,3 +2676,23 @@ fn the_daemon_says_when_it_raises_its_descriptor_limit() {
         "a limit already at the hard one has nothing to say"
     );
 }
+
+/// The summary's totals are the steps' sums, a failed step counts and carries its reason, and a
+/// slash verb is a step with no counts.
+#[test]
+fn the_one_shot_summary_sums_its_steps() {
+    let mut s = super::oneshot::Summary::new();
+    s.slash("models qwen4", true);
+    s.failed("the provider is down");
+    s.tail(2);
+    let j = s.to_json("s-x", 1, &["j7".to_string()]);
+    assert_eq!(j["session"], "s-x");
+    assert_eq!(j["status"], 1);
+    assert_eq!(j["failed_steps"], 1);
+    assert_eq!(j["tail_turns"], 2);
+    assert_eq!(j["jobs_open"], serde_json::json!(["j7"]));
+    assert_eq!(j["tool_calls"], 0);
+    assert_eq!(j["truncated"], false);
+    assert_eq!(j["steps"][1]["error"], "the provider is down");
+    assert!(super::help::knows("--summary-json"));
+}

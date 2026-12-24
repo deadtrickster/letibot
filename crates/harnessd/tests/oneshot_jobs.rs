@@ -348,3 +348,37 @@ fn a_turn_with_no_jobs_exits_as_it_always_did() {
         "a run with no job reported a job tail; log:\n{log}"
     );
 }
+
+/// `--summary-json` writes what the run came to: the session, the status, and the counts a rollout
+/// runner scores, with the turns the job tail ran counted apart.
+#[test]
+fn a_one_shot_writes_its_summary_as_json() {
+    if !a_box_that_can_seat_a_shell() {
+        return;
+    }
+    let dir = TempDir::new("oneshot-jobs-summary");
+    let fake = Fake::serve(Script::JobThenProse);
+    let path = dir.path().join("summary.json");
+    let summary = path.to_str().expect("a utf-8 path");
+    let mut run = OneShot::start(dir.path(), &fake, &["--summary-json", summary]);
+    let (code, log) = run.finish(Duration::from_secs(180));
+    assert_eq!(code, Some(0), "log:\n{log}");
+    let text = std::fs::read_to_string(&path).expect("the summary was written");
+    let s: serde_json::Value = serde_json::from_str(&text).expect("the summary is JSON");
+    assert_eq!(s["schema"], 1, "{s}");
+    assert_eq!(s["session"], "s-oneshot-jobs", "{s}");
+    assert_eq!(s["status"], 0, "{s}");
+    assert_eq!(s["failed_steps"], 0, "{s}");
+    assert_eq!(s["jobs_open"], serde_json::json!([]), "{s}");
+    assert_eq!(s["tool_calls"], 1, "the one bash call: {s}");
+    assert!(s["rounds"].as_u64() >= Some(2), "{s}");
+    assert!(
+        s["tail_turns"].as_u64() >= Some(1),
+        "the job's end ran a turn: {s}"
+    );
+    assert_eq!(s["steps"].as_array().map(Vec::len), Some(1), "{s}");
+    assert!(
+        !dir.path().join("summary.json.part").exists(),
+        "the partial file was renamed into place"
+    );
+}

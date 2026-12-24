@@ -191,6 +191,7 @@ The waiting is bounded, and the bound is the whole run:
 
 ```
 --one-shot-budget SPAN       6h unless set (`90s`, `1h30m`); jobs keep their own deadlines
+--summary-json PATH          the run's status and counts as one JSON object (rollout runners)
 ```
 
 | exit | meaning |
