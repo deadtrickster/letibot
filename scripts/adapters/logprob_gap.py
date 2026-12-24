@@ -13,6 +13,7 @@ import glob
 import json
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import capture
@@ -26,6 +27,7 @@ def main(argv=None):
     ap.add_argument("--temperature", type=float, default=0.8)
     ap.add_argument("--max-calls", type=int, default=20)
     ap.add_argument("--gpu", type=int, default=0)
+    ap.add_argument("--out", help="append the result to this gap.jsonl")
     a = ap.parse_args(argv)
     import torch
     from trl_letibot import load_model
@@ -48,7 +50,11 @@ def main(argv=None):
     diffs.sort()
     out = {"calls": len(recs), "tokens": len(diffs), "mean_abs": sum(diffs) / len(diffs),
            "p95_abs": diffs[int(0.95 * (len(diffs) - 1))], "max_abs": diffs[-1], "four_bit": a.load_in_4bit}
+    out["ts"] = time.time()
     print(json.dumps(out))
+    if a.out:
+        with open(a.out, "a") as f:
+            f.write(json.dumps(out) + "\n")
     return 0 if out["mean_abs"] <= 0.1 else 1
 
 
