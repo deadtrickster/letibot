@@ -633,6 +633,34 @@ pub fn room_chat(text: &str) -> Option<(String, Vec<&str>)> {
     Some((head, body))
 }
 
+/// One room message as separate facts, for a reader that keeps them apart rather than drawing a
+/// card. `from` is `None` for the room's own digest, which names no sender.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoomMessage<'a> {
+    pub seq: u64,
+    pub room: &'a str,
+    pub from: Option<&'a str>,
+    /// The body as written: its lines, without the room's `> `.
+    pub text: String,
+}
+
+/// [`RoomMessage`] out of a room line, or `None` for anything that is not one.
+pub fn room_message_parts(text: &str) -> Option<RoomMessage<'_>> {
+    let (seq, room, after) = room_head(text)?;
+    let who = sender_of(after);
+    let body: Vec<&str> = text
+        .lines()
+        .skip(1)
+        .map(|l| l.strip_prefix("> ").or(l.strip_prefix('>')).unwrap_or(l))
+        .collect();
+    Some(RoomMessage {
+        seq: seq.parse().ok()?,
+        room,
+        from: (!who.is_empty()).then_some(who),
+        text: body.join("\n"),
+    })
+}
+
 /// The text a room message carries: every line after the header, without the room's `> `.
 fn quoted_text(text: &str) -> String {
     text.lines()

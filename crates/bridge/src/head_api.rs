@@ -5914,9 +5914,87 @@ fn history_items(transcript: &str, rows: &[RowJson], scan: usize, take: usize) -
             "tool" => tool_row(row, item.as_ref(), &calls, *ts),
             _ => row_text(row),
         };
-        items.push(json!({"seq": seq, "role": role, "text": text, "ts": ts, "turn_id": turn}));
+        let mut entry = json!({"seq": seq, "role": role, "text": text, "ts": ts, "turn_id": turn});
+        if role == "notice" {
+            notice_facts(&mut entry, &text, item.as_ref());
+        }
+        items.push(entry);
     }
     items
+}
+
+/// What a notice item is, as keys beside its `text`: `of` always, and `messages` when the row
+/// carries room messages. Additive: a client that reads only `text` draws what it always drew.
+fn notice_facts(entry: &mut Value, text: &str, item: Option<&TranscriptItem>) {
+    entry["of"] = json!(notice_sort(text, item));
+    let messages = room_messages(text);
+    if !messages.is_empty() {
+        entry["messages"] = Value::Array(messages);
+    }
+}
+
+/// The notice's sort: the stored kind when the row has one, else the shape its text opens with -
+/// `room` for a room message, `meanwhile` for a held batch, the `[tag]` word of any other tagged
+/// notice, `parent`/`session`/`peer` for another session's words, `other` for the rest.
+fn notice_sort(text: &str, item: Option<&TranscriptItem>) -> String {
+    use letibot_plugin::card::readers;
+    match item {
+        Some(TranscriptItem::Notice { kind, .. }) => {
+            return match kind {
+                letibot_transcript::NoticeKind::Monitor => "monitor",
+            }
+            .to_string();
+        }
+        Some(TranscriptItem::User {
+            speaker: letibot_transcript::Speaker::Peer { .. },
+            ..
+        }) => return "peer".to_string(),
+        _ => {}
+    }
+    if readers::is_room_line(text) {
+        return "room".to_string();
+    }
+    if let Some(rest) = text.strip_prefix('[')
+        && let Some((tag, _)) = rest.split_once(']')
+        && !tag.is_empty()
+        && tag.chars().all(|c| c.is_ascii_lowercase() || c == ' ')
+    {
+        return tag.to_string();
+    }
+    if text.starts_with("message from your parent session `") {
+        return "parent".to_string();
+    }
+    if text.starts_with("message from session `") {
+        return "session".to_string();
+    }
+    "other".to_string()
+}
+
+/// Every room message a notice row carries, in order, as `{room, from, seq, text}`. A row joins
+/// its deliveries with a blank line and a room message quotes every body line, so a blank line
+/// never falls inside one. Only the room's digest is unquoted, and it runs on to the next group.
+fn room_messages(text: &str) -> Vec<Value> {
+    use letibot_plugin::card::readers;
+    let mut groups: Vec<String> = Vec::new();
+    let mut open = false;
+    for piece in text.split("\n\n") {
+        if let Some(m) = readers::room_message_parts(piece) {
+            groups.push(piece.to_string());
+            open = m.from.is_none();
+        } else if open && !piece.starts_with('[') {
+            if let Some(last) = groups.last_mut() {
+                last.push_str("\n\n");
+                last.push_str(piece);
+            }
+        } else {
+            open = false;
+        }
+    }
+    groups
+        .iter()
+        .filter_map(|g| readers::room_message_parts(g))
+        .map(|m| json!({"room": m.room, "from": m.from, "seq": m.seq, "text": m.text}))
+        .collect()
 }
 
 /// The question as the live stream renders it once it has been answered: the same contract fence,
@@ -9833,6 +9911,85 @@ mod tests {
                 &json!({"kind": "monitor", "text": "the build finished"})
             ),
             Some("notice")
+        );
+    }
+
+    /// A notice item says what it is: a monitor note, one room message, a held digest of several.
+    /// The room's facts ride as their own keys, built from the lines the daemon really writes.
+    #[test]
+    fn a_history_notice_says_what_it_is_and_a_room_message_keeps_its_facts() {
+        let said = |seq: u64, room: &str, author: &str, text: &str| letibot_room::Message {
+            seq,
+            ts: 10,
+            room: room.into(),
+            author: author.into(),
+            kind: letibot_room::Seat::Session,
+            to: None,
+            thread: None,
+            refs: Vec::new(),
+            attachments: Vec::new(),
+            text: text.into(),
+            via: Vec::new(),
+        };
+        let agent = |text: String| TranscriptItem::User {
+            parts: vec![UserPart::Text { text }],
+            speaker: letibot_transcript::Speaker::Agent,
+        };
+        let one =
+            said(41, "host", "cc@rano", "gate is green\n\nlanding now").delivered(false, 4000);
+        let digest = [
+            letibot_harnessd::delivery::meanwhile_room(2),
+            said(42, "project/abc", "darwin@lab2x1", "first").delivered(false, 4000),
+            said(43, "dm", "operator@lab2x1", "second").delivered(true, 4000),
+        ]
+        .join("\n\n");
+        let monitor = TranscriptItem::Notice {
+            kind: letibot_transcript::NoticeKind::Monitor,
+            text: "[monitor] beyond the ask: deleted a branch: git branch -D stale".into(),
+            facts: None,
+        };
+        let rows: Vec<RowJson> = [
+            ("user", agent(one)),
+            ("user", agent(digest)),
+            ("notice", monitor),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (kind, item))| {
+            let json = serde_json::to_string(&item).unwrap();
+            (i as u32, format!("r{i}"), kind.to_string(), json, 5)
+        })
+        .collect();
+        let items = history_items("t", &rows, 0, rows.len());
+        assert_eq!(items.len(), 3);
+        for it in &items {
+            assert_eq!(it["role"], "notice");
+        }
+
+        assert_eq!(items[0]["of"], "room");
+        assert_eq!(
+            items[0]["messages"],
+            json!([{"room": "host", "from": "cc@rano", "seq": 41, "text": "gate is green\n\nlanding now"}])
+        );
+        // The item's own cursor is untouched by the message's chat seq.
+        assert_eq!(items[0]["seq"], 0);
+
+        assert_eq!(items[1]["of"], "meanwhile");
+        assert_eq!(
+            items[1]["messages"],
+            json!([
+                {"room": "project/abc", "from": "darwin@lab2x1", "seq": 42, "text": "first"},
+                {"room": "dm", "from": "operator@lab2x1", "seq": 43, "text": "second"},
+            ])
+        );
+
+        assert_eq!(items[2]["of"], "monitor");
+        assert!(items[2].get("messages").is_none());
+        assert!(
+            items[2]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("[monitor] beyond the ask")
         );
     }
 

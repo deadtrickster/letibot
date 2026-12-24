@@ -711,6 +711,19 @@ oldest first:
   built by the same call on the same stored row, so its bytes - `version: 2`, `args`, `edits`,
   `label` and all - are the ones the stream sent for that call; a card is the same `letibot-card`
   fence, with `settled: true` and what was answered in `note`.
+- A `notice` item also says what it is, in keys beside `text` that an older client can ignore.
+  `of` is `monitor` (a monitor's firing, its `beyond the ask` note), `room` (one room message),
+  `meanwhile` (a held digest of several), `peer`, `parent`, `session`, the `[tag]` word of any other
+  tagged notice (`job`, `task`, `todo check`, ...), or `other`. A row that carries room messages
+  also has `messages`, one `{room, from, seq, text}` each in order: `from` is the printed handle
+  (`null` for the room's own digest), `seq` the message's number in its room (not the item's `seq`),
+  and `text` the body without the room's `> ` quoting.
+
+  ```json
+  {"seq": 12, "role": "notice", "text": "#41 [host] from cc@rano (session) to all, passing by\n> gate is green",
+   "ts": 1700000000000, "turn_id": "s-…#t0#3", "of": "room",
+   "messages": [{"room": "host", "from": "cc@rano", "seq": 41, "text": "gate is green"}]}
+  ```
 - What is not a message is not replayed: reasoning, an assistant row that carries only calls, the
   `ask_user_question` tool row (the card is its rendering) and the operator's answer row (it is the
   card's `note`), plus any kind this build does not read. A permission decision is no message of its
