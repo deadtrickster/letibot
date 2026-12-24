@@ -2256,12 +2256,14 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_138_routine_18_refused_and_135_failures() {
+    fn the_table_is_140_routine_18_refused_and_135_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 291, "the table's size");
-        // 138: housekeeping, a command's own answer, and a hiccup already being handled. The newest
-        // is R742's `todo_check_quiet` (a plan-check that named no act: parked on a person's answer,
+        assert_eq!(TABLE.len(), 293, "the table's size");
+        // 140: housekeeping, a command's own answer, and a hiccup already being handled. The newest
+        // are `self_door_restart` (a self-hosted door restarting, the turn retries) and R738's
+        // `operator_ask_expired` (an unanswered ask stopped holding a settled session); before them
+        // R742's `todo_check_quiet` (a plan-check that named no act: parked on a person's answer,
         // or every row on a wait that reports its own ending - the line is the record, and no turn
         // was spent on it); before them R716's `provider_keys_ignored` (a `[provider.<name>]` key this build has never heard
         // of: the file is read and the key is not, which is what keeps a daemon older than the key
@@ -2282,9 +2284,9 @@ mod the_register_census {
         // a longer deadline),
         // `reseat_prompts_kept` (R442: the prompt came back), `endpoint_wait`, `mode_restored` and
         // `breaker_reopened`.
-        assert_eq!(count(Class::Routine), 138, "the limits are routine");
+        assert_eq!(count(Class::Routine), 140, "the limits are routine");
         assert_eq!(count(Class::Refused), 18, "the eighteen in READER_INPUT");
-        // 135, and 138 + 18 + 135 is the 291 above: every row sits in exactly one register.
+        // 135, and 140 + 18 + 135 is the 293 above: every row sits in exactly one register.
         // The newest failure is R708's `config_fallback` - a `leticode.toml` that will not parse,
         // with the last clean copy standing in, so the settings in force are not the file's; before
         // it R560's `fold_refused_no_room` - a door whose whole window cannot
