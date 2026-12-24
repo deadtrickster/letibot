@@ -780,6 +780,8 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     let mut steps: Vec<Step> = Vec::new();
     // What `--one-shot-budget` said, if it did. Read below, where a run knows it is a one-shot.
     let mut one_shot_budget: Option<std::time::Duration> = None;
+    // Where `--summary-json` writes what the one-shot came to, if it was asked.
+    let mut summary_json: Option<PathBuf> = None;
     // `--model` under `--provider` names the provider's model, not the local
     // alias; resolved after the flags, because either may come first.
     let mut model_given: Option<String> = None;
@@ -1264,6 +1266,8 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             // running behind them - because a job may be wedged and the run still has to end.
             // `0` is refused: this is the only bound on the waiting, so no bound is no run.
             "--one-shot-budget" => one_shot_budget = Some(oneshot::budget_from_flag(&next()?)?),
+            // The run's outcome as one JSON object, for a script that scores runs (rollouts).
+            "--summary-json" => summary_json = Some(PathBuf::from(next()?)),
             // The slash verbs a head can send, from a script: `--slash "models
             // deepseek"`, `--slash compact`, `--slash tools`. Written without the
             // leading `/`, like the wire carries them.
@@ -1374,6 +1378,12 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
         return Err(
             "--one-shot-budget names the wall clock of a `--prompt` run, and this line \
                     runs no steps. Nothing was done"
+                .into(),
+        );
+    }
+    if summary_json.is_some() && !cfg.one_shot {
+        return Err(
+            "--summary-json reports a `--prompt` run, and this line runs no steps. Nothing was done"
                 .into(),
         );
     }
@@ -2337,6 +2347,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     // The first job left open when the budget ran out, if it did: what the exit status and its one
     // line are about. Declared out here because the loop's `break` is not the only way to it.
     let mut still_open: Option<Vec<String>> = None;
+    let mut summary = oneshot::Summary::new();
     if !steps.is_empty() {
         for step in &steps {
             let p = match step {
@@ -2351,6 +2362,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                     if !reply.ok {
                         failed += 1;
                     }
+                    summary.slash(line, reply.ok);
                     continue;
                 }
                 Step::Prompt(p) => p,
@@ -2358,6 +2370,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             match sessions.submit_operator(&session_id, p) {
                 Ok(reply) => {
                     println!("{}", reply.text);
+                    summary.reply(&reply);
                     let keeps = reply.f_keep();
                     // Under a metered provider there is no f_keep to read - the
                     // cache figures are the provider's - so the footer says what it
@@ -2398,6 +2411,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                 }
                 Err(e) => {
                     eprintln!("  ! {e}");
+                    summary.failed(&e.to_string());
                     failed += 1;
                     if e.is_fatal() {
                         break;
@@ -2418,6 +2432,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                 match tail {
                     oneshot::Tail::Settled { turns: 0 } => {}
                     oneshot::Tail::Settled { turns } => {
+                        summary.tail(turns);
                         eprintln!("  [{turns} turn(s) after the job(s) this step left running]")
                     }
                     oneshot::Tail::Over { jobs } => {
@@ -2495,7 +2510,14 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
         if let Some(seat) = &seat {
             seat.stop();
         }
-        return Ok(oneshot::status(still_open.is_some(), failed));
+        let status = oneshot::status(still_open.is_some(), failed);
+        if let Some(path) = &summary_json {
+            let open = still_open.as_deref().unwrap_or_default();
+            if let Err(e) = summary.write(path, &session_id, status, open) {
+                eprintln!("  ! --summary-json {}: {e}", path.display());
+            }
+        }
+        return Ok(status);
     }
 
     // The HTTP head, before the worker loop takes this thread. Its own thread, its own
