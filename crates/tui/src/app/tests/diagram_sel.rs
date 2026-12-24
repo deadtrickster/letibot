@@ -1121,3 +1121,20 @@ fn an_old_daemon_is_never_asked() {
     a.clock(1_000);
     assert!(!a.take_actions().contains(&Action::GetSelection));
 }
+
+/// A head seated read-only because its daemon is an older build may send nothing, so it does not
+/// ask the daemon for the shared selection either: the read would be refused, and the chord that
+/// attaches anyway asks on the next pass.
+#[test]
+fn a_read_only_attach_does_not_ask_for_the_shared_selection() {
+    let (mut a, _) = app_with_at(LOGIN, letibot_sessionlog::protocol::PROTOCOL_VERSION - 1);
+    a.clock(1_000);
+    assert!(
+        a.skew_locked(),
+        "a daemon one number behind seats this head read-only"
+    );
+    assert!(
+        !a.take_actions().contains(&Action::GetSelection),
+        "nothing is asked of a daemon this head may not speak to"
+    );
+}

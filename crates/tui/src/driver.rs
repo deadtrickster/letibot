@@ -635,6 +635,7 @@ impl Link {
             app.link_down(&e.to_string());
         }
 
+        let mut said_locked = false;
         for a in actions {
             // A link opens whether or not the daemon is there: the URL is the person's desktop and this head is
             // the process that has it. Taken ahead of the link-down and read-only arms, since neither has
@@ -678,9 +679,15 @@ impl Link {
                 self.start_force(pid);
                 continue;
             }
+            // Say it once a tick and send nothing, but keep walking: an action queued ahead of
+            // the operator's own answer must not swallow the answer behind it. `StopDaemon` is
+            // handled above this check and is the head's own act, never a word to the daemon.
             if app.skew_locked() {
-                app.refused_while_locked();
-                break;
+                if !said_locked {
+                    app.refused_while_locked();
+                    said_locked = true;
+                }
+                continue;
             }
             // The whole match is one `Result` so that the *only* thing a failed write
             // does is tell the head. Each arm ends in `?` otherwise, which would propagate out

@@ -84,10 +84,13 @@ impl State {
 }
 
 impl App {
-    /// Ask a daemon that keeps selections for this session's, once per load.
+    /// Ask a daemon that keeps selections for this session's, once per load. A head that may send
+    /// nothing - one whose daemon is an older build and which nobody attached anyway - does not ask:
+    /// the read would be refused, and a later `ctrl-^` asks on the next pass.
     pub(super) fn ask_shared_selection(&mut self) {
+        let locked = self.skew_locked();
         let s = &mut self.diagram_sel.shared;
-        if s.asked || s.on || self.daemon_protocol.unwrap_or(0) < SELECTION_SINCE {
+        if s.asked || s.on || locked || self.daemon_protocol.unwrap_or(0) < SELECTION_SINCE {
             return;
         }
         s.asked = true;
