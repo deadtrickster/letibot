@@ -1153,11 +1153,9 @@ fn a_box_that_comes_back_is_sent_the_lines_kept_for_it_in_order() {
         back.next_message(300).is_none(),
         "a line kept for the box was sent twice"
     );
-    assert!(
-        a.server.held_away().is_empty(),
-        "what went over the link is still queued: {:?}",
-        a.server.held_away()
-    );
+    wait_until("the acked lines to leave the owed queue", || {
+        a.server.held_away().is_empty()
+    });
 }
 
 /// A line whose file this box no longer holds still crosses, and says in its own words what did
@@ -1384,6 +1382,9 @@ fn a_seat_announced_before_a_restart_is_still_held_with_its_box_away() {
     );
     // Only the box that is still unreachable keeps a queue: `lab2`'s went, `lab3`'s waits for a box
     // that has never appeared, and it is dropped when it ages out rather than resent by mistake.
+    wait_until("the acked line to leave the owed queue", || {
+        second.held_away() == vec![("lab3".to_string(), 1)]
+    });
     assert_eq!(
         second.held_away(),
         vec![("lab3".to_string(), 1)],
@@ -1420,6 +1421,11 @@ fn a_seat_dropped_from_a_boxs_next_announcement_is_refused() {
         Response::Said { .. } => {}
         other => panic!("the seat the box still names was refused: {other:?}"),
     }
+    // The line crossed live and the far box acked it, so nothing is owed for it.
+    let line = far
+        .next_message(10_000)
+        .expect("the live line reached the box");
+    assert_eq!(line.text, "still there?");
     match sender.dm("drop-2", "lab2/s-b2", "and you?") {
         Response::Refused {
             why: Refused::UnknownAddressee { name, .. },
@@ -1427,11 +1433,9 @@ fn a_seat_dropped_from_a_boxs_next_announcement_is_refused() {
         } => assert_eq!(name, "lab2/s-b2"),
         other => panic!("a seat the box stopped announcing was answered with {other:?}"),
     }
-    assert!(
-        a.server.held_away().is_empty(),
-        "a live box's line was queued: {:?}",
-        a.server.held_away()
-    );
+    wait_until("the acked live line to leave the owed queue", || {
+        a.server.held_away().is_empty()
+    });
 }
 
 impl Seated {

@@ -1634,8 +1634,8 @@ enum Record {
         session: bool,
         on: bool,
     },
-    /// A line waiting for a box that is away, in the form it will be shipped in. Replayed in file
-    /// order, which is the order they were said.
+    /// A line owed to a box, in the form it will be shipped in. Replayed in file order, which is
+    /// the order they were said.
     Held {
         host: String,
         message: Message,
@@ -1807,8 +1807,8 @@ pub struct Chat {
     /// check that reads it. Room state, so it outlives the coordinator, and a pair learned from a
     /// linked box is kept here the same way.
     consents: BTreeMap<(String, String), bool>,
-    /// Lines this box keeps for a box that is away, by that box's host, in the order they were
-    /// said: the promise `pending` makes for a principal with no connection, kept for a whole box.
+    /// Lines this box owes a peer box, by that box's host, in the order they were said: what is
+    /// held for an away box and what was sent live and not yet acked.
     held: BTreeMap<String, VecDeque<Message>>,
     /// The seats each peer box last announced, by its host: the mesh a restart has no memory of.
     peers: BTreeMap<String, PeerSeats>,
@@ -1822,7 +1822,7 @@ pub struct Chat {
     drivers: BTreeMap<String, String>,
     /// Pins and reactions, by room and message. Room state like the asks: kept in the state file.
     marks: BTreeMap<String, BTreeMap<u64, Marks>>,
-    /// Mark changes owed to a box that is away, by its host, oldest first: what `held` is for lines.
+    /// Mark changes this box owes a peer box, by its host, oldest first: what `held` is for lines.
     held_marks: BTreeMap<String, VecDeque<crate::peer::MarkRow>>,
 }
 
@@ -3708,9 +3708,10 @@ impl Chat {
         gone
     }
 
-    /// Keep a line for `host` until that box is back. Bounded by `bound` (a test's door; the room
-    /// passes [`MAX_HELD`]): past it the OLDEST goes, and the caller is handed it to say so. In the
-    /// chat store, so a restart still owes it - and in memory only when the chat has no store.
+    /// Keep a line owed to `host` until that box acks it or comes back. Bounded by `bound` (a
+    /// test's door; the room passes [`MAX_HELD`]): past it the OLDEST goes, and the caller is handed
+    /// it to say so. In the chat store, so a restart still owes it - and in memory only when the
+    /// chat has no store.
     pub fn hold_for(&mut self, host: &str, message: Message, bound: usize) -> Option<Message> {
         let dropped = self.queue_held(host, message.clone(), bound);
         self.write(&[Record::Held {
@@ -3853,9 +3854,9 @@ impl Chat {
             .collect()
     }
 
-    /// Take out every line that has sat in an away box's queue longer than `max_ms`, and say what
-    /// went, per box: past that bound the box is not restarting, it is gone, and the room answers
-    /// each line's sender rather than keep the address.
+    /// Take out every line that has sat in a box's queue longer than `max_ms`, and say what went,
+    /// per box: past that bound the box is not restarting, it is gone, and the room answers each
+    /// line's sender rather than keep the address.
     ///
     /// A queue is in `seq` order and `ts` follows `seq`, so an aged run is the queue's PREFIX: a
     /// line younger than its successor (made while the box was back, its link dropping again before
