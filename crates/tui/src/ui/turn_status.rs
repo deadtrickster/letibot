@@ -568,11 +568,7 @@ impl App {
         if let Some(to) = self.switching_to() {
             out.push((format!("switching to {to}…"), Role::Pending, false));
         }
-        // `/remote-control on`: the session is reachable from LibreChat while this mark is up,
-        // so it rides every frame and not a transient that fades.
-        if self.remote_control {
-            out.push(("remote-control on".to_string(), Role::Pending, false));
-        }
+        // `/remote-control on` is a chip on the box's bottom edge (`bottom_markers`), not a row.
         // `/priority interactive|background`: the operator's word over the rule, drawn only while
         // it moves the claim off what `auto` would have made. A session already in the queue the
         // word asks for says nothing, and `auto` itself draws nothing either.

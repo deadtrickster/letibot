@@ -1820,14 +1820,14 @@ fn remote_control_on_draws_a_mark_on_the_status_row() {
         .position(|r| r.contains("remote-control on"))
         .unwrap_or_else(|| panic!("no mark on the screen:\n{}", during.join("\n")));
     assert!(
-        during[at + 1].trim_start().starts_with('╭'),
-        "the mark is on the status row above the composer:\n{}",
+        during[at].trim_start().starts_with('╰'),
+        "the mark is a chip on the composer's bottom edge:\n{}",
         during.join("\n")
     );
     assert_eq!(
-        &during[..at],
-        &before[..at],
-        "the mark is on the reserved status row and moves nothing above it"
+        &during[..at - 1],
+        &before[..at - 1],
+        "the chip takes no row of its own"
     );
     a.apply(ServerFrame::Settings {
         rows: vec![row("off")],

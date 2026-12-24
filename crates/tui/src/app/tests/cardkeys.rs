@@ -1628,27 +1628,21 @@ fn a_hint_click_is_dropped_when_a_card_came_up_before_it_was_applied() {
 fn a_hint_click_under_a_card_types_nothing() {
     let mut a = app();
     ask(&mut a, 1, testing::requested("r1", "rm"));
-    let screen = a.screen(160, 40);
-    let bar = screen.last().expect("a bar").clone();
-    assert!(
-        a.hint_rows.last().is_some_and(|r| !r.hints.is_empty()),
-        "{bar}"
-    );
-    let h = a
-        .hint_rows
-        .last()
-        .and_then(|r| r.hints.first())
-        .cloned()
-        .unwrap();
-    a.key(Key::Click {
-        x: h.x as u16,
-        y: h.y as u16,
-    });
-    assert!(
-        a.take_injected().is_empty(),
-        "a click under a card typed {:?}",
-        h.bytes
-    );
+    let _ = a.screen(160, 40);
+    // The card's own hint row says its keys, so no bar is drawn under it; any hint that is
+    // drawn still types nothing when clicked.
+    let hints: Vec<_> = a.hint_rows.iter().flat_map(|r| r.hints.clone()).collect();
+    for h in hints {
+        a.key(Key::Click {
+            x: h.x as u16,
+            y: h.y as u16,
+        });
+        assert!(
+            a.take_injected().is_empty(),
+            "a click under a card typed {:?}",
+            h.bytes
+        );
+    }
 }
 
 /// Text in a decision's command is the other party's: it carries no button, wherever it is drawn.

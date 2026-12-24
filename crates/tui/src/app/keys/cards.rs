@@ -505,6 +505,19 @@ impl App {
         self.card_in_field = false;
     }
 
+    /// Esc on a card that has the keys: back to the prompt, and a board question goes back onto
+    /// its line, since it is not this session's to keep in front.
+    fn esc_card(&mut self) {
+        if self
+            .open
+            .first()
+            .is_some_and(|d| crate::ui::cards::decision::is_board_ask(&d.req_id))
+        {
+            self.stash_front_card();
+        }
+        self.unfocus_card();
+    }
+
     /// An open decision, before the composer: while it has the keys its rows and its reply box are
     /// the keyboard's, and while it does not, `↑` and `tab` are how it gets them. The composer's line
     /// is never the card's (R688): a character typed with a row marked is the start of a prompt, and
@@ -565,7 +578,7 @@ impl App {
             // round to the composer.
             Key::Tab => self.card_in_field = true,
             // Esc is the way back to the prompt: the card stays up, its mark stays where it is.
-            Key::Esc => self.unfocus_card(),
+            Key::Esc => self.esc_card(),
             // The marked row is the answer, with the card's own words beside it where the rung takes
             // them (a deny's reason, an always-allow's rule) and never the composer's line.
             Key::Enter if n > 0 => return ControlFlow::Break(self.answer_marked()),
@@ -598,7 +611,7 @@ impl App {
         n: usize,
     ) -> ControlFlow<Option<Action>> {
         match k {
-            Key::Esc => self.unfocus_card(),
+            Key::Esc => self.esc_card(),
             Key::Tab | Key::Down => self.unfocus_card(),
             Key::Up => {
                 if n > 0 {

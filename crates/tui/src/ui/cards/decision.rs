@@ -48,7 +48,7 @@ pub(crate) fn no_ladder_hint() -> &'static str {
 /// are the daemon's ids for a question another session's todo row asks, relayed to the operator's
 /// head because nobody watches that board. `None` for this session's own cards and a child's.
 pub(crate) fn board_asker(d: &OpenDecision) -> Option<&str> {
-    if !(d.req_id.starts_with("relay-ask:") || d.req_id.starts_with("seat-ask:")) {
+    if !is_board_ask(&d.req_id) {
         return None;
     }
     let from_id = d
@@ -62,6 +62,15 @@ pub(crate) fn board_asker(d: &OpenDecision) -> Option<&str> {
         .filter(|h| !h.is_empty())
         .or(from_id)
 }
+
+/// A question another seat's board asks, relayed here: it never takes the keyboard. It waits on
+/// the seat-questions line until the operator opens it.
+pub(crate) fn is_board_ask(req_id: &str) -> bool {
+    req_id.starts_with("relay-ask:") || req_id.starts_with("seat-ask:")
+}
+
+/// How long the seat-questions line is drawn loud after a new board question.
+pub(crate) const BOARD_FLASH_MS: u64 = 3_000;
 
 /// What a rung does with the words in the card's reply box, typed beside the mark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -630,9 +639,13 @@ impl App {
                 (Words::Reason, false) => crate::i18n::t("card.focus.field.reason"),
                 (Words::None, false) => crate::i18n::t("card.focus.field.none"),
             };
+            let row = match board_asker(d) {
+                Some(_) => "card.focus.field.board",
+                None => "card.focus.field",
+            };
             return format!(
                 "  {}",
-                crate::i18n::tf("card.focus.field", &[("title", &title), ("what", what)])
+                crate::i18n::tf(row, &[("title", &title), ("what", what)])
             );
         }
         let keys = if d.kind == "question" {
@@ -651,9 +664,13 @@ impl App {
                 Words::None => ladder_hint().to_string(),
             }
         };
+        let row = match board_asker(d) {
+            Some(_) => "card.focus.row.board",
+            None => "card.focus.row",
+        };
         format!(
             "  {}",
-            crate::i18n::tf("card.focus.row", &[("title", &title), ("keys", &keys)])
+            crate::i18n::tf(row, &[("title", &title), ("keys", &keys)])
         )
     }
 
@@ -661,7 +678,7 @@ impl App {
     /// and scrolls; `choices` is the ladder, the reply box and the hints, never trimmed or scrolled,
     /// because they are the answer. The answer half is wholly this head's, so rano's rungs take its
     /// words. The third element says the pane at `h` is too short for the card: its grant sentence
-    /// has been dropped, and `compose_screen` does not draw the hint bar over its own hint row.
+    /// has been dropped.
     pub(crate) fn decision_card(
         &self,
         d: &OpenDecision,
@@ -761,18 +778,6 @@ impl App {
             rano::agent::text::trim_to(&self.ladder_hint(d), w),
             rano::style::Role::Pending,
         ));
-        // A question's two spellings the model cannot offer: rano draws the hint for a question and
-        // is pinned, so a note on a choice and an abstention are this head's row under it. Without
-        // it they exist and are undiscoverable, which for an affordance is the same as absent.
-        if d.kind == "question" {
-            choices.push(rano::agent::pane::faint(rano::agent::text::trim_to(
-                &format!(
-                    "  {}",
-                    crate::i18n::tf("card.abstain", &[("abstain", ABSTAIN), ("sep", NOTE_SEP)],)
-                ),
-                w,
-            )));
-        }
         // Why a rung a person would look for is not on the ladder: the gate leaves a rung off rather
         // than showing a button whose effect it would decline to honour, and a rung that vanished in
         // silence reads as `maybe I misremembered`. In the `choices` half, which is never trimmed.
@@ -815,7 +820,7 @@ impl App {
         let pinned = row_strings(&choices, p);
         // The grant sentence is explanatory: it is drawn only where the pane holds the whole card and
         // the frame's chrome, and dropped below that so the content viewport keeps its rows for the
-        // evidence. The same short pane stops the hint bar repeating the card's own hint row.
+        // evidence.
         let short = !self.pane_holds_card(content.len() + pinned.len(), h);
         if short && let Some(range) = grant_at {
             content.drain(range);
@@ -880,8 +885,9 @@ impl App {
                     unresolved: t.unresolved,
                 })
                 .collect(),
-            // A reading that found nothing is left off, and so is the clause that explains it.
-            detail: match reading_is_empty(&d.detail) {
+            // A reading that found nothing is left off, and so is the clause that explains it. A
+            // board question's row and relay paragraph are left off too: the header names the seat.
+            detail: match reading_is_empty(&d.detail) || board_asker(d).is_some() {
                 true => String::new(),
                 false => d.detail.clone(),
             },
@@ -889,7 +895,10 @@ impl App {
                 true => String::new(),
                 false => d.access.clone(),
             },
-            because: d.because.clone(),
+            because: match board_asker(d) {
+                Some(_) => String::new(),
+                None => d.because.clone(),
+            },
             advice: d.advice.as_ref().map(model_advice),
             options: d
                 .options

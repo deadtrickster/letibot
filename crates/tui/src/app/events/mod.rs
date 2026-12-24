@@ -428,6 +428,15 @@ impl App {
             }
         }
         open.retain(|d| !self.away.iter().any(|a| a.decision.req_id == d.req_id));
+        // Board questions from other seats wait on their line, unless the operator has one open.
+        let (board, own): (Vec<_>, Vec<_>) = open.into_iter().partition(|d| {
+            crate::ui::cards::decision::is_board_ask(&d.req_id)
+                && !(same_session && self.open.iter().any(|o| o.req_id == d.req_id))
+        });
+        let open = own;
+        for d in board {
+            self.park_board_ask(d);
+        }
         let was_asking = self.open.first().cloned();
         self.open = open;
         // The card the operator was answering went while they typed in its box (a deadline, or another head), and

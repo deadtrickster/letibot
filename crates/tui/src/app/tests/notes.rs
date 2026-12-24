@@ -1348,14 +1348,10 @@ fn a_counter_that_has_moved_reaches_the_border_and_a_zero_one_does_not() {
         snapshot: Box::new(hub.snapshot()),
         scrubbed: Default::default(),
     });
-    // The border says it with a triangle, pinned right - a fact that exists
-    // only while it does, and never a resident sentence of bright yellow.
+    // The border says it with a triangle, pinned right, naming the first counter that moved
+    // and where the rest are: a bare triangle explained nothing.
     let screen = a.screen(120, 24).join("\n");
-    assert!(screen.contains('⚠'), "{screen}");
-    assert!(
-        !screen.contains("dropped 12"),
-        "the numbers are /status's, not the border's: {screen}"
-    );
+    assert!(screen.contains("⚠ dropped · /status"), "{screen}");
     // The unboxed composer - no border to pin a triangle to - names them on a
     // line of its own, read HERE, before the screen below acknowledges the alarm
     //.

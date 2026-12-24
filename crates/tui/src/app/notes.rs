@@ -258,6 +258,27 @@ impl App {
         self.counters().exceeds(self.acked)
     }
 
+    /// The first disclosure counter that moved past what was acknowledged, by name: what the edge's
+    /// triangle says, so it is not a mark with no explanation. The count is `/status`'s, so the
+    /// edge does not change on every tick.
+    pub(crate) fn alarm_word(&self) -> Option<String> {
+        let (now, seen) = (self.counters(), self.acked);
+        [
+            ("dropped", now.dropped, seen.dropped),
+            ("scrubbed", now.scrubbed, seen.scrubbed),
+            ("resync", now.resyncs, seen.resyncs),
+            ("unreadable", now.unreadable, seen.unreadable),
+            ("gap", now.gaps, seen.gaps),
+            ("orphan", now.orphan_bodies, seen.orphan_bodies),
+            ("slow", now.slow_first_byte, seen.slow_first_byte),
+            ("refused", now.refused, seen.refused),
+            ("failed", now.failed, seen.failed),
+        ]
+        .into_iter()
+        .find(|(_, n, s)| n > s)
+        .map(|(name, _, _)| format!("{name} · /status"))
+    }
+
     /// This head's six disclosure counters, as one value - the shape the alarm and its
     /// acknowledgement both compare, so *"has anything moved"* has one definition.
     pub(crate) fn counters(&self) -> Counters {

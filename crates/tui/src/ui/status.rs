@@ -112,7 +112,7 @@ impl App {
         if let Some(a) = self
             .away
             .iter()
-            .find(|a| !a.is_todo() && a.session_id == self.session_id)
+            .find(|a| !a.is_todo() && !a.is_board() && a.session_id == self.session_id)
         {
             use letibot_sessionlog::event::OnTimeout;
             let d = &a.decision;
@@ -135,7 +135,7 @@ impl App {
             let others = self
                 .away
                 .iter()
-                .filter(|o| !o.is_todo() && o.session_id == self.session_id)
+                .filter(|o| !o.is_todo() && !o.is_board() && o.session_id == self.session_id)
                 .count()
                 - 1;
             let mut more: Vec<String> = Vec::new();

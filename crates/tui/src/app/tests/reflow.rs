@@ -825,7 +825,7 @@ fn narrow_wrap() -> (App, Expect) {
 
 /// A row's text with every escape this head wrote taken off it, so the checks read what a person
 /// reads and not the rendition.
-fn plain_of(rows: &[String]) -> Vec<String> {
+pub(super) fn plain_of(rows: &[String]) -> Vec<String> {
     rows.iter().map(|r| seen(r)).collect()
 }
 

@@ -243,7 +243,7 @@ impl App {
             // alt-h folds the questions waiting on you away, and back - not Esc, which already
             // means "stop" and "back to the bottom".
             Key::AltH => {
-                self.toggle_asks_folded();
+                self.alt_h();
                 return None;
             }
             Key::AltL => {
@@ -491,7 +491,7 @@ impl App {
             if self
                 .away
                 .iter()
-                .any(|a| a.session_id == sid && !a.is_todo())
+                .any(|a| a.session_id == sid && !a.is_todo() && !a.is_board())
             {
                 self.say(
                     "a decision put away is waiting in this subagent — alt-a brings it back; \

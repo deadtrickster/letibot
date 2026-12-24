@@ -1457,6 +1457,7 @@ mod asks;
 mod attention;
 mod bang_run;
 mod bindings;
+mod board_question;
 mod bottom;
 mod card_field;
 mod cardkeys;

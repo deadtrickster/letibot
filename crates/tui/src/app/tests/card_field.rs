@@ -29,6 +29,8 @@ fn seat_question(a: &mut App, seq: u64) {
         });
     }
     ask(a, seq, e);
+    // A board question waits on its line; the operator opens it.
+    a.key(Key::AltH);
 }
 
 /// A head attached to an idle session, or to one with a turn running.

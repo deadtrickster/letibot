@@ -979,12 +979,10 @@ fn a_question_takes_a_note_on_a_choice_and_an_abstention() {
         a
     };
 
-    // The card says how, and it says it in the half that is never trimmed - the row
-    // nearest the composer, where a person is already looking when they answer.
+    // The card does not spell the two forms out on a row of its own: /help does.
     let a = app();
     let card = a.decision_lines(&one, 200).join("\n");
-    assert!(card.contains("type `abstain`"), "{card}");
-    assert!(card.contains("puts your note on that choice"), "{card}");
+    assert!(!card.contains("type `abstain`"), "{card}");
 
     // A choice with the person's own note on it. The note rides the INDEX, so the
     // model gets back which of the three it offered *and* what was said about it  -

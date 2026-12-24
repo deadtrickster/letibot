@@ -1528,6 +1528,9 @@ pub struct App {
     /// cards and the todo rows' cards alike, each with the words and the row that were on it.
     /// See [`AwayCard`] and [`App::put_question_away`].
     pub(crate) away: Vec<AwayCard>,
+    /// Until when the seat-questions line is drawn loud: a new board question flashes it once
+    /// instead of taking the keyboard.
+    pub(crate) board_flash_until: u64,
     /// What alt-h folded away, by [`App::waiting_keys`]: `None` while nothing is folded. The fold
     /// holds while everything waiting is something it hid. See `app/waiting.rs`.
     pub(crate) asks_hidden: Option<Vec<String>>,
@@ -2065,6 +2068,7 @@ impl App {
             asks_setting: None,
             asks_board: None,
             away: Vec::new(),
+            board_flash_until: 0,
             asks_hidden: None,
             answering: Vec::new(),
             todo_answered: Vec::new(),

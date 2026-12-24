@@ -44,6 +44,11 @@ impl AwayCard {
     pub(crate) fn is_todo(&self) -> bool {
         self.decision.req_id.starts_with(TODO_ASK)
     }
+
+    /// Whether this is another seat's board question waiting on its line.
+    pub(crate) fn is_board(&self) -> bool {
+        crate::ui::cards::decision::is_board_ask(&self.decision.req_id)
+    }
 }
 
 impl App {
@@ -269,7 +274,7 @@ impl App {
     /// Move the card on top of the open list to [`App::away`] with the words typed IN it and the
     /// mark, and empty its reply box of them. The composer's line is the operator's and is not this
     /// card's to carry away (R688).
-    fn stash_front_card(&mut self) {
+    pub(crate) fn stash_front_card(&mut self) {
         if self.open.is_empty() {
             return;
         }
@@ -623,7 +628,7 @@ impl App {
         if self
             .away
             .iter()
-            .any(|a| !a.is_todo() && a.session_id == sid)
+            .any(|a| !a.is_todo() && !a.is_board() && a.session_id == sid)
         {
             if !self.open.is_empty() && !self.open[0].req_id.starts_with(TODO_ASK) {
                 self.say("answer the open card first — then alt-a brings the question back");
@@ -635,7 +640,7 @@ impl App {
             let Some(i) = self
                 .away
                 .iter()
-                .position(|a| !a.is_todo() && a.session_id == sid)
+                .position(|a| !a.is_todo() && !a.is_board() && a.session_id == sid)
             else {
                 return;
             };
@@ -656,6 +661,10 @@ impl App {
             return;
         }
         let asks = self.operator_asks();
+        // Then another seat's board question, when no todo row of this session waits.
+        if asks.is_empty() && self.open.is_empty() && self.open_board_ask() {
+            return;
+        }
         let kept = self.away.iter().find_map(|a| {
             let content = a.decision.req_id.strip_prefix(TODO_ASK)?;
             (a.session_id == sid

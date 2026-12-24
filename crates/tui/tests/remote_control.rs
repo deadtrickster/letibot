@@ -61,26 +61,18 @@ fn screen(a: &mut App) -> String {
     a.screen(W, 30).join("\n")
 }
 
-/// The line directly above the composer's box: the status row a persistent mark rides.
-fn status_row(screen: &str) -> &str {
-    let lines: Vec<&str> = screen.lines().collect();
-    let top = lines
-        .iter()
-        .position(|l| l.trim_start().starts_with('╭'))
-        .expect("the composer's box is on the screen");
-    lines[top - 1]
+/// The composer box's bottom edge: the chips a persistent mark rides.
+fn bottom_edge(screen: &str) -> &str {
+    screen
+        .lines()
+        .rfind(|l| l.trim_start().starts_with('╰'))
+        .expect("the composer's box is on the screen")
 }
 
-/// Whether the status row carries the `remote-control on` mark as its own entry (and not the
-/// verb's answer sentence, which names the same words with a colon).
+/// Whether the edge carries the `remote-control on` chip (and not the verb's answer sentence,
+/// which names the same words with a colon).
 fn has_mark(screen: &str) -> bool {
-    status_row(screen).split(" · ").any(|entry| {
-        entry
-            .trim()
-            .trim_start_matches('·')
-            .trim()
-            .starts_with("remote-control on")
-    })
+    bottom_edge(screen).contains("remote-control on")
 }
 
 fn world_cfg(worktree: &Path, socket: &Path, store: &Path, session: &str) -> Config {

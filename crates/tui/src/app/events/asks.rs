@@ -113,11 +113,10 @@ impl App {
                     };
                     return Disposition::Rendered;
                 }
-                self.open.retain(|d| d.req_id != req_id);
                 // The highlight is NOT reset here: the card goes to the BACK, and the one on
                 // screen keeps the row the operator moved to. `App::sync_front` resets it when
                 // the front card changes, so a fresh question still starts at the top.
-                self.open.push(OpenDecision {
+                let d = OpenDecision {
                     req_id,
                     write_targets,
                     kind,
@@ -140,7 +139,23 @@ impl App {
                     // snapshot path at `apply` carries the real `asked_ts`.
                     asked_ts: 0,
                     edits,
-                });
+                };
+                // Another seat's board question waits on the seat-questions line and never takes
+                // the keyboard; one the operator opened is refreshed where it is.
+                let board = crate::ui::cards::decision::is_board_ask(&d.req_id);
+                if board && !self.open.iter().any(|o| o.req_id == d.req_id) {
+                    self.park_board_ask(d);
+                    return Disposition::Rendered;
+                }
+                match self.open.iter().position(|o| o.req_id == d.req_id) {
+                    Some(i) if board => {
+                        self.open[i] = d;
+                    }
+                    _ => {
+                        self.open.retain(|o| o.req_id != d.req_id);
+                        self.open.push(d);
+                    }
+                }
                 Disposition::Rendered
             }
             SessionEvent::DecisionAnswered {

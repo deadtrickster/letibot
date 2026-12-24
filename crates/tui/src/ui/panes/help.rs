@@ -51,13 +51,17 @@ pub(crate) fn help_lines_with(
              always-allow is written with, each previewed on the card. esc on the card is back to the \
              prompt; esc with the \
              prompt's keys puts any card away unanswered — it keeps waiting, a line above the prompt says \
-             so — and alt-a brings it back; alt-a also opens a todo row's question waiting on you",
+             so — and alt-a brings it back; alt-a also opens a todo row's question waiting on you. \
+             in a question's reply box `abstain` answers nothing and `<choice> -- <note>` puts your \
+             note on that choice",
         ),
         (
             "alt-h",
-            "fold the yellow line of what waits on you away while you dig: the box's bottom edge \
-             counts them instead (`N waiting · alt-h`), alt-h brings the line back, and a new \
-             question shows itself. `/asks` lists every one whole, answering none",
+            "another seat's board questions wait on one line (`N questions from other seats`) and \
+             never take the keyboard: alt-h opens the oldest as a card, alt-h or esc puts it back. \
+             with none waiting, alt-h folds the yellow line of what waits on you away while you \
+             dig: the box's bottom edge counts them instead (`N waiting · alt-h`), alt-h brings the \
+             line back, and a new question shows itself. `/asks` lists every one whole, answering none",
         ),
         (
             "alt-r alt-p",

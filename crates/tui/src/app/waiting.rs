@@ -15,7 +15,7 @@ impl App {
             out.push(format!("cmd:{}", p.command));
         }
         for a in &self.away {
-            if !a.is_todo() && a.session_id == self.session_id {
+            if !a.is_todo() && !a.is_board() && a.session_id == self.session_id {
                 out.push(a.decision.req_id.clone());
             }
         }
@@ -38,6 +38,95 @@ impl App {
     /// The count the bottom edge draws while folded: how many things wait on you.
     pub(crate) fn asks_folded_count(&self) -> Option<usize> {
         self.asks_folded().then(|| self.waiting_keys().len())
+    }
+
+    /// Other seats' board questions waiting on their line in this session, oldest first.
+    pub(crate) fn board_asks(&self) -> impl Iterator<Item = &AwayCard> {
+        self.away
+            .iter()
+            .filter(|a| a.is_board() && a.session_id == self.session_id)
+    }
+
+    /// A board question arrives or is refreshed: it waits on the seat-questions line and never
+    /// takes the keyboard. A new one flashes the line once.
+    pub(crate) fn park_board_ask(&mut self, d: letibot_sessionlog::view::OpenDecision) {
+        if let Some(a) = self.away.iter_mut().find(|a| a.decision.req_id == d.req_id) {
+            a.decision = d;
+            return;
+        }
+        self.away.push(AwayCard {
+            session_id: self.session_id.clone(),
+            decision: d,
+            draft: String::new(),
+            sel: 0,
+            in_field: false,
+        });
+        self.board_flash_until = self.now_ms + crate::ui::cards::decision::BOARD_FLASH_MS;
+    }
+
+    /// Open the oldest board question as the card, with the keys. False when none waits.
+    pub(crate) fn open_board_ask(&mut self) -> bool {
+        let sid = self.session_id.clone();
+        let Some(i) = self
+            .away
+            .iter()
+            .position(|a| a.is_board() && a.session_id == sid)
+        else {
+            return false;
+        };
+        let a = self.away.remove(i);
+        self.card_field = letibot_ui::editor::Editor::new();
+        if !a.draft.is_empty() {
+            self.card_field.insert(&a.draft);
+        }
+        let rows = decision_rows(&a.decision);
+        self.sel = a.sel.min(rows.saturating_sub(1));
+        self.sel_for = a.decision.req_id.clone();
+        self.card_focus = true;
+        self.card_in_field = rows == 0 || a.in_field;
+        self.open.insert(0, a.decision);
+        true
+    }
+
+    /// alt-h: a board question's card closes back onto its line; with none open and one waiting,
+    /// the oldest opens; otherwise fold what waits on you away, or bring it back.
+    pub(crate) fn alt_h(&mut self) {
+        if self
+            .open
+            .first()
+            .is_some_and(|d| crate::ui::cards::decision::is_board_ask(&d.req_id))
+        {
+            self.stash_front_card();
+            return;
+        }
+        if self.card_up().is_none() && self.open.is_empty() && self.open_board_ask() {
+            return;
+        }
+        self.toggle_asks_folded();
+    }
+
+    /// The seat-questions line: one row, the count and the key, loud for a moment after a new one.
+    pub(crate) fn board_line(&self, w: usize) -> Vec<String> {
+        let n = self.board_asks().count();
+        if n == 0 {
+            return Vec::new();
+        }
+        let front = self
+            .open
+            .first()
+            .is_some_and(|d| crate::ui::cards::decision::is_board_ask(&d.req_id));
+        let said = if front {
+            crate::i18n::tf("card.board_more", &[("n", &n.to_string())])
+        } else {
+            crate::i18n::count("card.board_line", n)
+        };
+        let role = if self.now_ms < self.board_flash_until {
+            rano::style::Role::Attention
+        } else {
+            rano::style::Role::Pending
+        };
+        let line = rano::agent::text::one(rano::agent::text::trim_to(&said, w), role);
+        crate::ui::rows::row_strings(&[line], self.cfg.palette())
     }
 
     /// alt-h - fold what waits on you away, or bring it back.

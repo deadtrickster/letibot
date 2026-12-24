@@ -233,9 +233,6 @@ impl App {
         // Which card the slot holds, as a click target - set by the arm that drew it,
         // so the record names the card on the screen and not one that is merely open.
         let mut card_target: Option<Target> = None;
-        // Whether the pane is too short to hold the decision card it drew whole: the card has
-        // already dropped its explanatory rows, and the hint bar stops repeating its hint row.
-        let mut card_short = false;
         let (dec, dec_pinned): (Vec<String>, Vec<String>) =
             match (shown_secret, shown_prompt, self.open.first()) {
                 (Some(ask), _, _) => (self.secret_lines(ask, w), Vec::new()),
@@ -268,8 +265,7 @@ impl App {
                 }
                 (None, None, Some(d)) => {
                     card_target = Some(Target::Decision);
-                    let (dec, pinned, short) = self.decision_card(d, w, h);
-                    card_short = short;
+                    let (dec, pinned, _) = self.decision_card(d, w, h);
                     (dec, pinned)
                 }
                 // The mode card rides the ask card's slot: a compact card at the bottom with the transcript still
@@ -327,7 +323,9 @@ impl App {
         let limit_notice = self.limit_notice_line(w);
         // A board waiting on the operator rides the same slot - see [`App::waiting_line`]: a
         // state, never given up by the fit ladder while a person is being waited on.
-        let waiting = self.waiting_line(w);
+        let mut waiting = self.waiting_line(w);
+        // Other seats' board questions: one line, never the keyboard.
+        waiting.extend(self.board_line(w));
         // A stale prompt the operator said `not now` to rides the same slot - the reseat
         // card pinned (`app::reseat`): a state, never given up by the fit ladder while it is
         // true, so it keeps staring while the operator keeps working.
@@ -496,9 +494,9 @@ impl App {
         } else if self.alarmed() {
             chrome.push(self.status_line(w));
         }
-        // On a short pane a decision card's own hint row above the composer already says these
-        // words: the bar does not repeat them, and the row goes to the transcript instead.
-        let bar_repeats_the_card = card_short && matches!(card_target, Some(Target::Decision));
+        // A decision card's own hint row already says these words: the bar does not repeat them
+        // at any height, and the row goes to the transcript instead.
+        let bar_repeats_the_card = matches!(card_target, Some(Target::Decision));
         if hint && !bar_repeats_the_card {
             // The find bar takes the hint bar's row while it is open: one row that always exists,
             // so a bar does not reflow the conversation under it, and it is the row that already
@@ -1057,8 +1055,13 @@ impl App {
         };
         let standings = self.queue_standings();
         let shadow = self.shadow_marker();
+        let chips = Chips {
+            alarm: self.alarm_word(),
+            remote: self.remote_control,
+        };
         let mut right = bottom_markers(
             &bottom,
+            &chips,
             &standings,
             self.asks_folded_count(),
             self.plugin_badge(),
@@ -1080,6 +1083,7 @@ impl App {
             words = bare.words();
             right = bottom_markers(
                 &bottom,
+                &chips,
                 &bare,
                 self.asks_folded_count(),
                 self.plugin_badge(),
@@ -1423,8 +1427,15 @@ impl App {
 /// The bottom edge's right-hand markers as a line: the alarm, `holding`, the rung, and the queue's standings.
 /// The standings are last and are the one piece here that is not about this head: they are drawn from the
 /// daemon's own states and never from a count this head keeps.
+/// The edge's chips that are this head's state: the alarm with what moved, and remote control.
+struct Chips {
+    alarm: Option<String>,
+    remote: bool,
+}
+
 fn bottom_markers(
     b: &BoxBottom,
+    chips: &Chips,
     standings: &Standings,
     folded: Option<usize>,
     badge: Option<(String, Role)>,
@@ -1439,7 +1450,16 @@ fn bottom_markers(
         }
     };
     if b.alarmed {
-        right.push(Span::role("⚠", Role::Warning));
+        let said = chips
+            .alarm
+            .as_deref()
+            .map_or_else(|| "⚠".to_string(), |w| format!("⚠ {w}"));
+        right.push(Span::role(said, Role::Warning));
+    }
+    // `/remote-control on`: reachable from LibreChat while the chip is up.
+    if chips.remote {
+        sep(&mut right);
+        right.push(Span::role("remote-control on", Role::Pending));
     }
     // What waits on you, folded away - counted where the eye already goes, in the register
     // the line it replaces was in, and with the key that brings it back.
