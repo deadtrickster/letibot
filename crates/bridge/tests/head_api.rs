@@ -7954,6 +7954,7 @@ fn the_room_routes_are_owner_only() {
     let world = World::start("rmown", vec![Script::Text("ok".into())]);
     let room = Coordinator::start("rmown");
     let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let blob_path = format!("/v1/rooms/blobs/{}", "a".repeat(64));
     for (method, path, body) in [
         ("GET", "/v1/rooms", None),
         ("GET", "/v1/rooms/host/messages", None),
@@ -7961,12 +7962,143 @@ fn the_room_routes_are_owner_only() {
         ("GET", "/v1/rooms/events", None),
         ("GET", "/v1/rooms/who", None),
         ("GET", "/v1/rooms/read", None),
+        ("POST", "/v1/rooms/blobs", Some("x")),
+        ("GET", blob_path.as_str(), None),
     ] {
         let (status, body) = call(addr, method, path, Some(TOKEN_B), body);
         assert_eq!(status, 403, "{method} {path}: {body}");
         let v: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(v["error"]["code"], "not_owner", "{method} {path}: {body}");
     }
+}
+
+/// A picture goes into the coordinator's blob store, a line names it, the line reads back with its
+/// attachment and a `blob:` ref in its words, and the bytes come back by id with an immutable
+/// cache. A file that is not a picture and an id that is not a blob are refused before the room.
+#[test]
+fn a_room_line_carries_a_picture_the_chat_uploaded() {
+    let _env = lock_env();
+    let world = World::start("rmblob", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rmblob");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let png = letibot_transcript::testing::png(8, 8);
+
+    let (status, _, body) = raw_call(
+        addr,
+        "POST",
+        "/v1/rooms/blobs",
+        TOKEN_A,
+        &[("X-Filename", "shot%20one.png")],
+        &png,
+    );
+    let body = String::from_utf8_lossy(&body).to_string();
+    assert_eq!(status, 201, "{body}");
+    let a: Value = serde_json::from_str(&body).unwrap();
+    let id = a["id"].as_str().unwrap().to_string();
+    assert_eq!(id.len(), 64, "{body}");
+    assert_eq!(a["mime"], "image/png", "{body}");
+    assert_eq!(a["name"], "shot one.png", "{body}");
+    assert_eq!(a["bytes"], png.len(), "{body}");
+
+    let (status, _, body) = raw_call(
+        addr,
+        "POST",
+        "/v1/rooms/blobs",
+        TOKEN_A,
+        &[],
+        b"just some words",
+    );
+    assert_eq!(status, 415, "{}", String::from_utf8_lossy(&body));
+
+    let said = json!({ "text": "look", "attachments": [{ "id": id, "name": "shot]one" }] });
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/rooms/host/messages",
+        Some(TOKEN_A),
+        Some(&said.to_string()),
+    );
+    assert_eq!(status, 201, "{body}");
+    // A picture alone is a line: the words are the reference.
+    let alone = json!({ "attachments": [id] });
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/rooms/host/messages",
+        Some(TOKEN_A),
+        Some(&alone.to_string()),
+    );
+    assert_eq!(status, 201, "{body}");
+
+    let (_, body) = call(
+        addr,
+        "GET",
+        "/v1/rooms/host/messages?last=2",
+        Some(TOKEN_A),
+        None,
+    );
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let first = &v["messages"][0];
+    assert_eq!(first["attachments"][0]["id"], id.as_str(), "{body}");
+    assert_eq!(first["attachments"][0]["mime"], "image/png", "{body}");
+    assert_eq!(
+        first["text"],
+        format!("look\n![shotone](blob:{id})"),
+        "{body}"
+    );
+    assert_eq!(
+        v["messages"][1]["text"],
+        format!("![picture](blob:{id})"),
+        "{body}"
+    );
+
+    let path = format!("/v1/rooms/blobs/{id}");
+    let (status, head, bytes) = raw_call(addr, "GET", &path, TOKEN_A, &[], b"");
+    assert_eq!(status, 200, "{head}");
+    assert_eq!(bytes, png);
+    assert!(head.contains("content-type: image/png"), "{head}");
+    assert!(head.contains("immutable"), "{head}");
+    let tag = format!("\"{id}\"");
+    let (status, _, bytes) = raw_call(
+        addr,
+        "GET",
+        &path,
+        TOKEN_A,
+        &[("If-None-Match", tag.as_str())],
+        b"",
+    );
+    assert_eq!(status, 304);
+    assert!(bytes.is_empty());
+
+    let missing = format!("/v1/rooms/blobs/{}", "0".repeat(64));
+    let (status, _, body) = raw_call(addr, "GET", &missing, TOKEN_A, &[], b"");
+    assert_eq!(status, 404, "{}", String::from_utf8_lossy(&body));
+
+    for bad in [
+        json!({ "text": "x", "attachments": ["nope"] }),
+        json!({ "text": "x", "attachments": [id, id, id, id, id] }),
+        json!({ "text": "x", "attachments": "nope" }),
+        json!({ "attachments": [] }),
+    ] {
+        let (status, body) = call(
+            addr,
+            "POST",
+            "/v1/rooms/host/messages",
+            Some(TOKEN_A),
+            Some(&bad.to_string()),
+        );
+        assert_eq!(status, 400, "{bad}: {body}");
+    }
+    // An id the store does not hold is the room's own refusal.
+    let unknown = json!({ "text": "x", "attachments": ["1".repeat(64)] });
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/rooms/host/messages",
+        Some(TOKEN_A),
+        Some(&unknown.to_string()),
+    );
+    assert_eq!(status, 404, "{body}");
 }
 
 // ──────────────────────── R734: the seats routes, for a chat ────────────────────────

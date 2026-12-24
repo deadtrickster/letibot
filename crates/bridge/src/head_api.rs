@@ -131,7 +131,8 @@
 //! the line is unpinned. head-api opens the coordinator's operator seat itself - the same one the
 //! TUI's room pane speaks through - so a posted line is authored `operator`, the room's own
 //! refusals come back as the room's own code and sentence, and reading moves no cursor. [`rooms`]
-//! has the shapes.
+//! has the shapes. `POST /v1/rooms/blobs` puts one picture in the coordinator's blob store, a
+//! line names its id in `attachments`, and `GET /v1/rooms/blobs/{id}` reads the bytes back.
 //!
 //! What a call made that is not text reaches the chat as a PAIR of fences and one route. After the
 //! `letibot-tool` fence of the call that made it comes one `letibot-media` fence -
@@ -231,6 +232,8 @@ pub const SEAT_TODOS_TAIL: &str = "/todos";
 pub const SEAT_MESSAGES_TAIL: &str = "/messages";
 /// The caller's own room read marks, kept here so every device of one account agrees.
 pub const PATH_ROOMS_READ: &str = "/v1/rooms/read";
+/// The coordinator's blob store: `POST` one picture, `GET …/{id}` its bytes.
+pub const PATH_ROOMS_BLOBS: &str = "/v1/rooms/blobs";
 /// Everything on this box waiting on the operator, in one list.
 pub const PATH_ATTENTION: &str = "/v1/attention";
 /// `PATH_ROOMS/<room>/` + this tail. A room id holds a `/` (`project/<key>`), so the room is
@@ -3352,6 +3355,18 @@ fn handle(stream: &mut TcpStream, server: &Server) {
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
+    if path == PATH_ROOMS_BLOBS {
+        return match req.method.as_str() {
+            "POST" => rooms_blob_upload_route(stream, server, &req),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
+    }
+    if let Some(id) = room_blob_path(path) {
+        return match req.method.as_str() {
+            "GET" | "HEAD" => rooms_blob_route(stream, server, id, &req),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
+    }
     if let Some(room) = room_path(path) {
         return match req.method.as_str() {
             "GET" => rooms_read_route(stream, server, &room, &req.path),
@@ -4243,8 +4258,13 @@ fn rooms_post_route(stream: &mut TcpStream, server: &Server, room: &str, body: &
             "the body must be a JSON object, e.g. {\"text\":\"the build is green\"}",
         );
     }
+    let files = match room_attachments(v.get("attachments")) {
+        Ok(files) => files,
+        Err(why) => return api_error(stream, 400, "invalid_request", &why),
+    };
     let text = match v.get("text") {
         Some(Value::String(text)) if !text.trim().is_empty() => text.trim().to_string(),
+        None | Some(Value::Null) | Some(Value::String(_)) if !files.is_empty() => String::new(),
         _ => {
             return api_error(
                 stream,
@@ -4254,6 +4274,10 @@ fn rooms_post_route(stream: &mut TcpStream, server: &Server, room: &str, body: &
             );
         }
     };
+    // Seats read the words, so each picture is named in them too, as a seat's own say names it.
+    let text = letibot_tools::builtins::room::referenced(&text, &files)
+        .trim()
+        .to_string();
     let to = match v.get("to") {
         None | Some(Value::Null) => None,
         Some(Value::String(to)) if to.trim().is_empty() => None,
@@ -4294,10 +4318,147 @@ fn rooms_post_route(stream: &mut TcpStream, server: &Server, room: &str, body: &
             );
         }
     };
-    match server.rooms.say(room, &text, to, thread, kind) {
+    let ids = files.into_iter().map(|(id, _)| id).collect();
+    match server
+        .rooms
+        .say_with(room, &text, to, thread, kind, Vec::new(), ids)
+    {
         Ok(seq) => reply::json(stream, 201, None, &json!({ "seq": seq })),
         Err(why) => room_error(stream, &why),
     }
+}
+
+/// A body's `attachments`: up to the room's four blob ids, each a string or `{id, name}`, as
+/// `(id, name)`. The name is only the alt text the line's words carry.
+fn room_attachments(v: Option<&Value>) -> Result<Vec<(String, String)>, String> {
+    let list = match v {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(list)) => list,
+        Some(_) => return Err("`attachments` is an array of blob ids".into()),
+    };
+    if list.len() > letibot_room::chat::MAX_ATTACHMENTS {
+        return Err(format!(
+            "a line carries at most {} attachments and this one names {}",
+            letibot_room::chat::MAX_ATTACHMENTS,
+            list.len()
+        ));
+    }
+    let mut out = Vec::with_capacity(list.len());
+    for item in list {
+        let (id, name) = match item {
+            Value::String(id) => (id.as_str(), ""),
+            Value::Object(o) => (
+                o.get("id").and_then(Value::as_str).unwrap_or(""),
+                o.get("name").and_then(Value::as_str).unwrap_or(""),
+            ),
+            _ => ("", ""),
+        };
+        if !letibot_transcript::blob::is_blob_id(id) {
+            return Err(format!(
+                "`{id}` is not a blob id: upload the file to {PATH_ROOMS_BLOBS} first"
+            ));
+        }
+        // The alt text sits inside `![...]`: brackets and line breaks would end it early.
+        let name: String = name
+            .chars()
+            .filter(|c| !matches!(c, '[' | ']' | '(' | ')') && !c.is_control())
+            .take(80)
+            .collect();
+        let name = if name.trim().is_empty() {
+            "picture".to_string()
+        } else {
+            name.trim().to_string()
+        };
+        out.push((id.to_string(), name));
+    }
+    Ok(out)
+}
+
+/// `PATH_ROOMS_BLOBS/<id>`, the id a sha256 hex. Anything else under the prefix is not a blob.
+fn room_blob_path(path: &str) -> Option<&str> {
+    let id = path.strip_prefix(PATH_ROOMS_BLOBS)?.strip_prefix('/')?;
+    letibot_transcript::blob::is_blob_id(id).then_some(id)
+}
+
+/// `POST /v1/rooms/blobs` (owner-only): the raw body, one picture, into the coordinator's blob
+/// store. The type is read from the bytes, never from the client; answers the attachment a line
+/// names, `{id, mime, name, bytes, w?, h?}`.
+fn rooms_blob_upload_route(
+    stream: &mut TcpStream,
+    server: &Server,
+    req: &crate::browser::http::Request,
+) {
+    if req.body.is_empty() {
+        return api_error(stream, 400, "empty_body", "an upload needs a body");
+    }
+    if req.body.len() > letibot_room::blob::MAX_BLOB {
+        return api_error(
+            stream,
+            413,
+            "blob_too_large",
+            &format!(
+                "the room takes at most {} bytes per file and this one is {}",
+                letibot_room::blob::MAX_BLOB,
+                req.body.len()
+            ),
+        );
+    }
+    let name = req
+        .header("x-filename")
+        .map(|n| decode_segment(n).trim().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "picture".to_string());
+    let mime = match letibot_transcript::media::sniff_mime("", &req.body) {
+        Some(m) if m.starts_with("image/") => m,
+        _ => {
+            return api_error(
+                stream,
+                415,
+                "bad_mime",
+                "a room line carries pictures: png, jpeg, gif or webp",
+            );
+        }
+    };
+    match server.rooms.put_blob(&name, mime, &req.body) {
+        Ok(a) => reply::json(stream, 201, None, &json!(a)),
+        Err(why) => room_error(stream, &why),
+    }
+}
+
+/// `GET`/`HEAD /v1/rooms/blobs/{id}` (owner-only): one blob's bytes from the coordinator's store.
+/// The id is the content, so the answer never changes and is cached as immutable.
+fn rooms_blob_route(
+    stream: &mut TcpStream,
+    server: &Server,
+    id: &str,
+    req: &crate::browser::http::Request,
+) {
+    let etag = format!("\"{id}\"");
+    if req
+        .header("if-none-match")
+        .is_some_and(|t| t.trim() == etag)
+    {
+        let _ = reply::head(
+            stream,
+            304,
+            &format!("ETag: {etag}\r\nCache-Control: private, max-age=31536000, immutable\r\n"),
+        );
+        return;
+    }
+    let (attachment, bytes) = match server.rooms.get_blob(id) {
+        Ok(got) => got,
+        Err(why) => return room_error(stream, &why),
+    };
+    let lines = format!(
+        "Content-Type: {}\r\nContent-Length: {}\r\nETag: {etag}\r\nCache-Control: private, max-age=31536000, immutable\r\nX-Content-Type-Options: nosniff\r\n{}",
+        attachment.mime,
+        bytes.len(),
+        reply::disposition(&attachment.name),
+    );
+    if reply::head(stream, 200, &lines).is_ok() && req.method != "HEAD" {
+        let _ = stream.write_all(&bytes);
+    }
+    let _ = stream.flush();
 }
 
 /// `GET /v1/rooms/announcements` (owner-only): `{announcements: [{room, seq, by, ms, author, ts,

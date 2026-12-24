@@ -18,8 +18,8 @@ use std::time::Duration;
 use letibot_room::chat::Presence;
 use letibot_room::client::Client;
 use letibot_room::{
-    Event, MarkView, Marks, Message, OPERATOR, Refused, Request, Response, RoomInfo, SayKind, Seat,
-    SeatId, Speaker,
+    Attachment, Event, MarkView, Marks, Message, OPERATOR, Refused, Request, Response, RoomInfo,
+    SayKind, Seat, SeatId, Speaker,
 };
 use serde_json::{Value, json};
 
@@ -65,7 +65,7 @@ impl RoomError {
         match self {
             RoomError::Refused { code, why } => (
                 match code.as_str() {
-                    "unknown_chat_room" | "unknown_room" | "not_your_room" => 404,
+                    "unknown_chat_room" | "unknown_room" | "not_your_room" | "unknown_blob" => 404,
                     _ => 400,
                 },
                 code.clone(),
@@ -345,6 +345,21 @@ impl Rooms {
         kind: SayKind,
         refs: Vec<letibot_room::Ref>,
     ) -> Result<u64, RoomError> {
+        self.say_with(room, text, to, thread, kind, refs, Vec::new())
+    }
+
+    /// [`Rooms::say_refs`] with blob ids from [`Rooms::put_blob`] the line carries.
+    #[allow(clippy::too_many_arguments)]
+    pub fn say_with(
+        &self,
+        room: &str,
+        text: &str,
+        to: Option<String>,
+        thread: Option<u64>,
+        kind: SayKind,
+        refs: Vec<letibot_room::Ref>,
+        attachments: Vec<String>,
+    ) -> Result<u64, RoomError> {
         let id = format!(
             "head-api-{}",
             self.inner.next_said.fetch_add(1, Ordering::SeqCst)
@@ -356,7 +371,7 @@ impl Rooms {
             to,
             thread,
             refs,
-            attachments: Vec::new(),
+            attachments,
             kind,
         };
         match self.ask(&request)? {
@@ -367,6 +382,68 @@ impl Rooms {
                 Ok(message.seq)
             }
             other => Err(wrong_answer("the room's answer to a say", &other)),
+        }
+    }
+
+    /// Store one file in the coordinator's blob store, in parts, and answer what a message names.
+    /// The store has no audience until a line names the id, so this is not gated on a room.
+    pub fn put_blob(&self, name: &str, mime: &str, bytes: &[u8]) -> Result<Attachment, RoomError> {
+        let upload = format!(
+            "head-api-up-{}",
+            self.inner.next_said.fetch_add(1, Ordering::SeqCst)
+        );
+        let mut parts: Vec<&[u8]> = bytes.chunks(letibot_room::blob::MAX_PART).collect();
+        if parts.is_empty() {
+            parts.push(&[]);
+        }
+        let last = parts.len() - 1;
+        for (i, chunk) in parts.iter().enumerate() {
+            let request = Request::PutBlob {
+                upload: upload.clone(),
+                name: name.to_string(),
+                mime: mime.to_string(),
+                part: i as u32,
+                last: i == last,
+                data: letibot_room::blob::encode_base64(chunk),
+            };
+            match self.ask(&request)? {
+                Response::Blob {
+                    attachment: Some(a),
+                } if i == last => return Ok(a),
+                Response::Blob { .. } if i < last => {}
+                other => return Err(wrong_answer("the blob store's answer to a part", &other)),
+            }
+        }
+        Err(RoomError::Unreachable(
+            "the blob store took the last part and named no blob".into(),
+        ))
+    }
+
+    /// One blob's bytes and what it is, read part by part from the coordinator's store.
+    pub fn get_blob(&self, id: &str) -> Result<(Attachment, Vec<u8>), RoomError> {
+        let mut out = Vec::new();
+        loop {
+            let request = Request::GetBlob {
+                id: id.to_string(),
+                offset: out.len() as u64,
+            };
+            match self.ask(&request)? {
+                Response::BlobPart {
+                    attachment,
+                    data,
+                    last,
+                    ..
+                } => {
+                    let bytes = letibot_room::blob::decode_base64(&data);
+                    // A part with no bytes that is not the last would loop forever.
+                    let stuck = bytes.is_empty() && !last;
+                    out.extend_from_slice(&bytes);
+                    if last || stuck || out.len() > letibot_room::blob::MAX_BLOB {
+                        return Ok((attachment, out));
+                    }
+                }
+                other => return Err(wrong_answer("the blob store's answer to a read", &other)),
+            }
         }
     }
 
@@ -537,6 +614,7 @@ fn seat_event(message: &Message) -> Option<Value> {
         "to": message.to,
         "thread": message.thread,
         "text": message.text,
+        "attachments": message.attachments,
     }))
 }
 
@@ -600,7 +678,7 @@ pub fn read_marks(value: &str) -> Vec<(String, u64)> {
 /// One message, as the chat reads it: the facts a line is drawn from, and the rows it is about.
 /// `room` lets a pushed row be filed into the room it belongs to without a refetch.
 fn message_row(message: &Message) -> Value {
-    json!({
+    let mut row = json!({
         "seq": message.seq,
         "ts": message.ts,
         "room": message.room,
@@ -611,7 +689,11 @@ fn message_row(message: &Message) -> Value {
         "thread": message.thread,
         "text": message.text,
         "refs": shown_refs(&message.refs),
-    })
+    });
+    if !message.attachments.is_empty() {
+        row["attachments"] = json!(message.attachments);
+    }
+    row
 }
 
 /// The refs a reader follows: the room's own bookkeeping kinds (what a line asks, the label it was
