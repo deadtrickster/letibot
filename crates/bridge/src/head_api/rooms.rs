@@ -306,6 +306,23 @@ impl Rooms {
         }
     }
 
+    /// Every pinned `announce` in the rooms this seat may read, newest pin first. An archived room
+    /// holds no banner; a room whose marks will not read is skipped rather than failing the rest.
+    pub fn announcements(&self) -> Result<Value, RoomError> {
+        let rows = match self.ask(&Request::Rooms)? {
+            Response::Rooms { rows } => rows,
+            other => return Err(wrong_answer("the room list", &other)),
+        };
+        let mut out = Vec::new();
+        for info in rows.iter().filter(|r| r.archived_ms.is_none()) {
+            if let Ok(marks) = self.marks(&info.id) {
+                out.extend(announcements_of(&info.id, &marks));
+            }
+        }
+        out.sort_by_key(|a| std::cmp::Reverse(a["ms"].as_u64().unwrap_or(0)));
+        Ok(json!({ "announcements": out }))
+    }
+
     /// Say one line in `room` as the operator, and answer its `seq`.
     pub fn say(
         &self,
@@ -581,17 +598,19 @@ pub fn read_marks(value: &str) -> Vec<(String, u64)> {
 }
 
 /// One message, as the chat reads it: the facts a line is drawn from, and the rows it is about.
+/// `room` lets a pushed row be filed into the room it belongs to without a refetch.
 fn message_row(message: &Message) -> Value {
     json!({
         "seq": message.seq,
         "ts": message.ts,
+        "room": message.room,
+        "say": message.say_kind().word(),
         "author": message.author,
         "kind": message.kind,
         "to": message.to,
         "thread": message.thread,
         "text": message.text,
         "refs": shown_refs(&message.refs),
-        "say": message.say_kind().word(),
     })
 }
 
@@ -679,10 +698,40 @@ pub fn pins_json(marks: &[MarkView]) -> Value {
                     "author": p.author,
                     "ts": p.ts,
                     "text": p.text,
+                    "say": if p.say.is_empty() { "post" } else { p.say.as_str() },
                 }))
             })
             .collect(),
     )
+}
+
+/// The banners `room`'s marks hold: every pinned `announce`, newest pin first. A pin is how an
+/// announcement stays up until somebody resolves it, and unpinning is the resolution.
+pub fn announcements_of(room: &str, marks: &[MarkView]) -> Vec<Value> {
+    let mut pins: Vec<&MarkView> = marks
+        .iter()
+        .filter(|m| {
+            m.marks
+                .pinned
+                .as_ref()
+                .is_some_and(|p| p.say == SayKind::Announce.word())
+        })
+        .collect();
+    pins.sort_by_key(|m| std::cmp::Reverse(m.marks.pinned.as_ref().map_or(0, |p| p.ms)));
+    pins.into_iter()
+        .filter_map(|m| {
+            let p = m.marks.pinned.as_ref()?;
+            Some(json!({
+                "room": room,
+                "seq": m.seq,
+                "by": p.by,
+                "ms": p.ms,
+                "author": p.author,
+                "ts": p.ts,
+                "text": p.text,
+            }))
+        })
+        .collect()
 }
 
 /// The room's own word for a refusal, in the shape a client matches on: the tag of its frame.
@@ -732,6 +781,84 @@ mod tests {
             ]
         );
         assert!(read_marks("").is_empty());
+    }
+
+    fn line(room: &str, seq: u64, say: Option<&str>) -> Message {
+        Message {
+            seq,
+            ts: 10,
+            room: room.into(),
+            author: "s-a".into(),
+            kind: Seat::Session,
+            to: None,
+            thread: None,
+            refs: say
+                .map(|w| {
+                    vec![letibot_room::Ref {
+                        kind: letibot_room::chat::SAY.into(),
+                        id: w.into(),
+                    }]
+                })
+                .unwrap_or_default(),
+            attachments: Vec::new(),
+            text: "hi".into(),
+            via: Vec::new(),
+        }
+    }
+
+    /// A pushed row names its room and its kind, so an open room files it without a refetch and
+    /// a line from another room is told apart; the kind ref itself is not shown as a ref.
+    #[test]
+    fn a_message_row_names_its_room_and_its_kind() {
+        let row = message_row(&line("project/abc", 3, Some("announce")));
+        assert_eq!(row["room"], "project/abc");
+        assert_eq!(row["say"], "announce");
+        assert_eq!(row["refs"], json!([]));
+        assert_eq!(message_row(&line("host", 4, None))["say"], "post");
+    }
+
+    fn pinned(seq: u64, ms: u64, say: &str) -> MarkView {
+        MarkView {
+            room: "host".into(),
+            seq,
+            marks: Marks {
+                pinned: Some(letibot_room::Pinned {
+                    by: "operator".into(),
+                    ms,
+                    author: "s-a".into(),
+                    ts: 1,
+                    text: format!("line {seq}"),
+                    say: say.into(),
+                }),
+                reactions: Default::default(),
+            },
+        }
+    }
+
+    /// Only a pinned `announce` is a banner, newest pin first; a pinned post or decision, an old
+    /// pin with no kind, and a line with reactions alone are not.
+    #[test]
+    fn a_banner_is_a_pinned_announce_newest_pin_first() {
+        let marks = vec![
+            pinned(1, 5, "announce"),
+            pinned(2, 9, "announce"),
+            pinned(3, 7, ""),
+            pinned(4, 8, "decision"),
+            MarkView {
+                room: "host".into(),
+                seq: 5,
+                marks: Marks::default(),
+            },
+        ];
+        let got = announcements_of("host", &marks);
+        let seqs: Vec<u64> = got.iter().filter_map(|a| a["seq"].as_u64()).collect();
+        assert_eq!(seqs, vec![2, 1]);
+        assert_eq!(got[0]["room"], "host");
+        assert_eq!(got[0]["by"], "operator");
+        assert_eq!(got[0]["text"], "line 2");
+        assert_eq!(pins_json(&marks)[0]["say"], "announce");
+        assert_eq!(pins_json(&marks)[1]["say"], "decision");
+        assert_eq!(pins_json(&marks)[2]["say"], "post");
     }
 
     #[test]

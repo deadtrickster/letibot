@@ -7746,8 +7746,20 @@ fn the_events_stream_delivers_what_the_rooms_say() {
     assert!(head.contains("text/event-stream"), "{head}");
 
     seat_says(&writer, "host", "a seat says hello");
-    let seen = read_until(&mut stream, "a seat says hello");
+    // The needle is the row's end, so a read that stops on it holds the whole frame.
+    let seen = read_until(&mut stream, r#""a seat says hello","refs":[]}"#);
     assert!(seen.contains("event: message"), "{seen}");
+    let theirs = sse_events(&seen);
+    assert_eq!(
+        theirs.last().map(|e| e["room"].clone()),
+        Some(json!("host")),
+        "{seen}"
+    );
+    assert_eq!(
+        theirs.last().map(|e| e["say"].clone()),
+        Some(json!("announce")),
+        "{seen}"
+    );
 
     // The operator's own line reaches the stream too: the room never pushes an author their own
     // words back, and every stream here IS the operator.
@@ -7769,6 +7781,9 @@ fn the_events_stream_delivers_what_the_rooms_say() {
         events[0]["seq"].is_number(),
         "an event is one message row: {seen}"
     );
+    // The row names its room and its kind, so an open room appends it rather than refetching.
+    assert_eq!(events[0]["room"], "host", "{seen}");
+    assert_eq!(events[0]["say"], "post", "{seen}");
 }
 
 #[test]
@@ -11082,5 +11097,75 @@ fn a_mark_made_elsewhere_reaches_the_rooms_stream() {
     assert_eq!(own.len(), 1, "one event for the chat's own mark: {rest}");
     assert_eq!(own[0]["reactions"][1]["emoji"], "ok", "{rest}");
     drop(tui);
+    drop(writer);
+}
+
+/// A pinned `announce` is a banner until it is unpinned; a pinned plain line never is, and a key
+/// that is not the owner's reads none.
+#[test]
+fn a_pinned_announce_is_listed_until_it_is_unpinned() {
+    let _env = lock_env();
+    let world = World::start("banner", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("banner");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let writer = seat(&room.socket(), "s-writer");
+    let said = seat_says(&writer, "host", "lab reboots at noon, back by 12:20");
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/rooms/host/messages",
+        Some(TOKEN_A),
+        Some(r#"{"text":"a plain line","kind":"post"}"#),
+    );
+    assert_eq!(status, 201, "{body}");
+    let plain = serde_json::from_str::<Value>(&body).unwrap()["seq"]
+        .as_u64()
+        .expect("the plain line's seq");
+    let list = || {
+        let (status, body) = call(addr, "GET", "/v1/rooms/announcements", Some(TOKEN_A), None);
+        assert_eq!(status, 200, "{body}");
+        serde_json::from_str::<Value>(&body).unwrap()["announcements"].clone()
+    };
+    assert_eq!(list(), json!([]), "nothing pinned, no banner");
+
+    for seq in [said, plain] {
+        let body = json!({ "seq": seq }).to_string();
+        let (status, answer) = call(
+            addr,
+            "POST",
+            "/v1/rooms/host/pins",
+            Some(TOKEN_A),
+            Some(&body),
+        );
+        assert_eq!(status, 200, "{answer}");
+    }
+    let up = list();
+    assert_eq!(up.as_array().map(Vec::len), Some(1), "{up}");
+    assert_eq!(up[0]["room"], "host", "{up}");
+    assert_eq!(up[0]["seq"], said, "{up}");
+    assert_eq!(up[0]["text"], "lab reboots at noon, back by 12:20", "{up}");
+    assert_eq!(up[0]["by"], "operator", "{up}");
+
+    let (status, _) = call(addr, "GET", "/v1/rooms/announcements", Some(TOKEN_B), None);
+    assert_eq!(status, 403, "owner-only");
+    let (status, _) = call(
+        addr,
+        "POST",
+        "/v1/rooms/announcements",
+        Some(TOKEN_A),
+        Some("{}"),
+    );
+    assert_eq!(status, 405);
+
+    let body = json!({ "seq": said, "on": false }).to_string();
+    let (status, answer) = call(
+        addr,
+        "POST",
+        "/v1/rooms/host/pins",
+        Some(TOKEN_A),
+        Some(&body),
+    );
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(list(), json!([]), "unpinned is resolved");
     drop(writer);
 }

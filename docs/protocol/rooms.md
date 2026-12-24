@@ -37,9 +37,10 @@ not for one session (`docs/remote-control.md:657-660`).
 | `GET /v1/rooms/read` | `{"marks":{"<room or dm:peer>":<seq>}}`, the caller's stored read marks | `read_marks.rs` |
 | `POST /v1/rooms/read` `{"marks":{…}}` | the same, after each given mark moved forward (never back) | `rooms_marks_route`, `Marks::advance` |
 | `GET /v1/rooms/who` | `{"you","seats":[{"name","id","seat_id","kind","connected","project","label","doing","box"}]}`, the room's `who` | `Rooms::who`, `seat_row` |
+| `GET /v1/rooms/announcements` | `{"announcements":[{"room","seq","by","ms","author","ts","text"}]}`, every pinned `announce`, newest pin first | `Rooms::announcements`, `announcements_of` |
 | `GET /v1/rooms/{room}/messages?since=&last=&thread=` | `{"messages":[…],"last_seq"}`, oldest first | `rooms-read.json` (`head_api.rs:3021`, `rooms.rs:115-141`) |
 | `POST /v1/rooms/{room}/messages` `{"text","to"?,"thread"?,"kind"?}` | `201 {"seq":<the line's seq>}` | `rooms-post-201.json` (`head_api.rs:3022`, `rooms.rs:144-174`) |
-| `GET /v1/rooms/events` | an SSE stream, one `message` event per line said in the operator's rooms, `data` being one row of the shape above, keepalive every 15 s | `head_api.rs:3784-3787` |
+| `GET /v1/rooms/events` | an SSE stream, one `message` event per line said in the operator's rooms, `data` being one row of the shape above with its `room` and `say`, keepalive every 15 s | `head_api.rs:3784-3787` |
 
 A room row carries the badge numbers and the names a person knows the room by: `kind` (`host` or
 `project`), `project` (the key, empty for `host`), `label` (the project's folder name, empty for
@@ -69,12 +70,13 @@ seat reads it in its own `dm`, and `GET /v1/rooms/dm/messages` reads it back wit
 A message row is the facts a line is drawn from (`message_row`):
 
 ```json
-{"seq":412,"ts":1766412345,"author":"cc@letibot","kind":"external","to":null,"thread":null,
- "text":"the gate is green","say":"decision"}
+{"seq":412,"ts":1766412345,"room":"host","say":"decision","author":"cc@letibot","kind":"external",
+ "to":null,"thread":null,"text":"the gate is green","refs":[]}
 ```
 
 `say` is the line's own kind as it was said (`post`, `fyi`, `ask`, `blocker`, `decision`,
-`announce`), which is how a digest finds the `decision` lines.
+`announce`), which is how a digest finds the `decision` lines. `room` lets a pushed row be filed into
+its room without a refetch.
 
 `kind` here is the **author's seat** (`operator`, `session`, `external`, `harness`; the words are at
 `crates/room/src/chat.rs:368-375`), not the `kind` a post may name: a `fyi` line reads back with

@@ -126,10 +126,12 @@
 //!
 //! The box's ROOMS are owner-only too, and they answer for the box rather than for one session:
 //! `GET /v1/rooms` lists them, `GET`/`POST /v1/rooms/{room}/messages` reads one and says a line in
-//! one, and `GET /v1/rooms/events` streams them live. head-api opens the coordinator's operator
-//! seat itself - the same one the TUI's room pane speaks through - so a posted line is authored
-//! `operator`, the room's own refusals come back as the room's own code and sentence, and reading
-//! moves no cursor. [`rooms`] has the shapes.
+//! one, and `GET /v1/rooms/events` streams them live, each row naming its `room`.
+//! `GET /v1/rooms/announcements` lists every pinned `announce`, the banners a chat keeps up until
+//! the line is unpinned. head-api opens the coordinator's operator seat itself - the same one the
+//! TUI's room pane speaks through - so a posted line is authored `operator`, the room's own
+//! refusals come back as the room's own code and sentence, and reading moves no cursor. [`rooms`]
+//! has the shapes.
 //!
 //! What a call made that is not text reaches the chat as a PAIR of fences and one route. After the
 //! `letibot-tool` fence of the call that made it comes one `letibot-media` fence -
@@ -220,6 +222,8 @@ pub use letibot_wire::fence::DELIVERY as DELIVERY_FENCE;
 pub const PATH_ROOMS: &str = "/v1/rooms";
 pub const PATH_ROOMS_EVENTS: &str = "/v1/rooms/events";
 pub const PATH_ROOMS_WHO: &str = "/v1/rooms/who";
+/// Every pinned `announce` across the operator's rooms: the banners a chat draws until unpinned.
+pub const PATH_ROOMS_ANNOUNCEMENTS: &str = "/v1/rooms/announcements";
 /// R734: the seats routes - the list, each seat's board and DM thread, and the live stream.
 pub const PATH_SEATS: &str = "/v1/seats";
 pub const PATH_SEATS_EVENTS: &str = "/v1/seats/events";
@@ -3278,6 +3282,12 @@ fn handle(stream: &mut TcpStream, server: &Server) {
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
+    if path == PATH_ROOMS_ANNOUNCEMENTS {
+        return match req.method.as_str() {
+            "GET" => rooms_announcements_route(stream, server),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
+    }
     if marks::route(stream, server, &req.method, path, &req.path, &req.body) {
         return;
     }
@@ -4240,6 +4250,15 @@ fn rooms_post_route(stream: &mut TcpStream, server: &Server, room: &str, body: &
     };
     match server.rooms.say(room, &text, to, thread, kind) {
         Ok(seq) => reply::json(stream, 201, None, &json!({ "seq": seq })),
+        Err(why) => room_error(stream, &why),
+    }
+}
+
+/// `GET /v1/rooms/announcements` (owner-only): `{announcements: [{room, seq, by, ms, author, ts,
+/// text}]}`, every pinned `announce` newest pin first. Unpinning the line is what resolves it.
+fn rooms_announcements_route(stream: &mut TcpStream, server: &Server) {
+    match server.rooms.announcements() {
+        Ok(v) => reply::json(stream, 200, None, &v),
         Err(why) => room_error(stream, &why),
     }
 }

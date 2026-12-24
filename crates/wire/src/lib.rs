@@ -56,6 +56,7 @@ pub const ROUTE_NAMES: &[&str] = &[
     "rooms.pin",
     "rooms.react",
     "rooms.search",
+    "rooms.announcements",
     "seats.list",
     "seats.todos",
     "seats.messages",

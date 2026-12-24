@@ -806,12 +806,13 @@ pane has it, and no body field can name another.
 | route | what it answers |
 |---|---|
 | `GET /v1/rooms` | `{"rooms":[{"room","members","last_seq","unread"}]}`: every room this seat may read - the host room, every project room, and any room the seat was invited into. `dm` is not on the list; it is read by name. |
-| `GET /v1/rooms/{room}/messages?since=&last=&thread=` | `{"messages":[…],"last_seq"}`: the room's lines, oldest first, each `{"seq","ts","author","kind","to","thread","text"}`. `since` is the `seq` to read after (default 0), `last` the newest N, `thread` one thread by its root `seq`. |
+| `GET /v1/rooms/{room}/messages?since=&last=&thread=` | `{"messages":[…],"last_seq"}`: the room's lines, oldest first, each `{"seq","ts","room","say","author","kind","to","thread","text"}`: `kind` is the author's seat, `say` the line's own kind word (`post` when it named none). `since` is the `seq` to read after (default 0), `last` the newest N, `thread` one thread by its root `seq`. |
 | `POST /v1/rooms/{room}/messages` | `{"text","to"?,"thread"?,"kind"?}` in, `201 {"seq":<the line's seq>}` out. `kind` is `post` (default), `fyi`, `ask`, `blocker`, `decision` or `announce`. |
-| `GET /v1/rooms/events` | an SSE stream: one `message` event per line said in the operator's rooms, its `data` being one row of the shape above, a `mark` event (`{"room","seq","pinned","reactions"}`, `pinned` being `{"by","ms","author","ts","text"}` or null) when a pin or a reaction moves on a line the operator may read - made here, in the TUI, by a seat or on a linked box, and a keepalive comment every 15 s. |
-| `GET /v1/rooms/{room}/pins` | `{"pins":[{"seq","by","ms","author","ts","text"}]}`, newest pin first. A pin keeps the line's words, so the strip reads it after the ring has dropped the line. |
+| `GET /v1/rooms/events` | an SSE stream: one `message` event per line said in the operator's rooms, its `data` being one row of the shape above (its `room` says which room to file it in), a `mark` event (`{"room","seq","pinned","reactions"}`, `pinned` being `{"by","ms","author","ts","text","say"?}` or null) when a pin or a reaction moves on a line the operator may read - made here, in the TUI, by a seat or on a linked box, and a keepalive comment every 15 s. |
+| `GET /v1/rooms/{room}/pins` | `{"pins":[{"seq","by","ms","author","ts","text","say"}]}`, newest pin first. A pin keeps the line's words, so the strip reads it after the ring has dropped the line. |
 | `POST /v1/rooms/{room}/pins` | `{"seq","on"?}` in (`on` defaults to true), `{"room","seq","pinned"}` out. |
 | `POST /v1/rooms/{room}/reactions` | `{"seq","emoji","on"?}` in, `{"room","seq","reactions"}` out. A reaction is a mark, not a line: it wakes nobody. `emoji` is one word of 1 to 16 bytes (`400 bad_emoji`). |
+| `GET /v1/rooms/announcements` | `{"announcements":[{"room","seq","by","ms","author","ts","text"}]}`: every pinned `announce` line across the operator's rooms, newest pin first. A chat draws them as banners with no dismiss; unpinning the line resolves it. |
 | `GET /v1/rooms/{room}/search?q=&last=` | `{"messages":[…],"last_seq"}`: lines whose text holds `q`, newest first, over the room's whole log. |
 
 A message row also carries `refs` (`[{"kind","id"}]`, the rows it is about - the room's own `say`,

@@ -405,6 +405,10 @@ pub struct Pinned {
     pub author: String,
     pub ts: u64,
     pub text: String,
+    /// The line's own kind word when it is not a plain post: a pinned `announce` is a banner until
+    /// it is unpinned. Absent on a pin written before the field.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub say: String,
 }
 
 /// One message's marks: its pin, and who reacted with which word.
@@ -2894,6 +2898,10 @@ impl Chat {
                 .chars()
                 .take(PIN_TEXT_CHARS)
                 .collect(),
+            say: match m.say_kind() {
+                crate::SayKind::Post | crate::SayKind::Other => String::new(),
+                k => k.word().to_string(),
+            },
         });
         let mut records = Vec::new();
         if on {
@@ -4920,6 +4928,45 @@ mod store_tests {
         c.marks_shipped_to("mac1", 1);
         c.write_state();
         assert!(Chat::open(&p).held_marks().is_empty());
+        sweep(&p);
+    }
+
+    /// A pin keeps the line's kind, so a pinned `announce` is told apart from a pinned post after
+    /// a restart and after the ring has dropped the line.
+    #[test]
+    fn a_pin_keeps_the_kind_of_the_line_it_pins() {
+        let p = path("pinkind");
+        let mut c = Chat::open(&p);
+        let said = c
+            .append(
+                1,
+                "a",
+                HOST_ROOM,
+                "s-a",
+                Seat::Session,
+                None,
+                None,
+                vec![Ref {
+                    kind: SAY.into(),
+                    id: "announce".into(),
+                }],
+                Vec::new(),
+                "the box reboots at noon",
+            )
+            .expect("a message");
+        let plain = say(&mut c, "b", HOST_ROOM, "a plain line");
+        c.pin(HOST_ROOM, said.seq, "operator", true, 7)
+            .expect("pinned");
+        c.pin(HOST_ROOM, plain.seq, "operator", true, 8)
+            .expect("pinned");
+        let again = Chat::open(&p);
+        let kind = |seq| again.marks_of(HOST_ROOM, seq).pinned.expect("pinned").say;
+        assert_eq!(kind(said.seq), "announce");
+        assert_eq!(kind(plain.seq), "", "a post keeps no word");
+        let old: Pinned =
+            serde_json::from_str(r#"{"by":"operator","ms":1,"author":"a","ts":1,"text":"x"}"#)
+                .expect("a pin written before the field still reads");
+        assert_eq!(old.say, "");
         sweep(&p);
     }
 
