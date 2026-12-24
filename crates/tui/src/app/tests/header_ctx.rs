@@ -191,3 +191,67 @@ fn every_round_moves_the_headers_context_against_the_window_and_the_mark_colours
         "at the window itself the fact is the failure role: {drawn:?}"
     );
 }
+
+/// The sweep's US-113, both halves. The git field and the tail ran together - `(master!1?1)1/156`,
+/// tui-02 - because the pass that widens `ctx` took its extra columns out of the row's padding,
+/// which at a full row was the one gap rano puts between the halves. And at 80 columns a long
+/// workspace took the model and the context off the row entirely (tui-23): rano drops the tail's
+/// facts against the WHOLE path and shortens the path only once the tail is gone. rano is told the
+/// ctx width before it fits now, and the head gives the path's columns back until the model is on
+/// the row.
+#[test]
+fn the_git_field_keeps_its_gap_from_the_tail_and_a_long_path_gives_up_columns_for_the_model() {
+    use crate::gitfield::GitRole as R;
+    let hub = Hub::new("s");
+    let mut a = app();
+    a.apply(hello("s", vec![brief("s", "one", false)], hub.snapshot()));
+    // A settings frame replaces the whole table, so the window rows come last.
+    a.apply(model_settings("darwin/darwin", &["darwin/darwin"]));
+    a.apply(ServerFrame::Event(finished(&hub, 36_400)));
+    a.apply(the_windows_rows(262_144, 229_376));
+    a.git = Some(vec![
+        ("master".into(), R::BranchDirty),
+        ("!1".into(), R::Unstaged),
+        ("?1".into(), R::Untracked),
+    ]);
+    // The sweep's own path, 40 columns of it, and no repository lookup for it.
+    a.git_dir = Some(std::path::PathBuf::from(
+        "/tmp/claude-1000/s/x/story-tui-nUlZ/repo",
+    ));
+    // The model the header names is the live `TurnStarted`'s (the fixture's `qwen-3.8-flash-next?`),
+    // newer than the settings row; whichever it is, it is on the row at every width.
+    let model = a
+        .header_view()
+        .model
+        .split(" · ")
+        .next()
+        .unwrap_or("")
+        .to_string();
+    assert!(!model.is_empty(), "the fixture names no model");
+    for w in [80usize, 100, 120, 160, 200] {
+        let l = a.header_line(w);
+        let plain = without_control_lines(&l);
+        assert!(line_width(&l) <= w, "w={w}: {} cols: {l}", line_width(&l));
+        assert!(
+            l.contains("36.4k/262.1k ctx"),
+            "w={w}: the count against the window is gone: {l}"
+        );
+        // The gap: rano's one rule of this row, two columns at least, whatever the width.
+        assert!(
+            plain.contains(")  "),
+            "w={w}: the git field and the tail touch: {plain}"
+        );
+        // And the count keeps the space its separator ends with.
+        assert!(
+            plain.contains(" · 36.4k/262.1k ctx"),
+            "w={w}: the count is glued to its separator: {plain}"
+        );
+        assert!(l.contains(&model), "w={w}: the model is off the row: {l}");
+    }
+    // And the 80-column row is still one row, with the path shortened rather than the facts.
+    let narrow = a.header_line(80);
+    assert!(
+        narrow.contains('…'),
+        "the path gave up no columns: {narrow}"
+    );
+}

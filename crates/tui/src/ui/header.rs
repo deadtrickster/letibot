@@ -1,9 +1,11 @@
 //! The header: the session, the model, the context, the clock.
 
 use crate::app::*;
+use crate::ui::render::visible_width;
 use crate::ui::*;
 use letibot_sessionlog::registry::SessionBrief;
 use rano::agent::header::{Context, GitMark, Header};
+use rano::agent::text::ellipsise_left;
 use rano::style::Role;
 
 /// How close the conversation is to the wall its rounds are decided by - the state the header's
@@ -41,7 +43,50 @@ impl App {
     /// drawn, never from the words' length, because the fit shortens the path from its left. `None`
     /// when no path is there: no target is safer than a pane for a tree nobody pointed at.
     pub(crate) fn header_row(&self, w: usize) -> (String, Option<(usize, usize)>) {
-        let h = self.header_view();
+        let mut h = self.header_view();
+        // The context size is drawn against the window (`36.4k/262.1k ctx`), wider than the bare
+        // `36.4k ctx` rano laid the row out for. rano is told the difference BEFORE it fits the
+        // row: its own drop loop then leaves the room, and the gap between the git field and the
+        // tail survives. The old pass took the difference out of the row's padding, and when the
+        // padding was the gap itself the two ran together - `(master!1?1)1/156`, the sweep's tui-02.
+        let ctx = self.ctx_said();
+        let fit = w.saturating_sub(ctx.as_ref().map_or(0, |c| c.extra));
+        // rano counts the WHOLE path before it drops one tail fact, and shortens the path only once
+        // the tail is gone: at 80 columns a long workspace took the model and the context with it
+        // while the path kept columns it could have given up (the sweep's tui-23). The head gives
+        // them back, by rano's own fit, in two passes: the path shortens until the MODEL is on the
+        // row and, where it cannot fit at any width, until the context size is - rano drops the
+        // model before the rate and the clock, which are on the composer row anyway.
+        let mut line = h.line(fit);
+        // Whether a line carries a fact, read off its spans: the tail is one span, and no string is
+        // built to ask - this runs every frame, and the frame has an allocation budget.
+        let says = |l: &rano::render::text::Line, want: &str| {
+            l.spans.iter().any(|s| s.content.contains(want))
+        };
+        if !h.workspace.is_empty() {
+            let model: &str = h.model.split(" · ").next().unwrap_or("");
+            let passes: [&str; 2] = [model, " ctx"];
+            'pass: for want in passes.iter().filter(|w| !w.is_empty()) {
+                if says(&line, want) {
+                    break;
+                }
+                // Only a row that has to shrink pays for the path's copy.
+                let full = h.workspace.clone();
+                let mut room = visible_width(&full);
+                while room > PATH_FLOOR {
+                    room = room.saturating_sub(4).max(PATH_FLOOR);
+                    h.workspace = ellipsise_left(&full, room);
+                    let try_ = h.line(fit);
+                    if says(&try_, want) {
+                        line = try_;
+                        break 'pass;
+                    }
+                }
+                // Nothing at this rung: the path is whole again before the next pass asks for less.
+                h.workspace = full;
+            }
+        }
+        // A row too narrow for either keeps its whole path: `line` is the row the whole path drew.
         // The door's price window, cut out of the tail and given its own register: the expensive
         // hours are the warning, and every other state keeps the tail's faint. The door is
         // `header_door`'s answer - the same one the segment was built with - and a segment it
@@ -50,7 +95,7 @@ impl App {
             self.header_door(model)
                 .map(|door| (door, words.to_string()))
         });
-        let line = self.ctx_against_the_window(h.line(w));
+        let line = self.ctx_in_its_register(line, ctx.as_ref());
         let line = self.price_in_its_register(price.as_ref(), line);
         // The spans before the path: the name, then `subagent of …` when there is one. The path's
         // span is recognised by its own leading two columns rather than by its index alone, since a
@@ -152,10 +197,14 @@ impl App {
             if tm.predicted_ms > 0.0 {
                 tok_per_s = Some(u.predicted_tokens as f64 * 1000.0 / tm.predicted_ms);
             }
-            // While a turn runs the header shows NO duration: `last_timings` is measured when a
-            // ROUND ends, and a round ends at every tool call, so its wall-ms restarts inside one
-            // turn. The composer row is the one clock then; `tok/s` and the out-count stay as they are.
-            duration_ms = (!self.turn_busy() && tm.wall_ms > 0).then_some(tm.wall_ms);
+            // While a turn runs the header shows NO duration and NO rate: `last_timings` is measured
+            // when a ROUND ends, and a round ends at every tool call, so its wall-ms restarts inside
+            // one turn - and its rate is the round's, not the live one the composer row is drawing.
+            // Two `tok/s` in one frame that disagree (the sweep's `3` against the row's `39`) read as
+            // a defect in whichever is wrong; the composer row is the one clock and the one rate then.
+            let busy = self.turn_busy();
+            tok_per_s = tok_per_s.filter(|_| !busy);
+            duration_ms = (!busy && tm.wall_ms > 0).then_some(tm.wall_ms);
             // And how much the answer was - the last of the turn's numbers, and
             // the reason an ordinary ending leaves the body with no footer line
             // at all.
@@ -217,11 +266,21 @@ impl App {
 /// provider pair, which is worth its width because it is also how you tell you are being billed.
 pub(crate) use rano::agent::header::header_model;
 
+/// The shortest the header's path gets: rano's own floor, below which it drops the path instead.
+const PATH_FLOOR: usize = 8;
+
+/// The context size as the head says it, and how much wider that is than rano's field.
+struct CtxSaid {
+    said: String,
+    role: Option<Role>,
+    extra: usize,
+}
+
 impl App {
     /// The header line with the door's price window drawn in its own register: the expensive hours
     /// are the warning, a record the daemon could not read is the failure, and every other state
     /// (`off-peak`, `flat`) keeps the tail's faint. rano draws the whole right-hand tail as ONE
-    /// span, so the words are cut out of it - the same pass [`App::ctx_against_the_window`] makes
+    /// span, so the words are cut out of it - the same pass [`App::ctx_in_its_register`] makes
     /// for the context size.
     pub(crate) fn price_in_its_register(
         &self,
@@ -335,19 +394,17 @@ impl App {
         }
     }
 
-    /// The header line with its context size drawn AGAINST the window, and coloured as it nears the
-    /// compaction point. rano's `Header` carries a bare `N ctx` and no window (`rano`'s
-    /// `agent::header::Context` has three fields and none of them is one), so this is the head's
-    /// one pass over the drawn spans - the same shape `header_row` already uses to find the path's.
-    /// Collapses into `header_view` the day rano's `Context` carries the window.
-    fn ctx_against_the_window(&self, line: rano::render::text::Line) -> rano::render::text::Line {
-        let Some((tokens, _, _)) = self.context_usage() else {
-            return line;
-        };
+    /// The context size as the head draws it - against the window, and in the colour of how close
+    /// the conversation is to the wall - with how many columns that is WIDER than the bare `N ctx`
+    /// rano laid out. `None` when the head has neither a window nor an estimate: then rano's own
+    /// field is the truth and nothing is replaced. Collapses into `header_view` the day rano's
+    /// `Context` carries the window.
+    fn ctx_said(&self) -> Option<CtxSaid> {
+        let (tokens, _, _) = self.context_usage()?;
         let window = self.context_mark().map(|(window, _)| window);
         let estimated = self.context_is_estimated();
         if window.is_none() && !estimated {
-            return line;
+            return None;
         }
         let role = match self.at_the_context_mark() {
             Mark::Over => Some(Role::Failure),
@@ -355,17 +412,37 @@ impl App {
             Mark::Under | Mark::None => None,
         };
         let mark = if estimated { "~" } else { "" };
+        // rano's own field is `{tokens} ctx`; the width it laid out for is that, and no second
+        // string is built to measure it.
+        let count = rano::agent::header::thousands(tokens);
+        let bare = visible_width(&count) + " ctx".len();
         let said = match window {
             Some(window) => format!(
-                "{mark}{}/{} ctx",
-                rano::agent::header::thousands(tokens),
+                "{mark}{count}/{} ctx",
                 rano::agent::header::thousands(window)
             ),
-            None => format!("{mark}{} ctx", rano::agent::header::thousands(tokens)),
+            None => format!("{mark}{count} ctx"),
         };
-        // rano draws the whole right-hand tail as ONE span - every fact joined by ` · ` - so the
-        // fact is cut out of it and the span split in three, which is also what leaves the colour
-        // on the context size alone rather than on the model and the rate beside it.
+        Some(CtxSaid {
+            extra: visible_width(&said).saturating_sub(bare),
+            said,
+            role,
+        })
+    }
+
+    /// The header line with its context size swapped for the head's own, in its own register. rano
+    /// draws the whole right-hand tail as ONE span - every fact joined by ` · ` - so the fact is cut
+    /// out of it and the span split in three, which is also what leaves the colour on the context
+    /// size alone rather than on the model and the rate beside it. The room was reserved before the
+    /// row was laid out ([`App::header_row`]), so nothing is taken from the padding here.
+    fn ctx_in_its_register(
+        &self,
+        line: rano::render::text::Line,
+        ctx: Option<&CtxSaid>,
+    ) -> rano::render::text::Line {
+        let Some(ctx) = ctx else {
+            return line;
+        };
         use rano::render::text::Span;
         let mut out: Vec<Span> = Vec::with_capacity(line.spans.len() + 2);
         let mut done = false;
@@ -380,22 +457,12 @@ impl App {
                 out.push(span);
                 continue;
             }
-            let start = span.content[..i].rfind(" · ").map_or(0, |j| j + 3);
+            // ` · ` is four bytes: the dot is U+00B7. Three took the space after it, and the model's
+            // price words ran into the count - `flat ·36.4k/262.1k ctx`, the sweep's tui-02.
+            let start = span.content[..i]
+                .rfind(" · ")
+                .map_or(0, |j| j + " · ".len());
             let end = (i + 4).min(span.content.len());
-            // rano pads the row to the full width before the tail; a longer count retires that
-            // padding rather than pushing the count past the edge where the frame trims it.
-            let mut extra = crate::ui::render::visible_width(&said).saturating_sub(end - start);
-            for prev in out.iter_mut().rev() {
-                if extra == 0 {
-                    break;
-                }
-                if prev.content.chars().all(|c| c == ' ') {
-                    let w = crate::ui::render::visible_width(&prev.content);
-                    let cut = extra.min(w);
-                    prev.content = " ".repeat(w - cut);
-                    extra -= cut;
-                }
-            }
             let before = span.content[..start].to_string();
             let after = span.content[end..].to_string();
             let plain = span.style.clone();
@@ -406,8 +473,8 @@ impl App {
                 });
             }
             out.push(Span {
-                content: said.clone(),
-                style: role.map_or(plain.clone(), rano::render::Style::of),
+                content: ctx.said.clone(),
+                style: ctx.role.map_or(plain.clone(), rano::render::Style::of),
             });
             if !after.is_empty() {
                 out.push(Span {

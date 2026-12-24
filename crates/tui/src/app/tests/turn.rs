@@ -1020,13 +1020,40 @@ fn while_a_turn_runs_the_header_shows_no_clock() {
         "the header repeats the composer row's clock: {header}"
     );
 
-    // And the rate and the count did NOT move with it: the rate stays on the round that just
-    // ended (`last_timings`) while the duration becomes the turn's.
+    // And the rate goes with the clock, for the clock's reason: the last round's rate beside the
+    // composer row's live one is two `tok/s` in one frame that disagree (the 12-24 sweep measured
+    // `3` against `39`), and whichever is wrong reads as a defect. The out-count stays: it is the
+    // round's own fact and nothing else on the screen says it.
     assert!(
-        header.contains("tok/s"),
-        "the rate went missing with the duration: {header}"
+        !header.contains("tok/s"),
+        "the header shows the last ROUND's rate beside a running turn: {header}"
     );
     assert!(header.contains("900 out"), "{header}");
+
+    // Idle again, both come back as the last turn's settled facts: the round's 900 tokens over
+    // 4474 ms and its wall-ms, untouched by the ending. The call finishes first: a call still
+    // running keeps the turn busy past its `TurnEnded`.
+    a.apply(ServerFrame::Event(env(
+        4,
+        SessionEvent::ToolFinished {
+            turn_id: "t1".into(),
+            call_id: "c1".into(),
+            outcome: letibot_transcript::ToolOutcome::Ok,
+            payload_digest: "fnv1a:1".into(),
+            inline_bytes: 40,
+            full_bytes: 40,
+            spill: None,
+            repairs: 0,
+            edits: Vec::new(),
+        },
+    )));
+    a.apply(ServerFrame::Event(env(5, testing::turn_ended("t1"))));
+    assert!(!a.turn_busy(), "the premise: the turn ended");
+    let header = a.header_line(200);
+    assert!(
+        header.contains("201 tok/s") && header.contains("4.5s"),
+        "an idle header carries the last turn's rate and clock: {header}"
+    );
 }
 
 #[test]
