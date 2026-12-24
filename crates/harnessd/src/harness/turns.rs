@@ -97,6 +97,11 @@ pub(crate) struct CapturingSink {
     /// than one attempt and each attempt announces to this same sink, so this is the only account
     /// of a round that is complete: see [`reconcile_rows`].
     announced: Vec<(String, TranscriptItem)>,
+    /// When each announced row went out on the log: the envelope's own `ts` of the
+    /// `TranscriptAppended` that carried it, by item id. The store writes it as the row's
+    /// `created_at`, so the fence the stream drew and the fence history replays from that row
+    /// carry one clock rather than two.
+    times: Vec<(String, u64)>,
     /// The last `turn_id` this sink saw start, taken off the event on its way past: a failure has
     /// to publish a terminal event for its turn, and `HarnessError` does not carry an id.
     turn_id: Option<String>,
@@ -137,6 +142,7 @@ impl CapturingSink {
             inner: LogSink::new(hub.clone()),
             hub,
             announced: Vec::new(),
+            times: Vec::new(),
             turn_id: None,
             hold_end: false,
             finish: None,
@@ -208,6 +214,11 @@ impl CapturingSink {
         std::mem::take(&mut self.announced)
     }
 
+    /// When each of the rows this sink announced happened, by item id: the log's own clock.
+    pub(crate) fn take_times(&mut self) -> Vec<(String, u64)> {
+        std::mem::take(&mut self.times)
+    }
+
     /// Publish the round's ending, saying whether another round follows. A round that emitted no
     /// ending, or one already published, has nothing left to say.
     pub(crate) fn finish(&mut self, more: bool) {
@@ -268,6 +279,21 @@ impl EventSink for CapturingSink {
         }
         if self.hold_end && matches!(&event, TurnEvent::TurnFinished { .. }) {
             self.finish = Some(letibot_sessionlog::from_turn_event(event));
+            return;
+        }
+        // A row's announcement is published here rather than by the inner sink, because the
+        // envelope's own `ts` is the row's clock: the store keeps it as `created_at`, and a reader
+        // replaying the row dates it by the same number the stream sent it with.
+        let stamped = match &event {
+            TurnEvent::TranscriptAppended { item_id, .. } => Some(item_id.clone()),
+            _ => None,
+        };
+        if let Some(id) = stamped {
+            let ts = self
+                .hub
+                .publish(letibot_sessionlog::from_turn_event(event))
+                .ts;
+            self.times.push((id, ts));
             return;
         }
         self.inner.emit(event);
@@ -5971,7 +5997,7 @@ impl Harness {
     /// Attach content to the rows the log already announced, and say what this round appended: the
     /// sink holds each row with its id off the one event, so nothing is paired by position.
     pub(crate) fn reconcile(
-        &self,
+        &mut self,
         sink: &mut CapturingSink,
         items: &[TranscriptItem],
     ) -> Vec<TranscriptItem> {
@@ -5979,6 +6005,9 @@ impl Harness {
         // so the census's number is a walk of the transcript as it is and not a counter that can drift from it.
         self.restate_footprint();
         let announced = reconcile_rows(&self.hub, sink, items);
+        // When each of those rows went out on the log: the clock the store keeps as the row's
+        // `created_at`, read here because the sink saw it on the envelope as it left.
+        self.row_times.extend(sink.take_times());
         // The trail's denominator, counted where every appended batch passes.
         // `messages_scanned` has to be what was looked at, and this is the one
         // place that knows how much there is.
@@ -6535,6 +6564,13 @@ impl Harness {
             }
             let with = context.filter(|_| to == rows.len());
             let sid = self.cfg.session_id.as_str();
+            // The clock each row was announced at: the store keeps it as `created_at`, so the row
+            // is dated when it happened and history replays the fence the stream sent for it. A row
+            // this harness never saw announced (none, for the rows a round writes) is stored at now.
+            let times: Vec<u64> = rows[from..to]
+                .iter()
+                .map(|row| self.row_times.get(&row.item_id).copied().unwrap_or(0))
+                .collect();
             // The intents these rows are the delivery of, marked in this same commit (`intents::Marks`).
             let marks = self.intents.marks_for(from, to, &self.session.items);
             let marked = !marks.is_empty();
@@ -6542,14 +6578,20 @@ impl Harness {
                 &self.transcript_id,
                 from as u32,
                 chunk,
-                with.map(|(t, c, l)| (sid, Some(t), Some(c), Some(l))),
-                &marks,
-                letibot_sessionlog::registry::now_ms(),
+                letibot_tokencore::store::Landing {
+                    context: with.map(|(t, c, l)| (sid, Some(t), Some(c), Some(l))),
+                    marks: &marks,
+                    mark_ms: letibot_sessionlog::registry::now_ms(),
+                    at: &times,
+                },
             ) {
                 Ok(()) => {
                     carried |= with.is_some();
                     if marked {
                         self.intents.stored(from, to, &self.session.items);
+                    }
+                    for row in &rows[from..to] {
+                        self.row_times.remove(&row.item_id);
                     }
                     self.persisted = to;
                     first_busy = None;

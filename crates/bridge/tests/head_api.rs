@@ -8930,6 +8930,9 @@ fn fence_block(body: &str, tag: &str) -> Option<String> {
 /// the live stream sent for that call, byte for byte, because both readers hand the same stored
 /// row to the same `tool_fence`. What a chat rendered while the turn ran is what it renders again
 /// when it opens the session tomorrow.
+///
+/// The equality is not a race against the store write: the row carries its announcement's clock into
+/// `created_at`, so `started_ms` is one number on both sides however long the write takes.
 #[test]
 fn a_history_tool_row_is_the_fence_the_stream_sent_for_that_call() {
     let _env = lock_env();
@@ -8955,7 +8958,17 @@ fn a_history_tool_row_is_the_fence_the_stream_sent_for_that_call() {
         .iter()
         .find(|i| i["role"] == "tool")
         .expect("a tool row in the page");
-    assert_eq!(row["text"].as_str().expect("the row's text"), sent);
+    let replayed = row["text"].as_str().expect("the row's text");
+    assert_eq!(replayed, sent);
+    // The clock the test is about is on the fence, and it is one number: a call that ran carries
+    // its start, and the replay of the same row carries the same start to the millisecond.
+    let streamed = fence_json(&sent, "tool").expect("the streamed fence's contract");
+    assert!(
+        streamed["started_ms"].is_u64(),
+        "a call that ran says when it started: {streamed}"
+    );
+    let replayed = fence_json(replayed, "tool").expect("the replayed fence's contract");
+    assert_eq!(replayed["started_ms"], streamed["started_ms"]);
 }
 
 /// The turn a row belongs to is named by the row that opened it: every row of one turn shares it,

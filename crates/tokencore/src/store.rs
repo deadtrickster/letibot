@@ -8,6 +8,24 @@ use std::path::Path;
 /// A session's context row as [`Store::set_context`] takes it: `(session id, tokens, cached, ledger)`.
 pub type ContextRow<'a> = (&'a str, Option<u64>, Option<u64>, Option<u64>);
 
+/// What a batch of rows lands beside its text: the session's context row when the batch is the
+/// turn's, the pending intents it delivers (`intents::Marks`), and the clock each row was announced
+/// at. Everything here is optional and defaults to nothing, which is the plain append.
+#[derive(Default)]
+pub struct Landing<'a> {
+    /// The session's context row, when this batch closes the turn: see [`ContextRow`].
+    pub context: Option<ContextRow<'a>>,
+    /// The intents this batch is the delivery of: each `(seq, id)` closes intent `id` as row `seq`
+    /// is stored, at `mark_ms`.
+    pub marks: &'a [(u32, i64)],
+    /// When the marks in `marks` close, epoch ms.
+    pub mark_ms: u64,
+    /// Each row's own `created_at`, by row in the batch: the clock the daemon announced the row at,
+    /// so a reader that replays the row dates it when it happened and not when this write landed. A
+    /// row past the end of the slice - and an empty slice - is written at now.
+    pub at: &'a [u64],
+}
+
 use letibot_transcript::TranscriptItem;
 use rusqlite::{Connection, OptionalExtension, Params, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
@@ -4049,24 +4067,37 @@ impl Store {
     where
         I: IntoIterator<Item = (&'a TranscriptItem, &'a LedgerRow, &'a [TokenId])>,
     {
-        self.append_items_delivering(transcript_id, first_seq, rows, context, &[], 0)
+        self.append_items_delivering(
+            transcript_id,
+            first_seq,
+            rows,
+            Landing {
+                context,
+                ..Landing::default()
+            },
+        )
     }
 
-    /// [`Store::append_items_with_context`] plus the pending intents whose delivery these rows ARE:
-    /// each `(seq, id)` in `marks` closes intent `id` as row `seq` is stored, at `mark_ms`.
-    /// One file for both tables: never a row without its mark, nor a mark without its row.
+    /// [`Store::append_items_with_context`], landing what rides beside the rows: the pending intents
+    /// whose delivery these rows ARE - each `(seq, id)` in `marks` closes intent `id` as row `seq` is
+    /// stored, at `mark_ms`, one file for both tables so there is never a row without its mark nor a
+    /// mark without its row - and each row's own `created_at`. See [`Landing`].
     pub fn append_items_delivering<'a, I>(
         &self,
         transcript_id: &str,
         first_seq: u32,
         rows: I,
-        context: Option<ContextRow<'_>>,
-        marks: &[(u32, i64)],
-        mark_ms: u64,
+        landing: Landing<'_>,
     ) -> Result<()>
     where
         I: IntoIterator<Item = (&'a TranscriptItem, &'a LedgerRow, &'a [TokenId])>,
     {
+        let Landing {
+            context,
+            marks,
+            mark_ms,
+            at,
+        } = landing;
         let rows: Vec<_> = rows.into_iter().collect();
         // The same anchor [`Store::append_item`] checks, once for the run: the rows inside a
         // chunk continue each other by the trigger's rule, and every later chunk continues
@@ -4096,6 +4127,11 @@ impl Store {
                 let mut st = tx.prepare_cached(APPEND_SQL)?;
                 for (i, (kind, json, row, blob)) in encoded.iter().enumerate() {
                     let seq = base + i as u32;
+                    // The row's own clock when the caller has one, else this write's.
+                    let written = match at.get((seq - first_seq) as usize) {
+                        Some(t) if *t > 0 => *t as i64,
+                        _ => now_ms(),
+                    };
                     st.execute(params![
                         transcript_id,
                         seq as i64,
@@ -4106,7 +4142,7 @@ impl Store {
                         row.tok_len as i64,
                         row.h_k.as_slice(),
                         blob,
-                        now_ms(),
+                        written,
                     ])
                     .map_err(|e| {
                         if is_busy_sql(&e) {

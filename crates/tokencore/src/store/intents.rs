@@ -324,6 +324,7 @@ fn intent_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Intent> {
 mod tests {
     use super::*;
     use crate::ledger::TokenLedger;
+    use crate::store::Landing;
     use letibot_transcript::{Speaker, TranscriptItem, UserPart};
 
     fn put(s: &Store, sid: &str, payload: &str, join: Join) -> Put {
@@ -510,9 +511,11 @@ mod tests {
             tr,
             0,
             [(&item, &row, tokens.as_slice())],
-            None,
-            &[(0, first.id)],
-            60,
+            Landing {
+                marks: &[(0, first.id)],
+                mark_ms: 60,
+                ..Landing::default()
+            },
         )
         .unwrap();
         let all = s.intents_of("s-mark").unwrap();
@@ -529,9 +532,11 @@ mod tests {
             tr,
             1,
             [(&item, &row2, tokens.as_slice())],
-            None,
-            &[(7, other.id)],
-            61,
+            Landing {
+                marks: &[(7, other.id)],
+                mark_ms: 61,
+                ..Landing::default()
+            },
         )
         .unwrap();
         assert_eq!(

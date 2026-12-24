@@ -297,6 +297,10 @@ pub struct Harness {
     prefix_id: String,
     /// How many ledger rows have reached the store.
     persisted: usize,
+    /// When each announced row happened, by item id: the `ts` the log's `TranscriptAppended`
+    /// carried, kept until the row is stored. The store writes it as the row's `created_at`, so a
+    /// fence the live stream drew and the same fence history replays read one clock and not two.
+    row_times: std::collections::HashMap<String, u64>,
     system_updates: u64,
     /// The turn this harness last started. A failure has to name one.
     last_turn_id: String,

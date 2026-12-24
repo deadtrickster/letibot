@@ -858,8 +858,17 @@ fn every_project_method_runs_on_a_split_set() {
         .put_intent(&intent(IntentKind::Message, ""), Join::Coalesce, 1)
         .unwrap();
     let r3 = ledger.append("it-3", &[13]).unwrap().clone();
-    s.append_items_delivering("t1", 3, [(&c, &r3, &[13u32][..])], None, &[(3, put.id)], 2)
-        .unwrap();
+    s.append_items_delivering(
+        "t1",
+        3,
+        [(&c, &r3, &[13u32][..])],
+        Landing {
+            marks: &[(3, put.id)],
+            mark_ms: 2,
+            ..Landing::default()
+        },
+    )
+    .unwrap();
     assert!(
         s.intents_of("s1").unwrap()[0].delivered(),
         "the mark rode the commit that stored its row"

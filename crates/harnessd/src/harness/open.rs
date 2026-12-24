@@ -4889,6 +4889,7 @@ impl Harness {
             late_system,
             prefix_id,
             persisted,
+            row_times: Default::default(),
             system_updates: 0,
             last_turn_id: String::new(),
             resumed: resume,

@@ -2804,6 +2804,38 @@ fn a_run_of_rows_lands_whole_or_not_at_all() {
     assert!(s.connection().is_autocommit());
 }
 
+/// A row is written at the clock its announcement carried, not at the moment the write landed: a
+/// reader replaying it then dates it when it happened, the way a live reader that saw the
+/// announcement dated it. A row the caller gives no clock - past the end of the slice, or a slice
+/// with none - is written at now.
+#[test]
+fn a_row_keeps_the_clock_it_was_announced_at() {
+    let s = store();
+    let (tr, _) = seeded(&s);
+    let mut ledger = TokenLedger::new(&tr, &[1, 2, 3, 4]).unwrap();
+    let rows = rows_for(&mut ledger, 0, 3);
+    let announced = [1_700_000_000_111u64, 1_700_000_000_222];
+    let before = letibot_metrics::now_ms() as i64;
+    s.append_items_delivering(
+        &tr,
+        0,
+        borrowed(&rows),
+        Landing {
+            at: &announced,
+            ..Landing::default()
+        },
+    )
+    .unwrap();
+    let after = letibot_metrics::now_ms() as i64;
+    assert_eq!(s.item_created_at(&tr, 0).unwrap(), Some(1_700_000_000_111));
+    assert_eq!(s.item_created_at(&tr, 1).unwrap(), Some(1_700_000_000_222));
+    let third = s.item_created_at(&tr, 2).unwrap().expect("a clock");
+    assert!(
+        (before..=after).contains(&third),
+        "a row with no clock of its own is written at now: {third} not in {before}..={after}"
+    );
+}
+
 /// Under a competing writer, one autocommit `INSERT` per row is one trip each for the file's write
 /// lock, and a re-seat takes minutes; a run per transaction does not. Trips are asserted, not time.
 #[test]
