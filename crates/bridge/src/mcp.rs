@@ -210,6 +210,9 @@ fn read_loop<'scope, 'env, R: BufRead>(
                     bridge.push_queue(push.clone());
                     // And the seat's plan check, whose nag is a channel frame like the rest.
                     bridge.push_seat(push.clone());
+                    // And a deploy that replaced this binary: the seat has to reconnect `/mcp`.
+                    let (tx, seat) = (push.clone(), crate::rooms::handle());
+                    std::thread::spawn(move || crate::exe_stamp::tell(tx, &seat));
                 }
                 handle(bridge, &request)
             }
@@ -468,7 +471,10 @@ fn call_tool(bridge: &Bridge, params: &Value) -> Result<Value, (i64, String)> {
         .filter(|v| v.is_object())
         .unwrap_or_else(|| json!({}));
     Ok(match crate::tools::call(bridge, name, &args) {
-        Ok(value) => text(with_unanswered(bridge, value).to_string(), false),
+        Ok(value) => text(
+            with_update_notice(with_unanswered(bridge, value)).to_string(),
+            false,
+        ),
         Err(why) => text(why, true),
     })
 }
@@ -485,6 +491,21 @@ fn with_unanswered(bridge: &Bridge, value: Value) -> Value {
             Value::Object(o)
         }
         other => json!({ "result": other, "room_unanswered": lines }),
+    }
+}
+
+/// The once-per-build notice that this bridge's executable was replaced, when the channel has not
+/// already said it.
+fn with_update_notice(value: Value) -> Value {
+    let Some(notice) = crate::exe_stamp::watch().take_notice() else {
+        return value;
+    };
+    match value {
+        Value::Object(mut o) => {
+            o.insert("bridge_notice".into(), json!(notice));
+            Value::Object(o)
+        }
+        other => json!({ "result": other, "bridge_notice": notice }),
     }
 }
 

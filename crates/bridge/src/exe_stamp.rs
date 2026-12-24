@@ -9,7 +9,10 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
 
 /// What a build stamp is embedded with. A stamp is read back out of another copy of this binary
 /// WITHOUT running it, so it has to be findable in the file's bytes: the marker, the value, and
@@ -44,6 +47,110 @@ fn path() -> Option<&'static PathBuf> {
 pub fn take() {
     let _ = path();
     let _ = mine();
+    let _ = watch();
+}
+
+/// How often a running bridge looks at its installed file: one `stat`, and a read only when the
+/// file's identity changed.
+pub const EVERY: Duration = Duration::from_secs(60);
+
+/// Poll the watch for as long as the client is here, and push the notice down the channel when this
+/// seat's channel is live. Without a channel the next tool result carries it instead.
+pub fn tell(tx: std::sync::mpsc::Sender<Value>, seat: &str) {
+    let channel = crate::channel::live();
+    let w = watch();
+    loop {
+        w.poll(EVERY);
+        if channel && let Some(text) = w.take_notice() {
+            eprintln!("letibot-mcp: {text}");
+            if tx.send(crate::seat::notice(seat, "update", &text)).is_err() {
+                return;
+            }
+        }
+        std::thread::sleep(EVERY);
+    }
+}
+
+/// This process's watch on its own executable.
+pub fn watch() -> &'static Watch {
+    static WATCH: OnceLock<Watch> = OnceLock::new();
+    WATCH.get_or_init(|| Watch::at(path().cloned(), mine()))
+}
+
+/// A bridge whose executable may be replaced under it. An MCP stdio server cannot exec itself
+/// without breaking its client's session, so the most it does is say so: once to its seat, and on
+/// every status it reports.
+pub struct Watch {
+    path: Option<PathBuf>,
+    ours: String,
+    state: Mutex<Seen>,
+}
+
+#[derive(Default)]
+struct Seen {
+    checked: Option<Instant>,
+    /// The other build installed at the path, once one was seen.
+    newer: Option<String>,
+    /// The build the seat was last told about, so a second deploy is told again.
+    told: Option<String>,
+}
+
+impl Watch {
+    pub fn at(path: Option<PathBuf>, ours: &str) -> Watch {
+        Watch {
+            path,
+            ours: ours.to_string(),
+            state: Mutex::new(Seen::default()),
+        }
+    }
+
+    fn seen(&self) -> std::sync::MutexGuard<'_, Seen> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Look at the installed file, at most once per `every`. A missing or unreadable file keeps
+    /// the last verdict: an install in progress is not a reason to change it.
+    pub fn poll(&self, every: Duration) -> Option<String> {
+        let mut seen = self.seen();
+        if seen.checked.is_some_and(|at| at.elapsed() < every) {
+            return seen.newer.clone();
+        }
+        seen.checked = Some(Instant::now());
+        if let Some(theirs) = self.path.as_deref().and_then(stamp_of_path) {
+            seen.newer = (theirs != self.ours).then_some(theirs);
+        }
+        seen.newer.clone()
+    }
+
+    /// The build installed over this one, as last polled.
+    pub fn newer(&self) -> Option<String> {
+        self.seen().newer.clone()
+    }
+
+    /// The sentence for this seat, once per installed build.
+    pub fn take_notice(&self) -> Option<String> {
+        let mut seen = self.seen();
+        let newer = seen.newer.clone()?;
+        if seen.told.as_ref() == Some(&newer) {
+            return None;
+        }
+        seen.told = Some(newer.clone());
+        Some(format!(
+            "letibot-mcp was updated to {newer}; reconnect /mcp to load it (this bridge runs {}).",
+            self.ours
+        ))
+    }
+
+    /// What a status reports about this bridge: its build, and whether another is installed.
+    pub fn status(&self) -> Value {
+        let newer = self.newer();
+        json!({ "build": self.ours, "stale": newer.is_some(), "installed": newer })
+    }
+
+    /// The build and the stale flag, as a seat frame carries them.
+    pub fn build_and_stale(&self) -> (String, bool) {
+        (self.ours.clone(), self.newer().is_some())
+    }
 }
 
 /// The refusal for a bridge whose executable is now a different build. A file that is missing is a
@@ -211,6 +318,60 @@ mod tests {
         let mut same = RECORD.as_bytes().to_vec();
         same.extend_from_slice(RECORD.as_bytes());
         assert_eq!(stamp_in(&same).as_deref(), Some(mine()));
+    }
+
+    fn binary_stamped(stamp: &str) -> Vec<u8> {
+        let mut bytes = b"\x7fELF\0 code ".to_vec();
+        bytes.extend_from_slice(format!("LETIBOT_BUILD_STAMP=[{stamp}];").as_bytes());
+        bytes.extend_from_slice(b"\0 trailer");
+        bytes
+    }
+
+    /// A deploy renames a new build over the path: the watch sees it on its next poll, tells the
+    /// seat once per build, and reports `stale` from then on. A same-build reinstall is not stale.
+    #[test]
+    fn a_build_swapped_in_under_the_bridge_is_told_once_and_reported_stale() {
+        let dir = std::env::temp_dir().join(format!("exe-stamp-swap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let exe = dir.join("letibot-mcp");
+        let swap = |stamp: &str| {
+            let next = dir.join("letibot-mcp.new");
+            std::fs::write(&next, binary_stamped(stamp)).expect("write");
+            std::fs::rename(&next, &exe).expect("rename");
+        };
+        swap("v1.0.0+aaaa");
+        let w = Watch::at(Some(exe.clone()), "v1.0.0+aaaa");
+        assert_eq!(w.poll(Duration::ZERO), None);
+        assert_eq!(w.take_notice(), None);
+        assert_eq!(w.status()["stale"], false);
+
+        // The same build reinstalled is a new file with nothing to reload.
+        swap("v1.0.0+aaaa");
+        assert_eq!(w.poll(Duration::ZERO), None);
+
+        swap("v1.0.1+bbbb");
+        // Inside the window the file is not looked at.
+        assert_eq!(w.poll(Duration::from_secs(3600)), None);
+        assert_eq!(w.poll(Duration::ZERO).as_deref(), Some("v1.0.1+bbbb"));
+        let told = w.take_notice().expect("told once");
+        assert!(told.contains("updated to v1.0.1+bbbb"), "{told}");
+        assert!(told.contains("reconnect /mcp to load it"), "{told}");
+        assert_eq!(w.take_notice(), None, "and only once");
+        assert_eq!(
+            w.status(),
+            json!({"build": "v1.0.0+aaaa", "stale": true, "installed": "v1.0.1+bbbb"})
+        );
+        assert_eq!(w.build_and_stale(), ("v1.0.0+aaaa".to_string(), true));
+
+        // Mid-install the path is gone: the verdict stands.
+        std::fs::remove_file(&exe).expect("rm");
+        assert_eq!(w.poll(Duration::ZERO).as_deref(), Some("v1.0.1+bbbb"));
+
+        // A second deploy is a second notice.
+        swap("v1.0.2+cccc");
+        assert_eq!(w.poll(Duration::ZERO).as_deref(), Some("v1.0.2+cccc"));
+        assert!(w.take_notice().is_some_and(|t| t.contains("v1.0.2+cccc")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A record that straddles two reads is still one record: `stamp_of_file` reads in chunks.

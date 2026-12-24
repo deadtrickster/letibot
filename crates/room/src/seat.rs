@@ -59,6 +59,13 @@ pub struct WorkingOn {
     pub files: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<Declared>,
+    /// A Claude Code bridge's own build stamp. Only a bridge sends it: a daemon's seats have none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub build: String,
+    /// The bridge's executable was replaced by another build, so it serves stale behaviour until
+    /// its seat reconnects `/mcp`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stale: bool,
 }
 
 impl WorkingOn {
@@ -71,6 +78,9 @@ impl WorkingOn {
     /// One line for a roster row: the status (and the row when they disagree), the place, the files.
     pub fn line(&self) -> String {
         let mut parts = Vec::new();
+        if self.stale {
+            parts.push(format!("stale letibot-mcp {}", self.build));
+        }
         match &self.status {
             Some(s) if self.disagrees() && !self.row.is_empty() => {
                 parts.push(format!("says \"{}\", on \"{}\"", s.text, self.row));
@@ -510,6 +520,7 @@ mod tests {
             worktree: "wt-z-r163".into(),
             files: vec!["a.rs".into(), "b.rs".into()],
             status: None,
+            ..WorkingOn::default()
         };
         assert_eq!(
             w.line(),
@@ -549,5 +560,22 @@ mod tests {
         assert_eq!(j["says"], "stopped");
         let back: SeatView = serde_json::from_value(j).unwrap();
         assert_eq!(back, v);
+    }
+
+    #[test]
+    fn a_stale_bridge_leads_its_line_and_a_fresh_one_says_nothing() {
+        let mut w = WorkingOn {
+            repo: "letibot".into(),
+            branch: "main".into(),
+            build: "v0.9.22+abc".into(),
+            ..WorkingOn::default()
+        };
+        assert_eq!(w.line(), "letibot@main");
+        assert!(serde_json::to_value(&w).unwrap().get("stale").is_none());
+        w.stale = true;
+        assert_eq!(w.line(), "stale letibot-mcp v0.9.22+abc · letibot@main");
+        let j = serde_json::to_value(&w).unwrap();
+        assert_eq!(j["stale"], true);
+        assert_eq!(serde_json::from_value::<WorkingOn>(j).unwrap(), w);
     }
 }

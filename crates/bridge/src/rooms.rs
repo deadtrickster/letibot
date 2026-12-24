@@ -854,11 +854,14 @@ pub fn seat_frame(folder: &std::path::Path, task: &str) -> Value {
     let root = crate::diff::git(folder, &["rev-parse", "--show-toplevel"])
         .unwrap_or_else(|| folder.display().to_string());
     let (repo, branch) = checkout_of(folder);
+    let (build, stale) = crate::exe_stamp::watch().build_and_stale();
     json!({
         "type": "seat",
         "root": root,
         "facts": {
-            "working": { "row": task, "repo": repo, "branch": branch },
+            "working": {
+                "row": task, "repo": repo, "branch": branch, "build": build, "stale": stale,
+            },
         },
     })
 }
@@ -4311,6 +4314,9 @@ mod tests {
             Some(tmp.display().to_string().as_str())
         );
         assert_eq!(plain["facts"]["working"]["branch"], "");
+        // The bridge's build rides every frame, so a coordinator can see a stale one.
+        assert_eq!(plain["facts"]["working"]["build"], crate::exe_stamp::mine());
+        assert_eq!(plain["facts"]["working"]["stale"], false);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

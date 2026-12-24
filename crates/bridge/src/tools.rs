@@ -1357,6 +1357,8 @@ impl Bridge {
         let mut out = json!({
             "session": session,
             "state": s.word(),
+            // This bridge's own build, and `stale` once a deploy replaced it on disk.
+            "bridge": crate::exe_stamp::watch().status(),
             // What answers this session's turns, as `/models` spells it: read off the last round the
             // daemon sent. Empty is *not known* - a session that has never run a turn under this head -
             // and not `local`, which is a model and not a guess.
