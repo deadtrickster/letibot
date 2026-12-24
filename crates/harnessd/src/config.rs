@@ -927,6 +927,11 @@ pub struct Config {
     /// nothing new when no call returned an `Ok` result this turn had not already seen
     /// ([`crate::progress`]); `0` turns the check off and leaves the round count as the only stop.
     pub stall_rounds: usize,
+    /// Which engine runs this daemon's turns. `Claude` hands every turn to a `claude -p` the
+    /// daemon owns: Claude Code runs its own tools, and this daemon keeps the record and the heads.
+    pub engine: crate::claude_engine::Engine,
+    /// Claude Code's `--permission-mode` for that engine. Auto is how the operator runs it.
+    pub claude_mode: String,
     /// How long a metered provider may take to answer AT ALL - its response headers - before the
     /// round fails as a timeout. `None` is the provider's own ten minutes, which is right for a box
     /// that has no opinion; an operator who must react to a model API timeout sets its own patience.
@@ -2516,6 +2521,8 @@ impl Config {
             http_offline_budget: letibot_http::retry::OFFLINE_BUDGET,
             self_door_restart_budget: letibot_http::retry::SELF_DOOR_RESTART_BUDGET,
             stall_rounds: 5,
+            engine: crate::claude_engine::Engine::Letibot,
+            claude_mode: "auto".to_string(),
             // The provider's own ten minutes: a box that has an opinion sets it, and a fixture that
             // must measure a timeout sets a short one.
             provider_timeout: None,

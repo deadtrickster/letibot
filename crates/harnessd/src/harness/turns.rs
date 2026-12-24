@@ -2783,6 +2783,9 @@ impl Harness {
     }
 
     fn rounds(&mut self) -> Result<Reply, HarnessError> {
+        if self.cfg.engine == crate::claude_engine::Engine::Claude {
+            return self.claude_rounds();
+        }
         self.the_turn_has_somewhere_to_go()?;
         // Held for the whole turn: a tool call longer than the idle TTL is still a turn in flight.
         let _beat =

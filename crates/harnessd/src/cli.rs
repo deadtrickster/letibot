@@ -1292,6 +1292,8 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             }
             // The progress check's tolerance band. `0` turns it off, and the daemon
             // says so at startup - see `Config::disclosures`.
+            "--engine" => cfg.engine = crate::claude_engine::Engine::parse(&next()?)?,
+            "--claude-permission-mode" => cfg.claude_mode = next()?,
             "--stall-rounds" => {
                 cfg.stall_rounds = next()?.parse().map_err(|e| format!("{arg}: {e}"))?
             }

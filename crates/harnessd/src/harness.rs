@@ -3059,6 +3059,7 @@ mod room;
 // waits out a round already on it, said.
 pub(crate) mod seats;
 // R732: every tool result is bounded at write in BYTES by the cap its tool renders under.
+mod claude_turn;
 mod stored;
 mod trail;
 mod turns;

@@ -387,6 +387,18 @@ pub(super) const FLAGS: &[Flag] = &[
         None,
     ),
     flag(
+        &["--engine"],
+        Some("letibot|claude"),
+        "turns run by letibot (default) or an owned `claude -p`",
+        None,
+    ),
+    flag(
+        &["--claude-permission-mode"],
+        Some("MODE"),
+        "`claude -p --permission-mode`; default auto",
+        None,
+    ),
+    flag(
         &["--stall-rounds"],
         Some("N"),
         "the no-progress band; 0 turns it off",
