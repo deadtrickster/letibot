@@ -174,9 +174,10 @@ use letibot_sessionlog::event::{
     TodoEntry, TodoStatus, display_target,
 };
 use letibot_sessionlog::protocol::{
-    Ack, Caps, FEATURE_QUEUE_PROMPT, HEAD_VISIBILITY_SINCE, MODEL_FACTS_KEY, MODEL_KEY,
-    MODEL_KEYLESS_KEY, MODEL_KEYS_KEY, MODELS_PENDING_KEY, PeekShape, PromptDelivery,
-    QUEUE_READ_SINCE, REJECT_HELD_ELSEWHERE, REJECT_NOT_IN_STORE, ServerFrame, SettingRow,
+    Ack, Caps, FEATURE_QUEUE_PROMPT, HEAD_VISIBILITY_SINCE, MODEL_DOWN_KEY, MODEL_FACTS_KEY,
+    MODEL_KEY, MODEL_KEYLESS_KEY, MODEL_KEYS_KEY, MODEL_SELF_KEY, MODELS_PENDING_KEY, PeekShape,
+    PromptDelivery, QUEUE_READ_SINCE, REJECT_HELD_ELSEWHERE, REJECT_NOT_IN_STORE, ServerFrame,
+    SettingRow,
 };
 use letibot_sessionlog::question::QuestionAnswer;
 use letibot_sessionlog::registry::{SessionBrief, StoredEnd};
@@ -6358,20 +6359,26 @@ fn models_json(rows: &[SettingRow]) -> Result<Value, String> {
     let facts = settings_row(rows, MODEL_FACTS_KEY);
     let keyed = doors_of(rows, MODEL_KEYS_KEY);
     let keyless = doors_of(rows, MODEL_KEYLESS_KEY);
+    let ours = doors_of(rows, MODEL_SELF_KEY);
+    let down = doors_of(rows, MODEL_DOWN_KEY);
     let mut list: Vec<Value> = Vec::new();
     for (i, name) in model.choices.iter().enumerate() {
         let door = name.split('/').next().unwrap_or(name);
-        let own_server = keyless.contains(name) || keyless.contains(door);
-        if !own_server && !keyed.contains(door) && name != &current {
+        let keyless_row = keyless.contains(name) || keyless.contains(door);
+        if !keyless_row && !keyed.contains(door) && name != &current {
             continue;
         }
+        // A down door keeps its row, said in the label too, so a client that reads only the
+        // label still shows why the row will not answer.
+        let available = !down.contains(door);
         list.push(json!({
             "id": name,
-            "label": name,
+            "label": if available { name.clone() } else { format!("{name} (down)") },
             "window": facts
                 .and_then(|f| f.choices.get(i))
                 .and_then(|line| window_of(line)),
-            "hosting": if own_server { "self" } else { "cloud" },
+            "hosting": if keyless_row || ours.contains(door) { "self" } else { "cloud" },
+            "available": available,
             "current": name == &current,
         }));
     }
@@ -9598,6 +9605,60 @@ pub fn run(options: Options) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn setting(key: &str, value: &str, choices: &[&str]) -> SettingRow {
+        SettingRow {
+            key: key.into(),
+            value: value.into(),
+            source: String::new(),
+            editable: String::new(),
+            choices: choices.iter().map(|c| c.to_string()).collect(),
+            tools: Vec::new(),
+        }
+    }
+
+    /// The picker's groups come from the daemon's rows: keyless fleet blocks and `hosting = "self"`
+    /// doors are self-hosted whether or not they resolve a key, a cloud door with a key is cloud, a
+    /// down door is listed and marked, and a door with no key is left out. Pinned as a golden.
+    #[test]
+    fn self_hosted_doors_group_as_self_and_a_down_one_is_marked() {
+        let rows = vec![
+            setting(
+                MODEL_KEY,
+                "mia/ds-v4.1",
+                &[
+                    "local",
+                    "live.qwe",
+                    "glm/glm-5.4",
+                    "deepseek41/ds-flash",
+                    "mia/ds-v4.1",
+                    "kimi/k3",
+                ],
+            ),
+            setting(
+                MODEL_FACTS_KEY,
+                "",
+                &[
+                    "this box",
+                    "at http://10.0.0.3:8081",
+                    "1M window · $1 in / $2 out per M",
+                    "524k window · unpriced · providers.toml",
+                    "500k window · unpriced · providers.toml",
+                    "256k window",
+                ],
+            ),
+            setting(MODEL_KEYS_KEY, "glm,deepseek41,mia", &[]),
+            setting(MODEL_KEYLESS_KEY, "local,live.qwe", &[]),
+            setting(MODEL_SELF_KEY, "deepseek41,mia", &[]),
+            setting(MODEL_DOWN_KEY, "deepseek41", &[]),
+        ];
+        let got = models_json(&rows).unwrap();
+        let want: Value = serde_json::from_str(include_str!(
+            "../tests/fixtures/head_api/models-hosting.json"
+        ))
+        .unwrap();
+        assert_eq!(got, want, "{}", serde_json::to_string_pretty(&got).unwrap());
+    }
 
     /// One word meant two things - a seat's program and a person's browser tab - and the queue has
     /// to treat them oppositely, so the chat front has a kind of its own.

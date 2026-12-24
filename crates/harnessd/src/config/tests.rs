@@ -243,6 +243,10 @@ fn the_model_row_offers_every_declared_local_model() {
     let rows = cfg.settings("", false, &[]);
     let model = rows.iter().find(|r| r.key == "model").expect("a model row");
     for m in letibot_provider::keys::local_models(None) {
+        // A block whose server refuses is a retired unit and is left out on purpose.
+        if !letibot_provider::reach::up(&m.url) {
+            continue;
+        }
         assert!(
             model.choices.contains(&m.name),
             "`{}` is declared in providers.toml but the picker does not offer it: {:?}",
@@ -255,6 +259,71 @@ fn the_model_row_offers_every_declared_local_model() {
         "the daemon's own server stays first: {:?}",
         model.choices
     );
+}
+
+/// The picker's self-hosted group comes from the file: a `hosting = "self"` door with no key, one
+/// with `key = "none"`, and fleet blocks; a cloud door with a key is not ours. A fleet block whose
+/// server is gone is dropped; a self-hosted door or `local` that is down stays and is named down.
+#[test]
+fn self_hosted_doors_are_ours_and_a_dead_fleet_block_is_dropped() {
+    let dir = std::env::temp_dir().join(format!("config-hosted-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("providers.toml");
+    std::fs::write(
+        &file,
+        "[provider.mia]\nprotocol = \"chat-completions\"\n\
+         url = \"http://10.0.0.1:8888/v1/chat/completions\"\nmodel = \"ds\"\nhosting = \"self\"\n\n\
+         [provider.ds41]\nprotocol = \"chat-completions\"\nkey = \"none\"\n\
+         url = \"http://10.0.0.2:8090/v1/chat/completions\"\nmodel = \"ds\"\nhosting = \"self\"\n\n\
+         [provider.cloudy]\nprotocol = \"chat-completions\"\nkey = \"k\"\n\
+         url = \"https://api.example.com/v1/chat/completions\"\nmodel = \"c1\"\n\n\
+         [model.\"live.qwe\"]\nurl = \"http://10.0.0.3:8081\"\n\n\
+         [model.\"old.glm\"]\nurl = \"http://10.0.0.4:8080\"\n",
+    )
+    .unwrap();
+    let reg = letibot_provider::registry::Registry::read(Some(&file));
+    let doors = letibot_provider::registry::all(Some(&file));
+    for name in ["mia", "ds41", "cloudy"] {
+        let p = doors.iter().find(|p| p.name == name).expect(name);
+        assert!(
+            letibot_provider::keys::resolve(p, None, Some(&file)).is_ok(),
+            "`{name}` resolves, so the keys row alone cannot tell ours from cloud"
+        );
+    }
+    let fleet = letibot_provider::keys::local_models(Some(&file));
+    // 10.0.0.2 (ds41) and 10.0.0.4 (old.glm) refuse; the local server is down too.
+    let up = |urls: &[String]| -> Vec<bool> {
+        urls.iter()
+            .map(|u| !(u.contains("10.0.0.2") || u.contains("10.0.0.4") || u.contains(":8080")))
+            .collect()
+    };
+    let h = hosted_doors(
+        &doors,
+        &reg,
+        fleet.clone(),
+        "127.0.0.1:8080".into(),
+        false,
+        up,
+    );
+    let names: Vec<&str> = h.fleet.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, ["live.qwe"], "the dead fleet block is not offered");
+    assert_eq!(
+        h.doors,
+        ["ds41", "mia"],
+        "both self-hosted doors, cloud left out"
+    );
+    assert_eq!(
+        h.down,
+        ["ds41", "local"],
+        "down doors are named, not hidden"
+    );
+    // Running on the local server keeps the block at its address whatever it says.
+    let h = hosted_doors(&doors, &reg, fleet, "10.0.0.4:8080".into(), true, up);
+    assert_eq!(h.down, ["ds41"], "the server it runs on is not called down");
+    let names: Vec<&str> = h.fleet.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, ["live.qwe", "old.glm"]);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// With a key held, a provider's block is every model it can answer with, not one build-time

@@ -175,6 +175,14 @@ pub const MODEL_KEYS_KEY: &str = "models.keys";
 /// `providers.toml`. A second row rather than widening the first.
 pub const MODEL_KEYLESS_KEY: &str = "models.keyless";
 
+/// The doors the operator hosts (`hosting = "self"`), comma-joined: a picker groups their rows
+/// with the keyless ones as self-hosted. A door with a key can still be one of ours.
+pub const MODEL_SELF_KEY: &str = "models.self";
+
+/// The self-hosted doors whose server does not accept a connection now, comma-joined. Their rows
+/// are still listed, marked unavailable, so a down box reads as down and not as missing.
+pub const MODEL_DOWN_KEY: &str = "models.down";
+
 /// One line of facts per [`MODEL_KEY`] choice, in the same order: the window and the price this
 /// box's catalogue carries for it. A second row, like the one above, because the `model` row's
 /// `choices` have to stay typeable and these are not things a person types.

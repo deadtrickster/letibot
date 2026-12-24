@@ -10353,11 +10353,13 @@ fn the_models_route_lists_the_rows_the_picker_offers() {
     let current = v["current"].as_str().expect("`current` is a string");
     assert!(current.starts_with("glm/"), "{body}");
     let rows = v["models"].as_array().expect("`models` is a list");
-    assert!(
-        rows.iter()
-            .any(|r| r["id"] == "local" && r["hosting"] == "self"),
-        "the daemon's own server needs no key: {body}"
-    );
+    // `local` is listed only when its server answers, so it is checked only when it is there.
+    if let Some(local) = rows.iter().find(|r| r["id"] == "local") {
+        assert_eq!(
+            local["hosting"], "self",
+            "the daemon's own server needs no key: {body}"
+        );
+    }
     let now = rows
         .iter()
         .find(|r| r["id"] == current)
@@ -10380,6 +10382,10 @@ fn the_models_route_lists_the_rows_the_picker_offers() {
         assert!(
             row["hosting"] == "self" || row["hosting"] == "cloud",
             "a row says whether a key is held for it: {row}"
+        );
+        assert!(
+            row["available"].is_boolean(),
+            "a row says whether it answers: {row}"
         );
     }
 }

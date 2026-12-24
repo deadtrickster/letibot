@@ -379,10 +379,15 @@ impl App {
                 .map(|(_, c)| c.clone())
         };
         let mut providers: Vec<Provider> = Vec::new();
+        let down = self.down_doors();
         for (name, facts) in self.model_choices() {
             let (door, model) = match name.split_once('/') {
                 Some((d, m)) => (d.to_string(), m.to_string()),
                 None => (String::new(), name.clone()),
+            };
+            let facts = match down.contains(&door) {
+                true => format!("down · {facts}"),
+                false => facts,
             };
             // A door no row names is its own group: a card that dropped it would lose a model the
             // daemon can switch to.

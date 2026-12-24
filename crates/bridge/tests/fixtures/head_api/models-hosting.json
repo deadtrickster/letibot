@@ -1,0 +1,45 @@
+{
+  "current": "mia/ds-v4.1",
+  "models": [
+    {
+      "id": "local",
+      "label": "local",
+      "window": null,
+      "hosting": "self",
+      "available": true,
+      "current": false
+    },
+    {
+      "id": "live.qwe",
+      "label": "live.qwe",
+      "window": null,
+      "hosting": "self",
+      "available": true,
+      "current": false
+    },
+    {
+      "id": "glm/glm-5.4",
+      "label": "glm/glm-5.4",
+      "window": 1000000,
+      "hosting": "cloud",
+      "available": true,
+      "current": false
+    },
+    {
+      "id": "deepseek41/ds-flash",
+      "label": "deepseek41/ds-flash (down)",
+      "window": 524000,
+      "hosting": "self",
+      "available": false,
+      "current": false
+    },
+    {
+      "id": "mia/ds-v4.1",
+      "label": "mia/ds-v4.1",
+      "window": 500000,
+      "hosting": "self",
+      "available": true,
+      "current": true
+    }
+  ]
+}

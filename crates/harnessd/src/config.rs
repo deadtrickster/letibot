@@ -3137,14 +3137,23 @@ impl Config {
             .filter(|p| letibot_provider::keys::resolve(p, None, file).is_ok())
             .map(|p| p.name)
             .collect();
+        let hosted = hosted_doors(
+            &doors,
+            &letibot_provider::registry::Registry::read(file),
+            letibot_provider::keys::local_models(None),
+            self.endpoint.authority(),
+            self.provider.is_none(),
+            up_all,
+        );
         {
             let cat = letibot_provider::catalogue::Catalogue::load();
             // The local models this fleet declares, right after `local`. This row is what the head's
             // model PICKER draws, and the first cut built it from the compiled-in presets only - so bare
             // `/models` knew no `dense78` the daemon had working. Above the presets: no key, no meter.
-            let fleet: Vec<(String, String)> = letibot_provider::keys::local_models(None)
-                .into_iter()
-                .map(|m| (m.name, m.url))
+            let fleet: Vec<(String, String)> = hosted
+                .fleet
+                .iter()
+                .map(|m| (m.name.clone(), m.url.clone()))
                 .collect();
             let listed = model_rows(&doors, &keyed, &cat, &fleet, file);
             let mut names: Vec<String> = listed.iter().map(|(n, _)| n.clone()).collect();
@@ -3272,13 +3281,25 @@ impl Config {
         // question and cannot live in the row above - see `MODEL_KEYLESS_KEY`.
         {
             let mut keyless = vec!["local".to_string()];
-            for m in letibot_provider::keys::local_models(None) {
-                keyless.push(m.name);
+            for m in &hosted.fleet {
+                keyless.push(m.name.clone());
             }
             out.push(row(
                 letibot_sessionlog::protocol::MODEL_KEYLESS_KEY,
                 keyless.join(","),
-                "this daemon's own server, and the [model.\"...\"] blocks with a url",
+                "this daemon's own server, and the [model.\"...\"] blocks with a url that answers",
+                "",
+            ));
+            out.push(row(
+                letibot_sessionlog::protocol::MODEL_SELF_KEY,
+                hosted.doors.join(","),
+                "the [provider.*] doors with hosting = \"self\"",
+                "",
+            ));
+            out.push(row(
+                letibot_sessionlog::protocol::MODEL_DOWN_KEY,
+                hosted.down.join(","),
+                "self-hosted doors whose server refuses a connection now",
                 "",
             ));
         }
@@ -4658,6 +4679,72 @@ fn model_rows(
         }
     }
     out
+}
+
+/// Unit tests serve fake doors that record every connection, so a probe would read as a request.
+#[cfg(not(test))]
+fn up_all(urls: &[String]) -> Vec<bool> {
+    letibot_provider::reach::up_all(urls)
+}
+
+#[cfg(test)]
+fn up_all(urls: &[String]) -> Vec<bool> {
+    vec![true; urls.len()]
+}
+
+/// What this box hosts itself, as the model rows read it: the fleet blocks whose server answers,
+/// every self-hosted door, and those of them (and `local`) that are down.
+#[derive(Debug, Default, PartialEq)]
+struct Hosted {
+    fleet: Vec<letibot_provider::keys::LocalModel>,
+    doors: Vec<String>,
+    down: Vec<String>,
+}
+
+/// A fleet block whose server refuses is dropped (a retired unit). A self-hosted door and `local`
+/// stay and are marked down. The server the daemon runs on is never down here.
+fn hosted_doors(
+    doors: &[&'static letibot_provider::Preset],
+    reg: &letibot_provider::registry::Registry,
+    fleet: Vec<letibot_provider::keys::LocalModel>,
+    local_at: String,
+    on_local: bool,
+    up: impl Fn(&[String]) -> Vec<bool>,
+) -> Hosted {
+    let ours: Vec<&letibot_provider::Preset> = doors
+        .iter()
+        .copied()
+        .filter(|p| reg.self_hosted(p.name))
+        .collect();
+    let mut urls: Vec<String> = fleet.iter().map(|m| m.url.clone()).collect();
+    urls.extend(ours.iter().map(|p| p.url.to_string()));
+    urls.push(format!("http://{local_at}"));
+    let answers = up(&urls);
+    let answered = |i: usize| answers.get(i).copied().unwrap_or(true);
+    let runs_on = |url: &str| {
+        on_local && letibot_provider::reach::authority(url).as_deref() == Some(&local_at)
+    };
+    let n = fleet.len();
+    let fleet = fleet
+        .into_iter()
+        .enumerate()
+        .filter(|(i, m)| answered(*i) || runs_on(&m.url))
+        .map(|(_, m)| m)
+        .collect();
+    let mut down: Vec<String> = ours
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !answered(n + i))
+        .map(|(_, p)| p.name.to_string())
+        .collect();
+    if !on_local && !answered(urls.len() - 1) {
+        down.push("local".to_string());
+    }
+    Hosted {
+        fleet,
+        doors: ours.iter().map(|p| p.name.to_string()).collect(),
+        down,
+    }
 }
 
 /// The facts for a model the operator named that the card's list does not hold: their own

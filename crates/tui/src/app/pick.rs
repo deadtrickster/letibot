@@ -436,6 +436,12 @@ impl App {
                 // A row this box holds no key behind ASKS rather than switching - left to the daemon
                 // the switch came back as a refusal telling the operator to type a command. Only
                 // when the daemon NAMED the keyless row: absent means no greening, never no keys.
+                if let Some(door) = self.down_door_of(&name) {
+                    self.say(&format!(
+                        "{door} is down - its server refuses connections; pick another row"
+                    ));
+                    return None;
+                }
                 if self.keys_row_present() && !self.choice_ready(&name) {
                     let provider = name.split('/').next().unwrap_or(&name).trim().to_string();
                     self.say(&format!(

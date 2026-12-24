@@ -449,6 +449,29 @@ impl App {
             .unwrap_or_else(|| vec!["local".to_string()])
     }
 
+    /// The self-hosted doors whose server refuses a connection now, from the daemon's own row.
+    pub(crate) fn down_doors(&self) -> Vec<String> {
+        self.settings
+            .iter()
+            .find(|r| r.key == letibot_sessionlog::protocol::MODEL_DOWN_KEY)
+            .map(|r| {
+                r.value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The door a picker row names when that door is down: `mia/x` and `mia` both name `mia`.
+    pub(crate) fn down_door_of(&self, name: &str) -> Option<String> {
+        let first_word = name.split_whitespace().next().unwrap_or(name);
+        let door = first_word.split('/').next().unwrap_or(first_word);
+        self.down_doors().into_iter().find(|d| d == door)
+    }
+
     /// Whether a picker row is one this box can actually take, so the colour answers *will this work if I
     /// press enter*. Two ways to be ready: a credential this box holds, or no credential wanted at all.
     /// The keyless list comes from the daemon because the daemon is the half that knows.
@@ -459,6 +482,9 @@ impl App {
         // lands inside the url instead.
         let first_word = name.split_whitespace().next().unwrap_or(name);
         let provider = first_word.split('/').next().unwrap_or(first_word);
+        if self.down_door_of(name).is_some() {
+            return false;
+        }
         let keyless = self.keyless_choices();
         keyless
             .iter()
