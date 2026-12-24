@@ -28,7 +28,7 @@ gate start --budget-h "$BUDGET_H"
 # setsid -f: the server must outlive this ssh, and the ssh must return. A server already up is kept.
 curl -sf "http://$S1:8000/health" >/dev/null ||
   on "$S1" "cd $RUN && setsid -f env ${env_[*]} GPU=0 HOST=0.0.0.0 SYNC=nccl WINDOW=8192 MAX_INFLIGHT=8 \
-  code/adapters/window/vllm-serve.sh $VARIANT --gpu-memory-utilization 0.92 </dev/null >logs/vllm-serve.out 2>&1"
+  code/adapters/window/vllm-serve.sh $VARIANT --gpu-memory-utilization ${VLLM_UTIL:-0.70} </dev/null >logs/vllm-serve.out 2>&1"
 ready=""
 for _ in $(seq 1 120); do
   if curl -sf "http://$S1:8000/health" >/dev/null; then
