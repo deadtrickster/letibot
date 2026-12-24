@@ -187,7 +187,7 @@ fn watch(registry: Arc<Registry>, every: Duration, leaf: Option<PathBuf>) {
                 };
             // Three lines running with nothing in the census to account for the resident growth:
             // the shape that took a daemon to 113 GB and left no line in its log about it.
-            if creep_alarm.says(creeping, unaccounted(was, &now)) {
+            if creep_alarm.says(creeping, unaccounted(was, &now), tick) {
                 eprintln!(
                     "memwatch: MEMORY CREEP — resident has grown on {creeping} lines running and \
                      nothing the census holds has grown with it; the heap's own count is {} and \
@@ -356,6 +356,13 @@ pub fn creep(before: &BTreeMap<String, i64>, now: &BTreeMap<String, i64>) -> Str
         .join(" · ")
 }
 
+/// How many readings a daemon gets before its growth can be creep. The first minutes of a daemon
+/// are loading - the registry, the stores, the first session's rows - and the resident count climbs
+/// while nothing the census names has grown yet. The 12-24 sweep saw `memory_creep` on a daemon
+/// four minutes old, at 715 MiB, with nothing wrong; ten readings is the first age at which three
+/// growing ones say something about a leak rather than about a start.
+pub const WARMUP_READINGS: u64 = 10;
+
 /// When a creep is news, kept by the watchdog: the first reading of an episode, and then each
 /// time the run of growing readings has doubled. A notice per tick is a distinct note on every
 /// head, and the head's list is short - the older diagnostics it holds go out with them.
@@ -367,13 +374,15 @@ pub struct Creep {
 
 impl Creep {
     /// Whether `creeping` consecutive growing readings, with the census unable to account for
-    /// them, are worth another notice. A reading that does not grow ends the episode.
-    pub fn says(&mut self, creeping: u32, unaccounted: bool) -> bool {
+    /// them, are worth another notice. A reading that does not grow ends the episode, and a daemon
+    /// younger than [`WARMUP_READINGS`] has none to give: `tick` is the reading's number since the
+    /// watchdog started.
+    pub fn says(&mut self, creeping: u32, unaccounted: bool, tick: u64) -> bool {
         if creeping == 0 {
             self.said_at = 0;
             return false;
         }
-        if creeping < 3 || !unaccounted {
+        if tick < WARMUP_READINGS || creeping < 3 || !unaccounted {
             return false;
         }
         // Doubling, the rung `memory_high` climbs on: the second notice says the leak outlived the
@@ -617,7 +626,9 @@ mod tests {
     #[test]
     fn a_creep_is_said_when_it_starts_and_again_only_when_it_doubles() {
         let mut c = Creep::default();
-        let said: Vec<u32> = (1..=20).filter(|n| c.says(*n, true)).collect();
+        let said: Vec<u32> = (1..=20)
+            .filter(|n| c.says(*n, true, 100 + u64::from(*n)))
+            .collect();
         assert_eq!(
             said,
             vec![3, 6, 12],
@@ -625,13 +636,33 @@ mod tests {
         );
 
         // A reading that did not grow ends the episode, so the next one is news from its start.
-        assert!(!c.says(0, true));
-        let again: Vec<u32> = (1..=3).filter(|n| c.says(*n, true)).collect();
+        assert!(!c.says(0, true, 121));
+        let again: Vec<u32> = (1..=3)
+            .filter(|n| c.says(*n, true, 121 + u64::from(*n)))
+            .collect();
         assert_eq!(again, vec![3], "a new episode is said at once");
 
         // And a creep the census accounts for is not a leak of anything unnamed: nothing is said.
         let mut quiet = Creep::default();
-        assert!((1..=10).all(|n| !quiet.says(n, false)));
+        assert!((1..=10).all(|n| !quiet.says(n, false, 100 + u64::from(n))));
+    }
+
+    /// The sweep's US-118: `memory_creep` on a daemon four minutes old, with nothing wrong. A
+    /// young daemon's first readings all grow - it is loading - and the alarm waits for the
+    /// warm-up whatever the run looks like.
+    #[test]
+    fn a_young_daemon_cannot_creep() {
+        let mut c = Creep::default();
+        for tick in 1..WARMUP_READINGS {
+            let run = u32::try_from(tick).unwrap_or(u32::MAX);
+            assert!(
+                !c.says(run, true, tick),
+                "reading {tick} of a young daemon said creep"
+            );
+        }
+        // Past it, the same run is news.
+        let run = u32::try_from(WARMUP_READINGS).unwrap_or(u32::MAX);
+        assert!(c.says(run, true, WARMUP_READINGS));
     }
 
     #[test]

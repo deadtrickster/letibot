@@ -1287,9 +1287,37 @@ fn a_fresh_attach_shows_the_conversation_and_not_what_came_before_it() {
         a.notes_lines()
     );
     assert_eq!(a.notes.len(), 4);
-    // Every warning is filed beside the conversation, so all four are "prior" in the listing's
+    // Every warning is filed beside the conversation, so all four are "not drawn" in `/status`'s
     // sense - there is no seam for one to sit at any more.
     assert_eq!(a.notes_before(), 4, "all four are beside the conversation");
+    // But only the three the snapshot brought are PRIOR. The sweep's US-118: a warning that
+    // arrived while this head watched - here the `context_wall`, in the sweep a question answered
+    // in the same head a minute earlier - was listed as `[before this window]`, because the two
+    // reasons for an absence shared one placement. It is news this head saw, listed without the tag.
+    let rows = a.notes_lines();
+    let at = |needle: &str| {
+        rows.iter()
+            .position(|l| l.contains(needle))
+            .unwrap_or_else(|| panic!("{needle:?} is listed:\n{}", rows.join("\n")))
+    };
+    // The listing puts a prior note's tag on the row above the note itself.
+    let live = at("context_wall");
+    assert!(
+        !rows[live.saturating_sub(1)].contains("[before this window]"),
+        "a warning this head watched arrive is labelled prior:\n{}",
+        rows.join("\n")
+    );
+    let prior = at("compacted:");
+    assert!(
+        rows[prior.saturating_sub(1)].contains("[before this window]"),
+        "a snapshot's warning is no longer labelled prior:\n{}",
+        rows.join("\n")
+    );
+    let listed = rows.join("\n");
+    assert!(
+        listed.contains("3 from before this window"),
+        "the header counts the live one as prior: {listed}"
+    );
 }
 
 /// Second fault: routine is painted as failure. `compacted` and `auto_compact` are the session doing what
@@ -2255,7 +2283,7 @@ fn an_edge_bound_warning_is_listed_in_notes_rather_than_deleted() {
         .unwrap_or_else(|| panic!("the diagnostic was dropped, not moved: {:?}", a.notes));
     assert_eq!(
         *place,
-        Placed::Before,
+        Placed::Beside,
         "an edge-bound sentence is filed beside the conversation, not at a seam in it"
     );
     assert_eq!(

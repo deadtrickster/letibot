@@ -205,7 +205,7 @@ fn the_target_red_warning_reads_as_one_line_and_is_no_row() {
     assert!(
         a.notes.iter().any(
             |(place, n)| matches!(n, Note::Warned(w) if w.code == "target_red")
-                && *place == Placed::Before
+                && *place == Placed::Beside
         ),
         "/notes lost it: {:?}",
         a.notes
@@ -369,7 +369,7 @@ fn an_extra_sentence_keeps_the_one_line_and_the_popup_shows_it() {
     );
     assert!(
         a.notes.iter().any(|(place, n)| {
-            matches!(n, Note::Warned(w) if w.code == "target_red") && *place == Placed::Before
+            matches!(n, Note::Warned(w) if w.code == "target_red") && *place == Placed::Beside
         }),
         "and it is held beside the conversation: {:?}",
         a.notes
@@ -536,7 +536,7 @@ fn an_unknown_gate_killed_warning_falls_back() {
     );
     assert!(
         a.notes.iter().any(|(place, n)| {
-            matches!(n, Note::Warned(w) if w.code == "gate_killed") && *place == Placed::Before
+            matches!(n, Note::Warned(w) if w.code == "gate_killed") && *place == Placed::Beside
         }),
         "and it is held beside the conversation: {:?}",
         a.notes

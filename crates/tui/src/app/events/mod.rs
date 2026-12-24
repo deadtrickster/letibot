@@ -472,6 +472,9 @@ impl App {
                 .into_iter()
                 .map(|(place, note)| match place {
                     Placed::Seam(at) if at <= self.items.len() => (Placed::Seam(at), note),
+                    // Beside the conversation is beside it whatever rows the snapshot holds: it
+                    // never named a row, so a replaced transcript does not make it prior.
+                    Placed::Beside => (Placed::Beside, note),
                     _ => (Placed::Before, note),
                 })
                 .collect()

@@ -1298,7 +1298,7 @@ fn a_compactions_announcement_is_state_and_the_report_is_the_row() {
     );
     assert!(
         a.notes.iter().any(|(place, n)| {
-            matches!(n, Note::Warned(w) if w.code == "compacted") && *place == Placed::Before
+            matches!(n, Note::Warned(w) if w.code == "compacted") && *place == Placed::Beside
         }),
         "the report left no record: {:?}",
         a.notes

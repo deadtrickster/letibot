@@ -213,7 +213,7 @@ fn the_restart_warning_reads_as_one_line_and_is_no_row() {
             a.notes
                 .iter()
                 .any(|(place, n)| matches!(n, Note::Warned(w) if w.code == code)
-                    && *place == Placed::Before),
+                    && *place == Placed::Beside),
             "`{code}` left no record beside the conversation: {:?}",
             a.notes
         );
@@ -400,7 +400,7 @@ fn a_restart_or_stale_shape_this_head_does_not_know_falls_back() {
         assert_eq!(a.card_rows.len(), 0, "{code}: {}", screen.join("\n"));
         assert!(
             a.notes.iter().any(|(place, n)| {
-                matches!(n, Note::Warned(w) if w.code == code) && *place == Placed::Before
+                matches!(n, Note::Warned(w) if w.code == code) && *place == Placed::Beside
             }),
             "{code} left no record: {:?}",
             a.notes

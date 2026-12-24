@@ -1137,7 +1137,7 @@ impl App {
             // conversation this head holds, or its seam is below `hist_floor` and its row is above the window.
             while let Some((place, _)) = notes.get(*note_upto) {
                 let gone = match place {
-                    Placed::Before => true,
+                    Placed::Before | Placed::Beside => true,
                     Placed::Seam(at) => *at < *hist_floor,
                 };
                 if !gone {

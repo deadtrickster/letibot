@@ -56,7 +56,7 @@ impl App {
         if holds(&self.notes, &n) {
             return;
         }
-        self.notes.push((Placed::Before, n));
+        self.notes.push((Placed::Beside, n));
         // Born older than what the reader has read, or not: the same one writer of the mark's keys.
         self.hide_read();
         self.cap_notes();
@@ -198,7 +198,7 @@ impl App {
         self.notes
             .iter()
             .filter(|(place, _)| match place {
-                Placed::Before => true,
+                Placed::Before | Placed::Beside => true,
                 Placed::Seam(at) => *at < self.hist_floor,
             })
             .count()
@@ -307,7 +307,11 @@ impl App {
                 continue;
             }
             let class = class(&w.code);
-            let hit = if failure { class.is_failure() } else { class.is_refused() };
+            let hit = if failure {
+                class.is_failure()
+            } else {
+                class.is_refused()
+            };
             if hit && !out.contains(&w.code) {
                 out.push(w.code.clone());
             }
@@ -450,6 +454,11 @@ pub(crate) enum Placed {
     /// Before this window. Reachable - `/notes` lists it, `/status` counts it, and a
     /// reader who wants it is one verb away - and not drawn, because it is not news.
     Before,
+    /// Beside the conversation, filed while this head watched and on purpose not a row: every
+    /// warning's sentence goes here. Not drawn, like `Before`, and NOT prior - the 12-24 sweep
+    /// found a question answered in the same head a minute earlier listed as `[before this
+    /// window]`, because the two reasons for an absence shared one placement.
+    Beside,
 }
 
 /// Something that happened between two transcript rows.

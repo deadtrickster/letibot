@@ -534,7 +534,7 @@ impl App {
             Some(i) => {
                 let seam = match self.notes[i].0 {
                     Placed::Seam(at) => at,
-                    Placed::Before => 0,
+                    Placed::Before | Placed::Beside => 0,
                 };
                 if let (_, Note::Retrying(r)) = &mut self.notes[i] {
                     r.host = host;
