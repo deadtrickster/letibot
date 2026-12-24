@@ -389,12 +389,9 @@ impl App {
             if i > 0 {
                 out.push(Line::default());
             }
-            // The board is filed under the seat's ID; the operator reads the label the roster holds
-            // for that seat, and the id is said only where no roster row names it.
-            let who = match self.rooms.seat_label(&board.seat) {
-                Some(n) => clean_line(&n),
-                None => clean_line(&board.seat),
-            };
+            // The board is filed under the seat's ID; the operator reads the handle the room prints
+            // that seat by, and the short id at its box only where no roster row names it.
+            let who = clean_line(&self.seat_handle(&board.seat));
             out.push(pane::faint(format!(
                 "  {who} — a Claude Code seat's board, {open} open{also} — the seat writes it, this \
                  pane reads it{read}:"

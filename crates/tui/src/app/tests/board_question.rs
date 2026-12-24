@@ -262,32 +262,128 @@ fn the_alarm_says_what_moved() {
     assert!(edge.contains("⚠ dropped · /status"), "{edge:?}");
 }
 
+/// The card names the seat that asked by the handle the room prints that seat by, never the raw
+/// seat id the relay filed the question under: the roster's name for the seat when a row carries
+/// it, else the short id at its box, the fallback the room itself draws a nickless seat with.
+#[test]
+fn the_board_card_names_the_seat_by_the_handle_the_room_prints() {
+    let mut a = operator_pane();
+    a.key(Key::AltA);
+    let card = a.decision_lines(&a.open[0].clone(), 100).join("\n");
+    assert!(
+        card.contains("board question from …9d541fb5@lab2x1"),
+        "{card}"
+    );
+    assert!(
+        !card.contains(SEAT),
+        "the raw seat id is not what a person reads: {card}"
+    );
+    super::rooms::reply(
+        &mut a,
+        serde_json::json!({"type": "roster", "room": "host", "rows": [
+            {"name": "f36@lab2x1", "id": "cc@artifacts", "seat_id": SEAT,
+             "kind": "external", "connected": true, "project": "", "label": ""}]}),
+    );
+    let card = a.decision_lines(&a.open[0].clone(), 100).join("\n");
+    assert!(card.contains("board question from f36@lab2x1"), "{card}");
+    assert!(
+        !card.contains("…9d541fb5"),
+        "the roster's handle replaces the fallback: {card}"
+    );
+}
+
+/// The seats the queued room requests name, one per `roster` read of the host room.
+fn host_rosters(a: &mut App) -> Vec<String> {
+    a.take_actions()
+        .into_iter()
+        .filter_map(|x| match x {
+            Action::RoomChat { op, .. } if op["type"] == "roster" && op["room"] == "host" => {
+                Some(op.to_string())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A board question names a seat this head holds no room row for, so the head asks the host room's
+/// roster for the handle: once, and not again inside BOARD_ROSTER_MS. A seat the roster names ends
+/// the asking for good.
+#[test]
+fn a_board_question_asks_the_room_how_its_seat_is_printed() {
+    let mut a = operator_pane();
+    a.now_ms = 1_000;
+    a.rooms_poll();
+    assert_eq!(
+        host_rosters(&mut a).len(),
+        1,
+        "a question from an unnamed seat asks for the roster"
+    );
+    a.now_ms += 1;
+    a.rooms_poll();
+    assert!(
+        host_rosters(&mut a).is_empty(),
+        "one read holds the name for BOARD_ROSTER_MS"
+    );
+    a.now_ms += crate::app::waiting::BOARD_ROSTER_MS;
+    a.rooms_poll();
+    assert_eq!(
+        host_rosters(&mut a).len(),
+        1,
+        "and asks again when it is up"
+    );
+    super::rooms::reply(
+        &mut a,
+        serde_json::json!({"type": "roster", "room": "host", "rows": [
+            {"name": "f36@lab2x1", "id": "cc@artifacts", "seat_id": SEAT,
+             "kind": "external", "connected": true, "project": "", "label": ""}]}),
+    );
+    a.now_ms += crate::app::waiting::BOARD_ROSTER_MS;
+    a.rooms_poll();
+    assert!(
+        host_rosters(&mut a).is_empty(),
+        "a seat the roster names is not asked for again"
+    );
+}
+
 /// The frames for a person to look at: `TUI_BOARD_SHOTS=<dir>` writes the operator's pane at the
-/// four sizes, closed and with the card opened, as `.html` for `scripts/tui-reflow-png.sh`.
+/// four sizes, closed and with the card opened, as `.html` for `scripts/tui-reflow-png.sh`, and
+/// the opened card again once the roster has named the seat (`open-named-`).
 #[test]
 fn write_the_board_question_frames() {
     let Some(dir) = std::env::var_os("TUI_BOARD_SHOTS").map(std::path::PathBuf::from) else {
         return;
     };
     std::fs::create_dir_all(&dir).unwrap();
+    let frame = |name: &str, a: &mut App, w: usize, h: usize| {
+        let rows = a.screen(w, h);
+        std::fs::write(
+            dir.join(format!("{name}.html")),
+            super::reflow_shot::page(&rows, w, h),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(format!("{name}.txt")),
+            super::reflow::plain_of(&rows).join("\n"),
+        )
+        .unwrap();
+    };
     for (w, h) in [(239, 68), (120, 40), (80, 24), (60, 20)] {
         for open in [false, true] {
             let mut a = operator_pane();
             if open {
                 a.key(Key::AltA);
             }
-            let rows = a.screen(w, h);
             let name = format!("{}-{w}x{h}", if open { "open" } else { "closed" });
-            std::fs::write(
-                dir.join(format!("{name}.html")),
-                super::reflow_shot::page(&rows, w, h),
-            )
-            .unwrap();
-            std::fs::write(
-                dir.join(format!("{name}.txt")),
-                super::reflow::plain_of(&rows).join("\n"),
-            )
-            .unwrap();
+            frame(&name, &mut a, w, h);
         }
+        let mut a = operator_pane();
+        a.key(Key::AltA);
+        super::rooms::reply(
+            &mut a,
+            serde_json::json!({"type": "roster", "room": "host", "rows": [
+                {"name": "f36@lab2x1", "id": "cc@artifacts", "seat_id": SEAT,
+                 "kind": "external", "connected": true, "project": "", "label": ""}]}),
+        );
+        frame(&format!("open-named-{w}x{h}"), &mut a, w, h);
     }
 }

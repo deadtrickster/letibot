@@ -395,6 +395,9 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
                     "letibot_room::chat::is_member_handle(",
                     "letibot_room::chat::short_id(",
                     "letibot_room::chat::handle_of(",
+                    // A board question's seat, printed as the handle the room prints.
+                    "letibot_room::SeatId::parse(",
+                    "letibot_room::chat::drawn(",
                 ],
                 _ => &[
                     "letibot_room::ROOM_PROTOCOL_VERSION",

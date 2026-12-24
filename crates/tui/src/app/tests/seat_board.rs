@@ -251,9 +251,10 @@ fn every_seat_in_the_store_is_drawn() {
     }
 }
 
-/// A board is filed under the seat's ID, and the pane draws the label the roster holds for that
-/// seat: the operator reads `db-fuzz-fable`, not `lab2x1/cc-897b5a90`. A seat no roster row names
-/// keeps its id, which is the only name it has here.
+/// A board is filed under the seat's ID, and the pane draws the handle the room prints that seat
+/// by: the operator reads `db-fuzz-fable@lab2x1`, not `lab2x1/cc-897b5a90`. A seat no roster row
+/// names is printed the same way the room prints one with no nick - its short id at its box, which
+/// is the one name it has here.
 #[test]
 fn a_seats_board_is_drawn_by_the_label_the_roster_holds_for_its_id() {
     let mut a = app();
@@ -283,7 +284,7 @@ fn a_seats_board_is_drawn_by_the_label_the_roster_holds_for_its_id() {
     assert!(
         lines
             .iter()
-            .any(|l| l.contains("db-fuzz-fable — a Claude Code seat's board")),
+            .any(|l| l.contains("db-fuzz-fable@lab2x1 — a Claude Code seat's board")),
         "{lines:#?}"
     );
     assert!(
@@ -293,8 +294,12 @@ fn a_seats_board_is_drawn_by_the_label_the_roster_holds_for_its_id() {
     assert!(
         lines
             .iter()
-            .any(|l| l.contains("lab2x1/cc-0000 — a Claude Code seat's board")),
-        "a seat no roster names keeps its id: {lines:#?}"
+            .any(|l| l.contains("cc-0000@lab2x1 — a Claude Code seat's board")),
+        "a seat no roster names is the short id at its box: {lines:#?}"
+    );
+    assert!(
+        !lines.iter().any(|l| l.contains("lab2x1/cc-0000 —")),
+        "not the raw id: {lines:#?}"
     );
 }
 

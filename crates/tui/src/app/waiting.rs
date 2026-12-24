@@ -5,6 +5,10 @@
 use super::*;
 use crate::app::todos::TODO_ASK;
 
+/// How often the host room's roster is read to name the seat a board question came from: a name
+/// changes rarely, and the read is the coordinator's.
+pub(crate) const BOARD_ROSTER_MS: u64 = 10_000;
+
 impl App {
     /// Everything the waiting line speaks for, one key each: the operator's own command
     /// blocked on a line, every question or permission card put away in this session, every todo
@@ -45,6 +49,47 @@ impl App {
         self.away
             .iter()
             .filter(|a| a.is_board() && a.session_id == self.session_id)
+    }
+
+    /// The seats the board questions waiting here or open in front were asked by, oldest first,
+    /// each once.
+    fn board_seats(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = Vec::new();
+        for seat in self
+            .away
+            .iter()
+            .filter(|a| a.is_board() && a.session_id == self.session_id)
+            .filter_map(|a| crate::ui::cards::decision::board_asker(&a.decision))
+            .chain(
+                self.open
+                    .iter()
+                    .filter_map(crate::ui::cards::decision::board_asker),
+            )
+        {
+            if !out.contains(&seat) {
+                out.push(seat);
+            }
+        }
+        out
+    }
+
+    /// A board question names the seat that asked it, and the room's roster is what holds the
+    /// handle that seat is printed by; a head that never opened `/rooms` holds no row for it, so
+    /// the host room is asked while a question waits unnamed. Once a `BOARD_ROSTER_MS`, since a
+    /// roster read is the coordinator's work and a name changes rarely.
+    pub(crate) fn board_roster_ask(&mut self) {
+        let unnamed = self
+            .board_seats()
+            .into_iter()
+            .any(|seat| self.rooms.seat_handle(seat).is_none());
+        if !unnamed || self.now_ms < self.rooms.next_host_roster_ms {
+            return;
+        }
+        self.rooms.next_host_roster_ms = self.now_ms.saturating_add(BOARD_ROSTER_MS);
+        self.queued.push(Action::RoomChat {
+            op: serde_json::json!({"type": "roster", "room": "host"}),
+            id: None,
+        });
     }
 
     /// A board question arrives or is refreshed: it waits on the seat-questions line and never

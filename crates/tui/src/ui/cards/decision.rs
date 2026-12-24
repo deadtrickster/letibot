@@ -702,9 +702,11 @@ impl App {
         let p = self.cfg.palette();
         let question = d.kind == "question";
         // A board question another seat asked is headed by whose it is, above the question: a
-        // reader must not take a relayed ask for their own session's (R688).
+        // reader must not take a relayed ask for their own session's (R688). The seat is printed
+        // as the room's roster prints it - its handle at its box - and never as the raw seat id.
         if let Some(seat) = board_asker(d) {
-            let said = crate::i18n::tf("card.board_question", &[("seat", seat)]);
+            let seat = self.seat_handle(seat);
+            let said = crate::i18n::tf("card.board_question", &[("seat", &seat)]);
             let header = rano::agent::text::wrap(&format!("! {said}"), w);
             let headed = header.len();
             for (i, l) in header.into_iter().enumerate() {

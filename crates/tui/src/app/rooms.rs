@@ -412,6 +412,9 @@ pub(crate) struct RoomsView {
     /// the next poll after the first).
     pub signals: Option<Signals>,
     pub next_signals_ms: u64,
+    /// When the host room's roster may be asked for again to name a board question's seat: 0 is
+    /// due at once. A head that never opened `/rooms` holds no roster row for the seat that asked.
+    pub next_host_roster_ms: u64,
     pub error: Option<String>,
     /// The inbox cursor this head last set.
     pub acked: u64,
@@ -443,14 +446,28 @@ impl RoomsView {
         })
     }
 
-    /// The label a SEAT ID is drawn by, when a roster row carries that seat: a board, a wait and a
-    /// cursor are filed under the id, and the operator reads names. `None` for an id no roster row
-    /// names - a seat that never joined a room, and a roster from a coordinator that sends no ids.
-    pub(crate) fn seat_label(&self, seat: &str) -> Option<String> {
-        self.roster.values().flatten().find_map(|m| {
-            (m.id != seat && !m.seat_id.is_empty() && m.seat_id == seat && !m.name.is_empty())
-                .then(|| m.name.clone())
-        })
+    /// The printed handle the room prints a seat by (`name@box`), when a roster row carries the
+    /// seat: the row's `name` looked up by the seat's id and by the name its board is filed under
+    /// (`cc@folder`, a session id), with the box taken from the id for a bare nick. `None` where
+    /// no row names the seat, or where the name says nothing a reader can use - a bare id is no
+    /// handle. The same rule the bridge's seat names print by.
+    pub(crate) fn seat_handle(&self, seat: &str) -> Option<String> {
+        let seat = seat.trim();
+        if seat.is_empty() {
+            return None;
+        }
+        let name = self.roster.values().flatten().find_map(|m| {
+            let named =
+                (!m.seat_id.is_empty() && m.seat_id == seat) || (!m.id.is_empty() && m.id == seat);
+            named
+                .then(|| m.name.trim().to_string())
+                .filter(|n| !n.is_empty() && n != seat && !n.contains('/'))
+        })?;
+        if name.contains('@') {
+            return Some(name);
+        }
+        let id = letibot_room::SeatId::parse(seat)?;
+        Some(letibot_room::chat::handle_of(&name, id.host()))
     }
 
     /// The scorecard as text, every sender and every kind.
@@ -969,6 +986,7 @@ impl App {
     /// Ask again when the interval is up. An open view asks for everything it draws. A closed
     /// one asks for the room list alone, so the unread count stays current.
     pub(crate) fn rooms_poll(&mut self) {
+        self.board_roster_ask();
         if self.now_ms < self.rooms.next_poll_ms {
             return;
         }

@@ -549,6 +549,17 @@ impl App {
         letibot_room::chat::handle_of(&name, &self.box_host())
     }
 
+    /// The printed handle `name@box` of a seat a card or a pane names, the way the room's `who`
+    /// prints it: the roster's name for the seat when a row carries it, else the short id at its
+    /// box (`chat::drawn`). A seat that is no id at all - a bridge's `cc@<folder>`, the operator -
+    /// stays as the room spells it.
+    pub(crate) fn seat_handle(&self, seat: &str) -> String {
+        if let Some(named) = self.rooms.seat_handle(seat) {
+            return named;
+        }
+        letibot_room::chat::drawn(letibot_room::SeatId::parse(seat.trim()), None, seat.trim())
+    }
+
     /// A child as a person reads it, from what this head knows of it: a short id, or its slug when
     /// it has one. See [`crate::app::child_name`].
     pub(crate) fn child_label(&self, id: &str) -> String {
