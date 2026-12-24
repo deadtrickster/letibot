@@ -35,6 +35,13 @@ fn app_with(text: &str) -> App {
         },
     );
     a.clock(1_000);
+    // The draft is named by session and card, which every test here shares.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    a.proposals.draft_dir = Some(std::env::temp_dir().join(format!(
+        "lb-proposal-drafts-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    )));
     a
 }
 
@@ -324,6 +331,11 @@ fn a_click_focuses_and_done_folds_the_typed_words_in_first() {
 
 fn edit_to(a: &mut App, text: &str) {
     a.key(Key::Char('e'));
+    // rano reads the draft on a thread: an edit made before it lands is replaced by the file.
+    letibot_sessionlog::testing::wait_until("the draft's buffer", || {
+        a.editor_tick(std::time::Instant::now());
+        !a.edit_pane.as_ref().is_some_and(|p| p.ed.loading())
+    });
     let p = a.edit_pane.as_mut().expect("e opened the editor pane");
     let b = &mut p.ed.buffers[p.ed.cur].buf;
     b.set_rows(text.split('\n').map(|l| l.chars().collect()).collect());

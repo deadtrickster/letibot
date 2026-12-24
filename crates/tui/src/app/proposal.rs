@@ -75,6 +75,8 @@ pub(crate) struct ProposalCards {
     scanned_tail: Option<String>,
     pub(crate) focus: Option<Focus>,
     drawn: RefCell<BTreeMap<ProposalKey, mermaid::Where>>,
+    /// Where this head's drafts go; `None` is [`draft_dir`]. A test names its own.
+    pub(crate) draft_dir: Option<PathBuf>,
 }
 
 impl ProposalCards {
@@ -323,7 +325,7 @@ impl App {
     /// `e`: the current version in the editor pane, as a draft file. Saving it there, or Enter
     /// back on the card, is Done.
     fn edit_proposal(&mut self, key: &ProposalKey, text: &str) {
-        let dir = draft_dir();
+        let dir = self.proposals.draft_dir.clone().unwrap_or_else(draft_dir);
         let safe: String = format!("{}-{}", key.0, key.1)
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })

@@ -67,17 +67,13 @@ fn png_bytes(w: u32, h: u32) -> Vec<u8> {
     letibot_transcript::testing::png(w, h)
 }
 
-/// Drive the clock until the render in flight (or queued) has settled, with small sleeps because
-/// the worker is a real thread.
+/// Drive the clock until the render in flight (or queued) has settled. The worker is a real
+/// thread, so the bound is the loaded box's patience, not a count of ticks.
 fn settle(a: &mut App) {
-    for _ in 0..400 {
+    letibot_sessionlog::testing::wait_until("the mermaid render to settle", || {
         a.clock(1_000);
-        if !a.mermaid_busy() {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    panic!("the mermaid render never settled");
+        !a.mermaid_busy()
+    });
 }
 
 fn placeholder_rows(screen: &[String]) -> Vec<usize> {
