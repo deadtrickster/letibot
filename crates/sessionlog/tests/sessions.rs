@@ -132,6 +132,9 @@ fn frame_kind(f: &ServerFrame) -> String {
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| "?".into())
         ),
+        ServerFrame::RoomChatMarkMoved { room, seq, .. } => {
+            format!("RoomChatMarkMoved({room}#{seq})")
+        }
         ServerFrame::Peeked {
             session_id, events, ..
         } => format!("Peeked({}, {} events)", session_id, events.len()),

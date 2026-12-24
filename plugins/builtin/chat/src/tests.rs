@@ -107,6 +107,40 @@ fn two_messages_from_one_author_within_ten_minutes_share_a_header() {
     assert!(entry(&s, 2)["head"].is_array(), "a mention ends a run: {s}");
 }
 
+/// A line's marks: the pin glyph beside its `#seq`, then each reaction with how many reacted. A
+/// continuation has no header to carry the facts, so its marks alone ride under its body.
+#[test]
+fn a_pinned_line_draws_the_pin_glyph_and_its_reaction_counts() {
+    let one = NOW - 120_000;
+    let two = after(one);
+    let mut pinned = msg(1, one, "s-a", "the gate is green");
+    pinned.pinned = true;
+    let mut reacted = msg(2, two, "s-a", "and the queue is clear");
+    reacted.reactions = BTreeMap::from([("+1".to_string(), 2), ("lgtm".to_string(), 1)]);
+    let s = drawn(&feed(vec![pinned, reacted]));
+    assert_eq!(
+        entry(&s, 1)["facts"],
+        json!([
+            {"text": "#1", "role": "faint"},
+            {"text": letibot_plugin::pane::PINNED, "role": "warning"}
+        ]),
+        "the pin glyph sits beside the seq: {s}"
+    );
+    assert_eq!(
+        entry(&s, 2)["facts"],
+        json!([{"text": "+1×2", "role": "faint"}, {"text": "lgtm×1", "role": "faint"}]),
+        "a continuation carries its marks and no seq: {s}"
+    );
+    assert_eq!(entry(&s, 2).get("head"), None, "and still no header: {s}");
+    // No marks, no facts: every line the room has not marked draws as it always did.
+    let plain = drawn(&feed(vec![msg(1, one, "s-b", "nothing on it")]));
+    assert_eq!(
+        entry(&plain, 1)["facts"],
+        json!([{"text": "#1", "role": "faint"}]),
+        "{plain}"
+    );
+}
+
 /// A hue. The speaker's colour is its handle's, so a rename keeps it and two speakers do not share
 /// one by accident - and the reader is never a hue.
 #[test]

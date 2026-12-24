@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use letibot_guest_abi as abi;
 use letibot_plugin::complete::{Candidate, Completion};
-use letibot_plugin::pane::{Cell, Chat, ChatMessage, ChatVerb, HUES, Role};
+use letibot_plugin::pane::{Cell, Chat, ChatMessage, ChatVerb, HUES, Role, mark_facts};
 use serde::Serialize;
 
 /// How long a run of one speaker may pause before the next message opens a new one: ten minutes,
@@ -279,15 +279,33 @@ fn entry(
     e.pictures = m.attachments.iter().map(|a| a.id.clone()).collect();
     if !runs_on {
         e.head = head(m, names);
-        e.facts = vec![Cell::role(format!("#{}", m.seq), Role::Faint)];
+        e.facts = facts(m, true);
         e.time = stamp(m, off);
-    } else if !same_minute {
-        e.time = stamp(m, off);
+    } else {
+        if !same_minute {
+            e.time = stamp(m, off);
+        }
+        // A continuation has no header to carry its facts, so its marks ride under its body: a pin
+        // on a line that shares a header must not vanish with it.
+        e.facts = facts(m, false);
     }
     if let Some(t) = m.thread {
         e.quote = Some(quote(t, all, names));
     }
     e
+}
+
+/// The facts a line carries: its `#seq` when it has a header, then its marks - the pin glyph and
+/// each reaction's count. `#seq` belongs to a header, so a continuation carries its marks alone.
+fn facts(m: &ChatMessage, head: bool) -> Vec<Cell> {
+    let mut out = Vec::new();
+    if head {
+        out.push(Cell::role(format!("#{}", m.seq), Role::Faint));
+    }
+    for (text, role) in mark_facts(m.pinned, &m.reactions) {
+        out.push(Cell::role(text, role));
+    }
+    out
 }
 
 /// The header's cells: the mark a message that names the reader wears, the speaker in its hue, and

@@ -1113,6 +1113,17 @@ pub type RoomChatFanout = Arc<dyn Fn(Option<&str>, serde_json::Value, bool) + Se
 /// seat, and the heads' connections are the daemon's, so the two are joined here.
 pub type RoomChatAttach = Arc<dyn Fn(RoomChatFanout) + Send + Sync>;
 
+/// One head's connection as the mark fan-out writes to it: the room, the line and its marks as
+/// they stand. Held by the connection's own chat worker, so a write cannot outlive its socket.
+pub type RoomMarkSink = Arc<dyn Fn(String, u64, serde_json::Value) + Send + Sync>;
+
+/// The daemon's fan-out of a moved mark to every head that has chatted: a pin or a reaction made
+/// by any connection but the maker's own (the room skips the maker, so the seat does not have to).
+pub type RoomMarkFanout = Arc<dyn Fn(String, u64, serde_json::Value) + Send + Sync>;
+
+/// How the daemon hands the mark fan-out to the seat when it installs it. See [`RoomChatAttach`].
+pub type RoomMarkAttach = Arc<dyn Fn(RoomMarkFanout) + Send + Sync>;
+
 /// The operator's chat seat: `ask` answers one head's request, `gone` retires one head. Both
 /// halves arrive together because a head that asks is a head that can leave.
 #[derive(Clone)]
@@ -1121,6 +1132,8 @@ pub struct RoomChatSeat {
     pub gone: RoomChatGone,
     /// Called once, by [`Registry::set_room_chat`].
     pub attach: RoomChatAttach,
+    /// Called once, beside `attach`: a mark that moved on a line reaches the heads that chat.
+    pub attach_marks: RoomMarkAttach,
 }
 
 impl RoomChatSeat {
@@ -1130,6 +1143,7 @@ impl RoomChatSeat {
             ask,
             gone,
             attach: Arc::new(|_| {}),
+            attach_marks: Arc::new(|_| {}),
         }
     }
 }
@@ -1203,6 +1217,9 @@ pub struct Registry {
     /// The heads whose connection has chatted, and how to write a pushed message to each. A head
     /// that never chatted is absent, which is what keeps a passing reader from being woken.
     chatting: Mutex<std::collections::BTreeMap<String, RoomChatSink>>,
+    /// The same heads, as a moved mark is written to them: one set, so a head that chats is a head
+    /// that hears a pin move, and a head that left is in neither.
+    marking: Mutex<std::collections::BTreeMap<String, RoomMarkSink>>,
     broadcast_observer: Mutex<Option<BroadcastObserver>>,
     /// What keeps this daemon from its idle exit, as its last look found it: `None` before the
     /// first look or on a daemon that never idles out, `Some("")` when nothing holds it.
@@ -1408,6 +1425,7 @@ impl Registry {
             job_list: Mutex::new(std::collections::HashMap::new()),
             room_chat: Mutex::new(None),
             chatting: Mutex::new(std::collections::BTreeMap::new()),
+            marking: Mutex::new(std::collections::BTreeMap::new()),
             broadcast_observer: Mutex::new(None),
             close_once: std::sync::Once::new(),
             source: Mutex::new(None),
@@ -1710,6 +1728,10 @@ impl Registry {
         (seat.attach)(Arc::new(move |except, message, names_you| {
             me.room_chat_pushed(except, message, names_you)
         }));
+        let me = Arc::clone(self);
+        (seat.attach_marks)(Arc::new(move |room, seq, marks| {
+            me.room_chat_mark_moved(room, seq, marks)
+        }));
         *self.room_chat.lock().unwrap_or_else(|e| e.into_inner()) = Some(seat);
     }
 
@@ -1719,6 +1741,30 @@ impl Registry {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(head.to_string(), sink);
+    }
+
+    /// The same head, as a moved mark is written to it. Registered beside [`Registry::chat_head`]
+    /// by the connection's own chat worker.
+    pub fn chat_marks_head(&self, head: &str, sink: RoomMarkSink) {
+        self.marking
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(head.to_string(), sink);
+    }
+
+    /// A pin or a reaction moved on a line the operator's room view draws: every head that chats
+    /// hears it, so the line's marks change in place instead of at the next poll.
+    pub fn room_chat_mark_moved(&self, room: String, seq: u64, marks: serde_json::Value) {
+        let sinks: Vec<RoomMarkSink> = self
+            .marking
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .map(Arc::clone)
+            .collect();
+        for sink in sinks {
+            sink(room.clone(), seq, marks.clone());
+        }
     }
 
     /// One message the coordinator pushed to the operator's seat, to every head that has chatted.
@@ -1760,6 +1806,10 @@ impl Registry {
     /// connection's own chat worker, which outlives the reader loop by exactly its last reply.
     pub fn room_chat_gone(&self, head: &str) {
         self.chatting
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(head);
+        self.marking
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(head);

@@ -258,11 +258,12 @@ impl App {
         };
         let room = RoomsView::key(c);
         let msgs = self.rooms.messages(c);
+        let marks = self.rooms.marks_of(c);
         let mut from = msgs.len().saturating_sub(WINDOW_MESSAGES);
         loop {
             feed.messages = msgs[from..]
                 .iter()
-                .map(|m| chat_message(&room, m))
+                .map(|m| chat_message(&room, m, marks.get(&m.seq)))
                 .collect::<Vec<_>>();
             let bytes = serde_json::to_string(&feed).map(|s| s.len()).unwrap_or(0);
             // One message over the cap is still one message: a window with nothing in it would
@@ -603,8 +604,9 @@ impl App {
     }
 }
 
-/// One message as the feed spells it - the wire's own fields, nothing reformatted.
-fn chat_message(room: &str, m: &Msg) -> pp::ChatMessage {
+/// One message as the feed spells it - the wire's own fields, nothing reformatted - and the marks
+/// the room holds for the line, which are a read of their own and not part of the message.
+fn chat_message(room: &str, m: &Msg, marks: Option<&crate::app::rooms::Marks>) -> pp::ChatMessage {
     pp::ChatMessage {
         seq: m.seq,
         ts: m.ts,
@@ -631,6 +633,8 @@ fn chat_message(room: &str, m: &Msg) -> pp::ChatMessage {
                 bytes: a.bytes,
             })
             .collect(),
+        pinned: marks.is_some_and(|k| k.pinned.is_some()),
+        reactions: marks.map(|k| k.counts()).unwrap_or_default(),
         text: m.text.clone(),
     }
 }

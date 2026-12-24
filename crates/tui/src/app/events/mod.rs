@@ -141,6 +141,12 @@ impl App {
                 self.on_room_pushed(message, names_you);
                 Disposition::Control
             }
+            // A pin or a reaction that moved on a line the room view draws (`PROTOCOL_VERSION` 98):
+            // applied in place, so the line's glyph and the pinned strip change without a poll.
+            ServerFrame::RoomChatMarkMoved { room, seq, marks } => {
+                self.on_room_mark_moved(room, seq, marks);
+                Disposition::Control
+            }
             // The daemon's GitHub reviewer seat. `/pane github/github` is drawn by the
             // DAEMON and reaches this head as a `PluginPane`, so the answer a `letibot attach
             // github` asked for is nothing this screen keeps.

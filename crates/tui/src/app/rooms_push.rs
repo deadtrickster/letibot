@@ -1,10 +1,11 @@
-//! A chat message the daemon PUSHED, rather than one a poll brought: the coordinator's read reaches
-//! the operator's seat, the daemon fans it out, and the head merges it like any `read` row. The poll
-//! stays as the net under the push, and slows down while the push is doing the carrying.
+//! A chat message or a moved mark the daemon PUSHED, rather than one a poll brought: the
+//! coordinator's read reaches the operator's seat, the daemon fans it out, and the head merges it
+//! like any answer. The poll stays as the net under the push, and slows down while the push is
+//! doing the carrying.
 
 use serde_json::Value;
 
-use crate::app::rooms::{Chan, Msg, OPERATOR};
+use crate::app::rooms::{Chan, Marks, Msg, OPERATOR};
 use crate::app::*;
 
 /// How often the view asks while pushes are arriving: the push is how the news travels now, so the
@@ -60,5 +61,17 @@ impl App {
             // The push landed where a poll's row would: the tail this head has drawn may be acked.
             self.rooms_shown();
         }
+    }
+
+    /// A pin or a reaction moved on a line the open room draws, pushed by the daemon: the line's
+    /// marks change in place, so nothing is read again and the strip moves with the line.
+    pub(crate) fn on_room_mark_moved(&mut self, room: String, seq: u64, marks: Value) {
+        let Ok(marks) = serde_json::from_value::<Marks>(marks) else {
+            return;
+        };
+        if room.is_empty() {
+            return;
+        }
+        self.rooms.set_marks(&room, seq, marks);
     }
 }

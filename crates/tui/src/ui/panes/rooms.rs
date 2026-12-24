@@ -3,16 +3,17 @@
 
 use std::collections::BTreeMap;
 
+use letibot_plugin::pane::PINNED;
 use letibot_sessionlog::pane::{Divider, Stream, StreamEntry};
 
 use crate::app::chat_adapter;
-use crate::app::rooms::{Chan, ListRow, Member, OPERATOR, RoomsView, Send, SessInfo};
+use crate::app::rooms::{Chan, ListRow, Member, OPERATOR, Pinned, RoomsView, Send, SessInfo};
 use crate::app::*;
 use crate::ui::chat::{Block, ChatCtx, chat_blocks};
 use crate::ui::render::{row_strings, trim_to, visible_width, wrap};
 use rano::agent::pane;
 use rano::agent::text::clean_line;
-use rano::render::{Line, Span};
+use rano::render::{Line, Span, truncate};
 use rano::style::Role;
 
 const SEP: &str = " │ ";
@@ -345,6 +346,80 @@ fn member_strip(
         text.push_str(&format!(" +{more}"));
     }
     pane::faint(trim_to(&text, rw))
+}
+
+/// The most rows the pinned strip takes on a tall pane: a strip over the chat, not a second log.
+const PIN_ROWS: usize = 3;
+/// The pane rows from which the strip gives each pin a row of its own. Below it the strip folds to
+/// one line, because the chat it sits over needs the rows more.
+const PIN_FULL_MIN: usize = 12;
+/// The pane rows the strip needs at all: the header and the footer take two, and the chat is owed
+/// a few of its own before a pin may take one.
+const PIN_MIN: usize = 6;
+
+/// The pinned strip: a row per pin, newest pin first, and one line that counts them when the pane
+/// is too short to give each its own row. A pin keeps the line's words, so the strip reads a pin
+/// whose line the ring has already let go.
+fn pin_strip(
+    pins: &[(u64, Pinned)],
+    names: &BTreeMap<String, String>,
+    rw: usize,
+    room: usize,
+) -> Vec<Line> {
+    let Some((seq, newest)) = pins.first() else {
+        return Vec::new();
+    };
+    if room < PIN_MIN {
+        return Vec::new();
+    }
+    if room < PIN_FULL_MIN {
+        let rest = format!(
+            " {} pinned · {}",
+            pins.len(),
+            pin_summary(*seq, newest, names)
+        );
+        return vec![pin_line(rest, rw)];
+    }
+    let mut out = Vec::new();
+    for (i, (seq, pin)) in pins.iter().take(PIN_ROWS).enumerate() {
+        if pins.len() > PIN_ROWS && i + 1 == PIN_ROWS {
+            let more = pins.len() - (PIN_ROWS - 1);
+            out.push(pin_line(format!(" +{more} more pinned"), rw));
+            break;
+        }
+        out.push(pin_line(format!(" {}", pin_summary(*seq, pin, names)), rw));
+    }
+    out
+}
+
+/// One strip row: the pin glyph in the palette's warm colour, then the words faint, cut to the
+/// column with an ellipsis when they do not fit.
+fn pin_line(rest: String, rw: usize) -> Line {
+    truncate(
+        &Line::new(vec![
+            Span::role(PINNED, Role::Warning),
+            Span::role(rest, Role::Faint),
+        ]),
+        rw,
+    )
+}
+
+/// What a pin says of its line: `#12 s-a: the first line of it`. The author is the name this head
+/// holds for the handle now, as a message's header draws it.
+fn pin_summary(seq: u64, pin: &Pinned, names: &BTreeMap<String, String>) -> String {
+    let author = clean_line(
+        names
+            .get(&pin.author)
+            .map(String::as_str)
+            .unwrap_or(&pin.author),
+    );
+    let first = pin
+        .text
+        .lines()
+        .map(clean_line)
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or_default();
+    format!("#{seq} {author}: {}", first.trim())
 }
 
 impl RoomsView {
@@ -774,7 +849,16 @@ impl App {
         };
         let strip = (room_key.is_some() && !wide && room >= 5)
             .then(|| member_strip(members.as_ref(), &names, rw));
-        let chat_room = room - 2 - usize::from(strip.is_some());
+        // The pinned strip over the chat: the room's pins, newest pin first. A pane too short for
+        // one row a pin folds it to one line, and one too short for that keeps its rows for the
+        // chat.
+        let pins = self
+            .rooms
+            .selected()
+            .map(|c| self.rooms.pins_of(&c))
+            .unwrap_or_default();
+        let pin_lines = pin_strip(&pins, &names, rw, room);
+        let chat_room = room - 2 - usize::from(strip.is_some()) - pin_lines.len();
         if wide {
             self.rooms.member_col = (lw + sep + rw + visible_width(SEP), mw);
         }
@@ -835,11 +919,14 @@ impl App {
             .rooms
             .selected()
             .map_or_else(|| pane::title("no room"), |c| self.rooms.header(&c, rw));
-        right.insert(0, header);
+        let mut top: Vec<Line> = vec![header];
+        top.extend(pin_lines);
         if let Some(l) = strip {
-            right.insert(1, l);
+            top.push(l);
         }
-        right.push(self.rooms.footer(rw));
+        top.append(&mut right);
+        top.push(self.rooms.footer(rw));
+        let right = top;
 
         let rows: Vec<Line> = left
             .into_iter()

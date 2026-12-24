@@ -612,8 +612,35 @@ pub struct ChatMessage {
     /// Pictures and files it carries, by blob id - the bytes never reach the plugin.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<ChatAttachment>,
+    /// The room pinned the line: the mark its header wears beside the `#seq`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pinned: bool,
+    /// How many reacted with each word, by the room's own word: `+1` by three people is 3.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub reactions: std::collections::BTreeMap<String, u32>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
+}
+
+/// The glyph a pinned line wears: one emoji, so a row that carries it still lines up.
+pub const PINNED: &str = "📌";
+
+/// The facts a line's marks add beside its `#seq`: the pin glyph when it is pinned, then each
+/// reaction word with how many reacted (`+1×3`), in the room's word order. The rule lives beside
+/// the feed because two readers draw it - this head's own adapter and the built-in chat layer -
+/// and two answers to one question is the drift the feed exists to end.
+pub fn mark_facts(
+    pinned: bool,
+    reactions: &std::collections::BTreeMap<String, u32>,
+) -> Vec<(String, Role)> {
+    let mut out = Vec::new();
+    if pinned {
+        out.push((PINNED.to_string(), Role::Warning));
+    }
+    for (word, n) in reactions {
+        out.push((format!("{word}×{n}"), Role::Faint));
+    }
+    out
 }
 
 /// The ref kind that says which label a post's author was drawn by when it wrote: its `id` is that

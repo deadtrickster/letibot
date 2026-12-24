@@ -1965,3 +1965,313 @@ fn pin_and_react_mark_a_line_of_the_open_room() {
         text_of(&a)
     );
 }
+
+/// The rooms' answers a marks read: a room's pins and reactions, by the line's `seq`.
+fn marks_reply(room: &str, rows: Value) -> Value {
+    json!({"type": "marks", "room": room, "rows": rows})
+}
+
+/// A pinned line as the room answers it, with what the pin kept of it.
+fn pinned(seq: u64, ms: u64, author: &str, text: &str) -> Value {
+    json!({"seq": seq, "pinned": {"by": "operator", "ms": ms, "author": author,
+                                     "ts": 1_793_735_794_000u64, "text": text}})
+}
+
+/// The poll asks for the open room's own marks - its pins and reactions - as a request of its
+/// own beside the read: a `marks` op naming a room is the room's, the one naming none is the
+/// seat's reading cursors.
+#[test]
+fn the_open_room_asks_for_its_marks() {
+    let mut a = opened(1_000);
+    a.take_actions();
+    a.rooms.next_poll_ms = 0;
+    a.clock(5_000);
+    let asked = raw_ops(&mut a);
+    assert!(
+        asked
+            .iter()
+            .any(|o| o["type"] == "marks" && o["room"] == "host"),
+        "the poll asks the host room for its marks: {asked:?}"
+    );
+    // A dm channel asks for the one `dm` room, and the every-dm view asks for nothing: it draws
+    // other seats' talk and marks none of it.
+    a.rooms_open_dm("s-a".into());
+    a.take_actions();
+    a.rooms.next_poll_ms = 0;
+    a.clock(7_000);
+    let asked = raw_ops(&mut a);
+    assert!(
+        asked
+            .iter()
+            .any(|o| o["type"] == "marks" && o["room"] == "dm"),
+        "a dm channel asks for the dm room's marks: {asked:?}"
+    );
+    a.rooms_go(crate::app::rooms::Chan::AllDms);
+    a.take_actions();
+    a.rooms.next_poll_ms = 0;
+    a.clock(9_000);
+    let asked = raw_ops(&mut a);
+    assert!(
+        !asked.iter().any(|o| o["type"] == "marks"),
+        "every dm draws no marks: {asked:?}"
+    );
+}
+
+/// A room's marks read draws the pin glyph and the reaction counts on the lines they belong to,
+/// and the pinned strip over the chat.
+#[test]
+fn a_pin_and_a_reaction_draw_on_the_line_and_in_the_pinned_strip() {
+    let mut a = opened(1_000);
+    reply(&mut a, rooms_reply(&[("host", 2, 2, 0)]));
+    reply(
+        &mut a,
+        history(
+            "host",
+            vec![
+                msg(1, "host", "s-a", "session", "the gate is green"),
+                msg(2, "host", "s-b", "session", "ship it"),
+            ],
+        ),
+    );
+    reply(
+        &mut a,
+        marks_reply(
+            "host",
+            json!([
+                pinned(1, 2_000, "s-a", "the gate is green"),
+                {"seq": 2, "reactions": {"+1": ["operator", "s-b"], "lgtm": ["s-a"]}},
+            ]),
+        ),
+    );
+    let rows = a.screen(120, 30);
+    fits(&rows, 120);
+    let all = rows.join("\n");
+    assert!(
+        rows.iter()
+            .any(|r| r.contains("📌 #1 s-a: the gate is green")),
+        "the strip names the pin with its words:\n{all}"
+    );
+    assert!(
+        rows.iter().any(|r| r.contains("#1 📌")),
+        "the pinned line wears the glyph beside its seq:\n{all}"
+    );
+    assert!(
+        rows.iter().any(|r| r.contains("#2 +1×2 lgtm×1")),
+        "the reaction counts sit on the line:\n{all}"
+    );
+}
+
+/// The pinned strip folds to one line on a short pane, and a pane too short for even that keeps
+/// its rows for the chat.
+#[test]
+fn the_pinned_strip_folds_to_one_line_on_a_short_pane() {
+    let mut a = opened(1_000);
+    reply(&mut a, rooms_reply(&[("host", 2, 2, 0)]));
+    reply(
+        &mut a,
+        history(
+            "host",
+            vec![
+                msg(1, "host", "s-a", "session", "the gate is green"),
+                msg(2, "host", "s-b", "session", "ship it"),
+            ],
+        ),
+    );
+    reply(
+        &mut a,
+        marks_reply(
+            "host",
+            json!([
+                pinned(1, 2_000, "s-a", "the gate is green"),
+                pinned(2, 3_000, "s-b", "ship it"),
+            ]),
+        ),
+    );
+    // A tall pane gives each pin a row of its own, newest pin first.
+    let tall = a.screen(120, 40);
+    let strip = |rows: &[String]| -> Vec<String> {
+        rows.iter()
+            .filter(|r| r.contains("📌 #") || r.contains("pinned"))
+            .cloned()
+            .collect()
+    };
+    let named = strip(&tall);
+    assert_eq!(
+        named.len(),
+        2,
+        "one row a pin: {named:?}\n{}",
+        tall.join("\n")
+    );
+    assert!(named[0].contains("#2 s-b: ship it"), "{named:?}");
+    assert!(named[1].contains("#1 s-a: the gate is green"), "{named:?}");
+
+    // A short pane folds the strip to one line that counts them and names the newest.
+    let short = a.screen(120, 12);
+    fits(&short, 120);
+    let folded = strip(&short);
+    assert_eq!(
+        folded.len(),
+        1,
+        "one line: {folded:?}\n{}",
+        short.join("\n")
+    );
+    assert!(
+        folded[0].contains("📌 2 pinned · #2 s-b: ship it"),
+        "{folded:?}"
+    );
+    // Nothing of the per-pin rows survives the fold.
+    assert!(
+        !short.iter().any(|r| r.contains("📌 #1")),
+        "{}",
+        short.join("\n")
+    );
+}
+
+/// More pins than the strip has rows: the newest two keep a row each, a third row counts the rest,
+/// and the folded line of a short pane counts them all.
+#[test]
+fn a_strip_of_more_pins_than_its_rows_counts_the_rest() {
+    let mut a = opened(1_000);
+    reply(&mut a, rooms_reply(&[("host", 2, 5, 0)]));
+    reply(
+        &mut a,
+        history(
+            "host",
+            (1..=5)
+                .map(|seq| msg(seq, "host", "s-a", "session", &format!("line {seq}")))
+                .collect(),
+        ),
+    );
+    reply(
+        &mut a,
+        marks_reply(
+            "host",
+            serde_json::Value::Array(
+                (1..=5)
+                    .map(|seq| pinned(seq, 1_000 + seq * 1_000, "s-a", &format!("line {seq}")))
+                    .collect(),
+            ),
+        ),
+    );
+    let tall = a.screen(120, 40);
+    let strip: Vec<String> = tall
+        .iter()
+        .filter(|r| r.contains("📌 #") || r.contains("more pinned"))
+        .cloned()
+        .collect();
+    assert_eq!(strip.len(), 3, "three rows: {strip:?}\n{}", tall.join("\n"));
+    assert!(strip[0].contains("📌 #5 s-a: line 5"), "{strip:?}");
+    assert!(strip[1].contains("📌 #4 s-a: line 4"), "{strip:?}");
+    assert!(strip[2].contains("📌 +3 more pinned"), "{strip:?}");
+
+    let short = a.screen(120, 12);
+    fits(&short, 120);
+    let folded: Vec<String> = short
+        .iter()
+        .filter(|r| r.contains("5 pinned"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        folded.len(),
+        1,
+        "one line: {folded:?}\n{}",
+        short.join("\n")
+    );
+    assert!(
+        folded[0].contains("📌 5 pinned · #5 s-a: line 5"),
+        "{folded:?}"
+    );
+    assert!(
+        !short.iter().any(|r| r.contains("more pinned")),
+        "{}",
+        short.join("\n")
+    );
+}
+
+/// A mark the daemon pushes changes the line and the strip in place, with no poll and no read:
+/// an unpin takes both away again.
+#[test]
+fn a_pushed_mark_changes_the_line_and_the_strip_in_place() {
+    let mut a = opened(1_000);
+    reply(&mut a, rooms_reply(&[("host", 2, 2, 0)]));
+    reply(
+        &mut a,
+        history(
+            "host",
+            vec![
+                msg(1, "host", "s-a", "session", "the gate is green"),
+                msg(2, "host", "s-b", "session", "ship it"),
+            ],
+        ),
+    );
+    let before = a.screen(120, 30).join("\n");
+    assert!(!before.contains("📌"), "nothing is marked yet:\n{before}");
+
+    a.apply(ServerFrame::RoomChatMarkMoved {
+        room: "host".into(),
+        seq: 2,
+        marks: json!({"pinned": {"by": "s-a", "ms": 5, "author": "s-b", "ts": 1,
+                                 "text": "ship it"},
+                      "reactions": {"+1": ["s-a"]}}),
+    });
+    let after = a.screen(120, 30).join("\n");
+    assert!(after.contains("📌 #2 s-b: ship it"), "{after}");
+    assert!(after.contains("#2 📌 +1×1"), "{after}");
+
+    // An unpin with no reaction left: the room answers empty marks and both glyphs go.
+    a.apply(ServerFrame::RoomChatMarkMoved {
+        room: "host".into(),
+        seq: 2,
+        marks: json!({}),
+    });
+    let after = a.screen(120, 30).join("\n");
+    assert!(!after.contains("📌"), "the marks are gone: {after}");
+}
+
+/// The answer to a `/pin` is the line's marks as they stand now, and they land in the view: the
+/// room skips the connection that made the mark, so this answer is the one copy this head gets.
+#[test]
+fn a_pin_answer_puts_the_mark_on_the_line() {
+    let mut a = opened(1_000);
+    reply(&mut a, rooms_reply(&[("host", 2, 1, 0)]));
+    reply(
+        &mut a,
+        history("host", vec![msg(1, "host", "s-a", "session", "ship it")]),
+    );
+    let _ = a.command("pin 1");
+    reply_as(
+        &mut a,
+        "mark:pin:1",
+        json!({"type": "marked", "room": "host", "seq": 1,
+               "marks": {"pinned": {"by": "operator", "ms": 1, "author": "s-a", "ts": 0,
+                                    "text": "ship it"}}}),
+    );
+    assert!(
+        a.rooms.marks["host"][&1].pinned.is_some(),
+        "the answer's marks landed: {:?}",
+        a.rooms.marks
+    );
+    let rows = a.screen(120, 30);
+    assert!(
+        rows.iter().any(|r| r.contains("📌 #1 s-a: ship it")),
+        "{}",
+        rows.join("\n")
+    );
+
+    let _ = a.command("unpin 1");
+    reply_as(
+        &mut a,
+        "mark:unpin:1",
+        json!({"type": "marked", "room": "host", "seq": 1, "marks": {}}),
+    );
+    assert!(
+        a.rooms
+            .marks
+            .get("host")
+            .is_none_or(|m| !m.contains_key(&1)),
+        "an unpinned line holds no marks: {:?}",
+        a.rooms.marks
+    );
+    let rows = a.screen(120, 30);
+    assert!(!rows.join("\n").contains("📌"), "{}", rows.join("\n"));
+}

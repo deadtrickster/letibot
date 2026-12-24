@@ -11,7 +11,8 @@ use crate::protocol::{
     FIRST_BYTE_SINCE, FOLD_PROMPT_SIZE_SINCE, HEAD_VISIBILITY_SINCE, MODE_CONFIRM_SEAT_SINCE,
     MODE_WITHDRAW_SINCE, OPEN_SECRETS_SINCE, OPERATOR_SHELL_INTERRUPT_SINCE,
     OPERATOR_SHELL_STARTED_SINCE, QUEUE_PROMPT_SINCE, QUEUE_READ_SINCE, RESEAT_AT_COMPACTION_SINCE,
-    SEARCH_SINCE, SELECTION_SINCE, SUMMARY_TAIL_SINCE, TURN_ENDED_SINCE, USAGE_POLL_SINCE,
+    ROOM_MARKS_SINCE, SEARCH_SINCE, SELECTION_SINCE, SUMMARY_TAIL_SINCE, TURN_ENDED_SINCE,
+    USAGE_POLL_SINCE,
 };
 use crate::view::{Snapshot, TurnState};
 
@@ -34,6 +35,14 @@ pub const TODO_BY_PEER_SINCE: u32 = 77;
 pub const OLD_HEAD_INLINE_MAX: u64 = 64 * 1024 * 1024;
 
 pub const SINCE: &[Since] = &[
+    Since {
+        version: ROOM_MARKS_SINCE,
+        what: "`ServerFrame::RoomChatMarkMoved`: a pin or a reaction that moved on a line the \
+               operator's room view draws. A head below it is sent no push (the pump drops it) \
+               and reads a room's marks with the room's own `marks` request, so there is nothing \
+               here to translate",
+        translated: true,
+    },
     Since {
         version: BLOB_MEDIA_SINCE,
         what: "a picture on a row named by blob id: `Media::blob` with an empty `data_ref`, a \

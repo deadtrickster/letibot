@@ -94,6 +94,7 @@ const SERVER: &[(&str, u32)] = &[
     ("rejected", 0),
     ("resync", 0),
     ("room_chat", 0),
+    ("room_chat_mark_moved", ROOM_MARKS_SINCE),
     ("room_chat_pushed", 0),
     ("row_fetched", 0),
     ("rows_fetched", 0),

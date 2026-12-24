@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use letibot_room::client::Client;
 use letibot_room::{OPERATOR, Request, Seat, Speaker};
-use letibot_sessionlog::registry::{RoomChatFanout, RoomChatSeat};
+use letibot_sessionlog::registry::{RoomChatFanout, RoomChatSeat, RoomMarkFanout};
 use serde_json::{Value, json};
 
 /// One lazily opened operator connection per daemon, shared by every head attached to it.
@@ -30,6 +30,8 @@ pub struct OperatorSeat {
     /// [`letibot_sessionlog::registry::Registry::set_room_chat`] when it takes this seat. A seat no
     /// daemon installed has none, and then a pushed message goes nowhere.
     fanout: Mutex<Option<RoomChatFanout>>,
+    /// The same heads, as a pin or a reaction that moved on a line is written to them.
+    fanout_marks: Mutex<Option<RoomMarkFanout>>,
 }
 
 /// One room message read in `session`'s own name: the room, the seq, and the text or the reason
@@ -46,6 +48,7 @@ impl OperatorSeat {
             marks: Mutex::new(BTreeMap::new()),
             record: Mutex::new(None),
             fanout: Mutex::new(None),
+            fanout_marks: Mutex::new(None),
         })
     }
 
@@ -71,7 +74,18 @@ impl OperatorSeat {
                 *seat.fanout.lock().unwrap_or_else(|e| e.into_inner()) = Some(fanout);
             })
         };
-        RoomChatSeat { ask, gone, attach }
+        let attach_marks = {
+            let seat = Arc::clone(self);
+            Arc::new(move |fanout: RoomMarkFanout| {
+                *seat.fanout_marks.lock().unwrap_or_else(|e| e.into_inner()) = Some(fanout);
+            })
+        };
+        RoomChatSeat {
+            ask,
+            gone,
+            attach,
+            attach_marks,
+        }
     }
 
     /// Every head that has chatted hears this message but `except`, which wrote it: a head's own
@@ -84,6 +98,20 @@ impl OperatorSeat {
             .clone();
         if let Some(fanout) = fanout {
             fanout(except, message, names_you);
+        }
+    }
+
+    /// A pin or a reaction moved on a line this seat may read: every head that chats hears it, so
+    /// the line's marks change in place. The room skips the connection that made the mark, so the
+    /// head whose `/pin` it was gets the change from its own answer and not twice.
+    fn fan_mark(&self, room: &str, seq: u64, marks: &letibot_room::chat::Marks) {
+        let fanout = self
+            .fanout_marks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let (Some(fanout), Ok(value)) = (fanout, serde_json::to_value(marks)) {
+            fanout(room.to_string(), seq, value);
         }
     }
 
@@ -133,13 +161,19 @@ impl OperatorSeat {
     }
 
     /// One chat request from one head. `op` is a room `Request`; anything outside the chat set
-    /// is refused, so the queue's verbs and `notify` stay out of a head's reach. The `marks` and
-    /// `record` ops are this seat's own: they name no room verb.
+    /// is refused, so the queue's verbs and `notify` stay out of a head's reach. The `mark` and
+    /// `record` ops are this seat's own: they name no room verb. A `marks` op naming no room is the
+    /// seat's reading cursors; one naming a room is the room's own read of its pins and reactions.
     pub fn ask(self: &Arc<Self>, head: &str, op: Value) -> Value {
         // The marks are this seat's own state, not the coordinator's.
         let mut marks = self.marks.lock().unwrap_or_else(|e| e.into_inner());
         match op.get("type").and_then(Value::as_str) {
-            Some("marks") => return json!({"type": "marks", "marks": *marks}),
+            // The seat's own reading cursors, which name no room. A `marks` request WITH a room is
+            // the room's own read of the pins and reactions on that room's lines, and goes on to
+            // the coordinator below.
+            Some("marks") if op.get("room").is_none() => {
+                return json!({"type": "marks", "marks": *marks});
+            }
             Some("mark") => {
                 if let (Some(key), Some(seq)) = (
                     op.get("key").and_then(Value::as_str),
@@ -207,12 +241,19 @@ impl OperatorSeat {
         let mut slot = self.client.lock().unwrap_or_else(|e| e.into_inner());
         if slot.is_none() {
             let wake = Arc::new(|_: &letibot_room::Event| {});
-            match Client::connect_as(
+            // This connection follows marks, so a pin or a reaction made in a seat, in another
+            // head or on a linked box reaches the heads that chat. Installed at the connect, so a
+            // mark moved before a head's first ask is not lost on the floor.
+            let seat = Arc::clone(self);
+            let on_mark: letibot_room::client::MarkHook =
+                Arc::new(move |room, seq, marks| seat.fan_mark(room, seq, marks));
+            match Client::connect_marked(
                 &self.socket,
                 Speaker::top_level(OPERATOR),
                 letibot_room::host_key(),
                 Seat::Operator,
                 wake,
+                on_mark,
             ) {
                 Ok(c) => {
                     // The hook is the live half of this seat: what the coordinator pushes to the
@@ -240,6 +281,15 @@ impl OperatorSeat {
             }
             _ => None,
         };
+        // A mark's answer is fanned to every head for the same reason: the room skips the
+        // connection that made the mark, and every head shares this one, so another head would
+        // wait for a poll to see the pin. The asking head hears it twice and merges one answer.
+        let moved = match &answered {
+            Ok(letibot_room::Response::Marked { room, seq, marks }) => {
+                Some((room.clone(), *seq, marks.clone()))
+            }
+            _ => None,
+        };
         let reply = match answered {
             Ok(r) => serde_json::to_value(r).unwrap_or_else(|e| json!({"error": e.to_string()})),
             Err(e) => {
@@ -252,6 +302,9 @@ impl OperatorSeat {
         drop(slot);
         if let Some((names_you, message)) = said {
             self.fan(Some(head), message, names_you);
+        }
+        if let Some((room, seq, marks)) = moved {
+            self.fan_mark(&room, seq, &marks);
         }
         reply
     }
@@ -299,6 +352,39 @@ mod tests {
             );
         }
         // Both heads have chatted, so the seat's connection to the coordinator exists.
+        for head in heads {
+            assert_eq!(seat.ask(head, json!({"type": "rooms"}))["type"], "rooms");
+        }
+        (server, sock, seat, heard)
+    }
+
+    /// The same seat, with the heads' mark sinks as well: what a head's connection registers for a
+    /// pin or a reaction that moved. Each entry is the head, the room, the line and its marks.
+    #[allow(clippy::type_complexity)]
+    fn seated_marks(
+        name: &str,
+        heads: &[&str],
+    ) -> (
+        letibot_room::server::Server,
+        PathBuf,
+        Arc<OperatorSeat>,
+        Arc<Mutex<Vec<(String, String, u64, Value)>>>,
+    ) {
+        let (server, sock) = serve(name);
+        let seat = OperatorSeat::new(sock.clone());
+        let heard: Arc<Mutex<Vec<(String, String, u64, Value)>>> = Arc::default();
+        let registry = letibot_sessionlog::registry::Registry::new();
+        registry.set_room_chat(seat.seat());
+        for head in heads {
+            let heard = Arc::clone(&heard);
+            let who = head.to_string();
+            registry.chat_marks_head(
+                head,
+                Arc::new(move |room, seq, marks| {
+                    heard.lock().unwrap().push((who.clone(), room, seq, marks));
+                }),
+            );
+        }
         for head in heads {
             assert_eq!(seat.ask(head, json!({"type": "rooms"}))["type"], "rooms");
         }
@@ -687,6 +773,99 @@ mod tests {
             .expect("the reaction is pushed");
         assert_eq!(marks.reactions["+1"].len(), 1);
         drop(follower);
+        server.stop();
+    }
+
+    /// A pin made through this seat reaches every head that chats, and so does a mark made by a
+    /// session: the room skips the maker's connection, which is every head's one connection.
+    #[test]
+    fn a_moved_mark_reaches_every_head_that_chats() {
+        let (server, sock, seat, marks) = seated_marks("marks-fan", &["h1", "h2"]);
+        let bell: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(|_: &str| {});
+        let writer = crate::room::link::SessionRoom::connect(
+            "s-op-fan",
+            &sock,
+            "aaaaaaaaaaaa",
+            None,
+            bell,
+            None,
+        )
+        .expect("a session link");
+        writer
+            .call(
+                "say",
+                &json!({"room": "host", "text": "the gate is green", "kind": "announce"}),
+            )
+            .expect("the session's word lands");
+        let seq =
+            seat.ask("h1", json!({"type": "read", "room": "host", "since": 0}))["rows"][0]["seq"]
+                .as_u64()
+                .expect("the line");
+        let pinned = seat.ask("h1", json!({"type": "pin", "room": "host", "seq": seq}));
+        assert_eq!(pinned["type"], "marked", "{pinned}");
+        let heard = marks.lock().unwrap().clone();
+        for head in ["h1", "h2"] {
+            assert!(
+                heard.iter().any(|(h, room, at, m)| h == head
+                    && room == "host"
+                    && *at == seq
+                    && !m["pinned"].is_null()),
+                "{head} did not hear the pin: {heard:?}"
+            );
+        }
+        // A reaction another connection makes comes back up the seat's own mark hook and out to
+        // the heads, which is the half the room's own push carries. A second operator connection is
+        // the other end of that push: only the connection that made the mark is skipped.
+        marks.lock().unwrap().clear();
+        let other = Client::connect_as(
+            &sock,
+            Speaker::top_level(OPERATOR),
+            letibot_room::host_key(),
+            Seat::Operator,
+            Arc::new(|_: &letibot_room::Event| {}),
+        )
+        .expect("a second connection");
+        other
+            .request(&Request::React {
+                room: "host".into(),
+                seq,
+                word: "+1".into(),
+                on: true,
+            })
+            .expect("the reaction lands");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            let heard = marks.lock().unwrap().clone();
+            if heard
+                .iter()
+                .any(|(_, _, at, m)| *at == seq && !m["reactions"].is_null())
+            {
+                drop(other);
+                server.stop();
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!(
+            "the other connection's reaction never reached a head: {:?}",
+            marks.lock().unwrap()
+        );
+    }
+
+    /// The seat's reading cursors and a room's marks share one word `marks`: with no room it is the
+    /// seat's cursor map, and with a room it is the room's own pins and reactions.
+    #[test]
+    fn the_seats_cursors_and_a_rooms_marks_are_two_reads() {
+        let (server, sock) = serve("two-reads");
+        let seat = OperatorSeat::new(sock.clone());
+        seat.ask("h1", json!({"type": "mark", "key": "host", "seq": 9}));
+        let cursors = seat.ask("h1", json!({"type": "marks"}));
+        assert_eq!(cursors["marks"]["host"], 9, "{cursors}");
+        assert!(cursors.get("rows").is_none(), "{cursors}");
+        let marks = seat.ask("h1", json!({"type": "marks", "room": "host"}));
+        assert_eq!(marks["type"], "marks", "{marks}");
+        assert_eq!(marks["room"], "host", "{marks}");
+        assert_eq!(marks["rows"], json!([]), "{marks}");
         server.stop();
     }
 

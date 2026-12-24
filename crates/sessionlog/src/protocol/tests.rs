@@ -152,6 +152,7 @@ fn every_frame_is_accounted_for_at_this_version() {
             | ServerFrame::Github { .. }
             | ServerFrame::RoomChat { .. }
             | ServerFrame::RoomChatPushed { .. }
+            | ServerFrame::RoomChatMarkMoved { .. }
             | ServerFrame::Peeked { .. }
             | ServerFrame::ModeConfirm { .. }
             | ServerFrame::ModeSettled { .. }
@@ -175,8 +176,13 @@ fn every_frame_is_accounted_for_at_this_version() {
     let _ = event;
     let _ = server;
     assert_eq!(
-        PROTOCOL_VERSION, 97,
-        "the match above was last reconciled with the frame list at 97. 97 changed no frame: a \
+        PROTOCOL_VERSION, 98,
+        "the match above was last reconciled with the frame list at 98. 98 added \
+             `ServerFrame::RoomChatMarkMoved`: a pin or a reaction that moved on a line the \
+             operator's room view draws, pushed to the heads that chat so the line's marks \
+             change in place instead of at the next poll. A version-97 head cannot decode it, \
+             so the number moves; below it the daemon sends no mark push and the head reads a \
+             room's marks with its own request. 97 changed no frame: a \
              picture on a row may be named by blob id - `Media::blob` with an empty `data_ref`, a \
              prompt part's `data_ref` as `blob:<id>`, `ToolResult::blobs` - and a head older than \
              it draws only `data_ref`, so the daemon inlines the bytes from its store for it \

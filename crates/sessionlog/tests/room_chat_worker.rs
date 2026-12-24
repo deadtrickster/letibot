@@ -141,3 +141,54 @@ fn a_slow_chat_answer_does_not_stop_the_reader_loop() {
     });
     assert_eq!(gone.lock().unwrap()[0], heads[0]);
 }
+
+/// A pin or a reaction that moved on a line reaches the head that chats, as its own frame: the
+/// worker registers the head's mark sink beside its chat sink, so the frame leaves through the
+/// same writer and a head that never chatted hears nothing.
+#[test]
+fn a_moved_mark_reaches_the_head_that_chats() {
+    let registry = start();
+    let fanout: Arc<Mutex<Option<letibot_sessionlog::registry::RoomMarkFanout>>> = Arc::default();
+    let seat = {
+        let slot = Arc::clone(&fanout);
+        let ask = Arc::new(|_head: &str, _op: Value| json!({"type": "rooms", "rows": []}));
+        let gone = Arc::new(|_head: &str| {});
+        let mut seat = RoomChatSeat::new(ask, gone);
+        seat.attach_marks = Arc::new(move |fan| *slot.lock().unwrap() = Some(fan));
+        seat
+    };
+    registry.set_room_chat(seat);
+    let (mut w, mut r) = attach(&registry);
+    // One head asks, which is what makes it a head that chats; a second only attaches.
+    w.write(&ClientFrame::RoomChat {
+        client_request_id: "c1".into(),
+        op: json!({"type": "rooms"}),
+    })
+    .expect("ask");
+    let mut answered = false;
+    let deadline = Instant::now() + PATIENCE;
+    while !answered && Instant::now() < deadline {
+        if matches!(
+            r.read::<ServerFrame>().expect("a frame"),
+            ServerFrame::RoomChat { .. }
+        ) {
+            answered = true;
+        }
+    }
+    assert!(answered, "the head's chat was never answered");
+
+    let fan = fanout.lock().unwrap().clone().expect("a mark fan-out");
+    fan("host".into(), 3, json!({"pinned": {"text": "ship it"}}));
+    let mut heard = None;
+    let deadline = Instant::now() + PATIENCE;
+    while heard.is_none() && Instant::now() < deadline {
+        if let ServerFrame::RoomChatMarkMoved { room, seq, marks } =
+            r.read::<ServerFrame>().expect("a frame")
+        {
+            heard = Some((room, seq, marks));
+        }
+    }
+    let (room, seq, marks) = heard.expect("the moved mark never reached the head");
+    assert_eq!((room.as_str(), seq), ("host", 3));
+    assert_eq!(marks["pinned"]["text"], "ship it", "{marks}");
+}

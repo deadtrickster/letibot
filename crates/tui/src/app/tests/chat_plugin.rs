@@ -775,6 +775,30 @@ fn scenes() -> Vec<Scene> {
         a.rooms.sel = Some(crate::app::rooms::Chan::Room("project/letibot".into()));
     }
 
+    // A pinned line and a reaction: the same two facts the adapter adds beside the `#seq`, and
+    // on a continuation the same ones under its body.
+    fn marks(a: &mut App) {
+        reply(a, super::rooms::rooms_reply(&[("host", 2, 2, 0)]));
+        reply(
+            a,
+            history(
+                "host",
+                vec![
+                    one("session", 1, "s-a", "the gate is green"),
+                    one("session", 2, "s-a", "and the queue is clear"),
+                ],
+            ),
+        );
+        reply(
+            a,
+            json!({"type": "marks", "room": "host", "rows": [
+                {"seq": 1, "pinned": {"by": "operator", "ms": 2, "author": "s-a",
+                                      "ts": 1_793_735_794_000u64, "text": "the gate is green"}},
+                {"seq": 2, "reactions": {"+1": ["operator", "s-a"], "lgtm": ["s-a"]}}
+            ]}),
+        );
+    }
+
     vec![
         ("a run, a mention and a reply", a_run_a_mention_and_a_reply),
         ("a year, yesterday and today", days),
@@ -783,6 +807,7 @@ fn scenes() -> Vec<Scene> {
         ("a system row and a picture", a_system_row_and_a_picture),
         ("a direct message", a_dm),
         ("a project room", a_project),
+        ("a pinned line and its reactions", marks),
     ]
 }
 

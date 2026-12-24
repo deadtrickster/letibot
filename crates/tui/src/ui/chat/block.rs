@@ -109,8 +109,13 @@ fn cells(list: &[Cell]) -> Vec<Span> {
 }
 
 /// The facts the header can hold with a word before them, and the ones it cannot. A ref cut in
-/// half says nothing, so the rest go under the body rather than into the margin.
+/// half says nothing, so the rest go under the body rather than into the margin. An entry with no
+/// header has nowhere to put a fact beside it, so every fact goes under the body: a mark on a
+/// continuation must not vanish with the header the run shares.
 fn parted(d: &Draw<'_>, facts: &[Fact]) -> (Vec<Fact>, Vec<Fact>) {
+    if d.e.head.is_empty() {
+        return (Vec::new(), facts.to_vec());
+    }
     let (mut beside, mut under) = (Vec::new(), Vec::new());
     let mut held = 0usize;
     for (i, (text, paint)) in facts.iter().enumerate() {

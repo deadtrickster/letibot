@@ -172,6 +172,10 @@ pub(super) fn cases() -> Vec<Case> {
             name: "narrow-wrap",
             build: narrow_wrap,
         },
+        Case {
+            name: "rooms",
+            build: rooms,
+        },
     ]
 }
 
@@ -818,6 +822,54 @@ fn narrow_wrap() -> (App, Expect) {
             .cut(LONG_PATH)
             .cut(LONG_URL)
             .cut(ONE_LONG_LINE),
+    )
+}
+
+/// The pinned line's own words: long enough that the strip has to cut them at sixty columns.
+const PINNED_LINE: &str =
+    "the gate is green on lab2x1 and the queue is clear, so the branch lands tonight";
+
+/// The room view: the channel list, two lines of talk, a pin on each and a reaction on the
+/// newest. The strip over the chat folds to one line on the short pane, and the marks ride the
+/// lines themselves, so both shapes are on the sheet.
+fn rooms() -> (App, Expect) {
+    let mut a = super::rooms::opened(1_000);
+    super::rooms::reply(&mut a, super::rooms::rooms_reply(&[("host", 2, 2, 0)]));
+    super::rooms::reply(
+        &mut a,
+        serde_json::json!({"type": "roster", "room": "host", "rows": [
+            {"name": "s-a", "kind": "session", "connected": true, "project": "", "label": "s-a"},
+            {"name": "s-b", "kind": "session", "connected": true, "project": "", "label": "s-b"}
+        ]}),
+    );
+    super::rooms::reply(
+        &mut a,
+        super::rooms::history(
+            "host",
+            vec![
+                super::rooms::msg(1, "host", "s-a", "session", PINNED_LINE),
+                super::rooms::msg(2, "host", "s-b", "session", "ship it"),
+            ],
+        ),
+    );
+    super::rooms::reply(
+        &mut a,
+        serde_json::json!({"type": "marks", "room": "host", "rows": [
+            {"seq": 1, "pinned": {"by": "operator", "ms": 2_000, "author": "s-a",
+                                  "ts": 1_793_735_794_000u64, "text": PINNED_LINE}},
+            {"seq": 2, "pinned": {"by": "operator", "ms": 3_000, "author": "s-b",
+                                  "ts": 1_793_735_854_000u64, "text": "ship it"},
+                          "reactions": {"+1": ["operator", "s-a"], "lgtm": ["s-b"]}}
+        ]}),
+    );
+    (
+        a,
+        Expect::default()
+            // The newest pin is the one line the strip keeps when it folds.
+            .vis("ship it")
+            // The older pin has a row of its own only where the pane is tall enough to give it one.
+            .vis_from("#1 s-a:", 0, 24)
+            .cut(PINNED_LINE),
     )
 }
 

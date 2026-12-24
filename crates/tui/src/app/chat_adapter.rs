@@ -8,7 +8,7 @@ use letibot_sessionlog::pane::{Cell, Divider, Mention, Role, Stream, StreamEntry
 use rano::agent::text::clean_line;
 use rano::width::text::truncate;
 
-use crate::app::rooms::{Chan, Msg, RoomsView, dm_pair, mentions_operator};
+use crate::app::rooms::{Chan, Marks, Msg, RoomsView, dm_pair, mentions_operator};
 use crate::ui::chat::{Blob, hue};
 
 /// How long a run of one speaker may pause before the next message opens a new one: ten minutes,
@@ -29,7 +29,8 @@ pub(crate) fn stream(
 ) -> Stream {
     let msgs = v.messages(c);
     let opened = v.opened_seen.get(&RoomsView::key(c)).copied();
-    stream_of(&msgs, v.heard, opened, names, me, now_ms)
+    let marks = v.marks_of(c);
+    stream_of(&msgs, v.heard, opened, names, me, now_ms, &marks)
 }
 
 /// The same stream over one slice of a channel's messages. The pane draws the messages a layer's
@@ -42,6 +43,7 @@ pub(crate) fn stream_of(
     names: &BTreeMap<String, String>,
     me: &str,
     now_ms: u64,
+    marks: &BTreeMap<u64, Marks>,
 ) -> Stream {
     let mut s = Stream::default();
     if msgs.is_empty() {
@@ -95,16 +97,23 @@ pub(crate) fn stream_of(
         // A continuation keeps its time only when the minute it was sent in differs from the one
         // above it: a row that repeated the run's own minute would say nothing.
         let same_minute = prev.is_some_and(|p| stamp(p) == stamp(m));
-        s.entries
-            .push(entry(m, msgs, names, me, runs_on, same_minute));
+        s.entries.push(entry(
+            m,
+            msgs,
+            names,
+            me,
+            runs_on,
+            same_minute,
+            marks.get(&m.seq),
+        ));
         tokens(&mut s.mentions, &m.text, names, me);
         prev = Some(m);
     }
     s
 }
 
-/// One message as an entry. A continuation carries no head and no facts: what it has to say is its
-/// body, and the time in its gutter when that differs from the message above it.
+/// One message as an entry. A continuation carries no head: what it has to say is its body, and
+/// the time in its gutter when that differs from the message above it.
 fn entry(
     m: &Msg,
     all: &[&Msg],
@@ -112,6 +121,7 @@ fn entry(
     me: &str,
     runs_on: bool,
     same_minute: bool,
+    marks: Option<&Marks>,
 ) -> StreamEntry {
     let mut e = StreamEntry {
         id: Some(m.seq.to_string()),
@@ -131,6 +141,14 @@ fn entry(
         e.time = stamp(m);
     } else if !same_minute {
         e.time = stamp(m);
+    }
+    // A line's marks ride its facts: beside the `#seq` when it has a header, and alone when it is
+    // a continuation, whose facts the renderer draws under its body.
+    if let Some(marks) = marks {
+        let pinned = marks.pinned.is_some();
+        for (text, role) in letibot_plugin::pane::mark_facts(pinned, &marks.counts()) {
+            e.facts.push(Cell::role(text, role));
+        }
     }
     if let Some(t) = m.thread {
         e.quote = Some(quote(t, all, names));
@@ -323,7 +341,10 @@ pub(crate) fn stream_before(
         return None;
     }
     let opened = v.opened_seen.get(&RoomsView::key(c)).copied();
-    Some(stream_of(&above, v.heard, opened, names, me, now_ms))
+    let marks = v.marks_of(c);
+    Some(stream_of(
+        &above, v.heard, opened, names, me, now_ms, &marks,
+    ))
 }
 
 /// Do the last message above `until` and the message at it fall on the same day? The pane drops the

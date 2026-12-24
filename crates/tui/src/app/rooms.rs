@@ -125,6 +125,59 @@ impl Msg {
     }
 }
 
+/// Who pinned a line and when, with what the line said: the strip outlives the ring, so it reads
+/// a pin whose line this head never loaded.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub(crate) struct Pinned {
+    #[serde(default)]
+    pub by: String,
+    #[serde(default)]
+    pub ms: u64,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub ts: u64,
+    #[serde(default)]
+    pub text: String,
+    /// The line's own kind word when it is not a plain post (`announce` is a banner).
+    #[serde(default)]
+    pub say: String,
+}
+
+/// One line's marks: its pin, and who reacted with which word.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub(crate) struct Marks {
+    #[serde(default)]
+    pub pinned: Option<Pinned>,
+    #[serde(default)]
+    pub reactions: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Marks {
+    /// No pin and no reaction: the room drops a line whose marks are all gone, and so does the
+    /// view, so a line that was unpinned stops wearing the glyph.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.pinned.is_none() && self.reactions.is_empty()
+    }
+
+    /// How many reacted with each word, which is what the line draws beside its `#seq`.
+    pub(crate) fn counts(&self) -> BTreeMap<String, u32> {
+        self.reactions
+            .iter()
+            .map(|(word, who)| (word.clone(), who.len() as u32))
+            .collect()
+    }
+}
+
+/// One line's marks as the room's `marks` read answers them: the room and `seq` beside the marks.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub(crate) struct MarkView {
+    #[serde(default)]
+    pub seq: u64,
+    #[serde(flatten)]
+    pub marks: Marks,
+}
+
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub(crate) struct Member {
     pub name: String,
@@ -297,6 +350,10 @@ pub(crate) struct RoomsView {
     /// because most of it is other parties' talk: it fills no DM channel, counts as nobody's
     /// unread, and moves no cursor.
     pub dm_all: Vec<Msg>,
+    /// Each room's marks by the line's `seq`, keyed as `msgs` is (`dm` for direct messages): the
+    /// room's pins and reactions, read when the channel opens and moved in place by the daemon's
+    /// pushes.
+    pub marks: BTreeMap<String, BTreeMap<u64, Marks>>,
     /// The newest `seq` read per room (`dm` for direct messages): where the next `read` starts.
     pub read_to: BTreeMap<String, u64>,
     /// The newest `seq` shown per channel key.
@@ -494,6 +551,64 @@ impl RoomsView {
         }
     }
 
+    /// The marks the channel's lines carry, by `seq`: what the room answered when it was read and
+    /// what the daemon pushed since. A dm channel reads them out of the one `dm` room and keeps
+    /// only its own peer's lines.
+    pub(crate) fn marks_of(&self, c: &Chan) -> BTreeMap<u64, Marks> {
+        match c {
+            Chan::Room(id) => self.marks.get(id).cloned().unwrap_or_default(),
+            Chan::Dm(_) => {
+                let mine: BTreeSet<u64> = self.messages(c).iter().map(|m| m.seq).collect();
+                self.marks
+                    .get("dm")
+                    .map(|all| {
+                        all.iter()
+                            .filter(|(seq, _)| mine.contains(seq))
+                            .map(|(seq, m)| (*seq, m.clone()))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }
+            Chan::Session(_) | Chan::AllDms => BTreeMap::new(),
+        }
+    }
+
+    /// The channel's pinned lines, newest pin first. A pin keeps the line's words, so the strip
+    /// reads a pin whose line the ring has already let go.
+    pub(crate) fn pins_of(&self, c: &Chan) -> Vec<(u64, Pinned)> {
+        let mut pins: Vec<(u64, Pinned)> = self
+            .marks_of(c)
+            .into_iter()
+            .filter_map(|(seq, m)| m.pinned.map(|p| (seq, p)))
+            .collect();
+        pins.sort_by_key(|(seq, p)| (std::cmp::Reverse(p.ms), *seq));
+        pins
+    }
+
+    /// One line's marks as they stand now. Empty marks drop the line, so an unpin or a last
+    /// reaction taken off stops drawing the glyph.
+    pub(crate) fn set_marks(&mut self, room: &str, seq: u64, marks: Marks) {
+        let by_seq = self.marks.entry(room.to_string()).or_default();
+        if marks.is_empty() {
+            by_seq.remove(&seq);
+        } else {
+            by_seq.insert(seq, marks);
+        }
+    }
+
+    /// A room's whole marks as its `marks` read answered them: the answer is the room's state, so a
+    /// line it does not name has no marks now. A push that lands while the read was in flight is
+    /// healed by the next poll, which is the net under this too.
+    pub(crate) fn merge_marks(&mut self, room: &str, rows: Vec<MarkView>) {
+        let by_seq = self.marks.entry(room.to_string()).or_default();
+        by_seq.clear();
+        for row in rows {
+            if !row.marks.is_empty() {
+                by_seq.insert(row.seq, row.marks);
+            }
+        }
+    }
+
     /// Every dm the head holds, grouped by the pair that said it: the threads newest first, and
     /// each thread's own rows oldest first, so a pair reads as the conversation it was.
     fn dm_threads(&self) -> Vec<&Msg> {
@@ -675,8 +790,13 @@ impl RoomsView {
                 ops.push(self.read_op(&id));
                 ops.push(self.read_op("dm"));
                 ops.push(json!({"type": "roster", "room": id}));
+                ops.push(json!({"type": "marks", "room": id}));
             }
-            Some(Chan::Dm(_) | Chan::Session(_)) => ops.push(self.read_op("dm")),
+            Some(Chan::Dm(_)) => {
+                ops.push(self.read_op("dm"));
+                ops.push(json!({"type": "marks", "room": "dm"}));
+            }
+            Some(Chan::Session(_)) => ops.push(self.read_op("dm")),
             // The operator's own view of the box's dms: one read of every pair, which moves no
             // seat's cursor and marks nothing seen for either end.
             Some(Chan::AllDms) => ops.push(json!({"type": "dms", "last": DMS_READ})),
@@ -954,11 +1074,18 @@ impl App {
         })
     }
 
-    /// The room's answer to a `/pin` or a `/react`, as one line under the composer.
+    /// The room's answer to a `/pin` or a `/react`, as one line under the composer. The answer is
+    /// also the line's marks as they stand now, so they land in the view here: the room skips the
+    /// connection that made the mark, and this answer is the only copy this head gets.
     fn room_marked(&mut self, what: &str, reply: &Value) {
         let (verb, seq) = what.split_once(':').unwrap_or((what, ""));
         let said = match reply.get("type").and_then(Value::as_str) {
             Some("marked") => {
+                if let Ok(marks) = serde_json::from_value::<Marks>(reply["marks"].clone()) {
+                    let room = reply.get("room").and_then(Value::as_str).unwrap_or("");
+                    let at = reply.get("seq").and_then(Value::as_u64).unwrap_or(0);
+                    self.rooms.set_marks(room, at, marks.clone());
+                }
                 let marks = &reply["marks"];
                 let pin = match marks.get("pinned").filter(|p| !p.is_null()) {
                     Some(_) => "pinned",
@@ -1105,6 +1232,17 @@ impl App {
                 }
             }
             "marks" => {
+                // Two answers share the word: the seat's own reading cursors (`marks`, no room), and
+                // the room's pins and reactions on a room's lines (`room` and `rows`). A daemon
+                // that predates marks answers the cursor read to both, so the answer is told by
+                // the field it carries.
+                if let Some(rows) = reply.get("rows") {
+                    let room = reply.get("room").and_then(Value::as_str).unwrap_or("");
+                    if let Ok(r) = serde_json::from_value::<Vec<MarkView>>(rows.clone()) {
+                        self.rooms.merge_marks(room, r);
+                    }
+                    return;
+                }
                 if let Some(m) = reply.get("marks").and_then(Value::as_object) {
                     for (key, seq) in m {
                         let seq = seq.as_u64().unwrap_or(0);

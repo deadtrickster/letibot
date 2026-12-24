@@ -257,6 +257,65 @@ fn two_messages_from_one_author_within_ten_minutes_share_a_header() {
     );
 }
 
+/// A line's marks draw as facts beside its `#seq`: the pin glyph, then each reaction's count. A
+/// continuation has no header to carry them, so its marks alone ride under its body.
+#[test]
+fn a_pinned_line_wears_its_marks_beside_the_seq() {
+    use crate::app::rooms::{Marks, Pinned};
+    let mut v = view(vec![
+        message(1, "s-a", "the gate is green"),
+        message(2, "s-a", "and the queue is clear"),
+    ]);
+    v.set_marks(
+        "host",
+        1,
+        Marks {
+            pinned: Some(Pinned {
+                by: "operator".into(),
+                ms: 1,
+                author: "s-a".into(),
+                ts: TS,
+                text: "the gate is green".into(),
+                say: String::new(),
+            }),
+            ..Marks::default()
+        },
+    );
+    v.set_marks(
+        "host",
+        2,
+        Marks {
+            reactions: [
+                ("+1".to_string(), ["s-a", "s-b"].map(String::from).into()),
+                ("lgtm".to_string(), ["s-a"].map(String::from).into()),
+            ]
+            .into_iter()
+            .collect(),
+            ..Marks::default()
+        },
+    );
+    let s = crate::app::chat_adapter::stream(&v, &chan(), &names(&[]), "operator", TS + 120_000);
+    let cfg = drawing(false);
+    let out = rows(&blocks(&s, 80, &cfg), &cfg);
+    assert!(
+        out.iter().any(|r| r.contains("#1 📌")),
+        "the pin sits beside the seq: {}",
+        out.join("\n")
+    );
+    assert!(
+        out.iter().any(|r| r.contains("+1×2 lgtm×1")),
+        "the counts ride the continuation's own row: {}",
+        out.join("\n")
+    );
+    // The continuation keeps its header-less body: the marks add no name to a run's middle.
+    assert_eq!(
+        out.iter().filter(|r| r.contains("s-a")).count(),
+        1,
+        "one header for the run: {}",
+        out.join("\n")
+    );
+}
+
 /// A day boundary ends a run whatever the clock says, and draws the rule a reader orients by.
 #[test]
 fn a_day_boundary_breaks_a_run_and_draws_a_separator() {

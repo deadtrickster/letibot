@@ -12,7 +12,13 @@ use crate::view::Snapshot;
 /// Bumped when a frame's meaning changes in a way the other side cannot parse: a new variant is a
 /// deserialisation fault in the middle of a turn. The daemon accepts a differing head and says so,
 /// translates for an older one (`compat::SINCE`), and refuses by name only below `OLDEST_HEAD`.
-pub const PROTOCOL_VERSION: u32 = 97;
+pub const PROTOCOL_VERSION: u32 = 98;
+
+/// The first version whose daemons push [`ServerFrame::RoomChatMarkMoved`]: a pin or a reaction
+/// that moved on a line the operator's room view draws, applied in place instead of waiting for
+/// the next poll. Additive: a head below it is sent no push (the pump drops it) and reads a
+/// room's marks with the room's own `marks` request.
+pub const ROOM_MARKS_SINCE: u32 = 98;
 
 /// The first version whose daemons answer [`ClientFrame::GetSelection`] and
 /// [`ClientFrame::SetSelection`], and whose heads read [`ServerFrame::Selection`]: the selection
@@ -1707,6 +1713,14 @@ pub enum ServerFrame {
     RoomChatPushed {
         message: serde_json::Value,
         names_you: bool,
+    },
+    /// A pin or a reaction moved on a line the operator's room view draws: the room `Marks` as JSON
+    /// ([`ROOM_MARKS_SINCE`]). Unsolicited, and the line's marks as they stand now, so a head
+    /// applies it in place and needs no read.
+    RoomChatMarkMoved {
+        room: String,
+        seq: u64,
+        marks: serde_json::Value,
     },
     Peeked {
         session_id: String,

@@ -965,6 +965,14 @@ fn spawn_room_chat_worker(
                     let _ = w.write(&f);
                 })
             });
+            registry.chat_marks_head(&head, {
+                let writer = Arc::clone(&writer);
+                Arc::new(move |room: String, seq: u64, marks: serde_json::Value| {
+                    let f = ServerFrame::RoomChatMarkMoved { room, seq, marks };
+                    let mut w = writer.lock().unwrap_or_else(|e| e.into_inner());
+                    let _ = w.write(&f);
+                })
+            });
             while let Ok((client_request_id, op)) = rx.recv() {
                 let f = ServerFrame::RoomChat {
                     client_request_id,
@@ -3200,6 +3208,7 @@ mod room_push_tests {
                 attach: Arc::new(move |fanout: RoomChatFanout| {
                     *slot.lock().unwrap() = Some(fanout);
                 }),
+                attach_marks: Arc::new(|_| {}),
             }
         };
         registry.set_room_chat(seat);

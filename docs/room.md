@@ -964,10 +964,18 @@ by `ServerFrame::RoomChat {client_request_id, reply}`, where `reply` is the room
 `{"error": "..."}` when the coordinator is unreachable or `op` is not a chat request. It needs the
 head door, so a tool call is refused.
 
-`ServerFrame::RoomChatPushed {message, names_you}` is the other direction and the only unsolicited chat
-frame: a message the coordinator pushed to the operator's seat, fanned out to every head that has
-chatted. `message` is the room `Message` as JSON. A head merges it as though a `read` had brought it, so a
-`seq` it already has is dropped rather than drawn twice.
+`ServerFrame::RoomChatPushed {message, names_you}` is one unsolicited chat frame: a message the
+coordinator pushed to the operator's seat, fanned out to every head that has chatted. `message` is the
+room `Message` as JSON. A head merges it as though a `read` had brought it, so a `seq` it already has is
+dropped rather than drawn twice.
+
+`ServerFrame::RoomChatMarkMoved {room, seq, marks}` is the other: a pin or a reaction that moved on a
+line the operator's room view draws, the room's `Marks` as JSON, fanned out to the same heads. The
+operator's seat follows marks (`Client::connect_marked`), so a mark made in a seat or on a linked box
+reaches the heads without a poll, and the room's own answer to a head's `/pin` or `/react` is fanned by
+the seat for the reason a `say` is: the room skips the connection that made the mark, and every head
+shares the operator's one. A `marks` op that names a room is the room's own read of its pins and
+reactions (`Request::Marks`); the one that names none is the seat's reading cursors.
 
 ### Versions
 
@@ -986,7 +994,8 @@ arrived that way under 12: a client asks `wire::frame_refusal` before it sends o
 coordinator that cannot read a line answers `Bye` naming it (`unreadable_sentence`) instead of
 closing the socket in silence.
 `PROTOCOL_VERSION` (head to daemon) is the session protocol's own number, in
-`crates/sessionlog/src/protocol.rs`; `ServerFrame::RoomChatPushed` is one of its frames.
+`crates/sessionlog/src/protocol.rs`; `ServerFrame::RoomChatPushed` and
+`ServerFrame::RoomChatMarkMoved` are two of its frames.
 
 Neither moved for `evidence` - a say's evidence is a `refs` entry of a new kind - nor for the `note` a
 `said` carries when the room has advice to give: it is `#[serde(default)]` and empty for every post the
