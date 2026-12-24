@@ -679,3 +679,53 @@ fn token_totals_saturate_instead_of_overflowing() {
     };
     assert_eq!(t.total(), u64::MAX);
 }
+
+/// A path in an id never reaches the filesystem: `../` would name a file outside the directory.
+#[test]
+fn an_id_with_a_path_in_it_is_refused() {
+    let (dir, _path) = written("path-id");
+    std::fs::write(dir.join("outside.jsonl"), "{}\n").unwrap();
+    let src = Source::open(&dir).unwrap();
+    for id in ["../outside", "proj-a/x", "..", "not-hex-zz"] {
+        assert!(!is_session_id(id), "{id}");
+        assert!(matches!(
+            src.locate(id).unwrap_err(),
+            ImportError::NoSuchSession { .. }
+        ));
+    }
+    assert!(src.locate(UUID).is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Fed line by line, the reader emits what a whole read emits, and a result whose call was fed
+/// in an earlier call keeps its name: the state carries across lines.
+#[test]
+fn a_line_reader_matches_a_whole_read() {
+    let (dir, path) = written("line-reader");
+    let src = Source::open(&dir).unwrap();
+    let mut whole = Vec::new();
+    src.read(UUID, &mut |e| {
+        if let Event::Row(r) = e {
+            whole.push(r)
+        }
+    })
+    .unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut reader = LineReader::new();
+    let mut fed = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        reader.line(UUID, i as u64 + 1, line, &mut |e| {
+            if let Event::Row(r) = e {
+                fed.push(r)
+            }
+        });
+    }
+    assert_eq!(kinds(&fed), kinds(&whole));
+    assert_eq!(reader.report().unpaired_results, 0);
+    let named = fed.iter().find_map(|r| match &r.item {
+        TranscriptItem::ToolResult { name, .. } => Some(name.clone()),
+        _ => None,
+    });
+    assert_eq!(named.as_deref(), Some("Bash"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

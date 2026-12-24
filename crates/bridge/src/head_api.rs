@@ -152,6 +152,9 @@
 //! agent. A line may also carry its `YYYY-MM-DD` date and the `owner` marker, in that order:
 //! `<label> <token> [YYYY-MM-DD] [owner]`. Only an `owner` line may list, start or wake sessions.
 //!
+//! Claude Code conversations on this box are a read-only session kind of their own,
+//! `/v1/claude-code/sessions[/{id}/history|/events]`, owner-only (`claude_code`).
+//!
 //! `GET /v1/term` (off unless `--term`, owner only) is a websocket terminal on the box: byobu or
 //! the TUI on one session (`term`, `docs/protocol/terminal.md`). A coded error gains
 //! `error.known_issue` when the operator's `known-issues.toml` names its code (`known_issues`).
@@ -290,6 +293,7 @@ pub const PATH_WK_AS: &str = "/.well-known/oauth-authorization-server";
 
 mod attention;
 pub mod capability;
+pub mod claude_code;
 pub mod known_issues;
 pub mod marks;
 pub mod notices;
@@ -3331,8 +3335,12 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         || path.starts_with("/v1/sessions/")
         || path.starts_with(PATH_ROOMS)
         || path.starts_with("/v1/seats/")
-        || path.starts_with(PATH_ATTENTION);
+        || path.starts_with(PATH_ATTENTION)
+        || path.starts_with(claude_code::PATH_CLAUDE_CODE_SESSIONS);
     if owner_path && !require_owner(stream, owner) {
+        return;
+    }
+    if claude_code::route(stream, server, &req.method, path, &req.path) {
         return;
     }
     // The box's rooms (P20): the operator's own reading of them, their line, and the live stream.
@@ -5851,12 +5859,29 @@ pub fn history_role(kind: &str, row: &Value) -> Option<&'static str> {
 /// rows at the front are read only to find the turn the page opens inside, and the rows past `take`
 /// only to finish the last item: neither is emitted.
 fn history_items(transcript: &str, rows: &[RowJson], scan: usize, take: usize) -> Vec<Value> {
+    let rows: Vec<HistoryRow> = rows
+        .iter()
+        .map(|(seq, _, kind, json, ts)| (u64::from(*seq), kind.as_str(), json.as_str(), *ts))
+        .collect();
+    history_items_of(transcript, &rows, scan, take)
+}
+
+/// One row as the history mapping reads it: `(seq, kind, item_json, ts)`. A Claude Code
+/// transcript has no store ordinal, so its `seq` is a byte offset and needs the wider type.
+pub(crate) type HistoryRow<'a> = (u64, &'a str, &'a str, u64);
+
+pub(crate) fn history_items_of(
+    transcript: &str,
+    rows: &[HistoryRow<'_>],
+    scan: usize,
+    take: usize,
+) -> Vec<Value> {
     // Two readings of one row, on purpose. The JSON is what the vocabulary and the words of a row
     // are decided from; the `TranscriptItem` is what a tool fence is built from, because the call
     // arguments and the edit excerpts a fence needs are only in the type the daemon wrote.
     let parsed: Vec<(Value, Option<TranscriptItem>)> = rows
         .iter()
-        .map(|(_, _, _, json, _)| {
+        .map(|(_, _, json, _)| {
             let row = serde_json::from_str::<Value>(json).unwrap_or(Value::Null);
             let item = serde_json::from_value::<TranscriptItem>(row.clone()).ok();
             (row, item)
@@ -5865,7 +5890,7 @@ fn history_items(transcript: &str, rows: &[RowJson], scan: usize, take: usize) -
     let roles: Vec<Option<&'static str>> = parsed
         .iter()
         .zip(rows.iter())
-        .map(|((row, _), (_, _, kind, _, _))| history_role(kind, row))
+        .map(|((row, _), (_, kind, _, _))| history_role(kind, row))
         .collect();
     // A settled question carries its answer as the row right after it, written by the same
     // settlement. It is read here rather than replayed as a message of its own, so an answer that
@@ -5894,12 +5919,12 @@ fn history_items(transcript: &str, rows: &[RowJson], scan: usize, take: usize) -
     let mut items = Vec::new();
     let mut turn: Option<String> = None;
     let mut asked: Option<String> = None;
-    for (i, (seq, _item_id, kind, _json, ts)) in rows.iter().enumerate() {
+    for (i, (seq, kind, _json, ts)) in rows.iter().enumerate() {
         let (row, item) = &parsed[i];
         let Some(role) = roles[i] else {
             // The ask's result row carries the word the card settles with when no answer row
             // followed it: an abstention, a refusal, a timeout.
-            if kind == "tool_result" && tool_name(row) == ASK_USER_QUESTION {
+            if *kind == "tool_result" && tool_name(row) == ASK_USER_QUESTION {
                 asked = Some(outcome_word(&result_outcome(item.as_ref())).to_string());
             }
             continue;

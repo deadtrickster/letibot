@@ -981,6 +981,24 @@ routes","status":"pending","by":"operator","when":null,"needs":[]}],
 and `POST /v1/seats/lab2x1/cc-2e4a9c1b/messages` with `{"text":"the gate is green"}` answers
 `201 {"seq":413}`.
 
+## Claude Code sessions
+
+Claude Code's own transcripts on this box (`~/.claude/projects/<project>/<id>.jsonl`, or
+`$CLAUDE_PROJECTS_DIR`) are a session kind of their own, `claude-code`, under their own routes so a
+client that does not know the kind never lists one. Read-only: nothing here writes a transcript or
+starts `claude`. Owner-only like every session route.
+
+| route | what it answers |
+|---|---|
+| `GET /v1/claude-code/sessions` | `{"sessions":[…]}`, newest first, each `{"kind":"claude-code","id","model_id","host","title","first","cwd","project","git_branch","model","version","bytes","last_activity_ms","live"}`. `title` is Claude Code's own, else the first operator line. A box without Claude Code lists nothing. |
+| `GET /v1/claude-code/sessions/{id}/history?limit=&before=` | `{"items","before","end","total_bytes"}`. `items` has the shape of `/v1/sessions/{model}/history`. `seq` is the line's byte offset plus the row's index in the line, `before` the offset to ask with for the next older page (`null` at the top), `end` the offset after the last complete line. |
+| `GET /v1/claude-code/sessions/{id}/events?since=` | SSE from `since` (default `end` now): `event: items` `{"items","end"}` as complete lines land, `event: state` `{"live","end"}` first and when `live` flips, a keepalive comment every 15 s. |
+
+`live` is true when a `claude` process holds the session right now: a process of this uid carries
+`CLAUDE_CODE_SESSION_ID=<id>` and descends from `claude`. Thinking rows are left out, as in letibot
+history. Credential-shaped words (`sk-ant-…`, `ghp_…`, `Bearer …`, private key blocks) are served
+as `[redacted]`. An id that is not a uuid is `400 bad_id`, an unknown one `404 no_session`.
+
 ## The record
 
 A completion is an ephemeral head attached over the head protocol (`Attach`, `Prompt`,

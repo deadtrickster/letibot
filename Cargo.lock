@@ -1685,6 +1685,7 @@ dependencies = [
  "letibot-activation",
  "letibot-blob",
  "letibot-builtins",
+ "letibot-claude",
  "letibot-config-ref",
  "letibot-dash",
  "letibot-harnessd",
