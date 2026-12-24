@@ -29,7 +29,7 @@ def of(kind, pred=lambda t: True):
 class LetichatTest(unittest.TestCase):
     def test_every_kind_is_generated_and_ids_are_unique(self):
         kinds = {t["kind"] for t in TASKS}
-        self.assertEqual(kinds, {"router", "reminder", "title", "kid", "multi", "answer"})
+        self.assertEqual(kinds, {"router", "reminder", "title", "kid", "multi", "answer", "ground"})
         self.assertEqual(len({t["id"] for t in TASKS}), len(TASKS))
         train, held = letichat.split(TASKS)
         self.assertEqual(len(train) + len(held), len(TASKS))

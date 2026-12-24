@@ -163,13 +163,17 @@ def kid_tasks(snap):
     return out
 
 
-def all_tasks(hard=True):
+def all_tasks(hard=True, ground=True):
     snap = snapshot()
     tasks = router_tasks(snap) + reminder_tasks(snap) + title_tasks(snap) + kid_tasks(snap)
     if hard:
         import letichat_hard
 
         tasks += letichat_hard.tasks(snap)
+    if ground:
+        import letichat_ground
+
+        tasks += letichat_ground.tasks(snap)
     return tasks
 
 
@@ -250,6 +254,8 @@ def verify(task, reply):
     text = reply.get("content") or ""
     if kind == "multi":
         return verify_multi(task, reply)
+    if kind == "ground":
+        return verify_ground_first(task, reply)
     if kind in ("router", "reminder", "kid"):
         checks["tool_valid"] = bad is None
         if bad:
@@ -309,6 +315,23 @@ def all_calls(reply, tools):
     for c in reply.get("tool_calls") or []:
         out.append(first_call({"tool_calls": [c]}, tools))
     return out
+
+
+def verify_ground_first(task, reply):
+    """The base-rate check: the first call reaches for an allowed source when one is needed, and does
+    not when none is. The full family adds the mocked result and the cited answer."""
+    name, _, bad = first_call(reply, task.get("tools"))
+    want = task["expect"]["tools"]
+    checks = {"tool_valid": bad is None}
+    if want:
+        checks["grounded"] = name in want
+    else:
+        checks["direct"] = name is None
+        if name is None:
+            checks["language"] = language(reply.get("content") or "") == task["lang"]
+    why = "" if all(checks.values()) else f"called {name}, want {want or 'no tool'}"
+    return {"pass": all(checks.values()), "checks": checks, "why": why,
+            "tool": name, "reasoning_chars": len(reply.get("reasoning_content") or reply.get("reasoning") or "")}
 
 
 def verify_multi(task, reply):

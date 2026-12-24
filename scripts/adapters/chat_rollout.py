@@ -19,12 +19,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import capture
 import letichat
 
-MAX_TOKENS = {"router": 300, "reminder": 300, "title": 24, "kid": 300}
+MAX_TOKENS = {"router": 300, "reminder": 300, "title": 24, "kid": 300, "multi": 400, "answer": 200, "ground": 1500}
 
 
 def request(proxy, session, model, task, timeout=300):
     body = {"model": model, "messages": task["messages"], "max_tokens": MAX_TOKENS.get(task["kind"], 300),
-            "chat_template_kwargs": {"enable_thinking": False}}
+            "chat_template_kwargs": task.get("chat_template_kwargs") or {"enable_thinking": False}}
     if task.get("tools"):
         body["tools"] = task["tools"]
     req = urllib.request.Request(proxy.rstrip("/") + "/v1/chat/completions", json.dumps(body).encode(),

@@ -22,12 +22,13 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import letichat
 
-MAX_TOKENS = {"router": 300, "reminder": 300, "title": 24, "kid": 300, "multi": 400, "answer": 200}
+MAX_TOKENS = {"router": 300, "reminder": 300, "title": 24, "kid": 300, "multi": 400, "answer": 200, "ground": 1500}
 
 
 def sample(a, task, k):
     body = {"model": a.model, "messages": task["messages"], "max_tokens": MAX_TOKENS.get(task["kind"], 300),
-            "temperature": a.temperature, "top_p": 1.0, "chat_template_kwargs": {"enable_thinking": False},
+            "temperature": a.temperature, "top_p": 1.0,
+            "chat_template_kwargs": task.get("chat_template_kwargs") or {"enable_thinking": False},
             "seed": k}
     if task.get("tools"):
         body["tools"] = task["tools"]
@@ -44,7 +45,8 @@ def sample(a, task, k):
     msg = (resp.get("choices") or [{}])[0].get("message") or {}
     v = letichat.verify(task, msg)
     return {"task_id": task["id"], "k": k, "kind": task["kind"], "tier": task.get("tier", "base"),
-            "lang": task["lang"], "passed": v["pass"], "why": v["why"],
+            "lang": task["lang"], "passed": v["pass"], "why": v["why"], "tool": v.get("tool"),
+            "reasoning_chars": v.get("reasoning_chars"),
             "out_tokens": (resp.get("usage") or {}).get("completion_tokens"),
             "ms": int((time.monotonic() - started) * 1000)}
 
