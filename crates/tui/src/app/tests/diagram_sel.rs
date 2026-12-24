@@ -485,11 +485,17 @@ const DRAWIO: &str = r#"<mxfile><diagram name="architecture"><mxGraphModel><root
 /// A reply drawn on a kitty terminal with a render service that answers every source, and the
 /// sources it was asked for.
 fn app_with(text: &str) -> (App, Arc<Mutex<Vec<String>>>) {
+    app_with_at(text, letibot_sessionlog::protocol::PROTOCOL_VERSION)
+}
+
+/// The same, attached to a daemon speaking `proto`.
+fn app_with_at(text: &str, proto: u32) -> (App, Arc<Mutex<Vec<String>>>) {
     let mut a = app();
-    a.apply(hello(
+    a.apply(hello_at(
         "s",
         vec![brief("s", "one", false)],
         Hub::new("s").snapshot(),
+        proto,
     ));
     shell_row(
         &mut a,
@@ -776,11 +782,14 @@ fn an_untitled_diagram_of_another_shape_is_not_a_new_version() {
     assert!(a.diagram_sel.stored.entries.iter().all(|e| !e.stale));
 }
 
+/// A daemon older than shared selections: this head keeps the selection in its own file.
+const OLD: u32 = letibot_sessionlog::protocol::SELECTION_SINCE - 1;
+
 #[test]
 fn the_selection_persists_per_session() {
     let dir = std::env::temp_dir().join(format!("lb-sel-store-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let (mut a, _) = app_with(LOGIN);
+    let (mut a, _) = app_with_at(LOGIN, OLD);
     a.diagram_sel.dir = Some(dir.clone());
     picker_open(&mut a);
     a.key(Key::Char(' '));
@@ -796,7 +805,7 @@ fn the_selection_persists_per_session() {
         serde_json::json!({"message":"s.0","part":0,"block":0})
     );
     // A new head on the same session reads it back.
-    let (mut b, _) = app_with(LOGIN);
+    let (mut b, _) = app_with_at(LOGIN, OLD);
     b.diagram_sel.dir = Some(dir.clone());
     b.session_id = "other".into();
     b.clock(1_000);
@@ -931,4 +940,184 @@ fn frames_for_the_eye() {
         )
         .unwrap();
     }
+}
+
+// --- S13: the selection the daemon keeps for every head ------------------------------------
+
+fn shared_frame(rev: u64, selection: Option<&str>, id: Option<&str>, stale: bool) -> ServerFrame {
+    ServerFrame::Selection {
+        session_id: "s".into(),
+        rev,
+        selection: selection.map(str::to_string),
+        by: "librechat:alice".into(),
+        client_request_id: id.map(str::to_string),
+        stale,
+    }
+}
+
+fn writes(a: &mut App) -> Vec<(String, u64, Option<serde_json::Value>)> {
+    a.take_actions()
+        .into_iter()
+        .filter_map(|x| match x {
+            Action::SetSelection {
+                id,
+                base_rev,
+                selection,
+            } => Some((
+                id,
+                base_rev,
+                selection.map(|s| serde_json::from_str(&s).unwrap()),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The first read, answered empty: the head is the daemon's from then on.
+fn shared_app() -> App {
+    let (mut a, _) = app_with(LOGIN);
+    a.diagram_sel.dir = None;
+    a.clock(1_000);
+    assert!(
+        a.take_actions().contains(&Action::GetSelection),
+        "a current daemon is asked for the session's selection"
+    );
+    a.apply(shared_frame(0, None, None, false));
+    a
+}
+
+#[test]
+fn a_tick_is_written_to_the_daemon_at_the_rev_last_read() {
+    let mut a = shared_app();
+    picker_open(&mut a);
+    a.key(Key::Char(' '));
+    let w = writes(&mut a);
+    assert_eq!(w.len(), 1, "{w:?}");
+    let (id, base, sel) = &w[0];
+    assert_eq!(*base, 0);
+    let sel = sel.as_ref().expect("a selection");
+    assert_eq!(sel["entries"][0]["ref"]["path"], "node/A");
+    assert_eq!(
+        sel["entries"][0]["ref"]["container"],
+        serde_json::json!({"message":"s.0","part":0,"block":0})
+    );
+    // A second tick while the first is out waits for its answer, then goes at the new rev.
+    a.key(Key::Down);
+    a.key(Key::Char(' '));
+    assert!(writes(&mut a).is_empty(), "one write out at a time");
+    a.apply(shared_frame(1, None, Some(id), false));
+    let w = writes(&mut a);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!(w[0].1, 1);
+    assert_eq!(
+        w[0].2.as_ref().unwrap()["entries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn another_heads_write_replaces_the_selection_here() {
+    let mut a = shared_app();
+    let theirs = serde_json::json!({
+        "v": 1, "rev": 3, "attached": true,
+        "entries": [{"ref": {"type": "mermaid", "container": {"message": "s.0", "part": 0, "block": 0},
+                             "version": 1, "path": "node/B"},
+                     "kind": "node", "label": "Check password"}],
+    })
+    .to_string();
+    a.apply(shared_frame(3, Some(&theirs), Some("h9-1"), false));
+    assert_eq!(a.diagram_sel.stored.rev, 3);
+    assert_eq!(a.diagram_sel.live().count(), 1);
+    assert!(a.diagram_sel.attached(), "attached in the other head");
+    let line = a.selection_line(80).join("\n");
+    assert!(line.contains("login flow"), "{line}");
+    assert!(writes(&mut a).is_empty(), "a copy read is not written back");
+    // An older copy arriving late changes nothing.
+    a.apply(shared_frame(2, None, Some("h9-0"), false));
+    assert_eq!(a.diagram_sel.live().count(), 1);
+}
+
+#[test]
+fn a_stale_write_takes_the_daemons_copy() {
+    let mut a = shared_app();
+    picker_open(&mut a);
+    a.key(Key::Char(' '));
+    let (id, ..) = writes(&mut a).remove(0);
+    a.apply(shared_frame(4, None, Some(&id), true));
+    assert_eq!(a.diagram_sel.stored.rev, 4);
+    assert_eq!(a.diagram_sel.live().count(), 0, "the daemon's copy wins");
+}
+
+#[test]
+fn the_file_a_head_kept_becomes_the_daemons_first_selection_once() {
+    let dir = std::env::temp_dir().join(format!("lb-sel-migrate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("s.json");
+    std::fs::write(
+        &file,
+        serde_json::json!({
+            "v": 1, "rev": 9, "attached": true,
+            "entries": [{"ref": {"type": "mermaid",
+                                 "container": {"message": "s.0", "part": 0, "block": 0},
+                                 "version": 1, "path": "node/C"},
+                         "kind": "node", "label": "Home"}],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let (mut a, _) = app_with(LOGIN);
+    a.diagram_sel.dir = Some(dir.clone());
+    a.session_id = "other".into();
+    a.clock(1_000);
+    a.session_id = "s".into();
+    a.clock(1_000);
+    assert_eq!(a.diagram_sel.live().count(), 1, "read from the file");
+    assert!(a.take_actions().contains(&Action::GetSelection));
+    a.apply(shared_frame(0, None, None, false));
+    let w = writes(&mut a);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert_eq!(w[0].1, 0);
+    assert_eq!(
+        w[0].2.as_ref().unwrap()["entries"][0]["ref"]["path"],
+        "node/C"
+    );
+    assert!(!file.exists(), "the file is read once");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_daemon_that_has_one_wins_over_the_file() {
+    let dir = std::env::temp_dir().join(format!("lb-sel-wins-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("s.json");
+    std::fs::write(
+        &file,
+        r#"{"v":1,"rev":2,"entries":[{"ref":{"type":"mermaid","container":{"message":"s.0","part":0,"block":0},"version":1,"path":"node/C"},"kind":"node","label":"Home"}]}"#,
+    )
+    .unwrap();
+    let (mut a, _) = app_with(LOGIN);
+    a.diagram_sel.dir = Some(dir.clone());
+    a.session_id = "other".into();
+    a.clock(1_000);
+    a.session_id = "s".into();
+    a.clock(1_000);
+    a.take_actions();
+    a.apply(shared_frame(5, None, None, false));
+    assert_eq!(a.diagram_sel.live().count(), 0);
+    assert_eq!(a.diagram_sel.stored.rev, 5);
+    assert!(writes(&mut a).is_empty());
+    assert!(!file.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_old_daemon_is_never_asked() {
+    let (mut a, _) = app_with_at(LOGIN, OLD);
+    a.clock(1_000);
+    assert!(!a.take_actions().contains(&Action::GetSelection));
 }

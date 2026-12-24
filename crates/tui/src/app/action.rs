@@ -154,6 +154,15 @@ pub enum Action {
     ListSessions,
     /// Ask for this session's todo list - the pane's bootstrap read.
     ListTodos,
+    /// Ask for the selection the session's heads share; answered with `ServerFrame::Selection`.
+    GetSelection,
+    /// Replace the session's shared selection at the rev this head last read. `id` ties the
+    /// daemon's answer to this write.
+    SetSelection {
+        id: String,
+        base_rev: u64,
+        selection: Option<String>,
+    },
     /// The operator's half of the board, replaced wholesale, plus the state moves they asked for
     /// on rows that are not theirs. The whole list, because a delta for tens of items would be a
     /// second source of truth; one action, because two frames for one act let the copies drift.

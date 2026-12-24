@@ -1464,6 +1464,33 @@ pub fn serve_conn_on(
                 };
                 writer.lock().unwrap().write(&f)?;
             }
+            Ok(ClientFrame::GetSelection) => {
+                let row = registry.selection(&seat.hub.session_id());
+                let f = selection_frame(seat.hub.session_id(), row, None, false);
+                writer.lock().unwrap().write(&f)?;
+            }
+            Ok(ClientFrame::SetSelection {
+                client_request_id,
+                base_rev,
+                selection,
+            }) => {
+                // Written on the connection thread like a read: a selection is the heads' state,
+                // not the worker's, and a write that waited behind a turn would land stale.
+                let session = seat.hub.session_id();
+                let by = seat.hub.identity_of(&seat.head_id).unwrap_or_default();
+                match registry.set_selection(&session, base_rev, selection.as_deref(), &by) {
+                    Ok(row) => seat.hub.push_frame(selection_frame(
+                        session,
+                        row,
+                        Some(client_request_id),
+                        false,
+                    )),
+                    Err(row) => {
+                        let f = selection_frame(session, row, Some(client_request_id), true);
+                        writer.lock().unwrap().write(&f)?;
+                    }
+                }
+            }
             Ok(ClientFrame::HeadVisibility { visible }) => {
                 // A head's own word about whether a person can see it. Nothing is written, nothing
                 // is fanned and nothing is answered: it decides which of the operator's server
@@ -2842,6 +2869,22 @@ pub fn serve_conn_on(
     result
 }
 
+fn selection_frame(
+    session_id: String,
+    row: crate::registry::SelectionRow,
+    client_request_id: Option<String>,
+    stale: bool,
+) -> ServerFrame {
+    ServerFrame::Selection {
+        session_id,
+        rev: row.rev,
+        selection: row.json,
+        by: row.by,
+        client_request_id,
+        stale,
+    }
+}
+
 /// Attach to `hub`, send the `Hello`, hand over the backlog and start the pump: the whole of
 /// *you are now in this session*, in one place.
 #[allow(clippy::too_many_arguments)]
@@ -2972,6 +3015,11 @@ fn seat_in(
                             // events because a terminal that falls behind is a terminal that is wrong.
                             let mut r = Ok(());
                             for f in frames {
+                                if matches!(f, ServerFrame::Selection { .. })
+                                    && head_protocol < crate::protocol::SELECTION_SINCE
+                                {
+                                    continue;
+                                }
                                 r = w.write(&f);
                                 if r.is_err() {
                                     break;

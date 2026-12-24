@@ -39,6 +39,7 @@ pub const ROUTE_NAMES: &[&str] = &[
     "sessions.model",
     "sessions.mode",
     "sessions.visibility",
+    "sessions.selection",
     "sessions.interrupt",
     "tool.payload",
     "media.bytes",

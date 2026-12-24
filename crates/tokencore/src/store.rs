@@ -41,6 +41,7 @@ mod grants;
 mod intents;
 mod leases;
 mod marks;
+pub use marks::{StaleSelection, StoredSelection};
 mod owners;
 mod procs;
 mod prompts;
@@ -260,7 +261,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 75;
+pub const SCHEMA_VERSION: i64 = 76;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -3390,6 +3391,11 @@ impl Store {
                     .execute_batch("ALTER TABLE session ADD COLUMN priority_set TEXT")?;
             }
         }
+        if from < 76 {
+            // v76: the selection a session's heads share. `MARKS_SQL` is idempotent, so its new
+            // `session_selection` table arrives alone.
+            self.batch_for(file, marks::MARKS_SQL)?;
+        }
         Ok(())
     }
 
@@ -4332,6 +4338,31 @@ impl Store {
                 r.get::<_, String>(3)?,
                 r.get::<_, i64>(4)? as u64,
             ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// The newest `limit` rows of one `kind` whose JSON holds a code fence, newest first, as
+    /// `(item_id, item_json)`: what a reader of diagram fences needs without paging every row.
+    pub fn fenced_rows(
+        &self,
+        transcript_id: &str,
+        kind: &str,
+        limit: u32,
+    ) -> Result<Vec<(String, String)>> {
+        let conn = self.at("transcript_item");
+        let mut st = conn.prepare(
+            "SELECT item_id, item_json FROM transcript_item
+              WHERE transcript_id = ?1 AND kind = ?2
+                AND (instr(item_json, '```') > 0 OR instr(item_json, '~~~') > 0)
+              ORDER BY seq DESC LIMIT ?3",
+        )?;
+        let rows = st.query_map(params![transcript_id, kind, limit as i64], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })?;
         let mut out = Vec::new();
         for row in rows {

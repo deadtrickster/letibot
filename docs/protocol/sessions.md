@@ -80,6 +80,7 @@ IS. The golden column names the pinned bytes under
 | `DELETE /v1/sessions/{model}/queue/{id}` | `200 {"withdrawn":"<id>"}` while it waits; `404 not_queued` when its turn started, it was taken back, or it was never queued here | `queue-withdraw-200.json`, `queue-withdraw-404.json` (`:3067-3069`, `:4156`) |
 | `POST /v1/sessions/{model}/todos {"content","status"?}` | `202 {"accepted":true,…}` with the row on the **operator's** half; `400 no_content`, `400 bad_status`, `409 already_there` (a row's words are its key) | `todos-post-202.json` (`:3088`) |
 | `PATCH /v1/sessions/{model}/todos {"content","status"}` | `202`, moving the state of a row the chat wrote; `403 not_yours` for a row the model wrote | `todos-patch-403-not-yours.json` (`:3089`) |
+| `GET`/`PUT`/`DELETE /v1/sessions/{model}/selection` `{"rev"?,"entries","attached"?}` | `200 {v, rev, entries, attached}`, the selection every head of the session shares (S13). A container is the TUI's `{message: <item id>, part: 0, block}` plus `fence`, the sha256 of the diagram's trimmed source; a `PUT` may name one as `{fence}` alone. `409 stale_rev` with what is stored, `422 unknown_fence`, `400 bad_selection`, `413 selection_too_large`, `501 selection_unsupported` (daemon below protocol 96). A write another head made is pushed as `{"type":"selection","rev","by",…}` | `selection-200.json` (`head_api/selection.rs`) |
 
 `GET /v1/sessions/{model}/todos` answers every row with its `status`, the author `by` and the
 `needs` it waits on (`todos-200.json`, `:3087`). Both writes are accepted, not applied: the row

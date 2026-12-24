@@ -64,6 +64,7 @@ pub const PROJECT_TABLES: &[&str] = &[
     "todo",
     "citation",
     "session_marks",
+    "session_selection",
     "session_mode",
     "session_monitor",
     // a session's background work

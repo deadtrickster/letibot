@@ -9867,3 +9867,204 @@ fn the_mode_route_asks_for_allow_all_as_a_card_a_person_answers() {
         "the consented point is in force: {row}"
     );
 }
+
+/// S13: the shape of one stored entry, pointing at the diagram by its source digest the way a
+/// chat names it.
+fn selection_entry(container: Value) -> Value {
+    json!({
+        "ref": {"type": "mermaid", "container": container, "version": 1, "path": "node/A"},
+        "kind": "node",
+        "label": "A",
+    })
+}
+
+/// S13: a selection made through head-api reaches a TUI head of the session at once, and one the
+/// TUI makes reaches the chat through the notify push; a write at a rev the daemon has moved past
+/// is 409 with what is stored, a digest nobody drew is 422, and a clear keeps the rev growing.
+#[test]
+fn a_selection_made_in_one_head_is_the_others() {
+    let _env = lock_env();
+    const DIAGRAM: &str = "flowchart LR\n  A --> B";
+    let world = World::start(
+        "select",
+        vec![Script::Text(format!(
+            "Drawn:\n\n```mermaid\n{DIAGRAM}\n```\n"
+        ))],
+    );
+    expose(&world);
+    let stub = NotifyStub::start();
+    let addr = start_server_notifying(&world, &stub, &format!("alice {TOKEN_A} owner\n"), "sel");
+    wait_until("the watch head attaches", || watch_attached(&world));
+    let model = model_id(&world);
+    let (status, _) = chat(addr, &model, "draw it");
+    assert_eq!(status, 200);
+    let store = Store::open(&world.store_path).expect("the store");
+    wait_until("the diagram row is stored", || {
+        store
+            .current_transcript_id(&world.session)
+            .ok()
+            .flatten()
+            .and_then(|t| store.fenced_rows(&t, "assistant", 5).ok())
+            .is_some_and(|r| !r.is_empty())
+    });
+    let path = format!("/v1/sessions/{model}/selection");
+
+    let (mut tui, _hello, reader) = HeadClient::attach(
+        &world.socket,
+        &world.session,
+        0,
+        "tui",
+        "dead",
+        Caps::default(),
+    )
+    .expect("tui attach");
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || pump(reader, tx));
+    let tui_sees = |rev: u64| loop {
+        match rx.recv_timeout(Duration::from_secs(10)) {
+            Ok(Inbound::Frame(ServerFrame::Selection {
+                rev: r,
+                selection,
+                by,
+                ..
+            })) if r == rev => return (selection, by),
+            Ok(_) => continue,
+            Err(e) => panic!("the TUI head never saw rev {rev}: {e}"),
+        }
+    };
+
+    let (status, v) = json_call(addr, "GET", &path, Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        v,
+        json!({"v": 1, "rev": 0, "entries": [], "attached": false})
+    );
+
+    let fence = head_api::selection_fence_digest(DIAGRAM);
+    let body = json!({"entries": [selection_entry(json!({"fence": fence}))]}).to_string();
+    let (status, v) = json_call(addr, "PUT", &path, Some(TOKEN_A), Some(&body));
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["rev"], 1, "{v}");
+    let container = &v["entries"][0]["ref"]["container"];
+    assert_eq!(container["fence"], fence.as_str(), "{v}");
+    assert_eq!(
+        (container["part"].clone(), container["block"].clone()),
+        (json!(0), json!(0))
+    );
+    let item = container["message"]
+        .as_str()
+        .expect("an item id")
+        .to_string();
+    assert!(
+        assistant_said(&world, "Drawn"),
+        "the container names the row that drew it"
+    );
+    let mut pinned = v.clone();
+    pinned["entries"][0]["ref"]["container"]["message"] = json!("<item>");
+    assert_golden("selection-200.json", &pretty(&pinned.to_string()));
+
+    let (stored, by) = tui_sees(1);
+    assert_eq!(by, "librechat:alice");
+    let stored: Value = serde_json::from_str(&stored.expect("a selection")).unwrap();
+    assert_eq!(
+        stored["entries"][0]["ref"]["container"],
+        json!({"message": item, "part": 0, "block": 0}),
+        "the daemon keeps the TUI's container, never the digest"
+    );
+
+    let stale = json!({"rev": 0, "entries": []}).to_string();
+    let (status, v) = json_call(addr, "PUT", &path, Some(TOKEN_A), Some(&stale));
+    assert_eq!(status, 409, "{v}");
+    assert_eq!(
+        (v["error"].clone(), v["rev"].clone()),
+        (json!("stale_rev"), json!(1))
+    );
+    assert_eq!(v["entries"].as_array().map(Vec::len), Some(1), "{v}");
+
+    // The TUI attaches it; the chat hears of it by the push, and reads it back with the digest.
+    let mut attached = stored.clone();
+    attached["attached"] = json!(true);
+    tui.set_selection(None, Some(1), Some(attached.to_string()))
+        .expect("the frame")
+        .expect("a current daemon");
+    tui_sees(2);
+    wait_until("a selection push", || {
+        stub.seen().iter().any(|c| c.body["type"] == "selection")
+    });
+    let pushes: Vec<Value> = stub
+        .seen()
+        .into_iter()
+        .map(|c| c.body)
+        .filter(|b| b["type"] == "selection")
+        .collect();
+    assert_eq!(
+        pushes.len(),
+        1,
+        "alice's own write is not pushed back: {pushes:?}"
+    );
+    assert_eq!(pushes[0]["rev"], 2);
+    assert_eq!(pushes[0]["by"], "dead");
+    assert_eq!(pushes[0]["label"], "alice");
+    assert_eq!(pushes[0]["session_id"], world.session.as_str());
+    let (status, v) = json_call(addr, "GET", &path, Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        (v["rev"].clone(), v["attached"].clone()),
+        (json!(2), json!(true))
+    );
+    assert_eq!(v["entries"][0]["ref"]["container"]["fence"], fence.as_str());
+
+    // A chat's write that names no `attached` keeps the TUI's.
+    let (status, v) = json_call(addr, "PUT", &path, Some(TOKEN_A), Some(&body));
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        (v["rev"].clone(), v["attached"].clone()),
+        (json!(3), json!(true))
+    );
+
+    let unknown = json!({"entries": [selection_entry(json!({"fence": "0".repeat(64)}))]});
+    let (status, v) = json_call(
+        addr,
+        "PUT",
+        &path,
+        Some(TOKEN_A),
+        Some(&unknown.to_string()),
+    );
+    assert_eq!(status, 422, "{v}");
+    assert_eq!(v["error"], "unknown_fence");
+
+    let (status, v) = json_call(addr, "DELETE", &path, Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        v,
+        json!({"v": 1, "rev": 4, "entries": [], "attached": false})
+    );
+    tui_sees(4);
+    let _ = tui.detach();
+}
+
+/// S13: the route is the owner's, like every route under `/v1/sessions/`.
+#[test]
+fn the_selection_is_the_owners() {
+    let _env = lock_env();
+    let world = World::start("select-owner", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, _) = call(
+        addr,
+        "GET",
+        &format!("/v1/sessions/{model}/selection"),
+        Some(TOKEN_B),
+        None,
+    );
+    assert_eq!(status, 403);
+    let (status, v) = json_call(
+        addr,
+        "PUT",
+        &format!("/v1/sessions/{model}/selection"),
+        Some(TOKEN_A),
+        Some("{\"entries\": 3}"),
+    );
+    assert_eq!(status, 400, "{v}");
+}

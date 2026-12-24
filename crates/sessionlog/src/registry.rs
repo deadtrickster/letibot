@@ -661,6 +661,15 @@ pub struct HeldName {
 
 /// Where a registry can find sessions it is not already holding. A trait and not a `Store`: a
 /// dependency on the store crate here would put SQL in the daemon's session list.
+/// A session's shared selection as the daemon keeps it: the rev every write bumps, the heads' own
+/// JSON (`None` once cleared, or never written) and the identity of the head that wrote it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SelectionRow {
+    pub rev: u64,
+    pub json: Option<String>,
+    pub by: String,
+}
+
 pub trait SessionSource: Send + Sync {
     /// Every session on disk, newest activity first.
     fn list(&self) -> Vec<StoredBrief>;
@@ -734,6 +743,22 @@ pub trait SessionSource: Send + Sync {
         _reason: &str,
     ) -> Result<(), String> {
         Err("this daemon has no store, so an archive would not survive it".into())
+    }
+    /// The session's shared selection, or `None` for a source that keeps none: the registry
+    /// keeps it in memory then.
+    fn selection(&self, _session_id: &str) -> Option<SelectionRow> {
+        None
+    }
+    /// Replace the session's shared selection - see [`Registry::set_selection`]. `None` for a
+    /// source that keeps none; `Some(Err(row))` is a stale `base_rev`, with what is stored.
+    fn set_selection(
+        &self,
+        _session_id: &str,
+        _base_rev: Option<u64>,
+        _json: Option<&str>,
+        _by: &str,
+    ) -> Option<Result<SelectionRow, SelectionRow>> {
+        None
     }
     /// One session's todo list, for a head's bootstrap read. Empty rather than an error: a source
     /// with no store has no list.
@@ -1234,6 +1259,9 @@ pub struct Registry {
     /// serves, or `None` - the ordinary case. A fact about the PROCESS, so it is set once at
     /// startup and said on every attach: a head that arrives later was not there for the once.
     store_older: Mutex<Option<String>>,
+    /// Selections kept here when there is no source to keep them: a daemon with no store still
+    /// lets its heads share one, for as long as it runs.
+    selections: Mutex<HashMap<String, SelectionRow>>,
     /// Which `(session, identity)` pairs have already been told their daemon is on another
     /// protocol. A skew is a fact about a head's own connection, so one attachment says it once:
     /// a head that reconnects on every keystroke must not fill the transcript with it.
@@ -1400,6 +1428,7 @@ impl Registry {
             restarting: std::sync::atomic::AtomicBool::new(false),
             slugs: Mutex::new(std::collections::HashMap::new()),
             store_older: Mutex::new(None),
+            selections: Mutex::new(HashMap::new()),
             skew_said: Mutex::new(std::collections::BTreeSet::new()),
             vault: crate::vault::SecretVault::new(),
             secret_kept: Mutex::new(None),
@@ -2933,6 +2962,47 @@ impl Registry {
             return Err("this daemon has no store, so an archive would not survive it".into());
         };
         src.set_archived(session_id, false, "")
+    }
+
+    /// The session's shared selection: the source's, else what this registry kept.
+    pub fn selection(&self, session_id: &str) -> SelectionRow {
+        if let Some(row) = self.source().and_then(|s| s.selection(session_id)) {
+            return row;
+        }
+        self.selections
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Replace the session's shared selection whole. A `base_rev` that is not the stored rev is
+    /// refused with what is stored (`Err`); no `base_rev` writes over it.
+    pub fn set_selection(
+        &self,
+        session_id: &str,
+        base_rev: Option<u64>,
+        json: Option<&str>,
+        by: &str,
+    ) -> Result<SelectionRow, SelectionRow> {
+        if let Some(out) = self
+            .source()
+            .and_then(|s| s.set_selection(session_id, base_rev, json, by))
+        {
+            return out;
+        }
+        let mut g = self.selections.lock().unwrap_or_else(|e| e.into_inner());
+        let row = g.entry(session_id.to_string()).or_default();
+        if base_rev.is_some_and(|b| b != row.rev) {
+            return Err(row.clone());
+        }
+        *row = SelectionRow {
+            rev: row.rev + 1,
+            json: json.map(str::to_string),
+            by: by.to_string(),
+        };
+        Ok(row.clone())
     }
 
     /// One session's todo list, from the source. Empty when there is no source or no list - see

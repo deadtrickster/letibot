@@ -867,9 +867,11 @@ fn rows_of(table: &str) -> Option<Rows> {
         "transcript_item" => Rows::Transcript("transcript_id"),
         "stable_prefix" => Rows::Referenced,
         // per-session state, a session's background work, the prompt journal, its decisions
-        "todo" | "citation" | "session_marks" | "session_mode" | "session_monitor" | "job"
-        | "job_context" | "process" | "queued_prompt" | "adjudication" | "session_grant"
-        | "shadow_breaker" | "disclosure" | "pending_intent" => Rows::Session("session_id"),
+        "todo" | "citation" | "session_marks" | "session_selection" | "session_mode"
+        | "session_monitor" | "job" | "job_context" | "process" | "queued_prompt"
+        | "adjudication" | "session_grant" | "shadow_breaker" | "disclosure" | "pending_intent" => {
+            Rows::Session("session_id")
+        }
         // a half-import marker names the session whose rows may be in one file of a set and not
         // the other, so it goes with that session's rows
         "import_pending" => Rows::Session("session_id"),

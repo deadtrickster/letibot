@@ -2,14 +2,16 @@
 //! numbered list of its elements, ticked ones are outlined in a re-render, and Enter attaches them
 //! to the next prompt as the same ```selection block letichat sends.
 //!
-//! The selection is the session's, kept by this head in
-//! `$XDG_STATE_HOME/letibot/selection/<session>.json` (letichat's `TSelection` shape plus
-//! `attached`), and persists until it is cleared. A newer card of the same diagram - same title,
+//! The selection is the session's (letichat's `TSelection` shape plus `attached`) and persists
+//! until it is cleared. A daemon that keeps it (S13) is its one copy, shared with every other head
+//! of the session; with an older daemon this head keeps it in
+//! `$XDG_STATE_HOME/letibot/selection/<session>.json`, which a newer daemon takes over once. A newer card of the same diagram - same title,
 //! same file, or an untitled one of the same type sharing most of its ids - re-anchors it by id;
 //! elements that are gone are struck out and never sent.
 
 pub(crate) mod block;
 pub(crate) mod mermaid_src;
+mod shared;
 
 use super::*;
 use crate::app::mermaid::{Kind, MermaidKey};
@@ -272,6 +274,8 @@ pub(crate) struct State {
     by_key: HashMap<MermaidKey, usize>,
     scanned: usize,
     scanned_tail: Option<String>,
+    /// The daemon's copy, when it keeps one: see [`shared`].
+    pub(crate) shared: shared::Shared,
 }
 
 /// `$XDG_STATE_HOME/letibot/selection`, else `~/.local/state/letibot/selection`. Tests keep
@@ -331,11 +335,16 @@ impl State {
         self.stored.attached && self.live().next().is_some()
     }
 
-    fn save(&mut self, session: &str) {
-        self.stored.rev += 1;
+    /// Nothing live is nothing to attach.
+    fn settle(&mut self) {
         if !self.stored.entries.iter().any(|e| !e.stale) {
             self.stored.attached = false;
         }
+    }
+
+    fn save(&mut self, session: &str) {
+        self.stored.rev += 1;
+        self.settle();
         let Some(dir) = &self.dir else { return };
         let path = file_of(dir, session);
         if self.stored.entries.is_empty() {
@@ -361,6 +370,7 @@ impl State {
             .and_then(|d| std::fs::read_to_string(file_of(d, session)).ok())
             .and_then(|s| serde_json::from_str::<Stored>(&s).ok())
             .unwrap_or_default();
+        self.shared = shared::Shared::default();
         self.loaded_for = Some(session.to_string());
         self.docs.clear();
         self.by_key.clear();
@@ -507,12 +517,17 @@ impl State {
         changed
     }
 
-    fn add_doc(&mut self, mut d: Doc) -> bool {
-        let prev = self.docs.iter().rposition(|p| {
+    /// The card an incoming `d` continues: the newest older card of the same diagram.
+    fn predecessor(docs: &[Doc], d: &Doc) -> Option<usize> {
+        docs.iter().rposition(|p| {
             p.kind == d.kind
                 && p.lineage == d.lineage
                 && (d.named || shares_most(&p.elements, &d.elements))
-        });
+        })
+    }
+
+    fn add_doc(&mut self, mut d: Doc) -> bool {
+        let prev = Self::predecessor(&self.docs, &d);
         let mut changed = false;
         if let Some(i) = prev {
             d.version = self.docs[i].version + 1;
@@ -582,6 +597,7 @@ impl App {
             self.mermaid.focus = None;
             self.invalidate_history();
         }
+        self.ask_shared_selection();
         let upto = self.mermaid.scanned();
         let changed = self.diagram_sel.scan(&self.items, upto, &self.mermaid);
         if changed {
@@ -591,8 +607,13 @@ impl App {
     }
 
     fn selection_changed(&mut self) {
-        let id = self.session_id.clone();
-        self.diagram_sel.save(&id);
+        if self.diagram_sel.shared.keeps_it() {
+            self.diagram_sel.settle();
+            self.push_shared_selection();
+        } else {
+            let id = self.session_id.clone();
+            self.diagram_sel.save(&id);
+        }
         self.refresh_pick_view();
         self.invalidate_history();
     }

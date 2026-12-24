@@ -116,6 +116,9 @@
 //!   read back; a row another author wrote is 403 `not_yours`, one the board does not hold is 404
 //!   `no_row`, and a row said twice is 409 `already_there`.
 //!
+//! `GET`/`PUT`/`DELETE /v1/sessions/{model}/selection` is the selection the session's heads share,
+//! kept by the daemon with an optimistic `rev` (409 `stale_rev`); [`selection`] has the shapes.
+//!
 //! `POST /v1/sessions {"folder","host","model"?,"mode"?,"prompt"?}` is owner-only too: it opens a
 //! NEW session for the chat through the chain `leticode_start` runs, in a folder `GET /v1/folders`
 //! lists and on a host `GET /v1/hosts` lists, turns `/remote-control on`, and answers `201` with
@@ -1805,6 +1808,8 @@ pub use letibot_wire::fence::{
 
 mod diffs;
 mod media;
+mod selection;
+pub use selection::{SESSION_SELECTION_TAIL, fence_digest as selection_fence_digest};
 
 /// The JSON contract of one card: the chat client draws buttons from it, and the markdown
 /// fallback stays readable where the fence is not understood.
@@ -3021,6 +3026,13 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
                     _ => {}
                 }
             }
+            Ok(Inbound::Frame(ServerFrame::Selection {
+                rev,
+                by,
+                stale: false,
+                client_request_id: Some(_),
+                ..
+            })) => server.watch_selection(session, rev, &by),
             Ok(Inbound::Frame(ServerFrame::ModeSettled { req_id, .. })) => {
                 // R697: a mode confirmation has settled - a person's yes or no at a terminal, or a
                 // newer ask's supersede - and the dock's copy comes down with it. The settle goes to
@@ -3197,6 +3209,16 @@ fn handle(stream: &mut TcpStream, server: &Server) {
             ("POST", SESSION_VISIBILITY_TAIL) => {
                 session_visibility_route(stream, server, &label, model, &req.body)
             }
+            // S13: the selection every head of the session shares.
+            ("GET" | "PUT" | "DELETE", SESSION_SELECTION_TAIL) => selection::selection_route(
+                stream,
+                server,
+                &label,
+                model,
+                &req.method,
+                &req.path,
+                &req.body,
+            ),
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
@@ -5073,6 +5095,7 @@ fn session_action_path(path: &str) -> Option<(&str, &str)> {
             | SESSION_MODEL_TAIL
             | SESSION_MODE_TAIL
             | SESSION_VISIBILITY_TAIL
+            | SESSION_SELECTION_TAIL
     )
     .then_some((model, tail))
 }

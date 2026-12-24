@@ -248,6 +248,9 @@ const EXERCISED: &[&str] = &[
     "citations",
     "set_session_marks",
     "session_marks",
+    "set_session_selection",
+    "fenced_rows",
+    "session_selection",
     "set_session_mode",
     "set_session_mode_from",
     "session_mode",
@@ -458,6 +461,7 @@ fn every_project_method_runs_on_a_split_set() {
     s.load_transcript("t1").unwrap();
     assert!(s.row_json_at("t1", 0).unwrap().is_some());
     assert_eq!(s.rows_json_from("t1", 0, 3).unwrap().len(), 3);
+    assert!(s.fenced_rows("t1", "assistant", 5).unwrap().is_empty());
     assert!(s.item_created_at("t1", 0).unwrap().is_some());
     assert_eq!(s.item_times("t1").unwrap().len(), 3);
     assert_eq!(s.recall_transcripts("s1", 5).unwrap().len(), 1);
@@ -624,6 +628,10 @@ fn every_project_method_runs_on_a_split_set() {
     assert!(s.citations("s1", "h").unwrap().is_some());
     s.set_session_marks("s1", "{}").unwrap();
     assert!(s.session_marks("s1").unwrap().is_some());
+    s.set_session_selection("s1", None, Some("{}"), "tui")
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.session_selection("s1").unwrap().rev, 1);
     s.set_session_mode("s1", "allow-all", None).unwrap();
     assert!(s.session_mode("s1").unwrap().is_some());
     assert!(s.session_mode_at("s1").unwrap().is_some());

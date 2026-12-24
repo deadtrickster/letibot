@@ -447,7 +447,10 @@ fn the_edge_asks_for_a_fresh_snapshot_without_the_pane() {
     // Inside the window: the answer just arrived, so nothing is asked.
     a.clock(100_000 + crate::ui::panes::queue::REFRESH_MS - 1);
     assert!(
-        a.take_actions().is_empty(),
+        // The first tick also reads the shared selection, which is not this edge's ask.
+        a.take_actions()
+            .into_iter()
+            .all(|x| x == Action::GetSelection),
         "a snapshot a moment old is not asked for again"
     );
     // A window later, and the edge asks for the standing it would otherwise keep drawing.

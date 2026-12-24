@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "entries": [
+    {
+      "ref": {
+        "type": "mermaid",
+        "container": {
+          "message": "<item>",
+          "part": 0,
+          "block": 0,
+          "fence": "e07394221b261392d5bdb2f23bd063207925a4689b5271ddba5a07b0da56dfd4"
+        },
+        "version": 1,
+        "path": "node/A"
+      },
+      "kind": "node",
+      "label": "A"
+    }
+  ],
+  "attached": false,
+  "rev": 1
+}

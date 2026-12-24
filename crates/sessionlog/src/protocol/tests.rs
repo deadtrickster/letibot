@@ -28,6 +28,8 @@ fn every_frame_is_accounted_for_at_this_version() {
             | ClientFrame::ListJobs
             | ClientFrame::ListQueuedPrompts
             | ClientFrame::ListMergeQueue
+            | ClientFrame::GetSelection
+            | ClientFrame::SetSelection { .. }
             | ClientFrame::Github { .. }
             | ClientFrame::RoomChat { .. }
             | ClientFrame::ListNotes
@@ -143,6 +145,7 @@ fn every_frame_is_accounted_for_at_this_version() {
             | ServerFrame::Settings { .. }
             | ServerFrame::Jobs { .. }
             | ServerFrame::QueuedPrompts { .. }
+            | ServerFrame::Selection { .. }
             | ServerFrame::StandingNotes { .. }
             | ServerFrame::Skills { .. }
             | ServerFrame::Queues { .. }
@@ -172,8 +175,12 @@ fn every_frame_is_accounted_for_at_this_version() {
     let _ = event;
     let _ = server;
     assert_eq!(
-        PROTOCOL_VERSION, 95,
-        "the match above was last reconciled with the frame list at 95. 95 added \
+        PROTOCOL_VERSION, 96,
+        "the match above was last reconciled with the frame list at 96. 96 added \
+             `ClientFrame::GetSelection`, `ClientFrame::SetSelection` and `ServerFrame::Selection`: \
+             the selection every head of a session shares, kept by the daemon beside the session \
+             with an optimistic rev. New variants on both halves, so a head asks only a daemon at \
+             96 or past and a head below it is sent no `Selection`. 95 added \
              `ClientFrame::HeadVisibility`: a head's own word about whether a person can SEE the \
              conversation right now - terminal focus for a TUI, `document.visibilitychange` for a \
              chat page - which is what decides the queue a session's model requests join (R723). \
@@ -786,6 +793,12 @@ fn every_frame_round_trips() {
         ClientFrame::ListSessions,
         ClientFrame::ListTodos,
         ClientFrame::ListQueuedPrompts,
+        ClientFrame::GetSelection,
+        ClientFrame::SetSelection {
+            client_request_id: "r-sel".into(),
+            base_rev: Some(3),
+            selection: Some(r#"{"v":1,"rev":3,"entries":[]}"#.into()),
+        },
         ClientFrame::NewSession {
             client_request_id: "r4".into(),
             title: "the cache question".into(),

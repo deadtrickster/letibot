@@ -294,6 +294,12 @@ pub fn client_frames() -> Vec<String> {
             expected_seq: 12,
             ask: "c9".into(),
         },
+        // A head replacing the shared selection at the rev it last read.
+        ClientFrame::SetSelection {
+            client_request_id: "sel1".into(),
+            base_rev: Some(4),
+            selection: Some(r#"{"v":1,"rev":4,"entries":[],"attached":true}"#.into()),
+        },
         ClientFrame::Detach,
     ];
     frames

@@ -458,6 +458,41 @@ impl HeadClient {
         Ok(())
     }
 
+    /// The session's shared selection: answered with `ServerFrame::Selection`. Sent only to a
+    /// daemon at `SELECTION_SINCE` or past, for `head_visible`'s reason; `false` is not sent.
+    pub fn get_selection(&mut self) -> Result<bool, ClientError> {
+        if !self.knows_selection() {
+            return Ok(false);
+        }
+        self.writer.write(&ClientFrame::GetSelection)?;
+        Ok(true)
+    }
+
+    /// Whether this connection's daemon keeps a shared selection.
+    pub fn knows_selection(&self) -> bool {
+        self.peer_version >= crate::protocol::SELECTION_SINCE
+    }
+
+    /// Replace the session's shared selection; `None` clears it. Answered with the `Selection`
+    /// every head is sent, or a `stale` one to this head when `base_rev` is behind.
+    pub fn set_selection(
+        &mut self,
+        id: Option<String>,
+        base_rev: Option<u64>,
+        selection: Option<String>,
+    ) -> Result<Option<String>, ClientError> {
+        if !self.knows_selection() {
+            return Ok(None);
+        }
+        let client_request_id = id.unwrap_or_else(|| self.next_id());
+        self.writer.write(&ClientFrame::SetSelection {
+            client_request_id: client_request_id.clone(),
+            base_rev,
+            selection,
+        })?;
+        Ok(Some(client_request_id))
+    }
+
     /// What the session has queued right now, in the order it will run: answered with
     /// `ServerFrame::QueuedPrompts`. A read, so it needs no request id of its own.
     pub fn list_queued_prompts(&mut self) -> Result<(), ClientError> {

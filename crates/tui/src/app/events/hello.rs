@@ -73,6 +73,9 @@ impl App {
                 // A different attachment is a different answer: what the last daemon accepted says
                 // nothing about this one, and empty is the honest reading until it echoes.
                 self.daemon_features.clear();
+                // A new attachment reads the shared selection again: writes made while this head
+                // was away are the daemon's, not this head's.
+                self.diagram_sel.reattached();
                 // And which daemon that is: a head outlives the daemon that gave it its facts, so the
                 // party at the other end is checked rather than assumed. The pid is re-read per
                 // connection, and the check is on the SEATING - once per attach, not per keystroke.

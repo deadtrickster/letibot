@@ -11,7 +11,7 @@ use crate::protocol::{
     FOLD_PROMPT_SIZE_SINCE, HEAD_VISIBILITY_SINCE, MODE_CONFIRM_SEAT_SINCE, MODE_WITHDRAW_SINCE,
     OPEN_SECRETS_SINCE, OPERATOR_SHELL_INTERRUPT_SINCE, OPERATOR_SHELL_STARTED_SINCE,
     QUEUE_PROMPT_SINCE, QUEUE_READ_SINCE, RESEAT_AT_COMPACTION_SINCE, SEARCH_SINCE,
-    SUMMARY_TAIL_SINCE, TURN_ENDED_SINCE, USAGE_POLL_SINCE,
+    SELECTION_SINCE, SUMMARY_TAIL_SINCE, TURN_ENDED_SINCE, USAGE_POLL_SINCE,
 };
 use crate::view::{Snapshot, TurnState};
 
@@ -30,6 +30,14 @@ pub const PARKED_SINCE: u32 = 75;
 pub const TODO_BY_PEER_SINCE: u32 = 77;
 
 pub const SINCE: &[Since] = &[
+    Since {
+        version: SELECTION_SINCE,
+        what: "`ClientFrame::GetSelection`, `ClientFrame::SetSelection` and `ServerFrame::Selection`: \
+               the selection a session's heads share. New variants on both halves: a head below it \
+               is sent no `Selection` (the pump drops it) and a head asks only a daemon at 96 or \
+               past, so there is nothing to translate",
+        translated: true,
+    },
     Since {
         version: HEAD_VISIBILITY_SINCE,
         what: "`ClientFrame::HeadVisibility`: a head's own word about whether a person is looking \

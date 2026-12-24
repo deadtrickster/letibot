@@ -90,6 +90,7 @@ fn frame_kind(f: &ServerFrame) -> String {
         ServerFrame::QueuedPrompts { queued, .. } => {
             format!("QueuedPrompts({} rows)", queued.len())
         }
+        ServerFrame::Selection { rev, stale, .. } => format!("Selection(rev {rev}, stale={stale})"),
         ServerFrame::StandingNotes {
             session_id, notes, ..
         } => {
@@ -717,4 +718,121 @@ fn the_session_a_package_opened_a_fresh_daemon_on_is_the_packages_whichever_door
         "a terminal's session stays the operator's when the bridge joins it later"
     );
     server.shutdown();
+}
+
+/// One head's selection write reaches every head of the session with the new rev; a write at a
+/// rev the daemon has moved past is answered to its writer alone with what is stored; a head
+/// older than the frame is sent none.
+#[test]
+fn a_selection_write_reaches_every_head_and_a_stale_one_only_its_writer() {
+    let (_reg, server) = start("select");
+    let (mut one, _h, r1) =
+        HeadClient::attach(server.path(), "a", 0, "tui", "dead", Caps::default()).unwrap();
+    let (mut two, _h, r2) = HeadClient::attach(
+        server.path(),
+        "a",
+        0,
+        "remote",
+        "librechat:x",
+        Caps::default(),
+    )
+    .unwrap();
+    let (tx1, rx1) = std::sync::mpsc::channel();
+    let (tx2, rx2) = std::sync::mpsc::channel();
+    let p1 = std::thread::spawn(move || pump(r1, tx1));
+    let p2 = std::thread::spawn(move || pump(r2, tx2));
+
+    let old = std::os::unix::net::UnixStream::connect(server.path()).unwrap();
+    old.set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    let mut old_r = FrameReader::new(old.try_clone().unwrap());
+    let mut old_w = FrameWriter::new(old);
+    old_w
+        .write(&ClientFrame::Attach {
+            protocol_version: letibot_sessionlog::protocol::SELECTION_SINCE - 1,
+            session_id: "a".into(),
+            since_seq: 0,
+            kind: "tui".into(),
+            identity: "old".into(),
+            caps: Caps::default(),
+        })
+        .unwrap();
+    assert!(matches!(
+        old_r.read::<ServerFrame>().unwrap(),
+        ServerFrame::Hello { .. }
+    ));
+
+    assert!(one.get_selection().unwrap());
+    let got = until(&rx1, |f| matches!(f, ServerFrame::Selection { .. }));
+    assert!(matches!(
+        got.last(),
+        Some(ServerFrame::Selection {
+            rev: 0,
+            selection: None,
+            ..
+        })
+    ));
+
+    let id = one
+        .set_selection(None, Some(0), Some(r#"{"v":1,"entries":[]}"#.into()))
+        .unwrap()
+        .expect("a current daemon takes the frame");
+    for rx in [&rx1, &rx2] {
+        let got = until(rx, |f| matches!(f, ServerFrame::Selection { rev: 1, .. }));
+        match got.last() {
+            Some(ServerFrame::Selection {
+                selection,
+                by,
+                client_request_id,
+                stale,
+                ..
+            }) => {
+                assert_eq!(selection.as_deref(), Some(r#"{"v":1,"entries":[]}"#));
+                assert_eq!(by, "dead");
+                assert_eq!(client_request_id.as_deref(), Some(id.as_str()));
+                assert!(!stale);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    two.set_selection(None, Some(0), None).unwrap();
+    let got = until(&rx2, |f| {
+        matches!(f, ServerFrame::Selection { stale: true, .. })
+    });
+    assert!(matches!(
+        got.last(),
+        Some(ServerFrame::Selection {
+            rev: 1,
+            stale: true,
+            ..
+        })
+    ));
+    two.set_selection(None, Some(1), None).unwrap();
+    until(&rx1, |f| {
+        matches!(
+            f,
+            ServerFrame::Selection {
+                rev: 2,
+                selection: None,
+                stale: false,
+                ..
+            }
+        )
+    });
+
+    // The old head was sent none of the three.
+    loop {
+        match old_r.read::<ServerFrame>() {
+            Ok(ServerFrame::Selection { .. }) => panic!("a head below the frame was sent one"),
+            Ok(_) => continue,
+            Err(_) => break,
+        }
+    }
+
+    let _ = one.detach();
+    let _ = two.detach();
+    server.shutdown();
+    let _ = p1.join();
+    let _ = p2.join();
 }

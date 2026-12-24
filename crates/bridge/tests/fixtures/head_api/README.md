@@ -176,6 +176,12 @@ Rules the set pins:
   started, it was taken back, or it was never queued here. A withdrawn row never reaches the
   model; the completion that queued it closes on its first-token patience with a `letibot-notice`
   saying the prompt has not started a turn.
+- `GET`/`PUT`/`DELETE /v1/sessions/{model}/selection` (S13) is the selection every head of the
+  session shares: `{"v":1,"rev","entries","attached"}` (`selection-200.json`). A container is the
+  TUI's `{"message":<item id>,"part":0,"block":<diagram fence index>}` plus `fence`, the sha256 of
+  the diagram's trimmed source; a `PUT` may name a container as `{"fence"}` alone. A stale `rev` is
+  `409 {"error":"stale_rev",…stored}`, an undrawn digest `422 unknown_fence`, an old daemon `501
+  selection_unsupported`. A write another head made is pushed as `{"type":"selection","rev","by",…}`.
 - A chat that opens a session it did not start replays it from `GET /v1/sessions/{model}/history`
   (P13): exactly `{"items": […], "before": <cursor|null>, "total": <rows>}`, the newest rows and the
   items inside a page oldest first. An item is `{"seq", "role", "text", "ts", "turn_id"}` with `role`

@@ -806,6 +806,17 @@ impl Link {
                     Action::ListTodos => {
                         self.client.list_todos()?;
                     }
+                    Action::GetSelection => {
+                        self.client.get_selection()?;
+                    }
+                    Action::SetSelection {
+                        id,
+                        base_rev,
+                        selection,
+                    } => {
+                        self.client
+                            .set_selection(Some(id), Some(base_rev), selection)?;
+                    }
                     // The queue pane's bootstrap read, the same shape as the two above: the answer arrives as a
                     // `MergeQueue` frame on the pump. It is the one ask not scoped to this session, since there
                     // is one queue, which is the daemon's business.

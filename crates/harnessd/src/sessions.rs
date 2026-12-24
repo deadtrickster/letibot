@@ -6616,6 +6616,53 @@ impl SessionSource for StoreSessions {
         Ok(())
     }
 
+    /// The shared selection lives beside the session's other per-session state, in the store
+    /// file that holds its transcript, so every head of every daemon reads one copy.
+    fn selection(&self, session_id: &str) -> Option<letibot_sessionlog::registry::SelectionRow> {
+        let g = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        match g.session_selection(session_id) {
+            Ok(s) => Some(letibot_sessionlog::registry::SelectionRow {
+                rev: s.rev,
+                json: s.json,
+                by: s.by,
+            }),
+            Err(e) => {
+                eprintln!("letibot: reading the selection of {session_id}: {e}");
+                None
+            }
+        }
+    }
+
+    fn set_selection(
+        &self,
+        session_id: &str,
+        base_rev: Option<u64>,
+        json: Option<&str>,
+        by: &str,
+    ) -> Option<
+        Result<
+            letibot_sessionlog::registry::SelectionRow,
+            letibot_sessionlog::registry::SelectionRow,
+        >,
+    > {
+        let row = |s: letibot_tokencore::store::StoredSelection| {
+            letibot_sessionlog::registry::SelectionRow {
+                rev: s.rev,
+                json: s.json,
+                by: s.by,
+            }
+        };
+        let g = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        match g.set_session_selection(session_id, base_rev, json, by) {
+            Ok(Ok(s)) => Some(Ok(row(s))),
+            Ok(Err(stale)) => Some(Err(row(stale.0))),
+            Err(e) => {
+                eprintln!("letibot: writing the selection of {session_id}: {e}");
+                None
+            }
+        }
+    }
+
     fn todos(&self, session_id: &str) -> Vec<letibot_sessionlog::event::TodoEntry> {
         let g = self.store.lock().unwrap_or_else(|e| e.into_inner());
         g.todos(session_id)

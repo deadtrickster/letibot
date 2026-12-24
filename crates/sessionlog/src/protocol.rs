@@ -12,7 +12,13 @@ use crate::view::Snapshot;
 /// Bumped when a frame's meaning changes in a way the other side cannot parse: a new variant is a
 /// deserialisation fault in the middle of a turn. The daemon accepts a differing head and says so,
 /// translates for an older one (`compat::SINCE`), and refuses by name only below `OLDEST_HEAD`.
-pub const PROTOCOL_VERSION: u32 = 95;
+pub const PROTOCOL_VERSION: u32 = 96;
+
+/// The first version whose daemons answer [`ClientFrame::GetSelection`] and
+/// [`ClientFrame::SetSelection`], and whose heads read [`ServerFrame::Selection`]: the selection
+/// every head of a session shares. New variants on both halves, so neither side sends one to a
+/// peer below it.
+pub const SELECTION_SINCE: u32 = 96;
 
 /// The first version whose daemons read [`ClientFrame::HeadVisibility`]: a head's own word about
 /// whether a person is LOOKING at it, which is what decides the queue a session's model requests
@@ -1190,6 +1196,19 @@ pub enum ClientFrame {
     /// The review queue and the merge queue, whole. Answered with [`ServerFrame::Queues`], and the
     /// bootstrap read, so a head never draws a queue it has not been told about.
     ListMergeQueue,
+    /// The session's shared selection: answered with [`ServerFrame::Selection`] to this head only.
+    GetSelection,
+    /// Replace the session's shared selection. The JSON is the heads' own (`TSelection` plus
+    /// `attached`) and opaque to the daemon; `None` clears it. `base_rev` is optimistic: a stale
+    /// one is answered to this head alone with `stale` and what is stored. Every write that lands
+    /// is fanned out to every head of the session.
+    SetSelection {
+        client_request_id: String,
+        #[serde(default)]
+        base_rev: Option<u64>,
+        #[serde(default)]
+        selection: Option<String>,
+    },
     /// A chat request as the operator, through the daemon's operator seat on the host coordinator.
     /// `op` is a room `Request` as JSON; the answer is [`ServerFrame::RoomChat`]. Refused on a
     /// connection from a tool call (`peer::door`), so a model cannot speak as the operator.
@@ -1623,6 +1642,24 @@ pub enum ServerFrame {
     QueuedPrompts {
         session_id: String,
         queued: Vec<QueuedPrompt>,
+    },
+    /// The session's shared selection: the answer to [`ClientFrame::GetSelection`], and the fan-out
+    /// of every [`ClientFrame::SetSelection`] that landed. Not the record: nothing is logged.
+    Selection {
+        session_id: String,
+        rev: u64,
+        /// The heads' JSON, or `None` when there is none.
+        #[serde(default)]
+        selection: Option<String>,
+        /// The identity of the head that wrote it, empty before any write.
+        #[serde(default)]
+        by: String,
+        /// The write this answers, when it answers one.
+        #[serde(default)]
+        client_request_id: Option<String>,
+        /// The write named a rev the store had moved past; this is what is stored.
+        #[serde(default)]
+        stale: bool,
     },
     /// The answer to [`ClientFrame::ListNotes`]: the standing notes, one row each, in the order the
     /// section carries them, because that order is what the prompt shows.

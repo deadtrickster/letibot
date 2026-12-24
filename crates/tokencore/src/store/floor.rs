@@ -126,6 +126,7 @@ pub const READER_ARMS: &[(i64, Arm)] = &[
     (73, Arm::Additive), // session.late_tool_notes: a NULLed column an older reader never names
     (74, Arm::Additive), // session.remote_control: a defaulted column an older reader never names
     (75, Arm::Additive), // session.priority_set: a NULLed column an older reader never names
+    (76, Arm::Additive), // session_selection: a new table, which an older reader never names
 ];
 
 /// The floor a store at `version` carries: the newest arm at or below it that [`Arm::Breaks`],

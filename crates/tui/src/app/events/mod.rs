@@ -105,6 +105,20 @@ impl App {
             | ServerFrame::Rejected { .. }
             | ServerFrame::Features { .. }
             | ServerFrame::Bye { .. }) => self.on_replies(frame),
+            // S13: the selection the session's heads share, read or written by any of them.
+            ServerFrame::Selection {
+                session_id,
+                rev,
+                selection,
+                client_request_id,
+                stale,
+                ..
+            } => {
+                if session_id == self.session_id {
+                    self.on_shared_selection(rev, selection, client_request_id, stale);
+                }
+                Disposition::Control
+            }
             // A confirmation of `allow-all` that another head asked for, and how it ended
             // (`PROTOCOL_VERSION` 54). Neither a list nor a reply to anything this head
             // sent: the card is the daemon's and the answer is the person's.

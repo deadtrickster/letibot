@@ -34,6 +34,7 @@
     "sessions.model",
     "sessions.mode",
     "sessions.visibility",
+    "sessions.selection",
     "sessions.interrupt",
     "tool.payload",
     "media.bytes",
