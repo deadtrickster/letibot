@@ -415,7 +415,7 @@ fn seat_row(seat: &Presence) -> Value {
     let host = SeatId::parse(&seat.seat_id)
         .map(|id| id.host().to_string())
         .unwrap_or_default();
-    json!({
+    let mut row = json!({
         "name": seat.name,
         "id": seat.id,
         "seat_id": seat.seat_id,
@@ -425,7 +425,14 @@ fn seat_row(seat: &Presence) -> Value {
         "label": seat.label,
         "doing": seat.doing,
         "box": host,
-    })
+    });
+    let view = seat
+        .seat
+        .as_ref()
+        .and_then(|v| serde_json::to_value(v).ok())
+        .unwrap_or(Value::Null);
+    super::capability::add_to(&mut row, &view);
+    row
 }
 
 /// Parse `read=<room>:<seq>,…` into marks. A pair that does not parse is skipped, never refused:

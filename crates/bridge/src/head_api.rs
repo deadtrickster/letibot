@@ -269,6 +269,7 @@ pub const PATH_INFO: &str = "/v1/info";
 pub const PATH_WK_PR: &str = "/.well-known/oauth-protected-resource";
 pub const PATH_WK_AS: &str = "/.well-known/oauth-authorization-server";
 
+pub mod capability;
 pub mod notices;
 pub mod pair;
 pub mod reply;
@@ -3981,8 +3982,28 @@ fn list_read_marks(path_and_query: &str) -> Vec<(String, u64)> {
 /// `GET /v1/rooms/who` (owner-only): the live seats a person can message, one row each.
 fn rooms_who_route(stream: &mut TcpStream, server: &Server) {
     match server.rooms.who() {
-        Ok(v) => reply::json(stream, 200, None, &v),
+        Ok(mut v) => {
+            add_walls(server, &mut v["seats"]);
+            reply::json(stream, 200, None, &v)
+        }
         Err(why) => room_error(stream, &why),
+    }
+}
+
+/// `ctx` and `at_wall` on every seat row that is a session of this box, from one store read.
+fn add_walls(server: &Server, seats: &mut Value) {
+    let host = letibot_room::id::seat_host(&crate::channel::data_dir());
+    let store = crate::store::exists(&server.store)
+        .then(|| crate::store::open_read(&server.store, "session", None).ok())
+        .flatten();
+    let Some(store) = store else {
+        return;
+    };
+    for row in seats.as_array_mut().into_iter().flatten() {
+        let seat_id = row["seat_id"].as_str().unwrap_or("").to_string();
+        if let Some(session) = capability::local_session(&seat_id, &host) {
+            capability::add_wall(row, store.session(&session).ok().flatten().as_ref());
+        }
     }
 }
 

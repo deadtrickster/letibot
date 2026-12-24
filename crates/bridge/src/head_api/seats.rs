@@ -228,7 +228,7 @@ fn seat_row(row: &Value, server: &Server, boards: &Boards, host: &str) -> Option
         None
     }
     .or_else(|| seat_activity(row));
-    Some(json!({
+    let mut out = json!({
         "id": id,
         "name": name,
         "kind": kind,
@@ -237,7 +237,12 @@ fn seat_row(row: &Value, server: &Server, boards: &Boards, host: &str) -> Option
         "who": who_line,
         "open_rows": open.map(open_rows_json).unwrap_or(Value::Null),
         "last_activity_ms": last,
-    }))
+    });
+    super::capability::add_to(&mut out, &row["seat"]);
+    if kind == "session" && local {
+        super::capability::add_wall(&mut out, boards.rows.get(&session_of(row)));
+    }
+    Some(out)
 }
 
 /// A subagent session as a seat row: `?all=1` adds the children the coordinator's `who` never
