@@ -57,6 +57,12 @@ pub const REFUSALS_KEPT: usize = 8;
 /// SENDER's box's - the far side renders them as *that box's* (`mac1 said goodbye: its coordinator
 /// is stopping`), so they may not say *this box*.
 pub const STOPPING: &str = "its coordinator is stopping";
+/// The `Bye` on a connection a box gives up for the one the smaller name dialled: the far side
+/// waits [`SETTLE`] for that link instead of calling the box away.
+pub const REPLACED: &str = "this link is replaced by the one the smaller name dialled";
+/// How long a box whose link was closed as [`REPLACED`] waits for the replacement before the far
+/// box is called away.
+pub const SETTLE: Duration = Duration::from_secs(5);
 
 /// What a box needs to peer. The cookie decides whether it peers at all: a coordinator with no
 /// cookie file has no peer object and runs exactly as it did before.
@@ -192,6 +198,9 @@ struct Inner {
     links: Mutex<BTreeMap<String, Live>>,
     next_generation: AtomicU64,
     dialing: Mutex<BTreeSet<String>>,
+    /// Boxes whose link was closed as [`REPLACED`], with the words to say if no link comes by the
+    /// deadline: still up in the mesh, waiting for the connection the smaller name dialled.
+    settling: Mutex<BTreeMap<String, (u64, String)>>,
     seats: Mutex<Vec<SeatProfile>>,
     /// This box's projects, as the mesh matches a peer's seat against them: the identity is read
     /// from git by the coordinator's owner and handed in here.
@@ -422,8 +431,20 @@ impl Inner {
         preferred: bool,
         acks: bool,
     ) -> Option<u64> {
-        {
-            let links = self.links.lock().expect("the links lock");
+        let now = self.now();
+        let generation = self.next_generation.fetch_add(1, Ordering::SeqCst);
+        // The preferred check and the insert are one critical section: checked apart, a
+        // non-preferred link could pass its check, the preferred one land, and the non-preferred
+        // one then replace it - this box on one socket and the far box on the other.
+        let previous = {
+            let mut links = self.links.lock().expect("the links lock");
+            // Checked under the lock `stop` takes after setting the flag: a handshake that ends
+            // after the stop must not leave a link a stopped box never closes.
+            if self.stop.load(Ordering::SeqCst) {
+                drop(links);
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+                return None;
+            }
             if let Some(existing) = links.get(host)
                 && existing.preferred
                 && !preferred
@@ -434,18 +455,7 @@ impl Inner {
                     existing.generation
                 );
                 drop(links);
-                let _ = stream.shutdown(std::net::Shutdown::Both);
-                return None;
-            }
-        }
-        let now = self.now();
-        let generation = self.next_generation.fetch_add(1, Ordering::SeqCst);
-        let previous = {
-            let mut links = self.links.lock().expect("the links lock");
-            // Checked under the lock `stop` takes after setting the flag: a handshake that ends
-            // after the stop must not leave a link a stopped box never closes.
-            if self.stop.load(Ordering::SeqCst) {
-                drop(links);
+                say_replaced(&stream);
                 let _ = stream.shutdown(std::net::Shutdown::Both);
                 return None;
             }
@@ -464,7 +474,13 @@ impl Inner {
         // dial at once, and a reconnect is the same race) leaves the old reader blocked on a
         // socket nobody closes. Its two clones and its thread stayed for the life of the
         // coordinator - 53 rounds of `EMFILE, left the link unread` in the Mac's log.
-        let previous_live = previous.is_some();
+        let settled = self
+            .settling
+            .lock()
+            .expect("the settling lock")
+            .remove(host)
+            .is_some();
+        let previous_live = previous.is_some() || settled;
         // Which socket each box keeps after a race is what two boxes can disagree on: said here so
         // both logs name the generations.
         if let Some(previous) = &previous {
@@ -476,6 +492,10 @@ impl Inner {
         if let Some(previous) = previous
             && let Ok(old) = previous.stream.lock()
         {
+            // Only the race's loser is told to wait: a like-for-like replacement promises nothing.
+            if preferred && !previous.preferred {
+                say_replaced(&old);
+            }
             let _ = old.shutdown(std::net::Shutdown::Both);
         }
         // A replaced link is a new socket too: what was written on the old one may not have been
@@ -555,11 +575,29 @@ impl Inner {
     /// A link ended. `generation` is the link that ended: one that has since been replaced by a
     /// reconnect says nothing, because the box is not away - it came back.
     fn unlinked(&self, host: &str, generation: u64, why: &str) {
+        self.unlinked_as(host, generation, why, false);
+    }
+
+    /// `replaced` is a link the far box closed as [`REPLACED`]: its preferred link is on the way,
+    /// so the box stays up for [`SETTLE`] and is called away only if that link never comes.
+    fn unlinked_as(&self, host: &str, generation: u64, why: &str, replaced: bool) {
         {
             let mut links = self.links.lock().expect("the links lock");
             match links.get(host) {
                 Some(live) if live.generation == generation => {
                     links.remove(host);
+                    if replaced && !self.stop.load(Ordering::SeqCst) {
+                        eprintln!(
+                            "room: {host} link #{generation} was replaced on the far side; waiting \
+                             for its link"
+                        );
+                        let deadline = self.now().saturating_add(SETTLE.as_millis() as u64);
+                        self.settling
+                            .lock()
+                            .expect("the settling lock")
+                            .insert(host.to_string(), (deadline, why.to_string()));
+                        return;
+                    }
                 }
                 Some(live) => {
                     eprintln!(
@@ -643,6 +681,7 @@ impl Peer {
                 links: Mutex::new(BTreeMap::new()),
                 next_generation: AtomicU64::new(1),
                 dialing: Mutex::new(BTreeSet::new()),
+                settling: Mutex::new(BTreeMap::new()),
                 seats: Mutex::new(Vec::new()),
                 projects: Mutex::new(Vec::new()),
                 sent: Mutex::new(BTreeMap::new()),
@@ -779,6 +818,20 @@ impl Peer {
         self.inner.mesh.lock().expect("the mesh lock").alive(host)
     }
 
+    /// The current link's two ends, this box's then the far box's: two boxes agree on a link when
+    /// each one's pair is the other's reversed.
+    pub fn link_ends(&self, host: &str) -> Option<(SocketAddr, SocketAddr)> {
+        let live = self
+            .inner
+            .links
+            .lock()
+            .expect("the links lock")
+            .get(host)
+            .cloned()?;
+        let stream = live.stream.lock().ok()?;
+        Some((stream.local_addr().ok()?, stream.peer_addr().ok()?))
+    }
+
     /// The link to `host` as it is now, when it is up.
     pub fn link_writer(&self, host: &str) -> Option<LinkWriter> {
         if !self.alive(host) {
@@ -871,6 +924,37 @@ impl Peer {
     pub fn tick_once(&self) -> Vec<PeerEvent> {
         let now = self.inner.now();
         let mut out = Vec::new();
+        // A box whose replacement link never came is away after all.
+        let lapsed: Vec<(String, String)> = {
+            let mut settling = self.inner.settling.lock().expect("the settling lock");
+            let lapsed: Vec<String> = settling
+                .iter()
+                .filter(|(_, (deadline, _))| now >= *deadline)
+                .map(|(host, _)| host.clone())
+                .collect();
+            lapsed
+                .into_iter()
+                .filter_map(|h| settling.remove(&h).map(|(_, why)| (h, why)))
+                .collect()
+        };
+        for (host, why) in lapsed {
+            let linked = self
+                .inner
+                .links
+                .lock()
+                .expect("the links lock")
+                .contains_key(&host);
+            if !linked
+                && let Some(event) = self
+                    .inner
+                    .mesh
+                    .lock()
+                    .expect("the mesh lock")
+                    .down(&host, &why)
+            {
+                out.push(event);
+            }
+        }
         for host in self.up() {
             self.inner.ship(&host, &PeerFrame::Ping { at: now });
             let seats = self.inner.seats.lock().expect("the seats lock").clone();
@@ -1358,8 +1442,8 @@ fn run_link(inner: &Arc<Inner>, stream: TcpStream, how: Dialed) -> std::io::Resu
     let Some(generation) = inner.linked_by(&far, addr, stream, preferred, acks) else {
         return Ok(());
     };
-    let why = read_loop(inner, &mut reader, &far);
-    inner.unlinked(&far, generation, &why);
+    let (why, replaced) = read_loop(inner, &mut reader, &far);
+    inner.unlinked_as(&far, generation, &why, replaced);
     Ok(())
 }
 
@@ -1523,12 +1607,12 @@ fn dial_handshake(
 }
 
 /// Everything after the handshake: the tick, a box's seats, and the messages addressed here.
-fn read_loop(inner: &Arc<Inner>, reader: &mut BufReader<TcpStream>, far: &str) -> String {
+fn read_loop(inner: &Arc<Inner>, reader: &mut BufReader<TcpStream>, far: &str) -> (String, bool) {
     loop {
         let frame = match read_frame(reader) {
             Ok(Some(frame)) => frame,
-            Ok(None) => return format!("{far} closed the link"),
-            Err(e) => return format!("reading from {far} failed ({e})"),
+            Ok(None) => return (format!("{far} closed the link"), false),
+            Err(e) => return (format!("reading from {far} failed ({e})"), false),
         };
         inner
             .mesh
@@ -1605,16 +1689,34 @@ fn read_loop(inner: &Arc<Inner>, reader: &mut BufReader<TcpStream>, far: &str) -
                     mark,
                 });
             }
-            PeerFrame::Bye { why } => return format!("{far} said goodbye: {why}"),
+            PeerFrame::Bye { why } => {
+                let replaced = why == REPLACED;
+                return (format!("{far} said goodbye: {why}"), replaced);
+            }
             PeerFrame::Hello { .. }
             | PeerFrame::Challenge { .. }
             | PeerFrame::Proved { .. }
             | PeerFrame::Ready { .. }
             | PeerFrame::Refused { .. } => {
-                return format!("{far} sent a handshake frame on a link that was up");
+                return (
+                    format!("{far} sent a handshake frame on a link that was up"),
+                    false,
+                );
             }
         }
     }
+}
+
+/// Tell the far side this connection is given up for the preferred one, best effort.
+fn say_replaced(stream: &TcpStream) {
+    let mut line = PeerFrame::Bye {
+        why: REPLACED.to_string(),
+    }
+    .line();
+    line.push('\n');
+    let mut w = stream;
+    let _ = w.write_all(line.as_bytes());
+    let _ = w.flush();
 }
 
 fn write_frame(writer: &mut TcpStream, frame: &PeerFrame) -> std::io::Result<()> {
