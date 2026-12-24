@@ -892,6 +892,13 @@ fn the_sessions_list_shows_a_stopped_session_and_the_live_one() {
 /// A stored session the daemon does not hold, on its folder's own worktree.
 fn stored_session(world: &World, id: &str, title: &str) {
     let store = Store::open(&world.store_path).expect("the store");
+    // Rows are stamped by the millisecond and listed newest first: a row stamped in the world's
+    // own millisecond is not newer than it, and the tie lists the live row first.
+    if let Some(own) = store.session(&world.session).ok().flatten() {
+        while wall_ms() <= own.created_ms {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
     store
         .put_session(&SessionRecord {
             id: id.into(),
@@ -948,6 +955,12 @@ fn waking_a_stored_session_resumes_it_and_exposes_it() {
             .any(|m| m["session_id"] == WOKEN),
         "the woken session answers `/v1/models`: {body}"
     );
+}
+
+fn wall_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
 }
 
 /// A stored session with `/remote-control` on that no daemon holds, under the given title.
