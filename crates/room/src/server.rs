@@ -129,6 +129,9 @@ struct Conn {
     nick: String,
     /// The `Hello` asked for [`Response::MarkMoved`] pushes.
     marks: bool,
+    /// The log's head when this connection joined: everything up to it is the join digest's
+    /// business and a line after it is pushed live - one door, never both.
+    joined_through: u64,
 }
 
 impl Conn {
@@ -177,6 +180,14 @@ impl Conn {
         );
         let _ = self.socket.shutdown(std::net::Shutdown::Both);
     }
+}
+
+/// What a seat missed at the instant it joined, taken under the same chat lock as its
+/// registration: the rows up to [`Conn::joined_through`] and the floor they start at.
+struct JoinDigest {
+    floor: Option<u64>,
+    rows: Vec<chat::Message>,
+    asks: Vec<chat::AskView>,
 }
 
 /// The server's own state, shared by the accept loop, the read loops and the clock.
@@ -315,6 +326,9 @@ struct Inner {
     /// and every match inside the window folded into that one wake with its count. Memory only - a
     /// restart begins no burst.
     bursts: Mutex<BTreeMap<(String, String), Burst>>,
+    /// A test's door onto the join seam: called on the joining thread after its connection is
+    /// registered and its digest taken, before its writer starts.
+    join_seam: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 /// One watch's open wake window: when it started ringing, the `seq` it rang for, and how many
@@ -503,6 +517,7 @@ impl Server {
                 )),
                 meaning: Mutex::new(None),
                 bursts: Mutex::new(BTreeMap::new()),
+                join_seam: Mutex::new(None),
             }),
         };
         if inherited {
@@ -1961,6 +1976,13 @@ impl Server {
         // Zero is a rendezvous channel, which would make every connection a race; one frame is the
         // smallest bound that still means *a queue*.
         self.inner.outbox.store(frames.max(1), Ordering::SeqCst);
+        self
+    }
+
+    /// A test's door onto [`Inner::join_seam`], so a test can say a line at the join seam, after a
+    /// connection is registered and its digest taken.
+    pub fn with_join_seam(&self, seam: impl Fn() + Send + Sync + 'static) -> &Self {
+        *self.inner.join_seam.lock().expect("the join-seam lock") = Some(Arc::new(seam));
         self
     }
 
@@ -3531,10 +3553,35 @@ impl Server {
         }
     }
 
+    /// The digest a joining connection is owed, taken while the chat lock is held so the head and
+    /// the connection are one instant - see [`Server::deliver_pending`].
+    fn join_digest(chat: &Chat, id: &str, session: &str, seat: Seat, now: u64) -> JoinDigest {
+        let seen = chat.seen(id);
+        // An external's reader is the channel it writes to, so where that channel stopped is
+        // its CURSOR - and a window of wall-clock is not a read position: it is what wrote a
+        // dozen old dms to one bridge on every restart. A session's reader is its model, which
+        // has taken nothing until it acks, so a mark it never made falls back to the window.
+        let floor = match (seen, seat) {
+            (Some(seq), _) => Some(seq),
+            (None, Seat::External) => Some(chat.cursor(id)),
+            (None, _) => None,
+        };
+        JoinDigest {
+            floor,
+            rows: chat.missed(
+                session,
+                floor,
+                now.saturating_sub(chat::DIGEST_WINDOW_MS),
+                |_| true,
+            ),
+            asks: chat.asks_of(session),
+        }
+    }
+
     /// Tell a connection what its principal missed, once: what names it verbatim and one digest per
     /// room for the rest. The log is the record, so the per-member backlog is dropped here, and a
     /// member seen before is told only what followed its last mark.
-    fn deliver_pending(&self, conn: &Conn, session: &str) {
+    fn deliver_pending(&self, conn: &Conn, session: &str, digest: Option<JoinDigest>) {
         let id = self.principal_of(session);
         self.inner
             .pending
@@ -3542,31 +3589,16 @@ impl Server {
             .expect("the pending lock")
             .remove(&id);
         // The operator reads the whole log with `read`; a digest is for an agent's context.
-        if conn.seat == Seat::Operator {
+        let Some(JoinDigest {
+            floor,
+            rows,
+            asks: asks_to_me,
+        }) = digest
+        else {
             return;
-        }
-        let now = now_ms();
-        let (floor, head, rows, asks_to_me) = {
-            let chat = self.inner.chat.lock().expect("the chat lock");
-            let seen = chat.seen(&id);
-            // An external's reader is the channel it writes to, so where that channel stopped is
-            // its CURSOR - and a window of wall-clock is not a read position: it is what wrote a
-            // dozen old dms to one bridge on every restart. A session's reader is its model, which
-            // has taken nothing until it acks, so a mark it never made falls back to the window.
-            let floor = match (seen, conn.seat) {
-                (Some(seq), _) => Some(seq),
-                (None, Seat::External) => Some(chat.cursor(&id)),
-                (None, _) => None,
-            };
-            let rows = chat.missed(
-                session,
-                floor,
-                now.saturating_sub(chat::DIGEST_WINDOW_MS),
-                |_| true,
-            );
-            let asks: Vec<chat::AskView> = chat.asks_of(session);
-            (floor, chat.head(), rows, asks)
         };
+        let head = conn.joined_through;
+        let now = now_ms();
         // Visibility reads the rooms, so it runs after the chat lock is released.
         let rows: Vec<chat::Message> = rows
             .into_iter()
@@ -6971,6 +7003,10 @@ impl Server {
         for c in self.conn_list() {
             let name = c.who.session.as_str();
             here.insert(name.to_string());
+            // A line the join digest covers is not pushed live to the same seat as well.
+            if message.seq <= c.joined_through {
+                continue;
+            }
             if name == message.author || !self.visible(name, c.seat, &c.project, message) {
                 continue;
             }
@@ -8034,31 +8070,6 @@ impl Server {
                 // The `Welcome` is the first queued frame and is written only once the connection
                 // is registered below: a client that has read it may say to this name at once.
                 let _ = outbox.try_send(answer.response.clone());
-                let conn = Arc::new(Conn {
-                    who: speaker.clone(),
-                    seat,
-                    project: project.clone(),
-                    outbox,
-                    socket: w,
-                    gone: AtomicBool::new(false),
-                    family,
-                    id: seat_id.clone(),
-                    nick: seat_nick.clone(),
-                    marks: follows_marks,
-                });
-                me.inner
-                    .conns
-                    .lock()
-                    .expect("the connections lock")
-                    .insert(id, Arc::clone(&conn));
-                me.inner.served.fetch_add(1, Ordering::SeqCst);
-                // A connection IS the session's liveness: one just arrived, so it is not gone and
-                // every ask on it stops escalating now.
-                me.inner
-                    .gone_since
-                    .lock()
-                    .expect("the gone-since lock")
-                    .remove(&speaker.session);
                 // A seat's cursor is keyed by its id, and its id is what its `Hello` said: a
                 // reconnect under another label comes back to the cursor it left.
                 if !seat_id.is_empty() {
@@ -8069,7 +8080,9 @@ impl Server {
                         .insert(speaker.session.clone(), seat_id.clone());
                 }
                 let principal = me.principal_of(&speaker.session);
-                {
+                // One chat lock for what the seat missed AND its registration for live pushes: a
+                // line said between the two would be pushed live and told again in the digest.
+                let (conn, digest) = {
                     let mut chat = me.inner.chat.lock().expect("the chat lock");
                     chat.arm(&principal);
                     // A store written before cursors were keyed by the seat holds this bridge's
@@ -8083,7 +8096,38 @@ impl Server {
                     if let Some(parent) = speaker.parent.clone() {
                         chat.learn_driver(&speaker.session, &parent);
                     }
-                }
+                    let joined_through = chat.head();
+                    let digest = (seat != Seat::Operator).then(|| {
+                        Server::join_digest(&chat, &principal, &speaker.session, seat, now_ms())
+                    });
+                    let conn = Arc::new(Conn {
+                        who: speaker.clone(),
+                        seat,
+                        project: project.clone(),
+                        outbox,
+                        socket: w,
+                        gone: AtomicBool::new(false),
+                        family,
+                        id: seat_id.clone(),
+                        nick: seat_nick.clone(),
+                        marks: follows_marks,
+                        joined_through,
+                    });
+                    me.inner
+                        .conns
+                        .lock()
+                        .expect("the connections lock")
+                        .insert(id, Arc::clone(&conn));
+                    (conn, digest)
+                };
+                me.inner.served.fetch_add(1, Ordering::SeqCst);
+                // A connection IS the session's liveness: one just arrived, so it is not gone and
+                // every ask on it stops escalating now.
+                me.inner
+                    .gone_since
+                    .lock()
+                    .expect("the gone-since lock")
+                    .remove(&speaker.session);
                 // What the bound in `principal_refusal` is counted over: the names this room has a
                 // cursor for. A name is added once and never twice, so the count is principals.
                 me.inner
@@ -8098,11 +8142,20 @@ impl Server {
                         .expect("the externals lock")
                         .insert(speaker.session.clone());
                 }
+                if let Some(seam) = me
+                    .inner
+                    .join_seam
+                    .lock()
+                    .expect("the join-seam lock")
+                    .clone()
+                {
+                    seam();
+                }
                 // What was said while this principal had no connection, pushed now that it has
                 // one. After the `Welcome`, and after the connection is registered, so a message
                 // said during the delivery reaches it by one door or the other and not neither.
                 spawn_writer(speaker.session.clone(), their_writer, frames);
-                me.deliver_pending(&conn, &speaker.session);
+                me.deliver_pending(&conn, &speaker.session, digest);
 
                 // The read loop. Every frame is answered, and every event the answer carries
                 // is routed to the connections it is about - including this one, because a claim
@@ -9607,6 +9660,7 @@ mod tests {
             id: String::new(),
             nick: String::new(),
             marks: false,
+            joined_through: 0,
         };
         let bye = |why: &str| Response::Bye { why: why.into() };
         conn.send(bye("one"));

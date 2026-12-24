@@ -15,7 +15,7 @@ use letibot_room::{
 
 mod support;
 
-use support::{wait_socket_gone, wait_until, wait_until_by};
+use support::{PATIENCE, wait_socket_gone, wait_until, wait_until_by};
 
 const A: &str = "aaaaaaaaaaaa";
 const B: &str = "bbbbbbbbbbbb";
@@ -693,6 +693,55 @@ fn a_member_joining_a_busy_room_gets_a_digest_and_its_mention_verbatim() {
         Response::History(h) => assert_eq!(h.rows.len(), 32, "full history on demand"),
         other => panic!("{other:?}"),
     }
+}
+
+/// A line said while a seat is joining reaches it exactly once: pushed live or folded into the
+/// join digest, never both. The seam holds the joining thread after its registration and digest
+/// snapshot - the window that used to say the same line twice.
+#[test]
+fn a_line_said_as_a_seat_joins_is_delivered_once() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let talker = seat(&server, "s-talker", A, Seat::Session);
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let release_rx = Mutex::new(release_rx);
+    server.with_join_seam(move || {
+        let _ = entered_tx.send(());
+        let _ = release_rx
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(30));
+    });
+    let joining = {
+        let server = server.clone();
+        std::thread::spawn(move || seat(&server, "s-new", A, Seat::Session))
+    };
+    entered_rx
+        .recv_timeout(PATIENCE)
+        .expect("the seat to reach the join seam");
+    let said = said(talker.say("while-joining", "", "said across the join"));
+    release_tx.send(()).expect("the seam to release");
+    let fresh = joining.join().expect("the joining seat");
+    let mut got = Vec::new();
+    let deadline = std::time::Instant::now() + PATIENCE;
+    while let Ok((m, _)) = fresh.heard.recv_timeout(Duration::from_millis(500)) {
+        got.push(m);
+        assert!(
+            std::time::Instant::now() < deadline,
+            "still receiving: {got:?}"
+        );
+    }
+    let told = got
+        .iter()
+        .filter(|m| m.text.contains("said across the join"))
+        .count();
+    assert_eq!(told, 1, "the joining seat was told {told} times: {got:?}");
+    assert!(
+        got.iter()
+            .any(|m| m.seq == said.seq && m.kind != Seat::System),
+        "the line was pushed live: {got:?}"
+    );
 }
 
 /// After a coordinator restart the reconnecting member is told a digest of what it missed.
