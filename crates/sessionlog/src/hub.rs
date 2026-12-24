@@ -3377,6 +3377,21 @@ impl Hub {
         self.close_within(CLOSE_SAVE_WAIT);
     }
 
+    /// Drop the sinks the session installed. They hold the session, which holds this hub, so
+    /// a closed hub never drops until they go (`Registry::release`).
+    pub fn release(&self) {
+        let answers = self.lock().answers.take();
+        drop(answers);
+        self.head_sink
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        self.activity_source
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+    }
+
     /// [`Hub::close`] with a sentence for the heads rather than the default goodbye. Said BEFORE the
     /// close, so a head seated a moment later still reads it: a daemon's own start binds the socket
     /// before it opens the session, so the head is there when that open is refused.

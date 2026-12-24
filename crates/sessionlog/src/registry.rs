@@ -2299,6 +2299,50 @@ impl Registry {
         self.lock().entry(session_id).map(|e| e.title.clone())
     }
 
+    /// Drop every session and every source this registry holds. The sources reach back into
+    /// the sessions that hold this registry, so without it a closed registry never drops: for a
+    /// daemon run inside another process, whose teardown has to close its store and sockets.
+    pub fn release(&self) {
+        for id in self.ids() {
+            if let Some(hub) = self.remove(&id) {
+                hub.release();
+            }
+        }
+        fn clear<T>(m: &Mutex<Option<T>>) {
+            m.lock().unwrap_or_else(|e| e.into_inner()).take();
+        }
+        fn clear_map<K, V>(m: &Mutex<std::collections::HashMap<K, V>>) {
+            m.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+        clear_map(&self.runs);
+        clear_map(&self.run_names);
+        clear_map(&self.panes);
+        clear_map(&self.notes);
+        clear_map(&self.skills);
+        clear_map(&self.job_output);
+        clear_map(&self.live_rows);
+        clear_map(&self.usage_poll);
+        clear_map(&self.settings_follow);
+        clear_map(&self.job_list);
+        clear_map(&self.prompts);
+        clear_map(&self.pane_drivers);
+        self.chatting
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        clear(&self.room_chat);
+        clear(&self.broadcast_observer);
+        clear(&self.source);
+        clear(&self.rows);
+        clear(&self.diagnostics);
+        clear(&self.suggester);
+        clear(&self.terminal);
+        clear(&self.github);
+        clear(&self.close_settler);
+        clear(&self.review_floor);
+        clear(&self.secret_kept);
+    }
+
     /// Forget a session: its entry, its run ender, its prompt driver and its notes source, and
     /// close its hub. The hub is closed first, so no reader sees a half-forgotten session.
     pub fn remove(&self, session_id: &str) -> Option<Arc<Hub>> {
