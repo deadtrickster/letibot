@@ -100,6 +100,59 @@ fn enter_jumps_to_a_hit_past_the_loaded_window() {
     );
 }
 
+/// The sweep's US-120: the first ctrl-f Enter landed on `2/4`, not `1/4`. A reader holding the view
+/// selects the first hit as they type and the view stays put - a search must not park a reader
+/// mid-keystroke - so the bar said `1/4` over a screen that showed none of the hits, and `enter
+/// next` went on to the second. The first Enter now shows the hit the bar names; a reader whose
+/// view is already on it (following the stream, moved there while typing) gets `next` as before.
+#[test]
+fn the_first_enter_shows_the_hit_the_bar_already_names() {
+    // The tail is what a fresh head draws; the hits sit near the top, off the window. The reader
+    // has scrolled up, so typing a query leaves the view where it is - a search must not park a
+    // reader mid-keystroke - and the bar names a hit the screen has not shown.
+    let mut a = a_conversation(60, &[(2, "cache key"), (3, "cache key")]);
+    let before = frame(&mut a, 100, 20);
+    assert!(!before.contains("row 2 says"), "the premise: {before}");
+    a.key(Key::WheelUp);
+    assert!(!a.following(), "the premise: the reader holds the view");
+
+    a.key(Key::CtrlF);
+    type_query(&mut a, "cache key");
+    let typed = frame(&mut a, 100, 20);
+    assert!(
+        !typed.contains("row 2 says"),
+        "typing a query parked a following reader:\n{typed}"
+    );
+    let typed_bar = bar(&mut a, 100, 20);
+    assert!(
+        typed_bar.contains("1/2"),
+        "the bar names the first: {typed_bar:?}"
+    );
+
+    // The first Enter: the hit the bar named, not the next one.
+    a.key(Key::Enter);
+    let first = frame(&mut a, 100, 20);
+    assert!(
+        bar(&mut a, 100, 20).contains("1/2"),
+        "the first Enter moved past the hit the bar named"
+    );
+    assert!(
+        first.contains("row 2 says"),
+        "the first Enter did not show the first hit:\n{first}"
+    );
+
+    // And the second Enter is the next one, as it always was.
+    a.key(Key::Enter);
+    assert!(
+        bar(&mut a, 100, 20).contains("2/2"),
+        "the second Enter did not move on"
+    );
+    assert!(
+        frame(&mut a, 100, 20).contains("row 3 says"),
+        "the second hit is not on the screen"
+    );
+}
+
 /// Esc closes the bar and keeps the place: the row the reader jumped to is still the row drawn, and
 /// the bar's row is the hint bar again.
 #[test]

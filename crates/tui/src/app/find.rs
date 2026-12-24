@@ -65,6 +65,12 @@ pub(crate) struct Find {
     pub(crate) hits: Vec<FindHit>,
     /// Which hit the reader is on. `None` before anything matched.
     pub(crate) sel: Option<usize>,
+    /// The hit last put ON THE SCREEN, if any. A reader holding the view selects the first hit as
+    /// they type without the view moving (a search must not park a reader mid-keystroke), so the
+    /// bar said `1/4` while nothing was shown, and Enter - `enter next` - went to the second: the
+    /// 12-24 sweep's first Enter landing on `2/4`. The first Enter now shows the hit the bar already
+    /// names, unless the view is on it already.
+    pub(crate) shown: Option<usize>,
     /// The project's conversations, from the daemon: what the sessions scope draws.
     pub(crate) results: Vec<SearchHit>,
     pub(crate) more: bool,
@@ -202,6 +208,9 @@ impl App {
             return;
         }
         if let Some(hit) = self.find.as_ref().and_then(|f| f.current()).cloned() {
+            if let Some(f) = self.find.as_mut() {
+                f.shown = f.sel;
+            }
             self.find_goto(&hit, false);
         }
     }
@@ -309,8 +318,24 @@ impl App {
         }
     }
 
-    /// Move to the next hit (or the one before), wrapping, and put it on the screen.
+    /// Move to the next hit (or the one before), wrapping, and put it on the screen. The hit the
+    /// bar names but the screen has not shown is shown first - that is the first Enter's answer for
+    /// a reader who was following the stream (see [`Find::shown`]) - unless it is already in the
+    /// window, where Enter means what it always did.
     pub(crate) fn find_next(&mut self, forward: bool) {
+        let unshown = self.find.as_ref().and_then(|f| {
+            (forward && f.shown != f.sel)
+                .then(|| f.sel.and_then(|i| f.hits.get(i)))
+                .flatten()
+                .cloned()
+        });
+        if let Some(hit) = unshown.filter(|hit| !self.hit_in_window(hit)) {
+            if let Some(f) = self.find.as_mut() {
+                f.shown = f.sel;
+            }
+            self.find_goto(&hit, true);
+            return;
+        }
         let Some(f) = self.find.as_mut() else { return };
         if f.hits.is_empty() {
             return;
@@ -322,8 +347,24 @@ impl App {
             None => 0,
         };
         f.sel = Some(at);
+        f.shown = Some(at);
         let hit = f.hits[at].clone();
         self.find_goto(&hit, true);
+    }
+
+    /// Is the hit's row drawn in the window right now, read off the last frame's spans - the same
+    /// test [`App::reveal_row`] makes before it moves a view.
+    fn hit_in_window(&self, hit: &FindHit) -> bool {
+        let At::Held(i) = hit.at else {
+            return false;
+        };
+        let Some(id) = self.items.get(i).map(|it| it.item_id.as_str()) else {
+            return false;
+        };
+        self.view_room > 0
+            && self.span_for(id).is_some_and(|sp| {
+                sp.at + sp.lines > self.view_top && sp.at < self.view_top + self.view_room
+            })
     }
 
     /// Put one hit on the screen: scroll to its row, open the fold that hid it, and let the frame
@@ -444,6 +485,8 @@ impl App {
             Key::Char(c) => {
                 if let Some(f) = self.find.as_mut() {
                     f.query.push(*c);
+                    // A new question: what was shown answered the old one.
+                    f.shown = None;
                 }
                 self.find_recompute();
                 ControlFlow::Break(None)
@@ -451,6 +494,7 @@ impl App {
             Key::Paste(text) => {
                 if let Some(f) = self.find.as_mut() {
                     f.query.push_str(text);
+                    f.shown = None;
                 }
                 self.find_recompute();
                 ControlFlow::Break(None)
@@ -458,6 +502,7 @@ impl App {
             Key::Backspace => {
                 if let Some(f) = self.find.as_mut() {
                     f.query.pop();
+                    f.shown = None;
                 }
                 self.find_recompute();
                 ControlFlow::Break(None)

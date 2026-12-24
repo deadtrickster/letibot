@@ -3866,7 +3866,7 @@ fn a_hold_with_nothing_below_draws_no_band_under_it() {
         .position(|l| l.contains("holding your place"))
         .unwrap_or_else(|| panic!("the reader is holding a place: {screen:#?}"));
     assert!(
-        screen[banner].contains("0 line(s) below"),
+        screen[banner].contains("holding your place · at the bottom ·"),
         "the premise - nothing is below this hold: {}",
         screen[banner]
     );
@@ -4064,7 +4064,7 @@ fn a_held_view_draws_its_last_row_on_the_row_above_the_banner() {
         .position(|l| l.contains("holding your place"))
         .unwrap_or_else(|| panic!("the reader is holding a place: {screen:#?}"));
     assert!(
-        screen[banner].contains("0 line(s) below"),
+        screen[banner].contains("holding your place · at the bottom ·"),
         "the premise - nothing is below this hold: {}",
         screen[banner]
     );

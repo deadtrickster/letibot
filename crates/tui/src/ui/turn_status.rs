@@ -206,10 +206,16 @@ impl App {
         let Some(behind) = self.held_behind() else {
             return rest;
         };
-        let mut line = Line::new(vec![Span::role(
-            format!("holding your place · {behind} line(s) below · ↓ or esc follows again"),
-            Role::Pending,
-        )]);
+        // A hold with nothing below it is still the reader's - the whole conversation fits, or
+        // a find put the last row on the screen - and the next row to arrive will wait behind it.
+        // Said that way, and no longer than the count it replaces: `0 line(s) below` read as a
+        // banner about nothing (the sweep's tui-28), and a longer banner pushed the status row's
+        // other facts off the line.
+        let said = match behind {
+            0 => "holding your place · at the bottom · ↓ or esc follows again".to_string(),
+            n => format!("holding your place · {n} line(s) below · ↓ or esc follows again"),
+        };
+        let mut line = Line::new(vec![Span::role(said, Role::Pending)]);
         if rest.width() > 0 {
             line.spans.push(Span::role(" · ", Role::Faint));
             line.spans.extend(rest.spans);
