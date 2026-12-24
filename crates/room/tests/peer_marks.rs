@@ -102,6 +102,13 @@ impl Wire {
         }
     }
 
+    /// A wire whose every send fails until `repair`.
+    fn failing(signature: &str) -> Wire {
+        let w = Wire::new(signature);
+        w.fail_sends(-1);
+        w
+    }
+
     fn fail_sends(&self, n: i64) {
         self.fail_sends.store(n, Ordering::SeqCst);
     }
@@ -421,10 +428,9 @@ fn a_mark_on_a_crossed_line_reaches_the_other_box_both_ways() {
 #[test]
 fn a_mark_made_while_the_box_is_away_goes_after_its_line() {
     let lan = Lan::new();
-    let a = open("held-a", "lab2x1", &lan, Wire::new("lan"));
-    let b = open("held-b", "mac1", &lan, Wire::new("lan"));
-    a.wire.fail_sends(-1);
-    b.wire.fail_sends(-1);
+    // Both beacons fail from the first send: a beacon out before the failure would link the boxes.
+    let a = open("held-a", "lab2x1", &lan, Wire::failing("lan"));
+    let b = open("held-b", "mac1", &lan, Wire::failing("lan"));
     publish_seat(&b.peer, "mac1", "s-b1");
     let target = seat(&b.server, "s-b1");
     wait_until("the beacons to fail", || {

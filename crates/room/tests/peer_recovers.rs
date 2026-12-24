@@ -113,6 +113,13 @@ impl Wire {
         }
     }
 
+    /// A wire whose every send fails until `repair`.
+    fn failing(signature: &str) -> Wire {
+        let w = Wire::new(signature);
+        w.fail_sends(-1);
+        w
+    }
+
     fn fail_sends(&self, n: i64) {
         self.fail_sends.store(n, Ordering::SeqCst);
     }
@@ -503,11 +510,9 @@ fn a_box_restarted_on_a_new_port_replaces_the_old_link_without_the_other_restart
 #[test]
 fn held_lines_go_as_soon_as_the_link_is_back() {
     let lan = Lan::new();
-    let a = open("held-a", "lab2x1", &lan, Wire::new("lan"));
-    let b = open("held-b", "mac1", &lan, Wire::new("lan"));
-    // Both beacons fail: no beacon reaches either box, so no link can be made.
-    a.wire.fail_sends(-1);
-    b.wire.fail_sends(-1);
+    // Both beacons fail from the first send: a beacon out before the failure would link the boxes.
+    let a = open("held-a", "lab2x1", &lan, Wire::failing("lan"));
+    let b = open("held-b", "mac1", &lan, Wire::failing("lan"));
     publish_seat(&b.peer, "mac1", "s-b1");
     let target = seat(&b.server, "s-b1");
     wait_until("the beacons to fail", || {
