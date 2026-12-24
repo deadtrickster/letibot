@@ -2943,11 +2943,11 @@ impl Config {
         late_notes: Option<&str>,
     ) -> String {
         let mut late: Vec<String> = Vec::new();
-        if let Some(seat) = seat_working(seat) {
-            late.push(seat);
-        }
         if let Some(proposals) = seat_proposals(seat) {
             late.push(proposals);
+        }
+        if let Some(seat) = seat_working(seat) {
+            late.push(seat);
         }
         if let Some(notes) = shared_notes.filter(|n| !n.trim().is_empty()) {
             late.push(notes.to_string());
@@ -2959,10 +2959,10 @@ impl Config {
     }
 
     /// The composition in its two stability tiers (R602): the head is the build's one fixed base
-    /// prompt, and every per-project, per-session, per-seat or per-box line - operator prompt
-    /// overrides, the role overlay, standing notes and skill index, the role's own paragraph, the
-    /// fabric block, view, scratch, workspace, notes listing and the tool policy facts - rides in
-    /// the late tier after the head's tool schemas.
+    /// prompt, and every per-project, per-session, per-seat or per-box line rides in the late tier
+    /// after the head's tool schemas. The late tier is ordered by how many sessions share a part:
+    /// seat- and box-stable text, then the project's, then the few-valued boundary paragraph, then
+    /// the per-session scratch, room handle and workspace lines, so a prefix cache serves the most.
     fn tiered_system(
         &self,
         seat: &SeatFacts,
@@ -2973,6 +2973,12 @@ impl Config {
         let name = self.prompt_model_name();
         let head = head_system();
         let mut late: Vec<String> = Vec::new();
+        if let Some(proposals) = seat_proposals(seat) {
+            late.push(proposals);
+        }
+        if let Some(seat) = seat_working(seat) {
+            late.push(seat);
+        }
         if let Some(overrides) = self.prompts.overrides_text(&name) {
             late.push(overrides);
         }
@@ -2981,11 +2987,10 @@ impl Config {
         {
             late.push(profile.overlay.trim().to_string());
         }
-        if let Some(seat) = seat_working(seat) {
-            late.push(seat);
-        }
-        if let Some(proposals) = seat_proposals(seat) {
-            late.push(proposals);
+        if let Some(tools) = &overlay.tool_notes
+            && !tools.trim().is_empty()
+        {
+            late.push(tools.trim().to_string());
         }
         if let Some(notes) = shared_notes.filter(|n| !n.trim().is_empty()) {
             late.push(notes.to_string());
@@ -2993,14 +2998,22 @@ impl Config {
         if let Some(own) = &overlay.own {
             late.push(own.trim_start_matches('\n').to_string());
         }
+        if let Some(notes) = late_notes.filter(|n| !n.trim().is_empty()) {
+            late.push(notes.to_string());
+        }
         if let Some(fabric) = &overlay.fabric {
             late.push(fabric.render(seat.fabric_reach()));
         }
+        // Few values (unconfined, or one sandbox shape): after everything shared, before the
+        // per-session lines.
         if let Some(view) = self.prompts.section(&name, "view", seat) {
             late.push(view);
         }
         if let Some(scratch) = self.prompts.section(&name, "scratch", seat) {
             late.push(scratch);
+        }
+        if let Some(own_late) = &overlay.own_late {
+            late.push(own_late.trim_start_matches('\n').to_string());
         }
         if !self.workspace.as_os_str().is_empty() {
             // The tree the TOOLS read, where they run: a session placed elsewhere is told the path that
@@ -3019,17 +3032,6 @@ impl Config {
                     self.workspace.display()
                 ),
             });
-        }
-        if let Some(notes) = late_notes.filter(|n| !n.trim().is_empty()) {
-            late.push(notes.to_string());
-        }
-        if let Some(own_late) = &overlay.own_late {
-            late.push(own_late.trim_start_matches('\n').to_string());
-        }
-        if let Some(tools) = &overlay.tool_notes
-            && !tools.trim().is_empty()
-        {
-            late.push(tools.trim().to_string());
         }
         (head, late.join("\n\n"))
     }

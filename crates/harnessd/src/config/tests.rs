@@ -2736,3 +2736,121 @@ fn the_proposal_guidance_reaches_root_sessions_only_in_letichats_words() {
             .contains(PROPOSAL_GUIDANCE)
     );
 }
+
+/// One session's system bytes as a door is sent them: the head, the late mark, the late tier.
+fn sent_system(id: &str, workspace: &str, scratch: &str, view: String) -> (String, String) {
+    let mut cfg = Config::for_this_box(workspace);
+    cfg.session_id = id.into();
+    let mut facts = seat();
+    facts.scratch = Some(scratch.into());
+    facts.view = Some(view);
+    let overlay = SeatOverlay {
+        tool_notes: Some(
+            [
+                letibot_tools::builtins::bash::head_context(
+                    &letibot_tools::builtins::bash::ForegroundPolicy::default(),
+                    &letibot_tools::exec::memory::MemoryPolicy::default(),
+                ),
+                letibot_tools::builtins::room::head_context(true),
+            ]
+            .join("\n\n"),
+        ),
+        ..SeatOverlay::default()
+    };
+    let index = format!(
+        "## Standing instructions\n\n### AGENTS.md\n\n{}",
+        "Run the crate's tests before committing a change to it. ".repeat(20)
+    );
+    let listing = format!(
+        "## Notes\n\n{}",
+        (0..12)
+            .map(|i| format!("- `note-{i}.md` - a finding about subsystem {i}\n"))
+            .collect::<String>()
+    );
+    cfg.compose_for_seat_tiers(&facts, &overlay, Some(&index), Some(&listing));
+    let sent = format!(
+        "{}{}{}",
+        cfg.system,
+        letibot_transcript::LATE_SYSTEM_MARK,
+        cfg.system_late
+    );
+    (sent, cfg.system_late)
+}
+
+fn common_prefix_len(a: &str, b: &str) -> usize {
+    a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count()
+}
+
+/// Two sessions with different scratch paths, ids, workspaces and boundary modes share every
+/// byte up to the boundary paragraph: the seat, tool and project text all comes first.
+#[test]
+fn sessions_differing_in_boundary_and_scratch_share_the_prefix_up_to_the_boundary() {
+    let unconfined = crate::harness::open::whole_host_brief();
+    let (a, late_a) = sent_system(
+        "s-order-a",
+        "/work/a",
+        "/run/user/1000/letibot/scratch-a",
+        unconfined.clone(),
+    );
+    let (b, _) = sent_system(
+        "s-order-b",
+        "/work/b",
+        "/run/user/1000/letibot/scratch-b",
+        view_brief_for("/work/b"),
+    );
+    let (c, _) = sent_system(
+        "s-order-c",
+        "/work/c",
+        "/run/user/1000/letibot/scratch-c",
+        unconfined.clone(),
+    );
+    let modes = common_prefix_len(&a, &b);
+    let scratch = common_prefix_len(&a, &c);
+    let head = a.len() - late_a.len();
+    println!(
+        "head+mark={head} late={} shared(boundary modes differ)={modes} \
+         shared(same mode, scratch differs)={scratch}",
+        late_a.len()
+    );
+    let view_at = a.find(&unconfined).expect("the boundary paragraph");
+    assert_eq!(
+        modes, view_at,
+        "two boundary modes diverge exactly at the boundary paragraph"
+    );
+    let scratch_at = a
+        .find("Your scratch directory is `")
+        .expect("the scratch section");
+    assert!(
+        scratch > scratch_at && scratch < a.find("Session `s-order-a`").unwrap(),
+        "one boundary mode diverges inside the scratch line, the first per-session byte"
+    );
+    for (what, part) in [
+        ("proposals", PROPOSAL_GUIDANCE),
+        ("bash policy", "Bash in this session:"),
+        ("room", "Room in this session:"),
+        ("instruction index", "### AGENTS.md"),
+        ("notes listing", "`note-11.md`"),
+    ] {
+        let at = a
+            .find(part)
+            .unwrap_or_else(|| panic!("{what} is in the prompt"));
+        assert!(
+            at + part.len() <= modes,
+            "{what} ({at}) lies wholly inside the prefix shared across boundary modes ({modes})"
+        );
+    }
+    for per_session in ["/work/a", "scratch-a", "s-order-a"] {
+        assert!(
+            a.find(per_session).unwrap() >= scratch_at,
+            "`{per_session}` appears only after the boundary paragraph"
+        );
+    }
+    // The late tier shared across boundary modes, not counting the head: the tool policy and the
+    // notes listing used to sit after the boundary paragraph and now sit before it.
+    assert!(
+        modes - head > late_a.len() / 2,
+        "most of the late tier ({}) is shared across boundary modes, not {}",
+        late_a.len(),
+        modes - head
+    );
+}
