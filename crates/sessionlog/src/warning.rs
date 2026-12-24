@@ -411,6 +411,10 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // row at all, so these rows are only what a head reads when one arrives outside a ladder. The
     // fourth, `provider_quota`, is a failure - no wait lifts a spent account.
     ("provider_rate_limit", Class::Routine, Action::Nothing),
+    // The claude engine's own: its usage limit is the provider's in other words, and the next
+    // prompt resumes a process the reaper closed.
+    ("claude_limit", Class::Routine, Action::Nothing),
+    ("claude_reaped", Class::Routine, Action::Nothing),
     ("provider_timeout", Class::Routine, Action::Nothing),
     ("provider_stall", Class::Routine, Action::Nothing),
     // The ladder is out and the session moved to the first name in `[fallback]` that answers: a
@@ -1096,6 +1100,9 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // The prompt this box rebuilt diverged from what the server was sent - the code's own comment
     // calls it *our defect*. A check that did not run found nothing and is no defect: see
     // `prefix_check_skipped` in the routine half.
+    // A Claude Code subagent's row that did not reach its child session: the rows are still in
+    // Claude Code's own subagent file.
+    ("claude_child_unstored", Class::Failure, Action::Developer),
     ("prefix_divergence", Class::Failure, Action::Developer),
     // The token chain does not agree with the ledger, or rows are missing from the
     // store's coverage, or a row a round reports was never announced to the head.
@@ -2275,12 +2282,12 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_144_routine_18_refused_and_136_failures() {
+    fn the_table_is_146_routine_18_refused_and_137_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 298, "the table's size");
-        // 144: housekeeping, a command's own answer, and a hiccup already being handled. The newest
-        // are `self_door_waiting`, `self_door_back`, `provider_answered` and `provider_back` (a
+        assert_eq!(TABLE.len(), 301, "the table's size");
+        // 146: housekeeping, a command's own answer, and a hiccup already being handled. The newest
+        // are the claude engine's `claude_limit` and `claude_reaped`; before them `self_door_waiting`, `self_door_back`, `provider_answered` and `provider_back` (a
         // self-hosted door that is down, the lift when it answers, the lift of any provider trouble
         // that answered, and the offer to `/retry` after the window ran out); before
         // them `daemon_updated` (the daemon re-executed onto a new build) and R738's
@@ -2306,10 +2313,10 @@ mod the_register_census {
         // a longer deadline),
         // `reseat_prompts_kept` (R442: the prompt came back), `endpoint_wait`, `mode_restored` and
         // `breaker_reopened`.
-        assert_eq!(count(Class::Routine), 144, "the limits are routine");
+        assert_eq!(count(Class::Routine), 146, "the limits are routine");
         assert_eq!(count(Class::Refused), 18, "the eighteen in READER_INPUT");
-        // 136, and 144 + 18 + 136 is the 298 above: every row sits in exactly one register.
-        // The newest failure is `self_door_down` - a self-hosted door that stayed down for the
+        // 137, and 146 + 18 + 137 is the 301 above: every row sits in exactly one register.
+        // The newest failure is `claude_child_unstored`; before it `self_door_down` - a self-hosted door that stayed down for the
         // whole restart window, so the turn ended and the session keeps watching; before it R708's
         // `config_fallback` - a `leticode.toml` that will not parse,
         // with the last clean copy standing in, so the settings in force are not the file's; before
@@ -2321,7 +2328,7 @@ mod the_register_census {
         // restart comes back on its parent's; before that R442's `reseat_prompts_nowhere` - a
         // prompt typed during a re-seat that failed, on a session whose log is closed, with
         // nowhere to go back to.
-        assert_eq!(count(Class::Failure), 136);
+        assert_eq!(count(Class::Failure), 137);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);

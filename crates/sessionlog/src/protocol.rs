@@ -165,6 +165,9 @@ pub const DAEMON_COMMANDS_KEY: &str = "daemon.commands";
 /// The `model` row's key, and the code the registry publishes when that row MOVES: the rows
 /// answer a request, so a head that did not make the switch would otherwise keep the old name.
 pub const MODEL_KEY: &str = "model";
+/// The permission mode of the engine that runs the turns, when that is not letibot's own: what a
+/// card the engine raises is decided under. Absent for a letibot-engine session.
+pub const ENGINE_MODE_KEY: &str = "engine.mode";
 pub const MODEL_SET: &str = "model_set";
 
 /// Which providers this box holds a key for, so a model picker greens only rows that can be

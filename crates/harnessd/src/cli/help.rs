@@ -405,6 +405,18 @@ pub(super) const FLAGS: &[Flag] = &[
         None,
     ),
     flag(
+        &["--claude-room-name"],
+        Some("NAME"),
+        "room name of a claude process's seat; default unique",
+        None,
+    ),
+    flag(
+        &["--claude-no-room-wait"],
+        None,
+        "no room wake for claude-engine sessions",
+        None,
+    ),
+    flag(
         &["--claude-arg"],
         Some("ARG"),
         "one argument passed through to every `claude -p`",
