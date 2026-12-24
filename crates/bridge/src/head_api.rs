@@ -3049,14 +3049,24 @@ fn start_background(server: &Arc<Server>) {
 fn notify_loop(notifier: Notifier, rx: Receiver<Value>) {
     for body in rx {
         if let Err(why) = notifier.post(&body) {
-            let kind = body.get("type").and_then(Value::as_str).unwrap_or("notice");
-            let id = body
-                .get("decision_id")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            eprintln!("letibot-mcp head-api: notify {kind} {id} failed: {why}");
+            eprintln!("{}", notify_failure_line(&body, &why));
         }
     }
+}
+
+/// The journal line for a notification LibreChat refused. It names the token label, because an
+/// unmapped label is fixed by mapping that label and nothing else says which one it was.
+fn notify_failure_line(body: &Value, why: &str) -> String {
+    let kind = body.get("type").and_then(Value::as_str).unwrap_or("notice");
+    let id = body
+        .get("decision_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let label = body
+        .get("label")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    format!("letibot-mcp head-api: notify {kind} {id} for label `{label}` failed: {why}")
 }
 
 /// Keeps one watch head on every exposed session, and takes it off when exposure ends.
@@ -10984,6 +10994,22 @@ mod tests {
             }
         });
         (format!("http://127.0.0.1:{port}/api/letibot/notify"), hits)
+    }
+
+    #[test]
+    fn a_refused_notification_names_its_label_and_never_the_body() {
+        let body = json!({
+            "type": "card",
+            "label": "phone",
+            "decision_id": "seat-ask:lab2x1/cc-1:ab",
+            "markdown": "the question",
+        });
+        let line = notify_failure_line(&body, "HTTP 404: no user");
+        assert_eq!(
+            line,
+            "letibot-mcp head-api: notify card seat-ask:lab2x1/cc-1:ab for label `phone` failed: HTTP 404: no user"
+        );
+        assert!(!line.contains("the question"), "{line}");
     }
 
     #[test]
