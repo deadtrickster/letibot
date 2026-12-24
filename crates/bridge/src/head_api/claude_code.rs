@@ -458,11 +458,79 @@ fn events_route(stream: &mut TcpStream, path: &Path, id: &str, path_and_query: &
     }
 }
 
-/// Session ids an interactive Claude Code holds right now on this box: a process of this uid whose
-/// environment names the id and that descends from a `claude` process. Claude Code sets
-/// `CLAUDE_CODE_SESSION_ID` for its children, not itself; the ancestor test drops orphans.
+/// Session ids a Claude Code process holds right now on this box. Claude Code's own registry
+/// (`claude agents --json --all`) answers first; the environment scan catches a build without it:
+/// a process of this uid whose `CLAUDE_CODE_SESSION_ID` names the id and that descends from `claude`.
 pub fn live_sessions() -> HashSet<String> {
-    live_in(Path::new("/proc"))
+    let proc_root = Path::new("/proc");
+    let mut live = live_in(proc_root);
+    if let Some(agents) = claude_agents() {
+        live.extend(live_from_agents(&agents, |pid| {
+            proc_root.join(pid.to_string()).exists()
+        }));
+    }
+    live
+}
+
+const AGENTS_PATIENCE: Duration = Duration::from_secs(5);
+
+/// `claude agents --json --all`, or `None` when there is no `claude` here or it does not answer.
+fn claude_agents() -> Option<Value> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("claude")
+        .args(["agents", "--json", "--all"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() < AGENTS_PATIENCE => {
+                std::thread::sleep(Duration::from_millis(20))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let mut out = String::new();
+    child.stdout.take()?.read_to_string(&mut out).ok()?;
+    serde_json::from_str(&out).ok()
+}
+
+/// Which registry rows hold their session: an interactive one whose process is alive, and a
+/// background one in any state but a finished one. Unknown states count as live, the safe side
+/// for a writer that must never run a second process on a held session.
+pub(crate) fn live_from_agents(agents: &Value, alive: impl Fn(u32) -> bool) -> HashSet<String> {
+    const DONE: &[&str] = &[
+        "stopped",
+        "completed",
+        "done",
+        "failed",
+        "killed",
+        "finished",
+    ];
+    let mut out = HashSet::new();
+    for row in agents.as_array().into_iter().flatten() {
+        let Some(id) = row["sessionId"].as_str().filter(|id| is_session_id(id)) else {
+            continue;
+        };
+        let held = match row["pid"].as_u64() {
+            Some(pid) => u32::try_from(pid).is_ok_and(&alive),
+            None => row["state"]
+                .as_str()
+                .is_some_and(|state| !DONE.contains(&state)),
+        };
+        if held {
+            out.insert(id.to_string());
+        }
+    }
+    out
 }
 
 fn live_in(proc_root: &Path) -> HashSet<String> {

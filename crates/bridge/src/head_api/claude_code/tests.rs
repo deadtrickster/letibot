@@ -232,3 +232,21 @@ fn scrub_replaces_credentials_and_keeps_the_rest() {
     let json = serde_json::to_string(&json!({ "t": said })).unwrap();
     assert!(serde_json::from_str::<Value>(&scrub(&json)).is_ok());
 }
+
+#[test]
+fn the_registry_counts_a_live_process_and_unfinished_background_work() {
+    let other = "99999999-0000-0000-0000-000000000000";
+    let gone = "88888888-0000-0000-0000-000000000000";
+    let bg = "77777777-0000-0000-0000-000000000000";
+    let agents = json!([
+        {"pid": 10, "kind": "interactive", "sessionId": ID, "status": "busy"},
+        {"pid": 11, "kind": "interactive", "sessionId": gone, "status": "idle"},
+        {"kind": "background", "sessionId": other, "state": "stopped"},
+        {"kind": "background", "sessionId": bg, "state": "running"},
+        {"pid": 12, "kind": "interactive", "sessionId": "../x"},
+    ]);
+    let live = live_from_agents(&agents, |pid| pid == 10 || pid == 12);
+    let want: HashSet<String> = [ID.to_string(), bg.to_string()].into();
+    assert_eq!(live, want);
+    assert!(live_from_agents(&json!({"not": "a list"}), |_| true).is_empty());
+}
