@@ -146,7 +146,8 @@ fn the_resume_door_is_told_who_holds_a_session_by_the_rule_the_open_refuses_by()
             "elsewhere/1/1",
             std::process::id(),
             &crate::mergequeue::lease::this_daemon().host,
-            1_000,
+            // Made now: a claim this pid made before a re-exec started this image is takeable.
+            letibot_sessionlog::registry::now_ms(),
             0,
         )
         .expect("the claim writes");
