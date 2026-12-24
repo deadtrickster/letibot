@@ -408,14 +408,15 @@ impl Daemon {
                         if ran > 0 {
                             log_info!("  todo check -> {ran} session(s)");
                         }
-                        // And the doors' caches: a session waiting past its door's TTL is held open
-                        // only while the door's own numbers say a keep costs less than the re-prefill
-                        // it replaces. No turn, no model answer, nothing on the plan.
+                        // And the doors' caches: a session waiting past its door's TTL is held open while
+                        // the door's own numbers say a keep costs less than the re-prefill it replaces,
+                        // and folded while the prefix is still cached where they do not. The keep is no
+                        // turn; the fold is a compaction and says so on the hub.
                         let pass = std::time::Instant::now();
                         let kept = sessions.keep_warms_due();
-                        crate::instruments::worker_pass("keep-warm", pass, kept);
+                        crate::instruments::worker_pass("cache", pass, kept);
                         if kept > 0 {
-                            log_info!("  keep warm -> {kept} session(s)");
+                            log_info!("  cache -> {kept} session(s) kept warm or folded");
                         }
                         // And the room's held lines: a passing note nothing rang for is said as one
                         // digest turn once the quiet window passes, so nothing waits for ever on a

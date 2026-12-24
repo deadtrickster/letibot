@@ -3,6 +3,7 @@
 //! a warm-up and never as a turn; a cloud door is left alone.
 
 use super::*;
+use crate::harness::warm::CacheGap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -420,11 +421,11 @@ fn a_wait_past_the_ttl_holds_the_door_open_with_the_same_request() {
         .expect("the first turn");
     assert_eq!(rec.bodies().len(), 1, "the turn, and nothing else");
     // No wake at a known instant: there is no gap to hold a cache across.
-    assert_eq!(h.keep_warm_check(), None);
+    assert_eq!(h.keep_warm_check(), CacheGap::Nothing);
     h.nag_next = Some(Duration::from_secs(6 * 60));
     assert_eq!(
         h.keep_warm_check(),
-        Some(Duration::from_secs(270)),
+        CacheGap::Hold(Duration::from_secs(270)),
         "a six-minute wait on a five-minute TTL is one keep, sent 90% into the TTL",
     );
     let items = h.session.items.len();
@@ -458,7 +459,7 @@ fn a_wait_past_the_ttl_holds_the_door_open_with_the_same_request() {
 
 /// The same door and the same wait, priced by the record's own arithmetic: at a tenth of the
 /// uncached rate, fifty-five minutes of keeps cost more than the one refill they would replace, so
-/// the cache is left to lapse and the wake pays it.
+/// the cache is not held. That answer is not silence - it names the gap the fold below is for.
 #[test]
 fn a_wait_too_long_for_the_doors_rates_is_left_to_lapse() {
     let dir = Scratch::new("keep-warm-costly");
@@ -474,12 +475,93 @@ fn a_wait_too_long_for_the_doors_rates_is_left_to_lapse() {
     h.submit_operator("remember the prefix")
         .expect("the first turn");
     h.nag_next = Some(Duration::from_secs(55 * 60));
-    assert_eq!(h.keep_warm_check(), None);
-    assert!(
-        !h.keep_warm_now() || rec.bodies().len() == 1,
-        "the send is refused by the check, and the pass never reaches it"
+    assert_eq!(
+        h.keep_warm_check(),
+        CacheGap::LeftToLapse {
+            ttl: Duration::from_secs(300),
+            wake_in: Duration::from_secs(55 * 60),
+        },
     );
-    assert_eq!(rec.bodies().len(), 1, "no keep-warm request went out");
+    assert_eq!(rec.bodies().len(), 1, "the pass sends no keep for this gap");
+}
+
+/// And that is the gap the fold is for. With the conversation over the bound it is folded NOW, while
+/// the door still holds the prefix, so the wake reads a record instead of the whole conversation cold.
+/// It is the ordinary fold (`/compact`'s), reported as every fold is, and the hub says why it ran.
+/// Under the bound nothing happens: the wake's cold read is then the smaller of the two costs.
+#[test]
+fn a_gap_the_keeps_cannot_pay_for_is_folded_while_the_prefix_is_cached() {
+    let dir = Scratch::new("cold-wake-fold");
+    let (port, rec) = door(false);
+    let file = held_door(
+        &dir.0,
+        port,
+        "cache_ttl_s = 300\ncached_price_per_mille = 100\n",
+    );
+    let mut cfg = config(&dir, "fold", &file);
+    cfg.provider = Some(on("held", "held-model"));
+    // The fixture stands automatic compaction down for the warm-up tests; the fold is its door.
+    // And the window is the one the door would report on `/models`, which this fixture never asks.
+    cfg.auto_compact = true;
+    cfg.context_window = Some(262_144);
+    let mut h = open(&cfg);
+    h.submit_operator("remember the prefix")
+        .expect("the first turn");
+    let (ttl, wake) = (Duration::from_secs(300), Duration::from_secs(55 * 60));
+    let transcript = h.transcript_id().to_string();
+    // The door's own premises, each one a refusal if false.
+    assert!(h.cfg.auto_compact, "automatic compaction is on");
+    assert!(
+        h.cfg.planning_window().is_some(),
+        "a window is known to plan a fold inside"
+    );
+    assert!(h.measure_resident().tokens >= 1, "something is resident");
+    assert!(
+        !h.cold_wake_fold(300_000, ttl, wake),
+        "under the bound the transcript is left alone"
+    );
+    assert_eq!(rec.bodies().len(), 1);
+    assert_eq!(h.transcript_id(), transcript);
+
+    assert!(
+        h.cold_wake_fold(1, ttl, wake),
+        "over the bound the fold runs"
+    );
+    assert_ne!(
+        h.transcript_id(),
+        transcript,
+        "a fold is a fork onto a transcript of its own"
+    );
+    let said = |code: &str| {
+        h.hub
+            .retained()
+            .iter()
+            .filter_map(|e| match &e.event {
+                SessionEvent::Warning {
+                    code: c, detail, ..
+                } if c == code => Some(detail.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let announced = said("compacting");
+    assert!(
+        announced.iter().any(|d| d.contains("cold prefill")),
+        "the announcement says why: {announced:?}"
+    );
+    assert!(
+        !said("compacted").is_empty(),
+        "and the fold is reported as every fold is"
+    );
+    assert!(
+        rec.bodies().len() >= 2,
+        "the door that holds the prefix was asked for the record"
+    );
+    assert_ne!(
+        rec.bodies()[1]["max_tokens"],
+        1,
+        "the ask is the summary, not a keep"
+    );
 }
 
 /// `keep_warm = false` on the door ends it whatever the numbers say, and a door with no
@@ -499,7 +581,7 @@ fn a_door_the_operator_said_no_to_holds_nothing_open() {
     h.submit_operator("remember the prefix")
         .expect("the first turn");
     h.nag_next = Some(Duration::from_secs(6 * 60));
-    assert_eq!(h.keep_warm_check(), None);
+    assert_eq!(h.keep_warm_check(), CacheGap::Nothing);
     assert_eq!(rec.bodies().len(), 1);
 
     // And the same door with no TTL written: silence is kept as silence.
@@ -512,6 +594,6 @@ fn a_door_the_operator_said_no_to_holds_nothing_open() {
     h.submit_operator("remember the prefix")
         .expect("the first turn");
     h.nag_next = Some(Duration::from_secs(6 * 60));
-    assert_eq!(h.keep_warm_check(), None);
+    assert_eq!(h.keep_warm_check(), CacheGap::Nothing);
     assert_eq!(rec.bodies().len(), 1);
 }

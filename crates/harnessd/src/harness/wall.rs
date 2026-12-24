@@ -755,10 +755,8 @@ impl Harness {
         let Some(fold) = self.cfg.wall.fold_for(refused, &self.session.transcript_id) else {
             return false;
         };
-        // Shown in the operator's units, decided in the ledger's: `should_compact` is the decision and the line
-        // prints the count it was made on, in the window's own units. `Config::scale` and not `ledger_scale`, or a
-        // converted count would print beside a unit it had just named as the provider's.
-        let scale = self.cfg.scale();
+        // Shown in the operator's units, decided in the ledger's: the line prints the count the
+        // decision was made on, in the window's own units.
         let (w, h) = self.cfg.shown_wall();
         let r = now.tokens;
         let unit = self.token_unit();
@@ -804,56 +802,7 @@ impl Harness {
         let (started, compacted) = (Instant::now(), self.compact_with(fold));
         let ok = compacted.is_ok();
         match compacted {
-            Ok(report) => {
-                // The new base measured in its own right: the fork re-bases the anchor
-                // (`roll_resident`), so the wall's next judgement is on that roll and not on the
-                // old history's ratio. The screen's sentence carries the after-count.
-                self.measure_resident();
-                // An estimate is said as one, with `≈`, until the next round measures it. The report must not print
-                // the base's estimate as the measured count it was folded from, and the guard
-                // below must not JUDGE that estimate.
-                let estimated = self.cfg.wall.awaiting_on(&self.session.transcript_id)
-                    || self.cfg.carried_note().is_some();
-                let scales = crate::sessions::Scales {
-                    before: scale,
-                    // The base's own pair when one measured it; else the ratio the whole
-                    // session is being converted by, which is what `measure_resident` used
-                    // for the after-count as well.
-                    after: self.cfg.ledger_scale.or(scale),
-                    unit: Some(unit.clone()),
-                    estimated,
-                };
-                let sentence = crate::sessions::compaction_said(&report, scales.clone());
-                self.hub.warn_with(
-                    "compacted",
-                    sentence.clone(),
-                    Some(Box::new(crate::sessions::compaction_wire(
-                        &report,
-                        "compacted",
-                        scales,
-                        r,
-                        w,
-                        h,
-                    ))),
-                );
-                // Whether it helped is not decided here: a metered base is judged by the first round that measures it, a local one inside `compact_with` where the count is exact.
-                // The report is the compaction's one row, so numbers are not repeated and the log stays the operator's account.
-                let cut = if report.fork.truncated {
-                    crate::sessions::SUMMARY_CUT_OFF
-                } else {
-                    ""
-                };
-                // The log carries the screen's sentence, plus the cut remark only this door has to
-                // say. It printed `compacted_line` here, a shorter account of the same compaction,
-                // so one compaction was two accounts. And the cost, ONCE per fold: what the base it
-                // just opened reads again cold, at this session's own measured prefill rate.
-                eprintln!(
-                    "  {}: {}{}",
-                    self.cfg.session_id,
-                    compaction_logged(&sentence, cut),
-                    self.fold_reread_said(&report.fork)
-                );
-            }
+            Ok(report) => self.report_the_fold(report, r, w, h, unit.clone()),
             Err(e) => {
                 // Announced and swallowed, as the sibling does: the room check in `submit_as_a_normal_session`
                 // decides the turn's fate, so a compaction that did not run leaves no room, and this line is why the
@@ -880,11 +829,88 @@ impl Harness {
                 }
             }
         }
-        self.meter_compaction(matches!(why, WallWhy::Tidy), ok, started, (r, resident));
+        self.meter_compaction(
+            if matches!(why, WallWhy::Tidy) {
+                "pre-wall"
+            } else {
+                "refused-door"
+            },
+            ok,
+            started,
+            (r, resident),
+        );
         // It ran. Whether it HELPED is the controller's, in its own words either
         // way; what this answers is the narrower question a caller asks before
         // claiming an attempt was made.
         true
+    }
+
+    /// The report a landed fold gets, whoever asked for it: the after-count measured in its own
+    /// right, the screen's `compacted` row with its wire, and the log's one line with what the new
+    /// base reads again cold. `r`, `w`, `h` and `unit` are the counts the door decided on, so the
+    /// screen and the log name the same pair the fold was planned against.
+    ///
+    /// Both automatic doors go through here - the wall's (`compact_at_the_wall`) and the cold wake's
+    /// (`Harness::cold_wake_fold`, R742) - because a fold that is reported two ways is a fold an
+    /// operator cannot compare.
+    pub(crate) fn report_the_fold(
+        &mut self,
+        report: CompactReport,
+        r: u64,
+        w: u64,
+        h: u64,
+        unit: String,
+    ) {
+        // The new base measured in its own right: the fork re-bases the anchor
+        // (`roll_resident`), so the wall's next judgement is on that roll and not on the
+        // old history's ratio. The screen's sentence carries the after-count.
+        self.measure_resident();
+        // `Config::scale` and not `ledger_scale`, or a converted count would print beside a unit it
+        // had just named as the provider's.
+        let scale = self.cfg.scale();
+        // An estimate is said as one, with `≈`, until the next round measures it. The report must not print
+        // the base's estimate as the measured count it was folded from, and the guard
+        // below must not JUDGE that estimate.
+        let estimated = self.cfg.wall.awaiting_on(&self.session.transcript_id)
+            || self.cfg.carried_note().is_some();
+        let scales = crate::sessions::Scales {
+            before: scale,
+            // The base's own pair when one measured it; else the ratio the whole
+            // session is being converted by, which is what `measure_resident` used
+            // for the after-count as well.
+            after: self.cfg.ledger_scale.or(scale),
+            unit: Some(unit),
+            estimated,
+        };
+        let sentence = crate::sessions::compaction_said(&report, scales.clone());
+        self.hub.warn_with(
+            "compacted",
+            sentence.clone(),
+            Some(Box::new(crate::sessions::compaction_wire(
+                &report,
+                "compacted",
+                scales,
+                r,
+                w,
+                h,
+            ))),
+        );
+        // Whether it helped is not decided here: a metered base is judged by the first round that measures it, a local one inside `compact_with` where the count is exact.
+        // The report is the compaction's one row, so numbers are not repeated and the log stays the operator's account.
+        let cut = if report.fork.truncated {
+            crate::sessions::SUMMARY_CUT_OFF
+        } else {
+            ""
+        };
+        // The log carries the screen's sentence, plus the cut remark only a fold has to say. And the
+        // cost, ONCE per fold: what the base it just opened reads again cold, at this session's own
+        // measured prefill rate.
+        eprintln!(
+            "  {}: {}{}",
+            self.cfg.session_id,
+            compaction_logged(&sentence, cut),
+            self.fold_reread_said(&report.fork)
+        );
     }
 
     /// A measured count, into the wall controller: the one place its state changes on a measurement, and the
@@ -1070,7 +1096,7 @@ impl Harness {
     /// whole history is more than it can read, and the bill is not where to learn the number.
     /// The daemon's own server keeps the old path: there the server's `n_ctx` refuses with its
     /// own numbers and the re-plan below (R560) sizes the next ask by them.
-    fn no_window_to_fold_in(&self) -> Option<HarnessError> {
+    pub(crate) fn no_window_to_fold_in(&self) -> Option<HarnessError> {
         if self.cfg.provider.is_some() && self.cfg.planning_window().is_none() {
             return Some(HarnessError::Setup(format!(
                 "no context window is known for {}, so a fold cannot be planned inside it and \

@@ -2762,10 +2762,11 @@ impl Harness {
         crate::instruments::wake(&mut self.meter, &self.cfg.session_id, &causes, ran);
     }
 
-    /// An automatic compaction: `(before, ledger before)`; the after is read here.
-    fn meter_compaction(&self, tidy: bool, ok: bool, started: Instant, before: (u64, u64)) {
+    /// An automatic compaction: `(before, ledger before)`; the after is read here. `door` is which
+    /// door asked, since a fold the operator did not ask for is read differently by whoever is
+    /// watching the bill: `pre-wall`, `refused-door` or `cold-wake` (R742).
+    fn meter_compaction(&self, door: &str, ok: bool, started: Instant, before: (u64, u64)) {
         let after = self.session.ledger.len() as u64;
-        let door = if tidy { "pre-wall" } else { "refused-door" };
         let outcome = if ok { "ok" } else { "failed" };
         let shown = (before.0, self.wall_count(after));
         let unit = self.token_unit();
@@ -3051,7 +3052,7 @@ mod trail;
 mod turns;
 pub use turns::Voice;
 pub(crate) mod usage;
-mod warm;
+pub(crate) mod warm;
 // `/prune`: the fork that carries every row with the oldest bodies stubbed - the one fork with
 // no model behind it. See the module's header for the rules it keeps.
 mod prune;

@@ -1,4 +1,4 @@
-//! R742: the arithmetic that decides whether a door's cache is held open across an idle gap.
+//! R742: the arithmetic that decides what to do about a door's cache across an idle gap.
 //!
 //! This file is the decision alone - the door's record, the operator's word and the environment's,
 //! against how far off the wake is. The request it authorises and the row it leaves are driven in
@@ -6,11 +6,13 @@
 
 use letibot_provider::cache_rules::CacheRule;
 
-use super::super::warm::keep_warm_gap;
+use super::super::warm::{COLD_WAKE_FOLD_TOKENS, CacheGap, cold_wake_fold_bound, keep_warm_plan};
 use super::*;
 
 const MIN: u64 = 60;
 const HOUR: u64 = 3_600;
+
+const TTL: Duration = Duration::from_secs(5 * MIN);
 
 fn no_env(_: &str) -> Option<String> {
     None
@@ -68,86 +70,89 @@ fn self_hosted() -> CacheRule {
     }
 }
 
-/// The gap that makes the keeps worth sending, and the ones that do not. At a tenth of the uncached
-/// rate, ten keeps are what one re-prefill pays for, so a six-minute gap is worth holding and a
-/// fifty-five-minute gap is not - the brief's example, arrived at by the record's arithmetic.
+fn hold(secs: u64) -> CacheGap {
+    CacheGap::Hold(Duration::from_secs(secs))
+}
+
+/// The gap that makes the keeps worth sending. At a tenth of the uncached rate, ten keeps are what
+/// one re-prefill pays for, so a six-minute gap is held and a fifty-minute gap is the last one that
+/// still is (nine keeps).
 #[test]
-fn a_bridge_is_worth_sending_only_while_the_keeps_cost_less_than_the_refill() {
+fn a_bridge_is_held_only_while_the_keeps_cost_less_than_the_refill() {
     let kimi = kimi();
     assert_eq!(
-        keep_warm_gap(
+        keep_warm_plan(
             Some(&kimi),
             None,
             Some(Duration::from_secs(6 * MIN)),
             &no_env
         ),
-        Some(Duration::from_secs(270)),
-        "a six-minute gap on a five-minute TTL is one keep at a tenth of the refill",
+        hold(270),
+        "a six-minute gap on a five-minute TTL is one keep, sent 90% into the TTL",
     );
     assert_eq!(
-        keep_warm_gap(
+        keep_warm_plan(
             Some(&kimi),
             None,
             Some(Duration::from_secs(50 * MIN)),
             &no_env
         ),
-        Some(Duration::from_secs(270)),
-        "ten keeps is the budget: fifty minutes is the last gap that pays (9 keeps)",
+        hold(270),
+        "fifty minutes is nine keeps, still under the ten a refill pays for",
     );
+}
+
+/// The brief's example: past fifty minutes the keeps cost more than the re-prefill they replace, so
+/// the cache is not held. That is a different answer from silence - it is the gap the fold is for -
+/// so the plan says so, with the TTL and the wake the fold's own sentence needs.
+#[test]
+fn a_gap_the_keeps_cannot_pay_for_is_left_to_lapse_and_not_left_silent() {
+    let wake_in = Duration::from_secs(55 * MIN);
     assert_eq!(
-        keep_warm_gap(
-            Some(&kimi),
-            None,
-            Some(Duration::from_secs(55 * MIN)),
-            &no_env
-        ),
-        None,
-        "at fifty-five minutes the keeps cost more than the re-prefill they replace",
+        keep_warm_plan(Some(&kimi()), None, Some(wake_in), &no_env),
+        CacheGap::LeftToLapse { ttl: TTL, wake_in },
+        "eleven TTLs in the gap is ten keeps, which is no longer cheaper than one refill",
     );
 }
 
 /// A wake the entry outlives on its own is not a gap: the cache is still there when the session
-/// wakes, so a keep would buy nothing at any price.
+/// wakes, so a keep would buy nothing at any price and there is nothing to fold away from.
 #[test]
 fn a_wake_inside_the_ttl_is_left_alone() {
     let kimi = kimi();
     assert_eq!(
-        keep_warm_gap(
+        keep_warm_plan(
             Some(&kimi),
             None,
             Some(Duration::from_secs(4 * MIN)),
             &no_env
         ),
-        None
+        CacheGap::Nothing
     );
     assert_eq!(
-        keep_warm_gap(
-            Some(&kimi),
-            None,
-            Some(Duration::from_secs(5 * MIN)),
-            &no_env
-        ),
-        None,
+        keep_warm_plan(Some(&kimi), None, Some(TTL), &no_env),
+        CacheGap::Nothing,
         "exactly one TTL is still one TTL - the next turn lands inside it",
     );
 }
 
-/// A door that publishes no TTL is never keep-warmed, however cheap its cached rate looks. Timing a
-/// keep against an invented hour would spend real requests on a rule nobody published.
+/// A door that publishes no TTL is never acted on, however cheap its cached rate looks. Timing a
+/// keep against an invented hour would spend real requests on a rule nobody published, and so would
+/// guessing the moment the cache is gone to fold ahead of it.
 #[test]
-fn a_door_that_says_nothing_about_lifetime_is_never_keep_warmed() {
+fn a_door_that_says_nothing_about_lifetime_is_never_acted_on() {
     assert_eq!(
-        keep_warm_gap(
+        keep_warm_plan(
             Some(&deepseek()),
             None,
             Some(Duration::from_secs(2 * HOUR)),
             &no_env
         ),
-        None
+        CacheGap::Nothing
     );
     assert_eq!(
-        keep_warm_gap(None, None, Some(Duration::from_secs(6 * MIN)), &no_env),
-        None,
+        keep_warm_plan(None, None, Some(Duration::from_secs(6 * MIN)), &no_env),
+        CacheGap::Nothing,
         "and a door with no record at all is the same answer",
     );
 }
@@ -159,32 +164,32 @@ fn a_door_that_says_nothing_about_lifetime_is_never_keep_warmed() {
 fn the_operators_word_beats_the_arithmetic_in_both_directions() {
     let kimi = kimi();
     assert_eq!(
-        keep_warm_gap(
+        keep_warm_plan(
             Some(&kimi),
             Some(false),
             Some(Duration::from_secs(6 * MIN)),
             &no_env
         ),
-        None
+        CacheGap::Nothing
     );
     assert_eq!(
-        keep_warm_gap(
+        keep_warm_plan(
             Some(&kimi),
             Some(true),
-            Some(Duration::from_secs(5 * HOUR)),
+            Some(Duration::from_secs(55 * MIN)),
             &no_env
         ),
-        Some(Duration::from_secs(270)),
+        hold(270),
         "the arithmetic refuses this gap; the operator's yes outranks it",
     );
     assert_eq!(
-        keep_warm_gap(
+        keep_warm_plan(
             Some(&deepseek()),
             Some(true),
             Some(Duration::from_secs(6 * MIN)),
             &no_env
         ),
-        None,
+        CacheGap::Nothing,
         "a yes about cost is not a clock: with no TTL there is nothing to time the keeps by",
     );
 }
@@ -195,22 +200,22 @@ fn the_operators_word_beats_the_arithmetic_in_both_directions() {
 fn the_environment_narrows_the_keeps_and_the_file_narrows_it_further() {
     let kimi = kimi();
     assert_eq!(
-        keep_warm_gap(
+        keep_warm_plan(
             Some(&kimi),
             None,
             Some(Duration::from_secs(6 * MIN)),
             &env_with("off")
         ),
-        None
+        CacheGap::Nothing
     );
     assert_eq!(
-        keep_warm_gap(
+        keep_warm_plan(
             Some(&kimi),
             None,
             Some(Duration::from_secs(6 * MIN)),
             &env_with("self")
         ),
-        None,
+        CacheGap::Nothing,
         "a metered cloud door is not the operator's box",
     );
     let priced = CacheRule {
@@ -218,48 +223,52 @@ fn the_environment_narrows_the_keeps_and_the_file_narrows_it_further() {
         ..self_hosted()
     };
     assert_eq!(
-        keep_warm_gap(
+        keep_warm_plan(
             Some(&priced),
             None,
             Some(Duration::from_secs(30 * MIN)),
             &env_with("self")
         ),
-        Some(Duration::from_secs(9 * MIN)),
+        hold(9 * MIN),
         "the operator's own box, with the rate they wrote for it",
     );
     assert_eq!(
-        keep_warm_gap(
+        keep_warm_plan(
             Some(&self_hosted()),
             None,
             Some(Duration::from_secs(30 * MIN)),
             &env_with("self")
         ),
-        None,
-        "a self-run door nobody priced has no comparison to make: `keep_warm = true` holds it anyway",
+        CacheGap::LeftToLapse {
+            ttl: Duration::from_secs(10 * MIN),
+            wake_in: Duration::from_secs(30 * MIN),
+        },
+        "a self-run door nobody priced has no comparison to make: a keep costs what a refill does",
     );
     assert_eq!(
-        keep_warm_gap(
+        keep_warm_plan(
             Some(&self_hosted()),
             Some(true),
             Some(Duration::from_secs(30 * MIN)),
             &env_with("self")
         ),
-        Some(Duration::from_secs(9 * MIN)),
+        hold(9 * MIN),
+        "`keep_warm = true` holds it anyway, and is the only way to",
     );
     assert_eq!(
-        keep_warm_gap(
+        keep_warm_plan(
             Some(&kimi),
             Some(true),
             Some(Duration::from_secs(6 * MIN)),
             &env_with("off")
         ),
-        Some(Duration::from_secs(270)),
+        hold(270),
         "`off` is a default, not a veto over the file's yes",
     );
 }
 
 /// The keep goes at 90% of the TTL, so it lands before the entry ages out rather than on its
-/// boundary, and it is never shorter than a few seconds however short the TTL is written.
+/// boundary, whatever the TTL is.
 #[test]
 fn the_keep_goes_a_little_inside_the_ttl() {
     let hour = CacheRule {
@@ -268,12 +277,36 @@ fn the_keep_goes_a_little_inside_the_ttl() {
         ..kimi()
     };
     assert_eq!(
-        keep_warm_gap(
+        keep_warm_plan(
             Some(&hour),
             None,
             Some(Duration::from_secs(2 * HOUR)),
             &no_env
         ),
-        Some(Duration::from_secs(3_240)),
+        hold(3_240),
+        "a hundredth-rate hit buys a hundred keeps, so two hours on a one-hour tier is held",
+    );
+}
+
+/// The fold's bound is the operator's number, and the environment can move it or turn the fold out
+/// without touching the keep-warm. A value that does not parse is the default and not zero: a typo
+/// should not fold every idle session on the box.
+#[test]
+fn the_fold_bound_is_the_operators_number_unless_the_environment_moves_it() {
+    assert_eq!(cold_wake_fold_bound(&no_env), COLD_WAKE_FOLD_TOKENS);
+    assert_eq!(COLD_WAKE_FOLD_TOKENS, 300_000);
+    let bound = |v: &'static str| {
+        cold_wake_fold_bound(&move |k: &str| {
+            (k == "LETIBOT_COLD_WAKE_FOLD_TOKENS").then(|| v.to_string())
+        })
+    };
+    assert_eq!(bound("120000"), 120_000, "a number moves it");
+    assert_eq!(bound(" 120000 "), 120_000, "and is trimmed");
+    assert_eq!(bound("off"), 0, "`off` turns the fold out");
+    assert_eq!(bound("0"), 0, "and so does zero");
+    assert_eq!(
+        bound("12k"),
+        COLD_WAKE_FOLD_TOKENS,
+        "garbage is the default"
     );
 }

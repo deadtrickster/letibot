@@ -4,8 +4,11 @@
 //!
 //! R742 sends the SAME request for a different reason: to hold a door's cache open across a gap the
 //! session is idle in, when the keeps needed to bridge it cost less at the cached rate than the one
-//! re-prefill they replace. The gate for that is [`keep_warm_gap`], and it is arithmetic on the
-//! door's own record (`letibot_provider::cache_rules`), never a guess about a provider.
+//! re-prefill they replace. The gate for that is [`keep_warm_plan`], and it is arithmetic on the
+//! door's own record (`letibot_provider::cache_rules`), never a guess about a provider. Where the
+//! keeps cannot pay for the gap, [`CacheGap::LeftToLapse`] hands it to [`Harness::cold_wake_fold`]:
+//! fold the transcript now, while the server still holds the prefix, instead of reading it cold at
+//! the wake.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -123,51 +126,93 @@ fn warming_total(h: &Harness) -> u64 {
     (h.session.ledger.len() as u64).max(1)
 }
 
-/// R742: whether to hold a door's cache open for a session that is idle with a wake scheduled past
-/// the door's TTL, and how long to wait between the keeps. Pure, because the whole decision is
-/// arithmetic a test can pin: the door's record, what `providers.toml` and the environment say about
-/// keep-warming, and how far off the wake is.
+/// R742: what the cache clock answers for one idle session. Three answers because there are two
+/// actions and one is the other's fallback: a gap the keeps cannot pay for is exactly the gap worth
+/// folding, and a gap nobody was asked about is neither.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CacheGap {
+    /// Hold the door open: send a keep-warm in this long, and again at each lapse after it.
+    Hold(Duration),
+    /// The cache will lapse before the wake and the keeps needed to bridge it cost more than the one
+    /// re-prefill they replace. [`Harness::cold_wake_fold`] is the other action on this answer.
+    LeftToLapse { ttl: Duration, wake_in: Duration },
+    /// Nothing to act on: no rule for the door, no TTL to time anything by, no wake at a known
+    /// instant, the wake lands inside one TTL, or the operator asked for no background requests on
+    /// this door - which rules out the fold as much as the keep.
+    Nothing,
+}
+
+/// R742: the resident size from which a cold re-prefill is worth folding to avoid. The operator's
+/// number. Below it the wake's cold read is the smaller of the two costs, and a fold would spend a
+/// summary turn and the detail it drops to save less than that. Above it the same transcript is read
+/// cold twice - once by the fold the session meets at the context wall eventually anyway, once by
+/// the wake - and doing the fold while the prefix is still cached is the cheaper of the two orders.
+pub const COLD_WAKE_FOLD_TOKENS: u64 = 300_000;
+
+/// `LETIBOT_COLD_WAKE_FOLD_TOKENS` moves the bound; `off` or `0` turns the fold out and leaves the
+/// keep-warm alone. A value that does not parse is the default and not zero: a typo in the
+/// environment should not fold every idle session on the box.
+pub(crate) fn cold_wake_fold_bound(env: &dyn Fn(&str) -> Option<String>) -> u64 {
+    match env("LETIBOT_COLD_WAKE_FOLD_TOKENS")
+        .as_deref()
+        .map(str::trim)
+    {
+        None => COLD_WAKE_FOLD_TOKENS,
+        Some("off" | "0") => 0,
+        Some(n) => n.parse().unwrap_or(COLD_WAKE_FOLD_TOKENS),
+    }
+}
+
+/// R742: what to do about a door's cache for a session that is idle with a wake scheduled past the
+/// door's TTL. Pure, because the whole decision is arithmetic a test can pin: the door's record,
+/// what `providers.toml` and the environment say about keep-warming, and how far off the wake is.
 ///
-/// `None` is "do not hold it": there is no rule to price the door by, no TTL to time the keeps by,
-/// the operator has said this door is not kept warm, or - the case the brief's example is about -
-/// the keeps needed to bridge the gap cost MORE at the cached rate than the one re-prefill they
-/// replace. Kimi's five-minute tier, at a tenth of the uncached rate, is that case for any gap past
-/// about fifty minutes, which is why this is arithmetic and not a per-vendor flag. A written
-/// `keep_warm = true` outranks the arithmetic and nothing else outranks it.
+/// The keep is sent when the keeps needed to bridge the gap cost less at the cached rate than the
+/// one re-prefill they replace. Kimi's five-minute tier, at a tenth of the uncached rate, is the
+/// case where that stops being true past about fifty minutes, which is why this is arithmetic and
+/// not a per-vendor flag - and where it stops being true the answer is [`CacheGap::LeftToLapse`],
+/// not silence. A written `keep_warm = true` outranks the arithmetic and nothing else outranks it.
 ///
 /// Otherwise the keep goes a little inside the TTL, and repeats for as long as the wake stays
 /// scheduled: a wake that moves out is re-priced at each keep, so a gap that grows past the point
 /// where the arithmetic stops paying stops itself.
-pub(crate) fn keep_warm_gap(
+pub(crate) fn keep_warm_plan(
     rule: Option<&letibot_provider::cache_rules::CacheRule>,
     stated: Option<bool>,
     wake_in: Option<Duration>,
     env: &dyn Fn(&str) -> Option<String>,
-) -> Option<Duration> {
-    let rule = rule?;
-    // `keep_warm = false` in the file ends the question. `keep_warm = true` is the operator's word
-    // that this door is worth holding open even where the numbers say otherwise - the door they pay
-    // for a warm answer on, and the only way to hold a self-run door nobody priced. With neither,
-    // the environment decides who is eligible and the arithmetic decides each gap.
+) -> CacheGap {
+    let Some(rule) = rule else {
+        return CacheGap::Nothing;
+    };
+    // `keep_warm = false` in the file ends the question for this door, both actions. `keep_warm =
+    // true` is the operator's word that this door is worth holding open even where the numbers say
+    // otherwise - the door they pay for a warm answer on, and the only way to hold a self-run door
+    // nobody priced. With neither, the environment decides who is eligible and the arithmetic
+    // decides each gap.
     if stated == Some(false)
         || (stated != Some(true) && !letibot_provider::cache_rules::keep_warm_enabled(rule, env))
     {
-        return None;
+        return CacheGap::Nothing;
     }
-    let wake_in = wake_in?;
-    // A door that does not say its TTL is not keep-warmed: without a period there is no moment to
-    // send a keep at, and neither is one whose TTL has already gone by - the next turn pays the
-    // re-prefill either way. `keep_warm = true` does not lift this: it is a yes about cost, not a
-    // clock.
-    let ttl = rule.ttl_s?;
-    if wake_in.as_secs() <= ttl {
-        return None;
+    let Some(wake_in) = wake_in else {
+        return CacheGap::Nothing;
+    };
+    // A door that does not say its TTL gives no period to act on: no moment to send a keep at, and
+    // no instant at which the cache is known to be gone. `keep_warm = true` does not lift this: it
+    // is a yes about cost, not a clock.
+    let Some(ttl) = rule.ttl_s else {
+        return CacheGap::Nothing;
+    };
+    let (ttl, wake_ms) = (Duration::from_secs(ttl), wake_in.as_millis() as u64);
+    if wake_in <= ttl {
+        return CacheGap::Nothing;
     }
-    if stated != Some(true) && !rule.keep_warm_is_cheaper(0, wake_in.as_millis() as u64) {
-        return None;
+    if stated != Some(true) && !rule.keep_warm_is_cheaper(0, wake_ms) {
+        return CacheGap::LeftToLapse { ttl, wake_in };
     }
     // 90% of the TTL, so the keep lands before the entry ages out rather than on its boundary.
-    Some(Duration::from_secs(ttl.saturating_mul(9) / 10))
+    CacheGap::Hold(Duration::from_secs(ttl.as_secs().saturating_mul(9) / 10))
 }
 
 impl Harness {
@@ -225,17 +270,88 @@ impl Harness {
     }
 
     /// Whether this session should hold its door's cache open, and how long from now the next
-    /// keep-warm goes. `None` is "do not": no rule for the door, no wake with a known instant, or a
-    /// bridge the door's own numbers price above the re-prefill they would save.
-    pub(crate) fn keep_warm_check(&self) -> Option<Duration> {
-        let pc = self.cfg.provider.as_ref()?;
+    /// keep-warm goes. See [`keep_warm_plan`]; `CacheGap::Nothing` is "do not".
+    pub(crate) fn keep_warm_check(&self) -> CacheGap {
+        let Some(pc) = self.cfg.provider.as_ref() else {
+            return CacheGap::Nothing;
+        };
         let reg = letibot_provider::registry::Registry::read(self.cfg.providers_file.as_deref());
-        keep_warm_gap(
+        keep_warm_plan(
             pc.cache_rule(&reg).as_ref(),
             reg.keep_warm(&pc.name),
             self.nag_next(),
             &|k| std::env::var(k).ok(),
         )
+    }
+
+    /// R742: fold the transcript now, while the door still holds this session's prefix, because its
+    /// cache is going to lapse before the next scheduled wake and the conversation is large enough
+    /// that the wake would read the whole of it cold. The fold's own ask reads what the server
+    /// already holds, so it goes out at the cached rate; asked at the wake it would cost a cold
+    /// prefill of everything, and the fold would then be paid for on top of that.
+    ///
+    /// Refuses while a prompt is in flight or a turn is open (a turn refreshes the cache better, and
+    /// a fold under one would race it), while a fold is already running, when the no-progress guard
+    /// has stood automatic compaction down (a fold that did not help once is not going to help
+    /// here), when no window is known to plan a fold inside, and under `bound`.
+    pub(crate) fn cold_wake_fold(&mut self, bound: u64, ttl: Duration, wake_in: Duration) -> bool {
+        if bound == 0
+            || self.prompt_in_flight.load(Ordering::SeqCst)
+            || self.turn_open
+            || self.compacting
+            || !self.cfg.auto_compact
+            || self.no_window_to_fold_in().is_some()
+        {
+            return false;
+        }
+        let now = self.measure_resident();
+        if now.tokens < bound {
+            return false;
+        }
+        let (w, h) = self.cfg.shown_wall();
+        let unit = self.token_unit();
+        let basis = now.basis();
+        let ledger_before = self.session.ledger.len() as u64;
+        eprintln!(
+            "  {}: cold wake: {} {} resident{basis}, this door holds a cached prefix for {} and the \
+             next wake is in {} - folding now rather than reading it cold then",
+            self.cfg.session_id,
+            now.tokens,
+            unit,
+            crate::restart::span(ttl),
+            crate::restart::span(wake_in),
+        );
+        self.hub.warn(
+            "compacting",
+            format!(
+                "{r} {unit} resident{basis}. This door holds a cached prefix for {ttl} and the \
+                 next scheduled wake is in {wake}, so the fold is done NOW, while the server still \
+                 holds the prefix, instead of the wake paying a cold prefill of the whole \
+                 conversation. This is a cost decision, not a judgement about the conversation.",
+                r = now.tokens,
+                ttl = crate::restart::span(ttl),
+                wake = crate::restart::span(wake_in),
+            ),
+        );
+        let started = Instant::now();
+        let out = self.compact_with(crate::wall::Fold::Ordinary);
+        let ok = out.is_ok();
+        match out {
+            Ok(report) => self.report_the_fold(report, now.tokens, w, h, unit),
+            Err(e) => {
+                eprintln!("  {}: cold-wake fold FAILED: {e}", self.cfg.session_id);
+                self.hub.warn(
+                    "auto_compact_failed",
+                    format!(
+                        "the fold meant to spare this session a cold prefill at its next wake did \
+                         not run: {e}. Nothing changed; the wake reads what is there, and \
+                         `/compact` runs the fold again."
+                    ),
+                );
+            }
+        }
+        self.meter_compaction("cold-wake", ok, started, (now.tokens, ledger_before));
+        ok
     }
 
     /// The request a background warm-up carries for this door: the system prefix, the tool

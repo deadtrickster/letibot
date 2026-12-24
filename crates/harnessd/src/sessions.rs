@@ -671,7 +671,7 @@ fn court_main(
                 // And the doors' caches, on the same clock the plan-check's next instant gives.
                 let pass = Instant::now();
                 let kept = s.keep_warms_due();
-                crate::instruments::worker_pass("keep-warm", pass, kept);
+                crate::instruments::worker_pass("cache", pass, kept);
                 // And the room's held lines, as the daemon's idle pass does: one digest turn once
                 // the quiet window has passed.
                 let pass = Instant::now();
@@ -4259,16 +4259,18 @@ impl<'a> Sessions<'a> {
         }
     }
 
-    /// R742: send every keep-warm whose moment has come, and answer how many went.
+    /// R742: act on every door cache whose moment has come, and answer how many sessions were acted on.
     ///
-    /// A keep-warm is not a turn and never touches a plan: it is the one-token background request a
-    /// switch's warm-up already sends (`Harness::keep_warm_now`), sent again on a clock so the door's
-    /// cache does not lapse while the session waits for something it cannot act on. The clock is the
-    /// plan-check's own next instant, the only place this daemon knows when a session is about to
-    /// wake, and the decision is arithmetic on what the door published
-    /// (`crate::harness::warm::keep_warm_gap`): Kimi's five-minute tier is refused for a wait past
-    /// about fifty minutes because the keeps cost more than the re-prefill they replace, and a door
-    /// that publishes no TTL is refused for every wait, because silence is kept as silence.
+    /// Two actions share this clock, because the plan-check's next instant is the only wake either
+    /// has: a keep-warm and a fold. A keep-warm is not a turn and never touches a plan: it is the
+    /// one-token background request a switch's warm-up already sends (`Harness::keep_warm_now`),
+    /// sent again so the door's cache does not lapse while the session waits for something it cannot
+    /// act on. A fold (`Harness::cold_wake_fold`) is for the gap the keeps cannot pay for: the
+    /// transcript is made small now, while the server still holds its prefix, instead of being read
+    /// cold at the wake. Which of the two is the door's arithmetic
+    /// (`crate::harness::warm::keep_warm_plan`): Kimi's five-minute tier stops paying for keeps past
+    /// about fifty minutes, and that is where it folds; a door that publishes no TTL is never acted
+    /// on, because silence is kept as silence.
     ///
     /// The look is what costs - it reads the provider table - so a session is looked at when its
     /// lapse is due or when it is seen for the first time, never at every tick. A session that stops
@@ -4276,8 +4278,9 @@ impl<'a> Sessions<'a> {
     pub fn keep_warms_due(&mut self) -> usize {
         let mut sent = self.ask_courts(|s| s.keep_warms_due());
         let now = Instant::now();
-        // Only a session waiting at a KNOWN instant has a gap worth holding a cache across, and
-        // `nag_next` is a field read: a pass with nothing waiting reads no provider table at all.
+        let bound = crate::harness::warm::cold_wake_fold_bound(&|k| std::env::var(k).ok());
+        // Only a session waiting at a KNOWN instant has a gap worth acting on, and `nag_next` is a
+        // field read: a pass with nothing waiting reads no provider table at all.
         let waiting: Vec<(String, Duration)> = self
             .open
             .iter()
@@ -4292,27 +4295,50 @@ impl<'a> Sessions<'a> {
                 continue;
             }
             // A session seen for the first time was just refreshed by the turn that armed the wait,
-            // so its first keep goes one lapse from now rather than now.
+            // so its first keep goes one lapse from now rather than now. A fold is not held back by
+            // that: it answers the gap, and the gap is already here.
             let first_look = lapse.is_none();
-            let Some(gap) = self
-                .open
-                .get(&session_id)
-                .and_then(Harness::keep_warm_check)
-            else {
-                // Nothing to hold for this door. Look again when the wake arrives, not every tick.
-                self.keep_warms
-                    .insert(session_id, now + wake_in.max(KEEP_WARM_MIN_GAP));
-                continue;
+            let plan = self.open.get(&session_id).map(Harness::keep_warm_check);
+            // Every answer but `Hold` looks again when the wake arrives: nothing changes before it
+            // except the session being spoken to, and that re-arms everything.
+            let until_the_wake = || now + wake_in.max(KEEP_WARM_MIN_GAP);
+            let next = match plan {
+                Some(crate::harness::warm::CacheGap::Hold(gap)) => {
+                    if !first_look {
+                        // A turn already open refreshes the cache better than a keep does and says
+                        // so by refusing the send; this looks again at the next lapse.
+                        sent += self
+                            .open
+                            .get_mut(&session_id)
+                            .is_some_and(|h| h.keep_warm_now())
+                            as usize;
+                    }
+                    now + gap
+                }
+                Some(crate::harness::warm::CacheGap::LeftToLapse { ttl, wake_in }) => {
+                    // The keeps cost more than the refill they replace, so the transcript is folded
+                    // while the prefix is still cached. Once per wake: the answer does not change
+                    // before it, and a second fold over the same one is the no-progress case.
+                    let folded = self
+                        .open
+                        .get_mut(&session_id)
+                        .is_some_and(|h| h.cold_wake_fold(bound, ttl, wake_in));
+                    if folded {
+                        sent += 1;
+                        // As the operator's own `/compact` does: the fabric may have moved since the
+                        // session opened, and after a fold is the moment to say so.
+                        let hub = self.registry.get(&session_id);
+                        if let Err(e) = self.refresh_fabric(&session_id)
+                            && let Some(hub) = &hub
+                        {
+                            hub.warn("fabric_refresh_failed", e.to_string());
+                        }
+                    }
+                    until_the_wake()
+                }
+                Some(crate::harness::warm::CacheGap::Nothing) | None => until_the_wake(),
             };
-            if !first_look {
-                // A turn already open refreshes the cache better than a keep does and says so by
-                // refusing the send; this looks again at the next lapse.
-                sent += self
-                    .open
-                    .get_mut(&session_id)
-                    .is_some_and(|h| h.keep_warm_now()) as usize;
-            }
-            self.keep_warms.insert(session_id, now + gap);
+            self.keep_warms.insert(session_id, next);
         }
         self.keep_warms.retain(|id, _| {
             self.open
