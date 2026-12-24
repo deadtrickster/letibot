@@ -57,7 +57,7 @@ impl App {
     /// `alt-k` is the second answer - keep the value - and appears only when the asker allowed
     /// a window.
     pub(crate) fn secret_lines(&self, ask: &SecretAsk, w: usize) -> Vec<String> {
-        use rano::agent::text::{one, trim_to, wrapped};
+        use rano::agent::text::{one, trim_to};
         use rano::style::Role;
         // A key ask (a provider key on its way to a file) is the one ask with no command, and it
         // is rano's card whole: its headline says a key is needed, which is true of it.
@@ -66,14 +66,14 @@ impl App {
         // On the askpass door `for_what` IS the program's own prompt, which the card draws a few
         // rows down; saying it twice is a row of noise on every ask a command raises.
         if !ask.for_what.is_empty() && ask.for_what.trim() != ask.prompt.trim() {
-            lines.extend(wrapped(
+            lines.extend(super::hung(
                 &format!("  for: {}", ask.for_what.replace(['\n', '\r'], " ")),
                 w,
                 Role::Faint,
             ));
         }
         if !ask.host.is_empty() {
-            lines.extend(wrapped(
+            lines.extend(super::hung(
                 &format!("  on: {}", ask.host.replace(['\n', '\r'], " ")),
                 w,
                 Role::Faint,
@@ -135,7 +135,7 @@ impl App {
                 ));
                 // Not rano's sentence, which said whose prompt it was by naming sudo: this one
                 // says whose it is from the command, and where the value goes.
-                out.extend(wrapped(
+                out.extend(super::hung(
                     "  its own prompt is below — what you type goes to it, and to nothing else",
                     w,
                     Role::Faint,
@@ -146,7 +146,7 @@ impl App {
             // as `sudo`, so the card says it cannot tell instead.
             Asker::Unclear => {
                 out.extend(wrapped("? your command wants a password", w, Role::Pending));
-                out.extend(wrapped(
+                out.extend(super::hung(
                     "  this daemon cannot tell which of its programs asked — the prompt below is \
                      the one that did",
                     w,
@@ -286,7 +286,7 @@ fn flowy_key_lines(rest: &str, w: usize) -> Vec<rano::render::Line> {
         w,
         Role::Pending,
     );
-    for l in wrapped(
+    for l in super::hung(
         "  paste the token below — shown as dots, sent once to the daemon, and it never enters the \
          conversation or the transcript. enter attaches the seat; esc cancels",
         w,

@@ -630,7 +630,7 @@ impl App {
                     piece
                 });
             }
-            out.extend(wrap(&format!("    /pane {name}"), w));
+            out.extend(crate::ui::cards::wrap_hung(&format!("    /pane {name}"), w));
             spans.push(at..out.len());
         }
         self.pane_listing_rows = spans;

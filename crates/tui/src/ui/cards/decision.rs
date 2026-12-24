@@ -392,9 +392,7 @@ impl App {
             let first = rows.len();
             let picked = i == sel;
             let marker = if picked { "▸" } else { " " };
-            for l in
-                rano::agent::text::wrap(&format!("  {marker} {}", numbered(i, &option_label(o))), w)
-            {
+            for l in super::wrap_hung(&format!("  {marker} {}", numbered(i, &option_label(o))), w) {
                 rows.push(if picked {
                     rano::agent::text::styled(l, rano::render::Style::new().reverse())
                 } else {
@@ -423,7 +421,7 @@ impl App {
             let first = rows.len();
             let picked = i == sel;
             let marker = if picked { "▸" } else { " " };
-            for l in rano::agent::text::wrap(&format!("  {marker} {body}"), w) {
+            for l in super::wrap_hung(&format!("  {marker} {body}"), w) {
                 rows.push(if picked {
                     rano::agent::text::styled(l, rano::render::Style::new().reverse())
                 } else {
@@ -564,7 +562,7 @@ impl App {
             letibot_sessionlog::event::OnTimeout::Allow => crate::i18n::t("card.timeout.allow"),
             letibot_sessionlog::event::OnTimeout::Ask => crate::i18n::t("card.timeout.ask"),
         };
-        rano::agent::text::wrap(&format!("  {left} · {clause}"), w)
+        super::wrap_hung(&format!("  {left} · {clause}"), w)
             .into_iter()
             .map(|l| rano::agent::text::one(l, rano::style::Role::Faint))
             .collect()
@@ -695,7 +693,7 @@ impl App {
         if let Some(role) = relayed_role(d) {
             let at = under.min(content.len());
             let said = crate::i18n::tf("card.from_role", &[("role", role)]);
-            for (i, l) in rano::agent::text::wrap(&format!("    {said}"), w)
+            for (i, l) in super::wrap_hung(&format!("    {said}"), w)
                 .into_iter()
                 .enumerate()
             {
@@ -721,7 +719,7 @@ impl App {
         // What a grant lasts, where the button cannot say it: the label is one line, and the
         // sentence a person needs to weigh the rungs is read in the half that scrolls.
         if let Some(said) = grant_sentence(d, &self.mode_current()) {
-            for l in rano::agent::text::wrap(&format!("  {said}"), w) {
+            for l in super::wrap_hung(&format!("  {said}"), w) {
                 content.push(rano::agent::text::one(l, rano::style::Role::Faint));
             }
         }
