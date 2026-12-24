@@ -123,9 +123,9 @@ fn failed_turns(hub: &Hub) -> Vec<String> {
 }
 
 /// R683 as R737 left it: a self-hosted door with nothing behind it is waited out for the session's
-/// restart budget (minutes in production, a few seconds here), said once as `self_door_restart`,
+/// restart budget (minutes in production, a few seconds here), said once as `self_door_waiting`,
 /// and then the turn fails naming the model, the address and the cause - never the minute endpoint
-/// waits, and never silent.
+/// waits, and never silent. The ending offers `/retry`, and the ending itself is `self_door_down`.
 #[test]
 fn a_dead_self_endpoint_waits_its_restart_budget_then_fails_naming_the_cause() {
     let scratch = letibot_sessionlog::testing::scratch("letibot-dead-endpoint-fail");
@@ -180,10 +180,18 @@ fn a_dead_self_endpoint_waits_its_restart_budget_then_fails_naming_the_cause() {
     );
     assert_eq!(
         said.iter()
-            .filter(|s| s.starts_with("self_door_restart:"))
+            .filter(|s| s.starts_with("self_door_waiting:"))
             .count(),
         1,
         "the restart wait is said once: {said:?}"
+    );
+    assert!(
+        said.iter().any(|s| s.starts_with("self_door_down:")),
+        "the ending is filed as the door's own failure: {said:?}"
+    );
+    assert!(
+        out_err.contains("`/retry` asks again"),
+        "the ending says how to ask again: {out_err}"
     );
     assert!(
         took >= budget,
@@ -220,6 +228,8 @@ fn a_dead_endpoint_moves_to_the_fallback_and_says_so() {
 
     let mut cfg = config(&scratch, "fallback", "dead");
     cfg.fallback = vec!["spare/m2".to_string()];
+    // The fallback lane is what this test measures; the dead door's own wait is the other test's.
+    cfg.self_door_restart_budget = Duration::from_secs(2);
     let parts = Parts::load(&cfg).expect("parts load");
     let hub = Hub::new(cfg.session_id.clone());
     let mut h = Harness::open(&parts, cfg, hub.clone()).expect("session opens");

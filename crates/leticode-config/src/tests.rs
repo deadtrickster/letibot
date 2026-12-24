@@ -2025,6 +2025,62 @@ fn the_no_network_budget_is_a_span_and_never_zero() {
     }
 }
 
+/// `[provider] restart_budget` is read as a span, merged project-over-user, and refused when it
+/// is zero, negative or not a span at all - each is a turn that gives up before the door is back.
+#[test]
+fn the_restart_budget_is_a_span_and_never_zero() {
+    let dir = project_dir("restart_budget");
+    assert_eq!(
+        LeticodeConfig::default().restart_budget(),
+        None,
+        "no file said, so the daemon's own hour stands"
+    );
+    let user = write_file(&sub(&dir, "user"), "[provider]\nrestart_budget = \"1h\"\n");
+    let project = write_file(
+        &sub(&dir, "project"),
+        "[provider]\nrestart_budget = \"90s\"\n",
+    );
+    let merged = LeticodeConfig::load_as(&user, Level::User)
+        .unwrap()
+        .overridden_by(&LeticodeConfig::load(&project).unwrap());
+    assert_eq!(
+        merged.restart_budget(),
+        Some(std::time::Duration::from_secs(90)),
+        "the project's span wins"
+    );
+    assert_eq!(
+        LeticodeConfig::load(&user).unwrap().restart_budget(),
+        Some(std::time::Duration::from_secs(3600))
+    );
+    for (tag, body, want) in [
+        (
+            "zero",
+            "[provider]\nrestart_budget = \"0\"\n",
+            "before the first retry",
+        ),
+        (
+            "negative",
+            "[provider]\nrestart_budget = \"-5m\"\n",
+            "is negative",
+        ),
+        (
+            "word",
+            "[provider]\nrestart_budget = \"soon\"\n",
+            "is not a span",
+        ),
+        (
+            "number",
+            "[provider]\nrestart_budget = 3600\n",
+            "is a string like",
+        ),
+    ] {
+        let f = write_file(&sub(&dir, tag), body);
+        let e = LeticodeConfig::load(&f).unwrap_err();
+        assert!(e.contains(want), "{tag}: {e}");
+        assert!(e.contains("restart_budget"), "{tag}: {e}");
+    }
+}
+
 /// Nonsense deadlines are refused naming file, line and key.
 #[test]
 fn nonsense_deadlines_are_refused_with_file_line_and_key() {

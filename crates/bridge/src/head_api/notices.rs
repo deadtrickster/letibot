@@ -13,7 +13,7 @@ use letibot_sessionlog::activity::Activity;
 use letibot_sessionlog::event::SessionEvent;
 use letibot_sessionlog::view::Warned;
 use letibot_sessionlog::warning::{limit_words, quota_sentence};
-use letibot_wire::contract::{Described, NoticeFollow};
+use letibot_wire::contract::{Described, NoticeAction, NoticeFollow};
 use serde_json::{Value, json};
 
 /// The fence a notice travels in. A client that does not know it still sees a json code block.
@@ -41,6 +41,56 @@ pub struct Notice {
     /// R734: the route a chat calls to pick a turn up again, on the one notice about a turn that
     /// outlived its completion stream. Additive: every other notice leaves it out.
     pub follow: Option<Follow>,
+    /// R737: the one tap a recovery offer carries - `/retry` through the verb route. Additive:
+    /// every other notice leaves it out.
+    pub action: Option<Action>,
+}
+
+/// One tap a notice offers: the words on the button, and the verb route that carries the line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Action {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub method: &'static str,
+    /// The tail under `/v1/sessions/<id>/`.
+    pub tail: &'static str,
+    /// The verb line the body carries.
+    pub line: &'static str,
+}
+
+impl Action {
+    /// R737: the offer after a self-hosted door came back. One tap, and the daemon never resumes
+    /// the old turn by itself.
+    pub const RETRY: Action = Action {
+        id: "retry",
+        label: "Resume the turn",
+        method: "POST",
+        tail: super::SESSION_VERB_TAIL,
+        line: "/retry",
+    };
+
+    /// The route for one session: its id is one path segment, percent-encoded.
+    pub fn path(&self, model: &str) -> String {
+        format!(
+            "{}/{}/{}",
+            super::PATH_SESSIONS,
+            encode_segment(model),
+            self.tail
+        )
+    }
+}
+
+/// One path segment, percent-encoded: every byte but the unreserved set as `%XX`.
+fn encode_segment(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'@') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// The route a chat re-follows a running turn with: `POST /v1/chat/completions` with the model
@@ -82,7 +132,8 @@ impl Notice {
 
     /// The notice as the wire's object. `since_ms` is how long ago the event happened: for a
     /// stream delta the transport lag, for the status route how long it has been unresolved.
-    pub fn body(&self, since_ms: u64) -> Value {
+    /// `model_id` is the session the notice is about, for the action's route.
+    pub fn body(&self, since_ms: u64, model_id: &str) -> Value {
         letibot_wire::contract::Notice {
             version: super::NOTICE_FENCE_VERSION,
             level: self.level,
@@ -94,6 +145,13 @@ impl Notice {
                 method: f.method,
                 path: f.path,
                 body: f.body(),
+            }),
+            action: self.action.as_ref().map(|a| NoticeAction {
+                id: a.id.to_string(),
+                label: a.label.to_string(),
+                method: a.method,
+                path: a.path(model_id),
+                body: json!({ "line": a.line }),
             }),
         }
         .to_value()
@@ -107,8 +165,8 @@ pub fn age_ms(ts: u64, now: u64) -> u64 {
 }
 
 /// The block one notice is: the fence, the object, the fence, and nothing beside it.
-pub fn notice_block(notice: &Notice, since_ms: u64) -> String {
-    letibot_wire::fence::bare(NOTICE_FENCE, &notice.body(since_ms).to_string())
+pub fn notice_block(notice: &Notice, since_ms: u64, model_id: &str) -> String {
+    letibot_wire::fence::bare(NOTICE_FENCE, &notice.body(since_ms, model_id).to_string())
 }
 
 /// R719: the completion's own ending when the turn it asked for has not answered by the
@@ -134,6 +192,7 @@ pub fn no_reply_notice(patience: std::time::Duration, taken: bool, activity: &Ac
         text,
         model: String::new(),
         follow: None,
+        action: None,
     }
 }
 
@@ -147,6 +206,7 @@ pub fn turn_continues_notice() -> Notice {
         text: "the session is still working; the rest of this turn arrives in the chat".into(),
         model: String::new(),
         follow: Some(Follow::CHAT),
+        action: None,
     }
 }
 
@@ -172,6 +232,7 @@ pub fn woken_notice() -> Notice {
             .into(),
         model: String::new(),
         follow: None,
+        action: None,
     }
 }
 
@@ -225,6 +286,7 @@ pub fn notice_of(event: &SessionEvent) -> Option<Notice> {
                     .unwrap_or_else(|| format!("the endpoint at {host} answers again")),
                 model: String::new(),
                 follow: None,
+                action: None,
             })
         }
         _ => None,
@@ -247,11 +309,51 @@ fn warning_notice(code: &str, detail: &str) -> Option<Notice> {
         | "limit_park"
         | "provider_rate_limit"
         | "provider_timeout"
-        | "provider_stall" => WARN,
-        "model_fallback_skip" | "limit_resumed" | "limit_returned" => INFO,
-        "provider_quota" | "model_endpoint_retry" | "endpoint_refused" => ERROR,
+        | "provider_stall"
+        | "self_door_waiting"
+        | "provider_back" => WARN,
+        "model_fallback_skip" | "limit_resumed" | "limit_returned" | "self_door_back" => INFO,
+        "provider_quota" | "model_endpoint_retry" | "endpoint_refused" | "self_door_down" => ERROR,
         _ => return None,
     };
+    // R737: the self-hosted door's own notices. The wait and the lift are the log's sentence; the
+    // ending and the recovery offer carry the one tap that resumes the turn, never a replay.
+    match code {
+        "self_door_waiting" | "self_door_back" => {
+            return Some(Notice {
+                level,
+                code: code.to_string(),
+                text: one_line(detail, 200),
+                model: String::new(),
+                follow: None,
+                action: None,
+            });
+        }
+        "self_door_down" => {
+            return Some(Notice {
+                level,
+                code: code.to_string(),
+                text: one_line(detail, 200),
+                model: String::new(),
+                follow: None,
+                action: Some(Action::RETRY),
+            });
+        }
+        "provider_back" => {
+            return Some(Notice {
+                level,
+                code: code.to_string(),
+                text: format!(
+                    "{} - `/retry` resumes the turn it stopped",
+                    one_line(detail, 160)
+                ),
+                model: String::new(),
+                follow: None,
+                action: Some(Action::RETRY),
+            });
+        }
+        _ => {}
+    }
     if code == "model_fallback_skip"
         && let Some((name, why)) = skipped(detail)
     {
@@ -261,6 +363,7 @@ fn warning_notice(code: &str, detail: &str) -> Option<Notice> {
             text: format!("`{name}` is not a name this session can take - {why}"),
             model: name,
             follow: None,
+            action: None,
         });
     }
     // The sentence is the log's, for the shapes it reads and for the ones it does not: a detail
@@ -272,6 +375,7 @@ fn warning_notice(code: &str, detail: &str) -> Option<Notice> {
         text: words.text,
         model: words.model.unwrap_or_default(),
         follow: None,
+        action: None,
     })
 }
 
@@ -312,6 +416,7 @@ fn trouble_notice(
         text,
         model: model.to_string(),
         follow: None,
+        action: None,
     })
 }
 
@@ -640,8 +745,9 @@ mod tests {
             text: "glm/glm-5.4 has gone quiet".into(),
             model: "glm/glm-5.4".into(),
             follow: None,
+            action: None,
         };
-        let block = notice_block(&n, 250);
+        let block = notice_block(&n, 250, "s-1");
         let body = block
             .strip_prefix("```letibot-notice\n")
             .and_then(|b| b.strip_suffix("\n```"))
@@ -653,6 +759,7 @@ mod tests {
         assert_eq!(v["model"], "glm/glm-5.4");
         assert_eq!(v["since_ms"], 250);
         assert!(v.get("follow").is_none(), "a trouble names no follow route");
+        assert!(v.get("action").is_none(), "a trouble offers no tap");
     }
 
     /// R734: a turn that outlived the completion stream ends with an info notice that says it is
@@ -663,7 +770,7 @@ mod tests {
         assert_eq!(n.level, INFO);
         assert_eq!(n.code, "turn_continues");
         assert_eq!(n.effect(), Effect::Remark);
-        let v = n.body(1800);
+        let v = n.body(1800, "s-1");
         assert_eq!(v["follow"]["method"], "POST");
         assert_eq!(v["follow"]["path"], "/v1/chat/completions");
         assert_eq!(v["follow"]["body"]["stream"], true);
@@ -678,5 +785,51 @@ mod tests {
         assert_eq!(age_ms(0, now), 0);
         assert_eq!(age_ms(now - 90_000, now), 90_000);
         assert_eq!(age_ms(now + 5, now), 0);
+    }
+
+    /// R737: the recovery offer after a self-hosted door came back carries one tap - the verb
+    /// route's `/retry` for this session - and the ending that preceded it carries the same tap.
+    #[test]
+    fn a_door_that_comes_back_offers_one_retry_and_the_ending_carries_it_too() {
+        let back = notice_of(&warn(
+            "provider_back",
+            "the model server for local at 127.0.0.1:8080 answers again",
+        ))
+        .expect("a recovery is a notice");
+        assert_eq!(back.level, WARN);
+        assert_eq!(
+            back.effect(),
+            Effect::Trouble,
+            "the offer stands until answered"
+        );
+        assert_eq!(back.action, Some(Action::RETRY));
+        let v = back.body(500, "s-42");
+        assert_eq!(v["action"]["id"], "retry");
+        assert_eq!(v["action"]["label"], "Resume the turn");
+        assert_eq!(v["action"]["method"], "POST");
+        assert_eq!(v["action"]["path"], "/v1/sessions/s-42/verb");
+        assert_eq!(v["action"]["body"]["line"], "/retry");
+        let down = notice_of(&warn(
+            "self_door_down",
+            "local at 127.0.0.1:8080: connection refused - the model server is not running. \
+             tried 4 times over 1h, then gave up; the session keeps watching for it and `/retry` \
+             asks again when it is back",
+        ))
+        .expect("the ending is a notice");
+        assert_eq!(down.level, ERROR);
+        assert_eq!(down.action, Some(Action::RETRY));
+        let waiting = notice_of(&warn(
+            "self_door_waiting",
+            "the model server at 127.0.0.1:8080 is not answering; waiting for it to come back",
+        ))
+        .expect("the wait is a notice");
+        assert_eq!(waiting.level, WARN);
+        assert!(waiting.action.is_none());
+        let lift = notice_of(&warn(
+            "self_door_back",
+            "the model server for local at 127.0.0.1:8080 answers again; the turn goes on.",
+        ))
+        .expect("the lift is a notice");
+        assert_eq!(lift.effect(), Effect::Lift);
     }
 }

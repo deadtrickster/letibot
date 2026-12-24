@@ -154,9 +154,14 @@ came back for 90 seconds","model":"glm/glm-5.4","since_ms":12}
 * `code` is the warning's own code, or `provider_<kind>` for the provider's four troubles
   (`head_api/notices.rs:34`, `:200`). The codes a chat is told about are `model_fallback`,
   `limit_park`, `provider_rate_limit`, `provider_timeout`, `provider_stall`, `model_fallback_skip`,
-  `limit_resumed`, `limit_returned`, `provider_quota`, `model_endpoint_retry`, `endpoint_refused`
+  `limit_resumed`, `limit_returned`, `provider_quota`, `model_endpoint_retry`, `endpoint_refused`,
+  `self_door_waiting`, `self_door_back`, `self_door_down` and `provider_back`
   (`notices.rs:136-143`); anything else is not a notice at all (`:143`).
 * `model` is the model it is about, empty when the event names none (`docs/remote-control.md:226-227`).
+* `follow` (additive, `turn_continues` only) and `action` (additive, `provider_back` and
+  `self_door_down` only: `{id, label, method, path, body}`) are optional objects; every other
+  notice omits both. The action is one tap on a head - the verb route's `/retry` - and the daemon
+  never resumes a stopped turn by itself (`docs/remote-control.md`, the recovery-offer section).
 * The notice is said to the person reading the chat and never sent to the model
   (`docs/remote-control.md:228-229`). Only a lift takes a standing notice down; a skipped name is
   said once and forgotten (`docs/remote-control.md:230-231`). The standing trouble is what

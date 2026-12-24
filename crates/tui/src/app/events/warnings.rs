@@ -6,6 +6,14 @@ use letibot_sessionlog::event::SessionEvent;
 use letibot_sessionlog::view::Warned;
 use letibot_ui::text::without_control;
 
+/// R737: the model a self-hosted door's wait notice names, read off the daemon's sentence:
+/// `the model server for local/qwen at 127.0.0.1:8080 is not answering; …`.
+pub(crate) fn waiting_provider_of(detail: &str) -> Option<String> {
+    let rest = detail.strip_prefix("the model server for ")?;
+    let (model, _) = rest.split_once(" at ")?;
+    (!model.is_empty()).then(|| model.to_string())
+}
+
 /// The daemon's boot steps (`cli::Boot`): `daemon_starting` names the step, `daemon_started`
 /// ends it.
 pub(crate) const DAEMON_STARTING: &str = "daemon_starting";
@@ -107,6 +115,26 @@ impl App {
         }
     }
 
+    /// R737: the self-hosted door's wait as a snapshot replays it, in order: the wait sets the
+    /// status row, and the lift, the ending or the turn's own end clears it. A head that attaches
+    /// after the turn ended must not draw a wait that is over.
+    pub(crate) fn waiting_from_snapshot(&mut self, warnings: &[Warned]) {
+        self.waiting_provider = None;
+        for w in warnings {
+            match w.code.as_str() {
+                "self_door_waiting" => {
+                    let model = waiting_provider_of(&w.detail)
+                        .unwrap_or_else(|| "the model server".to_string());
+                    self.waiting_provider = Some((model, self.now_ms));
+                }
+                "self_door_back" | "self_door_down" | "turn_failed" => {
+                    self.waiting_provider = None;
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// A warning the daemon raised. One family of
     /// [`App::event`]'s arms, moved here verbatim; `event` hands it only these variants.
     pub(crate) fn on_warning(&mut self, e: SessionEvent, ts: u64) -> Disposition {
@@ -119,8 +147,20 @@ impl App {
                 // The daemon publishes both this and `TurnFailed` on purpose - one is
                 // state, one history - but on a screen they are one sentence twice.
                 // Counted as filtered, not dropped: `filtered` says "chose not to show".
-                if code == "turn_failed" {
+                if code == "turn_failed" || code == "self_door_down" {
                     return Disposition::Filtered;
+                }
+                // R737: the self-hosted door's wait is live state on the status row, not a note:
+                // the row says what it waits for and how long, and the lift or the ending clears it.
+                if code == "self_door_waiting" {
+                    self.end_the_wait_row();
+                    let model = waiting_provider_of(&detail)
+                        .unwrap_or_else(|| "the model server".to_string());
+                    self.waiting_provider = Some((model, ts));
+                    return Disposition::Filtered;
+                }
+                if code == "self_door_back" {
+                    self.waiting_provider = None;
                 }
                 // The daemon's boot, as a state and not as rows - the line on the
                 // tail and the label on a queued prompt; the steps are not the conversation.

@@ -788,6 +788,10 @@ impl MessagesBackend for OpenAiProvider {
         self.self_hosted
     }
 
+    fn answers_now(&self) -> bool {
+        crate::reach::answers_now(&self.url)
+    }
+
     /// The number [`Self::agent`] puts on the wire, clamp included.
     fn first_byte_deadline(&self) -> Option<Duration> {
         Some(self.first_byte.min(self.answer))

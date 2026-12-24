@@ -4979,6 +4979,7 @@ impl Harness {
             first_byte_ending: None,
             connect_ending: None,
             retry_request: None,
+            provider_down: None,
             retry_round: None,
             retry_quiet: false,
             picture_marks,

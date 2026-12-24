@@ -1200,6 +1200,10 @@ impl MessagesBackend for ResponsesProvider {
         Some(self.first_byte.min(self.answer))
     }
 
+    fn answers_now(&self) -> bool {
+        crate::reach::answers_now(&self.url)
+    }
+
     /// Double it and rebuild the agent, so the next post waits twice as long for a first byte:
     /// never shorter than the deadline that just expired, never past the answer budget or the
     /// ceiling the caller names.

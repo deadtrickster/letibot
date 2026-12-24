@@ -689,6 +689,11 @@ fn court_main(
                 let pass = Instant::now();
                 let back = s.resume_due_limits();
                 crate::instruments::worker_pass("limit", pass, back);
+                // And the self-hosted doors the sessions are watching after a restart window ran
+                // out: the watch files the one offer, never a turn.
+                let pass = Instant::now();
+                let told = s.watch_provider_back();
+                crate::instruments::worker_pass("provider-back", pass, told);
                 let pass = Instant::now();
                 let parked = s.park_idle_children();
                 crate::instruments::worker_pass("park", pass, parked);
@@ -1035,6 +1040,18 @@ impl<'a> Sessions<'a> {
             self.open.insert(session_id, h);
         }
         resumed
+    }
+
+    /// Every session whose self-hosted door is watched for coming back, on the worker's idle arm.
+    /// The watch only files the offer: it never runs a turn, so nothing replays the old turn.
+    pub fn watch_provider_back(&mut self) -> usize {
+        let mut told = self.ask_courts(|s| s.watch_provider_back());
+        for h in self.open.values_mut() {
+            if h.comeback_due() && h.watch_comeback() {
+                told += 1;
+            }
+        }
+        told
     }
 
     /// What this session is holding the daemon up for - the per-harness half of
@@ -3264,7 +3281,7 @@ impl<'a> Sessions<'a> {
 
     /// Every clock [`Sessions::next_idle_at`] reads, by name, so a deadline that stays in the past
     /// can be named in the log instead of found with a profiler.
-    pub fn idle_clocks(&self) -> [(&'static str, Option<Instant>); 10] {
+    pub fn idle_clocks(&self) -> [(&'static str, Option<Instant>); 11] {
         [
             ("todo check or sweep", self.next_nag_at()),
             ("reviews", self.reviews_at),
@@ -3273,6 +3290,8 @@ impl<'a> Sessions<'a> {
             ("room", self.has_a_room().then_some(self.room_at).flatten()),
             ("child park", self.park_at),
             ("limit", self.next_limit_at()),
+            // A self-hosted door a session watches after its restart window ran out.
+            ("provider back", self.next_provider_back_at()),
             ("idle exit", self.idle_exit_at),
             ("plugins", self.plugins_due_at()),
             // And the seat-ask relay's own tick, armed only while a seat is waiting on the person
@@ -3425,6 +3444,12 @@ impl<'a> Sessions<'a> {
     /// limited, which is the common case and the one that arms no deadline at all.
     fn next_limit_at(&self) -> Option<Instant> {
         self.open.values().filter_map(|h| h.limit_due_at()).min()
+    }
+
+    /// When the earliest after-turn watch of a self-hosted door probes next. `None` when nothing
+    /// is down, which is the common case and the one that arms no deadline at all.
+    fn next_provider_back_at(&self) -> Option<Instant> {
+        self.open.values().filter_map(|h| h.comeback_due_at()).min()
     }
 
     /// When the earliest published price window falls due, as this box's own clock: the instant it

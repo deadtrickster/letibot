@@ -132,6 +132,9 @@ pub(crate) struct NoteCard {
     pub(crate) text: String,
     /// The popup's top edge and its role - the card's own, read where the code was known.
     pub(crate) title: (String, Role),
+    /// The warning code a note card carries, when it is one: a click on `provider_back` is its
+    /// one tap (`/retry`), not a popup.
+    pub(crate) code: Option<String>,
 }
 
 #[derive(Debug, Clone)]

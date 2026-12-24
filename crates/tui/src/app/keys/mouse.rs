@@ -266,8 +266,14 @@ impl App {
                 };
                 return ControlFlow::Break(self.open_child(session));
             }
-            // A red target's warning opens whole in a popup, like a job's notice.
+            // A red target's warning opens whole in a popup, like a job's notice. R737's recovery
+            // offer is the exception: the click is the one tap, `/retry`, and nothing to read.
             (Target::NoteCard, Some(i)) => {
+                if self.note_cards.get(i).and_then(|c| c.code.as_deref()) == Some("provider_back") {
+                    return ControlFlow::Break(Some(Action::Slash {
+                        line: "/retry".into(),
+                    }));
+                }
                 self.open_card_popup(i);
                 return ControlFlow::Break(None);
             }

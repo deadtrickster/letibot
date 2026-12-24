@@ -29,6 +29,26 @@ impl App {
 
     /// [`App::turn_status`] as a [`Line`], so [`App::status_row`] can add to it before painting.
     pub(crate) fn turn_line(&self, w: usize) -> Line {
+        // R737: a self-hosted door the turn is waiting for. The row names the model and how long
+        // the wait has held, in place of `Responding` - nothing is being answered.
+        if let Some((model, since)) = self.waiting_provider.as_ref() {
+            let held = self.now_ms.saturating_sub(*since);
+            let tone = if held > SLOW_AFTER_MS {
+                Role::Pending
+            } else {
+                Role::Success
+            };
+            let mut line = Line::new(vec![
+                Span::role(rano::agent::text::spinner(self.now_ms).to_string(), tone),
+                Span::raw(" "),
+            ]);
+            line.spans.push(Span::role(
+                format!("waiting for {model} to come back · {}", span(held)),
+                tone,
+            ));
+            let line = rano::render::text::truncate_owned(line, w);
+            return self.usage_first(line, w);
+        }
         let t = match self.turn.as_ref() {
             Some(t) if self.turn_busy() => t,
             // No turn running, but the session is not idle either: it waits on a job, a

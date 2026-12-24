@@ -148,6 +148,13 @@ export type NoticeFollow = {
   path: string;
   body: unknown;
 };
+export type NoticeAction = {
+  id: string;
+  label: string;
+  method: string;
+  path: string;
+  body: unknown;
+};
 /** The body of a `letibot-notice` fence. */
 export type NoticeFence = {
   version: number;
@@ -157,6 +164,7 @@ export type NoticeFence = {
   model: string;
   since_ms: number;
   follow?: NoticeFollow;
+  action?: NoticeAction;
 };
 /** The body of a `letibot-delivery` fence. */
 export type DeliveryFence = {

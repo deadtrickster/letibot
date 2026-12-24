@@ -577,6 +577,9 @@ fn session_fallback(cfg: &mut Config) {
     if let Some(d) = cfg.leticode.offline_budget() {
         cfg.http_offline_budget = d;
     }
+    if let Some(d) = cfg.leticode.restart_budget() {
+        cfg.self_door_restart_budget = d;
+    }
     eprintln!(
         "  on a usage limit: {} — {}",
         cfg.on_limit.as_str(),

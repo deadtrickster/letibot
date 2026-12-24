@@ -5272,10 +5272,10 @@ fn latest_notice(
         .chain(notices::latest_filed(filed))
         .max_by_key(|(_, ts)| *ts)?;
     (newest.0.effect() != notices::Effect::Lift).then(|| {
-        newest.0.body(notices::age_ms(
-            newest.1,
-            letibot_sessionlog::registry::now_ms(),
-        ))
+        newest.0.body(
+            notices::age_ms(newest.1, letibot_sessionlog::registry::now_ms()),
+            session,
+        )
     })
 }
 
@@ -7074,7 +7074,11 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool,
     // prompt joined a turn that was already running.
     let mut opening: Vec<String> = Vec::new();
     if let Some(waited) = woken {
-        opening.push(notice_block(&woken_notice(), waited.as_millis() as u64));
+        opening.push(notice_block(
+            &woken_notice(),
+            waited.as_millis() as u64,
+            &row.session_id,
+        ));
     }
     if steered {
         opening.push(delivery_block(live.running.as_deref().unwrap_or_default()));
@@ -7132,7 +7136,11 @@ fn run_completion(
                 let notice = turn_continues_notice();
                 let _ = emit_notice(
                     &mut emitter,
-                    &notice_block(&notice, server.turn_patience.as_millis() as u64),
+                    &notice_block(
+                        &notice,
+                        server.turn_patience.as_millis() as u64,
+                        &row.session_id,
+                    ),
                 );
                 Ok(emitter.conclude("stop"))
             }
@@ -7146,7 +7154,7 @@ fn run_completion(
                 let notice = no_reply_notice(patience, taken, &activity);
                 let _ = emit_notice(
                     &mut emitter,
-                    &notice_block(&notice, patience.as_millis() as u64),
+                    &notice_block(&notice, patience.as_millis() as u64, &row.session_id),
                 );
                 Ok(emitter.conclude("stop"))
             }
@@ -9214,7 +9222,7 @@ fn follow_turn(
                 if let Some(notice) = notice_of(&event) {
                     server.remember_notice(session_id, &event, ts);
                     let since = notices::age_ms(ts, letibot_sessionlog::registry::now_ms());
-                    if !emit_notice(emitter, &notice_block(&notice, since)) {
+                    if !emit_notice(emitter, &notice_block(&notice, since, session_id)) {
                         return FollowEnd::ClientGone;
                     }
                 }

@@ -280,6 +280,12 @@ impl MessagesBackend for Scoped {
         self.inner.authority()
     }
 
+    /// Forwarded, and it must be: the default says no, so a wrapper that did not pass it on
+    /// would make every wait for a self-hosted door probe nothing and re-send the whole prompt.
+    fn answers_now(&self) -> bool {
+        self.inner.answers_now()
+    }
+
     /// Forwarded, and it must be: a wrapper that answered `false` would make the daemon poll a
     /// door that already reports its own progress.
     fn progress_on_the_stream(&self) -> bool {

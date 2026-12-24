@@ -579,6 +579,9 @@ pub struct Harness {
     /// R568: the last failed turn's request, kept for `/retry`. Cleared when the next turn
     /// succeeds or a new prompt starts.
     retry_request: Option<RetryRequest>,
+    /// The self-hosted door that is out: while the turn waits it out, and after the window ran
+    /// out the after-turn watch that offers `/retry` when the door answers again.
+    provider_down: Option<comeback::Down>,
     /// The failed request the round about to run asks again: taken by `rounds` for its first round.
     retry_round: Option<RetryRequest>,
     /// R568: `/retry` re-asks the failed request as it stood, so no steering text may join it.
@@ -3024,6 +3027,7 @@ mod hub_io;
 // The harness's half of `pending_intent`: which rows deliver an intent, and the mark each carries.
 mod intents;
 pub use intents::{Delivery, MessagePayload, one_row, separator};
+pub(crate) mod comeback;
 mod job_window;
 mod jobs;
 pub(crate) mod limit;

@@ -510,6 +510,30 @@ impl Described for NoticeFollow {
 
 pub const NOTICE_LEVELS: &[&str] = &["warn", "info", "error"];
 
+/// One act a chat can take from a notice: a route and the JSON body it posts. The recovery offer's
+/// one tap - the daemon never resumes the old turn by itself.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NoticeAction {
+    /// A stable id a head keys its button on.
+    pub id: String,
+    /// The words on the button.
+    pub label: String,
+    pub method: &'static str,
+    pub path: String,
+    pub body: Value,
+}
+
+impl Described for NoticeAction {
+    const NAME: &'static str = "NoticeAction";
+    const FIELDS: &'static [Field] = &[
+        f("id", Ty::Str),
+        f("label", Ty::Str),
+        f("method", Ty::Str),
+        f("path", Ty::Str),
+        f("body", Ty::Any),
+    ];
+}
+
 /// One provider trouble, said to the person and never to the model.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Notice {
@@ -523,6 +547,9 @@ pub struct Notice {
     /// Only on `turn_continues`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follow: Option<NoticeFollow>,
+    /// Only on `provider_back`: the one tap that resumes the turn the outage stopped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<NoticeAction>,
 }
 
 impl Described for Notice {
@@ -536,6 +563,7 @@ impl Described for Notice {
         f("model", Ty::Str),
         f("since_ms", Ty::Int),
         opt("follow", Ty::Obj("NoticeFollow")),
+        opt("action", Ty::Obj("NoticeAction")),
     ];
 }
 
@@ -591,6 +619,7 @@ pub const TYPES: &[Entry] = &[
     entry::<MediaItem>(),
     entry::<Media>(),
     entry::<NoticeFollow>(),
+    entry::<NoticeAction>(),
     entry::<Notice>(),
     entry::<Delivery>(),
 ];
@@ -751,6 +780,13 @@ pub(crate) mod samples {
             path: "/v1/chat/completions",
             body: json!({"stream": true}),
         };
+        let action = NoticeAction {
+            id: "retry".into(),
+            label: "Resume the turn".into(),
+            method: "POST",
+            path: "/v1/sessions/s-1/verb".into(),
+            body: json!({"line": "/retry"}),
+        };
         vec![
             ("Advice", advice.to_value()),
             ("CardOption", option.to_value()),
@@ -841,6 +877,7 @@ pub(crate) mod samples {
                 .to_value(),
             ),
             ("NoticeFollow", follow.clone().to_value()),
+            ("NoticeAction", action.clone().to_value()),
             (
                 "NoticeFence",
                 Notice {
@@ -851,6 +888,7 @@ pub(crate) mod samples {
                     model: String::new(),
                     since_ms: 1,
                     follow: Some(follow),
+                    action: Some(action),
                 }
                 .to_value(),
             ),

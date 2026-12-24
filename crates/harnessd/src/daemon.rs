@@ -445,6 +445,14 @@ impl Daemon {
                         if parked > 0 {
                             log_info!("  parked {parked} idle subagent(s) in the store");
                         }
+                        // And the self-hosted doors the sessions are watching after a restart
+                        // window ran out: the watch files the one offer, never a turn.
+                        let pass = std::time::Instant::now();
+                        let told = sessions.watch_provider_back();
+                        crate::instruments::worker_pass("provider-back", pass, told);
+                        if told > 0 {
+                            log_info!("  provider back -> {told} session(s) offered /retry");
+                        }
                         // And the rows a stopped turn left in memory, which nothing else drives:
                         // they wait for the next store write, and a restart before it loses them.
                         let pass = std::time::Instant::now();

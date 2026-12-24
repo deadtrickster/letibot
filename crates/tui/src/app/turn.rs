@@ -355,5 +355,6 @@ impl App {
     pub(crate) fn end_the_wait_row(&mut self) {
         self.first_byte = None;
         self.door_queue = None;
+        self.waiting_provider = None;
     }
 }

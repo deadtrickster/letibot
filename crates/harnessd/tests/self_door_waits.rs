@@ -3,7 +3,8 @@
 //! when the door comes back inside that bound. A cloud door keeps the fail-fast.
 //!
 //! R737: the self door's brief bound became a restart ladder - 2 s doubling, capped at 30 s per
-//! wait, up to four minutes in total - and the waiting is said once as a notice, not per attempt.
+//! wait, up to an hour in total - and the waiting is said once as a notice, not per attempt. After
+//! each wait the door is probed cheaply and the round is sent again only once it answers.
 
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
@@ -43,6 +44,14 @@ fn serve_on(port: u16) {
     for stream in listener.incoming() {
         let Ok(mut s) = stream else { continue };
         let (line, body) = read_request(s.try_clone().expect("clone"));
+        // The restart watch's cheap probe: the door answers again, so the round goes out again.
+        if line.starts_with("GET /health") || line.starts_with("GET /v1/models") {
+            let _ = s.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+            );
+            let _ = s.flush();
+            continue;
+        }
         if is_probe(&line, &body) {
             let _ = answer_probe(s);
             continue;
@@ -131,7 +140,7 @@ fn a_self_door_that_refuses_for_longer_than_the_short_ladder_waits_and_answers()
         let start = Instant::now();
         while !warnings(&watch)
             .iter()
-            .any(|s| s.starts_with("endpoint_refused:"))
+            .any(|s| s.starts_with("self_door_waiting:"))
         {
             if start.elapsed() > budget {
                 return;
@@ -154,8 +163,12 @@ fn a_self_door_that_refuses_for_longer_than_the_short_ladder_waits_and_answers()
          warnings: {said:?}"
     );
     assert!(
-        said.iter().any(|s| s.starts_with("endpoint_refused:")),
-        "the head was not told the connection was refused: {said:?}"
+        said.iter().any(|s| s.starts_with("self_door_waiting:")),
+        "the head was not told the door is being waited for: {said:?}"
+    );
+    assert!(
+        !said.iter().any(|s| s.starts_with("endpoint_refused:")),
+        "the red refusal notice stood over a door that was coming back: {said:?}"
     );
     assert!(
         !said.iter().any(|s| s.starts_with("endpoint_wait:")),
@@ -202,7 +215,7 @@ fn a_self_door_that_refuses_for_twenty_seconds_then_answers() {
     );
     let restarts: Vec<&String> = said
         .iter()
-        .filter(|s| s.starts_with("self_door_restart:"))
+        .filter(|s| s.starts_with("self_door_waiting:"))
         .collect();
     assert_eq!(
         restarts.len(),
@@ -210,14 +223,18 @@ fn a_self_door_that_refuses_for_twenty_seconds_then_answers() {
         "the restart notice must be said once, not once per attempt: {said:?}"
     );
     assert!(
-        restarts[0].contains("restarting") && restarts[0].contains("4m00s"),
-        "the notice names the restart and the bound it will wait: {said:?}"
+        restarts[0].contains("waiting for it to come back") && restarts[0].contains("1h00m"),
+        "the notice names the wait and the bound it will wait: {said:?}"
+    );
+    assert!(
+        said.iter().any(|s| s.starts_with("self_door_back:")),
+        "the lift was not said when the door answered: {said:?}"
     );
 }
 
-/// R737: refused past the whole budget, the turn fails with R683's sentence carrying this ladder's
-/// own count and waited time. The budget is shortened here so the test does not wait four minutes;
-/// the waits are still the real 2 s doubling.
+/// R737: refused past the whole budget, the turn fails with the ending that names the window and
+/// offers `/retry`. The budget is shortened here so the test does not wait an hour; the waits are
+/// still the real 2 s doubling and the door is probed between sends.
 #[test]
 fn a_self_door_refused_past_the_budget_fails_with_todays_sentence_and_the_waited_time() {
     let scratch = letibot_sessionlog::testing::scratch("letibot-self-door-over-budget");
@@ -248,11 +265,12 @@ fn a_self_door_refused_past_the_budget_fails_with_todays_sentence_and_the_waited
     let took = started.elapsed();
     let said = warnings(&hub);
     let err = out.err().map(|e| e.to_string()).unwrap_or_default();
-    // 2 s + 4 s of waits, then the ending: today's sentence, with this ladder's own numbers.
+    // 2 s + 4 s of waits with the door probed between them, then the ending.
     assert!(
         err.contains("connection refused - the model server is not running")
-            && err.contains("tried 3 times over 6s, then gave up"),
-        "the ending is R683's sentence with the restart ladder's count and waiting: {err}"
+            && err.contains("waited 6s (1 send), then gave up")
+            && err.contains("`/retry` asks again when it is back"),
+        "the ending names the cause, the window and the way back: {err}"
     );
     assert!(
         took >= Duration::from_secs(6),
@@ -260,12 +278,89 @@ fn a_self_door_refused_past_the_budget_fails_with_todays_sentence_and_the_waited
     );
     let restarts: Vec<&String> = said
         .iter()
-        .filter(|s| s.starts_with("self_door_restart:"))
+        .filter(|s| s.starts_with("self_door_waiting:"))
         .collect();
     assert_eq!(restarts.len(), 1, "the notice is said once: {said:?}");
     assert!(
         restarts[0].contains("6s"),
         "the notice carries the bound in force: {said:?}"
+    );
+    let downs: Vec<&String> = said
+        .iter()
+        .filter(|s| s.starts_with("self_door_down:"))
+        .collect();
+    assert_eq!(downs.len(), 1, "one ending notice: {said:?}");
+    assert!(
+        !said.iter().any(|s| s.starts_with("endpoint_refused:")),
+        "the red refusal notice stood over the door's own wait: {said:?}"
+    );
+}
+
+/// R737: the window ran out and the turn ended. When the door answers later, the watch files one
+/// `provider_back` offer and runs nothing; `/retry` is the one tap that resumes the turn it stopped.
+#[test]
+fn a_door_that_comes_back_after_the_turn_ended_offers_retry_and_replays_nothing() {
+    let scratch = letibot_sessionlog::testing::scratch("letibot-self-door-comeback");
+    let dir = scratch.join("letibot");
+    std::fs::create_dir_all(&dir).expect("config dir");
+    let port = dead_port();
+    std::fs::write(
+        dir.join("providers.toml"),
+        format!(
+            "# Written by self_door_waits.rs. Nothing here is the operator's file.\n\
+             [provider.selfy]\nprotocol = \"chat-completions\"\nkey = \"sk-test\"\n\
+             model = \"m\"\nwindow = 32768\nhosting = \"self\"\n\
+             url = \"http://127.0.0.1:{port}/v1/chat/completions\"\n"
+        ),
+    )
+    .expect("providers.toml");
+
+    let mut cfg = config(&scratch, "comeback", "selfy");
+    cfg.self_door_restart_budget = Duration::from_secs(2);
+    let parts = Parts::load(&cfg).expect("parts load");
+    let hub = Hub::new(cfg.session_id.clone());
+    let mut h = Harness::open(&parts, cfg, hub.clone()).expect("session opens");
+    let out = run_turn(&mut h, &mut Bare, Door::Prompt, |h| {
+        h.submit_operator(PROMPT).map(Some)
+    })
+    .expect("a turn runs");
+    assert!(out.is_err(), "the door was down: {out:?}");
+    let before = hub.retained().len();
+    std::thread::spawn(move || serve_on(port));
+    // The first probe is due at half the window (1 s of 2 s), inside it.
+    std::thread::sleep(Duration::from_millis(1_300));
+    assert!(
+        h.watch_provider_back(),
+        "the door answered its probe, so the offer is filed"
+    );
+    let said = warnings(&hub);
+    assert_eq!(
+        said.iter()
+            .filter(|s| s.starts_with("provider_back:"))
+            .count(),
+        1,
+        "one offer, said once: {said:?}"
+    );
+    assert!(
+        !hub.retained().iter().skip(before).any(|e| matches!(
+            &e.event,
+            SessionEvent::TurnStarted { .. } | SessionEvent::TurnFailed { .. }
+        )),
+        "the watch ran a turn or failed one instead of offering: {:?}",
+        hub.retained()
+            .iter()
+            .skip(before)
+            .map(|e| e.event.clone())
+            .collect::<Vec<_>>()
+    );
+    let out = run_turn(&mut h, &mut Bare, Door::Prompt, |h| {
+        h.retry_failed_turn().map(Some)
+    })
+    .expect("the retry runs");
+    let reply = out.unwrap_or_else(|e| panic!("`/retry` asked the failed request again: {e}"));
+    assert!(
+        reply.text.contains(ANSWER),
+        "the retry was answered by the door that came back: {reply:?}"
     );
 }
 

@@ -29,16 +29,20 @@ pub const OFFLINE_BUDGET: Duration = Duration::from_secs(60 * 60);
 /// The longest one wait for the network to come back.
 pub const OFFLINE_STEP: Duration = Duration::from_secs(30);
 
-/// R737: how long a turn keeps retrying a `hosting = "self"` door that is restarting - a refused
+/// R737: how long a turn keeps retrying a `hosting = "self"` door that is out - a refused
 /// connection, a reset before the first byte, or a `503` while it loads - before the turn ends and
-/// says so. The operator's own door answering `connection refused` for ~150 s during a planned
-/// restart ended every session on it; this is the bound that waits the restart out.
-pub const SELF_DOOR_RESTART_BUDGET: Duration = Duration::from_secs(4 * 60);
+/// says so. The operator's own door answering `connection refused` for ~10 minutes during a
+/// crash-loop ended every session on it at the four-minute bound this used to be; this is the
+/// window that waits the outage out, one hour by default and configurable as `[provider]
+/// restart_budget`.
+pub const SELF_DOOR_RESTART_BUDGET: Duration = Duration::from_secs(60 * 60);
 
-/// The first wait on a restarting self door, doubling from there per attempt (R737).
+/// The first wait on an out self door, doubling from there per attempt (R737). Each wait ends in
+/// a cheap health probe, so a long outage is probed at [`SELF_DOOR_RESTART_CAP`] and the whole
+/// prompt is only re-sent once the door answers.
 pub const SELF_DOOR_RESTART_STEP: Duration = Duration::from_secs(2);
 
-/// The longest one wait on a restarting self door, however far the doubling has run (R737).
+/// The longest one wait on an out self door, however far the doubling has run (R737).
 pub const SELF_DOOR_RESTART_CAP: Duration = Duration::from_secs(30);
 
 /// R737: the wait before the `attempts`-th retry of a restarting self door (`1` on the first):

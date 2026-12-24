@@ -1472,6 +1472,9 @@ pub struct App {
     /// (`SessionEvent::DoorQueue`). `None` is the door saying nothing, which is the row as it was:
     /// a cloud door has no queue this head can see.
     pub(crate) door_queue: Option<(u64, String)>,
+    /// R737: a self-hosted door the turn is waiting for, as `(model, since_ms)`: the status row
+    /// says `waiting for <model> to come back` until the lift, the ending or a new round.
+    pub(crate) waiting_provider: Option<(String, u64)>,
     /// A drawn status line and where the waiting words sit in it, from the last frame that computed
     /// them: an unchanged frame records the `Target::WaitingMonitor` door from this without
     /// recomputing `waiting_words` or rescanning the row, which is what keeps the per-frame path
@@ -2060,6 +2063,7 @@ impl App {
             activity_since_ms: None,
             first_byte: None,
             door_queue: None,
+            waiting_provider: None,
             waiting_hit: (String::new(), None),
             auto_compact_off: None,
             nags_paused: None,

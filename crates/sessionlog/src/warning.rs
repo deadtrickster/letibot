@@ -364,8 +364,18 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // A usage limit the provider put a time on: the session is parked until the reset and the turn
     // is owed again there. Nothing failed and nothing was lost - the wait IS the handling.
     ("limit_park", Class::Routine, Action::Nothing),
-    // A self-hosted door refused or reset while its server restarts: the turn waits and retries.
-    ("self_door_restart", Class::Routine, Action::Nothing),
+    // A self-hosted door is down and the turn is waiting for it: the wait IS the handling.
+    ("self_door_waiting", Class::Routine, Action::Nothing),
+    // The door answered again and the turn goes on; the wait's notice comes down with it.
+    ("self_door_back", Class::Routine, Action::Nothing),
+    // The door stayed down for the whole restart window: the turn ended, the session keeps watching.
+    ("self_door_down", Class::Failure, Action::Nothing),
+    // The door answered after the turn ended: the offer to resume it, one tap on a head.
+    (
+        "provider_back",
+        Class::Routine,
+        Action::Do("`/retry` resumes the turn it stopped"),
+    ),
     // The reset came, and the turn the park stopped went on by itself.
     ("limit_resumed", Class::Routine, Action::Nothing),
     // A switch a limit forced was undone once the limited model's own instant had passed.
@@ -1580,6 +1590,9 @@ pub const STATUS: &[&str] = &[
     "model_switch_not_applied",
     "model_switch_refused",
     "model_warm",
+    // A self-hosted door the turn is waiting for, and the lift when it answers again.
+    "self_door_waiting",
+    "self_door_back",
     // The session's own switches, and the wall it is standing at.
     "auto_compact_no_progress",
     "nags_paused",
@@ -2258,12 +2271,14 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_141_routine_18_refused_and_135_failures() {
+    fn the_table_is_143_routine_18_refused_and_136_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 294, "the table's size");
-        // 141: housekeeping, a command's own answer, and a hiccup already being handled. The newest
-        // is `daemon_updated` (the daemon re-executed onto a new build); before it `self_door_restart` (a self-hosted door restarting, the turn retries) and R738's
+        assert_eq!(TABLE.len(), 297, "the table's size");
+        // 143: housekeeping, a command's own answer, and a hiccup already being handled. The newest
+        // are `self_door_waiting`, `self_door_back` and `provider_back` (a self-hosted door that is
+        // down, the lift when it answers, and the offer to `/retry` after the window ran out); before
+        // them `daemon_updated` (the daemon re-executed onto a new build) and R738's
         // `operator_ask_expired` (an unanswered ask stopped holding a settled session); before them
         // R742's `todo_check_quiet` (a plan-check that named no act: parked on a person's answer,
         // or every row on a wait that reports its own ending - the line is the record, and no turn
@@ -2286,10 +2301,12 @@ mod the_register_census {
         // a longer deadline),
         // `reseat_prompts_kept` (R442: the prompt came back), `endpoint_wait`, `mode_restored` and
         // `breaker_reopened`.
-        assert_eq!(count(Class::Routine), 141, "the limits are routine");
+        assert_eq!(count(Class::Routine), 143, "the limits are routine");
         assert_eq!(count(Class::Refused), 18, "the eighteen in READER_INPUT");
-        // 135, and 141 + 18 + 135 is the 294 above: every row sits in exactly one register.
-        // The newest failure is R708's `config_fallback` - a `leticode.toml` that will not parse,
+        // 136, and 143 + 18 + 136 is the 297 above: every row sits in exactly one register.
+        // The newest failure is `self_door_down` - a self-hosted door that stayed down for the
+        // whole restart window, so the turn ended and the session keeps watching; before it R708's
+        // `config_fallback` - a `leticode.toml` that will not parse,
         // with the last clean copy standing in, so the settings in force are not the file's; before
         // it R560's `fold_refused_no_room` - a door whose whole window cannot
         // hold a fold at all, so nothing was compacted and another attempt is not the way out; a
@@ -2299,7 +2316,7 @@ mod the_register_census {
         // restart comes back on its parent's; before that R442's `reseat_prompts_nowhere` - a
         // prompt typed during a re-seat that failed, on a session whose log is closed, with
         // nowhere to go back to.
-        assert_eq!(count(Class::Failure), 135);
+        assert_eq!(count(Class::Failure), 136);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);

@@ -284,6 +284,28 @@ it is never sent to the model, and the turn carries on underneath it. Only a lif
 notice down; a skipped name is said once and forgotten, because the session is no less in trouble
 for it.
 
+A self-hosted provider (`hosting = "self"`) that is down - a refused connection, a reset before
+the first byte, or a `503` while the server loads - is waited out by the turn for up to
+`[provider] restart_budget` (an hour unless `leticode.toml` says otherwise), and the wait is said
+once as `warn`, code `self_door_waiting`. Each wait ends in a cheap health probe, and the prompt is
+sent again only once the door answers; a door that answers before the turn ends lifts the notice
+with `info`, code `self_door_back`. When the window runs out the turn ends with `error`, code
+`self_door_down`, whose sentence names the window and says `/retry` asks again when the door is
+back. The session keeps watching for the door without running a turn, and when it answers files
+`warn`, code `provider_back`, with an additive `action` object naming the one tap that resumes the
+turn it stopped - never a replay the daemon makes on its own:
+
+````markdown
+```letibot-notice
+{"version":1,"level":"warn","code":"provider_back","text":"the model server for local/qwen at 127.0.0.1:8080 answers again - `/retry` resumes the turn it stopped","model":"","since_ms":4000,"action":{"id":"retry","label":"Resume the turn","method":"POST","path":"/v1/sessions/s-1/verb","body":{"line":"/retry"}}}
+```
+````
+
+`action` is additive at the same fence version: every notice that is not a recovery offer omits it.
+`path` is the verb route for the session the notice is about and `body` is the line that route
+takes; `/retry` asks the failed turn's last request again as it stood. Cloud providers keep the
+fail-fast rule: the restart wait is only for a door this box hosts.
+
 #### A stopped session wakes for the message
 
 When `model` names a session the store holds with `/remote-control` on but no daemon is answering

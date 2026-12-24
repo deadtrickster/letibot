@@ -917,10 +917,11 @@ pub struct Config {
     /// How long a turn keeps retrying when the box has no network (name resolution, no route).
     /// Those waits do not spend `http_retries`; past this the turn ends and says it was offline.
     pub http_offline_budget: std::time::Duration,
-    /// R737: how long a turn keeps retrying a `hosting = "self"` door that is restarting - a
-    /// refused connection, a reset before the first byte, or a `503` - before the turn ends and
-    /// says so. Waits double from two seconds, capped at thirty per wait. A const's worth of
-    /// policy with a fixture's seam: no file key, so an older daemon reads every file as before.
+    /// R737: how long a turn waits for a `hosting = "self"` door that is out - a refused
+    /// connection, a reset before the first byte, or a `503` - before the turn ends and says so.
+    /// Waits double from two seconds, capped at thirty per wait, and each ends in a cheap health
+    /// probe before the prompt is sent again. `[provider] restart_budget` overrides the hour this
+    /// defaults to; the field is also a fixture's seam.
     pub self_door_restart_budget: std::time::Duration,
     /// How many consecutive rounds may produce nothing new before the turn stops. A round produces
     /// nothing new when no call returned an `Ok` result this turn had not already seen

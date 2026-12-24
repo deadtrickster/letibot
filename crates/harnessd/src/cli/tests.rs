@@ -306,6 +306,21 @@ fn a_sessions_fallback_list_replaces_the_boxs_and_carries_its_budget() {
         std::time::Duration::from_secs(300),
         "`[provider] offline_budget` is the turn's ladder budget"
     );
+    // And the self-hosted door's restart window, on the same rule.
+    cfg.self_door_restart_budget = std::time::Duration::from_secs(2);
+    session_fallback(&mut cfg);
+    assert_eq!(
+        cfg.self_door_restart_budget,
+        std::time::Duration::from_secs(2),
+        "a file that names no restart budget leaves the daemon's own"
+    );
+    cfg.leticode.provider.restart_budget = Some(std::time::Duration::from_secs(300));
+    session_fallback(&mut cfg);
+    assert_eq!(
+        cfg.self_door_restart_budget,
+        std::time::Duration::from_secs(300),
+        "`[provider] restart_budget` is the door's wait"
+    );
 }
 
 /// The Claude Code listing: the id a person types, then the facts a picker

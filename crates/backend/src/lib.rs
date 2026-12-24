@@ -311,6 +311,13 @@ pub trait MessagesBackend: Send + Sync {
         None
     }
 
+    /// A cheap check that the door answers again, used while a self-hosted door is out: the
+    /// daemon probes this before re-sending a whole prompt and after a turn ended to offer
+    /// `/retry`. The default says no for a backend that is not an HTTP door.
+    fn answers_now(&self) -> bool {
+        false
+    }
+
     /// One completion over the request, streaming deltas to `on_delta` as they
     /// arrive. `StreamFlow::Stop` from the callback closes the connection and
     /// the result is `Err(BackendError::Aborted)`.

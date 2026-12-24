@@ -186,6 +186,14 @@ const STATE_CODES: &[(&str, &str)] = &[
         "model_switch_pending",
         "the status row until the switch lands",
     ),
+    (
+        "self_door_waiting",
+        "the status row: waiting for the model server to come back",
+    ),
+    (
+        "self_door_down",
+        "the turn's own terminal state, from `TurnFailed` (same sentence)",
+    ),
     ("daemon_starting", "the boot line on the tail"),
     ("daemon_started", "the boot line, which it ends"),
     ("model_set", "the header's model"),
@@ -363,5 +371,43 @@ fn a_daemon_fact_with_no_model_twin_is_held_and_counted() {
         !a.hist_lines.join("\n").contains("no boundary"),
         "it drew a row: {}",
         a.hist_lines.join("\n")
+    );
+}
+
+/// R737: the door's wait is replayed as state in the order it happened - a head that attaches
+/// after the turn ended draws no wait, and one that attaches while it waits names the model.
+#[test]
+fn a_snapshot_replays_the_door_wait_until_the_turn_it_belonged_to_ended() {
+    let said = "the model server for local/qwen at 127.0.0.1:8080 is not answering; waiting for \
+                it to come back, for up to 1h before the turn ends and says so.";
+    let waiting = Warned {
+        code: "self_door_waiting".into(),
+        detail: said.into(),
+        ts: 1,
+    };
+    let mut ended = Hub::new("s").snapshot();
+    ended.warnings = vec![
+        waiting.clone(),
+        Warned {
+            code: "turn_failed".into(),
+            detail: "the turn ended".into(),
+            ts: 2,
+        },
+    ];
+    let mut a = app();
+    a.apply(hello("s", vec![brief("s", "one", false)], ended));
+    assert!(
+        a.waiting_provider.is_none(),
+        "a turn that ended is not still waiting: {:?}",
+        a.waiting_provider
+    );
+    let mut mid = Hub::new("s").snapshot();
+    mid.warnings = vec![waiting];
+    let mut b = app();
+    b.apply(hello("s", vec![brief("s", "one", false)], mid));
+    assert_eq!(
+        b.waiting_provider.as_ref().map(|(m, _)| m.as_str()),
+        Some("local/qwen"),
+        "the wait names the model it waits for"
     );
 }

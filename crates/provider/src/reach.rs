@@ -73,6 +73,38 @@ pub fn up_all(urls: &[String]) -> Vec<bool> {
     })
 }
 
+/// How long a health probe's connect and read may take: a door on this box answers in a
+/// millisecond, and one that is down must not hold a turn's wait for minutes.
+const PROBE_CONNECT: Duration = Duration::from_millis(800);
+const PROBE_READ: Duration = Duration::from_secs(2);
+
+/// Whether a door answers a cheap health probe right now: `/health` when the server has one
+/// (llama.cpp answers 200 when ready and 503 while it loads), else `/v1/models` for an
+/// OpenAI-shaped door that 404s `/health`. A scheme this tree's HTTP client cannot speak falls
+/// back to a TCP connect.
+pub fn answers_now(url: &str) -> bool {
+    if !url.starts_with("http://") {
+        return up(url);
+    }
+    let Some(at) = authority(url) else {
+        return false;
+    };
+    let Ok(mut ep) = letibot_http::Endpoint::parse(&at) else {
+        return false;
+    };
+    ep.connect_timeout = PROBE_CONNECT;
+    ep.read_timeout = PROBE_READ;
+    match letibot_http::get(&ep, "/health") {
+        Ok(_) => true,
+        // A door with no `/health` route answers 404; `/v1/models` is the door every
+        // OpenAI-shaped server answers. Any other status is the server saying it is not ready.
+        Err(letibot_http::HttpError::Status { code: 404, .. }) => {
+            letibot_http::get(&ep, "/v1/models").is_ok()
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,5 +135,67 @@ mod tests {
             format!("http://{}/v1", t.local_addr().unwrap())
         };
         assert_eq!(up_all(&[open, closed]), vec![true, false]);
+    }
+
+    /// One server answering a status per route, on a thread: `(url, join)`.
+    fn answering(routes: &'static [(&'static str, u16)]) -> (String, std::thread::JoinHandle<()>) {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let h = std::thread::spawn(move || {
+            for s in l.incoming().take(routes.len()) {
+                let Ok(mut s) = s else { continue };
+                let mut buf = [0u8; 1024];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = req
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or("")
+                    .to_string();
+                let code = routes
+                    .iter()
+                    .find(|(p, _)| *p == path)
+                    .map(|(_, c)| *c)
+                    .unwrap_or(404);
+                let _ = s.write_all(
+                    format!(
+                        "HTTP/1.1 {code} X\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                    )
+                    .as_bytes(),
+                );
+                let _ = s.flush();
+            }
+        });
+        (format!("http://127.0.0.1:{port}/v1/chat/completions"), h)
+    }
+
+    /// The probe asks `/health` first and `/v1/models` only when that route is missing; a door
+    /// that answers neither 200 is still down.
+    #[test]
+    fn a_health_probe_answers_only_for_a_door_that_is_ready() {
+        let (url, h) = answering(&[("/health", 200)]);
+        assert!(answers_now(&url), "/health 200 is a door that is up");
+        h.join().unwrap();
+
+        let (url, h) = answering(&[("/health", 404), ("/v1/models", 200)]);
+        assert!(
+            answers_now(&url),
+            "a door with no /health is asked for /v1/models"
+        );
+        h.join().unwrap();
+
+        let (url, h) = answering(&[("/health", 503)]);
+        assert!(!answers_now(&url), "503 is a server still loading");
+        h.join().unwrap();
+
+        let closed = {
+            let t = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}/v1", t.local_addr().unwrap())
+        };
+        assert!(!answers_now(&closed), "nothing listens there");
     }
 }

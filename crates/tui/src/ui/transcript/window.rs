@@ -1166,6 +1166,10 @@ impl App {
                             lines: lines.len(),
                             text,
                             title,
+                            code: match n {
+                                crate::app::Note::Warned(w) => Some(w.code.clone()),
+                                _ => None,
+                            },
                         });
                     }
                     hist_lines.extend(lines);

@@ -482,10 +482,11 @@ impl App {
             Vec::new()
         };
         let mut before: Vec<(Placed, Note)> = Vec::new();
+        self.waiting_from_snapshot(&s.warnings);
         for w in s.warnings {
             // Same rule as the live arm: `turn_failed` is the log's record of what the turn's own terminal state
             // already says on the screen, so filtering it here is what stops a snapshot putting it back.
-            if w.code == "turn_failed" {
+            if w.code == "turn_failed" || w.code == "self_door_down" {
                 continue;
             }
             // The boot's steps are state (`App::boot_warning`), here as on the live arm.
