@@ -145,6 +145,7 @@ fn loopback_stub(head: &str, body: &str) -> (u16, std::sync::Arc<std::sync::atom
             let mut want = 0usize;
             loop {
                 match s.read(&mut buf) {
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Ok(0) | Err(_) => break,
                     Ok(n) => acc.extend_from_slice(&buf[..n]),
                 }

@@ -118,7 +118,7 @@ fn door(acts: &'static [Act], usages: &'static [&'static str]) -> Door {
             let Ok(mut s) = stream else { continue };
             let mut head = Vec::new();
             let mut byte = [0u8; 1];
-            while !head.ends_with(b"\r\n\r\n") && s.read(&mut byte).is_ok_and(|k| k == 1) {
+            while !head.ends_with(b"\r\n\r\n") && s.read_exact(&mut byte).is_ok() {
                 head.push(byte[0]);
             }
             let head = String::from_utf8_lossy(&head).into_owned();

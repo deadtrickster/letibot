@@ -248,6 +248,7 @@ fn read_request(s: &mut std::net::TcpStream) -> Vec<u8> {
     let mut want = 0usize;
     loop {
         match s.read(&mut buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Ok(0) | Err(_) => break,
             Ok(n) => acc.extend_from_slice(&buf[..n]),
         }

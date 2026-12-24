@@ -1193,7 +1193,7 @@ fn kimi_door(usages: Option<&'static str>) -> (u16, Arc<Mutex<Vec<String>>>) {
             let Ok(mut s) = stream else { continue };
             let mut head = Vec::new();
             let mut byte = [0u8; 1];
-            while !head.ends_with(b"\r\n\r\n") && s.read(&mut byte).is_ok_and(|n| n == 1) {
+            while !head.ends_with(b"\r\n\r\n") && s.read_exact(&mut byte).is_ok() {
                 head.push(byte[0]);
             }
             let head = String::from_utf8_lossy(&head).into_owned();

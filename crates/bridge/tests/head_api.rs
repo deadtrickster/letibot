@@ -3149,6 +3149,7 @@ fn read_http(s: &mut TcpStream) -> (String, Vec<(String, String)>, String) {
     let mut want = 0usize;
     loop {
         match s.read(&mut buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Ok(0) | Err(_) => break,
             Ok(n) => acc.extend_from_slice(&buf[..n]),
         }
@@ -11043,6 +11044,7 @@ fn read_events(s: &mut TcpStream, name: &str, n: usize) -> Vec<Value> {
             return got;
         }
         match s.read(&mut buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Ok(0) | Err(_) => return got,
             Ok(k) => acc.push_str(&String::from_utf8_lossy(&buf[..k])),
         }

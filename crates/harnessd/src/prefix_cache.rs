@@ -836,7 +836,7 @@ mod tests {
                 let mut byte = [0u8; 1];
                 let mut content_length = 0usize;
                 // Read to the end of the headers, then the body they promise.
-                while let Ok(1) = c.read(&mut byte) {
+                while c.read_exact(&mut byte).is_ok() {
                     head.push(byte[0]);
                     if head.ends_with(b"\r\n\r\n") {
                         let text = String::from_utf8_lossy(&head).into_owned();

@@ -459,6 +459,7 @@ fn a_model_that_says(answer: &str) -> String {
             let mut want: Option<usize> = None;
             loop {
                 match s.read(&mut buf) {
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                     Ok(0) | Err(_) => break,
                     Ok(n) => acc.extend_from_slice(&buf[..n]),
                 }

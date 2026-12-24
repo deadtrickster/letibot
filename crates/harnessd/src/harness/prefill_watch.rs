@@ -604,7 +604,12 @@ mod tests {
             for c in l.incoming() {
                 let Ok(mut c) = c else { return };
                 let mut buf = [0u8; 2048];
-                let read = c.read(&mut buf).unwrap_or(0);
+                let read = loop {
+                    match c.read(&mut buf) {
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        r => break r.unwrap_or(0),
+                    }
+                };
                 let head = String::from_utf8_lossy(&buf[..read]).into_owned();
                 let path = head
                     .lines()
@@ -653,7 +658,12 @@ mod tests {
             for c in l.incoming() {
                 let Ok(mut c) = c else { return };
                 let mut buf = [0u8; 2048];
-                let read = c.read(&mut buf).unwrap_or(0);
+                let read = loop {
+                    match c.read(&mut buf) {
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        r => break r.unwrap_or(0),
+                    }
+                };
                 let head = String::from_utf8_lossy(&buf[..read]).into_owned();
                 let path = head
                     .lines()

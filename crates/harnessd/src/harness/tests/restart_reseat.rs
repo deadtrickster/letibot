@@ -1051,7 +1051,7 @@ fn a_server_that_cannot_say() -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
             let mut head = Vec::new();
             let mut byte = [0u8; 1];
             let mut len = 0usize;
-            while let Ok(1) = c.read(&mut byte) {
+            while c.read_exact(&mut byte).is_ok() {
                 head.push(byte[0]);
                 if head.ends_with(b"\r\n\r\n") {
                     let text = String::from_utf8_lossy(&head).into_owned();

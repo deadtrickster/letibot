@@ -1621,6 +1621,7 @@ mod tests {
                     break;
                 }
                 Ok(_) => continue,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(e) => panic!("the replaced link's socket is still open after 2 s: {e}"),
             }
         }

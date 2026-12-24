@@ -101,6 +101,7 @@ fn read_request(mut s: TcpStream) -> String {
     let mut want = 0usize;
     loop {
         match s.read(&mut buf) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Ok(0) | Err(_) => break,
             Ok(n) => acc.extend_from_slice(&buf[..n]),
         }
