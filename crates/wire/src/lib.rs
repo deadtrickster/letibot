@@ -2,7 +2,9 @@
 //! and the stable route names `/v1/info` answers. The bridge writes from these constants, and
 //! letichat's TypeScript is generated from them, so the two cannot name different versions.
 
+pub mod corpus;
 pub mod fence;
+pub mod generate;
 
 /// `X-Letibot-Protocol` and `/v1/info`'s `protocol`. On L3 a change a client must know about moves
 /// this number (`docs/protocol/versioning.md` PROPOSED 6).
@@ -58,6 +60,10 @@ pub const ROUTE_NAMES: &[&str] = &[
     "operator.links",
     "operator.revoke",
 ];
+
+/// What head-api sends a chat unasked. `notify` is the POST to the chat's `/api/letibot/notify`
+/// when a card opens or settles with no completion attached.
+pub const PUSHES: &[&str] = &["notify"];
 
 /// `/v1/info`'s `fences`: each fence's name and the version its writer emits.
 pub fn fence_versions() -> serde_json::Value {

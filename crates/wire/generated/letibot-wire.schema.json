@@ -1,0 +1,213 @@
+{
+  "$defs": {
+    "corpus": {
+      "description": "crates/wire/fixtures/corpus.json",
+      "properties": {
+        "blocks": {
+          "items": {
+            "properties": {
+              "body": {
+                "type": "object"
+              },
+              "bytes": {
+                "type": "string"
+              },
+              "fallback": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "fence": {
+                "enum": [
+                  "letibot-tool",
+                  "letibot-card",
+                  "letibot-files",
+                  "letibot-notice",
+                  "letibot-media",
+                  "letibot-delivery"
+                ]
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "fence",
+              "body",
+              "fallback",
+              "bytes"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "goldens": {
+          "items": {
+            "properties": {
+              "fences": {
+                "items": {
+                  "enum": [
+                    "letibot-tool",
+                    "letibot-card",
+                    "letibot-files",
+                    "letibot-notice",
+                    "letibot-media",
+                    "letibot-delivery"
+                  ]
+                },
+                "type": "array"
+              },
+              "file": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "file",
+              "fences"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "placeholders": {
+          "type": "string"
+        },
+        "version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "version",
+        "placeholders",
+        "goldens",
+        "blocks"
+      ],
+      "type": "object"
+    },
+    "info": {
+      "description": "GET /v1/info",
+      "properties": {
+        "box": {
+          "type": "string"
+        },
+        "build": {
+          "type": "string"
+        },
+        "fences": {
+          "additionalProperties": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "required": [
+            "letibot-tool",
+            "letibot-card",
+            "letibot-files",
+            "letibot-notice",
+            "letibot-media",
+            "letibot-delivery"
+          ],
+          "type": "object"
+        },
+        "oldest_client": {
+          "type": "string"
+        },
+        "protocol": {
+          "type": "string"
+        },
+        "routes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "protocol",
+        "oldest_client",
+        "build",
+        "box",
+        "fences",
+        "routes"
+      ],
+      "type": "object"
+    },
+    "letibot-card": {
+      "description": "one own card, ending the stream",
+      "properties": {
+        "version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "type": "object"
+    },
+    "letibot-delivery": {
+      "description": "the first paragraph of a steer's own stream, and only there",
+      "properties": {
+        "version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "type": "object"
+    },
+    "letibot-files": {
+      "description": "once, after the turn's last text, only if the turn changed a file",
+      "properties": {
+        "version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "type": "object"
+    },
+    "letibot-media": {
+      "description": "once, right after the tool fence of the call that made it",
+      "properties": {
+        "version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "type": "object"
+    },
+    "letibot-notice": {
+      "description": "one provider trouble, on its own paragraph, never ending the stream",
+      "properties": {
+        "version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "type": "object"
+    },
+    "letibot-tool": {
+      "description": "once per tool call, in the assistant's content",
+      "properties": {
+        "version": {
+          "const": 1
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://github.com/deadtrickster/letibot/crates/wire/generated/letibot-wire.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "letibot head-api contract"
+}

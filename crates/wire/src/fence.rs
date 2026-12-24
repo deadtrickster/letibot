@@ -31,8 +31,8 @@ pub struct Fence {
     /// Sent only to a chat that names it in the request's `letibot.fences`; any other chat gets
     /// the fallback text alone. A fence newer than deployed chats starts out this way.
     pub opt_in: bool,
-    /// The route names whose bodies may carry it.
-    pub routes: &'static [&'static str],
+    /// The route names and pushes whose bodies may carry it.
+    pub carried_by: &'static [&'static str],
     /// Where it stands in a stream, in words.
     pub position: &'static str,
 }
@@ -45,7 +45,7 @@ pub const FENCES: &[Fence] = &[
         version: TOOL_VERSION,
         fallback: true,
         opt_in: false,
-        routes: &["chat.completions", "sessions.history", "child.transcript"],
+        carried_by: &["chat.completions", "sessions.history", "child.transcript"],
         position: "once per tool call, in the assistant's content",
     },
     Fence {
@@ -53,7 +53,7 @@ pub const FENCES: &[Fence] = &[
         version: CARD_VERSION,
         fallback: true,
         opt_in: false,
-        routes: &["chat.completions", "sessions.history"],
+        carried_by: &["chat.completions", "sessions.history", "notify"],
         position: "one own card, ending the stream",
     },
     Fence {
@@ -61,7 +61,7 @@ pub const FENCES: &[Fence] = &[
         version: FILES_VERSION,
         fallback: true,
         opt_in: false,
-        routes: &["chat.completions"],
+        carried_by: &["chat.completions"],
         position: "once, after the turn's last text, only if the turn changed a file",
     },
     Fence {
@@ -69,7 +69,7 @@ pub const FENCES: &[Fence] = &[
         version: NOTICE_VERSION,
         fallback: false,
         opt_in: false,
-        routes: &["chat.completions"],
+        carried_by: &["chat.completions"],
         position: "one provider trouble, on its own paragraph, never ending the stream",
     },
     Fence {
@@ -77,7 +77,7 @@ pub const FENCES: &[Fence] = &[
         version: MEDIA_VERSION,
         fallback: true,
         opt_in: true,
-        routes: &["chat.completions"],
+        carried_by: &["chat.completions"],
         position: "once, right after the tool fence of the call that made it",
     },
     Fence {
@@ -85,7 +85,7 @@ pub const FENCES: &[Fence] = &[
         version: DELIVERY_VERSION,
         fallback: false,
         opt_in: false,
-        routes: &["chat.completions"],
+        carried_by: &["chat.completions"],
         position: "the first paragraph of a steer's own stream, and only there",
     },
 ];
@@ -170,11 +170,15 @@ mod tests {
     }
 
     #[test]
-    fn every_fence_is_carried_by_a_named_route() {
+    fn every_fence_is_carried_by_a_named_route_or_push() {
         for f in FENCES {
-            assert!(!f.routes.is_empty(), "{}", f.name);
-            for r in f.routes {
-                assert!(crate::ROUTE_NAMES.contains(r), "{} names {r}", f.name);
+            assert!(!f.carried_by.is_empty(), "{}", f.name);
+            for r in f.carried_by {
+                assert!(
+                    crate::ROUTE_NAMES.contains(r) || crate::PUSHES.contains(r),
+                    "{} names {r}",
+                    f.name
+                );
             }
         }
     }

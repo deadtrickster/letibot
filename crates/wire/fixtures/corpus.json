@@ -1,0 +1,186 @@
+{
+  "version": 1,
+  "placeholders": "A golden writes a volatile number as an unquoted <name> after a colon. Read each as 0 before parsing.",
+  "goldens": [
+    {
+      "file": "crates/bridge/tests/fixtures/head_api/child-transcript-200.json",
+      "fences": [
+        "letibot-tool"
+      ]
+    },
+    {
+      "file": "crates/bridge/tests/fixtures/head_api/completion-edit-diff.sse",
+      "fences": [
+        "letibot-tool",
+        "letibot-tool",
+        "letibot-files"
+      ]
+    },
+    {
+      "file": "crates/bridge/tests/fixtures/head_api/completion-own-question.sse",
+      "fences": [
+        "letibot-card"
+      ]
+    },
+    {
+      "file": "crates/bridge/tests/fixtures/head_api/completion-steer.sse",
+      "fences": [
+        "letibot-delivery"
+      ]
+    },
+    {
+      "file": "crates/bridge/tests/fixtures/head_api/completion-tool-media-file.sse",
+      "fences": [
+        "letibot-tool",
+        "letibot-media",
+        "letibot-tool",
+        "letibot-media",
+        "letibot-files"
+      ]
+    },
+    {
+      "file": "crates/bridge/tests/fixtures/head_api/completion-tool-media-image.sse",
+      "fences": [
+        "letibot-tool",
+        "letibot-media"
+      ]
+    },
+    {
+      "file": "crates/bridge/tests/fixtures/head_api/completion-trouble.sse",
+      "fences": [
+        "letibot-notice"
+      ]
+    },
+    {
+      "file": "crates/bridge/tests/fixtures/head_api/completion-turn-continues.sse",
+      "fences": [
+        "letibot-notice"
+      ]
+    },
+    {
+      "file": "crates/bridge/tests/fixtures/head_api/completion-wake.sse",
+      "fences": [
+        "letibot-notice"
+      ]
+    },
+    {
+      "file": "crates/bridge/tests/fixtures/head_api/completion-write-new-file.sse",
+      "fences": [
+        "letibot-tool",
+        "letibot-files"
+      ]
+    },
+    {
+      "file": "crates/bridge/tests/fixtures/head_api/history-turn.json",
+      "fences": [
+        "letibot-tool",
+        "letibot-card"
+      ]
+    },
+    {
+      "file": "crates/bridge/tests/fixtures/head_api/notify-board-card.json",
+      "fences": [
+        "letibot-card"
+      ]
+    },
+    {
+      "file": "crates/bridge/tests/fixtures/head_api/notify-card.json",
+      "fences": [
+        "letibot-card"
+      ]
+    },
+    {
+      "file": "crates/bridge/tests/fixtures/head_api/notify-secret-card.json",
+      "fences": [
+        "letibot-card"
+      ]
+    }
+  ],
+  "blocks": [
+    {
+      "name": "a tool call with its one-line fallback",
+      "fence": "letibot-tool",
+      "body": {
+        "id": "call_1",
+        "name": "bash",
+        "outcome": "ok",
+        "target": "cargo test",
+        "version": 1
+      },
+      "fallback": "> **Bash** `cargo test` - ok",
+      "bytes": "```letibot-tool\n{\"id\":\"call_1\",\"name\":\"bash\",\"outcome\":\"ok\",\"target\":\"cargo test\",\"version\":1}\n```\n<!-- letibot:fallback:start -->\n> **Bash** `cargo test` - ok\n<!-- letibot:fallback:end -->"
+    },
+    {
+      "name": "a card whose fallback has blank lines and a list",
+      "fence": "letibot-card",
+      "body": {
+        "choices": [
+          "yes",
+          "no"
+        ],
+        "question": "Ship it?",
+        "version": 1
+      },
+      "fallback": "Ship it?\n\n1. yes\n2. no",
+      "bytes": "```letibot-card\n{\"choices\":[\"yes\",\"no\"],\"question\":\"Ship it?\",\"version\":1}\n```\n<!-- letibot:fallback:start -->\nShip it?\n\n1. yes\n2. no\n<!-- letibot:fallback:end -->"
+    },
+    {
+      "name": "a turn's files, with backticks in the fallback",
+      "fence": "letibot-files",
+      "body": {
+        "files": [
+          {
+            "added": 2,
+            "created": false,
+            "path": "src/lib.rs",
+            "removed": 1
+          }
+        ],
+        "version": 1
+      },
+      "fallback": "Files changed: `src/lib.rs` (+2 -1)",
+      "bytes": "```letibot-files\n{\"files\":[{\"added\":2,\"created\":false,\"path\":\"src/lib.rs\",\"removed\":1}],\"version\":1}\n```\n<!-- letibot:fallback:start -->\nFiles changed: `src/lib.rs` (+2 -1)\n<!-- letibot:fallback:end -->"
+    },
+    {
+      "name": "media with a non-ASCII name",
+      "fence": "letibot-media",
+      "body": {
+        "call_id": "call_2",
+        "items": [
+          {
+            "kind": "image",
+            "name": "café.png"
+          }
+        ],
+        "version": 1
+      },
+      "fallback": "Made `café.png`",
+      "bytes": "```letibot-media\n{\"call_id\":\"call_2\",\"items\":[{\"kind\":\"image\",\"name\":\"café.png\"}],\"version\":1}\n```\n<!-- letibot:fallback:start -->\nMade `café.png`\n<!-- letibot:fallback:end -->"
+    },
+    {
+      "name": "a notice has no fallback",
+      "fence": "letibot-notice",
+      "body": {
+        "code": "provider_stall",
+        "level": "warn",
+        "model": "glm/glm-5.4",
+        "since_ms": 12,
+        "text": "glm/glm-5.4 has gone quiet",
+        "version": 1
+      },
+      "fallback": null,
+      "bytes": "```letibot-notice\n{\"code\":\"provider_stall\",\"level\":\"warn\",\"model\":\"glm/glm-5.4\",\"since_ms\":12,\"text\":\"glm/glm-5.4 has gone quiet\",\"version\":1}\n```"
+    },
+    {
+      "name": "a steer's delivery has no fallback",
+      "fence": "letibot-delivery",
+      "body": {
+        "delivery": "steer",
+        "turn_id": "t-1",
+        "version": 1
+      },
+      "fallback": null,
+      "bytes": "```letibot-delivery\n{\"delivery\":\"steer\",\"turn_id\":\"t-1\",\"version\":1}\n```"
+    }
+  ]
+}

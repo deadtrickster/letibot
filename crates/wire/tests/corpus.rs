@@ -1,0 +1,122 @@
+//! The shared corpus, from the Rust side: the goldens carry the fences the manifest says, at the
+//! registry's versions, and the writers produce each block's bytes. letichat runs the same manifest
+//! through its reader.
+
+use std::path::{Path, PathBuf};
+
+use letibot_wire::corpus::{check_found, golden_fences};
+use letibot_wire::fence::{self, Found};
+use letibot_wire::generate::canonical;
+use serde_json::Value;
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn manifest() -> Value {
+    let text = std::fs::read_to_string(root().join("crates/wire/fixtures/corpus.json"))
+        .expect("the corpus manifest");
+    serde_json::from_str(&text).expect("the manifest is JSON")
+}
+
+fn strs(v: &Value) -> Vec<&str> {
+    v.as_array()
+        .expect("an array")
+        .iter()
+        .map(|s| s.as_str().expect("a string"))
+        .collect()
+}
+
+#[test]
+fn every_golden_carries_the_fences_the_manifest_names() {
+    let m = manifest();
+    assert_eq!(m["version"], 1);
+    for g in m["goldens"].as_array().expect("goldens") {
+        let file = g["file"].as_str().expect("file");
+        let text = std::fs::read_to_string(root().join(file)).expect(file);
+        let found = golden_fences(file, &text).unwrap_or_else(|e| panic!("{file}: {e}"));
+        let names: Vec<&str> = found.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, strs(&g["fences"]), "{file}");
+        for f in &found {
+            check_found(f).unwrap_or_else(|e| panic!("{file}: {e}"));
+        }
+    }
+}
+
+/// A new golden that carries a fence joins the corpus, so letichat reads it too.
+#[test]
+fn every_golden_with_a_fence_is_in_the_manifest() {
+    let m = manifest();
+    let listed: Vec<&str> = m["goldens"]
+        .as_array()
+        .expect("goldens")
+        .iter()
+        .map(|g| g["file"].as_str().expect("file"))
+        .collect();
+    let dir = "crates/bridge/tests/fixtures/head_api";
+    for e in std::fs::read_dir(root().join(dir)).expect(dir).flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !(name.ends_with(".sse") || name.ends_with(".json")) || name == "info.json" {
+            continue;
+        }
+        let text = std::fs::read_to_string(e.path()).expect("golden");
+        let file = format!("{dir}/{name}");
+        if !golden_fences(&file, &text).unwrap_or_default().is_empty() {
+            assert!(
+                listed.contains(&file.as_str()),
+                "{file} carries a fence and is not listed"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_writers_produce_each_blocks_bytes_and_the_reader_gets_them_back() {
+    let m = manifest();
+    let blocks = m["blocks"].as_array().expect("blocks");
+    let fences: Vec<&str> = blocks
+        .iter()
+        .map(|b| b["fence"].as_str().unwrap())
+        .collect();
+    for f in fence::FENCES {
+        assert!(fences.contains(&f.name), "no block case for {}", f.name);
+    }
+    for b in blocks {
+        let case = b["name"].as_str().expect("name");
+        let name = b["fence"].as_str().expect("fence");
+        let body = canonical(&b["body"]).to_string();
+        let fallback = b["fallback"].as_str();
+        let registered = fence::get(name).expect(name);
+        assert_eq!(fallback.is_some(), registered.fallback, "{case}");
+        let written = match fallback {
+            Some(fb) => fence::block(name, &body, fb),
+            None => fence::bare(name, &body),
+        };
+        assert_eq!(written, b["bytes"].as_str().expect("bytes"), "{case}");
+        let found = fence::scan(&written);
+        assert_eq!(
+            found,
+            [Found {
+                name: name.into(),
+                body,
+                fallback: fallback.map(str::to_string),
+            }],
+            "{case}"
+        );
+        check_found(&found[0]).unwrap_or_else(|e| panic!("{case}: {e}"));
+    }
+}
+
+/// `/v1/info`'s golden answers the registry and the route names.
+#[test]
+fn the_info_golden_answers_the_registry() {
+    let text =
+        std::fs::read_to_string(root().join("crates/bridge/tests/fixtures/head_api/info.json"))
+            .expect("info golden");
+    let start = text.find('{').expect("a body");
+    let info: Value = serde_json::from_str(&text[start..]).expect("info is JSON");
+    assert_eq!(info["fences"], letibot_wire::fence_versions());
+    assert_eq!(strs(&info["routes"]), letibot_wire::ROUTE_NAMES);
+    assert_eq!(info["protocol"], letibot_wire::HEAD_API_PROTOCOL);
+    assert_eq!(info["oldest_client"], letibot_wire::HEAD_API_OLDEST_CLIENT);
+}
