@@ -50,6 +50,7 @@ IS. "Shape" is the one the code arrives in. "Golden" is the pinned file under
 | `no_title` | api | `/rename` with no title on the line | `head_api.rs:5276-5283` | - |
 | `no_content` | api | a board write with no row words | `head_api.rs:6810`, `:6844` | - |
 | `bad_status` | api | a board write whose state is outside the five words | `head_api.rs:6814`, `:6842` | - |
+| `invalid_answer` | api | a seat board's answer the question's options refuse (`choice` out of range, a note with no choice, two answers in one body); the question stays open | `head_api/seats.rs` `answer_of`, `answer_live`, `settle_rows` | - |
 | `not_websocket` | api | `GET /v1/term` without the websocket upgrade headers | `head_api/term.rs` `prepare` | - |
 | `invalid_query` | api | `GET /v1/term` with a `target` other than `byobu`/`tui`, a bad `name` or `session`, or a non-numeric `rows`/`cols` | `head_api/term.rs` `parse_query` | - |
 | `unknown_delivery` | openai+code | a `delivery` word outside `steer` and `queue`; nothing is sent | `head_api.rs:5981` | - |
@@ -74,7 +75,7 @@ IS. "Shape" is the one the code arrives in. "Golden" is the pinned file under
 | 404 | `no_child` | api | a child of another session: never somebody else's transcript | `head_api.rs:6550` | `child-transcript-404.json` |
 | 404 | `no_call` | api | a call id the session does not hold; it never says what the call held | `head_api.rs:6197-6202` | `tool-404-no-call.json` |
 | 404 | `no_media` | api | an id the session's rows hold no media for, or a file that is gone (an unreadable workspace is also `502 no_media`) | `head_api/media.rs:241`, `:244` | `media-404-no-media.json` |
-| 404 | `no_row` | api | a board `PATCH` for words no row carries: words that are not a row are not an invitation to add one | `head_api.rs:6916-6924` | - |
+| 404 | `no_row` | api | a board `PATCH` for words no row carries: words that are not a row are not an invitation to add one; the seat board's `answer` says it too | `head_api.rs:6916-6924`, `head_api/seats.rs` `no_row_said` | - |
 | 404 | `term_off` | api | `GET /v1/term` on a head-api started without `--term`; answered to any valid token, before the owner check | `head_api.rs` `term_route` | - |
 | 404 | `not_queued` | api | a queue take-back after the row's turn started, after it was taken back, or for a row never queued here | `head_api.rs:4162` | `queue-withdraw-404.json` |
 | 404 | `stale` | card | `POST /v1/cards/secret` on a card that is no longer open | `head_api.rs:7398-7400` | `cards-secret-404-stale.json` |
@@ -84,6 +85,8 @@ IS. "Shape" is the one the code arrives in. "Golden" is the pinned file under
 | 409 | `stale`, `code: card_expired` | card | `POST /v1/cards/answer` on a card that is gone, already answered, or whose session is no longer exposed; a client locks the card and re-reads `GET /v1/cards` | `card_expired` | `cards-answer-409-stale.json` |
 | 409 | `window_too_small` | api, plus two extra keys | the door's window cannot hold the conversation; `resident` and `window` ride beside the message (R705) | `head_api.rs:5719-5732` | - |
 | 409 | `already_there` | api | a board row with those exact words already on the board: a row's words are its key | `head_api.rs:6884-6892` | - |
+| 409 | `no_question` | api | `POST /v1/seats/{id}/todos/answer` for a row that is not waiting on that question any more (a question already answered is `200` with `already: true`, not this) | `head_api/seats.rs` `no_question_said` | - |
+| 409 | `held_elsewhere` | api | a wake, or a seat board's answer on a session, that another live process holds; the sentence names the holder - the same rule the session list's `held` reads | `head_api.rs:3862`, `head_api/seats.rs` `held_said` | - |
 | 409 | `refused` | api | the daemon's own refusal of a mode move | `head_api.rs:5759` | - |
 | 409 | *(daemon's sentence)* | card | the daemon's refusal of a program's `allow-all` consent; the card stands | `head_api.rs:5934-5935` | - |
 | 410 | *(none)* | openai | a pairing code that expired, was declined, or was already used (`PairError::Expired`, `Denied`, `AlreadyUsed`) | `head_api/pair.rs:93-101` | - |

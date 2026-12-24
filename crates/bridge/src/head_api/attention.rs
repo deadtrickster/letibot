@@ -302,7 +302,9 @@ fn board_items(
                         v["seat"] = json!(name);
                         v["seat_id"] = json!(seat);
                         v["options"] = json!(options);
-                        v["answer"] = json!("none");
+                        // The door is the seat board's own: `title` is the row's words and `body`
+                        // the question, which is all `POST /v1/seats/{seat_id}/todos/answer` takes.
+                        v["answer"] = json!("seat");
                         out.push(v);
                     }
                     TodoNeed::External { what, since_ms } => {

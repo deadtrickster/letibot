@@ -16,10 +16,18 @@ use std::time::{Duration, Instant};
 
 use letibot_room::SeatId;
 use letibot_room::chat::handle_of;
-use letibot_tokencore::store::{Archived, StoredSession, TodoItem, TodoStatus};
+use letibot_sessionlog::client::Inbound;
+use letibot_sessionlog::event::{TodoEntry, TodoNeed as WireNeed};
+use letibot_sessionlog::protocol::ServerFrame;
+use letibot_sessionlog::question::QuestionAnswer;
+use letibot_tokencore::store::{Archived, StoredSession, TodoBy, TodoItem, TodoNeed, TodoStatus};
+use letibot_tools::builtins::todo::TodoBoard;
 use serde_json::{Value, json};
 
 use super::{Server, api_error, json_body, query_flag, query_number, reply, room_error, rooms};
+
+/// A refusal a write route answers with: the status, the code and the sentence.
+type Refusal = (u16, String, String);
 
 /// How often a seats stream reads the store for a board that moved. A board has no hub of its
 /// own: the daemon publishes a session's changes to its room, but a bridge's board is only ever
@@ -554,6 +562,689 @@ fn todo_ref_id(seat: &str, content: &str) -> String {
         .chars()
         .take(letibot_room::chat::MAX_REF_ID)
         .collect()
+}
+
+// ----------------------------------------------------------------------------------------------
+// the two write routes: an answer to a row's question, and a state moved on the operator's row
+// ----------------------------------------------------------------------------------------------
+
+/// The answer a row's question takes, from the body of `POST /v1/seats/{id}/todos/answer`, in the
+/// words `POST /v1/cards/answer` already speaks: `content` is the row's exact words, `question` the
+/// edge being answered, and one of `choice` (1-based, with an optional `note`), `text` or `abstain`.
+/// Two of them together are refused before any board is read: which half a person meant is not
+/// the route's to decide.
+fn answer_of(v: &Value) -> Result<(String, String, QuestionAnswer), Refusal> {
+    let bad = |why: &str| (400u16, "invalid_request".to_string(), why.to_string());
+    let content = v["content"]
+        .as_str()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .ok_or_else(|| bad("`content` is required: the row's exact words"))?
+        .to_string();
+    let question = v["question"]
+        .as_str()
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+        .ok_or_else(|| {
+            bad("`question` is required: the question the row waits on, as its `needs` spell it")
+        })?
+        .to_string();
+    let choice = match v.get("choice") {
+        None | Some(Value::Null) => None,
+        Some(Value::Number(n)) => match n.as_u64() {
+            Some(n) if n >= 1 => Some(usize::try_from(n - 1).unwrap_or(usize::MAX)),
+            _ => {
+                return Err(bad(
+                    "`choice` is a number from 1: the option's place in the question's list",
+                ));
+            }
+        },
+        Some(_) => {
+            return Err(bad(
+                "`choice` is a number from 1: the option's place in the question's list",
+            ));
+        }
+    };
+    let text = v["text"].as_str().map(str::trim).filter(|t| !t.is_empty());
+    let note = v["note"].as_str().map(str::trim).filter(|t| !t.is_empty());
+    let abstain = v["abstain"].as_bool().unwrap_or(false);
+    let answer = if abstain {
+        if choice.is_some() || text.is_some() || note.is_some() {
+            return Err(bad(
+                "`abstain` stands alone: it carries no `choice`, `note` or `text`",
+            ));
+        }
+        QuestionAnswer::abstaining()
+    } else if let Some(i) = choice {
+        if text.is_some() {
+            return Err(bad("send `choice` or `text`, not both"));
+        }
+        let mut answer = QuestionAnswer::choosing(i);
+        answer.note = note.map(str::to_string);
+        answer
+    } else if let Some(text) = text {
+        if note.is_some() {
+            return Err(bad(
+                "`note` qualifies a `choice`: send a choice with a note, or text on its own",
+            ));
+        }
+        QuestionAnswer::free(text)
+    } else {
+        return Err(bad(
+            "`choice`, `text` or `abstain` is required: the answer itself",
+        ));
+    };
+    Ok((content, question, answer))
+}
+
+/// A seat a write route addresses, and the board it acts on: the stable id the answer names, the
+/// kind, and for a session seat its row in this store (the socket its daemon answers on).
+struct SeatBoard {
+    seat: String,
+    session: Option<String>,
+    /// The key the board is stored under: a cc seat's own, a session seat's session id.
+    key: String,
+    stored: Option<StoredSession>,
+    /// The board as this store holds it - the whole of a cc seat's, the stored copy of a
+    /// session's, whose live board is its daemon's.
+    rows: Vec<TodoItem>,
+}
+
+/// The seat `id` names and the board a write acts on, or `None` once the refusal is on the wire:
+/// the same three answers every seat route gives (`no_seat`, `no_board`, a dark coordinator).
+fn board_to_write(stream: &mut TcpStream, server: &Server, id: &str) -> Option<SeatBoard> {
+    let row = match find_seat(server, id) {
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            api_error(stream, 404, "no_seat", &no_seat_said(id));
+            return None;
+        }
+        Err(why) => {
+            room_error(stream, &why);
+            return None;
+        }
+    };
+    let Some(kind) = seat_kind(&row) else {
+        api_error(stream, 404, "no_seat", &no_seat_said(id));
+        return None;
+    };
+    let host = seat_host();
+    let box_ = seat_box(&row, &host);
+    let boards = boards(server);
+    let raw = row["id"].as_str().unwrap_or("");
+    let seat_id = canonical_id(&row);
+    let session = (kind == "session").then(|| session_of(&row));
+    let held = match &session {
+        Some(session) => boards.rows.contains_key(session),
+        None => boards.seats.contains_key(&seat_id) || boards.seats.contains_key(raw),
+    };
+    if !is_local(&box_, server, &host, held) {
+        api_error(stream, 404, "no_board", &no_board_said(id, &box_));
+        return None;
+    }
+    let (key, stored, rows) = match &session {
+        Some(session) => (
+            session.clone(),
+            boards.rows.get(session).cloned(),
+            boards.sessions.get(session).cloned().unwrap_or_default(),
+        ),
+        None => {
+            let key = if boards.seats.contains_key(&seat_id) || !boards.seats.contains_key(raw) {
+                seat_id.clone()
+            } else {
+                raw.to_string()
+            };
+            (
+                key.clone(),
+                None,
+                boards.seats.get(&key).cloned().unwrap_or_default(),
+            )
+        }
+    };
+    Some(SeatBoard {
+        seat: seat_id,
+        session,
+        key,
+        stored,
+        rows,
+    })
+}
+
+fn no_row_said(content: &str) -> String {
+    format!(
+        "the board holds no row with those exact words: `GET …/todos` lists the ones it does \
+         (`{content}`)"
+    )
+}
+
+fn no_question_said(content: &str, question: &str) -> String {
+    format!(
+        "`{content}` is not waiting on that question any more - the model may have worked it out \
+         and taken the wait off, or asked a different one (`{question}`)"
+    )
+}
+
+fn not_yours_said(by: &TodoBy) -> String {
+    let word = serde_json::to_value(by)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_else(|| "someone else".to_string());
+    format!("that row was written by `{word}`: only a row `by: \"operator\"` is moved from here")
+}
+
+/// The reply a stored row keeps for a question it has already been asked and answered.
+fn stored_reply(row: &TodoItem, question: &str) -> Option<String> {
+    row.needs.iter().find_map(|n| match n {
+        TodoNeed::Answered {
+            question: q, reply, ..
+        } if q.trim() == question => Some(reply.clone()),
+        _ => None,
+    })
+}
+
+/// The options a stored row's open question offers, or `None` when it waits on no such question.
+fn stored_options<'a>(row: &'a TodoItem, question: &str) -> Option<&'a [String]> {
+    row.needs.iter().find_map(|n| match n {
+        TodoNeed::Operator {
+            question: q,
+            options,
+        } if q.trim() == question => Some(options.as_slice()),
+        _ => None,
+    })
+}
+
+fn wire_reply(row: &TodoEntry, question: &str) -> Option<String> {
+    row.needs.iter().find_map(|n| match n {
+        WireNeed::Answered {
+            question: q, reply, ..
+        } if q.trim() == question => Some(reply.clone()),
+        _ => None,
+    })
+}
+
+fn wire_options<'a>(row: &'a TodoEntry, question: &str) -> Option<&'a [String]> {
+    row.needs.iter().find_map(|n| match n {
+        WireNeed::Operator {
+            question: q,
+            options,
+        } if q.trim() == question => Some(options.as_slice()),
+        _ => None,
+    })
+}
+
+/// `POST /v1/seats/{id}/todos/answer` (owner-only): the operator's answer to the question a board
+/// row waits on - the act the TUI's question card performs (`ClientFrame::AnswerTodo`), and never a
+/// chat message, which answers nothing. A session seat's answer goes through its daemon while the
+/// session is open there, and onto the stored board when it is not, as a relayed card's answer
+/// does; a Claude Code seat's board is the store's, which its bridge adopts. A question already
+/// answered answers `200` with `already: true` and the reply that stands, so a repeat writes
+/// nothing; a row that is not waiting on that question is `409 no_question`, a missing row
+/// `404 no_row`, and an answer the question's options refuse `400 invalid_answer`.
+pub fn todos_answer_route(
+    stream: &mut TcpStream,
+    server: &Server,
+    id: &str,
+    label: &str,
+    body: &[u8],
+) {
+    let v = match json_body(body) {
+        Ok(v) if v.is_object() => v,
+        Ok(_) => {
+            return api_error(
+                stream,
+                400,
+                "invalid_request",
+                "the body must be a JSON object, e.g. {\"content\":\"deploy\",\"question\":\"which \
+                 database?\",\"choice\":1}",
+            );
+        }
+        Err(why) => return api_error(stream, 400, "invalid_request", &why),
+    };
+    let (content, question, answer) = match answer_of(&v) {
+        Ok(a) => a,
+        Err((status, code, why)) => return api_error(stream, status, &code, &why),
+    };
+    let Some(board) = board_to_write(stream, server, id) else {
+        return;
+    };
+    let settled = match &board.session {
+        Some(session) => {
+            answer_a_session(server, &board, session, label, &content, &question, &answer)
+        }
+        None => answer_a_seat(
+            server,
+            &board.key,
+            board.rows.clone(),
+            &content,
+            &question,
+            &answer,
+        ),
+    };
+    match settled {
+        Ok((reply, already)) => reply::json(
+            stream,
+            200,
+            None,
+            &json!({
+                "seat": board.seat,
+                "content": content,
+                "question": question,
+                "answered": true,
+                "already": already,
+                "reply": reply,
+            }),
+        ),
+        Err((status, code, why)) => api_error(stream, status, &code, &why),
+    }
+}
+
+/// Settle an answer on a board as the store holds it and hand the board back: `operator_ask::settle`,
+/// the one rule the TUI's card and a relayed card's answer both go through. A question already
+/// answered hands back the same rows with `already`, and nothing is written.
+fn settle_rows(
+    rows: Vec<TodoItem>,
+    content: &str,
+    question: &str,
+    answer: &QuestionAnswer,
+) -> Result<(Vec<TodoItem>, String, bool), Refusal> {
+    let row = rows
+        .iter()
+        .find(|r| r.content.trim() == content)
+        .ok_or_else(|| (404, "no_row".to_string(), no_row_said(content)))?;
+    if let Some(reply) = stored_reply(row, question) {
+        return Ok((rows, reply, true));
+    }
+    let options = stored_options(row, question).ok_or_else(|| {
+        (
+            409,
+            "no_question".to_string(),
+            no_question_said(content, question),
+        )
+    })?;
+    answer
+        .validate(options.len())
+        .map_err(|defect| (400, "invalid_answer".to_string(), defect.to_string()))?;
+    let board = TodoBoard::new(rows);
+    let ask = board
+        .operator_ask(content, question)
+        .map_err(|why| (409, "no_question".to_string(), why))?;
+    let reply = letibot_harnessd::operator_ask::reply_words(&ask, answer);
+    letibot_harnessd::operator_ask::settle(&board, &ask.content, &ask.question, answer)
+        .map_err(|why| (409, "no_question".to_string(), why))?;
+    let rows = board.snapshot();
+    let reply = rows
+        .iter()
+        .find(|r| r.content.trim() == content)
+        .and_then(|r| stored_reply(r, question))
+        .unwrap_or(reply);
+    Ok((rows, reply, false))
+}
+
+/// A Claude Code seat's board: written in the store the bridge keeps, and the bridge adopts the
+/// answer on its next sweep (`Seat::adopt_answers`), which is what wakes the seat.
+fn answer_a_seat(
+    server: &Server,
+    key: &str,
+    rows: Vec<TodoItem>,
+    content: &str,
+    question: &str,
+    answer: &QuestionAnswer,
+) -> Result<(String, bool), Refusal> {
+    let (rows, reply, already) = settle_rows(rows, content, question, answer)?;
+    if !already {
+        let store = crate::store::open(&server.store, "seat_todo", None)
+            .map_err(|why| (500, "store_unwritable".to_string(), why))?;
+        store
+            .put_seat_todos(key, &rows)
+            .map_err(|why| (500, "store_unwritable".to_string(), why.to_string()))?;
+    }
+    Ok((reply, already))
+}
+
+/// A session seat: while its daemon holds the session the answer is the TUI head's own frame
+/// (`AnswerTodo`, applied by the daemon and told to the model); when it does not, the stored board
+/// is settled the way a relayed card's answer is, and the session reads it when it next opens -
+/// unless another live process holds the session, and then the board is that process's.
+fn answer_a_session(
+    server: &Server,
+    board: &SeatBoard,
+    session: &str,
+    label: &str,
+    content: &str,
+    question: &str,
+    answer: &QuestionAnswer,
+) -> Result<(String, bool), Refusal> {
+    let stored = board.stored.as_ref().ok_or_else(|| {
+        (
+            404,
+            "no_board".to_string(),
+            no_board_said(&board.seat, &server.host),
+        )
+    })?;
+    let socket = session_socket(server, stored);
+    let identity = super::head_identity(label);
+    match super::attach_live(&socket, session, &identity) {
+        Ok(mut live) => {
+            let settled = answer_live(&mut live, content, question, answer.clone());
+            live.detach();
+            settled
+        }
+        Err(_) => {
+            let store = crate::store::open(&server.store, "session", None)
+                .map_err(|why| (500, "store_unwritable".to_string(), why))?;
+            if let Some(holder) = letibot_harnessd::writer::holder(&store, session)
+                .map_err(|why| (500, "store_unreadable".to_string(), why))?
+            {
+                return Err((
+                    409,
+                    "held_elsewhere".to_string(),
+                    held_said(server, session, &holder),
+                ));
+            }
+            let rows = store
+                .todos(session)
+                .map_err(|why| (500, "store_unreadable".to_string(), why.to_string()))?;
+            let (rows, reply, already) = settle_rows(rows, content, question, answer)?;
+            if !already {
+                store
+                    .put_todos(session, &rows)
+                    .map_err(|why| (500, "store_unwritable".to_string(), why.to_string()))?;
+            }
+            Ok((reply, already))
+        }
+    }
+}
+
+/// The socket of the daemon serving `stored`'s folder, where its session is attached.
+fn session_socket(server: &Server, stored: &StoredSession) -> std::path::PathBuf {
+    crate::daemon::socket_in(
+        &server.rundir,
+        &crate::daemon::key(Path::new(&stored.workspace_root)),
+    )
+}
+
+/// Why a held session's board was not written, in the words the resume door's refusal uses.
+fn held_said(
+    server: &Server,
+    session: &str,
+    holder: &letibot_tokencore::store::writers::SessionWriter,
+) -> String {
+    let head = letibot_tools::lifecycle::daemon_records_in(&server.rundir)
+        .into_iter()
+        .find(|(_, _, pid, _)| *pid == Some(holder.pid))
+        .map(|(_, ws, _, _)| ws);
+    match head {
+        Some(ws) => format!(
+            "session {session} is held by the daemon of {ws} (pid {}, on {}), and its board is \
+             that process's: answer it there",
+            holder.pid, holder.host
+        ),
+        None => format!(
+            "session {session} is held by pid {} on {}, and its board is that process's: nothing \
+             was written",
+            holder.pid, holder.host
+        ),
+    }
+}
+
+/// The answer on a session its daemon holds: validated against the row's own options, sent as the
+/// TUI's `AnswerTodo`, and read back off the board before it is said to have landed - the daemon
+/// applies it in its worker or at the running turn's next boundary, and a refusal is said, not
+/// guessed at.
+fn answer_live(
+    live: &mut super::Live,
+    content: &str,
+    question: &str,
+    answer: QuestionAnswer,
+) -> Result<(String, bool), Refusal> {
+    let rows = super::read_board(live).map_err(|why| (502, "no_daemon".to_string(), why))?;
+    let row = rows
+        .iter()
+        .find(|e| e.content.trim() == content)
+        .ok_or_else(|| (404, "no_row".to_string(), no_row_said(content)))?;
+    if let Some(reply) = wire_reply(row, question) {
+        return Ok((reply, true));
+    }
+    let options = wire_options(row, question).ok_or_else(|| {
+        (
+            409,
+            "no_question".to_string(),
+            no_question_said(content, question),
+        )
+    })?;
+    answer
+        .validate(options.len())
+        .map_err(|defect| (400, "invalid_answer".to_string(), defect.to_string()))?;
+    let req = live
+        .client
+        .answer_todo(&row.content, question, answer)
+        .map_err(|e| {
+            (
+                502,
+                "no_daemon".to_string(),
+                format!("sending the answer: {e}"),
+            )
+        })?;
+    wait_answered(live, &req, content, question)
+}
+
+/// Read the board until the row carries the answer, within the board routes' patience. A `Rejected`
+/// for the answer itself is the daemon's refusal; the board is asked again until it moves.
+fn wait_answered(
+    live: &mut super::Live,
+    req: &str,
+    content: &str,
+    question: &str,
+) -> Result<(String, bool), Refusal> {
+    let until = Instant::now() + super::BOARD_PATIENCE;
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err((
+                504,
+                "no_answer".to_string(),
+                format!(
+                    "the session did not take the answer within {:?}; the frame was sent once and \
+                     may still apply",
+                    super::BOARD_PATIENCE
+                ),
+            ));
+        }
+        live.client.list_todos().map_err(|e| {
+            (
+                502,
+                "no_daemon".to_string(),
+                format!("asking for the board: {e}"),
+            )
+        })?;
+        // One read: the board's answer, or the daemon's refusal of the answer itself, within a
+        // slice of the patience - then the board is asked again until it moves.
+        let read_until = (Instant::now() + Duration::from_millis(200)).min(until);
+        let read = loop {
+            let left = read_until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break None;
+            }
+            match live.rx.recv_timeout(left) {
+                Ok(Inbound::Frame(ServerFrame::Todos {
+                    session_id, todos, ..
+                })) if session_id == live.session => break Some(todos),
+                Ok(Inbound::Frame(ServerFrame::Rejected {
+                    client_request_id,
+                    reason,
+                    ..
+                })) if client_request_id == req => {
+                    return Err((
+                        502,
+                        "refused".to_string(),
+                        format!("the daemon refused the answer: {reason}"),
+                    ));
+                }
+                Ok(_) => {}
+                Err(RecvTimeoutError::Timeout) => break None,
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err((
+                        502,
+                        "no_daemon".to_string(),
+                        "the daemon went away before the board showed the answer".to_string(),
+                    ));
+                }
+            }
+        };
+        if let Some(reply) = read
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .find(|e| e.content.trim() == content)
+            .and_then(|e| wire_reply(e, question))
+        {
+            return Ok((reply, false));
+        }
+        // The worker applies the answer between turns, or the running turn at its next boundary:
+        // ask again shortly, not in a tight loop.
+        std::thread::sleep(Duration::from_millis(20).min(left));
+    }
+}
+
+/// `PATCH /v1/seats/{id}/todos {"content","status"}` (owner-only): the state of one of the
+/// operator's own rows - `completed` to mark it done, `pending` to open it again - the act the
+/// TUI's `x` toggle and `/todo done N` perform. A row the model wrote is the model's to move and is
+/// `403 not_yours`, a row the board lacks `404 no_row`; a row already in that state is accepted
+/// again with `changed: false` and nothing is written. A session seat's half is replaced through
+/// its daemon (`502 no_daemon` when none stands); a Claude Code seat's row is dropped in its
+/// bridge's filed folder and joins the board on its next sweep. `202`, because the write is
+/// accepted and `GET …/todos` is where it is read back.
+pub fn todos_move_route(
+    stream: &mut TcpStream,
+    server: &Server,
+    id: &str,
+    label: &str,
+    body: &[u8],
+) {
+    let v = match json_body(body) {
+        Ok(v) => v,
+        Err(why) => return api_error(stream, 400, "invalid_request", &why),
+    };
+    let content = match super::row_words(&v) {
+        Ok(content) => content,
+        Err(why) => return api_error(stream, 400, "no_content", &why),
+    };
+    let status = match super::row_status(&v) {
+        Ok(status) => status,
+        Err(why) => return api_error(stream, 400, "bad_status", &why),
+    };
+    let Some(board) = board_to_write(stream, server, id) else {
+        return;
+    };
+    let moved = match &board.session {
+        Some(session) => move_a_session(server, &board, session, label, &content, status),
+        None => move_a_seat(server, &board.key, &board.rows, &content, status),
+    };
+    match moved {
+        Ok(changed) => reply::json(
+            stream,
+            202,
+            None,
+            &json!({
+                "accepted": true,
+                "changed": changed,
+                "seat": board.seat,
+                "content": content,
+                "status": status,
+                "by": "operator",
+            }),
+        ),
+        Err((status, code, why)) => api_error(stream, status, &code, &why),
+    }
+}
+
+/// A session seat's row through its daemon: the session board's own move (`move_operator_row`,
+/// the frame the TUI's pane sends), with the row's state read first so a repeat sends nothing.
+fn move_a_session(
+    server: &Server,
+    board: &SeatBoard,
+    session: &str,
+    label: &str,
+    content: &str,
+    status: letibot_sessionlog::event::TodoStatus,
+) -> Result<bool, Refusal> {
+    let stored = board.stored.as_ref().ok_or_else(|| {
+        (
+            404,
+            "no_board".to_string(),
+            no_board_said(&board.seat, &server.host),
+        )
+    })?;
+    let socket = session_socket(server, stored);
+    if !crate::daemon::is_up(&socket) {
+        return Err((
+            502,
+            "no_daemon".to_string(),
+            format!("`{session}` has no daemon standing, so its board cannot be moved"),
+        ));
+    }
+    let identity = super::head_identity(label);
+    let mut live = super::attach_live(&socket, session, &identity)
+        .map_err(|why| (502, "no_daemon".to_string(), why))?;
+    let same = super::read_board(&mut live)
+        .map_err(|why| (502, "no_daemon".to_string(), why))
+        .map(|rows| {
+            rows.iter().any(|e| {
+                e.content.trim() == content
+                    && e.by == letibot_sessionlog::event::TodoBy::Operator
+                    && e.status == status
+            })
+        });
+    let moved = match same {
+        Ok(true) => Ok(false),
+        Ok(false) => super::move_operator_row(&mut live, content, status).map(|()| true),
+        Err(why) => Err(why),
+    };
+    live.detach();
+    moved
+}
+
+/// A Claude Code seat's row: the author checked against the stored board, then the move dropped in
+/// the bridge's filed folder, which its sweep adopts onto the board it owns.
+fn move_a_seat(
+    server: &Server,
+    key: &str,
+    rows: &[TodoItem],
+    content: &str,
+    status: letibot_sessionlog::event::TodoStatus,
+) -> Result<bool, Refusal> {
+    let row = rows
+        .iter()
+        .find(|r| r.content.trim() == content)
+        .ok_or_else(|| (404, "no_row".to_string(), no_row_said(content)))?;
+    if row.by != TodoBy::Operator {
+        return Err((403, "not_yours".to_string(), not_yours_said(&row.by)));
+    }
+    let status: TodoStatus = serde_json::from_value(json!(status)).unwrap_or(TodoStatus::Pending);
+    if row.status == status || move_already_filed(server, key, content, status) {
+        return Ok(false);
+    }
+    crate::seat::file_move(&server.store, key, content, status)
+        .map_err(|why| (502, "no_board".to_string(), why))?;
+    Ok(true)
+}
+
+/// A move already filed for this row and state and not yet taken by the bridge's sweep: a second
+/// `PATCH` inside that second is the same act, not a second file.
+fn move_already_filed(server: &Server, key: &str, content: &str, status: TodoStatus) -> bool {
+    let Ok(entries) = std::fs::read_dir(crate::seat::filed_dir(&server.store, key)) else {
+        return false;
+    };
+    let word = json!(status).as_str().map(str::to_string);
+    entries
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| std::fs::read(e.path()).ok())
+        .filter_map(|b| serde_json::from_slice::<Value>(&b).ok())
+        .any(|act| {
+            act["content"].as_str().is_some_and(|c| c.trim() == content)
+                && act["status"].as_str().map(str::to_string) == word
+        })
 }
 
 /// One operator row on a local session's board, through its daemon: the frame the session todos

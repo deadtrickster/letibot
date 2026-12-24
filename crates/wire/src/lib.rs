@@ -64,6 +64,8 @@ pub const ROUTE_NAMES: &[&str] = &[
     "seats.message",
     "seats.events",
     "seats.todo",
+    "seats.todo.answer",
+    "seats.todo.move",
     "rooms.marks",
     "attention.list",
     "pair.start",

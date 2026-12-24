@@ -8659,6 +8659,16 @@ fn the_seats_routes_are_owner_only_and_answer_by_name() {
     for (method, path, body) in [
         ("GET", "/v1/seats", None),
         ("GET", "/v1/seats/nowhere/todos", None),
+        (
+            "PATCH",
+            "/v1/seats/nowhere/todos",
+            Some(r#"{"content":"x","status":"completed"}"#),
+        ),
+        (
+            "POST",
+            "/v1/seats/nowhere/todos/answer",
+            Some(r#"{"content":"x","question":"y","choice":1}"#),
+        ),
         ("GET", "/v1/seats/nowhere/messages", None),
         (
             "POST",
@@ -11349,6 +11359,488 @@ fn a_row_filed_from_a_line_links_both_ways() {
     assert_eq!(status, 404);
     let _ = std::fs::remove_dir_all(&dir);
     drop(writer);
+}
+
+// ─────────────────── the seat board's two write routes: an answer and a state ───────────────────
+
+const ASK_ROW: &str = "deploy the staging box";
+const ASK_QUESTION: &str = "which database should staging use?";
+
+/// The row the model wrote and the operator has not answered, as `todo_write` leaves it.
+fn asking_operator_row() -> TodoItem {
+    TodoItem {
+        needs: vec![TodoNeed::Operator {
+            question: ASK_QUESTION.into(),
+            options: vec!["postgres".into(), "sqlite".into()],
+        }],
+        ..board_row(ASK_ROW, TodoStatus::Pending, TodoBy::Model)
+    }
+}
+
+/// The reply a stored board keeps for the row's question, `None` while it still waits.
+fn stored_answer(rows: &[TodoItem], question: &str) -> Option<String> {
+    rows.iter()
+        .filter(|row| row.content.trim() == ASK_ROW)
+        .flat_map(|row| row.needs.iter())
+        .find_map(|need| match need {
+            TodoNeed::Answered {
+                question: q, reply, ..
+            } if q == question => Some(reply.clone()),
+            _ => None,
+        })
+}
+
+fn still_asks(rows: &[TodoItem]) -> bool {
+    rows.iter().any(|row| {
+        row.content.trim() == ASK_ROW
+            && row.needs.iter().any(
+                |n| matches!(n, TodoNeed::Operator { question, .. } if question == ASK_QUESTION),
+            )
+    })
+}
+
+/// A session seat's question is answered by an explicit act on that row and never by chat text:
+/// the act is the TUI's own `AnswerTodo` through the daemon, the model is told, the right row
+/// carries the reply, a repeat is a no-op that answers the reply that stands, and the operator's
+/// own row is completed through the same frame the TUI's pane sends while a model's row is not
+/// theirs to move.
+#[test]
+fn a_session_seats_question_is_answered_by_the_act_and_never_by_chat_text() {
+    let _env = lock_env();
+    let world = World::start(
+        "seatans",
+        vec![
+            Script::ToolCall {
+                id: "call_plan".into(),
+                name: "todo_write".into(),
+                arguments: json!({
+                    "todos": [{"content": ASK_ROW, "status": "pending",
+                        "needs": [{"kind": "operator", "question": ASK_QUESTION,
+                                   "options": ["postgres", "sqlite"]}]}]
+                }),
+            },
+            Script::Text("planned".into()),
+            Script::Text("a chat reply".into()),
+            Script::Text("told the answer".into()),
+        ],
+    );
+    expose(&world);
+    let room = Coordinator::start("seatans");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let session_seat = letibot_room::SeatId::of_session("lab2x1", &world.session).to_string();
+    let _session = seated(
+        &room.socket(),
+        &world.session,
+        letibot_room::Seat::Session,
+        &session_seat,
+        "sess",
+    );
+    let model = model_id(&world);
+    let (status, body) = chat(addr, &model, "plan the work");
+    assert_eq!(status, 200, "{body}");
+    wait_until("the model's row waits on the operator", || {
+        still_asks(&board(&world))
+    });
+    let todos = format!("/v1/seats/{session_seat}/todos");
+    let answer = format!("{todos}/answer");
+    // The operator's own row, to move later.
+    let (status, v) = json_call(
+        addr,
+        "POST",
+        &todos,
+        Some(TOKEN_A),
+        Some(r#"{"content":"Pin the card dock"}"#),
+    );
+    assert_eq!(status, 201, "{v}");
+    wait_until("the operator's row is on the board", || {
+        board(&world)
+            .iter()
+            .any(|t| t.content == "Pin the card dock" && t.by == TodoBy::Operator)
+    });
+
+    // A chat message naming the answer answers nothing: the row still waits.
+    let (status, body) = chat(addr, &model, "postgres");
+    assert_eq!(status, 200, "{body}");
+    wait_until("the chat's turn is answered", || {
+        assistant_said(&world, "a chat reply")
+    });
+    assert!(
+        still_asks(&board(&world)),
+        "typed chat text answered a board row: {:?}",
+        board(&world)
+    );
+
+    // An answer the question's options refuse, and a body that is not one answer, are refused
+    // before anything is written - while the question is still open, which is when it matters.
+    let (status, v) = json_call(
+        addr,
+        "POST",
+        &answer,
+        Some(TOKEN_A),
+        Some(&json!({"content": ASK_ROW, "question": ASK_QUESTION, "choice": 3}).to_string()),
+    );
+    assert_eq!(status, 400, "{v}");
+    assert_eq!(v["error"]["code"], "invalid_answer", "{v}");
+    for body in [
+        json!({"content": ASK_ROW, "question": ASK_QUESTION}).to_string(),
+        json!({"content": ASK_ROW, "question": ASK_QUESTION, "choice": 1, "text": "x"}).to_string(),
+        json!({"question": ASK_QUESTION, "choice": 1}).to_string(),
+    ] {
+        let (status, v) = json_call(addr, "POST", &answer, Some(TOKEN_A), Some(&body));
+        assert_eq!(status, 400, "{body}: {v}");
+    }
+    assert!(
+        still_asks(&board(&world)),
+        "a refused answer left the row waiting"
+    );
+
+    // The act: the row's words, the question, the choice - 1-based, as the cards route spells it.
+    let said = json!({"content": ASK_ROW, "question": ASK_QUESTION, "choice": 1});
+    let (status, v) = json_call(
+        addr,
+        "POST",
+        &answer,
+        Some(TOKEN_A),
+        Some(&said.to_string()),
+    );
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["answered"], true, "{v}");
+    assert_eq!(v["already"], false, "{v}");
+    assert_eq!(v["seat"], session_seat, "{v}");
+    assert_eq!(v["content"], ASK_ROW, "{v}");
+    assert_eq!(v["question"], ASK_QUESTION, "{v}");
+    assert_eq!(v["reply"], "the operator chose \"postgres\"", "{v}");
+    // The daemon told the model, as the TUI's answer does (the request body is JSON, so the
+    // row's quotes are escaped: match the two halves, not the quoted whole).
+    wait_until("the model is told the answer", || {
+        world
+            .fake
+            .requests()
+            .iter()
+            .any(|r| r.contains("[answer] on") && r.contains("deploy the staging box"))
+    });
+    wait_until("the board carries the reply", || {
+        stored_answer(&board(&world), ASK_QUESTION).is_some()
+    });
+    let (_, listed) = json_call(addr, "GET", &todos, Some(TOKEN_A), None);
+    let row = listed["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["content"] == ASK_ROW)
+        .expect("the row is listed");
+    assert_eq!(row["needs"][0]["kind"], "answered", "{listed}");
+    assert_eq!(
+        row["needs"][0]["reply"], "the operator chose \"postgres\"",
+        "{listed}"
+    );
+
+    // The repeat is the same act: answered, already, and the model is told nothing again.
+    let before = world.fake.requests().len();
+    let (status, v) = json_call(
+        addr,
+        "POST",
+        &answer,
+        Some(TOKEN_A),
+        Some(&said.to_string()),
+    );
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["answered"], true, "{v}");
+    assert_eq!(v["already"], true, "{v}");
+    assert_eq!(v["reply"], "the operator chose \"postgres\"", "{v}");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        world.fake.requests().len(),
+        before,
+        "a repeat tells the model nothing new"
+    );
+
+    // A question the row is not waiting on, and a row the board lacks, are named - after the
+    // answer as before it, since neither depends on the row's state.
+    let (status, v) = json_call(
+        addr,
+        "POST",
+        &answer,
+        Some(TOKEN_A),
+        Some(
+            &json!({"content": ASK_ROW, "question": "a question nobody asked", "choice": 1})
+                .to_string(),
+        ),
+    );
+    assert_eq!(status, 409, "{v}");
+    assert_eq!(v["error"]["code"], "no_question", "{v}");
+    let (status, v) = json_call(
+        addr,
+        "POST",
+        &answer,
+        Some(TOKEN_A),
+        Some(&json!({"content": "no such row", "question": ASK_QUESTION, "choice": 1}).to_string()),
+    );
+    assert_eq!(status, 404, "{v}");
+    assert_eq!(v["error"]["code"], "no_row", "{v}");
+
+    // The operator's own row is completed through the TUI's frame, and a repeat moves nothing.
+    let done = r#"{"content":"Pin the card dock","status":"completed"}"#;
+    let (status, v) = json_call(addr, "PATCH", &todos, Some(TOKEN_A), Some(done));
+    assert_eq!(status, 202, "{v}");
+    assert_eq!(v["accepted"], true, "{v}");
+    assert_eq!(v["changed"], true, "{v}");
+    assert_eq!(v["status"], "completed", "{v}");
+    assert_eq!(v["by"], "operator", "{v}");
+    wait_until("the operator's row is done", || {
+        board(&world)
+            .iter()
+            .any(|t| t.content == "Pin the card dock" && t.status == TodoStatus::Completed)
+    });
+    let (status, v) = json_call(addr, "PATCH", &todos, Some(TOKEN_A), Some(done));
+    assert_eq!(status, 202, "{v}");
+    assert_eq!(v["changed"], false, "a repeat is the same state: {v}");
+    // The model's row is the model's to move, and a row the board lacks is named.
+    let (status, v) = json_call(
+        addr,
+        "PATCH",
+        &todos,
+        Some(TOKEN_A),
+        Some(&json!({"content": ASK_ROW, "status": "completed"}).to_string()),
+    );
+    assert_eq!(status, 403, "{v}");
+    assert_eq!(v["error"]["code"], "not_yours", "{v}");
+    let (status, v) = json_call(
+        addr,
+        "PATCH",
+        &todos,
+        Some(TOKEN_A),
+        Some(r#"{"content":"no such row","status":"completed"}"#),
+    );
+    assert_eq!(status, 404, "{v}");
+    assert_eq!(v["error"]["code"], "no_row", "{v}");
+}
+
+/// A Claude Code seat's board lives in its bridge: the answer is written in the store the bridge
+/// adopts from (which is what wakes the seat), and a state on the operator's own row is dropped in
+/// the bridge's filed folder, which its sweep adopts - never the store under the board. A repeat
+/// of either, before or after the sweep, is the same act; the model's row is not theirs to move.
+#[test]
+fn a_cc_seats_answer_is_adopted_from_the_store_and_its_own_row_moves_by_file() {
+    let _env = lock_env();
+    let world = World::start("ccans", vec![Script::Text("unused".into())]);
+    let room = Coordinator::start("ccans");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    const SEAT: &str = "lab2x1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab";
+    let _cc = seated(
+        &room.socket(),
+        "cc",
+        letibot_room::Seat::External,
+        SEAT,
+        "cc-seat",
+    );
+    let store = Store::open(&world.store_path).expect("the store");
+    store
+        .put_seat_todos(
+            SEAT,
+            &[
+                asking_operator_row(),
+                board_row("review the routes", TodoStatus::Pending, TodoBy::Operator),
+                board_row("write the parser", TodoStatus::InProgress, TodoBy::Model),
+            ],
+        )
+        .expect("the seat's board");
+    // The bridge, as it holds the board: built over the store before the head writes to it.
+    let heads = Arc::new(Mutex::new(std::collections::HashMap::new()));
+    let bridge = letibot_bridge::seat::Seat::new("cc@x", SEAT, world.store_path.clone(), heads);
+    let todos = format!("/v1/seats/{SEAT}/todos");
+    let answer = format!("{todos}/answer");
+
+    let said =
+        json!({"content": ASK_ROW, "question": ASK_QUESTION, "text": "neither - use sqlite"});
+    let (status, v) = json_call(
+        addr,
+        "POST",
+        &answer,
+        Some(TOKEN_A),
+        Some(&said.to_string()),
+    );
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        v["reply"], "the operator wrote: \"neither - use sqlite\"",
+        "{v}"
+    );
+    assert_eq!(v["already"], false, "{v}");
+    assert_eq!(
+        stored_answer(&store.seat_todos(SEAT).expect("the board"), ASK_QUESTION).as_deref(),
+        Some("the operator wrote: \"neither - use sqlite\"")
+    );
+    let (status, v) = json_call(
+        addr,
+        "POST",
+        &answer,
+        Some(TOKEN_A),
+        Some(&said.to_string()),
+    );
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["already"], true, "{v}");
+    assert_eq!(
+        v["reply"], "the operator wrote: \"neither - use sqlite\"",
+        "{v}"
+    );
+    // The bridge adopts the answer once: the note is what wakes a waiting seat.
+    let notes = bridge.adopt_answers();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].starts_with("[answer] on \"deploy the staging box\""),
+        "{notes:?}"
+    );
+    assert!(
+        bridge.rows().iter().any(|r| r.content == ASK_ROW
+            && r.needs
+                .iter()
+                .any(|n| matches!(n, TodoNeed::Answered { .. }))),
+        "{:?}",
+        bridge.rows()
+    );
+    assert!(bridge.adopt_answers().is_empty(), "adopted once");
+
+    // A question the row is not waiting on is refused before the store is touched.
+    let (status, v) = json_call(
+        addr,
+        "POST",
+        &answer,
+        Some(TOKEN_A),
+        Some(&json!({"content": ASK_ROW, "question": "another one?", "choice": 1}).to_string()),
+    );
+    assert_eq!(status, 409, "{v}");
+    assert_eq!(v["error"]["code"], "no_question", "{v}");
+
+    // The operator's own row moves by a file; a repeat inside the sweep's second is not a second
+    // file, and after the sweep the store says the same thing.
+    let done = r#"{"content":"review the routes","status":"completed"}"#;
+    let dir = letibot_bridge::seat::filed_dir(&world.store_path, SEAT);
+    let _ = std::fs::remove_dir_all(&dir);
+    let (status, v) = json_call(addr, "PATCH", &todos, Some(TOKEN_A), Some(done));
+    assert_eq!(status, 202, "{v}");
+    assert_eq!(v["changed"], true, "{v}");
+    let files = || std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0);
+    assert_eq!(files(), 1, "one act, one file");
+    let (status, v) = json_call(addr, "PATCH", &todos, Some(TOKEN_A), Some(done));
+    assert_eq!(status, 202, "{v}");
+    assert_eq!(v["changed"], false, "{v}");
+    assert_eq!(files(), 1, "the repeat filed nothing");
+    let (status, v) = json_call(
+        addr,
+        "PATCH",
+        &todos,
+        Some(TOKEN_A),
+        Some(r#"{"content":"write the parser","status":"completed"}"#),
+    );
+    assert_eq!(status, 403, "{v}");
+    assert_eq!(v["error"]["code"], "not_yours", "{v}");
+    assert_eq!(files(), 1, "a refused move files nothing");
+    let notes = bridge.adopt_filed();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].starts_with("[done] the operator marked \"review the routes\""),
+        "{notes:?}"
+    );
+    assert!(
+        store
+            .seat_todos(SEAT)
+            .expect("the board")
+            .iter()
+            .any(|r| r.content == "review the routes" && r.status == TodoStatus::Completed),
+        "the bridge wrote the move through"
+    );
+    let (status, v) = json_call(addr, "PATCH", &todos, Some(TOKEN_A), Some(done));
+    assert_eq!(status, 202, "{v}");
+    assert_eq!(
+        v["changed"], false,
+        "after the sweep the row is already there: {v}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A session seat whose session is not open has its board in the store, and the answer is written
+/// there - the session reads it when it next opens, as a relayed card's answer is - unless another
+/// live process holds the session: then the board is that process's and nothing is written. A move
+/// needs the daemon, as the TUI's pane does.
+#[test]
+fn a_stopped_sessions_board_is_answered_where_it_is_stored_unless_it_is_held() {
+    let _env = lock_env();
+    let world = World::start("stopans", vec![Script::Text("unused".into())]);
+    let room = Coordinator::start("stopans");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    const STOPPED: &str = "s-head-stored-ask";
+    const HELD: &str = "s-head-held-ask";
+    stored_session(&world, STOPPED, "stored, asking");
+    stored_session(&world, HELD, "held, asking");
+    let _a = seated(
+        &room.socket(),
+        STOPPED,
+        letibot_room::Seat::Session,
+        "lab2x1/s-head-stored-ask",
+        "stored",
+    );
+    let _b = seated(
+        &room.socket(),
+        HELD,
+        letibot_room::Seat::Session,
+        "lab2x1/s-head-held-ask",
+        "held",
+    );
+    let store = Store::open(&world.store_path).expect("the store");
+    for id in [STOPPED, HELD] {
+        store
+            .put_todos(id, &[asking_operator_row()])
+            .expect("the stored board");
+    }
+    store
+        .claim_session_writer(
+            HELD,
+            "box2/4242/1",
+            4242,
+            "box2",
+            letibot_sessionlog::registry::now_ms(),
+            0,
+        )
+        .expect("a process on another box holds it");
+
+    let answer = "/v1/seats/lab2x1/s-head-stored-ask/todos/answer";
+    let said = json!({"content": ASK_ROW, "question": ASK_QUESTION, "abstain": true});
+    let (status, v) = json_call(addr, "POST", answer, Some(TOKEN_A), Some(&said.to_string()));
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        v["reply"], "the operator abstained — they will not decide this one",
+        "{v}"
+    );
+    assert_eq!(
+        stored_answer(&store.todos(STOPPED).expect("the board"), ASK_QUESTION).as_deref(),
+        Some("the operator abstained — they will not decide this one")
+    );
+    let (status, v) = json_call(addr, "POST", answer, Some(TOKEN_A), Some(&said.to_string()));
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["already"], true, "{v}");
+
+    let (status, v) = json_call(
+        addr,
+        "POST",
+        "/v1/seats/lab2x1/s-head-held-ask/todos/answer",
+        Some(TOKEN_A),
+        Some(&json!({"content": ASK_ROW, "question": ASK_QUESTION, "choice": 1}).to_string()),
+    );
+    assert_eq!(status, 409, "{v}");
+    assert_eq!(v["error"]["code"], "held_elsewhere", "{v}");
+    assert!(
+        still_asks(&store.todos(HELD).expect("the board")),
+        "a held session's board was written behind its holder's back"
+    );
+    let (status, v) = json_call(
+        addr,
+        "PATCH",
+        "/v1/seats/lab2x1/s-head-stored-ask/todos",
+        Some(TOKEN_A),
+        Some(r#"{"content":"no such row","status":"completed"}"#),
+    );
+    assert_eq!(status, 502, "{v}");
+    assert_eq!(v["error"]["code"], "no_daemon", "{v}");
 }
 
 /// The data of every whole `name` event in an events stream's text so far.

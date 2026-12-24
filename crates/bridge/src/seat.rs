@@ -491,9 +491,11 @@ impl Seat {
         out
     }
 
-    /// Rows the operator filed onto this board from a head (`POST /v1/seats/{id}/todos`). The board
-    /// lives in this process, so a head cannot write the store under it: it drops one file per row
-    /// in [`filed_dir`], and the row joins the operator's half here. One note per row adopted.
+    /// Rows the operator filed onto this board from a head (`POST /v1/seats/{id}/todos`), and the
+    /// state they moved one of their own rows to (`PATCH` on the same route). The board lives in
+    /// this process, so a head cannot write the store under it: it drops one file per act in
+    /// [`filed_dir`], and the row joins the operator's half here or has its state moved - only a
+    /// row the operator wrote, since a model's row is the model's to move. One note per act adopted.
     pub fn adopt_filed(&self) -> Vec<String> {
         let dir = filed_dir(&self.store, &self.id);
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -519,6 +521,17 @@ impl Seat {
             else {
                 continue;
             };
+            // A state the operator moved from a head: on their own row, and nothing else about it.
+            let moved = row
+                .as_ref()
+                .and_then(|v| v.get("status").cloned())
+                .and_then(|s| serde_json::from_value::<TodoStatus>(s).ok());
+            if let Some(status) = moved {
+                if let Some(text) = self.adopt_move(content, status) {
+                    out.push(text);
+                }
+                continue;
+            }
             if self
                 .board
                 .snapshot()
@@ -542,6 +555,40 @@ impl Seat {
             ));
         }
         out
+    }
+
+    /// A state the operator moved on one of their own rows from a head: adopted onto the board
+    /// here, once, with the note that says so. A row the model wrote, or one the board lacks, is
+    /// left alone - the model moves its own rows, and a move for a row nobody here holds waits for
+    /// nothing.
+    fn adopt_move(&self, content: &str, status: TodoStatus) -> Option<String> {
+        let mut mine = self.board.operator_snapshot();
+        let row = mine.iter_mut().find(|r| r.content.trim() == content)?;
+        if row.status == status {
+            return None;
+        }
+        row.status = status;
+        self.board.set_operator(mine);
+        self.persisted(json!({}));
+        Some(match status {
+            TodoStatus::Completed => {
+                format!("[done] the operator marked \"{content}\" done on your board")
+            }
+            TodoStatus::InProgress => {
+                format!("[in progress] the operator marked \"{content}\" in progress on your board")
+            }
+            TodoStatus::Postponed => format!(
+                "[aside] the operator set \"{content}\" aside on your board; nothing is reminded of \
+                 it until they lift it"
+            ),
+            TodoStatus::Cancelled => format!(
+                "[struck off] the operator struck \"{content}\" off your board; it stays, marked, and \
+                 you still see it"
+            ),
+            TodoStatus::Pending => {
+                format!("[pending] the operator put \"{content}\" back in the list on your board")
+            }
+        })
     }
 
     /// What a write leaves behind: the board on disk, the clock re-armed, and the tool's own reply.
@@ -1143,6 +1190,22 @@ pub fn filed_dir(store: &std::path::Path, id: &str) -> PathBuf {
 
 /// File one row for seat `id`: written to a temporary name, then renamed into the folder.
 pub fn file_row(store: &std::path::Path, id: &str, content: &str) -> Result<(), String> {
+    file_act(store, id, json!({ "content": content }))
+}
+
+/// File one state the operator moved on a row of seat `id`'s board - the same folder and the same
+/// one-file-one-act rule as a filed row, so the bridge's sweep adopts both and a head never writes
+/// the store under the board.
+pub fn file_move(
+    store: &std::path::Path,
+    id: &str,
+    content: &str,
+    status: TodoStatus,
+) -> Result<(), String> {
+    file_act(store, id, json!({ "content": content, "status": status }))
+}
+
+fn file_act(store: &std::path::Path, id: &str, act: Value) -> Result<(), String> {
     let dir = filed_dir(store, id);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let stamp = std::time::SystemTime::now()
@@ -1150,7 +1213,7 @@ pub fn file_row(store: &std::path::Path, id: &str, content: &str) -> Result<(), 
         .map_or(0, |d| d.as_nanos());
     let name = format!("{stamp:032}-{}", std::process::id());
     let tmp = dir.join(format!("{name}.tmp"));
-    let body = json!({ "content": content }).to_string();
+    let body = act.to_string();
     std::fs::write(&tmp, body)
         .and_then(|()| std::fs::rename(&tmp, dir.join(format!("{name}.json"))))
         .map_err(|e| format!("{}: {e}", dir.display()))
@@ -1355,6 +1418,78 @@ mod tests {
             .expect("dir")
             .count();
         assert_eq!(left, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A state the operator moved from a head (`PATCH /v1/seats/{id}/todos`) is one file too: on
+    /// their own row it moves the state and says so once; the model's row is not theirs to move,
+    /// and a repeat of a state already there is no news.
+    #[test]
+    fn a_state_moved_from_a_head_lands_on_the_operators_row_once() {
+        let dir = std::env::temp_dir().join(format!(
+            "letibot-seat-moved-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("sessions.db");
+        let opened = Store::open(&path).expect("the store");
+        let mut theirs = row("review the routes", TodoStatus::Pending);
+        theirs.by = TodoBy::Operator;
+        opened
+            .put_seat_todos(
+                "lab/cc-1",
+                &[theirs, row("write the parser", TodoStatus::InProgress)],
+            )
+            .expect("the board");
+        let heads = Arc::new(Mutex::new(HashMap::new()));
+        let seat = Seat::new("cc@x", "lab/cc-1", path.clone(), heads);
+
+        file_move(&path, "lab/cc-1", "write the parser", TodoStatus::Completed).expect("filed");
+        file_move(
+            &path,
+            "lab/cc-1",
+            "review the routes",
+            TodoStatus::Completed,
+        )
+        .expect("filed");
+        file_move(
+            &path,
+            "lab/cc-1",
+            "review the routes",
+            TodoStatus::Completed,
+        )
+        .expect("filed");
+        let notes = seat.adopt_filed();
+        assert_eq!(
+            notes.len(),
+            1,
+            "the operator's row once, the model's never: {notes:?}"
+        );
+        assert!(
+            notes[0].starts_with("[done] the operator marked \"review the routes\""),
+            "{notes:?}"
+        );
+        let rows = seat.rows();
+        assert!(
+            rows.iter()
+                .any(|r| r.content == "review the routes" && r.status == TodoStatus::Completed),
+            "{rows:?}"
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r.content == "write the parser" && r.status == TodoStatus::InProgress),
+            "the model's row is the model's: {rows:?}"
+        );
+        let stored = opened.seat_todos("lab/cc-1").expect("the stored board");
+        assert!(
+            stored
+                .iter()
+                .any(|r| r.content == "review the routes" && r.status == TodoStatus::Completed),
+            "written through: {stored:?}"
+        );
+        assert!(seat.adopt_filed().is_empty(), "each file is taken once");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

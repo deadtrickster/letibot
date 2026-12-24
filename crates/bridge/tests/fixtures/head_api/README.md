@@ -111,8 +111,14 @@ Rules the set pins:
   for a seat on another box) and when it was last active. `?all=1` adds the local store's subagent
   sessions (`"subagent": true`, the parent named in `who`). `GET /v1/seats/{id}/todos` answers
   `{"seat","rows"}` from this store's board for that seat, finished rows only with `?all=1`;
-  `GET /v1/seats/{id}/messages` is the operator's DM thread with that seat, `POST` says one as the
-  operator; `GET /v1/seats/events` is an SSE stream of `message` (a DM) and `board` (a board that
+  `GET /v1/seats/{id}/messages` is the operator's DM thread with that seat - the `dm` room
+  filtered to the seat, one history with `GET /v1/rooms/dm/messages` - `POST` says one as the
+  operator; `POST /v1/seats/{id}/todos/answer {"content","question","choice"|"text"|"abstain"}`
+  answers the question a board row waits on, by the act on that row and never by chat text, answering
+  `200 {"seat","content","question","answered":true,"already","reply"}` (`already: true` and
+  nothing written on a repeat); `PATCH /v1/seats/{id}/todos {"content","status"}` moves one of
+  the operator's own rows and answers `202 {"accepted":true,"changed",…}` (`403 not_yours` on a
+  model's row, `404 no_row`, `409 no_question` on the answer); `GET /v1/seats/events` is an SSE stream of `message` (a DM) and `board` (a board that
   moved, polled every second). An id no seat answers to is `404` `no_seat`, a seat whose board is on
   another box `404` `no_board`, a dark coordinator `503` `room_unreachable`. The test coordinator
   pins its seat host to `lab2x1` and writes the same name into the data dir's `seat-host`, so a seat

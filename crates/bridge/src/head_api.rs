@@ -231,6 +231,8 @@ pub const PATH_ROOMS_ANNOUNCEMENTS: &str = "/v1/rooms/announcements";
 pub const PATH_SEATS: &str = "/v1/seats";
 pub const PATH_SEATS_EVENTS: &str = "/v1/seats/events";
 pub const SEAT_TODOS_TAIL: &str = "/todos";
+/// The operator's answer to a row's question on a seat's board: the act the TUI's card performs.
+pub const SEAT_TODO_ANSWER_TAIL: &str = "/todos/answer";
 pub const SEAT_MESSAGES_TAIL: &str = "/messages";
 /// The caller's own room read marks, kept here so every device of one account agrees.
 pub const PATH_ROOMS_READ: &str = "/v1/rooms/read";
@@ -3391,11 +3393,19 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         };
     }
     if let Some(rest) = path.strip_prefix("/v1/seats/") {
+        if let Some(id) = rest.strip_suffix(SEAT_TODO_ANSWER_TAIL) {
+            let id = decode_segment(id);
+            return match req.method.as_str() {
+                "POST" => seats::todos_answer_route(stream, server, &id, &label, &req.body),
+                _ => openai_error(stream, 405, "wrong method"),
+            };
+        }
         if let Some(id) = rest.strip_suffix(SEAT_TODOS_TAIL) {
             let id = decode_segment(id);
             return match req.method.as_str() {
                 "GET" => seats::todos_route(stream, server, &id, &req.path),
                 "POST" => seats::todos_post_route(stream, server, &id, &label, &req.body),
+                "PATCH" => seats::todos_move_route(stream, server, &id, &label, &req.body),
                 _ => openai_error(stream, 405, "wrong method"),
             };
         }

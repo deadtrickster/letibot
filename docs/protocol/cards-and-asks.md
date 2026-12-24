@@ -188,7 +188,7 @@ IS. Owner-only. Everything on this box waiting on a person, oldest first:
 |---|---|---|---|
 | `card` | `card:<req_id>` | the open cards of every exposed session that is asking or running, each card once; `card` is the row `GET /v1/cards` would give, `model` the session to answer it in | `card`: `POST /v1/cards/answer` |
 | `blocker` | `blocker:<room>:<seq>` | a room `blocker` line (the newest 200 of each room and `dm`, under a week old) that no operator line has answered in its thread; `seq`, `room`, `author`, `to` | `room`: `POST /v1/rooms/{room}/messages` with `thread` |
-| `board` | `board:<seat>:<hash>` | a board row's operator question no card carries yet; `seat`, `seat_id`, `options` | `none` |
+| `board` | `board:<seat>:<hash>` | a board row's operator question no card carries yet; `seat`, `seat_id`, `options` (`title` is the row's words, `body` the question) | `seat`: `POST /v1/seats/{seat_id}/todos/answer` with `content` the title and `question` the body |
 | `external` | `external:<seat>:<hash>` | a board row waiting on something outside the box | `none` |
 | `notice` | `notice:<session>:<code>` | provider trouble still standing on a session | `none` |
 
@@ -198,7 +198,9 @@ listed: a stuck daemon costs its own cards, not the list.
 A room ask cannot name the operator (the room refuses it with `AskOperator`: the operator is asked
 through a board row's `operator` need, which is relayed as a card), so a seat stopped on the person
 says a `blocker`, and the list carries it until an operator line answers in its thread. Nothing on
-this list is ever answered by typed chat text.
+this list is ever answered by typed chat text. A `board` item's door is the seat board's own answer
+route (`docs/remote-control.md`, the seats), the same act the TUI's question card performs on the
+row: the row's words and the question, and the reply lands on that one edge.
 
 ## PROPOSED
 
