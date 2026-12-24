@@ -2,7 +2,7 @@
 //! key, the fallback line, and the picture card a ```drawio fence or a tool's .drawio file gets.
 
 use super::*;
-use crate::app::drawio::{Decoded, decode, inflate_page, page_count, render};
+use crate::app::drawio::{Decoded, decode, inflate_page, model_svg, page_count, render};
 use crate::app::mermaid::{Kind, cache_key, cache_key_of, cache_path, width_px};
 use crate::ui::transcript::mermaid::fences;
 use std::sync::Arc;
@@ -201,6 +201,500 @@ fn the_drawio_cache_key_is_its_own_and_covers_source_theme_and_width() {
     assert_eq!(
         cache_key_of(Kind::Mermaid, "graph TD", "light", 1),
         cache_key("graph TD", "light", 1)
+    );
+}
+
+// --- what the renderer draws ------------------------------------------------------------
+
+/// A model as the SVG document it is drawn into, for the tests that measure the picture.
+fn svg_of(model: &str) -> String {
+    model_svg(model, "light").expect("the model renders").0
+}
+
+/// The fixture's first page as an SVG document.
+fn fixture_svg() -> String {
+    let Decoded::Model { xml, .. } = decode(FIXTURE).expect("decodes") else {
+        panic!("the fixture is a model");
+    };
+    svg_of(&xml)
+}
+
+/// The elements an edge's own line is drawn with. `stroke-linejoin` is on those and on nothing
+/// else, so a shape or an arrow head is not mistaken for one.
+fn edge_elements(svg: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = svg;
+    while let Some(at) = rest.find(r#"stroke-linejoin"#) {
+        let start = rest[..at].rfind('<').expect("an element start");
+        let end = at + rest[at..].find("/>").expect("an element end") + 2;
+        out.push(rest[start..end].to_string());
+        rest = &rest[end..];
+    }
+    out
+}
+
+/// The one edge line in a diagram.
+fn one_edge(svg: &str) -> String {
+    let els = edge_elements(svg);
+    assert_eq!(els.len(), 1, "exactly one edge was expected:\n{svg}");
+    els.into_iter().next().unwrap()
+}
+
+fn nums(s: &str) -> Vec<f64> {
+    s.split([',', ' ', '\n'])
+        .filter(|p| !p.is_empty())
+        .map(|p| p.parse::<f64>().expect("a coordinate"))
+        .collect()
+}
+
+/// A polyline's points.
+fn polyline_points(el: &str) -> Vec<(f64, f64)> {
+    let inner = el
+        .split_once(r#"points=""#)
+        .expect("a points attribute")
+        .1
+        .split_once('"')
+        .expect("a closed attribute")
+        .0;
+    inner
+        .split_whitespace()
+        .map(|p| {
+            let n = nums(p);
+            (n[0], n[1])
+        })
+        .collect()
+}
+
+/// The `d` of a path element.
+fn path_d(el: &str) -> String {
+    el.split_once(r#"d=""#)
+        .expect("a path")
+        .1
+        .split_once('"')
+        .expect("a closed attribute")
+        .0
+        .to_string()
+}
+
+/// A path's `d` as its commands and the numbers each carries.
+fn path_commands(d: &str) -> Vec<(char, Vec<f64>)> {
+    let mut out = Vec::new();
+    let mut rest = d;
+    while let Some(i) = rest.find(|c: char| c.is_ascii_alphabetic()) {
+        let cmd = rest[..i + 1].chars().next().unwrap();
+        let tail = &rest[i + 1..];
+        let end = tail
+            .find(|c: char| c.is_ascii_alphabetic())
+            .unwrap_or(tail.len());
+        out.push((cmd, nums(&tail[..end])));
+        rest = &rest[i + 1 + end..];
+    }
+    out
+}
+
+/// The points a path runs through: every `M` and `L`, and the end of every `C` and `Q`. The
+/// numbers before those are control points, which sit off the curve.
+fn on_curve(d: &str) -> Vec<(f64, f64)> {
+    path_commands(d)
+        .iter()
+        .map(|(c, n)| match c {
+            'C' | 'Q' => (n[n.len() - 2], n[n.len() - 1]),
+            _ => (n[0], n[1]),
+        })
+        .collect()
+}
+
+fn near(a: (f64, f64), b: (f64, f64), eps: f64) -> bool {
+    (a.0 - b.0).abs() <= eps && (a.1 - b.1).abs() <= eps
+}
+
+/// The distance from `p` to the segment `a`-`b`.
+fn to_segment(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 == 0.0 {
+        0.0
+    } else {
+        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0)
+    };
+    ((p.0 - a.0 - dx * t).hypot(p.1 - a.1 - dy * t)).max(0.0)
+}
+
+/// Whether a point lies on the outline of a shape drawn at `x`,`y`,`w`,`h`: the shape's own edge,
+/// not the box drawn around it. The outlines are written out again here on purpose - the test
+/// says where draw.io puts an outline, not what this renderer happens to compute.
+fn on_shape_outline(shape: &str, r: (f64, f64, f64, f64), p: (f64, f64)) -> bool {
+    let (x, y, w, h) = r;
+    let (cx, cy, hw, hh) = (x + w / 2.0, y + h / 2.0, w / 2.0, h / 2.0);
+    let on_ring = |pts: &[(f64, f64)]| {
+        (0..pts.len()).any(|i| to_segment(p, pts[i], pts[(i + 1) % pts.len()]) < 0.3)
+    };
+    match shape {
+        "rect" => on_ring(&[(x, y), (x + w, y), (x + w, y + h), (x, y + h)]),
+        "ellipse" => (((p.0 - cx) / hw).powi(2) + ((p.1 - cy) / hh).powi(2) - 1.0).abs() < 0.02,
+        "rhombus" => ((p.0 - cx).abs() / hw + (p.1 - cy).abs() / hh - 1.0).abs() < 0.02,
+        "triangle" => on_ring(&[(x, y), (x + w, cy), (x, y + h)]),
+        "hexagon" => {
+            let s = w * 0.25;
+            on_ring(&[
+                (x + s, y),
+                (x + w - s, y),
+                (x + w, cy),
+                (x + w - s, y + h),
+                (x + s, y + h),
+                (x, cy),
+            ])
+        }
+        "parallelogram" => {
+            let s = w * 0.2;
+            on_ring(&[(x + s, y), (x + w, y), (x + w - s, y + h), (x, y + h)])
+        }
+        "note" => {
+            let s = 20.0f64.min(w / 2.0).min(h / 2.0);
+            on_ring(&[
+                (x, y),
+                (x + w - s, y),
+                (x + w, y + s),
+                (x + w, y + h),
+                (x, y + h),
+            ])
+        }
+        "cylinder" | "cylinder3" | "datastore" => {
+            // Two half-ellipses of `e` over the half-width, joined by the two sides.
+            let e = (h * 0.15).min(20.0);
+            let side = (p.0 - x).abs() < 0.3 || (p.0 - (x + w)).abs() < 0.3;
+            let within = p.1 > y + e - 0.3 && p.1 < y + h - e + 0.3;
+            let cap = |cy: f64| (((p.0 - cx) / hw).powi(2) + ((p.1 - cy) / e).powi(2) - 1.0).abs();
+            (side && within)
+                || (p.1 < cy && cap(y + e) < 0.02)
+                || (p.1 > cy && cap(y + h - e) < 0.02)
+        }
+        "document" => {
+            let s = h * 0.15;
+            let straight = to_segment(p, (x, y), (x + w, y)).min(
+                to_segment(p, (x + w, y), (x + w, y + h - s)).min(to_segment(
+                    p,
+                    (x, y),
+                    (x, y + h - s),
+                )),
+            ) < 0.3;
+            // The wave: two quadratics, right to left along the bottom.
+            let quad = |from: (f64, f64), ctrl: (f64, f64), to: (f64, f64)| {
+                let at = |t: f64| {
+                    let (a, m, c) = ((1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t);
+                    (
+                        a * from.0 + m * ctrl.0 + c * to.0,
+                        a * from.1 + m * ctrl.1 + c * to.1,
+                    )
+                };
+                (0..60).any(|k| to_segment(p, at(k as f64 / 60.0), at((k + 1) as f64 / 60.0)) < 0.3)
+            };
+            straight
+                || quad(
+                    (x + w, y + h - s),
+                    (x + w * 0.75, y + h - 2.0 * s),
+                    (cx, y + h - s),
+                )
+                || quad((cx, y + h - s), (x + w * 0.25, y + h), (x, y + h - s))
+        }
+        _ => panic!("no outline written for {shape}"),
+    }
+}
+
+/// The box every shape in the outline test is drawn in, and the four points an edge is aimed at:
+/// the corners of that box, which is exactly where the outline and the box part company.
+const SHAPE_BOX: (f64, f64, f64, f64) = (200.0, 100.0, 120.0, 90.0);
+
+/// One shape and one edge aimed at `aim`, so the edge's own end is the shape's outline.
+fn edge_aimed_at(shape: &str, aim: (f64, f64)) -> Vec<(f64, f64)> {
+    let model = format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="v" style="{shape};html=1;" vertex="1" parent="1"><mxGeometry x="{}" y="{}" width="{}" height="{}" as="geometry"/></mxCell><mxCell id="e" style="html=1;endArrow=none;" edge="1" parent="1" source="v"><mxGeometry relative="1" as="geometry"><mxPoint x="{ax}" y="{ay}" as="targetPoint"/></mxGeometry></mxCell></root></mxGraphModel>"#,
+        SHAPE_BOX.0,
+        SHAPE_BOX.1,
+        SHAPE_BOX.2,
+        SHAPE_BOX.3,
+        ax = aim.0,
+        ay = aim.1
+    );
+    polyline_points(&one_edge(&svg_of(&model)))
+}
+
+/// An edge does not stop at the box drawn around a shape: it stops on the shape. The aim is a
+/// corner of the box, where every non-rectangular outline is furthest inside it.
+#[test]
+fn an_edge_ends_on_the_outline_of_the_shape_it_reaches() {
+    let (x, y, w, h) = SHAPE_BOX;
+    let corners = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)];
+    for shape in [
+        "rect",
+        "ellipse",
+        "rhombus",
+        "triangle",
+        "hexagon",
+        "parallelogram",
+        "note",
+        "cylinder",
+        "cylinder3",
+        "datastore",
+        "document",
+    ] {
+        for aim in corners {
+            let pts = edge_aimed_at(shape, aim);
+            assert!(
+                on_shape_outline(shape, SHAPE_BOX, pts[0]),
+                "{shape}: an edge aimed at ({}, {}) ends at {:?}, which is not on the outline",
+                aim.0,
+                aim.1,
+                pts[0]
+            );
+        }
+    }
+}
+
+/// The fixture's "Process the request" → "DB" edge. `db` is a `cylinder3` inside the `Storage`
+/// swimlane, so its box is the lane's origin plus its own geometry: 480+60, 120+50.
+#[test]
+fn the_fixtures_edge_into_the_cylinder_ends_on_the_cylinders_side() {
+    let svg = fixture_svg();
+    let (x, y, w, h): (f64, f64, f64, f64) = (540.0, 170.0, 80.0, 90.0);
+    let cap = (h * 0.15).min(20.0);
+    // The one edge that starts on the work box's right side, at x = 260 + 140, and the open arrow
+    // head drawn at its end: the line stops short by the head's length, so the tip is what lands
+    // on the outline.
+    let line = edge_elements(&svg)
+        .into_iter()
+        .find(|el| {
+            let p = polyline_points(el);
+            (p[0].0 - 400.0).abs() < 0.5 && p[0].1 > y && p[0].1 < y + h
+        })
+        .expect("the edge into the cylinder");
+    let after = &svg[svg.find(&line).expect("the edge in the document") + line.len()..];
+    let head = &after[..after.find("/>").expect("the arrow head") + 2];
+    let tip = *polyline_points(head)
+        .get(1)
+        .expect("an open head is three points, the tip in the middle");
+    let on_a_side = (tip.0 - x).abs() < 0.5 || (tip.0 - (x + w)).abs() < 0.5;
+    assert!(
+        on_a_side && tip.1 > y + cap && tip.1 < y + h - cap,
+        "the arrow tip is at ({:.1}, {:.1}); the cylinder's sides run at x = {x} and {:.1}, between {:.1} and {:.1}",
+        tip.0,
+        tip.1,
+        x + w,
+        y + cap,
+        y + h - cap
+    );
+}
+
+/// Two boxes and the waypoints the curved and rounded tests send an edge through.
+fn four_point_edge(style: &str) -> String {
+    format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" style="" vertex="1" parent="1"><mxGeometry x="40" y="40" width="100" height="60" as="geometry"/></mxCell><mxCell id="b" style="" vertex="1" parent="1"><mxGeometry x="300" y="240" width="100" height="60" as="geometry"/></mxCell><mxCell id="e" style="{style}" edge="1" parent="1" source="a" target="b"><mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="240" y="70"/><mxPoint x="240" y="270"/></Array></mxGeometry></mxCell></root></mxGraphModel>"#
+    )
+}
+
+/// `curved=1` is a curve, not a polyline: the route is drawn as cubic segments that run through
+/// the clipped ends and every waypoint, and join without a kink.
+#[test]
+fn a_curved_edge_is_drawn_as_a_smooth_curve_through_its_points() {
+    let svg = svg_of(&four_point_edge(
+        "curved=1;html=1;endArrow=none;edgeStyle=none;",
+    ));
+    let el = one_edge(&svg);
+    assert!(
+        el.starts_with(r#"<path d="M"#),
+        "a curved edge is a path: {el}"
+    );
+    let d = path_d(&el);
+    let cmds = path_commands(&d);
+    assert_eq!(cmds[0].0, 'M', "{d}");
+    assert_eq!(cmds.len(), 4, "one cubic per span between four points: {d}");
+    assert!(
+        cmds[1..].iter().all(|(c, _)| *c == 'C'),
+        "cubic segments, not lines: {d}"
+    );
+    let on = on_curve(&d);
+    assert!(
+        near(on[1], (240.0, 70.0), 0.2),
+        "the first waypoint: {on:?}"
+    );
+    assert!(near(on[2], (240.0, 270.0), 0.2), "the second: {on:?}");
+    // Every join between two cubics is smooth: the control points on either side of the shared
+    // point, and the point itself, are in one line.
+    for i in 1..cmds.len() - 1 {
+        let (_, n) = &cmds[i];
+        let (_, next) = &cmds[i + 1];
+        let (p, out_c, in_c) = ((n[4], n[5]), (n[2], n[3]), (next[0], next[1]));
+        let cross = (out_c.0 - p.0) * (in_c.1 - p.1) - (out_c.1 - p.1) * (in_c.0 - p.0);
+        assert!(
+            cross.abs() < 0.5,
+            "the curve kinks at ({:.1}, {:.1}): {d}",
+            p.0,
+            p.1
+        );
+    }
+    // The same edge without `curved=1` is still the straight-line route it always was.
+    let straight = one_edge(&svg_of(&four_point_edge(
+        "html=1;endArrow=none;edgeStyle=none;",
+    )));
+    assert!(
+        straight.starts_with(r#"<polyline points=""#),
+        "an uncurved edge stays a polyline: {straight}"
+    );
+}
+
+/// `rounded=1` on an edge takes each bend on an arc instead of a corner: the bend is the arc's
+/// control point, and the arc meets the two spans within its radius of it.
+#[test]
+fn a_rounded_edge_takes_its_bends_on_an_arc() {
+    let svg = svg_of(&four_point_edge(
+        "edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=none;",
+    ));
+    let d = path_d(&one_edge(&svg));
+    let cmds = path_commands(&d);
+    let arcs: Vec<&Vec<f64>> = cmds
+        .iter()
+        .filter(|(c, _)| *c == 'Q')
+        .map(|(_, n)| n)
+        .collect();
+    assert_eq!(arcs.len(), 2, "one arc at each bend: {d}");
+    for (arc, bend) in arcs.iter().zip([(240.0, 70.0), (240.0, 270.0)]) {
+        assert!(
+            near((arc[0], arc[1]), bend, 0.2),
+            "the arc's control point should be the bend {bend:?}: {d}"
+        );
+        let r = (arc[2] - bend.0).hypot(arc[3] - bend.1);
+        assert!(
+            r > 0.0 && r <= 10.05,
+            "the arc meets the span {:.1} from the bend, over the 10 it is allowed: {d}",
+            r
+        );
+    }
+    let sharp = one_edge(&svg_of(&four_point_edge(
+        "edgeStyle=orthogonalEdgeStyle;html=1;endArrow=none;",
+    )));
+    assert!(
+        sharp.starts_with(r#"<polyline points=""#),
+        "an unrounded edge keeps its corners: {sharp}"
+    );
+}
+
+/// Two boxes and the edge between them, for the elbow tests: the source is above-left of the
+/// target, so an elbow that leaves one side and enters another has to choose which way round.
+fn elbow_model(style: &str) -> String {
+    format!(
+        r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" style="" vertex="1" parent="1"><mxGeometry x="100" y="100" width="80" height="60" as="geometry"/></mxCell><mxCell id="b" style="" vertex="1" parent="1"><mxGeometry x="300" y="200" width="80" height="60" as="geometry"/></mxCell><mxCell id="e" style="{style}" edge="1" parent="1" source="a" target="b"><mxGeometry relative="1" as="geometry"/></mxCell></root></mxGraphModel>"#
+    )
+}
+
+/// Whether the middle of the segment `a`-`b` is inside the box `r`. A box shrunk by a unit: an
+/// edge that leaves a side square on touches the boundary and is not inside it.
+fn through(a: (f64, f64), b: (f64, f64), r: (f64, f64, f64, f64)) -> bool {
+    let (x, y, w, h) = (r.0 + 1.0, r.1 + 1.0, r.2 - 2.0, r.3 - 2.0);
+    let mut t = 0.05;
+    while t < 1.0 {
+        let p = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        if p.0 > x && p.0 < x + w && p.1 > y && p.1 < y + h {
+            return true;
+        }
+        t += 0.05;
+    }
+    false
+}
+
+/// An elbow edge that is told which sides to leave and enter goes round the boxes. Both ends here
+/// are the west sides, so the route has to get outside the source's own box to reach the target.
+#[test]
+fn an_elbow_edge_goes_round_a_box_it_was_told_to_leave_from_its_far_side() {
+    let src = (100.0, 100.0, 80.0, 60.0);
+    let dst = (300.0, 200.0, 80.0, 60.0);
+    let pts = polyline_points(&one_edge(&svg_of(&elbow_model(
+        "edgeStyle=orthogonalEdgeStyle;exitX=0;exitY=0.5;entryX=0;entryY=0.5;endArrow=none;html=1",
+    ))));
+    assert!(
+        near(pts[0], (100.0, 130.0), 0.05),
+        "the edge should leave the exit side, not the box: {pts:?}"
+    );
+    assert!(
+        near(*pts.last().unwrap(), (300.0, 230.0), 0.05),
+        "the edge should arrive at the entry side: {pts:?}"
+    );
+    assert!(
+        pts[1].0 < 100.0,
+        "leaving the west side, the first step should go west, away from the target: {pts:?}"
+    );
+    for w in pts.windows(2) {
+        for r in [src, dst] {
+            assert!(
+                !through(w[0], w[1], r),
+                "the run {:?}-{:?} cuts through the box at ({}, {})",
+                w[0],
+                w[1],
+                r.0,
+                r.1
+            );
+        }
+    }
+}
+
+/// The plain elbow, with no exit or entry to honour, still crosses between the two boxes at the
+/// midpoint of their facing sides - what every diagram drawn before this relied on.
+#[test]
+fn a_plain_elbow_still_crosses_at_the_midpoint() {
+    let pts = polyline_points(&one_edge(&svg_of(&elbow_model(
+        "edgeStyle=orthogonalEdgeStyle;html=1;endArrow=none;",
+    ))));
+    assert_eq!(
+        pts,
+        vec![
+            (180.0, 130.0),
+            (240.0, 130.0),
+            (240.0, 230.0),
+            (300.0, 230.0)
+        ],
+        "the elbow should leave the east side and enter the west, turning halfway"
+    );
+}
+
+/// `html=1` text is not written out as markup: the tags style the run they wrap, and nothing else.
+#[test]
+fn inline_html_in_a_label_styles_the_run_it_wraps() {
+    let model = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="v" value="&lt;b&gt;Bold&lt;/b&gt; plain &lt;i&gt;slanted&lt;/i&gt; &lt;u&gt;underlined&lt;/u&gt; &lt;font color=&quot;#ff0000&quot;&gt;red&lt;/font&gt; end" style="html=1;align=left;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="400" height="60" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let svg = svg_of(model);
+    for want in [
+        r#"font-weight="bold">Bold</tspan>"#,
+        r#"> plain </tspan>"#,
+        r#"font-style="italic">slanted</tspan>"#,
+        r#"text-decoration="underline">underlined</tspan>"#,
+        r##"fill="#ff0000">red</tspan>"##,
+        r#"> end</tspan>"#,
+    ] {
+        assert!(svg.contains(want), "the label should hold {want}:\n{svg}");
+    }
+    assert!(!svg.contains("&lt;b&gt;"), "the markup is not drawn: {svg}");
+    // The fixture's `<b>Process</b> the request`: the bold stops where the tag does.
+    let fx = fixture_svg();
+    assert!(
+        fx.contains(r#"font-weight="bold">Process</tspan>"#),
+        "the fixture's bold run: {fx}"
+    );
+    assert!(
+        fx.contains(r#"font-weight="bold">Process</tspan><tspan> the request</tspan>"#),
+        "the rest of the fixture's label is not bold: {fx}"
+    );
+}
+
+/// The cell's own `fontStyle` is what the runs start from: markup adds to it and takes nothing off.
+#[test]
+fn the_cells_font_style_is_the_default_the_runs_start_from() {
+    let model = r#"<mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="v" value="&lt;i&gt;both&lt;/i&gt; tail" style="html=1;fontStyle=1;align=left;" vertex="1" parent="1"><mxGeometry x="40" y="40" width="400" height="60" as="geometry"/></mxCell></root></mxGraphModel>"#;
+    let svg = svg_of(model);
+    assert!(
+        svg.contains(r#"font-weight="bold" font-style="italic">both</tspan>"#),
+        "the italic run keeps the cell's bold:\n{svg}"
+    );
+    assert!(
+        svg.contains(r#"font-weight="bold"> tail</tspan>"#),
+        "the text after it is still bold:\n{svg}"
     );
 }
 

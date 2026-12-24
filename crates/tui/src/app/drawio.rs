@@ -4,9 +4,9 @@
 //!
 //! The converter draws the shapes diagrams are mostly made of - rectangles (square and rounded),
 //! ellipses, rhombi, triangles, hexagons, parallelograms, cylinders, notes, documents, actors,
-//! text, swimlanes and groups - and edges as straight or orthogonal polylines with arrow heads and
-//! labels. Anything else is drawn as its bounding rectangle with its label. A draw.io SVG export
-//! is rasterised as it is.
+//! text, swimlanes and groups - and edges as straight, orthogonal or curved lines with arrow heads
+//! and labels, clipped to the outline of whichever shape they end on. Anything else is drawn as
+//! its bounding rectangle with its label. A draw.io SVG export is rasterised as it is.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -334,38 +334,160 @@ fn parse_cells(model: &str) -> Result<Vec<Cell>, String> {
     Ok(cells)
 }
 
-/// A label's plain text: draw.io's HTML labels lose their markup, keep their line breaks and
-/// decode their entities.
-fn label_text(value: &str, html: bool) -> String {
-    if !html {
-        return value.to_string();
+/// The style one run of a label carries. `color` is `None` for the label's own colour, so a run
+/// that only changes weight or a colour still takes the legible default.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct RunStyle {
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    color: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Run {
+    text: String,
+    st: RunStyle,
+}
+
+/// Text into the run list, joined onto the last run when the style is the same one.
+fn push_run(out: &mut Vec<Run>, text: &str, st: &RunStyle) {
+    if text.is_empty() {
+        return;
     }
-    let mut out = String::new();
+    match out.last_mut() {
+        Some(last) if last.st == *st => last.text.push_str(text),
+        _ => out.push(Run {
+            text: text.to_string(),
+            st: st.clone(),
+        }),
+    }
+}
+
+/// An inline colour, kept only when it is one SVG takes: anything else leaves the label its own.
+fn inline_colour(v: &str) -> Option<String> {
+    let v = v.trim();
+    if v.is_empty()
+        || matches!(v, "none" | "transparent")
+        || v.eq_ignore_ascii_case("default")
+        || v.eq_ignore_ascii_case("inherit")
+    {
+        return None;
+    }
+    let hex = v.starts_with('#')
+        && matches!(v.len(), 4 | 7)
+        && v[1..].bytes().all(|b| b.is_ascii_hexdigit());
+    let word = v.len() <= 12 && v.bytes().all(|b| b.is_ascii_alphabetic());
+    (hex || word).then(|| v.to_string())
+}
+
+/// The colour a `<font color="#ff0000">` or a `<span style="color:#ff0000">` carries.
+fn tag_colour(tag: &str) -> Option<String> {
+    for key in ["color=", "color:"] {
+        let Some(rest) = tag.split(key).nth(1) else {
+            continue;
+        };
+        let v: String = rest
+            .trim_start_matches(['"', '\''])
+            .chars()
+            .take_while(|c| !matches!(c, '"' | '\'' | ';' | '>' | ' ' | '\t'))
+            .collect();
+        if let Some(c) = inline_colour(&v) {
+            return Some(c);
+        }
+    }
+    None
+}
+
+/// The markup an HTML label is made of that marks its text, and the tags that break a line.
+const STYLE_TAGS: [&str; 7] = ["b", "strong", "i", "em", "u", "font", "span"];
+const BREAK_TAGS: [&str; 8] = ["br", "div", "p", "li", "tr", "h1", "h2", "h3"];
+
+/// An HTML label as runs: `<b>`, `<i>`, `<u>` and `<font color>` mark the text they wrap, any
+/// other tag is dropped, `<br>` and its fellows break the line, and entities are decoded.
+fn html_runs(value: &str) -> Vec<Run> {
+    let mut out: Vec<Run> = Vec::new();
+    let mut st = RunStyle::default();
+    let mut stack: Vec<RunStyle> = Vec::new();
     let mut rest = value;
     while let Some(lt) = rest.find('<') {
-        out.push_str(&rest[..lt]);
+        push_run(&mut out, &decode_entities(&rest[..lt]), &st);
         let Some(gt) = rest[lt..].find('>') else {
-            rest = &rest[lt..];
-            break;
+            push_run(&mut out, &decode_entities(&rest[lt..]), &st);
+            return trim_runs(out);
         };
-        let tag = rest[lt + 1..lt + gt]
+        let tag = &rest[lt + 1..lt + gt];
+        let name: String = tag
             .trim_start_matches('/')
-            .split(|c: char| c.is_whitespace() || c == '/')
+            .split(|c: char| c.is_whitespace() || c == '/' || c == '=')
             .next()
             .unwrap_or("")
             .to_ascii_lowercase();
-        if matches!(
-            tag.as_str(),
-            "br" | "div" | "p" | "li" | "tr" | "h1" | "h2" | "h3"
-        ) && !out.is_empty()
-            && !out.ends_with('\n')
-        {
-            out.push('\n');
+        if BREAK_TAGS.contains(&name.as_str()) {
+            if !out.is_empty() && !out.last().is_some_and(|r| r.text.ends_with('\n')) {
+                push_run(&mut out, "\n", &st);
+            }
+        } else if STYLE_TAGS.contains(&name.as_str()) {
+            if tag.starts_with('/') || tag.ends_with('/') {
+                if let Some(p) = stack.pop() {
+                    st = p;
+                }
+            } else {
+                stack.push(st.clone());
+                match name.as_str() {
+                    "b" | "strong" => st.bold = true,
+                    "i" | "em" => st.italic = true,
+                    "u" => st.underline = true,
+                    _ => {
+                        if let Some(c) = tag_colour(tag) {
+                            st.color = Some(c);
+                        }
+                    }
+                }
+            }
         }
         rest = &rest[lt + gt + 1..];
     }
-    out.push_str(rest);
-    decode_entities(&out).trim_matches('\n').to_string()
+    push_run(&mut out, &decode_entities(rest), &st);
+    trim_runs(out)
+}
+
+/// The line breaks a label starts and ends with, which are markup rather than text.
+fn trim_runs(mut runs: Vec<Run>) -> Vec<Run> {
+    while let Some(first) = runs.first_mut() {
+        first.text = first.text.trim_start_matches('\n').to_string();
+        if first.text.is_empty() {
+            runs.remove(0);
+        } else {
+            break;
+        }
+    }
+    while let Some(last) = runs.last_mut() {
+        last.text = last.text.trim_end_matches('\n').to_string();
+        if last.text.is_empty() {
+            runs.pop();
+        } else {
+            break;
+        }
+    }
+    runs
+}
+
+/// Runs split into lines at their newlines, each line keeping the runs it was made of.
+fn split_lines(runs: &[Run]) -> Vec<Vec<Run>> {
+    let mut out: Vec<Vec<Run>> = Vec::new();
+    let mut cur: Vec<Run> = Vec::new();
+    for r in runs {
+        let mut parts = r.text.split('\n').peekable();
+        while let Some(part) = parts.next() {
+            push_run(&mut cur, part, &r.st);
+            if parts.peek().is_some() {
+                out.push(std::mem::take(&mut cur));
+            }
+        }
+    }
+    out.push(cur);
+    out
 }
 
 fn decode_entities(s: &str) -> String {
@@ -484,13 +606,158 @@ impl Rect {
     }
 }
 
-/// Where the line from a shape's centre toward `p` leaves its outline.
-fn perimeter(r: &Rect, shape: &str, p: (f64, f64)) -> (f64, f64) {
+/// Half the height of a cylinder's caps: the number the shape is drawn with, so an edge clipped
+/// to the outline and the outline itself agree.
+fn cylinder_cap(r: &Rect) -> f64 {
+    (r.h * 0.15).min(20.0)
+}
+
+/// How far a document's bottom wave reaches up from its bottom edge, again the drawing's own.
+fn document_wave(r: &Rect) -> f64 {
+    r.h * 0.15
+}
+
+fn triangle_points(r: &Rect, dir: Option<&str>) -> [(f64, f64); 3] {
+    let (x, y, w, h) = (r.x, r.y, r.w, r.h);
+    match dir {
+        Some("north") => [(x, y + h), (x + w / 2.0, y), (x + w, y + h)],
+        Some("south") => [(x, y), (x + w, y), (x + w / 2.0, y + h)],
+        Some("west") => [(x + w, y), (x, y + h / 2.0), (x + w, y + h)],
+        _ => [(x, y), (x + w, y + h / 2.0), (x, y + h)],
+    }
+}
+
+fn hexagon_points(r: &Rect) -> [(f64, f64); 6] {
+    let (x, y, w, h) = (r.x, r.y, r.w, r.h);
+    let s = w * 0.25;
+    [
+        (x + s, y),
+        (x + w - s, y),
+        (x + w, y + h / 2.0),
+        (x + w - s, y + h),
+        (x + s, y + h),
+        (x, y + h / 2.0),
+    ]
+}
+
+fn parallelogram_points(r: &Rect) -> [(f64, f64); 4] {
+    let (x, y, w, h) = (r.x, r.y, r.w, r.h);
+    let s = w * 0.2;
+    [(x + s, y), (x + w, y), (x + w - s, y + h), (x, y + h)]
+}
+
+fn note_points(r: &Rect) -> [(f64, f64); 5] {
+    let (x, y, w, h) = (r.x, r.y, r.w, r.h);
+    let s = 20f64.min(w / 2.0).min(h / 2.0);
+    [
+        (x, y),
+        (x + w - s, y),
+        (x + w, y + s),
+        (x + w, y + h),
+        (x, y + h),
+    ]
+}
+
+/// The cylinder's outline as a polygon: each half-ellipse cap sampled at sixteen points, the two
+/// joined by the straight sides. The shape is drawn with whole arcs, which this matches to well
+/// under a pixel at the sizes a card is rasterised at.
+fn cylinder_points(r: &Rect) -> Vec<(f64, f64)> {
+    let e = cylinder_cap(r);
+    let (cx, hw) = (r.cx(), r.w / 2.0);
+    let mut out = Vec::with_capacity(38);
+    for k in 0..=16 {
+        let a = std::f64::consts::PI * (1.0 - k as f64 / 16.0);
+        out.push((cx + hw * a.cos(), r.y + e - e * a.sin()));
+    }
+    out.push((r.x + r.w, r.y + r.h - e));
+    for k in 0..=16 {
+        let a = std::f64::consts::PI * k as f64 / 16.0;
+        out.push((cx + hw * a.cos(), r.y + r.h - e + e * a.sin()));
+    }
+    out
+}
+
+/// The document's outline: the straight top and sides and the wave along the bottom, sampled from
+/// the same two quadratics its path is drawn with.
+fn document_points(r: &Rect) -> Vec<(f64, f64)> {
+    let s = document_wave(r);
+    let (x, y, w, h) = (r.x, r.y, r.w, r.h);
+    let mut out = vec![(x, y), (x + w, y), (x + w, y + h - s)];
+    let spans = [
+        (
+            (x + w, y + h - s),
+            (x + w * 0.75, y + h - 2.0 * s),
+            (x + w / 2.0, y + h - s),
+        ),
+        (
+            (x + w / 2.0, y + h - s),
+            (x + w * 0.25, y + h),
+            (x, y + h - s),
+        ),
+    ];
+    for (from, ctrl, to) in spans {
+        for k in 1..=8 {
+            let t = k as f64 / 8.0;
+            let (a, mid, c) = ((1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t);
+            out.push((
+                a * from.0 + mid * ctrl.0 + c * to.0,
+                a * from.1 + mid * ctrl.1 + c * to.1,
+            ));
+        }
+    }
+    out
+}
+
+/// The closed outline a polygonal shape is drawn from, or `None` for a shape whose outline is its
+/// bounding box. Drawing and edge clipping take their points here, so they cannot drift apart.
+fn outline_points(shape: &str, r: &Rect, dir: Option<&str>) -> Option<Vec<(f64, f64)>> {
+    Some(match shape {
+        "triangle" => triangle_points(r, dir).to_vec(),
+        "hexagon" => hexagon_points(r).to_vec(),
+        "parallelogram" => parallelogram_points(r).to_vec(),
+        "note" => note_points(r).to_vec(),
+        "cylinder" | "cylinder3" | "datastore" => cylinder_points(r),
+        "document" => document_points(r),
+        _ => return None,
+    })
+}
+
+/// Where the ray from `c` toward `p` first meets a closed polygon, if it meets one at all.
+fn ray_exit(c: (f64, f64), p: (f64, f64), poly: &[(f64, f64)]) -> Option<(f64, f64)> {
+    let (dx, dy) = (p.0 - c.0, p.1 - c.1);
+    let mut best: Option<f64> = None;
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+        let (ex, ey) = (b.0 - a.0, b.1 - a.1);
+        let den = dx * ey - dy * ex;
+        if den.abs() < 1e-12 {
+            continue;
+        }
+        let (qx, qy) = (a.0 - c.0, a.1 - c.1);
+        let t = (qx * ey - qy * ex) / den;
+        let u = (qx * dy - qy * dx) / den;
+        if t > 0.0 && (0.0..=1.0).contains(&u) && best.is_none_or(|bt| t < bt) {
+            best = Some(t);
+        }
+    }
+    best.map(|t| (c.0 + dx * t, c.1 + dy * t))
+}
+
+/// Where the line from a shape's centre toward `p` leaves its outline. The rounded shapes are
+/// solved directly, a polygonal one is clipped to the points it is drawn from, and the cylinder
+/// and the document to a sampling of the arcs they are drawn with; every other shape is its box.
+/// Clipping to the box alone leaves an edge ending in the corner a shape does not fill.
+fn perimeter(r: &Rect, shape: &str, dir: Option<&str>, p: (f64, f64)) -> (f64, f64) {
     let (cx, cy) = (r.cx(), r.cy());
     let (dx, dy) = (p.0 - cx, p.1 - cy);
     let (hw, hh) = (r.w / 2.0, r.h / 2.0);
     if (dx == 0.0 && dy == 0.0) || hw <= 0.0 || hh <= 0.0 {
         return (cx, cy);
+    }
+    if let Some(poly) = outline_points(shape, r, dir)
+        && let Some(q) = ray_exit((cx, cy), p, &poly)
+    {
+        return q;
     }
     let t = match shape {
         "ellipse" | "doubleEllipse" | "cloud" => {
@@ -512,6 +779,56 @@ fn perimeter(r: &Rect, shape: &str, p: (f64, f64)) -> (f64, f64) {
         }
     };
     (cx + dx * t, cy + dy * t)
+}
+
+/// One end of an edge: the vertex it is attached to, and the outline an edge ending here is
+/// clipped to.
+#[derive(Debug, Clone)]
+struct End {
+    r: Rect,
+    shape: String,
+    /// The `direction` a triangle points, which decides which outline to clip to.
+    dir: Option<String>,
+}
+
+impl End {
+    fn of(m: &Model<'_>, c: &Cell) -> Option<End> {
+        let r = m.bounds(c)?;
+        Some(End {
+            r,
+            shape: c.style.shape(),
+            dir: c.style.get("direction").map(str::to_string),
+        })
+    }
+
+    fn outline(&self, p: (f64, f64)) -> (f64, f64) {
+        perimeter(&self.r, &self.shape, self.dir.as_deref(), p)
+    }
+
+    /// The point on the side of the box that faces `dir`, an axis direction.
+    fn side(&self, dir: (f64, f64)) -> (f64, f64) {
+        if dir.0 > 0.0 {
+            (self.r.x + self.r.w, self.r.cy())
+        } else if dir.0 < 0.0 {
+            (self.r.x, self.r.cy())
+        } else if dir.1 > 0.0 {
+            (self.r.cx(), self.r.y + self.r.h)
+        } else {
+            (self.r.cx(), self.r.y)
+        }
+    }
+
+    /// Which side of the box a fixed `exitX`/`entryY` point sits on, as the outward direction
+    /// an edge leaves or enters along: the axis the point is furthest from the centre on.
+    fn outward(&self, p: (f64, f64)) -> (f64, f64) {
+        let fx = (p.0 - self.r.cx()) / (self.r.w / 2.0).max(1e-9);
+        let fy = (p.1 - self.r.cy()) / (self.r.h / 2.0).max(1e-9);
+        if fx.abs() >= fy.abs() {
+            (if fx >= 0.0 { 1.0 } else { -1.0 }, 0.0)
+        } else {
+            (0.0, if fy >= 0.0 { 1.0 } else { -1.0 })
+        }
+    }
 }
 
 struct Bounds {
@@ -600,23 +917,23 @@ fn edge_points(m: &Model<'_>, e: &Cell) -> Option<Vec<(f64, f64)>> {
     let src = m
         .cell(e.source.as_deref())
         .filter(|c| c.vertex)
-        .and_then(|c| m.bounds(c).map(|r| (r, c.style.shape())));
+        .and_then(|c| End::of(m, c));
     let dst = m
         .cell(e.target.as_deref())
         .filter(|c| c.vertex)
-        .and_then(|c| m.bounds(c).map(|r| (r, c.style.shape())));
+        .and_then(|c| End::of(m, c));
     let fixed = |r: &Rect, kx: &str, ky: &str| -> Option<(f64, f64)> {
         let fx = e.style.get(kx)?.parse::<f64>().ok()?;
         let fy = e.style.get(ky)?.parse::<f64>().ok()?;
         Some((r.x + fx * r.w, r.y + fy * r.h))
     };
-    let s_fixed = src.as_ref().and_then(|(r, _)| fixed(r, "exitX", "exitY"));
-    let t_fixed = dst.as_ref().and_then(|(r, _)| fixed(r, "entryX", "entryY"));
+    let s_fixed = src.as_ref().and_then(|en| fixed(&en.r, "exitX", "exitY"));
+    let t_fixed = dst.as_ref().and_then(|en| fixed(&en.r, "entryX", "entryY"));
     let s_ref = s_fixed
-        .or_else(|| src.as_ref().map(|(r, _)| (r.cx(), r.cy())))
+        .or_else(|| src.as_ref().map(|en| (en.r.cx(), en.r.cy())))
         .or(g.source_point.map(|p| (p.0 + ox, p.1 + oy)))?;
     let t_ref = t_fixed
-        .or_else(|| dst.as_ref().map(|(r, _)| (r.cx(), r.cy())))
+        .or_else(|| dst.as_ref().map(|en| (en.r.cx(), en.r.cy())))
         .or(g.target_point.map(|p| (p.0 + ox, p.1 + oy)))?;
     let style = e.style.get("edgeStyle").unwrap_or("");
     let orthogonal = !style.is_empty() && style != "none";
@@ -633,10 +950,10 @@ fn edge_points(m: &Model<'_>, e: &Cell) -> Option<Vec<(f64, f64)>> {
     let first = way.first().copied().unwrap_or(t_ref);
     let last = way.last().copied().unwrap_or(s_ref);
     let start = s_fixed
-        .or_else(|| src.as_ref().map(|(r, s)| perimeter(r, s, first)))
+        .or_else(|| src.as_ref().map(|en| en.outline(first)))
         .unwrap_or(s_ref);
     let end = t_fixed
-        .or_else(|| dst.as_ref().map(|(r, s)| perimeter(r, s, last)))
+        .or_else(|| dst.as_ref().map(|en| en.outline(last)))
         .unwrap_or(t_ref);
     let mut pts = vec![start];
     pts.extend(way);
@@ -644,52 +961,210 @@ fn edge_points(m: &Model<'_>, e: &Cell) -> Option<Vec<(f64, f64)>> {
     Some(pts)
 }
 
-/// An elbow route between two shapes when the edge has no waypoints: out of the facing sides and
-/// across at the midpoint, the way draw.io's orthogonal style draws the plain case.
+/// How far an orthogonal edge stands off a shape before it turns around it.
+const ELBOW: f64 = 20.0;
+
+fn dot(a: (f64, f64), b: (f64, f64)) -> f64 {
+    a.0 * b.0 + a.1 * b.1
+}
+
+fn length(a: (f64, f64)) -> f64 {
+    (a.0 * a.0 + a.1 * a.1).sqrt()
+}
+
+/// Whether the segment `a`-`b` meets the box, by the slab test: an elbow's run that crosses a box
+/// is drawn over it, which is the thing routing around a shape is for.
+fn segment_hits_rect(a: (f64, f64), b: (f64, f64), r: &Rect) -> bool {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    let slabs = [
+        (-dx, a.0 - r.x),
+        (dx, r.x + r.w - a.0),
+        (-dy, a.1 - r.y),
+        (dy, r.y + r.h - a.1),
+    ];
+    for (p, q) in slabs {
+        if p.abs() < 1e-12 {
+            if q < 0.0 {
+                return false;
+            }
+        } else {
+            let t = q / p;
+            if p < 0.0 {
+                t0 = t0.max(t);
+            } else {
+                t1 = t1.min(t);
+            }
+            if t0 > t1 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// A route without points on top of each other or in a straight line: the turns an edge makes,
+/// which is what a rounded corner and an arrow head are put on.
+fn tidy_route(pts: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = Vec::with_capacity(pts.len());
+    for p in pts {
+        if out
+            .last()
+            .is_none_or(|l| length((p.0 - l.0, p.1 - l.1)) >= 0.05)
+        {
+            out.push(*p);
+        }
+    }
+    let mut keep = vec![true; out.len()];
+    for i in 1..out.len().saturating_sub(1) {
+        let (d1, d2) = (
+            (out[i].0 - out[i - 1].0, out[i].1 - out[i - 1].1),
+            (out[i + 1].0 - out[i].0, out[i + 1].1 - out[i].1),
+        );
+        let l = length(d1) * length(d2);
+        if l > 0.0 && (d1.0 * d2.1 - d1.1 * d2.0).abs() / l < 1e-6 {
+            keep[i] = false;
+        }
+    }
+    out.into_iter()
+        .zip(keep)
+        .filter(|(_, k)| *k)
+        .map(|(p, _)| p)
+        .collect()
+}
+
+/// A candidate elbow: how many of its runs cut a shape, how long it is, and the route it turns on.
+struct Elbow {
+    hits: usize,
+    len: f64,
+    pts: Vec<(f64, f64)>,
+}
+
+/// An elbow route between two shapes when the edge has no waypoints: out of the exit side, across,
+/// and into the entry side. The crossing is the midpoint where that clears both boxes; where it
+/// would run one through, the route is taken around them instead, the way draw.io's orthogonal
+/// style routes once the exit and entry sides are known.
 fn orthogonal_route(
-    src: Option<&(Rect, String)>,
-    dst: Option<&(Rect, String)>,
+    src: Option<&End>,
+    dst: Option<&End>,
     s_fixed: Option<(f64, f64)>,
     t_fixed: Option<(f64, f64)>,
     s_ref: (f64, f64),
     t_ref: (f64, f64),
 ) -> Vec<(f64, f64)> {
     let (dx, dy) = (t_ref.0 - s_ref.0, t_ref.1 - s_ref.1);
+    // Which way the boxes lie of each other decides the sides used when the style names none.
     let horizontal = match (src, dst) {
-        (Some((a, _)), Some((b, _))) => {
-            let apart_x = a.x + a.w < b.x || b.x + b.w < a.x;
-            let apart_y = a.y + a.h < b.y || b.y + b.h < a.y;
+        (Some(a), Some(b)) => {
+            let apart_x = a.r.x + a.r.w < b.r.x || b.r.x + b.r.w < a.r.x;
+            let apart_y = a.r.y + a.r.h < b.r.y || b.r.y + b.r.h < a.r.y;
             apart_x && (!apart_y || dx.abs() >= dy.abs())
         }
         _ => dx.abs() >= dy.abs(),
     };
-    let side = |r: &Rect, toward: f64, horiz: bool| -> (f64, f64) {
-        if horiz {
-            (if toward >= 0.0 { r.x + r.w } else { r.x }, r.cy())
+    let (dirs, dirt) = if horizontal {
+        if dx >= 0.0 {
+            ((1.0, 0.0), (-1.0, 0.0))
         } else {
-            (r.cx(), if toward >= 0.0 { r.y + r.h } else { r.y })
+            ((-1.0, 0.0), (1.0, 0.0))
         }
-    };
-    let (along_s, along_t) = if horizontal { (dx, -dx) } else { (dy, -dy) };
-    let start = s_fixed
-        .or_else(|| src.map(|(r, _)| side(r, along_s, horizontal)))
-        .unwrap_or(s_ref);
-    let end = t_fixed
-        .or_else(|| dst.map(|(r, _)| side(r, along_t, horizontal)))
-        .unwrap_or(t_ref);
-    if horizontal {
-        if (start.1 - end.1).abs() < 0.5 {
-            return vec![start, end];
-        }
-        let mx = (start.0 + end.0) / 2.0;
-        vec![start, (mx, start.1), (mx, end.1), end]
+    } else if dy >= 0.0 {
+        ((0.0, 1.0), (0.0, -1.0))
     } else {
-        if (start.0 - end.0).abs() < 0.5 {
-            return vec![start, end];
-        }
-        let my = (start.1 + end.1) / 2.0;
-        vec![start, (start.0, my), (end.0, my), end]
+        ((0.0, -1.0), (0.0, 1.0))
+    };
+    // A fixed exit or entry point is on a side of the box, and the edge leaves or enters square to
+    // that side rather than square to wherever the other end happens to be.
+    let (start, dirs) = match (s_fixed, src) {
+        (Some(p), Some(en)) => (p, en.outward(p)),
+        (Some(p), None) => (p, dirs),
+        (None, Some(en)) => (en.side(dirs), dirs),
+        (None, None) => (s_ref, dirs),
+    };
+    let (end, dirt) = match (t_fixed, dst) {
+        (Some(p), Some(en)) => (p, en.outward(p)),
+        (Some(p), None) => (p, dirt),
+        (None, Some(en)) => (en.side(dirt), dirt),
+        (None, None) => (t_ref, dirt),
+    };
+    let stub = (length((dx, dy)) / 4.0).clamp(8.0, ELBOW);
+    let a = (start.0 + dirs.0 * stub, start.1 + dirs.1 * stub);
+    let b = (end.0 + dirt.0 * stub, end.1 + dirt.1 * stub);
+    // How far clear of both boxes a run has to be to miss them.
+    let (lo_x, hi_x) = (
+        src.into_iter()
+            .chain(dst)
+            .map(|en| en.r.x)
+            .chain([a.0, b.0, s_ref.0, t_ref.0])
+            .fold(f64::INFINITY, f64::min)
+            - stub,
+        src.into_iter()
+            .chain(dst)
+            .map(|en| en.r.x + en.r.w)
+            .chain([a.0, b.0, s_ref.0, t_ref.0])
+            .fold(f64::NEG_INFINITY, f64::max)
+            + stub,
+    );
+    let (lo_y, hi_y) = (
+        src.into_iter()
+            .chain(dst)
+            .map(|en| en.r.y)
+            .chain([a.1, b.1, s_ref.1, t_ref.1])
+            .fold(f64::INFINITY, f64::min)
+            - stub,
+        src.into_iter()
+            .chain(dst)
+            .map(|en| en.r.y + en.r.h)
+            .chain([a.1, b.1, s_ref.1, t_ref.1])
+            .fold(f64::NEG_INFINITY, f64::max)
+            + stub,
+    );
+    // The crossing at the midpoint first, so the plain case still looks like draw.io's; then the
+    // two Ls; then the crossings clear of both boxes. The first of those that misses the shapes
+    // and is shortest wins, ties going to the earlier.
+    let mut cands: Vec<Vec<(f64, f64)>> = Vec::new();
+    for m in [(a.0 + b.0) / 2.0, lo_x, hi_x] {
+        cands.push(vec![a, (m, a.1), (m, b.1), b]);
     }
+    for m in [(a.1 + b.1) / 2.0, lo_y, hi_y] {
+        cands.push(vec![a, (a.0, m), (b.0, m), b]);
+    }
+    cands.push(vec![a, (b.0, a.1), b]);
+    cands.push(vec![a, (a.0, b.1), b]);
+    let boxes: Vec<Rect> = src
+        .into_iter()
+        .chain(dst)
+        .map(|en| Rect {
+            x: en.r.x - 2.0,
+            y: en.r.y - 2.0,
+            w: en.r.w + 4.0,
+            h: en.r.h + 4.0,
+        })
+        .collect();
+    let mut best: Option<Elbow> = None;
+    for c in cands {
+        let d1 = (c[1].0 - a.0, c[1].1 - a.1);
+        let d2 = (b.0 - c[c.len() - 2].0, b.1 - c[c.len() - 2].1);
+        if dot(d1, dirs) < -1e-9 || dot(d2, dirt) > 1e-9 {
+            continue;
+        }
+        let hits = c
+            .windows(2)
+            .filter(|w| boxes.iter().any(|r| segment_hits_rect(w[0], w[1], r)))
+            .count();
+        let len: f64 = c
+            .windows(2)
+            .map(|w| length((w[1].0 - w[0].0, w[1].1 - w[0].1)))
+            .sum();
+        if best.as_ref().is_none_or(|e| (hits, len) < (e.hits, e.len)) {
+            best = Some(Elbow { hits, len, pts: c });
+        }
+    }
+    let middle = best.map(|e| e.pts).unwrap_or_else(|| vec![a, b]);
+    let mut route = vec![start];
+    route.extend(middle);
+    route.push(end);
+    tidy_route(&route)
 }
 
 /// The point a fraction of the way along a polyline, by length.
@@ -735,32 +1210,62 @@ fn font_family(style: &Style) -> String {
     format!("'{named}', Helvetica, Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif")
 }
 
-/// Text lines wrapped to a width, by an average glyph width: draw.io wraps HTML labels with
-/// `whiteSpace=wrap` to the shape, and a picture without wrapping runs labels over their shapes.
-fn wrap(text: &str, width: f64, size: f64) -> Vec<String> {
+/// Runs wrapped to a width by an average glyph width, the same measure `split_lines` and
+/// `html_runs` leave the label in: draw.io wraps a label with `whiteSpace=wrap` to its shape, and
+/// a run that changes style in the middle of a sentence must not end the line there.
+fn wrap_runs(line: &[Run], width: f64, size: f64) -> Vec<Vec<Run>> {
     let per = ((width / (size * 0.55)).floor() as usize).max(4);
-    let mut out = Vec::new();
-    for line in text.split('\n') {
-        let mut cur = String::new();
-        for word in line.split(' ') {
-            let fits = cur.chars().count() + word.chars().count() < per;
-            if !cur.is_empty() && !fits {
+    let mut out: Vec<Vec<Run>> = Vec::new();
+    let mut cur: Vec<Run> = Vec::new();
+    let mut n = 0usize;
+    for run in line {
+        // A word keeps the space that follows it, so a run boundary neither eats one nor adds one.
+        for word in run.text.split_inclusive(' ') {
+            let w = word.chars().count();
+            if w == 0 {
+                continue;
+            }
+            if n > 0 && n + w >= per {
+                trim_tail(&mut cur);
                 out.push(std::mem::take(&mut cur));
+                n = 0;
             }
-            if !cur.is_empty() {
-                cur.push(' ');
+            // A wrapped line does not open with the space the previous one broke on.
+            if n == 0 && word.chars().all(|c| c == ' ') {
+                continue;
             }
-            cur.push_str(word);
+            push_run(&mut cur, word, &run.st);
+            n += w;
         }
-        out.push(cur);
     }
+    trim_tail(&mut cur);
+    out.push(cur);
     out
+}
+
+/// Drop the spaces a wrapped line ended on, and the runs they left behind.
+fn trim_tail(line: &mut Vec<Run>) {
+    while let Some(last) = line.last_mut() {
+        let kept = last.text.trim_end();
+        last.text.truncate(kept.len());
+        if !last.text.is_empty() {
+            break;
+        }
+        line.pop();
+    }
 }
 
 fn draw_label(svg: &mut String, b: &mut Bounds, l: &Label<'_>, t: &Theme) {
     let st = l.style;
-    let text = label_text(l.text, st.get("html") == Some("1"));
-    if text.trim().is_empty() || st.get("noLabel") == Some("1") {
+    let runs = if st.get("html") == Some("1") {
+        html_runs(l.text)
+    } else {
+        vec![Run {
+            text: l.text.to_string(),
+            st: RunStyle::default(),
+        }]
+    };
+    if runs.iter().all(|r| r.text.trim().is_empty()) || st.get("noLabel") == Some("1") {
         return;
     }
     let size = st.num("fontSize", 12.0).clamp(1.0, 200.0);
@@ -793,9 +1298,12 @@ fn draw_label(svg: &mut String, b: &mut Bounds, l: &Label<'_>, t: &Theme) {
     }
     let wrapped = st.get("whiteSpace") == Some("wrap") && area.w > 0.0;
     let lines = if wrapped {
-        wrap(&text, area.w - 2.0 * spacing, size)
+        split_lines(&runs)
+            .iter()
+            .flat_map(|ln| wrap_runs(ln, area.w - 2.0 * spacing, size))
+            .collect()
     } else {
-        text.split('\n').map(str::to_string).collect()
+        split_lines(&runs)
     };
     let lh = size * 1.2;
     let block = lh * lines.len() as f64;
@@ -809,7 +1317,13 @@ fn draw_label(svg: &mut String, b: &mut Bounds, l: &Label<'_>, t: &Theme) {
         "right" => (area.x + area.w - spacing, "end"),
         _ => (area.x + area.w / 2.0, "middle"),
     };
-    let widest = lines.iter().map(|s| s.chars().count()).max().unwrap_or(0) as f64 * size * 0.55;
+    let widest = lines
+        .iter()
+        .map(|ln| ln.iter().map(|r| r.text.chars().count()).sum::<usize>())
+        .max()
+        .unwrap_or(0) as f64
+        * size
+        * 0.55;
     let left = match anchor {
         "start" => x,
         "end" => x - widest,
@@ -844,35 +1358,60 @@ fn draw_label(svg: &mut String, b: &mut Bounds, l: &Label<'_>, t: &Theme) {
             esc(bg)
         );
     }
+    // The cell's own `fontStyle` is the default every run starts from; the markup inside the label
+    // adds to it, it does not replace it.
     let fs = st.num("fontStyle", 0.0) as u32;
+    let base = RunStyle {
+        bold: fs & 1 != 0,
+        italic: fs & 2 != 0,
+        underline: fs & 4 != 0,
+        color: None,
+    };
     let _ = write!(
         svg,
-        r#"<text font-family="{}" font-size="{size:.1}" fill="{}" text-anchor="{anchor}"{}{}{}>"#,
+        r#"<text font-family="{}" font-size="{size:.1}" fill="{}" text-anchor="{anchor}">"#,
         esc(&font_family(st)),
         esc(&font),
-        if fs & 1 != 0 {
-            r#" font-weight="bold""#
-        } else {
-            ""
-        },
-        if fs & 2 != 0 {
-            r#" font-style="italic""#
-        } else {
-            ""
-        },
-        if fs & 4 != 0 {
-            r#" text-decoration="underline""#
-        } else {
-            ""
-        },
     );
     for (i, line) in lines.iter().enumerate() {
-        let base = top + i as f64 * lh + lh / 2.0 + size * 0.35;
-        let _ = write!(
-            svg,
-            r#"<tspan x="{x:.1}" y="{base:.1}">{}</tspan>"#,
-            esc(line)
-        );
+        let y = top + i as f64 * lh + lh / 2.0 + size * 0.35;
+        let mut at_line_start = true;
+        for run in line {
+            if run.text.is_empty() {
+                continue;
+            }
+            let _ = write!(
+                svg,
+                r#"<tspan{}{}{}{}{}>"#,
+                if at_line_start {
+                    format!(r#" x="{x:.1}" y="{y:.1}""#)
+                } else {
+                    String::new()
+                },
+                if base.bold || run.st.bold {
+                    r#" font-weight="bold""#
+                } else {
+                    ""
+                },
+                if base.italic || run.st.italic {
+                    r#" font-style="italic""#
+                } else {
+                    ""
+                },
+                if base.underline || run.st.underline {
+                    r#" text-decoration="underline""#
+                } else {
+                    ""
+                },
+                match &run.st.color {
+                    Some(c) => format!(r#" fill="{}""#, esc(c)),
+                    None => String::new(),
+                },
+            );
+            svg.push_str(&esc(&run.text));
+            svg.push_str("</tspan>");
+            at_line_start = false;
+        }
     }
     svg.push_str("</text>");
 }
@@ -978,40 +1517,11 @@ fn draw_vertex(svg: &mut String, b: &mut Bounds, m: &Model<'_>, c: &Cell, r: Rec
                 ],
                 &a,
             ),
-            "triangle" => {
-                let pts = match st.get("direction") {
-                    Some("north") => [(x, y + h), (x + w / 2.0, y), (x + w, y + h)],
-                    Some("south") => [(x, y), (x + w, y), (x + w / 2.0, y + h)],
-                    Some("west") => [(x + w, y), (x, y + h / 2.0), (x + w, y + h)],
-                    _ => [(x, y), (x + w, y + h / 2.0), (x, y + h)],
-                };
-                polygon(svg, &pts, &a);
-            }
-            "hexagon" => {
-                let s = w * 0.25;
-                polygon(
-                    svg,
-                    &[
-                        (x + s, y),
-                        (x + w - s, y),
-                        (x + w, y + h / 2.0),
-                        (x + w - s, y + h),
-                        (x + s, y + h),
-                        (x, y + h / 2.0),
-                    ],
-                    &a,
-                );
-            }
-            "parallelogram" => {
-                let s = w * 0.2;
-                polygon(
-                    svg,
-                    &[(x + s, y), (x + w, y), (x + w - s, y + h), (x, y + h)],
-                    &a,
-                );
-            }
+            "triangle" => polygon(svg, &triangle_points(&r, st.get("direction")), &a),
+            "hexagon" => polygon(svg, &hexagon_points(&r), &a),
+            "parallelogram" => polygon(svg, &parallelogram_points(&r), &a),
             "cylinder" | "cylinder3" | "datastore" => {
-                let e = (h * 0.15).min(20.0);
+                let e = cylinder_cap(&r);
                 let _ = write!(
                     svg,
                     r#"<path d="M{x:.1},{:.1} A{:.1},{e:.1} 0 0 1 {:.1},{:.1} L{:.1},{:.1} A{:.1},{e:.1} 0 0 1 {x:.1},{:.1} Z"{a}/>"#,
@@ -1036,22 +1546,9 @@ fn draw_vertex(svg: &mut String, b: &mut Bounds, m: &Model<'_>, c: &Cell, r: Rec
                 label_area.y += e;
                 label_area.h -= e;
             }
-            "note" => {
-                let s = 20f64.min(w / 2.0).min(h / 2.0);
-                polygon(
-                    svg,
-                    &[
-                        (x, y),
-                        (x + w - s, y),
-                        (x + w, y + s),
-                        (x + w, y + h),
-                        (x, y + h),
-                    ],
-                    &a,
-                );
-            }
+            "note" => polygon(svg, &note_points(&r), &a),
             "document" => {
-                let s = h * 0.15;
+                let s = document_wave(&r);
                 let _ = write!(
                     svg,
                     r#"<path d="M{x:.1},{y:.1} L{:.1},{y:.1} L{:.1},{:.1} Q{:.1},{:.1} {:.1},{:.1} Q{:.1},{:.1} {x:.1},{:.1} Z"{a}/>"#,
@@ -1250,6 +1747,126 @@ fn arrow(
     }
 }
 
+/// The radius a rounded edge takes its bends on, in diagram units.
+const CORNER: f64 = 10.0;
+
+/// The line an edge is drawn with: straight segments, or a path when the style asks for a curve
+/// or for rounded corners.
+enum Line {
+    Poly(Vec<(f64, f64)>),
+    Path(String),
+}
+
+/// What an edge is stroked with, and the two things that go with it: the point each arrow head
+/// points back to, which for a curve is the control point at that end rather than the previous
+/// waypoint, and the control points, which a curve can reach past its own endpoints.
+struct Drawn {
+    line: Line,
+    heads: ((f64, f64), (f64, f64)),
+    bulge: Vec<(f64, f64)>,
+}
+
+/// An edge's line: `pts` shortened at the ends by the heads that sit there, then drawn as
+/// segments, or as a chain of cubics through the waypoints when `curved` - each span's tangent is
+/// the direction of the neighbour on its side, so the curve runs through every waypoint smoothly -
+/// or with every bend taken on an arc of `radius` when the edge is rounded.
+fn edge_line(
+    pts: &[(f64, f64)],
+    curved: bool,
+    radius: f64,
+    trim_start: f64,
+    trim_end: f64,
+) -> Drawn {
+    let n = pts.len();
+    if n < 2 {
+        return Drawn {
+            line: Line::Poly(pts.to_vec()),
+            heads: ((0.0, 0.0), (0.0, 0.0)),
+            bulge: Vec::new(),
+        };
+    }
+    let trim_to = |from: (f64, f64), to: (f64, f64), by: f64| -> (f64, f64) {
+        let d = (to.0 - from.0, to.1 - from.1);
+        let l = length(d);
+        if l <= by * 1.5 {
+            return to;
+        }
+        (to.0 - d.0 / l * by, to.1 - d.1 / l * by)
+    };
+    let mut p = pts.to_vec();
+    p[0] = trim_to(p[1], p[0], trim_start);
+    p[n - 1] = trim_to(p[n - 2], p[n - 1], trim_end);
+    let straight = (pts[1], pts[n - 2]);
+    if curved {
+        let mut d = format!("M{:.1},{:.1}", p[0].0, p[0].1);
+        let mut extra = Vec::new();
+        let mut start_from = p[0];
+        let mut end_from = p[n - 1];
+        for i in 0..n - 1 {
+            let (p0, p1, p2, p3) = (
+                p[i.saturating_sub(1)],
+                p[i],
+                p[i + 1],
+                p[(i + 2).min(n - 1)],
+            );
+            let c1 = (p1.0 + (p2.0 - p0.0) / 6.0, p1.1 + (p2.1 - p0.1) / 6.0);
+            let c2 = (p2.0 - (p3.0 - p1.0) / 6.0, p2.1 - (p3.1 - p1.1) / 6.0);
+            if i == 0 {
+                start_from = c1;
+            }
+            end_from = c2;
+            extra.extend([c1, c2]);
+            let _ = write!(
+                d,
+                " C{:.1},{:.1} {:.1},{:.1} {:.1},{:.1}",
+                c1.0, c1.1, c2.0, c2.1, p2.0, p2.1
+            );
+        }
+        return Drawn {
+            line: Line::Path(d),
+            heads: (start_from, end_from),
+            bulge: extra,
+        };
+    }
+    if radius > 0.0 && n > 2 {
+        let mut d = format!("M{:.1},{:.1}", p[0].0, p[0].1);
+        let mut extra = Vec::new();
+        for i in 1..n - 1 {
+            let (a, c, e) = (p[i - 1], p[i], p[i + 1]);
+            let (d_in, d_out) = ((a.0 - c.0, a.1 - c.1), (e.0 - c.0, e.1 - c.1));
+            let (l_in, l_out) = (length(d_in), length(d_out));
+            if l_in <= 0.0 || l_out <= 0.0 {
+                let _ = write!(d, " L{:.1},{:.1}", c.0, c.1);
+                continue;
+            }
+            // A bend shorter than the radius on either side takes the whole span it has.
+            let r = radius.min(l_in / 2.0).min(l_out / 2.0);
+            let _ = write!(
+                d,
+                " L{:.1},{:.1} Q{:.1},{:.1} {:.1},{:.1}",
+                c.0 + d_in.0 / l_in * r,
+                c.1 + d_in.1 / l_in * r,
+                c.0,
+                c.1,
+                c.0 + d_out.0 / l_out * r,
+                c.1 + d_out.1 / l_out * r
+            );
+            extra.push(c);
+        }
+        let _ = write!(d, " L{:.1},{:.1}", p[n - 1].0, p[n - 1].1);
+        return Drawn {
+            line: Line::Path(d),
+            heads: straight,
+            bulge: extra,
+        };
+    }
+    Drawn {
+        line: Line::Poly(p),
+        heads: straight,
+        bulge: Vec::new(),
+    }
+}
+
 fn draw_edge(svg: &mut String, b: &mut Bounds, m: &Model<'_>, e: &Cell, pts: &[(f64, f64)]) {
     let st = &e.style;
     let t = &m.t;
@@ -1257,31 +1874,30 @@ fn draw_edge(svg: &mut String, b: &mut Bounds, m: &Model<'_>, e: &Cell, pts: &[(
         return;
     };
     let sw = st.num("strokeWidth", 1.0).clamp(0.0, 50.0);
-    for p in pts {
-        b.add(p.0, p.1);
-    }
     let end_kind = st.get("endArrow").unwrap_or("classic");
     let start_kind = st.get("startArrow").unwrap_or("none");
-    let mut line = pts.to_vec();
-    let n = line.len();
-    // The line stops short of a filled head so its stroke does not show past the tip.
-    let trim = |a: (f64, f64), b: (f64, f64), by: f64| -> (f64, f64) {
-        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let l = (dx * dx + dy * dy).sqrt();
-        if l <= by * 1.5 {
-            return b;
-        }
-        (b.0 - dx / l * by, b.1 - dy / l * by)
-    };
+    let n = pts.len();
     let end_size = st.num("endSize", 6.0).clamp(1.0, 60.0);
     let start_size = st.num("startSize", 6.0).clamp(1.0, 60.0);
-    if end_kind != "none" && n >= 2 {
-        line[n - 1] = trim(line[n - 2], line[n - 1], end_size * 0.8);
+    // The line stops short of a head so its stroke does not show past the tip.
+    let drawn = edge_line(
+        pts,
+        st.flag("curved"),
+        if st.flag("rounded") { CORNER } else { 0.0 },
+        if start_kind != "none" {
+            start_size * 0.8
+        } else {
+            0.0
+        },
+        if end_kind != "none" {
+            end_size * 0.8
+        } else {
+            0.0
+        },
+    );
+    for p in pts.iter().chain(drawn.bulge.iter()) {
+        b.add(p.0, p.1);
     }
-    if start_kind != "none" && n >= 2 {
-        line[0] = trim(line[1], line[0], start_size * 0.8);
-    }
-    let p: Vec<String> = line.iter().map(|(x, y)| format!("{x:.1},{y:.1}")).collect();
     let mut a = format!(
         r#" fill="none" stroke="{}" stroke-width="{sw:.2}" stroke-linejoin="round""#,
         esc(&stroke)
@@ -1298,7 +1914,15 @@ fn draw_edge(svg: &mut String, b: &mut Bounds, m: &Model<'_>, e: &Cell, pts: &[(
     if op < 100.0 {
         let _ = write!(a, r#" opacity="{:.2}""#, op / 100.0);
     }
-    let _ = write!(svg, r#"<polyline points="{}"{a}/>"#, p.join(" "));
+    match &drawn.line {
+        Line::Poly(p) => {
+            let s: Vec<String> = p.iter().map(|(x, y)| format!("{x:.1},{y:.1}")).collect();
+            let _ = write!(svg, r#"<polyline points="{}"{a}/>"#, s.join(" "));
+        }
+        Line::Path(d) => {
+            let _ = write!(svg, r#"<path d="{d}"{a}/>"#);
+        }
+    }
     if n >= 2 {
         if end_kind != "none" {
             arrow(
@@ -1308,7 +1932,7 @@ fn draw_edge(svg: &mut String, b: &mut Bounds, m: &Model<'_>, e: &Cell, pts: &[(
                     filled: st.get("endFill") != Some("0"),
                     size: end_size,
                 },
-                pts[n - 2],
+                drawn.heads.1,
                 pts[n - 1],
                 &stroke,
                 sw,
@@ -1322,7 +1946,7 @@ fn draw_edge(svg: &mut String, b: &mut Bounds, m: &Model<'_>, e: &Cell, pts: &[(
                     filled: st.get("startFill") != Some("0"),
                     size: start_size,
                 },
-                pts[1],
+                drawn.heads.0,
                 pts[0],
                 &stroke,
                 sw,
