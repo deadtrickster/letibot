@@ -10655,3 +10655,116 @@ fn a_row_filed_from_a_line_links_both_ways() {
     let _ = std::fs::remove_dir_all(&dir);
     drop(writer);
 }
+
+/// The data of every whole `name` event in an events stream's text so far.
+fn named_events(body: &str, name: &str) -> Vec<Value> {
+    let whole = match body.rfind('\n') {
+        Some(end) => &body[..end],
+        None => "",
+    };
+    let mut out = Vec::new();
+    let mut current = "";
+    for line in whole.lines() {
+        if let Some(event) = line.strip_prefix("event: ") {
+            current = event.trim();
+        } else if let Some(data) = line.strip_prefix("data: ") {
+            if current == name {
+                out.push(serde_json::from_str(data).unwrap_or_else(|e| panic!("{e}: {data}")));
+            }
+            current = "";
+        }
+    }
+    out
+}
+
+/// Read an events stream until it has carried `n` events named `name`.
+fn read_events(s: &mut TcpStream, name: &str, n: usize) -> Vec<Value> {
+    let mut acc = String::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let got = named_events(&acc, name);
+        if got.len() >= n {
+            return got;
+        }
+        match s.read(&mut buf) {
+            Ok(0) | Err(_) => return got,
+            Ok(k) => acc.push_str(&String::from_utf8_lossy(&buf[..k])),
+        }
+    }
+}
+
+/// A pin made from the TUI's operator seat and a seat's reaction reach the chat's rooms stream as
+/// `mark` events with the whole marks of the line, and the chat's own pin is told once.
+#[test]
+fn a_mark_made_elsewhere_reaches_the_rooms_stream() {
+    let _env = lock_env();
+    let world = World::start("rmlive", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("rmlive");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let writer = seat(&room.socket(), "s-writer");
+    let seq = seat_says(&writer, "host", "the gate is green on lab");
+    let mut stream = request(addr, "GET", "/v1/rooms/events", Some(TOKEN_A), None);
+    let head = read_until(&mut stream, "\r\n\r\n");
+    assert!(head.contains("text/event-stream"), "{head}");
+
+    let tui = operator_seat(&room.socket());
+    let pinned = tui
+        .request(&letibot_room::Request::Pin {
+            room: "host".into(),
+            seq,
+            on: true,
+        })
+        .expect("the TUI's pin");
+    assert!(
+        matches!(pinned, letibot_room::Response::Marked { .. }),
+        "{pinned:?}"
+    );
+    let marks = read_events(&mut stream, "mark", 1);
+    assert_eq!(marks.len(), 1, "{marks:?}");
+    assert_eq!(marks[0]["room"], "host");
+    assert_eq!(marks[0]["seq"], seq);
+    assert_eq!(marks[0]["pinned"]["by"], "operator");
+    assert_eq!(marks[0]["pinned"]["text"], "the gate is green on lab");
+    assert_eq!(marks[0]["pinned"]["author"], "s-writer");
+    assert_eq!(marks[0]["reactions"], json!([]));
+
+    writer
+        .request(&letibot_room::Request::React {
+            room: "host".into(),
+            seq,
+            word: "+1".into(),
+            on: true,
+        })
+        .expect("the seat's reaction");
+    let marks = read_events(&mut stream, "mark", 1);
+    assert_eq!(
+        marks[0]["reactions"],
+        json!([{ "emoji": "+1", "count": 1, "by": ["s-writer@lab2x1"], "mine": false }]),
+        "{marks:?}"
+    );
+    assert!(marks[0]["pinned"].is_object(), "the whole marks: {marks:?}");
+
+    // The chat's own reaction: fanned by head-api, and the room does not push it back to it.
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/rooms/host/reactions",
+        Some(TOKEN_A),
+        Some(&json!({ "seq": seq, "emoji": "ok" }).to_string()),
+    );
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/rooms/host/messages",
+        Some(TOKEN_A),
+        Some(r#"{"text":"after the marks"}"#),
+    );
+    assert_eq!(status, 201, "{body}");
+    let rest = read_until(&mut stream, "after the marks");
+    let own = named_events(&rest, "mark");
+    assert_eq!(own.len(), 1, "one event for the chat's own mark: {rest}");
+    assert_eq!(own[0]["reactions"][1]["emoji"], "ok", "{rest}");
+    drop(tui);
+    drop(writer);
+}

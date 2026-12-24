@@ -411,12 +411,19 @@ impl Rooms {
             return Ok(Arc::clone(client));
         }
         let wake: Arc<dyn Fn(&Event) + Send + Sync> = Arc::new(|_: &Event| {});
-        match Client::connect_as(
+        // A mark made from the TUI, a seat or a linked box reaches the streams the same way a
+        // line does. This connection's own marks are fanned by `mark`: the room skips the maker.
+        let marked = Arc::clone(&self.inner);
+        let on_mark: letibot_room::client::MarkHook = Arc::new(move |room, seq, marks| {
+            fan(&marked, mark_event(room, seq, marks));
+        });
+        match Client::connect_marked(
             &self.inner.socket,
             Speaker::top_level(OPERATOR),
             letibot_room::host_key(),
             Seat::Operator,
             wake,
+            on_mark,
         ) {
             Ok(client) => {
                 let inner = Arc::clone(&self.inner);
@@ -614,7 +621,13 @@ fn mark_event(room: &str, seq: u64, marks: &Marks) -> Value {
         "event": "mark",
         "room": room,
         "seq": seq,
-        "pinned": marks.pinned.as_ref().map(|p| json!({ "by": p.by, "ms": p.ms })),
+        "pinned": marks.pinned.as_ref().map(|p| json!({
+            "by": p.by,
+            "ms": p.ms,
+            "author": p.author,
+            "ts": p.ts,
+            "text": p.text,
+        })),
         "reactions": reactions_json(marks),
     })
 }

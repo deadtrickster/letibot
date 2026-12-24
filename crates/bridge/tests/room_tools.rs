@@ -508,6 +508,18 @@ fn serve_one(stream: UnixStream, conn: Arc<Conn>, shared: Shared) {
                 "question": f["question"], "asked_ms": 1,
                 "why": "`s-arango` holds a live lease on `crates/room/**`",
                 "state": {"state": "open"}}}),
+            // A mark on a line: the room answers the line's marks as they stand.
+            "pin" | "react" => {
+                let mut marks = json!({});
+                if f["type"] == "pin" && f["on"] != false {
+                    marks["pinned"] = json!({"by": name, "ms": 1, "author": "s-a", "ts": 0,
+                        "text": "the build is green"});
+                }
+                if f["type"] == "react" && f["on"] != false {
+                    marks["reactions"] = json!({ f["word"].as_str().unwrap(): [name] });
+                }
+                json!({"type": "marked", "room": f["room"], "seq": f["seq"], "marks": marks})
+            }
             other => json!({"type": "refused", "id": null, "why": {"refused": other}}),
         };
         conn.send(&reply, welcome);
@@ -1681,4 +1693,62 @@ fn an_attachment_renders_as_a_local_path_a_seat_can_read() {
     let inbox = rooms::call(bridge.rooms(), "room_inbox", &json!({"attention": "to_me"})).unwrap();
     let line = inbox["lines"][0].as_str().unwrap();
     assert!(line.contains(prefix), "room_inbox names the path: {line}");
+}
+
+/// `room_pin` and `room_react` are the room's own `pin` and `react` frames: `on` passes through
+/// when given, the room is the seat's own when empty, and a reaction needs its word.
+#[test]
+fn room_pin_and_room_react_mark_a_line() {
+    let fake = Fake::start("marks");
+    let link = RoomLink::at(&fake.path);
+    let pinned = call(&link, "room_pin", json!({"room": "host", "seq": 7})).unwrap();
+    assert_eq!(pinned["type"], "marked", "{pinned}");
+    assert_eq!(pinned["marks"]["pinned"]["by"], "claude-code", "{pinned}");
+    let off = call(&link, "room_pin", json!({"seq": 7, "on": false})).unwrap();
+    assert!(off["marks"].get("pinned").is_none(), "{off}");
+    let reacted = call(&link, "room_react", json!({"seq": 7, "word": " +1 "})).unwrap();
+    assert_eq!(
+        reacted["marks"]["reactions"]["+1"][0], "claude-code",
+        "{reacted}"
+    );
+
+    let pins = fake.frames("pin");
+    assert_eq!(pins.len(), 2, "{pins:?}");
+    assert_eq!(pins[0]["room"], "host");
+    assert!(
+        pins[0].get("on").is_none(),
+        "absent is the room's default: {}",
+        pins[0]
+    );
+    assert_eq!(
+        (pins[1]["room"].clone(), pins[1]["on"].clone()),
+        (json!(""), json!(false))
+    );
+    let reacts = fake.frames("react");
+    assert_eq!(reacts[0]["word"], "+1", "trimmed: {}", reacts[0]);
+    for f in pins.iter().chain(reacts.iter()) {
+        assert!(
+            serde_json::from_value::<letibot_room::Request>(f.clone()).is_ok(),
+            "not a room request: {f}"
+        );
+    }
+
+    assert!(
+        call(&link, "room_react", json!({"seq": 7}))
+            .unwrap_err()
+            .contains("word")
+    );
+    assert!(
+        call(&link, "room_pin", json!({}))
+            .unwrap_err()
+            .contains("seq")
+    );
+    assert!(call(&link, "room_pin", json!({"seq": 7, "on": "yes"})).is_err());
+    assert_eq!(fake.frames("pin").len(), 2, "a refused call sent nothing");
+    let names: Vec<String> = rooms::tool_list()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect();
+    assert!(names.iter().any(|n| n == "room_pin") && names.iter().any(|n| n == "room_react"));
+    assert_eq!(names.len(), rooms::TOOLS.len(), "every tool listed once");
 }

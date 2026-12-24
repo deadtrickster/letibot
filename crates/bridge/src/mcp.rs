@@ -652,7 +652,7 @@ mod tests {
         let answers = run(&[r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#]);
         let tools = answers[0]["result"]["tools"].as_array().expect("tools");
         // Forty-two: forty-one as they were, and `room_who`, the one discovery read.
-        assert_eq!(tools.len(), 42, "{:?}", answers[0]);
+        assert_eq!(tools.len(), 44, "{:?}", answers[0]);
         for t in tools {
             assert!(t["name"].is_string(), "{t}");
             assert!(t["description"].is_string(), "{t}");

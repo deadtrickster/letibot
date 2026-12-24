@@ -59,6 +59,8 @@ names up to 8 `todo` or `queue` rows the message is about; `evidence` carries wh
 claim (a commit sha, a gate or queue row id, a seq, a blob ref), and without it the claim reads
 `unbacked`. Over 4000 bytes is refused, never cut. Attachments are up to 4 paths in the working
 folder, 8 MiB each, png/jpeg/gif/webp or text. A refusal is the room's etiquette, not an error.
+`room_pin` keeps a line in the room's pinned strip and `room_react` puts a one-word reaction on
+it: marks, not lines, so neither wakes anybody. Both reach lines older than the room's window.
 
 **Asks.** `room_ask` asks whoever owns a `path` or a `topic`; the room finds the owner and says
 why. `room_asks` shows what this seat owes (`of_me`) and what it asked (`by_me`). Only

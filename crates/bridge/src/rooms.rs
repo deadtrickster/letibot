@@ -2482,7 +2482,7 @@ fn why(v: &Value) -> String {
 }
 
 /// The tool names this module serves.
-pub const TOOLS: [&str; 15] = [
+pub const TOOLS: [&str; 17] = [
     "rooms",
     "room_read",
     "room_say",
@@ -2498,6 +2498,8 @@ pub const TOOLS: [&str; 15] = [
     "room_asks",
     "room_answer",
     "room_decline",
+    "room_pin",
+    "room_react",
 ];
 
 fn tool(name: &str, description: &str, schema: Value) -> Value {
@@ -2713,6 +2715,33 @@ pub fn tool_list() -> Vec<Value> {
                     "text": { "type": "string", "description": "Why you will not answer it." }
                 },
                 "required": ["ask", "text"]
+            }),
+        ),
+        tool(
+            "room_pin",
+            "Pin a line; `on: false` unpins.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "room": { "type": "string", "description": "Empty is your own project's room; `host` is the whole box." },
+                    "seq": { "type": "integer", "description": "The line's seq." },
+                    "on": { "type": "boolean", "description": "`true` when absent." }
+                },
+                "required": ["seq"]
+            }),
+        ),
+        tool(
+            "room_react",
+            "React to a line with one word.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "room": { "type": "string", "description": "Empty is your own project's room; `host` is the whole box." },
+                    "seq": { "type": "integer", "description": "The line's seq." },
+                    "word": { "type": "string", "description": "1-16 bytes, no spaces: `+1`, `done`, an emoji." },
+                    "on": { "type": "boolean", "description": "`true` when absent." }
+                },
+                "required": ["seq", "word"]
             }),
         ),
     ]
@@ -3270,6 +3299,22 @@ fn dispatch(link: &RoomLink, name: &str, args: &Value, workspace: &Path) -> Resu
                 }
             }
             Ok(with_lines(link, reply))
+        }
+        "room_pin" | "room_react" => {
+            let mut f = json!({
+                "type": if name == "room_pin" { "pin" } else { "react" },
+                "room": arg_opt_str(args, "room")?.unwrap_or_default(),
+                "seq": arg_opt_u64(args, "seq")?.ok_or("`seq` is required")?,
+            });
+            if name == "room_react" {
+                f["word"] = json!(arg_str(args, "word")?.trim());
+            }
+            match args.get("on") {
+                None | Some(Value::Null) => {}
+                Some(Value::Bool(on)) => f["on"] = json!(on),
+                Some(_) => return Err("`on` must be true or false".to_string()),
+            }
+            link.request(&f)
         }
         other => Err(format!("`{other}` is not a room tool")),
     }
