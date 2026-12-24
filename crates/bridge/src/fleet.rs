@@ -299,6 +299,16 @@ pub(crate) fn briefs(
     session: &str,
     timeout: Duration,
 ) -> Result<Vec<SessionBrief>, String> {
+    briefs_and_protocol(socket, session, timeout).map(|(b, _)| b)
+}
+
+/// [`briefs`], with the protocol the daemon's `Hello` named: an older one is a daemon still on a
+/// replaced build, which a listing says rather than hides.
+pub(crate) fn briefs_and_protocol(
+    socket: &Path,
+    session: &str,
+    timeout: Duration,
+) -> Result<(Vec<SessionBrief>, u32), String> {
     let (tx, rx) = std::sync::mpsc::channel();
     let (socket, session) = (socket.to_path_buf(), session.to_string());
     let spawned = std::thread::Builder::new()
@@ -313,7 +323,7 @@ pub(crate) fn briefs(
         .unwrap_or_else(|_| Err(format!("timed out after {}s", timeout.as_secs().max(1))))
 }
 
-fn attach_once(socket: &Path, session: &str) -> Result<Vec<SessionBrief>, String> {
+fn attach_once(socket: &Path, session: &str) -> Result<(Vec<SessionBrief>, u32), String> {
     let (mut client, hello, _reader) = HeadClient::attach(
         socket,
         session,
@@ -325,7 +335,11 @@ fn attach_once(socket: &Path, session: &str) -> Result<Vec<SessionBrief>, String
     .map_err(|e| e.to_string())?;
     let _ = client.detach();
     match hello {
-        ServerFrame::Hello { sessions, .. } => Ok(sessions),
+        ServerFrame::Hello {
+            sessions,
+            protocol_version,
+            ..
+        } => Ok((sessions, protocol_version)),
         other => Err(format!("expected Hello, got {other:?}")),
     }
 }

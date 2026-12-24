@@ -87,6 +87,15 @@ fn held_at(store: &Store, session_id: &str, host: &str, now: u64) -> Result<Held
             .map_err(|e| e.to_string())?
         {
             None => Held::Takeable { expired_before: 0 },
+            // This pid before a re-exec: the claim outlived the image that made it.
+            Some(h)
+                if h.host == host
+                    && crate::reexec::claimed_by_an_earlier_image(h.pid, h.claimed_ms) =>
+            {
+                Held::Takeable {
+                    expired_before: u64::MAX,
+                }
+            }
             // On this host the pid is the whole fact: alive is never taken over, dead is taken over at
             // once (`u64::MAX`).
             Some(h) if h.host == host && alive(h.pid) => Held::By(h),

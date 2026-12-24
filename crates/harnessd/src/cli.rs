@@ -619,7 +619,15 @@ fn check_known(arg: &str) -> Result<(), String> {
 /// before anything that can fail and says how the run returned.
 pub fn run(args: &[String]) -> Result<i32, String> {
     let record = crate::start_record::arm(args);
+    crate::reexec::remember(args);
     let out = run_armed(args, &record);
+    // Everything the run held is dropped by now: a re-exec starts from the same clean slate a
+    // stop leaves, and only when it fails does this process end.
+    if out.is_ok()
+        && let Some(why) = crate::reexec::exec_if_asked()
+    {
+        eprintln!("harnessd: {why}; exiting so the next start runs the new build");
+    }
     record.ended(&out);
     out
 }
@@ -796,6 +804,8 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     // Sessions a restart served besides the first one: reopened here so their jobs and boards
     // come back, not only when a head next asks for them.
     let mut also_sessions: Vec<String> = Vec::new();
+    // The build a re-exec replaced (`crate::reexec`): each reopened session is told the new one.
+    let mut updated_from: Option<String> = None;
     let mut tsv = false;
     // `--all` asks the listing for every session there is, not just the conversations: the census,
     // grouped by what each one is, which is what a plain listing drew before it could tell them
@@ -993,6 +1003,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                     also_sessions.push(id);
                 }
             }
+            "--updated-from" => updated_from = Some(next()?),
             "--title" => cfg.title = next()?,
             "--model" => {
                 let m = next()?;
@@ -2191,6 +2202,16 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                 }
             }
             Err(e) => eprintln!("  restart: session {extra} could not be registered: {e}"),
+        }
+    }
+    // A re-exec's reopened sessions are told which build they now run on.
+    if let Some(from) = &updated_from {
+        let build = crate::exe_stamp::mine();
+        eprintln!("  updated from build {from} to {build}");
+        for id in std::iter::once(&session_id).chain(also_sessions.iter()) {
+            if let Some(hub) = registry.get(id) {
+                hub.warn(crate::reexec::NOTICE, crate::reexec::notice(build));
+            }
         }
     }
     if let Some(seat) = &seat {

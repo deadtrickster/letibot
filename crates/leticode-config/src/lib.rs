@@ -544,6 +544,9 @@ pub struct LeticodeConfig {
     /// The `[catalogue]` table: whether this daemon keeps the model catalogue's cache fresh by
     /// itself. See [`CatalogueKeys`].
     pub catalogue: CatalogueKeys,
+    /// The `[daemon]` table: what a running daemon does about its own executable. See
+    /// [`DaemonKeys`].
+    pub daemon: DaemonKeys,
     /// The `[subagents]` table: how many children run at once. See [`SubagentKeys`].
     pub subagents: SubagentKeys,
     /// The `[warnings]` table: what the head files and never draws. Read by the head, in
@@ -3176,6 +3179,14 @@ pub struct SessionKeys {
     pub auto_reseat: Option<bool>,
 }
 
+/// `[daemon]` in the user's `leticode.toml`. `reexec_on_update: None` is `idle`: a daemon whose
+/// executable now holds another build re-executes itself onto it at the first idle moment.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DaemonKeys {
+    /// `"idle"` or `"never"`, checked when the file is read.
+    pub reexec_on_update: Option<String>,
+}
+
 /// `[catalogue]` in a `leticode.toml`. `refresh: None` is on: the daemon fetches models.dev when
 /// the cache is a day old, in the background, and asks nobody.
 ///
@@ -3441,6 +3452,41 @@ fn catalogue_keys(
                     "{from}: [catalogue] `{other}` is not a key; {keys}"
                 ));
             }
+        }
+    }
+    Ok(out)
+}
+
+/// `[daemon]` in the user's `leticode.toml`: what a daemon does when its executable is replaced.
+fn daemon_keys(
+    value: &toml::Value,
+    path: &Path,
+    text: &str,
+    user: bool,
+) -> Result<DaemonKeys, String> {
+    let keys = "the key is `reexec_on_update` (\"idle\" or \"never\"): whether a daemon whose \
+                executable was replaced by another build re-executes itself onto it when idle";
+    let table = table_at(value, path, text, "daemon", keys)?;
+    let mut out = DaemonKeys::default();
+    for (key, v) in table {
+        let from = at(path, text, key, user);
+        match key.as_str() {
+            // The box's alone: a repository must not decide when this box's daemons restart.
+            "reexec_on_update" if !user => {
+                return Err(format!(
+                    "{from}: [daemon] reexec_on_update is the box's and is read from the user \
+                     file only"
+                ));
+            }
+            "reexec_on_update" => match v.as_str() {
+                Some(w @ ("idle" | "never")) => out.reexec_on_update = Some(w.to_string()),
+                _ => {
+                    return Err(format!(
+                        "{from}: [daemon] reexec_on_update is \"idle\" or \"never\", not {v}"
+                    ));
+                }
+            },
+            other => return Err(format!("{from}: [daemon] `{other}` is not a key; {keys}")),
         }
     }
     Ok(out)
@@ -4135,6 +4181,10 @@ impl LeticodeConfig {
                 Some(v) => catalogue_keys(v, path, text, level == Level::User)?,
                 None => CatalogueKeys::default(),
             },
+            daemon: match &file.daemon {
+                Some(v) => daemon_keys(v, path, text, level == Level::User)?,
+                None => DaemonKeys::default(),
+            },
             queue: match &file.queue {
                 Some(v) => queue_keys(v, path, text, level == Level::User)?,
                 None => QueueKeys::default(),
@@ -4519,6 +4569,13 @@ impl LeticodeConfig {
             catalogue: CatalogueKeys {
                 refresh: other.catalogue.refresh.or(self.catalogue.refresh),
             },
+            daemon: DaemonKeys {
+                reexec_on_update: self
+                    .daemon
+                    .reexec_on_update
+                    .clone()
+                    .or_else(|| other.daemon.reexec_on_update.clone()),
+            },
             subagents: SubagentKeys {
                 max_running: other.subagents.max_running.or(self.subagents.max_running),
                 daemon_max_running: other
@@ -4897,6 +4954,9 @@ struct LeticodeConfigFile {
     /// The `[catalogue]` table, see [`CatalogueKeys`].
     #[serde(default)]
     catalogue: Option<toml::Value>,
+    /// The `[daemon]` table, see [`DaemonKeys`].
+    #[serde(default)]
+    daemon: Option<toml::Value>,
     /// The `[peering]` table, see [`PeeringKeys`].
     #[serde(default)]
     peering: Option<toml::Value>,
@@ -5036,6 +5096,7 @@ const TOP_LEVEL_FIELDS: &[&str] = &[
     "automode",
     "room",
     "catalogue",
+    "daemon",
     "peering",
     "ui",
     "sessions",

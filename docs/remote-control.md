@@ -166,6 +166,12 @@ the model id a chat stored against this list would otherwise refuse the whole co
 the truth is that the session is asleep and the next message wakes it. An archived session is on
 no list at all.
 
+A row whose daemon still runs an older build (its `Hello` names a protocol below this server's)
+also carries `"stale": true`, `daemon_protocol` and a `stale_note` sentence; so does that
+session's `/status`. The daemon re-executes onto the installed build at its next idle moment
+(`[daemon] reexec_on_update`, `docs/config/leticode.toml.md`). A path segment naming a session
+may encode the `@` as `%40`.
+
 ### `POST /v1/chat/completions`
 
 `model` is one of the `/v1/models` ids. `messages` is LibreChat's history, and it is ignored

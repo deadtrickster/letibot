@@ -423,6 +423,8 @@ pub struct Sessions<'a> {
     /// What last held the idle exit off, said once each time it changes, so a daemon that never
     /// exits names why in its log.
     idle_held: Option<String>,
+    /// What last held a due re-exec off, said once each time it changes (`crate::reexec`).
+    reexec_held: Option<String>,
     /// The operator's run, per session: whether one is in flight on its own thread and the
     /// lines queued behind it. See [`crate::bangrun::State`] - this map only holds the handle
     bangs: HashMap<String, Arc<crate::bangrun::State>>,
@@ -855,6 +857,7 @@ impl<'a> Sessions<'a> {
             idle_exit_at: None,
             busy_seen: Instant::now(),
             idle_held: None,
+            reexec_held: None,
             bangs: HashMap::new(),
             gatekeeper_said: None,
             relay_answered: Default::default(),
@@ -1182,6 +1185,7 @@ impl<'a> Sessions<'a> {
             idle_exit_at: None,
             busy_seen: Instant::now(),
             idle_held: None,
+            reexec_held: None,
             bangs: HashMap::new(),
             gatekeeper_said: None,
             relay_answered: Default::default(),
@@ -3295,13 +3299,123 @@ impl<'a> Sessions<'a> {
             .base
             .idle_exit_after
             .map(|_| Instant::now() + crate::exe_stamp::CHECK);
-        [self.next_idle_at(), exe].into_iter().flatten().min()
+        let reexec = self
+            .reexecs()
+            .then(|| Instant::now() + crate::reexec::check_every());
+        [self.next_idle_at(), exe, reexec]
+            .into_iter()
+            .flatten()
+            .min()
+    }
+
+    /// The build this daemon should re-execute onto now: its executable holds another build,
+    /// `[daemon] reexec_on_update` is `idle`, and [`Sessions::reexec_refusal`] finds nothing.
+    pub fn reexec_due(&mut self) -> Option<String> {
+        if !self.reexecs() {
+            return None;
+        }
+        let build = crate::exe_stamp::updated()?;
+        let held = self.reexec_refusal();
+        if held != self.reexec_held {
+            match &held {
+                Some(why) => eprintln!("  build {build} is installed; re-exec waits: {why}"),
+                None => eprintln!("  build {build} is installed and nothing runs: re-executing"),
+            }
+            self.reexec_held = held.clone();
+        }
+        held.is_none().then_some(build)
+    }
+
+    /// Whether this daemon takes a new build up by re-executing: `[daemon] reexec_on_update` says
+    /// so, and it is neither a one-shot nor the room's.
+    fn reexecs(&self) -> bool {
+        self.base.reexec_on_update == crate::reexec::Policy::Idle
+            && !self.base.one_shot
+            && !self.base.room
+    }
+
+    /// What keeps this daemon from re-executing now, or `None`. Unlike the idle exit, an attached
+    /// head does not hold it - a head reconnects - but a turn, an open card, a job, a subagent, a
+    /// limit, a `!` run, a terminal pane, queue work or a session event in the last
+    /// [`crate::reexec::quiet`] does. A monitor does not: a restart declares it again.
+    pub fn reexec_refusal(&self) -> Option<String> {
+        use letibot_sessionlog::activity::Waiting;
+        let closed = self.owners_with_no_compute();
+        let queue = self.gatekeeper.as_str();
+        let now_ms = letibot_sessionlog::registry::now_ms();
+        let quiet_ms = crate::reexec::quiet().as_millis() as u64;
+        let panes = self.registry.terminal();
+        for id in self.registry.ids() {
+            if closed.contains(&id) {
+                continue;
+            }
+            let Some(hub) = self.registry.get(&id) else {
+                continue;
+            };
+            if hub.turn_in_flight() {
+                return Some(format!("{id} has a turn in flight"));
+            }
+            if hub.work_pending() {
+                return Some(format!("{id} is owed a turn"));
+            }
+            let activity = hub.activity();
+            if let Some(w) = activity
+                .waiting_on()
+                .iter()
+                .find(|w| !matches!(w, Waiting::Monitor(_)))
+            {
+                return Some(format!("{id} waits on {}", w.label()));
+            }
+            if self.bang_run_in_flight(&id) {
+                return Some(format!("{id} has a `!` run in flight"));
+            }
+            if panes.as_ref().is_some_and(|t| !t.status(&id).is_empty()) {
+                return Some(format!("{id} has a terminal pane open"));
+            }
+            let last = hub.status().last_ms;
+            if id != queue && now_ms.saturating_sub(last) < quiet_ms {
+                return Some(format!(
+                    "{id} had an event in the last {}s",
+                    quiet_ms / 1000
+                ));
+            }
+        }
+        if self.reexec_sessions().is_empty() {
+            return Some("it holds no session to reopen".into());
+        }
+        self.base
+            .store
+            .as_deref()
+            .and_then(crate::mergequeue::busy_here)
+    }
+
+    /// The root sessions a re-exec reopens: every top-level session this daemon holds whose
+    /// compute is not gone, the review queue's own excepted (it is reopened by its pass).
+    pub fn reexec_sessions(&self) -> Vec<String> {
+        let closed = self.owners_with_no_compute();
+        let mut ids: Vec<String> = self
+            .registry
+            .ids()
+            .into_iter()
+            .filter(|id| id != &self.gatekeeper && !closed.contains(id))
+            .filter(|id| self.registry.parent_of(id).is_none())
+            .collect();
+        // The daemon's own session first: it is the one `--session` names.
+        ids.sort_by_key(|id| (id != &self.base.session_id, id.clone()));
+        ids
     }
 
     /// Whether this daemon should leave now because its executable was replaced and nothing holds
     /// it. Only a daemon with an idle window: one that never idles out, the room's, keeps running.
     pub fn exe_replaced_exit_due(&self) -> Option<std::path::PathBuf> {
         self.base.idle_exit_after?;
+        // Another build is taken up by re-executing, which keeps the sessions live.
+        if self.reexecs()
+            && crate::exe_stamp::updated().is_some()
+            && !self.reexec_sessions().is_empty()
+        {
+            return None;
+        }
         let path = crate::exe_stamp::replaced()?;
         self.idle_exit_refusal().is_none().then_some(path)
     }

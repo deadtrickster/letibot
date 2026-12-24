@@ -460,6 +460,19 @@ pub const LETICODE: File = File {
             )],
         },
         Table {
+            path: "daemon",
+            note: "A running daemon looks at its executable about once a minute. When the file there holds another build, it re-executes itself onto it at the first idle moment: no turn, no open ask, job or subagent, no `!` run or terminal pane, and a minute with no event in any session. The pid, scope and placement stay; each session reopens from the store as after a restart and is told `daemon updated to <build>`. A reinstall of the same build is not a change.",
+            needs: "",
+            keys: &[k(
+                "reexec_on_update",
+                "\"idle\" | \"never\"",
+                "\"idle\"",
+                U,
+                "re-execute onto a replaced executable's new build when idle, or keep running the old one",
+                "\"never\"",
+            )],
+        },
+        Table {
             path: "subagents",
             note: "A spawn over a cap waits for a running child to answer, or is refused. A spawn with the objective of a running child is refused, naming it. Review-queue reviewers are outside these caps.",
             needs: "",

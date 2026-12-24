@@ -83,6 +83,12 @@ pub(super) const FLAGS: &[Flag] = &[
         "a second session to reopen at start (repeatable, e.g. a restart)",
         None,
     ),
+    flag(
+        &["--updated-from"],
+        Some("BUILD"),
+        "the build a re-exec replaced; reopened sessions are told",
+        None,
+    ),
     flag(&["--title"], Some("NAME"), "a new session's title", None),
     flag(
         &["--prompt"],

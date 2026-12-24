@@ -518,6 +518,29 @@ impl Daemon {
                         self.registry().close();
                         break;
                     }
+                    // A replaced build with only heads attached: re-execute onto it, keeping
+                    // the pid and scope. The exec itself waits for the orderly stop below.
+                    if let Some(build) = sessions.reexec_due() {
+                        let held = sessions.reexec_sessions();
+                        match crate::reexec::plan(&held, &build) {
+                            Some(plan) => {
+                                eprintln!(
+                                    "  re-executing onto build {build}, reopening {}",
+                                    held.join(", ")
+                                );
+                                crate::start_record::say(format!(
+                                    "exit: re-exec onto build {build}"
+                                ));
+                                crate::reexec::ask(plan);
+                                self.registry().close_for_restart();
+                                break;
+                            }
+                            None => eprintln!(
+                                "  build {build} is installed and this daemon cannot re-execute \
+                                 (no session or command line to reopen)"
+                            ),
+                        }
+                    }
                     if sessions.idle_exit_due() {
                         eprintln!(
                             "  idle for {} min: no head, turn, job, subagent, monitor or queue work \

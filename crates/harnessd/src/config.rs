@@ -840,6 +840,10 @@ pub struct Config {
     /// no monitor, no queue work - and then it exits (`Sessions::idle_exit_due`), so idle daemons do
     /// not hold replaced builds for days. Default one hour; `0` keeps it up.
     pub idle_exit_after: Option<std::time::Duration>,
+    /// What this daemon does when its executable is replaced by another build: re-execute onto
+    /// it at the first idle moment, or keep running (`[daemon] reexec_on_update`). `Never` in
+    /// [`Config::for_this_box`], because a fixture's executable is the test binary.
+    pub reexec_on_update: crate::reexec::Policy,
     /// Whether this daemon is a one-shot's - started for `letibot "a question"`. It changes one
     /// thing: `bash` refuses `background: true`, because no later head and no daemon would be watching
     /// when the result arrives. `cli.rs` sets it from the steps it was handed.
@@ -2478,6 +2482,7 @@ impl Config {
             held_results_cap: crate::delivery::HELD_RESULTS_CAP,
             restore_within: crate::restart::RESTORE_WITHIN,
             idle_exit_after: Some(std::time::Duration::from_secs(3600)),
+            reexec_on_update: crate::reexec::Policy::Never,
             one_shot: false,
             adjudicator: AdjudicatorChoice::default(),
             oracle: None,
@@ -2533,6 +2538,8 @@ impl Config {
         // `[catalogue] refresh`, then the pointer in `LETIBOT_MODELS_JSON`. Read HERE because the
         // refresh task starts before any session opens, which is when `cfg.leticode` is resolved.
         cfg.catalogue_refresh = crate::catalogue_refresh::wanted(&cfg.workspace);
+        // The box's word on a replaced executable: the user's file only, idle by default.
+        cfg.reexec_on_update = crate::reexec::configured();
         // One read of the project's file for every answer: where its reviewers and gate run, how
         // many reviewers at once, and on which machines. Two reads could disagree about the file.
         let queue = crate::mergequeue::settings::for_repository(&cfg.workspace).unwrap_or_default();

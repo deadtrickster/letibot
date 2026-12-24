@@ -2547,6 +2547,39 @@ pub struct Exposed {
     pub workspace: String,
     pub socket: PathBuf,
     pub created_ms: i64,
+    /// The protocol the daemon holding it speaks. Below this build's, the daemon still runs a
+    /// replaced binary and re-executes itself when idle.
+    pub daemon_protocol: u32,
+}
+
+impl Exposed {
+    /// The daemon's protocol when it is older than this build's, for the `stale` keys.
+    pub fn stale(&self) -> Option<u32> {
+        stale_protocol(self.daemon_protocol)
+    }
+}
+
+/// `Some(proto)` for a daemon protocol below this build's; zero is "not asked" and never stale.
+fn stale_protocol(proto: u32) -> Option<u32> {
+    (proto > 0 && proto < letibot_sessionlog::PROTOCOL_VERSION).then_some(proto)
+}
+
+/// The additive keys a stale daemon's row carries: `stale` and the daemon's protocol, and what
+/// happens next. Absent for a current daemon, so its body is the one it always was.
+fn put_stale(body: &mut Value, proto: Option<u32>) {
+    if let Some(proto) = proto {
+        body["stale"] = Value::Bool(true);
+        body["daemon_protocol"] = Value::from(proto);
+        body["stale_note"] = Value::from(stale_said(proto));
+    }
+}
+
+fn stale_said(proto: u32) -> String {
+    format!(
+        "session's daemon runs an older build (protocol {proto}, this server {}); it restarts \
+         when idle",
+        letibot_sessionlog::PROTOCOL_VERSION
+    )
 }
 
 /// The sessions of this box's daemons with `/remote-control` on and a daemon answering on the
@@ -2571,13 +2604,15 @@ pub fn exposed(store_path: &Path, rundir: &Path, host: &str) -> Result<Vec<Expos
         }
         // One attach answers for every row of the folder; a row the daemon does not hold is
         // on disk only and must not be exposed as a model that would 502 on chat.
-        let live: HashSet<String> =
-            match crate::fleet::briefs(&socket, "", crate::fleet::ATTACH_TIMEOUT) {
-                Ok(all) => all
-                    .into_iter()
-                    .filter(|b| b.live)
-                    .map(|b| b.session_id)
-                    .collect(),
+        let (live, proto): (HashSet<String>, u32) =
+            match crate::fleet::briefs_and_protocol(&socket, "", crate::fleet::ATTACH_TIMEOUT) {
+                Ok((all, proto)) => (
+                    all.into_iter()
+                        .filter(|b| b.live)
+                        .map(|b| b.session_id)
+                        .collect(),
+                    proto,
+                ),
                 Err(_) => continue,
             };
         for s in members {
@@ -2597,6 +2632,7 @@ pub fn exposed(store_path: &Path, rundir: &Path, host: &str) -> Result<Vec<Expos
                 workspace: s.workspace_root.clone(),
                 socket: socket.clone(),
                 created_ms: s.created_ms,
+                daemon_protocol: proto,
             });
         }
     }
@@ -2611,6 +2647,8 @@ pub struct ModelRow {
     pub model_id: String,
     pub created_ms: i64,
     pub running: bool,
+    /// The daemon's protocol when it is older than this build's.
+    pub stale: Option<u32>,
 }
 
 /// Everything `/v1/models` lists: the live exposed sessions, and the ones the store holds with
@@ -2622,6 +2660,7 @@ pub fn model_rows(store_path: &Path, rundir: &Path, host: &str) -> Result<Vec<Mo
     let mut out: Vec<ModelRow> = exposed(store_path, rundir, host)?
         .into_iter()
         .map(|r| ModelRow {
+            stale: r.stale(),
             session_id: r.session_id,
             model_id: r.model_id,
             created_ms: r.created_ms,
@@ -2647,6 +2686,7 @@ pub fn model_rows(store_path: &Path, rundir: &Path, host: &str) -> Result<Vec<Mo
                 session_id: s.id,
                 created_ms: s.created_ms,
                 running: false,
+                stale: None,
             }
         }));
     }
@@ -3379,7 +3419,8 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         && !id.contains('/')
     {
         return match req.method.as_str() {
-            "POST" => sessions_wake_route(stream, server, id, &req.body),
+            // The wake route reads the store by id, not through `resolve_exposed`, so it decodes here.
+            "POST" => sessions_wake_route(stream, server, &decode_segment(id), &req.body),
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
@@ -3991,7 +4032,7 @@ fn models_route(stream: &mut TcpStream, server: &Server) {
             let data: Vec<Value> = rows
                 .iter()
                 .map(|r| {
-                    json!({
+                    let mut row = json!({
                         "id": r.model_id,
                         "object": "model",
                         "created": r.created_ms / 1000,
@@ -4000,7 +4041,9 @@ fn models_route(stream: &mut TcpStream, server: &Server) {
                         // Additive (R731): a chat that does not know the key lists the model as it
                         // always did; one that does says "stopped" instead of hiding the model.
                         "state": if r.running { "running" } else { "stopped" },
-                    })
+                    });
+                    put_stale(&mut row, r.stale);
+                    row
                 })
                 .collect();
             reply::json(
@@ -4599,20 +4642,17 @@ fn status_route(stream: &mut TcpStream, server: &Server, model: &str) {
         .as_ref()
         .and_then(|s| s.turn.as_ref())
         .map(|t| t.turn_id.clone());
-    reply::json(
-        stream,
-        200,
-        None,
-        &json!({
-            "state": state,
-            "llm": session_llm(brief, stored.as_ref()),
-            "mode": mode_word(session_point(server, &row.session_id, &row.workspace)),
-            "ctx": ctx_json(stored.as_ref()),
-            "turn_id": turn_id.map(Value::from).unwrap_or(Value::Null),
-            "notice": latest_notice(server, &row.session_id, filed).unwrap_or(Value::Null),
-            "priority": priority_words(server, &row.session_id),
-        }),
-    );
+    let mut body = json!({
+        "state": state,
+        "llm": session_llm(brief, stored.as_ref()),
+        "mode": mode_word(session_point(server, &row.session_id, &row.workspace)),
+        "ctx": ctx_json(stored.as_ref()),
+        "turn_id": turn_id.map(Value::from).unwrap_or(Value::Null),
+        "notice": latest_notice(server, &row.session_id, filed).unwrap_or(Value::Null),
+        "priority": priority_words(server, &row.session_id),
+    });
+    put_stale(&mut body, row.stale);
+    reply::json(stream, 200, None, &body);
 }
 
 /// R723: the two words a chip reads. `set` is the session's own `/priority` row; `effective` is the
@@ -4910,6 +4950,7 @@ fn delivery_block(turn_id: &str) -> String {
 fn target(server: &Server, model: &str) -> Result<Target, (u16, String)> {
     match addressed(server, model) {
         Ok(row) => Ok(Target {
+            stale: row.stale(),
             session_id: row.session_id,
             workspace: row.workspace,
             socket: Some(row.socket),
@@ -4921,6 +4962,7 @@ fn target(server: &Server, model: &str) -> Result<Target, (u16, String)> {
                 session_id: row.id,
                 workspace: row.workspace_root,
                 socket: None,
+                stale: None,
             }),
             None => Err((404, why)),
         },
@@ -4934,6 +4976,8 @@ struct Target {
     session_id: String,
     workspace: String,
     socket: Option<PathBuf>,
+    /// The daemon's protocol when it runs an older build.
+    stale: Option<u32>,
 }
 
 /// The row of an exposed session the store holds and no daemon answers for, addressed the way
@@ -4966,6 +5010,7 @@ fn exposed_row_in_store(server: &Server, model: &str) -> Option<StoredSession> {
                 workspace: s.workspace_root.clone(),
                 socket: PathBuf::new(),
                 created_ms: s.created_ms,
+                daemon_protocol: 0,
             },
             &server.host,
         )

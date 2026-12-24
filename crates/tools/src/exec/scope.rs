@@ -1146,6 +1146,14 @@ pub fn delegate_memory() -> &'static Result<PathBuf, String> {
     static DELEGATED: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
     DELEGATED.get_or_init(|| {
         let own = own_cgroup().map_err(|e| e.to_string())?;
+        // A daemon that re-executed itself is already in its leaf, with memory delegated above it.
+        if own.file_name().is_some_and(|n| n == DAEMON_LEAF)
+            && let Some(scope) = own.parent()
+            && std::fs::read_to_string(scope.join("cgroup.subtree_control"))
+                .is_ok_and(|c| c.split_whitespace().any(|c| c == "memory"))
+        {
+            return Ok(scope.to_path_buf());
+        }
         let me = std::process::id();
         let procs = std::fs::read_to_string(own.join("cgroup.procs")).map_err(|e| {
             format!(
