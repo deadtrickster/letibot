@@ -97,6 +97,9 @@ impl Record {
         let Some(dir) = &self.dir else {
             return;
         };
+        // The file is visible before the handlers exist; a stop signal in between would end the
+        // daemon with no line. Held pending until `FD` and the handlers are both in place.
+        let held = HeldStops::now();
         let file = match open_record(dir) {
             Ok(file) => file,
             Err(e) => {
@@ -116,6 +119,7 @@ impl Record {
         drop(open);
         install_hook();
         catch_early_signals();
+        drop(held);
         // SAFETY: `getppid` cannot fail.
         let by = unsafe { libc::getppid() };
         let cwd = std::env::current_dir()
@@ -267,6 +271,35 @@ extern "C" fn early_signal(sig: libc::c_int) {
 /// The line a second signal writes before its own `_exit`, from a handler (`daemon::on_signal`).
 pub const RAW_SECOND_SIGNAL: &[u8] =
     b"\na second signal before the stop thread answered: _exit(130), nothing settled\n";
+
+/// SIGINT and SIGTERM blocked on this thread until dropped, then the mask as it was: a mask
+/// inherited with them blocked stays blocked (`Daemon::catch_signals` lifts it).
+struct HeldStops(libc::sigset_t);
+
+impl HeldStops {
+    fn now() -> HeldStops {
+        // SAFETY: both sets live on this stack frame and `pthread_sigmask` only reads and writes
+        // them and this thread's mask.
+        unsafe {
+            let mut stops: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut stops);
+            libc::sigaddset(&mut stops, libc::SIGINT);
+            libc::sigaddset(&mut stops, libc::SIGTERM);
+            let mut was: libc::sigset_t = std::mem::zeroed();
+            libc::pthread_sigmask(libc::SIG_BLOCK, &stops, &mut was);
+            HeldStops(was)
+        }
+    }
+}
+
+impl Drop for HeldStops {
+    fn drop(&mut self) {
+        // SAFETY: the mask saved by `now`, restored on the same thread.
+        unsafe {
+            libc::pthread_sigmask(libc::SIG_SETMASK, &self.0, std::ptr::null_mut());
+        }
+    }
+}
 
 /// Until `Daemon::catch_signals` installs the stop handlers, a signal would end the daemon
 /// with a word to nobody.
