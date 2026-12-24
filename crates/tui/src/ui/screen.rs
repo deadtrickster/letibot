@@ -957,7 +957,7 @@ fn box_top_label(line: &rano::render::Line, needle: &str) -> Option<(usize, usiz
 /// [`open`][fill][right legend…][`close`] already laid out, so the word takes its cells from the
 /// fill exactly as `box_edge` would have given them: the right legend keeps its column, and the
 /// click target read off the line after this is read in its final place.
-fn left_legend(mut line: rano::render::Line, legend: &str) -> rano::render::Line {
+fn left_legend(mut line: rano::render::Line, legend: &str, role: Role) -> rano::render::Line {
     if line.spans.len() < 3 {
         return line;
     }
@@ -965,11 +965,11 @@ fn left_legend(mut line: rano::render::Line, legend: &str) -> rano::render::Line
     let room = fill.content.chars().count();
     let taken = 3 + visible_width(legend);
     if room > taken {
-        // The word in the plain register, as the card's own box label is; the edge around it stays
+        // The word in its own register, as the card's own box label is; the edge around it stays
         // the line's faint style.
         line.spans.insert(1, rano::render::Span::raw("─ "));
         line.spans
-            .insert(2, rano::render::Span::role(legend.to_string(), Role::Plain));
+            .insert(2, rano::render::Span::role(legend.to_string(), role));
         line.spans.insert(
             3,
             rano::render::Span::raw(format!(" {}", "─".repeat(room - taken))),
@@ -1036,11 +1036,8 @@ impl App {
             monitors_live: self.monitors.iter().filter(|m| m.live).count(),
         };
         let mut line = top.line(w);
-        // A decision card over the composer has its own framed box (`╭─ reply`), and two framed
-        // inputs stacked read as two places to type (US-119): the composer's edge names itself while
-        // a card is up, as the card's box names itself.
-        if !self.open.is_empty() {
-            line = left_legend(line, "prompt");
+        if let Some((said, role)) = self.composer_edge_legend() {
+            line = left_legend(line, &said, role);
         }
         // The focus marker's other half: Strong while the composer has the keys and an open pane
         // beside it could have them instead. See `App::composer_frame`.
@@ -1053,6 +1050,37 @@ impl App {
             monitors: box_top_label(&line, "monitor"),
         };
         (crate::ui::rows::row(&line, self.cfg.palette()), labels)
+    }
+
+    /// What the composer's top edge names, and in which register. While the rooms view has the
+    /// keyboard, WHERE A LINE GOES (US-54): `/rooms` landed a repo session in the host room with the
+    /// composer drawn exactly as it is for a prompt, and the next Enter was a post to the fleet -
+    /// loud once the line has words, since that is the Enter that posts. The chat layer that owns the
+    /// rooms view's input takes the line through its own command door and posts it to the channel
+    /// all the same, so it changes nothing here. While a decision card is up, that the box under the
+    /// card is the prompt (US-119): the card has its own framed reply box, and two framed inputs
+    /// stacked read as two places to type. Otherwise nothing.
+    pub(crate) fn composer_edge_legend(&self) -> Option<(String, Role)> {
+        if self.focused_surface() == Some(Surface::Rooms)
+            && let Some(to) = self.rooms.posting_to()
+        {
+            let room = self
+                .rooms
+                .selected()
+                .is_some_and(|c| matches!(c, crate::app::rooms::Chan::Room(_)));
+            let said = if room {
+                format!("enter posts to {to} as {}", crate::app::rooms::OPERATOR)
+            } else {
+                format!("enter sends a dm to {to}")
+            };
+            let role = if self.editor.text().trim().is_empty() {
+                Role::Pending
+            } else {
+                Role::Attention
+            };
+            return Some((said, role));
+        }
+        (!self.open.is_empty()).then(|| ("prompt".to_string(), Role::Plain))
     }
 
     /// `shadow: armed` while this session has a shadow running, so it is seen without ctrl-s - and

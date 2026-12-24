@@ -195,6 +195,58 @@ fn a_line_posts_to_the_selected_channel_as_a_say() {
     assert!(op["id"].as_str().is_some_and(|i| !i.is_empty()));
 }
 
+/// US-54: `/rooms` lands a repo session in the live host room, and the composer looked exactly as
+/// it does for a prompt - the next Enter was a post to the fleet. The composer's own edge says where
+/// a line goes while the rooms view has the keyboard, and says it loudly once the line has words,
+/// since that is the Enter that posts. A dm names its peer; the two read-only channels say nothing,
+/// because a line there is held and not sent.
+#[test]
+fn the_composer_edge_says_where_a_line_in_the_rooms_view_goes() {
+    let mut a = opened(1_000);
+    // The list answered, so a channel is selected: with none, a typed line is held, not posted.
+    reply(&mut a, rooms_reply(&[("host", 2, 1, 0)]));
+    let legend = |a: &App| a.composer_edge_legend();
+    let said = "enter posts to host room as operator".to_string();
+    assert_eq!(
+        legend(&a),
+        Some((said.clone(), rano::style::Role::Pending)),
+        "an empty line is not posting yet"
+    );
+    let frame = super::reflow::plain_of(&a.screen(100, 30)).join("\n");
+    assert!(frame.contains("╭─ enter posts to host room as operator "), "{frame}");
+    a.set_composer("build is green");
+    assert_eq!(
+        legend(&a),
+        Some((said, rano::style::Role::Attention)),
+        "a line with words is one Enter from the fleet"
+    );
+    // A project room is named by its own label, a dm by its peer. The line is cleared first: with
+    // words in it the composer keeps the arrows.
+    a.set_composer("");
+    reply(
+        &mut a,
+        rooms_reply(&[("host", 2, 0, 0), (PROJECT, 2, 0, 0)]),
+    );
+    a.key(Key::Down);
+    assert!(
+        legend(&a).is_some_and(|(s, _)| s.starts_with("enter posts to #")),
+        "{:?}",
+        legend(&a)
+    );
+    // Closing the rooms view, the composer is a prompt again and says nothing.
+    assert_eq!(a.command("rooms"), None, "a second /rooms closes the view");
+    assert!(
+        !a.is_open(Surface::Rooms),
+        "the view is closed: {:?}",
+        a.focused_surface()
+    );
+    assert_eq!(
+        legend(&a),
+        None,
+        "the edge names a room only while the rooms view has the keys"
+    );
+}
+
 /// Two posts at one clock reading still get different ids: the send's own count is in the id, so a
 /// head that says two things inside one millisecond does not reuse a name.
 #[test]

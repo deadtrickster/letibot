@@ -423,6 +423,21 @@ fn pin_summary(seq: u64, pin: &Pinned, names: &BTreeMap<String, String>) -> Stri
 }
 
 impl RoomsView {
+    /// Where a line typed in the rooms view goes, for the composer's edge to say (US-54): the
+    /// channel's own name for a room or a dm, and nothing for the two channels that hold the line
+    /// instead of sending it. `/rooms` landed a repo session in the host room with the composer
+    /// looking exactly as it does for a prompt, so the next Enter was a post to the fleet.
+    pub(crate) fn posting_to(&self) -> Option<String> {
+        match self.selected()? {
+            Chan::Room(id) => Some(match id.strip_prefix("project/") {
+                Some(_) => format!("#{}", clean_line(&self.room_label(&id))),
+                None => format!("{id} room"),
+            }),
+            Chan::Dm(p) => Some(peer(self, &p).to_string()),
+            Chan::Session(_) | Chan::AllDms => None,
+        }
+    }
+
     fn header(&self, c: &Chan, rw: usize) -> Line {
         let mut spans = vec![Span::role(title(self, c), Role::Strong)];
         if let Chan::Session(_) = c {
