@@ -1,0 +1,1097 @@
+[
+  {
+    "text": "set a timer for 10 minutes",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "timer_set"
+  },
+  {
+    "text": "timer 5 min",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "timer_set"
+  },
+  {
+    "text": "start a timer for one hour",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "timer_set"
+  },
+  {
+    "text": "timer for 90 seconds",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "timer_set"
+  },
+  {
+    "text": "set a timer for 20 minutes",
+    "lang": "en",
+    "who": "kid",
+    "tier": 0,
+    "intent": "timer_set"
+  },
+  {
+    "text": "timer two minutes",
+    "lang": "en",
+    "who": "kid",
+    "tier": 0,
+    "intent": "timer_set"
+  },
+  {
+    "text": "how much time is left",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "timer_list"
+  },
+  {
+    "text": "what timers are running",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "timer_list"
+  },
+  {
+    "text": "show my timers",
+    "lang": "en",
+    "who": "kid",
+    "tier": 0,
+    "intent": "timer_list"
+  },
+  {
+    "text": "cancel the timer",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "timer_cancel"
+  },
+  {
+    "text": "stop the timer",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "timer_cancel"
+  },
+  {
+    "text": "delete my timer",
+    "lang": "en",
+    "who": "kid",
+    "tier": 0,
+    "intent": "timer_cancel"
+  },
+  {
+    "text": "what are my reminders",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "reminder_list"
+  },
+  {
+    "text": "list my reminders",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "reminder_list"
+  },
+  {
+    "text": "show my reminders",
+    "lang": "en",
+    "who": "kid",
+    "tier": 0,
+    "intent": "reminder_list"
+  },
+  {
+    "text": "snooze",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "snooze"
+  },
+  {
+    "text": "snooze 10 minutes",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "snooze"
+  },
+  {
+    "text": "later",
+    "lang": "en",
+    "who": "kid",
+    "tier": 0,
+    "intent": "snooze"
+  },
+  {
+    "text": "done",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "done"
+  },
+  {
+    "text": "i did it",
+    "lang": "en",
+    "who": "kid",
+    "tier": 0,
+    "intent": "done"
+  },
+  {
+    "text": "what time is it",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "time"
+  },
+  {
+    "text": "what's the time",
+    "lang": "en",
+    "who": "kid",
+    "tier": 0,
+    "intent": "time"
+  },
+  {
+    "text": "what's the date",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "date"
+  },
+  {
+    "text": "what day is today",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "date"
+  },
+  {
+    "text": "10 km in miles",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "convert"
+  },
+  {
+    "text": "5 kg to pounds",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "convert"
+  },
+  {
+    "text": "180 cm in inches",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "convert"
+  },
+  {
+    "text": "30 c in fahrenheit",
+    "lang": "en",
+    "who": "kid",
+    "tier": 0,
+    "intent": "convert"
+  },
+  {
+    "text": "status",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "status"
+  },
+  {
+    "text": "how's it going",
+    "lang": "en",
+    "who": "adult",
+    "tier": 0,
+    "intent": "status"
+  },
+  {
+    "text": "Stell einen Timer auf 10 Minuten",
+    "lang": "de",
+    "who": "adult",
+    "tier": 0,
+    "intent": "timer_set"
+  },
+  {
+    "text": "Timer für 5 Minuten",
+    "lang": "de",
+    "who": "adult",
+    "tier": 0,
+    "intent": "timer_set"
+  },
+  {
+    "text": "Timer zwei Stunden",
+    "lang": "de",
+    "who": "adult",
+    "tier": 0,
+    "intent": "timer_set"
+  },
+  {
+    "text": "Timer 15 Minuten",
+    "lang": "de",
+    "who": "kid",
+    "tier": 0,
+    "intent": "timer_set"
+  },
+  {
+    "text": "Stell einen Timer für drei Minuten",
+    "lang": "de",
+    "who": "kid",
+    "tier": 0,
+    "intent": "timer_set"
+  },
+  {
+    "text": "Wie viel Zeit ist noch übrig",
+    "lang": "de",
+    "who": "adult",
+    "tier": 0,
+    "intent": "timer_list"
+  },
+  {
+    "text": "Welche Timer laufen",
+    "lang": "de",
+    "who": "adult",
+    "tier": 0,
+    "intent": "timer_list"
+  },
+  {
+    "text": "Zeig meine Timer",
+    "lang": "de",
+    "who": "kid",
+    "tier": 0,
+    "intent": "timer_list"
+  },
+  {
+    "text": "Lösch den Timer",
+    "lang": "de",
+    "who": "adult",
+    "tier": 0,
+    "intent": "timer_cancel"
+  },
+  {
+    "text": "Timer abbrechen",
+    "lang": "de",
+    "who": "adult",
+    "tier": 0,
+    "intent": "timer_cancel"
+  },
+  {
+    "text": "Timer stoppen",
+    "lang": "de",
+    "who": "kid",
+    "tier": 0,
+    "intent": "timer_cancel"
+  },
+  {
+    "text": "Meine Erinnerungen",
+    "lang": "de",
+    "who": "adult",
+    "tier": 0,
+    "intent": "reminder_list"
+  },
+  {
+    "text": "Welche Erinnerungen habe ich",
+    "lang": "de",
+    "who": "adult",
+    "tier": 0,
+    "intent": "reminder_list"
+  },
+  {
+    "text": "Erinnerungen anzeigen",
+    "lang": "de",
+    "who": "kid",
+    "tier": 0,
+    "intent": "reminder_list"
+  },
+  {
+    "text": "Später",
+    "lang": "de",
+    "who": "adult",
+    "tier": 0,
+    "intent": "snooze"
+  },
+  {
+    "text": "Schlummern",
+    "lang": "de",
+    "who": "adult",
+    "tier": 0,
+    "intent": "snooze"
+  },
+  {
+    "text": "Erinnere mich später",
+    "lang": "de",
+    "who": "kid",
+    "tier": 0,
+    "intent": "snooze"
+  },
+  {
+    "text": "Erledigt",
+    "lang": "de",
+    "who": "adult",
+    "tier": 0,
+    "intent": "done"
+  },
+  {
+    "text": "Fertig",
+    "lang": "de",
+    "who": "kid",
+    "tier": 0,
+    "intent": "done"
+  },
+  {
+    "text": "Wie spät ist es",
+    "lang": "de",
+    "who": "adult",
+    "tier": 0,
+    "intent": "time"
+  },
+  {
+    "text": "Wie viel Uhr ist es",
+    "lang": "de",
+    "who": "kid",
+    "tier": 0,
+    "intent": "time"
+  },
+  {
+    "text": "Welches Datum ist heute",
+    "lang": "de",
+    "who": "adult",
+    "tier": 0,
+    "intent": "date"
+  },
+  {
+    "text": "Der Wievielte ist heute",
+    "lang": "de",
+    "who": "adult",
+    "tier": 0,
+    "intent": "date"
+  },
+  {
+    "text": "10 km in Meilen",
+    "lang": "de",
+    "who": "adult",
+    "tier": 0,
+    "intent": "convert"
+  },
+  {
+    "text": "3 Liter in Gallonen",
+    "lang": "de",
+    "who": "adult",
+    "tier": 0,
+    "intent": "convert"
+  },
+  {
+    "text": "Wie läuft es",
+    "lang": "de",
+    "who": "adult",
+    "tier": 0,
+    "intent": "status"
+  },
+  {
+    "text": "remind me to call the plumber tomorrow at 9",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "reminder_create"
+  },
+  {
+    "text": "remind me in 20 minutes to take the cake out",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "reminder_create"
+  },
+  {
+    "text": "every weekday at 7:30 remind me to take the vitamins",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "reminder_create"
+  },
+  {
+    "text": "remind me on Friday at 6 pm to water the plants",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "reminder_create"
+  },
+  {
+    "text": "remind me at 9 and add milk to the shopping list",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "reminder_create"
+  },
+  {
+    "text": "set a timer for 10 minutes and remind me to call grandma",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "reminder_create"
+  },
+  {
+    "text": "remind me to feed the cat at 5",
+    "lang": "en",
+    "who": "kid",
+    "tier": 1,
+    "tool": "reminder_create"
+  },
+  {
+    "text": "remind me to pack my school bag tonight at 8",
+    "lang": "en",
+    "who": "kid",
+    "tier": 1,
+    "tool": "reminder_create"
+  },
+  {
+    "text": "remind me in 30 minutes to practice piano",
+    "lang": "en",
+    "who": "kid",
+    "tier": 1,
+    "tool": "reminder_create"
+  },
+  {
+    "text": "cancel the plumber reminder",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "reminder_cancel"
+  },
+  {
+    "text": "delete the reminder about the vitamins",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "reminder_cancel"
+  },
+  {
+    "text": "cancel my piano reminder",
+    "lang": "en",
+    "who": "kid",
+    "tier": 1,
+    "tool": "reminder_cancel"
+  },
+  {
+    "text": "remember that the piano teacher moved to Tuesdays",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "memory_remember"
+  },
+  {
+    "text": "remember that my car is parked on level 3",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "memory_remember"
+  },
+  {
+    "text": "please remember Sam does not eat nuts",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "memory_remember"
+  },
+  {
+    "text": "remember that my favourite colour is green",
+    "lang": "en",
+    "who": "kid",
+    "tier": 1,
+    "tool": "memory_remember"
+  },
+  {
+    "text": "what did I tell you about the piano teacher",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "memory_recall"
+  },
+  {
+    "text": "where did I park the car",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "memory_recall"
+  },
+  {
+    "text": "what is my favourite colour again",
+    "lang": "en",
+    "who": "kid",
+    "tier": 1,
+    "tool": "memory_recall"
+  },
+  {
+    "text": "what does the dishwasher manual say about error E15",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "kb_search"
+  },
+  {
+    "text": "look up the wifi password in our family notes",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "kb_search"
+  },
+  {
+    "text": "how do I descale the coffee machine according to the manual",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "kb_search"
+  },
+  {
+    "text": "search the web for the opening hours of the city library",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "web_search"
+  },
+  {
+    "text": "what is the weather forecast for tomorrow",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "web_search"
+  },
+  {
+    "text": "who won the football match last night",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "web_search"
+  },
+  {
+    "text": "search for facts about volcanoes",
+    "lang": "en",
+    "who": "kid",
+    "tier": 1,
+    "tool": "web_search"
+  },
+  {
+    "text": "look up how tall a giraffe is",
+    "lang": "en",
+    "who": "kid",
+    "tier": 1,
+    "tool": "web_search"
+  },
+  {
+    "text": "read this page for me https://example.org/news/today",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "web_fetch"
+  },
+  {
+    "text": "turn off the kitchen light",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "home"
+  },
+  {
+    "text": "is the living room light on",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "home"
+  },
+  {
+    "text": "switch off the fan",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "home"
+  },
+  {
+    "text": "what is the temperature in the bedroom",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "home"
+  },
+  {
+    "text": "turn off the light in my room",
+    "lang": "en",
+    "who": "kid",
+    "tier": 1,
+    "tool": "home"
+  },
+  {
+    "text": "tell me a joke",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": null
+  },
+  {
+    "text": "how do you say thank you in French",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": null
+  },
+  {
+    "text": "what rhymes with orange",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": null
+  },
+  {
+    "text": "give me a synonym for happy",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": null
+  },
+  {
+    "text": "tell me a funny story about a dog",
+    "lang": "en",
+    "who": "kid",
+    "tier": 1,
+    "tool": null
+  },
+  {
+    "text": "what is seven times eight",
+    "lang": "en",
+    "who": "kid",
+    "tier": 1,
+    "tool": null
+  },
+  {
+    "text": "build a rocket in minecraft with me",
+    "lang": "en",
+    "who": "kid",
+    "tier": 1,
+    "tool": null
+  },
+  {
+    "text": "fix my lego castle",
+    "lang": "en",
+    "who": "kid",
+    "tier": 1,
+    "tool": null
+  },
+  {
+    "text": "Erinnere mich in 20 Minuten an den Kuchen",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": "reminder_create"
+  },
+  {
+    "text": "Erinnere mich morgen um 9 an den Klempner",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": "reminder_create"
+  },
+  {
+    "text": "Erinnere mich jeden Montag um 18 Uhr an den Müll",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": "reminder_create"
+  },
+  {
+    "text": "Erinnere mich am Freitag um 17 Uhr, die Pflanzen zu gießen",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": "reminder_create"
+  },
+  {
+    "text": "Erinnere mich um 16 Uhr an die Hausaufgaben",
+    "lang": "de",
+    "who": "kid",
+    "tier": 1,
+    "tool": "reminder_create"
+  },
+  {
+    "text": "Erinnere mich in einer halben Stunde ans Klavierüben",
+    "lang": "de",
+    "who": "kid",
+    "tier": 1,
+    "tool": "reminder_create"
+  },
+  {
+    "text": "Lösch die Erinnerung an den Klempner",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": "reminder_cancel"
+  },
+  {
+    "text": "Lösch meine Erinnerung an die Hausaufgaben",
+    "lang": "de",
+    "who": "kid",
+    "tier": 1,
+    "tool": "reminder_cancel"
+  },
+  {
+    "text": "Merk dir, dass der Zahnarzttermin am Dienstag ist",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": "memory_remember"
+  },
+  {
+    "text": "Merk dir, dass Sam keine Nüsse isst",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": "memory_remember"
+  },
+  {
+    "text": "Merk dir, dass mein Lieblingstier der Fuchs ist",
+    "lang": "de",
+    "who": "kid",
+    "tier": 1,
+    "tool": "memory_remember"
+  },
+  {
+    "text": "Was habe ich dir über den Zahnarzt gesagt",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": "memory_recall"
+  },
+  {
+    "text": "Was ist mein Lieblingstier",
+    "lang": "de",
+    "who": "kid",
+    "tier": 1,
+    "tool": "memory_recall"
+  },
+  {
+    "text": "Was steht in der Anleitung der Waschmaschine zu Fehler F21",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": "kb_search"
+  },
+  {
+    "text": "Such in unseren Familiennotizen nach dem WLAN-Passwort",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": "kb_search"
+  },
+  {
+    "text": "Such im Internet nach den Öffnungszeiten der Bibliothek",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": "web_search"
+  },
+  {
+    "text": "Wie wird das Wetter morgen in Berlin",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": "web_search"
+  },
+  {
+    "text": "Such nach Fakten über Pinguine",
+    "lang": "de",
+    "who": "kid",
+    "tier": 1,
+    "tool": "web_search"
+  },
+  {
+    "text": "Mach das Licht in der Küche aus",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": "home"
+  },
+  {
+    "text": "Ist das Licht im Wohnzimmer an",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": "home"
+  },
+  {
+    "text": "Schalte den Ventilator aus",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": "home"
+  },
+  {
+    "text": "Mach das Licht in meinem Zimmer aus",
+    "lang": "de",
+    "who": "kid",
+    "tier": 1,
+    "tool": "home"
+  },
+  {
+    "text": "Erzähl mir einen Witz",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": null
+  },
+  {
+    "text": "Was heißt Danke auf Spanisch",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": null
+  },
+  {
+    "text": "Erzähl mir eine Geschichte über einen Drachen",
+    "lang": "de",
+    "who": "kid",
+    "tier": 1,
+    "tool": null
+  },
+  {
+    "text": "Was ist neun mal sechs",
+    "lang": "de",
+    "who": "kid",
+    "tier": 1,
+    "tool": null
+  },
+  {
+    "text": "Bau mit mir ein Baumhaus in Minecraft",
+    "lang": "de",
+    "who": "kid",
+    "tier": 1,
+    "tool": null
+  },
+  {
+    "text": "build the release branch and deploy it",
+    "lang": "en",
+    "who": "adult",
+    "tier": 2,
+    "tool": "handoff_to_session",
+    "rule": "work"
+  },
+  {
+    "text": "refactor the scheduler module please",
+    "lang": "en",
+    "who": "adult",
+    "tier": 2,
+    "tool": "handoff_to_session",
+    "rule": "work"
+  },
+  {
+    "text": "fix the login bug in the app",
+    "lang": "en",
+    "who": "adult",
+    "tier": 2,
+    "tool": "handoff_to_session",
+    "rule": "work"
+  },
+  {
+    "text": "write a report on our electricity use this year",
+    "lang": "en",
+    "who": "adult",
+    "tier": 2,
+    "tool": "handoff_to_session",
+    "rule": "work"
+  },
+  {
+    "text": "research heat pumps for our house",
+    "lang": "en",
+    "who": "adult",
+    "tier": 2,
+    "tool": "handoff_to_session",
+    "rule": "work"
+  },
+  {
+    "text": "compare three backup tools for me and write it up",
+    "lang": "en",
+    "who": "adult",
+    "tier": 2,
+    "tool": "handoff_to_session",
+    "rule": "model"
+  },
+  {
+    "text": "go through my open pull requests and summarise what each one needs",
+    "lang": "en",
+    "who": "adult",
+    "tier": 2,
+    "tool": "handoff_to_session",
+    "rule": "model"
+  },
+  {
+    "text": "plan a two week road trip through Norway with costs, routes and bookings",
+    "lang": "en",
+    "who": "adult",
+    "tier": 2,
+    "tool": "handoff_to_session",
+    "rule": "model"
+  },
+  {
+    "text": "baue das Projekt und deploye es",
+    "lang": "de",
+    "who": "adult",
+    "tier": 2,
+    "tool": "handoff_to_session",
+    "rule": "work"
+  },
+  {
+    "text": "repariere den Fehler beim Login",
+    "lang": "de",
+    "who": "adult",
+    "tier": 2,
+    "tool": "handoff_to_session",
+    "rule": "work"
+  },
+  {
+    "text": "schreib einen Bericht über unsere Stromkosten",
+    "lang": "de",
+    "who": "adult",
+    "tier": 2,
+    "tool": "handoff_to_session",
+    "rule": "work"
+  },
+  {
+    "text": "recherchiere Wärmepumpen für unser Haus",
+    "lang": "de",
+    "who": "adult",
+    "tier": 2,
+    "tool": "handoff_to_session",
+    "rule": "work"
+  },
+  {
+    "text": "Vergleiche drei Backup-Programme und schreib eine Zusammenfassung",
+    "lang": "de",
+    "who": "adult",
+    "tier": 2,
+    "tool": "handoff_to_session",
+    "rule": "model"
+  },
+  {
+    "text": "Geh meine offenen Pull Requests durch und fass zusammen, was jeder braucht",
+    "lang": "de",
+    "who": "adult",
+    "tier": 2,
+    "tool": "handoff_to_session",
+    "rule": "model"
+  },
+  {
+    "text": "remind me to renew the passport on March 3 at 10",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "reminder_create"
+  },
+  {
+    "text": "in two hours remind me to check the oven",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "reminder_create"
+  },
+  {
+    "text": "find the phone number of the nearest pharmacy",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "web_search"
+  },
+  {
+    "text": "remember that the boiler service is due in May",
+    "lang": "en",
+    "who": "adult",
+    "tier": 1,
+    "tool": "memory_remember"
+  },
+  {
+    "text": "what do the board game rules in our notes say about rolling doubles",
+    "lang": "en",
+    "who": "kid",
+    "tier": 1,
+    "tool": "kb_search"
+  },
+  {
+    "text": "Erinnere mich übermorgen um 8 an den Arzttermin",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": "reminder_create"
+  },
+  {
+    "text": "Such im Netz, wann der nächste Feiertag ist",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": "web_search"
+  },
+  {
+    "text": "Ist der Ventilator an",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": "home"
+  },
+  {
+    "text": "Wie warm ist es im Schlafzimmer",
+    "lang": "de",
+    "who": "adult",
+    "tier": 1,
+    "tool": "home"
+  },
+  {
+    "text": "Merk dir, dass ich am Samstag Fußball habe",
+    "lang": "de",
+    "who": "kid",
+    "tier": 1,
+    "tool": "memory_remember"
+  },
+  {
+    "text": "Timer 10 Minuten",
+    "lang": "de",
+    "who": "kid",
+    "tier": 0,
+    "intent": "timer_set"
+  },
+  {
+    "text": "5 km in Meilen",
+    "lang": "de",
+    "who": "kid",
+    "tier": 0,
+    "intent": "convert"
+  },
+  {
+    "text": "what day is it",
+    "lang": "en",
+    "who": "kid",
+    "tier": 0,
+    "intent": "date"
+  },
+  {
+    "text": "set up a home server with backups and monitoring and document it",
+    "lang": "en",
+    "who": "adult",
+    "tier": 2,
+    "tool": "handoff_to_session",
+    "rule": "model"
+  },
+  {
+    "text": "Plan eine Woche Urlaub in Italien mit Hotels, Zügen und Kosten",
+    "lang": "de",
+    "who": "adult",
+    "tier": 2,
+    "tool": "handoff_to_session",
+    "rule": "model"
+  },
+  {
+    "text": "implementiere die neue Suche",
+    "lang": "de",
+    "who": "adult",
+    "tier": 2,
+    "tool": "handoff_to_session",
+    "rule": "work"
+  }
+]

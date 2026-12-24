@@ -20,6 +20,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import capture
+import chat_rollout
+import letichat
 import proxy
 import rollout as rolloutlib
 import tasks as tasklib
@@ -64,8 +66,11 @@ class LetibotRolloutLoop(AsyncRolloutLoop):
         super().__init__(**loop_kwargs)
         self.lb = letibot
         self.tasks = tasklib.by_prompt(tasklib.load_tasks(letibot["tasks_dir"], letibot.get("split")))
-        sampling = dict(FULL_VOCAB, temperature=self.config.temperature,
-                        max_tokens=self.config.max_completion_length)
+        self._start_proxy(letibot)
+
+    def _start_proxy(self, letibot):
+        """The recording proxy in this process, naming the current adapter version on every call."""
+        sampling = dict(FULL_VOCAB, temperature=self.config.temperature)
         cfg = proxy.Config(
             letibot["vllm_url"], letibot["records"], "vllm", sampling,
             {"enable_thinking": bool(letibot.get("thinking", False))},
@@ -129,11 +134,49 @@ class LetibotRolloutLoop(AsyncRolloutLoop):
         return await loop.run_in_executor(self._pool, self._run, prompt, group_id)
 
 
+def task_key(messages):
+    return json.dumps(messages, ensure_ascii=False, sort_keys=True)
+
+
+class LetichatRolloutLoop(LetibotRolloutLoop):
+    """letichat tasks (plan §10): one request through the proxy, letichat.verify scores it."""
+
+    def __init__(self, *, letibot, **loop_kwargs):
+        AsyncRolloutLoop.__init__(self, **loop_kwargs)
+        self.lb = letibot
+        self.tasks = {task_key(t["messages"]): t for t in letichat_tasks(letibot.get("split"))}
+        self._start_proxy(letibot)
+
+    def _run(self, prompt, group_id):
+        task = self.tasks.get(task_key(prompt))
+        if task is None:
+            logger.warning("no letichat task for this prompt; rollout unscorable")
+            return self._EMPTY
+        out = chat_rollout.run(task, self._proxy_url, self.lb["records"], rid=uuid.uuid4().hex[:12])
+        append_jsonl(self.lb.get("rollouts_log"), out)
+        if out.get("unscorable"):
+            return self._EMPTY
+        records = capture.load_records(out["records"])
+        turns = [TurnRecord(t["prompt_ids"], t["output_ids"], t["output_log_probs"], t["output_mask"])
+                 for t in capture.turns(records)]
+        return Rollout(capture.completion_messages(records), [i for t in turns for i in t.output_ids], turns,
+                       out.get("tool_calls") or 0, 0, out.get("reward"), out["rollout_id"])
+
+
+def letichat_tasks(split):
+    tasks = letichat.all_tasks()
+    if split in ("train", "heldout"):
+        tasks = letichat.split(tasks)[0 if split == "train" else 1]
+    return tasks
+
+
 class LetibotAsyncGRPOTrainer(AsyncGRPOTrainer):
     loop_cls = LetibotRolloutLoop
 
     def __init__(self, *args, letibot, **kwargs):
         self._rollout_loop_kwargs = {"letibot": letibot}
+        if letibot.get("workload") == "letichat":
+            self.loop_cls = LetichatRolloutLoop
         super().__init__(*args, **kwargs)
 
 
@@ -141,10 +184,11 @@ def build_parser():
     p = argparse.ArgumentParser(description="AsyncGRPO LoRA on letibot rollouts")
     p.add_argument("--model", required=True, help="the serve copy vLLM serves (prepare_model.py)")
     p.add_argument("--vllm-url", default="http://127.0.0.1:8000")
-    p.add_argument("--tasks-dir", required=True)
+    p.add_argument("--workload", choices=("letichat", "letibot"), default="letichat")
+    p.add_argument("--tasks-dir", help="letibot workload: the verifier task folders")
     p.add_argument("--split", default="train")
-    p.add_argument("--repo", required=True)
-    p.add_argument("--work", required=True)
+    p.add_argument("--repo", help="letibot workload: a clone holding the base commits")
+    p.add_argument("--work", help="letibot workload: rollout workspaces")
     p.add_argument("--records", required=True)
     p.add_argument("--output-dir", required=True)
     p.add_argument("--where", default="firecode")
@@ -198,7 +242,10 @@ def main(argv=None):
     from transformers import AutoTokenizer
     from trl import AsyncGRPOConfig
 
-    rows = tasklib.prompt_rows(tasklib.load_tasks(a.tasks_dir, a.split))
+    if a.workload == "letichat":
+        rows = [{"prompt": t["messages"], "task_id": t["id"], "kind": t["kind"]} for t in letichat_tasks(a.split)]
+    else:
+        rows = tasklib.prompt_rows(tasklib.load_tasks(a.tasks_dir, a.split))
     dataset = Dataset.from_list(rows).shuffle(seed=0)
     tokenizer = AutoTokenizer.from_pretrained(a.model)
     config = AsyncGRPOConfig(
@@ -218,6 +265,7 @@ def main(argv=None):
                              target_modules=a.lora_target_modules.split(","), task_type="CAUSAL_LM")
     model = load_model(a.model, a.load_in_4bit, a.gpu)
     letibot = {
+        "workload": a.workload,
         "tasks_dir": a.tasks_dir, "split": a.split, "repo": a.repo, "work": a.work, "records": a.records,
         "vllm_url": a.vllm_url, "where": a.where, "verify_in": a.where, "vm_args": a.vm_arg,
         "harnessd": a.harnessd, "window": a.window, "w_eff": a.w_eff,

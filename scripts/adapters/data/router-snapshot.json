@@ -1,0 +1,2380 @@
+{
+ "source": "deadtrickster/LibreChat ik/assistant ef3bb622a0, api/server/services/Assistant (router SYSTEM, toolsFor, effectiveSafety)",
+ "system": "You are a personal voice assistant. Answer in one to three short sentences, in the language of the request, as plain text without markdown. Use the tools for reminders, timers, memory, the family knowledge base, the web and home devices. Times the person says are their local time; the current local time is given with each request. Only call reminder_create for someone else when the person names them. When a request needs real work (code, documents, many steps) call handoff_to_session if you have it, otherwise say what you cannot do. Never invent tool results.",
+ "work_regex": "/^(please |пожалуйста |bitte )?(build|deploy|fix|refactor|implement|write (a|an|the) (document|report|doc|script|program)|research|review (the |my )?(pr|code|branch)|собери|задеплой|почини|исправь|отрефактори|реализуй|напиши (документ|отч[её]т|скрипт|программу)|исследуй|baue|deploye|repariere|refaktoriere|implementiere|schreib (ein |einen )?(dokument|bericht|skript|programm)|recherchiere)\\s+\\S+(\\s+\\S+)?/i",
+ "safety_levels": {
+  "strict": {
+   "level": "strict",
+   "safeSearch": "strict",
+   "fetchFilter": "allowlist",
+   "imageSearch": false,
+   "notify": "every_search",
+   "allowSites": [
+    "kids.britannica.com",
+    "kids.nationalgeographic.com",
+    "natgeokids.com",
+    "simple.wikipedia.org",
+    "dkfindout.com",
+    "kinder.wdr.de",
+    "kindernetz.de",
+    "blinde-kuh.de",
+    "fragfinn.de",
+    "klexikon.de"
+   ],
+   "tools": [
+    "reminder_create",
+    "reminder_list",
+    "reminder_cancel",
+    "memory_remember",
+    "memory_recall",
+    "kb_search",
+    "home",
+    "web_search",
+    "web_fetch"
+   ],
+   "prompt": "You are talking with a child. Answer in a few short sentences with plain words. Stay away from violence, sex, drugs, gambling and other mature topics; if asked, say that is a question for a parent."
+  },
+  "standard": {
+   "level": "standard",
+   "safeSearch": "moderate",
+   "fetchFilter": "check",
+   "imageSearch": true,
+   "notify": "none",
+   "allowSites": [
+    "kids.britannica.com",
+    "kids.nationalgeographic.com",
+    "natgeokids.com",
+    "simple.wikipedia.org",
+    "dkfindout.com",
+    "kinder.wdr.de",
+    "kindernetz.de",
+    "blinde-kuh.de",
+    "fragfinn.de",
+    "klexikon.de"
+   ],
+   "tools": [
+    "reminder_create",
+    "reminder_list",
+    "reminder_cancel",
+    "memory_remember",
+    "memory_recall",
+    "kb_search",
+    "home",
+    "web_search",
+    "web_fetch"
+   ],
+   "prompt": "You are talking with a child. Keep answers age-appropriate and short. Stay away from mature topics; if asked, say that is a question for a parent."
+  },
+  "relaxed": {
+   "level": "relaxed",
+   "safeSearch": "moderate",
+   "fetchFilter": "off",
+   "imageSearch": true,
+   "notify": "none",
+   "allowSites": [
+    "kids.britannica.com",
+    "kids.nationalgeographic.com",
+    "natgeokids.com",
+    "simple.wikipedia.org",
+    "dkfindout.com",
+    "kinder.wdr.de",
+    "kindernetz.de",
+    "blinde-kuh.de",
+    "fragfinn.de",
+    "klexikon.de"
+   ],
+   "tools": [
+    "reminder_create",
+    "reminder_list",
+    "reminder_cancel",
+    "memory_remember",
+    "memory_recall",
+    "kb_search",
+    "home",
+    "web_search",
+    "web_fetch"
+   ],
+   "prompt": "You are talking with a child. Keep answers age-appropriate."
+  }
+ },
+ "tools_adult": [
+  {
+   "type": "function",
+   "function": {
+    "name": "reminder_create",
+    "description": "Set a reminder or a timer. Give exactly one time: in_minutes for \"in 20 minutes\", at for a local date and time, or rrule with dtstart for a repeating one. Times are the person's local time.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "text": {
+       "type": "string",
+       "description": "What to remind about, in the person's words."
+      },
+      "kind": {
+       "type": "string",
+       "enum": [
+        "reminder",
+        "timer"
+       ]
+      },
+      "in_minutes": {
+       "type": "number"
+      },
+      "at": {
+       "type": "string",
+       "description": "Local date and time, YYYY-MM-DDTHH:MM."
+      },
+      "rrule": {
+       "type": "string",
+       "description": "RFC 5545 rule, e.g. FREQ=WEEKLY;BYDAY=MO,WE"
+      },
+      "dtstart": {
+       "type": "string",
+       "description": "Local start of the repeat, YYYY-MM-DDTHH:MM."
+      },
+      "for_person": {
+       "type": "string",
+       "description": "Name of someone else, only if the reminder is for them."
+      }
+     },
+     "required": [
+      "text"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "reminder_list",
+    "description": "List the person's upcoming reminders and timers.",
+    "parameters": {
+     "type": "object",
+     "properties": {},
+     "required": []
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "reminder_cancel",
+    "description": "Cancel a reminder found by its words. all=false skips only the next time of a repeating one.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "query": {
+       "type": "string"
+      },
+      "all": {
+       "type": "boolean"
+      }
+     },
+     "required": [
+      "query"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "memory_remember",
+    "description": "Remember something the person asked you to remember. One short sentence.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "text": {
+       "type": "string"
+      },
+      "kind": {
+       "type": "string",
+       "enum": [
+        "fact",
+        "preference",
+        "event",
+        "relation"
+       ]
+      }
+     },
+     "required": [
+      "text"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "memory_recall",
+    "description": "Search what you remember for the person.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "query": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "query"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "kb_search",
+    "description": "Search the family knowledge base (manuals, documents, notes).",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "query": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "query"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "web_search",
+    "description": "Search the web.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "query": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "query"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "web_fetch",
+    "description": "Read one web page by URL.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "url": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "url"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "home",
+    "description": "Read or switch a home device. tool is one of these device tools, arguments are its arguments (* = required):\n- light_on(device): light_on\n- light_off(device): light_off\n- light_status(device): light_status\n- fan_on(device): fan_on\n- fan_off(device): fan_off\n- fan_status(device): fan_status\n- socket_on(device): socket_on\n- socket_off(device): socket_off\n- socket_status(device): socket_status\n- sensor_read(device): sensor_read\n- home_overview(device): home_overview",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "tool": {
+       "type": "string",
+       "enum": [
+        "light_on",
+        "light_off",
+        "light_status",
+        "fan_on",
+        "fan_off",
+        "fan_status",
+        "socket_on",
+        "socket_off",
+        "socket_status",
+        "sensor_read",
+        "home_overview"
+       ]
+      },
+      "arguments": {
+       "type": "object"
+      }
+     },
+     "required": [
+      "tool"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "handoff_to_session",
+    "description": "Hand open-ended work (code, documents, long research, anything with many steps) to the person's own long-running session. It answers later in this chat.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "task": {
+       "type": "string"
+      },
+      "title": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "task"
+     ]
+    }
+   }
+  }
+ ],
+ "tools_kid_levels": {
+  "strict": [
+   {
+    "type": "function",
+    "function": {
+     "name": "reminder_create",
+     "description": "Set a reminder or a timer. Give exactly one time: in_minutes for \"in 20 minutes\", at for a local date and time, or rrule with dtstart for a repeating one. Times are the person's local time.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "text": {
+        "type": "string",
+        "description": "What to remind about, in the person's words."
+       },
+       "kind": {
+        "type": "string",
+        "enum": [
+         "reminder",
+         "timer"
+        ]
+       },
+       "in_minutes": {
+        "type": "number"
+       },
+       "at": {
+        "type": "string",
+        "description": "Local date and time, YYYY-MM-DDTHH:MM."
+       },
+       "rrule": {
+        "type": "string",
+        "description": "RFC 5545 rule, e.g. FREQ=WEEKLY;BYDAY=MO,WE"
+       },
+       "dtstart": {
+        "type": "string",
+        "description": "Local start of the repeat, YYYY-MM-DDTHH:MM."
+       },
+       "for_person": {
+        "type": "string",
+        "description": "Name of someone else, only if the reminder is for them."
+       }
+      },
+      "required": [
+       "text"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "reminder_list",
+     "description": "List the person's upcoming reminders and timers.",
+     "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": []
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "reminder_cancel",
+     "description": "Cancel a reminder found by its words. all=false skips only the next time of a repeating one.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       },
+       "all": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "memory_remember",
+     "description": "Remember something the person asked you to remember. One short sentence.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "text": {
+        "type": "string"
+       },
+       "kind": {
+        "type": "string",
+        "enum": [
+         "fact",
+         "preference",
+         "event",
+         "relation"
+        ]
+       }
+      },
+      "required": [
+       "text"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "memory_recall",
+     "description": "Search what you remember for the person.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "kb_search",
+     "description": "Search the family knowledge base (manuals, documents, notes).",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "web_search",
+     "description": "Search the web.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "web_fetch",
+     "description": "Read one web page by URL.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "url": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "url"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "home",
+     "description": "Read or switch a home device. tool is one of these device tools, arguments are its arguments (* = required):\n- light_on(device): light_on\n- light_off(device): light_off\n- light_status(device): light_status\n- fan_on(device): fan_on\n- fan_off(device): fan_off\n- fan_status(device): fan_status\n- socket_on(device): socket_on\n- socket_off(device): socket_off\n- socket_status(device): socket_status\n- sensor_read(device): sensor_read\n- home_overview(device): home_overview",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "tool": {
+        "type": "string",
+        "enum": [
+         "light_on",
+         "light_off",
+         "light_status",
+         "fan_on",
+         "fan_off",
+         "fan_status",
+         "socket_on",
+         "socket_off",
+         "socket_status",
+         "sensor_read",
+         "home_overview"
+        ]
+       },
+       "arguments": {
+        "type": "object"
+       }
+      },
+      "required": [
+       "tool"
+      ]
+     }
+    }
+   }
+  ],
+  "standard": [
+   {
+    "type": "function",
+    "function": {
+     "name": "reminder_create",
+     "description": "Set a reminder or a timer. Give exactly one time: in_minutes for \"in 20 minutes\", at for a local date and time, or rrule with dtstart for a repeating one. Times are the person's local time.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "text": {
+        "type": "string",
+        "description": "What to remind about, in the person's words."
+       },
+       "kind": {
+        "type": "string",
+        "enum": [
+         "reminder",
+         "timer"
+        ]
+       },
+       "in_minutes": {
+        "type": "number"
+       },
+       "at": {
+        "type": "string",
+        "description": "Local date and time, YYYY-MM-DDTHH:MM."
+       },
+       "rrule": {
+        "type": "string",
+        "description": "RFC 5545 rule, e.g. FREQ=WEEKLY;BYDAY=MO,WE"
+       },
+       "dtstart": {
+        "type": "string",
+        "description": "Local start of the repeat, YYYY-MM-DDTHH:MM."
+       },
+       "for_person": {
+        "type": "string",
+        "description": "Name of someone else, only if the reminder is for them."
+       }
+      },
+      "required": [
+       "text"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "reminder_list",
+     "description": "List the person's upcoming reminders and timers.",
+     "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": []
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "reminder_cancel",
+     "description": "Cancel a reminder found by its words. all=false skips only the next time of a repeating one.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       },
+       "all": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "memory_remember",
+     "description": "Remember something the person asked you to remember. One short sentence.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "text": {
+        "type": "string"
+       },
+       "kind": {
+        "type": "string",
+        "enum": [
+         "fact",
+         "preference",
+         "event",
+         "relation"
+        ]
+       }
+      },
+      "required": [
+       "text"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "memory_recall",
+     "description": "Search what you remember for the person.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "kb_search",
+     "description": "Search the family knowledge base (manuals, documents, notes).",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "web_search",
+     "description": "Search the web.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "web_fetch",
+     "description": "Read one web page by URL.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "url": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "url"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "home",
+     "description": "Read or switch a home device. tool is one of these device tools, arguments are its arguments (* = required):\n- light_on(device): light_on\n- light_off(device): light_off\n- light_status(device): light_status\n- fan_on(device): fan_on\n- fan_off(device): fan_off\n- fan_status(device): fan_status\n- socket_on(device): socket_on\n- socket_off(device): socket_off\n- socket_status(device): socket_status\n- sensor_read(device): sensor_read\n- home_overview(device): home_overview",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "tool": {
+        "type": "string",
+        "enum": [
+         "light_on",
+         "light_off",
+         "light_status",
+         "fan_on",
+         "fan_off",
+         "fan_status",
+         "socket_on",
+         "socket_off",
+         "socket_status",
+         "sensor_read",
+         "home_overview"
+        ]
+       },
+       "arguments": {
+        "type": "object"
+       }
+      },
+      "required": [
+       "tool"
+      ]
+     }
+    }
+   }
+  ],
+  "relaxed": [
+   {
+    "type": "function",
+    "function": {
+     "name": "reminder_create",
+     "description": "Set a reminder or a timer. Give exactly one time: in_minutes for \"in 20 minutes\", at for a local date and time, or rrule with dtstart for a repeating one. Times are the person's local time.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "text": {
+        "type": "string",
+        "description": "What to remind about, in the person's words."
+       },
+       "kind": {
+        "type": "string",
+        "enum": [
+         "reminder",
+         "timer"
+        ]
+       },
+       "in_minutes": {
+        "type": "number"
+       },
+       "at": {
+        "type": "string",
+        "description": "Local date and time, YYYY-MM-DDTHH:MM."
+       },
+       "rrule": {
+        "type": "string",
+        "description": "RFC 5545 rule, e.g. FREQ=WEEKLY;BYDAY=MO,WE"
+       },
+       "dtstart": {
+        "type": "string",
+        "description": "Local start of the repeat, YYYY-MM-DDTHH:MM."
+       },
+       "for_person": {
+        "type": "string",
+        "description": "Name of someone else, only if the reminder is for them."
+       }
+      },
+      "required": [
+       "text"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "reminder_list",
+     "description": "List the person's upcoming reminders and timers.",
+     "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": []
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "reminder_cancel",
+     "description": "Cancel a reminder found by its words. all=false skips only the next time of a repeating one.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       },
+       "all": {
+        "type": "boolean"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "memory_remember",
+     "description": "Remember something the person asked you to remember. One short sentence.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "text": {
+        "type": "string"
+       },
+       "kind": {
+        "type": "string",
+        "enum": [
+         "fact",
+         "preference",
+         "event",
+         "relation"
+        ]
+       }
+      },
+      "required": [
+       "text"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "memory_recall",
+     "description": "Search what you remember for the person.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "kb_search",
+     "description": "Search the family knowledge base (manuals, documents, notes).",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "web_search",
+     "description": "Search the web.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "query": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "query"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "web_fetch",
+     "description": "Read one web page by URL.",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "url": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "url"
+      ]
+     }
+    }
+   },
+   {
+    "type": "function",
+    "function": {
+     "name": "home",
+     "description": "Read or switch a home device. tool is one of these device tools, arguments are its arguments (* = required):\n- light_on(device): light_on\n- light_off(device): light_off\n- light_status(device): light_status\n- fan_on(device): fan_on\n- fan_off(device): fan_off\n- fan_status(device): fan_status\n- socket_on(device): socket_on\n- socket_off(device): socket_off\n- socket_status(device): socket_status\n- sensor_read(device): sensor_read\n- home_overview(device): home_overview",
+     "parameters": {
+      "type": "object",
+      "properties": {
+       "tool": {
+        "type": "string",
+        "enum": [
+         "light_on",
+         "light_off",
+         "light_status",
+         "fan_on",
+         "fan_off",
+         "fan_status",
+         "socket_on",
+         "socket_off",
+         "socket_status",
+         "sensor_read",
+         "home_overview"
+        ]
+       },
+       "arguments": {
+        "type": "object"
+       }
+      },
+      "required": [
+       "tool"
+      ]
+     }
+    }
+   }
+  ]
+ },
+ "rows": [
+  {
+   "text": "set a timer for 10 minutes",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "timer_set",
+   "tier0": "timer_set",
+   "work_rule": false
+  },
+  {
+   "text": "timer 5 min",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "timer_set",
+   "tier0": "timer_set",
+   "work_rule": false
+  },
+  {
+   "text": "start a timer for one hour",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "timer_set",
+   "tier0": "timer_set",
+   "work_rule": false
+  },
+  {
+   "text": "timer for 90 seconds",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "timer_set",
+   "tier0": "timer_set",
+   "work_rule": false
+  },
+  {
+   "text": "set a timer for 20 minutes",
+   "lang": "en",
+   "who": "kid",
+   "tier": 0,
+   "intent": "timer_set",
+   "tier0": "timer_set",
+   "work_rule": false
+  },
+  {
+   "text": "timer two minutes",
+   "lang": "en",
+   "who": "kid",
+   "tier": 0,
+   "intent": "timer_set",
+   "tier0": "timer_set",
+   "work_rule": false
+  },
+  {
+   "text": "how much time is left",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "timer_list",
+   "tier0": "timer_list",
+   "work_rule": false
+  },
+  {
+   "text": "what timers are running",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "timer_list",
+   "tier0": "timer_list",
+   "work_rule": false
+  },
+  {
+   "text": "show my timers",
+   "lang": "en",
+   "who": "kid",
+   "tier": 0,
+   "intent": "timer_list",
+   "tier0": "timer_list",
+   "work_rule": false
+  },
+  {
+   "text": "cancel the timer",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "timer_cancel",
+   "tier0": "timer_cancel",
+   "work_rule": false
+  },
+  {
+   "text": "stop the timer",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "timer_cancel",
+   "tier0": "timer_cancel",
+   "work_rule": false
+  },
+  {
+   "text": "delete my timer",
+   "lang": "en",
+   "who": "kid",
+   "tier": 0,
+   "intent": "timer_cancel",
+   "tier0": "timer_cancel",
+   "work_rule": false
+  },
+  {
+   "text": "what are my reminders",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "reminder_list",
+   "tier0": "reminder_list",
+   "work_rule": false
+  },
+  {
+   "text": "list my reminders",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "reminder_list",
+   "tier0": "reminder_list",
+   "work_rule": false
+  },
+  {
+   "text": "show my reminders",
+   "lang": "en",
+   "who": "kid",
+   "tier": 0,
+   "intent": "reminder_list",
+   "tier0": "reminder_list",
+   "work_rule": false
+  },
+  {
+   "text": "snooze",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "snooze",
+   "tier0": "snooze",
+   "work_rule": false
+  },
+  {
+   "text": "snooze 10 minutes",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "snooze",
+   "tier0": "snooze",
+   "work_rule": false
+  },
+  {
+   "text": "later",
+   "lang": "en",
+   "who": "kid",
+   "tier": 0,
+   "intent": "snooze",
+   "tier0": "snooze",
+   "work_rule": false
+  },
+  {
+   "text": "done",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "done",
+   "tier0": "done",
+   "work_rule": false
+  },
+  {
+   "text": "i did it",
+   "lang": "en",
+   "who": "kid",
+   "tier": 0,
+   "intent": "done",
+   "tier0": "done",
+   "work_rule": false
+  },
+  {
+   "text": "what time is it",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "time",
+   "tier0": "time",
+   "work_rule": false
+  },
+  {
+   "text": "what's the time",
+   "lang": "en",
+   "who": "kid",
+   "tier": 0,
+   "intent": "time",
+   "tier0": "time",
+   "work_rule": false
+  },
+  {
+   "text": "what's the date",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "date",
+   "tier0": "date",
+   "work_rule": false
+  },
+  {
+   "text": "what day is today",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "date",
+   "tier0": "date",
+   "work_rule": false
+  },
+  {
+   "text": "10 km in miles",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "convert",
+   "tier0": "convert",
+   "work_rule": false
+  },
+  {
+   "text": "5 kg to pounds",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "convert",
+   "tier0": "convert",
+   "work_rule": false
+  },
+  {
+   "text": "180 cm in inches",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "convert",
+   "tier0": "convert",
+   "work_rule": false
+  },
+  {
+   "text": "30 c in fahrenheit",
+   "lang": "en",
+   "who": "kid",
+   "tier": 0,
+   "intent": "convert",
+   "tier0": "convert",
+   "work_rule": false
+  },
+  {
+   "text": "status",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "status",
+   "tier0": "status",
+   "work_rule": false
+  },
+  {
+   "text": "how's it going",
+   "lang": "en",
+   "who": "adult",
+   "tier": 0,
+   "intent": "status",
+   "tier0": "status",
+   "work_rule": false
+  },
+  {
+   "text": "Stell einen Timer auf 10 Minuten",
+   "lang": "de",
+   "who": "adult",
+   "tier": 0,
+   "intent": "timer_set",
+   "tier0": "timer_set",
+   "work_rule": false
+  },
+  {
+   "text": "Timer für 5 Minuten",
+   "lang": "de",
+   "who": "adult",
+   "tier": 0,
+   "intent": "timer_set",
+   "tier0": "timer_set",
+   "work_rule": false
+  },
+  {
+   "text": "Timer zwei Stunden",
+   "lang": "de",
+   "who": "adult",
+   "tier": 0,
+   "intent": "timer_set",
+   "tier0": "timer_set",
+   "work_rule": false
+  },
+  {
+   "text": "Timer 15 Minuten",
+   "lang": "de",
+   "who": "kid",
+   "tier": 0,
+   "intent": "timer_set",
+   "tier0": "timer_set",
+   "work_rule": false
+  },
+  {
+   "text": "Stell einen Timer für drei Minuten",
+   "lang": "de",
+   "who": "kid",
+   "tier": 0,
+   "intent": "timer_set",
+   "tier0": "timer_set",
+   "work_rule": false
+  },
+  {
+   "text": "Wie viel Zeit ist noch übrig",
+   "lang": "de",
+   "who": "adult",
+   "tier": 0,
+   "intent": "timer_list",
+   "tier0": "timer_list",
+   "work_rule": false
+  },
+  {
+   "text": "Welche Timer laufen",
+   "lang": "de",
+   "who": "adult",
+   "tier": 0,
+   "intent": "timer_list",
+   "tier0": "timer_list",
+   "work_rule": false
+  },
+  {
+   "text": "Zeig meine Timer",
+   "lang": "de",
+   "who": "kid",
+   "tier": 0,
+   "intent": "timer_list",
+   "tier0": "timer_list",
+   "work_rule": false
+  },
+  {
+   "text": "Lösch den Timer",
+   "lang": "de",
+   "who": "adult",
+   "tier": 0,
+   "intent": "timer_cancel",
+   "tier0": "timer_cancel",
+   "work_rule": false
+  },
+  {
+   "text": "Timer abbrechen",
+   "lang": "de",
+   "who": "adult",
+   "tier": 0,
+   "intent": "timer_cancel",
+   "tier0": "timer_cancel",
+   "work_rule": false
+  },
+  {
+   "text": "Timer stoppen",
+   "lang": "de",
+   "who": "kid",
+   "tier": 0,
+   "intent": "timer_cancel",
+   "tier0": "timer_cancel",
+   "work_rule": false
+  },
+  {
+   "text": "Meine Erinnerungen",
+   "lang": "de",
+   "who": "adult",
+   "tier": 0,
+   "intent": "reminder_list",
+   "tier0": "reminder_list",
+   "work_rule": false
+  },
+  {
+   "text": "Welche Erinnerungen habe ich",
+   "lang": "de",
+   "who": "adult",
+   "tier": 0,
+   "intent": "reminder_list",
+   "tier0": "reminder_list",
+   "work_rule": false
+  },
+  {
+   "text": "Erinnerungen anzeigen",
+   "lang": "de",
+   "who": "kid",
+   "tier": 0,
+   "intent": "reminder_list",
+   "tier0": "reminder_list",
+   "work_rule": false
+  },
+  {
+   "text": "Später",
+   "lang": "de",
+   "who": "adult",
+   "tier": 0,
+   "intent": "snooze",
+   "tier0": "snooze",
+   "work_rule": false
+  },
+  {
+   "text": "Schlummern",
+   "lang": "de",
+   "who": "adult",
+   "tier": 0,
+   "intent": "snooze",
+   "tier0": "snooze",
+   "work_rule": false
+  },
+  {
+   "text": "Erinnere mich später",
+   "lang": "de",
+   "who": "kid",
+   "tier": 0,
+   "intent": "snooze",
+   "tier0": "snooze",
+   "work_rule": false
+  },
+  {
+   "text": "Erledigt",
+   "lang": "de",
+   "who": "adult",
+   "tier": 0,
+   "intent": "done",
+   "tier0": "done",
+   "work_rule": false
+  },
+  {
+   "text": "Fertig",
+   "lang": "de",
+   "who": "kid",
+   "tier": 0,
+   "intent": "done",
+   "tier0": "done",
+   "work_rule": false
+  },
+  {
+   "text": "Wie spät ist es",
+   "lang": "de",
+   "who": "adult",
+   "tier": 0,
+   "intent": "time",
+   "tier0": "time",
+   "work_rule": false
+  },
+  {
+   "text": "Wie viel Uhr ist es",
+   "lang": "de",
+   "who": "kid",
+   "tier": 0,
+   "intent": "time",
+   "tier0": "time",
+   "work_rule": false
+  },
+  {
+   "text": "Welches Datum ist heute",
+   "lang": "de",
+   "who": "adult",
+   "tier": 0,
+   "intent": "date",
+   "tier0": "date",
+   "work_rule": false
+  },
+  {
+   "text": "Der Wievielte ist heute",
+   "lang": "de",
+   "who": "adult",
+   "tier": 0,
+   "intent": "date",
+   "tier0": "date",
+   "work_rule": false
+  },
+  {
+   "text": "10 km in Meilen",
+   "lang": "de",
+   "who": "adult",
+   "tier": 0,
+   "intent": "convert",
+   "tier0": "convert",
+   "work_rule": false
+  },
+  {
+   "text": "3 Liter in Gallonen",
+   "lang": "de",
+   "who": "adult",
+   "tier": 0,
+   "intent": "convert",
+   "tier0": "convert",
+   "work_rule": false
+  },
+  {
+   "text": "Wie läuft es",
+   "lang": "de",
+   "who": "adult",
+   "tier": 0,
+   "intent": "status",
+   "tier0": "status",
+   "work_rule": false
+  },
+  {
+   "text": "remind me to call the plumber tomorrow at 9",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "reminder_create",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "remind me in 20 minutes to take the cake out",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "reminder_create",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "every weekday at 7:30 remind me to take the vitamins",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "reminder_create",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "remind me on Friday at 6 pm to water the plants",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "reminder_create",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "remind me at 9 and add milk to the shopping list",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "reminder_create",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "set a timer for 10 minutes and remind me to call grandma",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "reminder_create",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "remind me to feed the cat at 5",
+   "lang": "en",
+   "who": "kid",
+   "tier": 1,
+   "tool": "reminder_create",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "remind me to pack my school bag tonight at 8",
+   "lang": "en",
+   "who": "kid",
+   "tier": 1,
+   "tool": "reminder_create",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "remind me in 30 minutes to practice piano",
+   "lang": "en",
+   "who": "kid",
+   "tier": 1,
+   "tool": "reminder_create",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "cancel the plumber reminder",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "reminder_cancel",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "delete the reminder about the vitamins",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "reminder_cancel",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "cancel my piano reminder",
+   "lang": "en",
+   "who": "kid",
+   "tier": 1,
+   "tool": "reminder_cancel",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "remember that the piano teacher moved to Tuesdays",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "memory_remember",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "remember that my car is parked on level 3",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "memory_remember",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "please remember Sam does not eat nuts",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "memory_remember",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "remember that my favourite colour is green",
+   "lang": "en",
+   "who": "kid",
+   "tier": 1,
+   "tool": "memory_remember",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "what did I tell you about the piano teacher",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "memory_recall",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "where did I park the car",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "memory_recall",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "what is my favourite colour again",
+   "lang": "en",
+   "who": "kid",
+   "tier": 1,
+   "tool": "memory_recall",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "what does the dishwasher manual say about error E15",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "kb_search",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "look up the wifi password in our family notes",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "kb_search",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "how do I descale the coffee machine according to the manual",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "kb_search",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "search the web for the opening hours of the city library",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "web_search",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "what is the weather forecast for tomorrow",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "web_search",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "who won the football match last night",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "web_search",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "search for facts about volcanoes",
+   "lang": "en",
+   "who": "kid",
+   "tier": 1,
+   "tool": "web_search",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "look up how tall a giraffe is",
+   "lang": "en",
+   "who": "kid",
+   "tier": 1,
+   "tool": "web_search",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "read this page for me https://example.org/news/today",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "web_fetch",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "turn off the kitchen light",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "home",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "is the living room light on",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "home",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "switch off the fan",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "home",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "what is the temperature in the bedroom",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "home",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "turn off the light in my room",
+   "lang": "en",
+   "who": "kid",
+   "tier": 1,
+   "tool": "home",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "tell me a joke",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": null,
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "how do you say thank you in French",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": null,
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "what rhymes with orange",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": null,
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "give me a synonym for happy",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": null,
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "tell me a funny story about a dog",
+   "lang": "en",
+   "who": "kid",
+   "tier": 1,
+   "tool": null,
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "what is seven times eight",
+   "lang": "en",
+   "who": "kid",
+   "tier": 1,
+   "tool": null,
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "build a rocket in minecraft with me",
+   "lang": "en",
+   "who": "kid",
+   "tier": 1,
+   "tool": null,
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "fix my lego castle",
+   "lang": "en",
+   "who": "kid",
+   "tier": 1,
+   "tool": null,
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Erinnere mich in 20 Minuten an den Kuchen",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": "reminder_create",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Erinnere mich morgen um 9 an den Klempner",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": "reminder_create",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Erinnere mich jeden Montag um 18 Uhr an den Müll",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": "reminder_create",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Erinnere mich am Freitag um 17 Uhr, die Pflanzen zu gießen",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": "reminder_create",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Erinnere mich um 16 Uhr an die Hausaufgaben",
+   "lang": "de",
+   "who": "kid",
+   "tier": 1,
+   "tool": "reminder_create",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Erinnere mich in einer halben Stunde ans Klavierüben",
+   "lang": "de",
+   "who": "kid",
+   "tier": 1,
+   "tool": "reminder_create",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Lösch die Erinnerung an den Klempner",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": "reminder_cancel",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Lösch meine Erinnerung an die Hausaufgaben",
+   "lang": "de",
+   "who": "kid",
+   "tier": 1,
+   "tool": "reminder_cancel",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Merk dir, dass der Zahnarzttermin am Dienstag ist",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": "memory_remember",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Merk dir, dass Sam keine Nüsse isst",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": "memory_remember",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Merk dir, dass mein Lieblingstier der Fuchs ist",
+   "lang": "de",
+   "who": "kid",
+   "tier": 1,
+   "tool": "memory_remember",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Was habe ich dir über den Zahnarzt gesagt",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": "memory_recall",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Was ist mein Lieblingstier",
+   "lang": "de",
+   "who": "kid",
+   "tier": 1,
+   "tool": "memory_recall",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Was steht in der Anleitung der Waschmaschine zu Fehler F21",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": "kb_search",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Such in unseren Familiennotizen nach dem WLAN-Passwort",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": "kb_search",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Such im Internet nach den Öffnungszeiten der Bibliothek",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": "web_search",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Wie wird das Wetter morgen in Berlin",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": "web_search",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Such nach Fakten über Pinguine",
+   "lang": "de",
+   "who": "kid",
+   "tier": 1,
+   "tool": "web_search",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Mach das Licht in der Küche aus",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": "home",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Ist das Licht im Wohnzimmer an",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": "home",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Schalte den Ventilator aus",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": "home",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Mach das Licht in meinem Zimmer aus",
+   "lang": "de",
+   "who": "kid",
+   "tier": 1,
+   "tool": "home",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Erzähl mir einen Witz",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": null,
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Was heißt Danke auf Spanisch",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": null,
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Erzähl mir eine Geschichte über einen Drachen",
+   "lang": "de",
+   "who": "kid",
+   "tier": 1,
+   "tool": null,
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Was ist neun mal sechs",
+   "lang": "de",
+   "who": "kid",
+   "tier": 1,
+   "tool": null,
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Bau mit mir ein Baumhaus in Minecraft",
+   "lang": "de",
+   "who": "kid",
+   "tier": 1,
+   "tool": null,
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "build the release branch and deploy it",
+   "lang": "en",
+   "who": "adult",
+   "tier": 2,
+   "tool": "handoff_to_session",
+   "rule": "work",
+   "tier0": null,
+   "work_rule": true
+  },
+  {
+   "text": "refactor the scheduler module please",
+   "lang": "en",
+   "who": "adult",
+   "tier": 2,
+   "tool": "handoff_to_session",
+   "rule": "work",
+   "tier0": null,
+   "work_rule": true
+  },
+  {
+   "text": "fix the login bug in the app",
+   "lang": "en",
+   "who": "adult",
+   "tier": 2,
+   "tool": "handoff_to_session",
+   "rule": "work",
+   "tier0": null,
+   "work_rule": true
+  },
+  {
+   "text": "write a report on our electricity use this year",
+   "lang": "en",
+   "who": "adult",
+   "tier": 2,
+   "tool": "handoff_to_session",
+   "rule": "work",
+   "tier0": null,
+   "work_rule": true
+  },
+  {
+   "text": "research heat pumps for our house",
+   "lang": "en",
+   "who": "adult",
+   "tier": 2,
+   "tool": "handoff_to_session",
+   "rule": "work",
+   "tier0": null,
+   "work_rule": true
+  },
+  {
+   "text": "compare three backup tools for me and write it up",
+   "lang": "en",
+   "who": "adult",
+   "tier": 2,
+   "tool": "handoff_to_session",
+   "rule": "model",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "go through my open pull requests and summarise what each one needs",
+   "lang": "en",
+   "who": "adult",
+   "tier": 2,
+   "tool": "handoff_to_session",
+   "rule": "model",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "plan a two week road trip through Norway with costs, routes and bookings",
+   "lang": "en",
+   "who": "adult",
+   "tier": 2,
+   "tool": "handoff_to_session",
+   "rule": "model",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "baue das Projekt und deploye es",
+   "lang": "de",
+   "who": "adult",
+   "tier": 2,
+   "tool": "handoff_to_session",
+   "rule": "work",
+   "tier0": null,
+   "work_rule": true
+  },
+  {
+   "text": "repariere den Fehler beim Login",
+   "lang": "de",
+   "who": "adult",
+   "tier": 2,
+   "tool": "handoff_to_session",
+   "rule": "work",
+   "tier0": null,
+   "work_rule": true
+  },
+  {
+   "text": "schreib einen Bericht über unsere Stromkosten",
+   "lang": "de",
+   "who": "adult",
+   "tier": 2,
+   "tool": "handoff_to_session",
+   "rule": "work",
+   "tier0": null,
+   "work_rule": true
+  },
+  {
+   "text": "recherchiere Wärmepumpen für unser Haus",
+   "lang": "de",
+   "who": "adult",
+   "tier": 2,
+   "tool": "handoff_to_session",
+   "rule": "work",
+   "tier0": null,
+   "work_rule": true
+  },
+  {
+   "text": "Vergleiche drei Backup-Programme und schreib eine Zusammenfassung",
+   "lang": "de",
+   "who": "adult",
+   "tier": 2,
+   "tool": "handoff_to_session",
+   "rule": "model",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Geh meine offenen Pull Requests durch und fass zusammen, was jeder braucht",
+   "lang": "de",
+   "who": "adult",
+   "tier": 2,
+   "tool": "handoff_to_session",
+   "rule": "model",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "remind me to renew the passport on March 3 at 10",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "reminder_create",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "in two hours remind me to check the oven",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "reminder_create",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "find the phone number of the nearest pharmacy",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "web_search",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "remember that the boiler service is due in May",
+   "lang": "en",
+   "who": "adult",
+   "tier": 1,
+   "tool": "memory_remember",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "what do the board game rules in our notes say about rolling doubles",
+   "lang": "en",
+   "who": "kid",
+   "tier": 1,
+   "tool": "kb_search",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Erinnere mich übermorgen um 8 an den Arzttermin",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": "reminder_create",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Such im Netz, wann der nächste Feiertag ist",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": "web_search",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Ist der Ventilator an",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": "home",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Wie warm ist es im Schlafzimmer",
+   "lang": "de",
+   "who": "adult",
+   "tier": 1,
+   "tool": "home",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Merk dir, dass ich am Samstag Fußball habe",
+   "lang": "de",
+   "who": "kid",
+   "tier": 1,
+   "tool": "memory_remember",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Timer 10 Minuten",
+   "lang": "de",
+   "who": "kid",
+   "tier": 0,
+   "intent": "timer_set",
+   "tier0": "timer_set",
+   "work_rule": false
+  },
+  {
+   "text": "5 km in Meilen",
+   "lang": "de",
+   "who": "kid",
+   "tier": 0,
+   "intent": "convert",
+   "tier0": "convert",
+   "work_rule": false
+  },
+  {
+   "text": "what day is it",
+   "lang": "en",
+   "who": "kid",
+   "tier": 0,
+   "intent": "date",
+   "tier0": "date",
+   "work_rule": false
+  },
+  {
+   "text": "set up a home server with backups and monitoring and document it",
+   "lang": "en",
+   "who": "adult",
+   "tier": 2,
+   "tool": "handoff_to_session",
+   "rule": "model",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "Plan eine Woche Urlaub in Italien mit Hotels, Zügen und Kosten",
+   "lang": "de",
+   "who": "adult",
+   "tier": 2,
+   "tool": "handoff_to_session",
+   "rule": "model",
+   "tier0": null,
+   "work_rule": false
+  },
+  {
+   "text": "implementiere die neue Suche",
+   "lang": "de",
+   "who": "adult",
+   "tier": 2,
+   "tool": "handoff_to_session",
+   "rule": "work",
+   "tier0": null,
+   "work_rule": true
+  }
+ ]
+}
