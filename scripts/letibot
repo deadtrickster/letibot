@@ -206,6 +206,9 @@ pid_argv() { # pid_argv PID
     ps -ww -o args= -p "$1" 2>/dev/null | tr ' ' '\n'
     return 0
   fi
+  # Same redirection order as the first-start log read: a pid that exits between the liveness
+  # check and this call printed `No such file or directory` before `2>` could cover the `<`.
+  [ -r "/proc/$1/cmdline" ] || return 1
   tr '\0' '\n' <"/proc/$1/cmdline" 2>/dev/null
 }
 # The socket a daemon ITSELF was started on, read off its argv. `$SOCKET` is what a head talks to,
@@ -4114,7 +4117,9 @@ if ! live; then
   rundir
   scope_ask_here
   # Where this start's lines begin, so a refusal is read from them and not from the last daemon's.
-  LOG_FROM=$(($(wc -c <"$LOG" 2>/dev/null || echo 0) + 1))
+  # Not `wc -c <"$LOG" 2>/dev/null`: bash applies redirections left to right, so on a folder's first
+  # start the `<` of the log that does not exist yet printed its error before the `2>` could cover.
+  LOG_FROM=$(($(log_at "$LOG") + 1))
   detach letibot-harnessd "${NOGPU[@]}" "$BIN/harnessd" --dialect "$DIALECT" ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"} ${ENDPOINT_ARGS[@]+"${ENDPOINT_ARGS[@]}"} \
     ${VOCAB_ARGS[@]+"${VOCAB_ARGS[@]}"} --workspace "$WORKSPACE" --store "$STORE" --socket "$SOCKET" \
     --role "$ROLE" ${ADJ:+--adjudicator "$ADJ"} ${MODE:+--mode "$MODE"} \

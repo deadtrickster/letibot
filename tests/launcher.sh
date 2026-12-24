@@ -917,6 +917,10 @@ STUB
   refuse "  ...nor asked to pick a provider in the shell" "$bare_out" "1\\) deepseek"
   refuse "  ...nor for a missing model home" "$bare_out" "no endpoint for this run"
   expect "  ...and the head runs" "$bare_out" "THE HEAD RAN"
+  # The first start in a folder has no daemon log yet. Reading its size must not print a shell
+  # error above the banner (US-53: `wc -c <"$LOG" 2>/dev/null` - the `2>` never covers the `<`).
+  refuse "  ...and a first start prints no shell error for the log that is not there yet" \
+    "$bare_out" 'No such file or directory'
   bare_key="$(printf '%s' "$(cd "$T/bare" && pwd -P)" | key12)"
   kill "$(sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
     "$T/run/letibot/$bare_key.json" 2> /dev/null | head -1)" 2> /dev/null || true
