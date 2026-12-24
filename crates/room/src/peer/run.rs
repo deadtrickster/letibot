@@ -85,6 +85,9 @@ pub struct PeerConfig {
     /// How the beacon socket is made - [`Sockets::real`] on every box, a test's own for an outage.
     pub sockets: Sockets,
     pub tick: Tick,
+    /// Ack each filed `Message`, and hold a line for a box until it is acked. Off only for a
+    /// test's stand-in for an older box.
+    pub acks: bool,
 }
 
 impl PeerConfig {
@@ -102,7 +105,14 @@ impl PeerConfig {
             beacon: Cadence::default(),
             sockets: Sockets::real(),
             tick: Tick::default(),
+            acks: true,
         }
+    }
+
+    /// A box as an older build runs it: no acks either way.
+    pub fn without_acks(mut self) -> PeerConfig {
+        self.acks = false;
+        self
     }
 
     pub fn with_port(mut self, port: u16) -> PeerConfig {
@@ -164,11 +174,14 @@ type Sender = Arc<Mutex<TcpStream>>;
 struct Live {
     generation: u64,
     preferred: bool,
+    /// The far side's handshake said it acks each `Message`.
+    acks: bool,
     stream: Sender,
 }
 
 struct Inner {
     host: String,
+    acks: bool,
     cookie: Cookie,
     port: u16,
     tick: Tick,
@@ -391,7 +404,7 @@ impl Inner {
     /// resolved by `preferred`: both boxes keep the connection the smaller name dialled.
     #[cfg(test)]
     fn linked(&self, host: &str, addr: SocketAddr, stream: TcpStream) -> u64 {
-        self.linked_by(host, addr, stream, true)
+        self.linked_by(host, addr, stream, true, true)
             .expect("a preferred link is never refused")
     }
 
@@ -401,6 +414,7 @@ impl Inner {
         addr: SocketAddr,
         stream: TcpStream,
         preferred: bool,
+        acks: bool,
     ) -> Option<u64> {
         {
             let links = self.links.lock().expect("the links lock");
@@ -420,6 +434,7 @@ impl Inner {
             Live {
                 generation,
                 preferred,
+                acks,
                 stream: Arc::new(Mutex::new(stream)),
             },
         );
@@ -428,12 +443,24 @@ impl Inner {
         // dial at once, and a reconnect is the same race) leaves the old reader blocked on a
         // socket nobody closes. Its two clones and its thread stayed for the life of the
         // coordinator - 53 rounds of `EMFILE, left the link unread` in the Mac's log.
+        let previous_live = previous.is_some();
         if let Some(previous) = previous
             && let Ok(old) = previous.stream.lock()
         {
             let _ = old.shutdown(std::net::Shutdown::Both);
         }
-        let event = self.mesh.lock().expect("the mesh lock").up(host, addr, now);
+        // A replaced link is a new socket too: what was written on the old one may not have been
+        // read, so it is announced like a first link and the room ships what is still owed.
+        let event = self
+            .mesh
+            .lock()
+            .expect("the mesh lock")
+            .up(host, addr, now)
+            .or_else(|| {
+                previous_live.then(|| PeerEvent::Up {
+                    host: host.to_string(),
+                })
+            });
         // The seats go out on every new link, before the `Up` is announced: a box that has just
         // heard of this one should be able to introduce the seats in the same breath.
         let seats = self.seats.lock().expect("the seats lock").clone();
@@ -551,6 +578,7 @@ impl Peer {
         let peer = Peer {
             inner: Arc::new(Inner {
                 host: cfg.host,
+                acks: cfg.acks,
                 cookie: cfg.cookie,
                 port,
                 tick: cfg.tick,
@@ -694,6 +722,19 @@ impl Peer {
 
     pub fn alive(&self, host: &str) -> bool {
         self.inner.mesh.lock().expect("the mesh lock").alive(host)
+    }
+
+    /// Do this box and `host`'s live link both ack messages? Without it a line counts as delivered
+    /// once written, as an older box expects.
+    pub fn acks(&self, host: &str) -> bool {
+        self.inner.acks
+            && self
+                .inner
+                .links
+                .lock()
+                .expect("the links lock")
+                .get(host)
+                .is_some_and(|l| l.acks)
     }
 
     /// Has `host` said what its seats are - the announcement its coordinator makes as it comes up?
@@ -1234,13 +1275,13 @@ fn run_link(inner: &Arc<Inner>, stream: TcpStream, how: Dialed) -> std::io::Resu
     // A live link has no read bound: two boxes with nothing to say to each other are the normal
     // state, and the tick's window is what calls one away.
     stream.set_read_timeout(None)?;
-    let Some((far, addr)) = up else {
+    let Some((far, addr, acks)) = up else {
         return Ok(());
     };
     // The connection the smaller name dialled wins when both dialled an away box at once: both
     // ends know the rule from the two names and the same connection, so both keep it.
     let preferred = announce::dials(&inner.host, &far) == by_us;
-    let Some(generation) = inner.linked_by(&far, addr, stream, preferred) else {
+    let Some(generation) = inner.linked_by(&far, addr, stream, preferred, acks) else {
         return Ok(());
     };
     let why = read_loop(inner, &mut reader, &far);
@@ -1292,9 +1333,10 @@ fn answer_handshake(
     inner: &Arc<Inner>,
     reader: &mut BufReader<TcpStream>,
     writer: &mut TcpStream,
-) -> std::io::Result<Option<(String, SocketAddr)>> {
-    let mut state = Answerer::new(&inner.host, inner.port, nonce()?);
+) -> std::io::Result<Option<(String, SocketAddr, bool)>> {
+    let mut state = Answerer::new(&inner.host, inner.port, nonce()?).acking(inner.acks);
     let mut claimed: Option<(String, u16)> = None;
+    let mut acks = false;
     let mut theirs: Option<u16> = None;
     loop {
         let frame = match read_handshake_frame(reader) {
@@ -1312,8 +1354,15 @@ fn answer_handshake(
                 return Ok(None);
             }
         };
-        if let PeerFrame::Hello { host, port, .. } = &frame {
+        if let PeerFrame::Hello {
+            host,
+            port,
+            acks: theirs_ack,
+            ..
+        } = &frame
+        {
             claimed = Some((host.clone(), *port));
+            acks = *theirs_ack;
         }
         theirs = frame_proto(&frame).or(theirs);
         let step = state.on(&frame, &inner.cookie);
@@ -1333,7 +1382,7 @@ fn answer_handshake(
                     return Err(std::io::Error::other("a link came up with no name for it"));
                 };
                 let addr = SocketAddr::new(from.ip(), port);
-                return Ok(Some((host, addr)));
+                return Ok(Some((host, addr, acks)));
             }
         }
     }
@@ -1357,8 +1406,9 @@ fn dial_handshake(
     writer: &mut TcpStream,
     addr: SocketAddr,
     host: Option<String>,
-) -> std::io::Result<Option<(String, SocketAddr)>> {
-    let mut state = Dialer::new(&inner.host, inner.port, nonce()?);
+) -> std::io::Result<Option<(String, SocketAddr, bool)>> {
+    let mut state = Dialer::new(&inner.host, inner.port, nonce()?).acking(inner.acks);
+    let mut acks = false;
     write_frame(writer, &state.hello())?;
     // The key the announce loop checks is the beacon's host, so a beacon's dial keys by that and a
     // peer an operator named keys by its address.
@@ -1376,6 +1426,9 @@ fn dial_handshake(
             }
         };
         theirs = frame_proto(&frame).or(theirs);
+        if let PeerFrame::Ready { acks: a, .. } = &frame {
+            acks = *a;
+        }
         let step = state.on(&frame, &inner.cookie);
         if let Some(say) = &step.say {
             write_frame(writer, say)?;
@@ -1386,7 +1439,7 @@ fn dial_handshake(
                 inner.refused_link(&key, theirs, &why);
                 return Ok(None);
             }
-            Outcome::Up { host, .. } => return Ok(Some((host, addr))),
+            Outcome::Up { host, .. } => return Ok(Some((host, addr, acks))),
         }
     }
 }
@@ -1424,7 +1477,17 @@ fn read_loop(inner: &Arc<Inner>, reader: &mut BufReader<TcpStream>, far: &str) -
                 }
             }
             PeerFrame::Message { message } => {
-                inner.announce_event(PeerEvent::Message(Box::new(message)));
+                inner.announce_event(PeerEvent::Message {
+                    host: far.to_string(),
+                    message: Box::new(message),
+                });
+            }
+            PeerFrame::Ack { author, seq } => {
+                inner.announce_event(PeerEvent::Acked {
+                    host: far.to_string(),
+                    author,
+                    seq,
+                });
             }
             PeerFrame::Blob {
                 id,

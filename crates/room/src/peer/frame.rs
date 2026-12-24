@@ -38,6 +38,9 @@ pub enum PeerFrame {
         host: String,
         port: u16,
         nonce: String,
+        /// This box answers each `Message` with an `Ack`. Absent from an older box, which does not.
+        #[serde(default)]
+        acks: bool,
     },
     /// The answerer's: its own nonce, and its proof of the dialer's.
     Challenge {
@@ -50,7 +53,14 @@ pub enum PeerFrame {
     /// The dialer's proof of the answerer's nonce - the second half of the handshake.
     Proved { proof: String },
     /// The answerer's word that the link is up, and its own facts.
-    Ready { proto: u16, host: String, port: u16 },
+    Ready {
+        proto: u16,
+        host: String,
+        port: u16,
+        /// As in `Hello`: this box acks each `Message` it files.
+        #[serde(default)]
+        acks: bool,
+    },
     /// The link is not made, by name: a wrong cookie, or a protocol neither side can read.
     Refused { why: String },
     /// The one-direction tick: a box pokes the far side, and a link that stops hearing anything is
@@ -85,6 +95,9 @@ pub enum PeerFrame {
     /// A pin or a reaction on a line both boxes hold. A box that does not know the word skips the
     /// line, and then it simply shows no marks from this one.
     Mark { mark: MarkRow },
+    /// The `Message` with this author and `seq` was filed here, so the sender may stop holding it.
+    /// Sent only to a box whose handshake said `acks`.
+    Ack { author: String, seq: u64 },
     /// An orderly goodbye, so the far side reads a down link as a decision rather than a fault.
     Bye { why: String },
 }
@@ -145,6 +158,7 @@ impl PeerFrame {
             PeerFrame::Broadcast { .. } => "broadcast",
             PeerFrame::Consents { .. } => "consents",
             PeerFrame::Mark { .. } => "mark",
+            PeerFrame::Ack { .. } => "ack",
             PeerFrame::Bye { .. } => "bye",
         }
     }
@@ -204,6 +218,7 @@ mod tests {
                 host: "lab2x1".to_string(),
                 port: 47100,
                 nonce: "ab".repeat(16),
+                acks: true,
             },
             PeerFrame::Challenge {
                 proto: PEER_PROTOCOL,
@@ -219,6 +234,7 @@ mod tests {
                 proto: PEER_PROTOCOL,
                 host: "mac".to_string(),
                 port: 47101,
+                acks: true,
             },
             PeerFrame::Refused {
                 why: "no cookie".to_string(),
@@ -258,6 +274,10 @@ mod tests {
                     on: true,
                     ms: 9,
                 },
+            },
+            PeerFrame::Ack {
+                author: "lab2x1/s-1792".to_string(),
+                seq: 7,
             },
             PeerFrame::Bye {
                 why: "stopping".to_string(),

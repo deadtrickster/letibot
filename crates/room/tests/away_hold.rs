@@ -201,6 +201,11 @@ impl FakeBox {
             if let Some(at) = self.buffered.find('\n') {
                 let line: String = self.buffered.drain(..=at).collect();
                 if let Some(PeerFrame::Message { message }) = PeerFrame::of(line.trim_end()) {
+                    // A box of this build acks what it reads, so the sender stops holding it.
+                    self.say(&PeerFrame::Ack {
+                        author: message.author.clone(),
+                        seq: message.seq,
+                    });
                     return Some(message);
                 }
                 continue;
@@ -252,11 +257,9 @@ fn a_line_to_a_seat_of_a_box_that_is_not_answering_is_held_and_shipped_when_it_r
         line.author, "lab1/s-a1",
         "the author is the id it was sent from"
     );
-    assert!(
-        a.server.held_away().is_empty(),
-        "what crossed is still queued: {:?}",
-        a.server.held_away()
-    );
+    wait_until("the acked line to leave the queue", || {
+        a.server.held_away().is_empty()
+    });
 }
 
 /// A box that IS answering gives the other answer: what it did not announce is nobody, refused by

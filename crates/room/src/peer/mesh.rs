@@ -60,8 +60,17 @@ pub enum PeerEvent {
         host: String,
         seats: Vec<SeatProfile>,
     },
-    /// A chat message for a seat on this box.
-    Message(Box<crate::chat::Message>),
+    /// A chat message for a seat on this box, from `host`.
+    Message {
+        host: String,
+        message: Box<crate::chat::Message>,
+    },
+    /// `host` filed the line this box shipped as `author`'s `seq`.
+    Acked {
+        host: String,
+        author: String,
+        seq: u64,
+    },
     /// A chat message for the ROOM both boxes hold: an announcement, which addresses no seat and so
     /// crosses as itself rather than as one line per seat here.
     Broadcast(Box<crate::chat::Message>),

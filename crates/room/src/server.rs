@@ -722,7 +722,24 @@ impl Server {
                 // work - an introduction, once per seat.
                 self.introduce(&seats)
             }
-            PeerEvent::Message(message) => self.accept_remote(*message),
+            PeerEvent::Message { host, message } => {
+                let (author, seq) = (message.author.clone(), message.seq);
+                self.accept_remote(*message);
+                // Filed, refused or not deliverable here, the answer is final: a resend changes
+                // nothing, so the sender may stop holding it.
+                if let Some(peer) = self.peer()
+                    && peer.acks(&host)
+                {
+                    peer.ship(&host, crate::peer::PeerFrame::Ack { author, seq });
+                }
+            }
+            PeerEvent::Acked { host, author, seq } => {
+                self.inner
+                    .chat
+                    .lock()
+                    .expect("the chat lock")
+                    .acked(&host, &author, seq);
+            }
             PeerEvent::Broadcast(message) => self.accept_broadcast(*message),
             PeerEvent::Consents(rows) => self.learn_consents(rows),
             PeerEvent::Mark { host, mark } => self.accept_mark(&host, mark),
@@ -906,6 +923,18 @@ impl Server {
             return;
         }
         let request = format!("peer:{}:{}", message.author, message.seq);
+        // A line shipped again because its ack did not come back is filed already: nobody is told
+        // it twice.
+        if self
+            .inner
+            .chat
+            .lock()
+            .expect("the chat lock")
+            .said_seq(&message.author, &request)
+            .is_some()
+        {
+            return;
+        }
         let now = now_ms();
         // The bytes came over the link ahead of the line; whatever this box holds of them goes on
         // the message, and one it does not hold is named in the words rather than dropped.
@@ -5643,6 +5672,14 @@ impl Server {
                 break;
             }
             went += 1;
+        }
+        // A box that acks is owed each line until it says it filed it: a write can land in a
+        // socket the far side closes unread, and the next link ships it again.
+        if peer.acks(host) {
+            if short > 0 {
+                eprintln!("room: {host} went away again with {short} line(s) still kept for it");
+            }
+            return;
         }
         if let Some(last) = rows.get(went.saturating_sub(1)).filter(|_| went > 0) {
             self.inner

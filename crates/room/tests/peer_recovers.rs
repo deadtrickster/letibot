@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use letibot_room::client::Client;
 use letibot_room::peer::announce::Beacon;
 use letibot_room::peer::beacon::{BeaconSocket, Cadence, Sockets};
-use letibot_room::peer::{Cookie, Peer, PeerConfig, RepoIdentity, SeatProfile, Tick};
+use letibot_room::peer::{Cookie, Peer, PeerConfig, PeerEvent, RepoIdentity, SeatProfile, Tick};
 use letibot_room::server::Server;
 use letibot_room::{Event, Message, Request, Response, Room, Seat, Speaker, room_name};
 
@@ -266,17 +266,22 @@ impl Drop for Machine {
     }
 }
 
+fn config(host: &str, lan: &Arc<Lan>, wire: &Wire) -> PeerConfig {
+    PeerConfig::new(host, Cookie::of(COOKIE))
+        .with_bind(IpAddr::V4(Ipv4Addr::LOCALHOST))
+        .with_tick(Tick::new(60, 4))
+        .with_beacon(cadence(), sockets(Arc::clone(lan), host, wire.clone()))
+}
+
 fn open(tag: &str, host: &str, lan: &Arc<Lan>, wire: Wire) -> Machine {
+    open_with(tag, config(host, lan, &wire), wire)
+}
+
+fn open_with(tag: &str, cfg: PeerConfig, wire: Wire) -> Machine {
     let dir = scratch(tag);
     let server = Server::serve(&dir.join("room.sock"), Room::new()).expect("a room");
-    server.with_seat_host(host);
-    let (peer, events) = Peer::open(
-        PeerConfig::new(host, Cookie::of(COOKIE))
-            .with_bind(IpAddr::V4(Ipv4Addr::LOCALHOST))
-            .with_tick(Tick::new(60, 4))
-            .with_beacon(cadence(), sockets(Arc::clone(lan), host, wire.clone())),
-    )
-    .expect("a peer");
+    server.with_seat_host(&cfg.host);
+    let (peer, events) = Peer::open(cfg).expect("a peer");
     server.with_peer(peer.clone(), events);
     Machine {
         dir,
@@ -548,6 +553,104 @@ fn held_lines_go_as_soon_as_the_link_is_back() {
         got.iter()
             .any(|m| m.text.contains("kept until the link is back")),
         "the held line did not arrive: {got:?}"
+    );
+}
+
+/// A held line written to a box that never files it is still owed: the far side may close the
+/// socket unread. It goes again on the next link, and only the far side's ack ends the hold.
+#[test]
+fn a_held_line_is_kept_until_acked_and_goes_again_on_the_next_link() {
+    let lan = Lan::new();
+    let a = open("ack-a", "lab2x1", &lan, Wire::failing("lan"));
+    // mac1's first coordinator links and files nothing: its events are never handled.
+    let deaf_wire = Wire::failing("lan");
+    let (deaf, unread) = Peer::open(config("mac1", &lan, &deaf_wire)).expect("a peer");
+    publish_seat(&deaf, "mac1", "s-b1");
+    wait_until("the beacons to fail", || a.wire.sends() > 3);
+    let sender = seat(&a.server, "s-a1");
+    match sender.dm("ack-1", "mac1/s-b1", "owed until it is filed") {
+        Response::Said { .. } => {}
+        other => panic!("a dm to an away box was refused: {other:?}"),
+    }
+    assert_eq!(a.server.held_away(), vec![("mac1".to_string(), 1)]);
+
+    a.wire.repair();
+    deaf_wire.repair();
+    let deadline = Instant::now() + support::PATIENCE;
+    loop {
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .expect("the held line never crossed to the deaf box");
+        if let Ok(PeerEvent::Message { .. }) = unread.recv_timeout(left) {
+            break;
+        }
+    }
+    assert_eq!(
+        a.server.held_away(),
+        vec![("mac1".to_string(), 1)],
+        "a line written and not acked is still held"
+    );
+
+    deaf.stop();
+    drop(unread);
+    // The seat is there before the link, so the line is pushed to it rather than waiting for it.
+    let b = open("ack-b", "mac1", &lan, Wire::failing("lan"));
+    let target = seat(&b.server, "s-b1");
+    b.wire.repair();
+    wait_until("the acked line to leave the hold", || {
+        a.server.held_away().is_empty()
+    });
+    let got = target.pushed(3_000);
+    // A client may be told a line twice across a reconnect; the room must file it once.
+    let mut seqs: Vec<u64> = got
+        .iter()
+        .filter(|m| m.text.contains("owed until it is filed"))
+        .map(|m| m.seq)
+        .collect();
+    seqs.dedup();
+    assert_eq!(seqs.len(), 1, "the line was filed once: {got:?}");
+}
+
+/// A box that does not ack, as an older build: a held line is done once written, as before, and
+/// nothing is shipped again.
+#[test]
+fn a_held_line_to_a_box_that_does_not_ack_goes_once() {
+    let lan = Lan::new();
+    let a = open("noack-a", "lab2x1", &lan, Wire::failing("lan"));
+    let b_wire = Wire::failing("lan");
+    let b = open_with(
+        "noack-b",
+        config("mac1", &lan, &b_wire).without_acks(),
+        b_wire,
+    );
+    publish_seat(&b.peer, "mac1", "s-b1");
+    let target = seat(&b.server, "s-b1");
+    wait_until("the beacons to fail", || {
+        a.wire.sends() > 3 && b.wire.sends() > 3
+    });
+    let sender = seat(&a.server, "s-a1");
+    match sender.dm("noack-1", "mac1/s-b1", "written once") {
+        Response::Said { .. } => {}
+        other => panic!("a dm to an away box was refused: {other:?}"),
+    }
+    a.wire.repair();
+    b.wire.repair();
+    wait_until("the link", || {
+        a.peer.alive("mac1") && b.peer.alive("lab2x1")
+    });
+    assert!(!a.peer.acks("mac1"), "an older box acks nothing");
+    wait_until("the written line to leave the hold", || {
+        a.server.held_away().is_empty()
+    });
+    // Written is all an older box promises: a link closed unread loses the line, as it always did.
+    // What must not happen is a second copy.
+    let got = target.pushed(3_000);
+    assert!(
+        got.iter()
+            .filter(|m| m.text.contains("written once"))
+            .count()
+            <= 1,
+        "{got:?}"
     );
 }
 

@@ -1646,6 +1646,13 @@ enum Record {
         host: String,
         up_to: u64,
     },
+    /// `host` acked the one held line `author` said as `seq`. An older build skips the record and
+    /// ships the line once more, which the far side's request id makes a no-op.
+    Acked {
+        host: String,
+        author: String,
+        seq: u64,
+    },
     /// Everything up to and including `up_to` went undelivered instead: the box was called
     /// unreachable past [`HELD_MAX_MS`] and each line's sender was told. The same cut `Shipped`
     /// makes with nothing crossed, so a restart does not find an answered line waiting for a link.
@@ -1963,6 +1970,9 @@ impl Chat {
                 if emptied == Some(true) {
                     self.held.remove(&host);
                 }
+            }
+            Record::Acked { host, author, seq } => {
+                self.unhold(&host, &author, seq);
             }
             Record::HeldExpired { host, up_to } => {
                 // The same cut, with nothing crossed: the box was called unreachable and its
@@ -3725,6 +3735,32 @@ impl Chat {
             host: host.to_string(),
             up_to,
         }]);
+    }
+
+    /// `host` filed the held line `author` said as `seq`: it is owed no more.
+    pub fn acked(&mut self, host: &str, author: &str, seq: u64) {
+        if !self.unhold(host, author, seq) {
+            return;
+        }
+        self.write(&[Record::Acked {
+            host: host.to_string(),
+            author: author.to_string(),
+            seq,
+        }]);
+    }
+
+    /// Drop one held line, and its box's queue with the last one. Whether it was held.
+    fn unhold(&mut self, host: &str, author: &str, seq: u64) -> bool {
+        let Some(queue) = self.held.get_mut(host) else {
+            return false;
+        };
+        let before = queue.len();
+        queue.retain(|m| !(m.seq == seq && m.author == author));
+        let gone = queue.len() < before;
+        if queue.is_empty() {
+            self.held.remove(host);
+        }
+        gone
     }
 
     /// Take on what a peer box announced, and keep it: the set it named REPLACES the one before,

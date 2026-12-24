@@ -317,6 +317,11 @@ impl FakeBox {
             if let Some(at) = self.buffered.find('\n') {
                 let line: String = self.buffered.drain(..=at).collect();
                 if let Some(PeerFrame::Message { message }) = PeerFrame::of(line.trim_end()) {
+                    // A box of this build acks what it reads, so the sender stops holding it.
+                    self.say(&PeerFrame::Ack {
+                        author: message.author.clone(),
+                        seq: message.seq,
+                    });
                     return Some(message);
                 }
                 continue;

@@ -89,6 +89,7 @@ pub struct Dialer {
     host: String,
     port: u16,
     nonce: String,
+    acks: bool,
     up: bool,
 }
 
@@ -98,8 +99,15 @@ impl Dialer {
             host: host.into(),
             port,
             nonce: nonce.into(),
+            acks: true,
             up: false,
         }
+    }
+
+    /// Whether this side's `Hello` says it acks messages; off only for a test's older box.
+    pub fn acking(mut self, acks: bool) -> Dialer {
+        self.acks = acks;
+        self
     }
 
     pub fn hello(&self) -> PeerFrame {
@@ -108,6 +116,7 @@ impl Dialer {
             host: self.host.clone(),
             port: self.port,
             nonce: self.nonce.clone(),
+            acks: self.acks,
         }
     }
 
@@ -139,7 +148,9 @@ impl Dialer {
                 let proof = cookie.proof(&format!("{ANSWERER}{nonce}"));
                 Step::more(Some(PeerFrame::Proved { proof }))
             }
-            PeerFrame::Ready { proto, host, port } => {
+            PeerFrame::Ready {
+                proto, host, port, ..
+            } => {
                 if let Some(why) = protocol_refusal(*proto) {
                     return Step::refused(None, why);
                 }
@@ -166,6 +177,7 @@ pub struct Answerer {
     host: String,
     port: u16,
     nonce: String,
+    acks: bool,
     dialer: Option<(String, u16)>,
     up: bool,
 }
@@ -176,9 +188,16 @@ impl Answerer {
             host: host.into(),
             port,
             nonce: nonce.into(),
+            acks: true,
             dialer: None,
             up: false,
         }
+    }
+
+    /// Whether this side's `Ready` says it acks messages; off only for a test's older box.
+    pub fn acking(mut self, acks: bool) -> Answerer {
+        self.acks = acks;
+        self
     }
 
     pub fn on(&mut self, frame: &PeerFrame, cookie: &Cookie) -> Step {
@@ -191,6 +210,7 @@ impl Answerer {
                 host,
                 port,
                 nonce,
+                ..
             } => {
                 if let Some(why) = protocol_refusal(*proto) {
                     return Step::refused(Some(PeerFrame::Refused { why: why.clone() }), why);
@@ -225,6 +245,7 @@ impl Answerer {
                         proto: PEER_PROTOCOL,
                         host: self.host.clone(),
                         port: self.port,
+                        acks: self.acks,
                     }),
                     host,
                     port,
@@ -387,6 +408,7 @@ mod tests {
                 host: "lab2x1".to_string(),
                 port: 47100,
                 nonce: "aa".repeat(16),
+                acks: false,
             },
             &cookie,
         );
