@@ -1576,5 +1576,6 @@ mod toolspanel;
 mod transcript;
 mod tree;
 mod turn;
+mod us1224_shots;
 mod waitlink;
 mod window;

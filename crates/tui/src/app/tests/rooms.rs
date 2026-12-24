@@ -4,7 +4,7 @@
 use super::*;
 use serde_json::{Value, json};
 
-const PROJECT: &str = "project/ab12cd34ef56";
+pub(super) const PROJECT: &str = "project/ab12cd34ef56";
 
 pub(super) fn reply(a: &mut App, reply: Value) {
     a.apply(ServerFrame::RoomChat {
@@ -1163,7 +1163,7 @@ fn a_dm_channel_is_drawn_by_the_label_the_roster_holds_now() {
     );
 }
 
-fn host_roster(a: &mut App) {
+pub(super) fn host_roster(a: &mut App) {
     reply(a, rooms_reply(&[("host", 3, 1, 0)]));
     reply(
         a,
@@ -1710,7 +1710,7 @@ fn the_hint_names_d_for_a_session() {
     assert!(all.contains("opens its DM"), "{all}");
 }
 
-fn signals_reply() -> Value {
+pub(super) fn signals_reply() -> Value {
     json!({"type": "signals", "card": {
         "window_ms": 1_800_000,
         "senders": [

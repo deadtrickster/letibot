@@ -15,7 +15,7 @@ fn review(id: &str, state: &str) -> serde_json::Value {
         "session_id": "s-r", "branch": format!("b-{id}"), "state": state, "evidence": "", "created_ms": 1, "state_ms": 1})
 }
 
-fn snapshot(at: u64, moves: &[u64]) -> letibot_sessionlog::event::QueueSnapshot {
+pub(super) fn snapshot(at: u64, moves: &[u64]) -> letibot_sessionlog::event::QueueSnapshot {
     let recent: Vec<_> = moves
         .iter()
         .map(|t| {
@@ -44,7 +44,7 @@ fn muted_row(on: bool) -> letibot_sessionlog::protocol::SettingRow {
     }
 }
 
-fn head(moves: &[u64]) -> App {
+pub(super) fn head(moves: &[u64]) -> App {
     let mut a = opened(1_000);
     a.queues_all = snapshot(5_000, &[]);
     a.queue_baseline();
