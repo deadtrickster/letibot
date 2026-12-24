@@ -428,6 +428,11 @@ impl Inner {
                 && existing.preferred
                 && !preferred
             {
+                eprintln!(
+                    "room: {host} link #{} stays, the one the smaller name dialled; another \
+                     connection was refused",
+                    existing.generation
+                );
                 drop(links);
                 let _ = stream.shutdown(std::net::Shutdown::Both);
                 return None;
@@ -460,6 +465,14 @@ impl Inner {
         // socket nobody closes. Its two clones and its thread stayed for the life of the
         // coordinator - 53 rounds of `EMFILE, left the link unread` in the Mac's log.
         let previous_live = previous.is_some();
+        // Which socket each box keeps after a race is what two boxes can disagree on: said here so
+        // both logs name the generations.
+        if let Some(previous) = &previous {
+            eprintln!(
+                "room: {host} link #{} replaced by #{generation} (preferred: {} -> {preferred})",
+                previous.generation, previous.preferred
+            );
+        }
         if let Some(previous) = previous
             && let Ok(old) = previous.stream.lock()
         {
@@ -548,7 +561,13 @@ impl Inner {
                 Some(live) if live.generation == generation => {
                     links.remove(host);
                 }
-                Some(_) => return,
+                Some(live) => {
+                    eprintln!(
+                        "room: {host} link #{generation} ended ({why}); link #{} stays",
+                        live.generation
+                    );
+                    return;
+                }
                 None => {}
             }
         }
