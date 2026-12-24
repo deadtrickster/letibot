@@ -27,10 +27,25 @@ fn fixture_name(tag: &str) -> String {
     )
 }
 
+/// A session id no other rig holds, in this process or another, that still ends in [`SHORT`]. A
+/// close refuses to sweep while any process on the box carries the session's mark, so a shared id
+/// reads every parallel test's jobs as this session's.
+fn session_name() -> String {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    format!(
+        "s-{}x{}x{SHORT}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
 /// One fake remote: a temporary home, a repository to send, and an `ssh` that runs
 /// commands against the first.
 struct Rig {
     dir: PathBuf,
+    /// This rig's session id: [`session_name`].
+    session: String,
     /// Where the checkout lands on the "remote", under its `~/letibot-remote` root.
     worktree: PathBuf,
     /// The jobs' own directory, on the "remote".
@@ -141,6 +156,7 @@ impl Rig {
         };
         Rig {
             dir,
+            session: session_name(),
             worktree,
             jobs,
             repo,
@@ -156,7 +172,7 @@ impl Rig {
     fn spec(&self) -> SshSpec {
         SshSpec {
             host: self.host.clone(),
-            name: "s-01abcdef".into(),
+            name: self.session.clone(),
             source: self.repo.clone(),
             writable: true,
             exec: true,
@@ -971,7 +987,7 @@ fn a_collect_of_a_session_still_running_there_leaves_its_checkout() {
 
     let said = letibot_tools::remote::collect(&letibot_tools::remote::CollectSpec {
         host: rig.host.clone(),
-        session: "s-01abcdef".into(),
+        session: rig.session.clone(),
         repo: rig.repo.clone(),
         ssh: Some(rig.ssh.clone()),
         paths: rig.paths.clone(),
@@ -1010,7 +1026,7 @@ fn a_collect_of_a_session_the_store_still_holds_live_frees_nothing() {
     let row = |state: OwnerState| OwnerRow {
         state,
         ..OwnerRow::live(
-            "s-01abcdef",
+            &rig.session,
             OwnerKind::Package,
             Some(rig.repo.display().to_string()),
             1_700_000_000_000,
@@ -1025,7 +1041,7 @@ fn a_collect_of_a_session_the_store_still_holds_live_frees_nothing() {
 
     let said = letibot_tools::remote::collect(&letibot_tools::remote::CollectSpec {
         host: rig.host.clone(),
-        session: "s-01abcdef".into(),
+        session: rig.session.clone(),
         repo: rig.repo.clone(),
         ssh: Some(rig.ssh.clone()),
         paths: rig.paths.clone(),
@@ -1054,7 +1070,7 @@ fn a_collect_of_a_session_the_store_still_holds_live_frees_nothing() {
         .expect("the settled row lands");
     let said = letibot_tools::remote::collect(&letibot_tools::remote::CollectSpec {
         host: rig.host.clone(),
-        session: "s-01abcdef".into(),
+        session: rig.session.clone(),
         repo: rig.repo.clone(),
         ssh: Some(rig.ssh.clone()),
         paths: rig.paths.clone(),
@@ -3106,7 +3122,7 @@ fn a_stopped_session_is_collected_by_the_names_its_placement_used() {
 
     let said = letibot_tools::remote::collect(&letibot_tools::remote::CollectSpec {
         host: rig.host.clone(),
-        session: "s-01abcdef".into(),
+        session: rig.session.clone(),
         repo: rig.repo.clone(),
         ssh: Some(rig.ssh.clone()),
         paths: rig.paths.clone(),
