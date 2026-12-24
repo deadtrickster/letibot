@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import capture
+import pp_stage
 import chat_rollout
 import letichat
 import proxy
@@ -215,6 +216,8 @@ def build_parser():
     p.add_argument("--resume-from-checkpoint")
     p.add_argument("--vllm-sync-to", help="user@host of a vLLM on another box: adapters are mirrored there")
     p.add_argument("--ngram-buffer", action="store_true", help="keep the n-gram table whole per rank (FSDP)")
+    p.add_argument("--pipeline-split", type=int, help="layers [split, N) run on stage 1 (pp_stage.py)")
+    p.add_argument("--pipeline-master", default="10.77.0.1:29500", help="this box's HOST:PORT on the stage link")
     return p
 
 
@@ -280,8 +283,37 @@ def load_model(path, four_bit, gpu=0, ngram_on_cpu=True):
     return loader.from_pretrained(path, dtype=torch.bfloat16, device_map=device_map, **kw)
 
 
+def pipeline_hooks(trainer, link):
+    """Stage 1 steps when stage 0 steps, and every adapter stage 0 saves carries stage 1's LoRA."""
+    import trl.trainer.async_grpo_trainer as agt
+
+    class StageSync(TrainerCallback):
+        def on_optimizer_step(self, args, state, control, **kwargs):
+            pp_stage.remote_step(link, trainer.lr_scheduler.get_last_lr()[0], args.max_grad_norm)
+
+        def on_save(self, args, state, control, **kwargs):
+            ckpt = os.path.join(args.output_dir, f"checkpoint-{state.global_step}")
+            if os.path.exists(os.path.join(ckpt, "adapter_model.safetensors")):
+                pp_stage.merge_remote_lora(link, ckpt)
+
+        def on_train_end(self, args, state, control, **kwargs):
+            link.send_obj({"op": "stop"})
+
+    save = agt.save_lora_adapter
+
+    def save_both(model, accelerator, name, adapter_dir):
+        out = save(model, accelerator, name, adapter_dir)
+        if accelerator.is_main_process:
+            pp_stage.merge_remote_lora(link, adapter_dir)
+        return out
+
+    agt.save_lora_adapter = save_both
+    trainer.add_callback(StageSync())
+
+
 def main(argv=None):
     a = build_parser().parse_args(argv)
+    import torch
     from datasets import Dataset
     from peft import LoraConfig
     from transformers import AutoTokenizer
@@ -308,7 +340,15 @@ def main(argv=None):
     )
     peft_config = LoraConfig(r=a.lora_r, lora_alpha=a.lora_alpha,
                              target_modules=a.lora_target_modules.split(","), task_type="CAUSAL_LM")
-    model = load_model(a.model, a.load_in_4bit, a.gpu, a.ngram_device == "cpu")
+    model_path = a.model
+    if a.pipeline_split:
+        model_path = pp_stage.stage0_copy(a.model, os.path.join(a.output_dir, f"serve-stage0-{a.pipeline_split}"),
+                                          a.pipeline_split)
+    model = load_model(model_path, a.load_in_4bit, a.gpu, a.ngram_device == "cpu")
+    link = None
+    if a.pipeline_split:
+        link = pp_stage.Link(a.pipeline_master, 0, "cuda" if torch.cuda.is_available() else "cpu")
+        pp_stage.attach(model, link)
     if a.ngram_buffer:
         ngram_as_buffers(model)
     letibot = {
@@ -321,6 +361,8 @@ def main(argv=None):
     trainer = LetibotAsyncGRPOTrainer(model=model, args=config, train_dataset=dataset, processing_class=tokenizer,
                                       peft_config=peft_config, letibot=letibot)
     trainer.add_callback(JsonlLog(os.path.join(a.output_dir, "train.jsonl")))
+    if link is not None:
+        pipeline_hooks(trainer, link)
     if a.vllm_sync_to and getattr(trainer, "vllm_client", None) is not None:
         sync_adapters_to(trainer, a.vllm_sync_to, trainer._lora_dir)
     trainer.train(resume_from_checkpoint=a.resume_from_checkpoint)

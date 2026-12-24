@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""Two-stage layer split of Qwen4 for LoRA training across two boxes (plan §11).
+
+Stage 0 is the trainer's own model (embeddings, the n-gram table, layers [0, split), the final mixer,
+norm and lm_head) with one stand-in layer that ships the hidden state to stage 1. Stage 1 holds
+layers [split, N), runs them with their own LoRA, and returns the output; in backward it takes the
+gradient and returns the input's. Only activations cross the link (8,192 tokens x 8,192 x 2 B = 128 MB),
+never weights.
+
+    stage 1:  pp_stage.py --model SERVE_COPY --split 12 --master 10.77.0.1:29500 [--device cuda]
+    stage 0:  trl_letibot.py ... --pipeline-split 12 --pipeline-master 10.77.0.1:29500
+
+The link is a private process group (TCPStore + NCCL, or Gloo on CPU), not torch's default group, so
+accelerate on stage 0 still sees a world of one. Stage 1's optimizer steps when stage 0's does; its
+LoRA tensors are merged into every adapter stage 0 saves, under the layer numbers vLLM knows.
+"""
+import argparse
+import json
+import os
+import pickle
+import sys
+
+import torch
+import torch.distributed as dist
+from torch.utils.checkpoint import checkpoint
+
+LAYERS = "model.language_model.layers"
+LORA_TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj"]
+
+
+# --- the link ------------------------------------------------------------------------------------
+
+class Link:
+    """Point-to-point messages between the two stages over a private process group."""
+
+    def __init__(self, master, rank, device):
+        host, port = master.rsplit(":", 1)
+        store = dist.TCPStore(host, int(port), 2, rank == 0, wait_for_workers=True)
+        self.device = torch.device(device)
+        self.peer = 1 - rank
+        if self.device.type == "cuda":
+            self.pg = dist.ProcessGroupNCCL(store, rank, 2)
+        else:
+            self.pg = dist.ProcessGroupGloo(store, rank, 2)
+
+    def send_tensor(self, t):
+        self.pg.send([t.contiguous().to(self.device)], self.peer, 0).wait()
+
+    def recv_tensor(self, shape, dtype):
+        t = torch.empty(shape, dtype=dtype, device=self.device)
+        self.pg.recv([t], self.peer, 0).wait()
+        return t
+
+    def send_obj(self, obj):
+        data = pickle.dumps(_to_cpu(obj))
+        self.send_tensor(torch.tensor([len(data)], dtype=torch.int64))
+        self.send_tensor(torch.frombuffer(bytearray(data), dtype=torch.uint8))
+
+    def recv_obj(self):
+        n = int(self.recv_tensor((1,), torch.int64).item())
+        data = self.recv_tensor((n,), torch.uint8).cpu().numpy().tobytes()
+        return pickle.loads(data)
+
+
+def _to_cpu(x):
+    if isinstance(x, torch.Tensor):
+        return x.detach().cpu()
+    if isinstance(x, (list, tuple)):
+        return type(x)(_to_cpu(v) for v in x)
+    if isinstance(x, dict):
+        return {k: _to_cpu(v) for k, v in x.items()}
+    return x
+
+
+def _to(x, device):
+    if isinstance(x, torch.Tensor):
+        return x.to(device)
+    if isinstance(x, (list, tuple)):
+        return type(x)(_to(v, device) for v in x)
+    if isinstance(x, dict):
+        return {k: _to(v, device) for k, v in x.items()}
+    return x
+
+
+# --- stage configs -------------------------------------------------------------------------------
+
+def stage_text_config(path, lo, hi):
+    """The text config of layers [lo, hi): layer types sliced, PLE ids kept only when inside."""
+    from transformers import AutoConfig
+
+    cfg = AutoConfig.from_pretrained(path)
+    t = cfg.get_text_config()
+    t.layer_types = list(t.layer_types[lo:hi])
+    t.num_hidden_layers = hi - lo
+    t.ple_layer_ids = [i - lo for i in (t.ple_layer_ids or []) if lo < i <= hi]
+    return cfg
+
+
+def stage0_copy(src, dst, split):
+    """A serve copy whose config has only layers [0, split): from_pretrained then skips the rest."""
+    os.makedirs(dst, exist_ok=True)
+    for name in os.listdir(src):
+        if name != "config.json" and not os.path.exists(os.path.join(dst, name)):
+            os.symlink(os.path.join(os.path.realpath(src), name), os.path.join(dst, name))
+    with open(os.path.join(src, "config.json")) as f:
+        cfg = json.load(f)
+    t = cfg.get("text_config", cfg)
+    t["layer_types"] = t["layer_types"][:split]
+    t["num_hidden_layers"] = split
+    with open(os.path.join(dst, "config.json"), "w") as f:
+        json.dump(cfg, f, indent=2)
+    return dst
+
+
+def lora_config(r=32, alpha=64):
+    from peft import LoraConfig
+
+    return LoraConfig(r=r, lora_alpha=alpha, target_modules=LORA_TARGETS, lora_dropout=0.0)
+
+
+# --- stage 1 -------------------------------------------------------------------------------------
+
+def load_layers(path, lo, hi, device, dtype=torch.bfloat16):
+    """Layers [lo, hi) as a ModuleList, reading only their tensors from the shards."""
+    from safetensors import safe_open
+    from transformers.models.qwen4_exp import modeling_qwen4_exp as M
+
+    cfg = stage_text_config(path, lo, hi).get_text_config()
+    with torch.device("meta"):
+        layers = torch.nn.ModuleList(M.Qwen4ExpTextDecoderLayer(cfg, i) for i in range(hi - lo))
+    index = os.path.join(path, "model.safetensors.index.json")
+    if os.path.exists(index):
+        with open(index) as f:
+            wmap = json.load(f)["weight_map"]
+    else:
+        with safe_open(os.path.join(path, "model.safetensors"), framework="pt", device="cpu") as f:
+            wmap = dict.fromkeys(f.keys(), "model.safetensors")
+    want = {}
+    for i in range(hi - lo):
+        prefix = f"{LAYERS}.{lo + i}."
+        for k, shard in wmap.items():
+            if k.startswith(prefix):
+                want.setdefault(shard, []).append((k, f"{i}.{k[len(prefix):]}"))
+    state = {}
+    for shard, keys in want.items():
+        with safe_open(os.path.join(path, shard), framework="pt", device="cpu") as f:
+            for src, dst in keys:
+                t = f.get_tensor(src)
+                state[dst] = t.to(device=device, dtype=dtype) if t.is_floating_point() else t.to(device)
+    _fuse_experts(state, device, dtype)
+    missing = set(layers.state_dict()) - set(state)
+    if missing:
+        raise SystemExit(f"stage 1 is missing {len(missing)} tensors, e.g. {min(missing)}")
+    layers.load_state_dict(state, assign=True)
+    return layers
+
+
+def _fuse_experts(state, device, dtype):
+    """A checkpoint written by save_pretrained stores experts one by one; the module wants them fused:
+    gate_up_proj [E, 2I, H] (gate then up) and down_proj [E, H, I]. The released checkpoint is already fused."""
+    import re
+
+    per = {}
+    for k in list(state):
+        m = re.match(r"(\d+\.mlp\.experts)\.(\d+)\.(gate_proj|up_proj|down_proj)\.weight$", k)
+        if m:
+            per.setdefault(m.group(1), {}).setdefault(int(m.group(2)), {})[m.group(3)] = state.pop(k)
+    for prefix, experts in per.items():
+        idx = sorted(experts)
+        state[f"{prefix}.gate_up_proj"] = torch.stack(
+            [torch.cat([experts[e]["gate_proj"], experts[e]["up_proj"]], 0) for e in idx])
+        state[f"{prefix}.down_proj"] = torch.stack([experts[e]["down_proj"] for e in idx])
+
+
+class Stage1:
+    def __init__(self, layers, link, lo, lr_default=2e-5):
+        from peft import inject_adapter_in_model
+
+        for p in layers.parameters():
+            p.requires_grad_(False)
+        self.layers = inject_adapter_in_model(lora_config(), layers)
+        self.lora = [p for n, p in self.layers.named_parameters() if "lora_" in n]
+        for p in self.lora:
+            p.requires_grad_(True)
+        self.opt = torch.optim.AdamW(self.lora, lr=lr_default, weight_decay=0.0)
+        self.link = link
+        self.lo = lo
+        self.graphs = {}
+
+    def run(self, hidden, meta, grad):
+        kw = {"position_embeddings": meta["position_embeddings"], "attention_mask": meta.get("attention_mask"),
+              "conv_mask": meta.get("conv_mask"), "cache": None, "ple_input_ids": None}
+        h = hidden
+        for layer in self.layers:
+            h = checkpoint(layer, h, use_reentrant=False, **kw) if grad else layer(h, **kw)
+        return h
+
+    def serve(self):
+        dev = self.link.device
+        while True:
+            cmd = self.link.recv_obj()
+            op = cmd["op"]
+            if op == "fwd":
+                hidden = self.link.recv_tensor(cmd["shape"], cmd["dtype"])
+                meta = _to(cmd["meta"], dev)
+                if cmd["grad"]:
+                    hidden.requires_grad_(True)
+                    with torch.enable_grad():
+                        out = self.run(hidden, meta, True)
+                    self.graphs[cmd["mb"]] = (hidden, out)
+                else:
+                    with torch.no_grad():
+                        out = self.run(hidden, meta, False)
+                self.link.send_tensor(out.detach())
+            elif op == "bwd":
+                hidden, out = self.graphs.pop(cmd["mb"])
+                grad = self.link.recv_tensor(out.shape, out.dtype)
+                out.backward(grad)
+                self.link.send_tensor(hidden.grad)
+            elif op == "drop":
+                self.graphs.pop(cmd["mb"], None)
+            elif op == "step":
+                if cmd.get("max_grad_norm"):
+                    torch.nn.utils.clip_grad_norm_(self.lora, cmd["max_grad_norm"])
+                for g in self.opt.param_groups:
+                    g["lr"] = cmd["lr"]
+                self.opt.step()
+                self.opt.zero_grad(set_to_none=True)
+                self.graphs.clear()
+            elif op == "zero":
+                self.opt.zero_grad(set_to_none=True)
+            elif op == "state":
+                self.link.send_obj(self.lora_state())
+            elif op == "grads":
+                self.link.send_obj(self.lora_state(grads=True))
+            elif op == "load":
+                self.load_lora_state(cmd["state"])
+            elif op == "stop":
+                return
+
+    def lora_state(self, grads=False):
+        """LoRA tensors (or their gradients) under the names stage 0's PEFT save uses, original layer numbers."""
+        out = {}
+        for n, p in self.layers.named_parameters():
+            if "lora_" not in n:
+                continue
+            i, rest = n.split(".", 1)
+            rest = rest.replace(".default", "")
+            t = p.grad if grads else p
+            if t is not None:
+                out[f"base_model.model.{LAYERS}.{self.lo + int(i)}.{rest}"] = t.detach().cpu().clone()
+        return out
+
+    def load_lora_state(self, state):
+        own = {}
+        for k, v in state.items():
+            tail = k.split(f"{LAYERS}.", 1)[1]
+            idx, rest = tail.split(".", 1)
+            i = int(idx) - self.lo
+            if 0 <= i < len(self.layers):
+                parts = rest.rsplit(".", 1)
+                own[f"{i}.{parts[0]}.default.{parts[1]}"] = v
+        names = dict(self.layers.named_parameters())
+        for k, v in own.items():
+            names[k].data.copy_(v)
+
+
+# --- stage 0 -------------------------------------------------------------------------------------
+
+class _Remote(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, hidden, stage):
+        ctx.stage, ctx.mb = stage, stage._fwd(hidden, grad=True)
+        return stage._last
+
+    @staticmethod
+    def backward(ctx, grad):
+        link = ctx.stage.link
+        link.send_obj({"op": "bwd", "mb": ctx.mb})
+        link.send_tensor(grad)
+        return link.recv_tensor(grad.shape, grad.dtype), None
+
+
+class RemoteStage(torch.nn.Module):
+    """Stands in for layers [split, N) in stage 0's layer list."""
+
+    def __init__(self, link):
+        super().__init__()
+        self.link = link
+        self._mb = 0
+        self._last = None
+
+    def _fwd(self, hidden, grad):
+        self._mb += 1
+        meta = self._meta
+        self.link.send_obj({"op": "fwd", "mb": self._mb, "grad": grad, "shape": tuple(hidden.shape),
+                            "dtype": hidden.dtype, "meta": meta})
+        self.link.send_tensor(hidden.detach())
+        self._last = self.link.recv_tensor(hidden.shape, hidden.dtype)
+        return self._mb
+
+    def forward(self, hidden_states, position_embeddings=None, attention_mask=None, conv_mask=None, cache=None,
+                ple_input_ids=None, **kwargs):
+        self._meta = {"position_embeddings": position_embeddings, "attention_mask": attention_mask,
+                      "conv_mask": conv_mask}
+        if torch.is_grad_enabled() and hidden_states.requires_grad:
+            return _Remote.apply(hidden_states, self)
+        self._fwd(hidden_states, grad=False)
+        return self._last
+
+
+def attach(model, link):
+    """Append the remote stage to a stage-0 model loaded with layers [0, split)."""
+    text = model.model.language_model if hasattr(model.model, "language_model") else model.model
+    text.layers.append(RemoteStage(link))
+    text.config.num_hidden_layers = len(text.layers)
+    return text.layers[-1]
+
+
+def remote_step(link, lr, max_grad_norm=None):
+    link.send_obj({"op": "step", "lr": lr, "max_grad_norm": max_grad_norm})
+
+
+def merge_remote_lora(link, adapter_dir):
+    """Add stage 1's LoRA tensors to the adapter stage 0 just saved."""
+    from safetensors.torch import load_file, save_file
+
+    link.send_obj({"op": "state"})
+    remote = link.recv_obj()
+    path = os.path.join(adapter_dir, "adapter_model.safetensors")
+    own = load_file(path)
+    own.update(remote)
+    save_file(own, path + ".part", metadata={"format": "pt"})
+    os.replace(path + ".part", path)
+    return len(remote)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--split", type=int, required=True)
+    ap.add_argument("--layers-end", type=int, help="default: all of the model's layers")
+    ap.add_argument("--master", required=True, help="stage 0's HOST:PORT on the stage link")
+    ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    ap.add_argument("--dtype", default="bfloat16")
+    a = ap.parse_args(argv)
+    from transformers import AutoConfig
+
+    end = a.layers_end or AutoConfig.from_pretrained(a.model).get_text_config().num_hidden_layers
+    dev = torch.device(a.device, 0) if a.device == "cuda" else torch.device("cpu")
+    layers = load_layers(a.model, a.split, end, dev, getattr(torch, a.dtype))
+    print(f"stage 1: layers {a.split}-{end - 1} loaded on {dev}", file=sys.stderr, flush=True)
+    link = Link(a.master, 1, a.device)
+    Stage1(layers, link, a.split).serve()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
