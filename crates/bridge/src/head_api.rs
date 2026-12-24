@@ -150,7 +150,8 @@
 //! `<label> <token> [YYYY-MM-DD] [owner]`. Only an `owner` line may list, start or wake sessions.
 //!
 //! `GET /v1/term` (off unless `--term`, owner only) is a websocket terminal on the box: byobu or
-//! the TUI on one session (`term`, `docs/protocol/terminal.md`).
+//! the TUI on one session (`term`, `docs/protocol/terminal.md`). A coded error gains
+//! `error.known_issue` when the operator's `known-issues.toml` names its code (`known_issues`).
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -278,6 +279,7 @@ pub const PATH_WK_AS: &str = "/.well-known/oauth-authorization-server";
 
 mod attention;
 pub mod capability;
+pub mod known_issues;
 pub mod marks;
 pub mod notices;
 pub mod pair;
@@ -2706,13 +2708,14 @@ fn openai_error(stream: &mut TcpStream, status: u16, why: &str) {
 
 /// An OpenAI error with a machine `code`, for a client that branches on it (R695).
 fn openai_error_code(stream: &mut TcpStream, status: u16, code: &str, why: &str) {
-    let body = json!({
+    let mut body = json!({
         "error": {
             "message": why,
             "type": "invalid_request_error",
             "code": code,
         }
     });
+    known_issues::annotate(&mut body["error"]);
     reply::json(stream, status, None, &body);
 }
 
@@ -3650,8 +3653,14 @@ fn api_error(stream: &mut TcpStream, status: u16, code: &str, message: &str) {
         stream,
         status,
         None,
-        &json!({ "error": { "code": code, "message": message } }),
+        &with_known_issue(json!({ "error": { "code": code, "message": message } })),
     );
+}
+
+/// The body with `error.known_issue` added when the operator's file names its code.
+fn with_known_issue(mut body: Value) -> Value {
+    known_issues::annotate(&mut body["error"]);
+    body
 }
 
 /// Refuse a token whose line narrows it to scopes without `scope`; true when the caller may go on.

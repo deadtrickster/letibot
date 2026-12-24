@@ -105,6 +105,13 @@ shows what the room said rather than head-api's paraphrase (`head_api.rs:3823-38
 `docs/remote-control.md:681-686`). `chat_too_long` (a line over the room's 4000-byte cap) is the
 common one (`fixtures/rooms-post-400-too-long.json`).
 
+## Known-issue pointers
+
+Every body built by `api_error` or `openai_error_code` gains `error.known_issue: {row, title,
+url?}` when the operator's `known-issues.toml` (the letibot config dir) has an `[[issue]]` whose
+`code` is the error's. The key is additive and absent otherwise; the file is re-read when its mtime
+moves (`head_api/known_issues.rs`).
+
 ## What is deliberately not an error
 
 IS. Four behaviours that a client might expect to be errors and must not treat as such:
