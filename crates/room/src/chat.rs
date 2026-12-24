@@ -1688,6 +1688,12 @@ enum Record {
         by: String,
         on: bool,
     },
+    /// The whole queue of mark changes owed to an away box. Written whole on every change, so a
+    /// replay reads the last one; the queue is bounded, so the record is too.
+    HeldMarks {
+        host: String,
+        marks: Vec<crate::peer::MarkRow>,
+    },
 }
 
 /// The log chat is kept in. The file the caller named is its first segment; the state sits beside
@@ -1726,6 +1732,29 @@ fn segments(path: &Path) -> Vec<PathBuf> {
         }
         out.push(next);
     }
+}
+
+/// The `seq` of the message `author` filed under `request` in `room`, walking the log at `path`
+/// newest first. A whole-log walk, so a caller makes it without the chat's lock held.
+pub fn logged_request(path: &Path, room: &str, author: &str, request: &str) -> Option<u64> {
+    for seg in segments(path).into_iter().rev() {
+        let Ok(bytes) = std::fs::read(&seg) else {
+            continue;
+        };
+        for line in String::from_utf8_lossy(&bytes).lines().rev() {
+            if let Ok(Record::Msg {
+                request: r,
+                message,
+            }) = serde_json::from_str::<Record>(line)
+                && r == request
+                && message.author == author
+                && message.room == room
+            {
+                return Some(message.seq);
+            }
+        }
+    }
+    None
 }
 
 /// The state file beside the log.
@@ -1782,6 +1811,8 @@ pub struct Chat {
     drivers: BTreeMap<String, String>,
     /// Pins and reactions, by room and message. Room state like the asks: kept in the state file.
     marks: BTreeMap<String, BTreeMap<u64, Marks>>,
+    /// Mark changes owed to a box that is away, by its host, oldest first: what `held` is for lines.
+    held_marks: BTreeMap<String, VecDeque<crate::peer::MarkRow>>,
 }
 
 /// What one peer box last said its seats were, and when: the whole list it announced, so a seat it
@@ -1955,6 +1986,13 @@ impl Chat {
                 on,
             } => {
                 self.put_reaction(&room, seq, &word, &by, on);
+            }
+            Record::HeldMarks { host, marks } => {
+                if marks.is_empty() {
+                    self.held_marks.remove(&host);
+                } else {
+                    self.held_marks.insert(host, marks.into_iter().collect());
+                }
             }
         }
     }
@@ -2225,6 +2263,12 @@ impl Chat {
             records.push(Record::Watch {
                 seat: seat.to_string(),
                 watch: watch.clone(),
+            });
+        }
+        for (host, queue) in &self.held_marks {
+            records.push(Record::HeldMarks {
+                host: host.clone(),
+                marks: queue.iter().cloned().collect(),
             });
         }
         for (room, by_seq) in &self.marks {
@@ -2704,6 +2748,127 @@ impl Chat {
         self.find(room, seq)
     }
 
+    /// Message `seq` of `room` from the ring, else from the log: a mark may name a line the
+    /// window has long dropped.
+    pub fn line(&self, room: &str, seq: u64) -> Option<Message> {
+        if let Some(m) = self.find(room, seq) {
+            return Some(m.clone());
+        }
+        self.logged_at(seq)
+            .map(|(_, m)| m)
+            .filter(|m| m.room == room)
+    }
+
+    /// The request id a message was filed under: `peer:<author>:<seq>` for a line that came over a
+    /// link, which is how a mark names the same line on another box.
+    pub fn request_of(&self, room: &str, seq: u64) -> Option<String> {
+        if let Some(((_, request), _)) = self.said.iter().find(|(_, s)| *s == seq) {
+            return Some(request.clone());
+        }
+        self.logged_at(seq)
+            .filter(|(_, m)| m.room == room)
+            .map(|(request, _)| request)
+    }
+
+    /// The `seq` this box gave the message `author` filed under `request` in `room`.
+    pub fn seq_of_request(&self, room: &str, author: &str, request: &str) -> Option<u64> {
+        self.said_seq(author, request).or_else(|| {
+            self.log_path()
+                .and_then(|path| logged_request(&path, room, author, request))
+        })
+    }
+
+    /// [`Chat::seq_of_request`] while the replay window still holds it.
+    pub fn said_seq(&self, author: &str, request: &str) -> Option<u64> {
+        self.said
+            .iter()
+            .find(|((who, r), _)| who == author && r == request)
+            .map(|(_, seq)| *seq)
+    }
+
+    /// The log's first segment, for a walk made without the chat's lock held.
+    pub fn log_path(&self) -> Option<PathBuf> {
+        self.store.as_ref().map(|s| s.path.clone())
+    }
+
+    /// Message `seq` and its request id, out of the log. Segments are in `seq` order, so only the
+    /// one whose first message is not newer than `seq` is read whole.
+    fn logged_at(&self, seq: u64) -> Option<(String, Message)> {
+        use std::io::BufRead;
+        let store = self.store.as_ref()?;
+        for seg in segments(&store.path).into_iter().rev() {
+            let Ok(file) = std::fs::File::open(&seg) else {
+                continue;
+            };
+            let first = std::io::BufReader::new(file)
+                .lines()
+                .map_while(Result::ok)
+                .find_map(|line| match serde_json::from_str::<Record>(&line) {
+                    Ok(Record::Msg { message, .. }) => Some(message.seq),
+                    _ => None,
+                });
+            if first.is_none_or(|first| first > seq) {
+                continue;
+            }
+            let bytes = std::fs::read(&seg).ok()?;
+            return String::from_utf8_lossy(&bytes).lines().find_map(|line| {
+                match serde_json::from_str::<Record>(line) {
+                    Ok(Record::Msg { request, message }) if message.seq == seq => {
+                        Some((request, message))
+                    }
+                    _ => None,
+                }
+            });
+        }
+        None
+    }
+
+    /// Keep a mark change for `host` until that box is back; past `bound` the oldest goes.
+    pub fn hold_mark(&mut self, host: &str, mark: crate::peer::MarkRow, bound: usize) {
+        let queue = self.held_marks.entry(host.to_string()).or_default();
+        queue.push_back(mark);
+        while queue.len() > bound.max(1) {
+            queue.pop_front();
+        }
+        let marks = queue.iter().cloned().collect();
+        self.write(&[Record::HeldMarks {
+            host: host.to_string(),
+            marks,
+        }]);
+    }
+
+    /// One row per box owed mark changes, with how many.
+    pub fn held_marks(&self) -> Vec<(String, usize)> {
+        self.held_marks
+            .iter()
+            .map(|(host, q)| (host.clone(), q.len()))
+            .collect()
+    }
+
+    /// The mark changes owed to `host`, oldest first.
+    pub fn held_marks_for(&self, host: &str) -> Vec<crate::peer::MarkRow> {
+        self.held_marks
+            .get(host)
+            .map(|q| q.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// The first `went` held mark changes crossed to `host`; the rest keep their place.
+    pub fn marks_shipped_to(&mut self, host: &str, went: usize) {
+        let Some(queue) = self.held_marks.get_mut(host) else {
+            return;
+        };
+        queue.drain(..went.min(queue.len()));
+        let marks: Vec<crate::peer::MarkRow> = queue.iter().cloned().collect();
+        if marks.is_empty() {
+            self.held_marks.remove(host);
+        }
+        self.write(&[Record::HeldMarks {
+            host: host.to_string(),
+            marks,
+        }]);
+    }
+
     /// Pin (`on`) or unpin a message the room still holds. A room at [`MAX_PINS`] drops its oldest
     /// pin rather than refusing the new one: the newest decision is the one a reader needs.
     pub fn pin(
@@ -2714,7 +2879,7 @@ impl Chat {
         on: bool,
         now_ms: u64,
     ) -> Result<Marks, Refused> {
-        let Some(m) = self.find(room, seq) else {
+        let Some(m) = self.line(room, seq) else {
             return Err(Refused::UnknownMessage { seq });
         };
         let pinned = on.then(|| Pinned {
@@ -2772,7 +2937,7 @@ impl Chat {
                 max: MAX_REACTION_BYTES as u64,
             });
         }
-        if self.find(room, seq).is_none() {
+        if self.line(room, seq).is_none() {
             return Err(Refused::UnknownMessage { seq });
         }
         let known = self
@@ -4669,6 +4834,92 @@ mod store_tests {
             Chat::open(&p).marks_in(HOST_ROOM).is_empty(),
             "the rewrite keeps no stale mark"
         );
+        sweep(&p);
+    }
+
+    /// A mark reaches a line the ring has dropped: it is read back out of the log, and so is the
+    /// request a crossed line was filed under, which is how a mark from another box finds it.
+    #[test]
+    fn a_line_older_than_the_ring_is_marked_from_the_log() {
+        let p = path("marks-old");
+        let mut c = Chat::open(&p);
+        let first = c
+            .append_post(
+                1,
+                "peer:mac1/s-b1:41",
+                HOST_ROOM,
+                "mac1/s-b1",
+                Seat::Session,
+                None,
+                None,
+                Vec::new(),
+                Vec::new(),
+                "the first word",
+                false,
+            )
+            .expect("a crossed line");
+        for n in 0..RING + REPLAY + 5 {
+            say(&mut c, &format!("r{n}"), HOST_ROOM, &format!("line {n}"));
+        }
+        assert!(
+            c.message_at(HOST_ROOM, first.seq).is_none(),
+            "out of the ring"
+        );
+        assert_eq!(
+            c.line(HOST_ROOM, first.seq).map(|m| m.text),
+            Some("the first word".to_string())
+        );
+        assert_eq!(c.line("dm", first.seq), None, "the line is the room's own");
+        assert_eq!(
+            c.request_of(HOST_ROOM, first.seq).as_deref(),
+            Some("peer:mac1/s-b1:41")
+        );
+        assert_eq!(
+            c.seq_of_request(HOST_ROOM, "mac1/s-b1", "peer:mac1/s-b1:41"),
+            Some(first.seq)
+        );
+        assert_eq!(
+            c.seq_of_request(HOST_ROOM, "mac1/s-b1", "peer:mac1/s-b1:42"),
+            None
+        );
+        let marks = c
+            .pin(HOST_ROOM, first.seq, "operator", true, 5)
+            .expect("an old line is pinned");
+        assert_eq!(marks.pinned.expect("pinned").text, "the first word");
+        c.react(HOST_ROOM, first.seq, "+1", "operator", true)
+            .expect("and reacted to");
+        assert!(matches!(
+            c.pin(HOST_ROOM, first.seq + 100_000, "operator", true, 6),
+            Err(Refused::UnknownMessage { .. })
+        ));
+        // Mark changes owed to an away box survive a restart, and go in the order they were made.
+        let row = |seq| crate::peer::MarkRow {
+            room: HOST_ROOM.to_string(),
+            origin: "lab2x1".to_string(),
+            author: "lab2x1/s-a".to_string(),
+            seq,
+            by: "operator".to_string(),
+            word: None,
+            on: true,
+            ms: 1,
+        };
+        c.hold_mark("mac1", row(1), MAX_HELD);
+        c.hold_mark("mac1", row(2), MAX_HELD);
+        let again = Chat::open(&p);
+        assert_eq!(again.held_marks(), vec![("mac1".to_string(), 2)]);
+        assert_eq!(
+            again.marks_of(HOST_ROOM, first.seq).reactions["+1"].len(),
+            1
+        );
+        c.marks_shipped_to("mac1", 1);
+        assert_eq!(
+            Chat::open(&p).held_marks_for("mac1"),
+            vec![row(2)],
+            "the shipped one is gone"
+        );
+        c.marks_shipped_to("mac1", 1);
+        c.write_state();
+        assert!(Chat::open(&p).held_marks().is_empty());
         sweep(&p);
     }
 

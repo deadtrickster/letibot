@@ -67,6 +67,11 @@ pub enum PeerEvent {
     Broadcast(Box<crate::chat::Message>),
     /// A consent table a peer sent: its whole one when the link came up, or the row that changed.
     Consents(Vec<crate::peer::frame::ConsentRow>),
+    /// A pin or a reaction `host` sent, on a line this box may hold.
+    Mark {
+        host: String,
+        mark: crate::peer::frame::MarkRow,
+    },
 }
 
 /// One link, as this box reads it.

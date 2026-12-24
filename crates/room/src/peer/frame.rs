@@ -82,6 +82,9 @@ pub enum PeerFrame {
     /// Who may send whom direct messages across projects, as this box holds it: the whole table
     /// when a link comes up, and one row when a consent is given or taken back.
     Consents { rows: Vec<ConsentRow> },
+    /// A pin or a reaction on a line both boxes hold. A box that does not know the word skips the
+    /// line, and then it simply shows no marks from this one.
+    Mark { mark: MarkRow },
     /// An orderly goodbye, so the far side reads a down link as a decision rather than a fault.
     Bye { why: String },
 }
@@ -94,6 +97,25 @@ pub struct ConsentRow {
     pub to: String,
     pub session: bool,
     pub on: bool,
+}
+
+/// One mark change, naming its line the way both boxes can find it: the box that numbered it, the
+/// author as that box ships it, and its `seq` there. The far box files a crossed line under
+/// `peer:<author>:<seq>`, so that is what it looks the line up by.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkRow {
+    pub room: String,
+    /// The host that numbered the line; empty when this box cannot tell.
+    #[serde(default)]
+    pub origin: String,
+    pub author: String,
+    pub seq: u64,
+    pub by: String,
+    /// The reaction's word; absent for a pin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<String>,
+    pub on: bool,
+    pub ms: u64,
 }
 
 /// One decoded [`PeerFrame::Blob`] chunk, as the reader hands it to the coordinator's blob store.
@@ -122,6 +144,7 @@ impl PeerFrame {
             PeerFrame::Blob { .. } => "blob",
             PeerFrame::Broadcast { .. } => "broadcast",
             PeerFrame::Consents { .. } => "consents",
+            PeerFrame::Mark { .. } => "mark",
             PeerFrame::Bye { .. } => "bye",
         }
     }
@@ -223,6 +246,18 @@ mod tests {
                     session: true,
                     on: true,
                 }],
+            },
+            PeerFrame::Mark {
+                mark: MarkRow {
+                    room: "host".to_string(),
+                    origin: "lab2x1".to_string(),
+                    author: "lab2x1/s-1792".to_string(),
+                    seq: 7,
+                    by: "operator".to_string(),
+                    word: Some("+1".to_string()),
+                    on: true,
+                    ms: 9,
+                },
             },
             PeerFrame::Bye {
                 why: "stopping".to_string(),

@@ -655,6 +655,7 @@ fn operator_hello(token: Option<String>, session: &str, seat: Seat) -> Request {
         family: None,
         id: String::new(),
         nick: String::new(),
+        marks: false,
     }
 }
 

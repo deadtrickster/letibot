@@ -81,6 +81,9 @@ struct Chatty {
     early: VecDeque<(crate::chat::Message, bool)>,
 }
 
+/// What a client does with a pushed mark: the room, the line's `seq`, and its marks as they stand.
+pub type MarkHook = Arc<dyn Fn(&str, u64, &crate::chat::Marks) + Send + Sync>;
+
 /// What a client does when the room rings it - the wake, as a callback.
 pub type Wake = Arc<dyn Fn(&Event) + Send + Sync>;
 
@@ -109,6 +112,8 @@ struct Shared {
     /// moment: a message buffered just as a hook is installed would otherwise wait for a hook that
     /// has already looked.
     chat: Mutex<Chatty>,
+    /// Set before the first dial: the `Hello` asks for mark pushes only when there is a reader.
+    marks: Option<MarkHook>,
     live: Mutex<Option<Live>>,
     generation: std::sync::atomic::AtomicU64,
     /// One round trip at a time: the reply channel below is a single slot, and two calls in flight
@@ -217,6 +222,23 @@ impl Client {
         shared.dial()
     }
 
+    /// [`Client::connect_as`] that also hears every pin and reaction that moves on a line it may
+    /// see, made by anybody but this connection.
+    pub fn connect_marked(
+        path: impl Into<PathBuf>,
+        speaker: Speaker,
+        room: impl Into<String>,
+        seat: crate::chat::Seat,
+        wake: Wake,
+        marks: MarkHook,
+    ) -> Result<Client, ClientError> {
+        let mut client = Self::build(path, speaker, room, seat, wake);
+        Arc::get_mut(&mut client.inner)
+            .expect("the only reference")
+            .marks = Some(marks);
+        client.dial()
+    }
+
     /// The client, before it has dialled: what a caller sets its seat on.
     fn build(
         path: impl Into<PathBuf>,
@@ -233,6 +255,7 @@ impl Client {
                 wake,
                 seat,
                 chat: Mutex::new(Chatty::default()),
+                marks: None,
                 live: Mutex::new(None),
                 seat_id: Mutex::new(String::new()),
                 nick: Mutex::new(String::new()),
@@ -445,6 +468,7 @@ impl Client {
             family: None,
             id: self.inner.seat_id.lock().expect("the seat lock").clone(),
             nick: self.inner.nick.lock().expect("the nick lock").clone(),
+            marks: self.inner.marks.is_some(),
         };
         write_frame(&mut writer, &hello)?;
         let first = read_frame(&mut reader)
@@ -567,6 +591,12 @@ impl Client {
                             };
                             if let Some(hook) = hook {
                                 hook(&message, names_you);
+                            }
+                        }
+                        // A push, never a reply: it must not take the slot a request waits on.
+                        Some(Response::MarkMoved { room, seq, marks }) => {
+                            if let Some(hook) = me.inner.marks.as_ref() {
+                                hook(&room, seq, &marks);
                             }
                         }
                         Some(Response::Bye { why }) => {

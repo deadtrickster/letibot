@@ -1452,6 +1452,12 @@ fn read_loop(inner: &Arc<Inner>, reader: &mut BufReader<TcpStream>, far: &str) -
                 }
                 inner.announce_event(PeerEvent::Consents(rows));
             }
+            PeerFrame::Mark { mark } => {
+                inner.announce_event(PeerEvent::Mark {
+                    host: far.to_string(),
+                    mark,
+                });
+            }
             PeerFrame::Bye { why } => return format!("{far} said goodbye: {why}"),
             PeerFrame::Hello { .. }
             | PeerFrame::Challenge { .. }

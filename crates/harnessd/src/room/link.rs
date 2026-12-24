@@ -1930,7 +1930,7 @@ fn answer_sentence(response: &Response, me: &str) -> Result<String, String> {
             None => format!("`{room}` is back in the room lists"),
         },
         Response::Roster { room, rows } => roster_sentence(room, rows),
-        Response::Marked { room, seq, marks } => {
+        Response::Marked { room, seq, marks } | Response::MarkMoved { room, seq, marks } => {
             let pin = if marks.pinned.is_some() {
                 "pinned"
             } else {

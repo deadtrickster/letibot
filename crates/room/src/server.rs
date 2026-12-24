@@ -110,6 +110,8 @@ struct Conn {
     id: String,
     /// The label this connection is drawn by: the `Hello`'s `nick`, else the name it speaks as.
     nick: String,
+    /// The `Hello` asked for [`Response::MarkMoved`] pushes.
+    marks: bool,
 }
 
 impl Conn {
@@ -699,8 +701,9 @@ impl Server {
                 self.say_beacon_back(&format!("{host} linked"));
                 // And what this box was told about consents while they were apart.
                 self.ship_consents(&host);
-                // And every line it kept for that box while it was away.
+                // And every line it kept for that box while it was away, then the marks on them.
                 self.ship_held(&host);
+                self.ship_held_marks(&host);
             }
             PeerEvent::Down { host, why } => {
                 self.inner
@@ -722,6 +725,7 @@ impl Server {
             PeerEvent::Message(message) => self.accept_remote(*message),
             PeerEvent::Broadcast(message) => self.accept_broadcast(*message),
             PeerEvent::Consents(rows) => self.learn_consents(rows),
+            PeerEvent::Mark { host, mark } => self.accept_mark(&host, mark),
         }
     }
 
@@ -1749,6 +1753,11 @@ impl Server {
     /// order they will go. It survives a restart, because the queue is in the chat store.
     pub fn held_away(&self) -> Vec<(String, usize)> {
         self.inner.chat.lock().expect("the chat lock").held()
+    }
+
+    /// The same for pins and reactions: one row per away box, with how many changes it is owed.
+    pub fn held_marks_away(&self) -> Vec<(String, usize)> {
+        self.inner.chat.lock().expect("the chat lock").held_marks()
     }
 
     /// Whether the store has kept what `host` said its seats are - the fact a restart reads, which
@@ -5073,13 +5082,18 @@ impl Server {
                     return refuse(None, Self::room_refusal(project, &room));
                 }
                 let by = self.wake_name(name);
-                let mut chat = self.inner.chat.lock().expect("the chat lock");
-                let seen = chat
-                    .message_at(&room, *seq)
-                    .is_some_and(|m| self.visible(name, seat, project, m));
-                if !seen {
+                // Read before the lock is taken again for the change: a line past the ring is a
+                // walk of the log, and visibility reads the rooms.
+                let line = self
+                    .inner
+                    .chat
+                    .lock()
+                    .expect("the chat lock")
+                    .line(&room, *seq);
+                if !line.is_some_and(|m| self.visible(name, seat, project, &m)) {
                     return refuse(None, crate::Refused::UnknownMessage { seq: *seq });
                 }
+                let mut chat = self.inner.chat.lock().expect("the chat lock");
                 let marked = match frame {
                     Request::React { word, .. } => chat.react(&room, *seq, word, &by, *on),
                     _ => chat.pin(&room, *seq, &by, *on, now),
@@ -5109,8 +5123,8 @@ impl Server {
                     .filter(|m| {
                         room != chat::DM_ROOM
                             || chat
-                                .message_at(&room, m.seq)
-                                .is_some_and(|msg| self.visible(name, seat, project, msg))
+                                .line(&room, m.seq)
+                                .is_some_and(|msg| self.visible(name, seat, project, &msg))
                     })
                     .collect();
                 Response::Marks { room, rows }
@@ -5639,6 +5653,245 @@ impl Server {
         }
         if short > 0 {
             eprintln!("room: {host} went away again with {short} line(s) still kept for it");
+        }
+    }
+
+    /// A pin or a reaction moved on `room`'s line `seq`, made by `name` with `frame`: every
+    /// connection that follows marks hears it except `except`, which has the answer, and the change
+    /// goes on to the boxes that hold the line.
+    fn mark_moved(
+        &self,
+        except: Option<u64>,
+        name: &str,
+        frame: &Request,
+        room: &str,
+        seq: u64,
+        marks: &chat::Marks,
+    ) {
+        let (word, on) = match frame {
+            Request::Pin { on, .. } => (None, *on),
+            Request::React { word, on, .. } => (Some(word.trim().to_string()), *on),
+            _ => return,
+        };
+        let line = self
+            .inner
+            .chat
+            .lock()
+            .expect("the chat lock")
+            .line(room, seq);
+        let Some(line) = line else {
+            return;
+        };
+        self.push_mark(except, &line, marks);
+        let ms = match (&word, &marks.pinned) {
+            (None, Some(p)) => p.ms,
+            _ => now_ms(),
+        };
+        let row = crate::peer::MarkRow {
+            by: self.wake_name(name),
+            word,
+            on,
+            ms,
+            ..self.mark_row(&line)
+        };
+        self.ship_mark(&line, row, None);
+    }
+
+    /// Tell every connection that follows marks and may read `line` what its marks are now.
+    fn push_mark(&self, except: Option<u64>, line: &chat::Message, marks: &chat::Marks) {
+        let followers: Vec<(u64, Arc<Conn>)> = self
+            .inner
+            .conns
+            .lock()
+            .expect("the connections lock")
+            .iter()
+            .filter(|(id, c)| c.marks && Some(**id) != except)
+            .map(|(id, c)| (*id, Arc::clone(c)))
+            .collect();
+        for (_, c) in followers {
+            if self.visible(&c.who.session, c.seat, &c.project, line) {
+                c.send(Response::MarkMoved {
+                    room: line.room.clone(),
+                    seq: line.seq,
+                    marks: marks.clone(),
+                });
+            }
+        }
+    }
+
+    /// `line` named the way another box finds it: a line that came over a link by the request it
+    /// was filed under there, and this box's own line by its author's id and its seq here.
+    fn mark_row(&self, line: &chat::Message) -> crate::peer::MarkRow {
+        let request = self
+            .inner
+            .chat
+            .lock()
+            .expect("the chat lock")
+            .request_of(&line.room, line.seq);
+        let crossed = request
+            .as_deref()
+            .and_then(|r| r.strip_prefix("peer:"))
+            .and_then(|r| r.rsplit_once(':'))
+            .and_then(|(author, seq)| Some((author.to_string(), seq.parse::<u64>().ok()?)));
+        let (origin, author, seq) = match crossed {
+            Some((author, seq)) => (
+                crate::SeatId::parse(&author)
+                    .map(|id| id.host().to_string())
+                    .unwrap_or_default(),
+                author,
+                seq,
+            ),
+            None => (self.seat_host(), self.principal_of(&line.author), line.seq),
+        };
+        crate::peer::MarkRow {
+            room: line.room.clone(),
+            origin,
+            author,
+            seq,
+            by: String::new(),
+            word: None,
+            on: true,
+            ms: 0,
+        }
+    }
+
+    /// The boxes a mark on `line` goes to, each with whether it is kept for that box while it is
+    /// away. The box that numbered the line knows where it went; any other box sends the mark to
+    /// that one, and to every linked box when it cannot tell which that is.
+    fn mark_hosts(
+        &self,
+        peer: &Peer,
+        line: &chat::Message,
+        row: &crate::peer::MarkRow,
+    ) -> Vec<(String, bool)> {
+        let me = self.seat_host();
+        let mut out: Vec<(String, bool)> = Vec::new();
+        let mut add = |host: String, hold: bool| {
+            if host != me && !host.is_empty() && !out.iter().any(|(h, _)| *h == host) {
+                out.push((host, hold));
+            }
+        };
+        if row.origin == me {
+            if line.to.is_none() && line.say_kind() == crate::SayKind::Announce {
+                peer.up().into_iter().for_each(|h| add(h, false));
+            }
+            if let Some(id) = line.to.as_deref().and_then(crate::SeatId::parse) {
+                add(id.host().to_string(), true);
+            }
+            for m in chat::mentions(&line.text) {
+                if let Some(id) = crate::SeatId::parse(&m) {
+                    add(id.host().to_string(), true);
+                }
+            }
+        } else if !row.origin.is_empty() {
+            add(row.origin.clone(), true);
+        } else {
+            peer.up().into_iter().for_each(|h| add(h, false));
+        }
+        out
+    }
+
+    /// Send one mark change over the links `line` crossed, keeping it for a box that is away.
+    /// `skip` is the box it came from.
+    fn ship_mark(&self, line: &chat::Message, row: crate::peer::MarkRow, skip: Option<&str>) {
+        let Some(peer) = self.peer() else {
+            return;
+        };
+        for (host, hold) in self.mark_hosts(&peer, line, &row) {
+            if skip == Some(host.as_str()) {
+                continue;
+            }
+            let sent = peer.ship(&host, PeerFrame::Mark { mark: row.clone() });
+            if !sent && hold {
+                self.inner.chat.lock().expect("the chat lock").hold_mark(
+                    &host,
+                    row.clone(),
+                    chat::MAX_HELD,
+                );
+            }
+        }
+    }
+
+    /// The mark changes kept for a box that was away, after its lines, so each finds its line.
+    fn ship_held_marks(&self, host: &str) {
+        let Some(peer) = self.peer() else {
+            return;
+        };
+        let rows = self
+            .inner
+            .chat
+            .lock()
+            .expect("the chat lock")
+            .held_marks_for(host);
+        let went = rows
+            .iter()
+            .take_while(|mark| {
+                peer.ship(
+                    host,
+                    PeerFrame::Mark {
+                        mark: (*mark).clone(),
+                    },
+                )
+            })
+            .count();
+        if went > 0 {
+            self.inner
+                .chat
+                .lock()
+                .expect("the chat lock")
+                .marks_shipped_to(host, went);
+        }
+    }
+
+    /// A mark a linked box sent: applied to this box's copy of the line, told to whoever follows
+    /// marks here, and passed on by the box that numbered the line to the others it went to. A line
+    /// this box does not hold is not news here.
+    fn accept_mark(&self, from: &str, mark: crate::peer::MarkRow) {
+        let me = self.seat_host();
+        let seq = match mark.origin == me {
+            true => Some(mark.seq),
+            false => {
+                let request = format!("peer:{}:{}", mark.author, mark.seq);
+                let (said, log) = {
+                    let chat = self.inner.chat.lock().expect("the chat lock");
+                    (chat.said_seq(&mark.author, &request), chat.log_path())
+                };
+                said.or_else(|| {
+                    log.and_then(|p| chat::logged_request(&p, &mark.room, &mark.author, &request))
+                })
+            }
+        };
+        let line = seq.and_then(|seq| {
+            self.inner
+                .chat
+                .lock()
+                .expect("the chat lock")
+                .line(&mark.room, seq)
+        });
+        let line =
+            line.filter(|m| mark.origin != me || self.principal_of(&m.author) == mark.author);
+        let Some(line) = line else {
+            eprintln!(
+                "room: {from} marked #{} of {} in [{}], a line this box does not hold",
+                mark.seq, mark.author, mark.room
+            );
+            return;
+        };
+        let marked = {
+            let mut chat = self.inner.chat.lock().expect("the chat lock");
+            match &mark.word {
+                Some(word) => chat.react(&line.room, line.seq, word, &mark.by, mark.on),
+                None => chat.pin(&line.room, line.seq, &mark.by, mark.on, mark.ms),
+            }
+        };
+        match marked {
+            Ok(marks) => {
+                self.push_mark(None, &line, &marks);
+                if mark.origin == me {
+                    self.ship_mark(&line, mark, Some(from));
+                }
+            }
+            Err(why) => eprintln!("room: a mark from {from} was refused here ({why})"),
         }
     }
 
@@ -7476,13 +7729,14 @@ impl Server {
                         return;
                     }
                 };
-                let (speaker, seat, family, seat_id, seat_nick) = match &hello {
+                let (speaker, seat, family, seat_id, seat_nick, follows_marks) = match &hello {
                     Request::Hello {
                         speaker,
                         seat,
                         family,
                         id,
                         nick,
+                        marks,
                         ..
                     } => (
                         speaker.clone(),
@@ -7490,6 +7744,7 @@ impl Server {
                         family_of(*seat, &speaker.session, family.as_deref()),
                         id.trim().to_string(),
                         nick.trim().to_string(),
+                        *marks,
                     ),
                     _ => return,
                 };
@@ -7563,6 +7818,7 @@ impl Server {
                     family,
                     id: seat_id.clone(),
                     nick: seat_nick.clone(),
+                    marks: follows_marks,
                 });
                 me.inner
                     .conns
@@ -7667,6 +7923,9 @@ impl Server {
                     // pushed to it either. An event that is queued first is one the client cannot
                     // outrun.
                     me.route(&landed_in, &answer.events);
+                    if let Response::Marked { room, seq, marks } = &answer.response {
+                        me.mark_moved(Some(id), &speaker.session, &frame, room, *seq, marks);
+                    }
                     conn.send(answer.response);
                     if parting {
                         break;
@@ -8572,6 +8831,7 @@ mod tests {
             family: None,
             id: String::new(),
             nick: String::new(),
+            marks: false,
         })
         .unwrap();
         a.write_all(format!("{hello}\n").as_bytes()).unwrap();
@@ -8642,6 +8902,7 @@ mod tests {
                 family: None,
                 id: String::new(),
                 nick: String::new(),
+                marks: false,
             },
             now_ms(),
         );
@@ -8672,6 +8933,7 @@ mod tests {
                 family: None,
                 id: String::new(),
                 nick: String::new(),
+                marks: false,
             },
             now_ms(),
         );
@@ -8709,6 +8971,7 @@ mod tests {
                 family: None,
                 id: String::new(),
                 nick: String::new(),
+                marks: false,
             },
             now,
         );
@@ -9065,6 +9328,7 @@ mod tests {
             family: None,
             id: String::new(),
             nick: String::new(),
+            marks: false,
         };
         let bye = |why: &str| Response::Bye { why: why.into() };
         conn.send(bye("one"));

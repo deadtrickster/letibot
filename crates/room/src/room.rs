@@ -306,7 +306,7 @@ pub enum Refused {
     UnknownThread {
         thread: u64,
     },
-    /// A pin or a reaction names a message the room no longer holds in its window.
+    /// A pin or a reaction names a message this room has not got, or one the caller may not read.
     UnknownMessage {
         seq: u64,
     },
@@ -662,7 +662,7 @@ impl fmt::Display for Refused {
 
             Refused::UnknownMessage { seq } => write!(
                 f,
-                "#{seq} is not among the room's recent messages, so it cannot be pinned or \
+                "#{seq} is not a message of this room you can read, so it cannot be pinned or \
                  reacted to"
             ),
             Refused::BadReaction { max } => write!(

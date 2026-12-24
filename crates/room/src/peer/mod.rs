@@ -21,7 +21,7 @@ pub mod profile;
 mod run;
 
 pub use cookie::{Cookie, CookieError};
-pub use frame::{BLOB_CHUNK, BlobChunk, ConsentRow, PEER_PROTOCOL, PeerFrame};
+pub use frame::{BLOB_CHUNK, BlobChunk, ConsentRow, MarkRow, PEER_PROTOCOL, PeerFrame};
 pub use mesh::{Link, Mesh, PeerEvent, Tick};
 pub use profile::{Introductions, ProjectProfile, RepoIdentity, SeatProfile};
 pub use run::{BlobSink, Peer, PeerConfig, STOPPING, SeatsSink, fd_words, raise_fd_limit};

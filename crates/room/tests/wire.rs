@@ -27,6 +27,7 @@ fn every_frame_round_trips_through_json() {
             family: None,
             id: "lab2x1/s-a".to_string(),
             nick: "adb".to_string(),
+            marks: false,
         },
         Request::Post {
             id: "r1".to_string(),
@@ -167,6 +168,7 @@ fn the_hello_hands_out_the_lease_and_refuses_a_subagent_at_the_door() {
             family: None,
             id: String::new(),
             nick: String::new(),
+            marks: false,
         },
         1_000,
     );
@@ -202,6 +204,7 @@ fn the_hello_hands_out_the_lease_and_refuses_a_subagent_at_the_door() {
             family: None,
             id: String::new(),
             nick: String::new(),
+            marks: false,
         },
         1_001,
     ) {
@@ -224,6 +227,7 @@ fn the_hello_hands_out_the_lease_and_refuses_a_subagent_at_the_door() {
             family: None,
             id: String::new(),
             nick: String::new(),
+            marks: false,
         },
         1_002,
     ) {
@@ -483,4 +487,45 @@ fn the_rooms_read_answers_every_item_and_the_open_questions() {
         }
         other => panic!("a room read answers a room: {other:?}"),
     }
+}
+
+/// `marks` on a `Hello` is additive: an older client's hello reads as not following, a follower's
+/// says so, and the hello of one that does not follow carries no `marks` key at all.
+#[test]
+fn a_hello_asks_for_marks_only_when_it_says_so() {
+    let old = r#"{"type":"hello","protocol":18,"speaker":{"session":"s-a"},"room":"lab2x1"}"#;
+    match serde_json::from_str::<Request>(old).expect("an older hello") {
+        Request::Hello { marks, .. } => assert!(!marks),
+        other => panic!("{other:?}"),
+    }
+    let hello = |marks| Request::Hello {
+        protocol: ROOM_PROTOCOL_VERSION,
+        speaker: Speaker::top_level("s-a"),
+        room: "lab2x1".to_string(),
+        seat: Default::default(),
+        token: None,
+        share: false,
+        family: None,
+        id: String::new(),
+        nick: String::new(),
+        marks,
+    };
+    assert!(
+        !serde_json::to_string(&hello(false))
+            .unwrap()
+            .contains("marks")
+    );
+    let follows = serde_json::to_string(&hello(true)).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Request>(&follows).unwrap(),
+        hello(true)
+    );
+    let pushed = Response::MarkMoved {
+        room: "host".to_string(),
+        seq: 4,
+        marks: Default::default(),
+    };
+    let line = serde_json::to_string(&pushed).unwrap();
+    assert!(line.contains("\"type\":\"mark_moved\""), "{line}");
+    assert_eq!(serde_json::from_str::<Response>(&line).unwrap(), pushed);
 }

@@ -241,6 +241,10 @@ pub enum Request {
         /// speak as*.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         nick: String,
+        /// The connection reads [`Response::MarkMoved`] pushes. Opt-in, because a client that
+        /// predates the frame reads an unknown push as a broken connection.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        marks: bool,
     },
     /// The rooms this connection may see, with unread counts.
     Rooms,
@@ -849,6 +853,13 @@ pub enum Response {
     Marks {
         room: String,
         rows: Vec<crate::chat::MarkView>,
+    },
+    /// A pin or a reaction moved on a line this reader may see, pushed to a connection that said
+    /// `marks` in its `Hello`: the line's marks as they stand now.
+    MarkMoved {
+        room: String,
+        seq: u64,
+        marks: crate::chat::Marks,
     },
     /// The ask a frame made or settled, as the room holds it now - the answer to [`Request::Ask`],
     /// [`Request::Reply`], [`Request::Decline`] and [`Request::Withdraw`].

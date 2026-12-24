@@ -624,6 +624,72 @@ mod tests {
         server.stop();
     }
 
+    /// A head's `/pin` and `/react` go through this seat as the operator, and the change reaches a
+    /// connection that follows marks - head-api's, which is how a TUI-side pin shows in the chat.
+    #[test]
+    fn a_heads_pin_and_reaction_reach_a_follower_of_marks() {
+        let (server, sock) = serve("pins");
+        let seat = OperatorSeat::new(sock.clone());
+        let bell: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(|_: &str| {});
+        let writer = crate::room::link::SessionRoom::connect(
+            "s-op-pin",
+            &sock,
+            "aaaaaaaaaaaa",
+            None,
+            bell,
+            None,
+        )
+        .expect("a session link");
+        writer
+            .call(
+                "say",
+                &json!({"room": "host", "text": "the gate is green", "kind": "announce"}),
+            )
+            .expect("the session's word lands");
+        let seq =
+            seat.ask("h1", json!({"type": "read", "room": "host", "since": 0}))["rows"][0]["seq"]
+                .as_u64()
+                .expect("the line");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        let follower = Client::connect_marked(
+            &sock,
+            Speaker::top_level(OPERATOR),
+            letibot_room::host_key(),
+            Seat::Operator,
+            Arc::new(|_: &letibot_room::Event| {}),
+            Arc::new(move |room, seq, marks| {
+                let _ = tx
+                    .lock()
+                    .unwrap()
+                    .send((room.to_string(), seq, marks.clone()));
+            }),
+        )
+        .expect("a follower of marks");
+
+        let pinned = seat.ask("h1", json!({"type": "pin", "room": "host", "seq": seq}));
+        assert_eq!(pinned["type"], "marked", "{pinned}");
+        let (room, at, marks) = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the pin is pushed");
+        assert_eq!((room.as_str(), at), ("host", seq));
+        assert_eq!(marks.pinned.expect("pinned").by, OPERATOR);
+        let reacted = seat.ask(
+            "h1",
+            json!({"type": "react", "room": "host", "seq": seq, "word": "+1"}),
+        );
+        assert_eq!(
+            reacted["marks"]["reactions"]["+1"][0], OPERATOR,
+            "{reacted}"
+        );
+        let (_, _, marks) = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the reaction is pushed");
+        assert_eq!(marks.reactions["+1"].len(), 1);
+        drop(follower);
+        server.stop();
+    }
+
     /// What one head read stays read for the next head of the same daemon.
     #[test]
     fn a_mark_outlives_the_head_that_set_it() {
