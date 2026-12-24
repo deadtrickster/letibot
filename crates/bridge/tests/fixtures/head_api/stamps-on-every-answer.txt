@@ -1,6 +1,6 @@
 GET /v1/models -> HTTP/1.1 200 OK
 Content-Type: application/json
-Content-Length: 27
+Content-Length: <len>
 X-Letibot-Protocol: 1
 X-Letibot-Build: <build>
 Cache-Control: no-store
@@ -8,7 +8,7 @@ Connection: close
 {"object":"list","data":[]}
 GET /v1/models -> HTTP/1.1 401 Unauthorized
 Content-Type: application/json
-Content-Length: 108
+Content-Length: <len>
 X-Letibot-Protocol: 1
 X-Letibot-Build: <build>
 WWW-Authenticate: Bearer resource_metadata="http://<addr>/.well-known/oauth-protected-resource"
@@ -17,7 +17,7 @@ Connection: close
 {"error":{"message":"no bearer token: send `Authorization: Bearer <token>`","type":"invalid_request_error"}}
 GET /v1/models -> HTTP/1.1 401 Unauthorized
 Content-Type: application/json
-Content-Length: 92
+Content-Length: <len>
 X-Letibot-Protocol: 1
 X-Letibot-Build: <build>
 WWW-Authenticate: Bearer resource_metadata="http://<addr>/.well-known/oauth-protected-resource"
@@ -26,7 +26,7 @@ Connection: close
 {"error":{"message":"the bearer token is not this server's","type":"invalid_request_error"}}
 GET /v1/no-such-route -> HTTP/1.1 404 Not Found
 Content-Type: application/json
-Content-Length: 81
+Content-Length: <len>
 X-Letibot-Protocol: 1
 X-Letibot-Build: <build>
 Cache-Control: no-store
@@ -34,7 +34,7 @@ Connection: close
 {"error":{"message":"no route /v1/no-such-route","type":"invalid_request_error"}}
 POST /v1/models -> HTTP/1.1 405 Method Not Allowed
 Content-Type: application/json
-Content-Length: 67
+Content-Length: <len>
 X-Letibot-Protocol: 1
 X-Letibot-Build: <build>
 Cache-Control: no-store
@@ -42,7 +42,7 @@ Connection: close
 {"error":{"message":"wrong method","type":"invalid_request_error"}}
 GET /v1/info -> HTTP/1.1 200 OK
 Content-Type: application/json
-Content-Length: 1244
+Content-Length: <len>
 X-Letibot-Protocol: 1
 X-Letibot-Build: <build>
 Cache-Control: no-store

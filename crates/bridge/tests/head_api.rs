@@ -748,6 +748,23 @@ fn every_answer_carries_the_stamps_and_only_the_401_carries_the_challenge() {
                 "{path}",
             );
         }
+        // The length counts the build stamp and the address, which differ by box: it is checked
+        // against the body here and masked in the golden.
+        assert_eq!(
+            header(&head, "Content-Length").as_deref(),
+            Some(body.len().to_string().as_str()),
+            "{method} {path}"
+        );
+        let head: Vec<String> = head
+            .iter()
+            .map(|l| {
+                if l.starts_with("Content-Length:") {
+                    "Content-Length: <len>".to_string()
+                } else {
+                    l.clone()
+                }
+            })
+            .collect();
         said.push_str(&format!("{method} {path} -> {}\n", head.join("\n")));
         said.push_str(&body);
         said.push('\n');
