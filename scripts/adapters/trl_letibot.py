@@ -262,7 +262,7 @@ def sync_adapters_to(trainer, target, lora_dir):
     client.load_lora_adapter = load_remote
 
 
-def load_model(path, four_bit, gpu=0, ngram_on_cpu=True):
+def load_model(path, four_bit, gpu=0, ngram_on_cpu=True, experts="grouped_mm"):
     """The trainer's model, with the frozen 38 GiB n-gram table in host memory from the start: loaded
     whole on one 96 GB GPU it does not fit, and vLLM keeps it on the host too. Variant A quantizes
     the rest to NF4 (QLoRA); variant B keeps bf16."""
@@ -280,7 +280,10 @@ def load_model(path, four_bit, gpu=0, ngram_on_cpu=True):
         )
     # On unified memory (GB10) "cpu" saves nothing, and bnb would keep the CPU table in fp32 (~76 GB).
     device_map = {NGRAM: "cpu", "": gpu} if ngram_on_cpu else {"": gpu}
-    return loader.from_pretrained(path, dtype=torch.bfloat16, device_map=device_map, **kw)
+    # Named, never left to a default: batched_mm gathers one expert matrix per token and would need
+    # hundreds of GB at an 8k row.
+    return loader.from_pretrained(path, dtype=torch.bfloat16, device_map=device_map,
+                                  experts_implementation=experts, **kw)
 
 
 def pipeline_hooks(trainer, link):

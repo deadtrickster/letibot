@@ -120,7 +120,7 @@ def lora_config(r=32, alpha=64):
 
 # --- stage 1 -------------------------------------------------------------------------------------
 
-def load_layers(path, lo, hi, device, dtype=torch.bfloat16):
+def load_layers(path, lo, hi, device, dtype=torch.bfloat16, experts="grouped_mm"):
     """Layers [lo, hi) as a ModuleList, reading only their tensors from the shards."""
     from safetensors import safe_open
     from transformers.models.qwen4_exp import modeling_qwen4_exp as M
@@ -128,6 +128,7 @@ def load_layers(path, lo, hi, device, dtype=torch.bfloat16):
     cfg = stage_text_config(path, lo, hi).get_text_config()
     # Standalone layers get no dispatch from from_pretrained; name the attention kernel stage 0 uses.
     cfg._attn_implementation = "sdpa"
+    cfg._experts_implementation = experts
     with torch.device("meta"):
         layers = torch.nn.ModuleList(M.Qwen4ExpTextDecoderLayer(cfg, i) for i in range(hi - lo))
     index = os.path.join(path, "model.safetensors.index.json")
@@ -345,12 +346,17 @@ def main(argv=None):
     ap.add_argument("--master", required=True, help="stage 0's HOST:PORT on the stage link")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--dtype", default="bfloat16")
+    ap.add_argument("--experts", default="grouped_mm", choices=("grouped_mm", "eager"))
+    ap.add_argument("--cuda-fraction", type=float, default=0.0,
+                    help="PyTorch's own cap on CUDA memory, a second fence besides the cgroup")
     a = ap.parse_args(argv)
     from transformers import AutoConfig
 
     end = a.layers_end or AutoConfig.from_pretrained(a.model).get_text_config().num_hidden_layers
     dev = torch.device(a.device, 0) if a.device == "cuda" else torch.device("cpu")
-    layers = load_layers(a.model, a.split, end, dev, getattr(torch, a.dtype))
+    if a.cuda_fraction and dev.type == "cuda":
+        torch.cuda.set_per_process_memory_fraction(a.cuda_fraction, dev)
+    layers = load_layers(a.model, a.split, end, dev, getattr(torch, a.dtype), a.experts)
     print(f"stage 1: layers {a.split}-{end - 1} loaded on {dev}", file=sys.stderr, flush=True)
     link = Link(a.master, 1, a.device)
     Stage1(layers, link, a.split).serve()
