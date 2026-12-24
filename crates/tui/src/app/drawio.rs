@@ -405,6 +405,17 @@ const BREAK_TAGS: [&str; 8] = ["br", "div", "p", "li", "tr", "h1", "h2", "h3"];
 
 /// An HTML label as runs: `<b>`, `<i>`, `<u>` and `<font color>` mark the text they wrap, any
 /// other tag is dropped, `<br>` and its fellows break the line, and entities are decoded.
+/// A label's plain text, for the selection picker: the runs' text without their styles.
+fn label_text(value: &str, html: bool) -> String {
+    if !html {
+        return value.to_string();
+    }
+    trim_runs(html_runs(value))
+        .iter()
+        .map(|r| r.text.as_str())
+        .collect()
+}
+
 fn html_runs(value: &str) -> Vec<Run> {
     let mut out: Vec<Run> = Vec::new();
     let mut st = RunStyle::default();
