@@ -9,10 +9,12 @@ Imported only where TRL is installed (the `train` venv); rollout.py, capture.py 
 """
 import argparse
 import asyncio
+import json
 import logging
 import os
 import sys
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
@@ -21,6 +23,7 @@ import capture
 import proxy
 import rollout as rolloutlib
 import tasks as tasklib
+from transformers import TrainerCallback
 from trl import AsyncGRPOTrainer
 from trl.trainer.async_grpo_trainer import AsyncRolloutLoop, Rollout, TurnRecord
 
@@ -30,6 +33,28 @@ logger = logging.getLogger(__name__)
 # from the model's generation config otherwise).
 FULL_VOCAB = {"top_p": 1.0, "top_k": -1, "min_p": 0.0, "repetition_penalty": 1.0,
               "presence_penalty": 0.0, "frequency_penalty": 0.0}
+
+
+def append_jsonl(path, obj):
+    """One line per event, for the window's dashboard (its file source tails these)."""
+    if not path:
+        return
+    with open(path, "a") as f:
+        f.write(json.dumps(obj, separators=(",", ":")) + "\n")
+
+
+class JsonlLog(TrainerCallback):
+    """The trainer's per-step logs (loss, reward mean/std, step time, ...) as JSON lines."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def on_log(self, args, state, control, logs=None, **kwargs):
+        append_jsonl(self.path, {"ts": time.time(), "step": state.global_step, **(logs or {})})
+
+    def on_save(self, args, state, control, **kwargs):
+        append_jsonl(self.path, {"ts": time.time(), "step": state.global_step, "event": "checkpoint",
+                                 "dir": os.path.join(args.output_dir, f"checkpoint-{state.global_step}")})
 
 
 class LetibotRolloutLoop(AsyncRolloutLoop):
@@ -82,6 +107,7 @@ class LetibotRolloutLoop(AsyncRolloutLoop):
         except Exception:
             logger.warning("letibot rollout %s failed; unscorable", rid, exc_info=True)
             return self._EMPTY
+        append_jsonl(self.lb.get("rollouts_log"), out)
         if out.get("unscorable"):
             logger.warning("rollout %s (%s) unscorable: %s", rid, task["id"], out["unscorable"])
             return self._EMPTY
@@ -195,9 +221,11 @@ def main(argv=None):
         "tasks_dir": a.tasks_dir, "split": a.split, "repo": a.repo, "work": a.work, "records": a.records,
         "vllm_url": a.vllm_url, "where": a.where, "verify_in": a.where, "vm_args": a.vm_arg,
         "harnessd": a.harnessd, "window": a.window, "w_eff": a.w_eff,
+        "rollouts_log": os.path.join(a.output_dir, "rollouts.jsonl"),
     }
     trainer = LetibotAsyncGRPOTrainer(model=model, args=config, train_dataset=dataset, processing_class=tokenizer,
                                       peft_config=peft_config, letibot=letibot)
+    trainer.add_callback(JsonlLog(os.path.join(a.output_dir, "train.jsonl")))
     trainer.train(resume_from_checkpoint=a.resume_from_checkpoint)
     trainer.save_model()
 
