@@ -70,7 +70,10 @@ def write_config(root, proxy, model, window):
 
 
 def harnessd_argv(a, root, ws, session):
+    # A host session's shell needs a cgroup subtree of its own; a VM session's tools run in the guest.
+    scope = ["systemd-run", "--user", "--scope", "-p", "Delegate=yes", "--quiet", "--"] if a.where == "host" else []
     argv = [
+        *scope,
         a.harnessd,
         "--socket", os.path.join(root, "daemon.sock"),
         "--store", os.path.join(root, "sessions.db"),
@@ -92,9 +95,9 @@ def harnessd_argv(a, root, ws, session):
     return argv
 
 
-def metrics_counts(data_home, session):
-    """tool errors and edits from the run's own metrics.db; the summary has no error count."""
-    path = os.path.join(data_home, "letibot", "metrics.db")
+def metrics_counts(root, session):
+    """tool errors and edits from the run's own metrics.db (beside its store); the summary has no error count."""
+    path = os.path.join(root, "metrics.db")
     out = {"tool_errors": None, "edits": None, "turn_outcomes": []}
     if not os.path.exists(path):
         return out
@@ -154,6 +157,8 @@ def read_verdict(proc):
 
 
 def run(a):
+    if not os.path.isfile(a.verify):
+        raise SystemExit(f"--verify {a.verify}: no such file")
     task = tasklib.load_task(os.path.dirname(os.path.abspath(a.task)), os.path.basename(os.path.abspath(a.task)))
     a.task_id = task["id"]
     a.instruction = task["instruction"]
@@ -187,7 +192,7 @@ def run(a):
     except (FileNotFoundError, ValueError):
         summary = None
     records = capture.load_records(capture.records_path(a.records, session))
-    counts = metrics_counts(data_home, session)
+    counts = metrics_counts(root, session)
     passed, why = (None, "the session did not end") if status is None else (
         verify_firecode(a, task, ws, start, root) if a.verify_in == "firecode" else verify_host(a, task, ws, start, root)
     )

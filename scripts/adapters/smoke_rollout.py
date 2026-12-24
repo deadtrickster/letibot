@@ -25,8 +25,9 @@ import tasks as tasklib
 
 
 def oracle_script(patch):
+    # Keyed on the conversation, not the call count: a side call (a compaction, a title) is no turn.
     def script(n, body):
-        if n == 0:
+        if not any(m.get("role") == "tool" for m in body.get("messages") or []) and body.get("tools"):
             return {"tool_call": {"name": "bash", "arguments": {"command": f"git apply {patch} && git status --short"}}}
         return {"content": "Applied the change."}
 
@@ -41,7 +42,7 @@ def one(args, task, records, proxy_url, rid):
     a = rolloutlib.parser().parse_args([
         "--task", task["dir"], "--repo", args.repo, "--work", args.work, "--proxy", proxy_url,
         "--records", records, "--id", rid, "--where", args.where, "--verify-in", args.verify_in,
-        "--budget", args.budget, "--max-rounds", "8",
+        "--budget", args.budget, "--max-rounds", "8", "--window", str(args.window), "--verify", args.verify,
     ])
     if args.harnessd:
         a.harnessd = args.harnessd
@@ -72,7 +73,10 @@ def main(argv=None):
     ap.add_argument("--where", default="host", choices=("host", "firecode"))
     ap.add_argument("--verify-in", default="host", choices=("host", "firecode"))
     ap.add_argument("--budget", default="20m")
+    ap.add_argument("--window", type=int, default=131072)
+    ap.add_argument("--verify", default=rolloutlib.DEFAULT_VERIFY, help="adapters-tasks/bin/verify.py")
     a = ap.parse_args(argv)
+    a.tasks_dir = os.path.abspath(a.tasks_dir)
     task = tasklib.load_task(a.tasks_dir, a.task)
     records = tempfile.mkdtemp(prefix="smoke-records-", dir=a.work if os.path.isdir(a.work) else None)
     runs = []
