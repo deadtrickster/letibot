@@ -1591,3 +1591,6 @@ mod turn;
 mod us1224_shots;
 mod waitlink;
 mod window;
+
+#[cfg(test)]
+mod shots;
