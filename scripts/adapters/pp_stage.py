@@ -126,6 +126,8 @@ def load_layers(path, lo, hi, device, dtype=torch.bfloat16):
     from transformers.models.qwen4_exp import modeling_qwen4_exp as M
 
     cfg = stage_text_config(path, lo, hi).get_text_config()
+    # Standalone layers get no dispatch from from_pretrained; name the attention kernel stage 0 uses.
+    cfg._attn_implementation = "sdpa"
     with torch.device("meta"):
         layers = torch.nn.ModuleList(M.Qwen4ExpTextDecoderLayer(cfg, i) for i in range(hi - lo))
     index = os.path.join(path, "model.safetensors.index.json")
