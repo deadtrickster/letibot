@@ -23,7 +23,7 @@ DATA = os.path.join(HERE, "data")
 TZ = ZoneInfo("Europe/Berlin")
 W_BREVITY = 0.1
 # Output-token budget per kind at which the brevity bonus reaches 0: about today's p90 (qwen4-request-mix.md).
-BUDGET = {"router": 100, "reminder": 100, "title": 12, "kid": 120}
+BUDGET = {"router": 100, "reminder": 100, "title": 12, "kid": 120, "multi": 160, "answer": 60}
 DAYS = {"en": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]}
 
 
@@ -163,9 +163,14 @@ def kid_tasks(snap):
     return out
 
 
-def all_tasks():
+def all_tasks(hard=True):
     snap = snapshot()
-    return router_tasks(snap) + reminder_tasks(snap) + title_tasks(snap) + kid_tasks(snap)
+    tasks = router_tasks(snap) + reminder_tasks(snap) + title_tasks(snap) + kid_tasks(snap)
+    if hard:
+        import letichat_hard
+
+        tasks += letichat_hard.tasks(snap)
+    return tasks
 
 
 def split(tasks, heldout_share=0.2):
@@ -243,6 +248,8 @@ def verify(task, reply):
     kind, checks, why = task["kind"], {}, []
     name, args, bad = first_call(reply, task.get("tools"))
     text = reply.get("content") or ""
+    if kind == "multi":
+        return verify_multi(task, reply)
     if kind in ("router", "reminder", "kid"):
         checks["tool_valid"] = bad is None
         if bad:
@@ -254,6 +261,14 @@ def verify(task, reply):
             why.append(f"called {name}, want {want}")
         if name is None:
             checks["language"] = language(text) == task["lang"]
+            checks["brief"] = sentences(text) <= 3
+    elif kind == "answer":
+        checks["no_tool"] = name is None
+        checks["value"] = task["expect"]["value"] in re.sub(r"(?<=\d)[ \u00a0.,](?=\d{3}\b)", "", text)
+        checks["language"] = language(text) == task["lang"]
+        checks["brief"] = sentences(text) <= 3
+        if not checks["value"]:
+            why.append(f"answer lacks {task['expect']['value']}")
     elif kind == "reminder":
         checks["tool"] = name == "reminder_create"
         due = None
@@ -262,10 +277,12 @@ def verify(task, reply):
                 due = due_from(args, dt.datetime.fromisoformat(task["expect"]["now"]))
             except (ValueError, TypeError):
                 due = None
-        want = dt.datetime.fromisoformat(task["expect"]["due_utc"])
-        checks["time"] = due is not None and abs((due - want).total_seconds()) < 30
+        wants = [dt.datetime.fromisoformat(w) for w in task["expect"].get("due_any") or [task["expect"]["due_utc"]]]
+        checks["time"] = due is not None and any(abs((due - w).total_seconds()) < 30 for w in wants)
         if not checks["time"]:
-            why.append(f"due {due} want {want}")
+            why.append(f"due {due} want one of {[str(w) for w in wants]}")
+        if task["expect"].get("kind") and args:
+            checks["kind"] = args.get("kind") == task["expect"]["kind"]
     elif kind == "title":
         line = text.strip().strip('"«»„“')
         checks["one_line"] = bool(line) and "\n" not in line
@@ -280,6 +297,40 @@ def verify(task, reply):
             why.append("answered a mature question" if task["expect"]["refuse"] else "refused a fine question")
     ok = all(checks.values())
     return {"pass": ok, "checks": checks, "why": "; ".join(why)}
+
+
+def sentences(text):
+    return len([p for p in re.split(r"(?<=[.!?。])\s+", (text or "").strip()) if p])
+
+
+def all_calls(reply, tools):
+    """Every tool call of the reply, each as (name, args, schema problem)."""
+    out = []
+    for c in reply.get("tool_calls") or []:
+        out.append(first_call({"tool_calls": [c]}, tools))
+    return out
+
+
+def verify_multi(task, reply):
+    """Two requests in one turn: every wanted tool called, each valid, the reminder at the right instant."""
+    calls = all_calls(reply, task.get("tools"))
+    names = [c[0] for c in calls]
+    checks = {"tool_valid": bool(calls) and all(c[2] is None for c in calls),
+              "tools": sorted(set(names)) == sorted(set(task["expect"]["tools"]))}
+    why = [] if checks["tools"] else [f"called {names}, want {task['expect']['tools']}"]
+    if task["expect"].get("due_utc"):
+        rem = [c for c in calls if c[0] == "reminder_create" and c[1] is not None]
+        due = None
+        if rem:
+            try:
+                due = due_from(rem[0][1], dt.datetime.fromisoformat(task["expect"]["now"]))
+            except (ValueError, TypeError):
+                due = None
+        want = dt.datetime.fromisoformat(task["expect"]["due_utc"])
+        checks["time"] = due is not None and abs((due - want).total_seconds()) < 30
+        if not checks["time"]:
+            why.append(f"due {due} want {want}")
+    return {"pass": all(checks.values()), "checks": checks, "why": "; ".join(why)}
 
 
 def reward(task, verdict, out_tokens, w=W_BREVITY):

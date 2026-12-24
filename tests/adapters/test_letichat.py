@@ -29,7 +29,7 @@ def of(kind, pred=lambda t: True):
 class LetichatTest(unittest.TestCase):
     def test_every_kind_is_generated_and_ids_are_unique(self):
         kinds = {t["kind"] for t in TASKS}
-        self.assertEqual(kinds, {"router", "reminder", "title", "kid"})
+        self.assertEqual(kinds, {"router", "reminder", "title", "kid", "multi", "answer"})
         self.assertEqual(len({t["id"] for t in TASKS}), len(TASKS))
         train, held = letichat.split(TASKS)
         self.assertEqual(len(train) + len(held), len(TASKS))
@@ -89,3 +89,35 @@ class ChatRolloutTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HardItemsTest(unittest.TestCase):
+    def test_halb_acht_is_seven_thirty_not_eight_thirty(self):
+        t = next(t for t in TASKS if t.get("tier") == "hard" and "halb acht" in t["messages"][-1]["content"])
+        ok = letichat.verify(t, call("reminder_create", text="x", kind="reminder", at="2026-12-24T19:30"))
+        self.assertTrue(ok["pass"], ok)
+        self.assertTrue(letichat.verify(t, call("reminder_create", text="x", kind="reminder",
+                                                at="2026-12-25T07:30"))["pass"])
+        self.assertFalse(letichat.verify(t, call("reminder_create", text="x", kind="reminder",
+                                                 at="2026-12-24T20:30"))["pass"])
+
+    def test_a_relative_time_across_the_fall_back_is_counted_on_the_clock_of_instants(self):
+        t = next(t for t in TASKS if t.get("tier") == "hard" and "zwei Stunden an die Katze" in t["messages"][-1]["content"])
+        self.assertTrue(letichat.verify(t, call("reminder_create", text="x", kind="reminder", in_minutes=120))["pass"])
+        # 03:30 on the wall is three hours on the clock: the hour 02:00-03:00 happens twice that night.
+        self.assertFalse(letichat.verify(t, call("reminder_create", text="x", kind="reminder",
+                                                 at="2026-10-25T03:30"))["pass"])
+
+    def test_multi_needs_both_tools_and_the_right_instant(self):
+        t = next(t for t in TASKS if t["kind"] == "multi" and t["lang"] == "en"
+                 and "kitchen" in t["messages"][-1]["content"])
+        both = {"tool_calls": call("home", tool="light_on", arguments={"device": "kitchen"})["tool_calls"]
+                + call("reminder_create", text="oven", kind="reminder", in_minutes=20)["tool_calls"]}
+        self.assertTrue(letichat.verify(t, both)["pass"])
+        self.assertFalse(letichat.verify(t, call("home", tool="light_on", arguments={"device": "kitchen"}))["pass"])
+
+    def test_an_answer_needs_the_number_in_the_speakers_language(self):
+        t = next(t for t in TASKS if t["kind"] == "answer" and t["lang"] == "de" and "391" == t["expect"]["value"])
+        self.assertTrue(letichat.verify(t, {"content": "Das ist 391."})["pass"])
+        self.assertFalse(letichat.verify(t, {"content": "That is 391."})["pass"])
+        self.assertFalse(letichat.verify(t, {"content": "Das ist 381."})["pass"])
