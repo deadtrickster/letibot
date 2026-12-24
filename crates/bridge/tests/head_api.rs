@@ -5758,6 +5758,34 @@ fn the_status_route_answers_what_the_chips_draw() {
     assert_eq!(status, 404, "{body}");
 }
 
+/// The model picker of a stored session no daemon answers for shows the stored model, marked not
+/// live, rather than an error the chip would draw as its label.
+#[test]
+fn the_models_route_answers_a_stopped_session_from_its_stored_row() {
+    let _env = lock_env();
+    let world = World::start("modelsstop", vec![Script::Text("ok".into())]);
+    expose(&world);
+    const PARKED: &str = "s-head-parked-models";
+    stored_session(&world, PARKED, "parked-models");
+    Store::open(&world.store_path)
+        .expect("the store")
+        .set_remote_control(PARKED, true)
+        .expect("expose the stored session");
+    let addr = start_server(&world);
+    let (status, body) = call(
+        addr,
+        "GET",
+        "/v1/sessions/parked-models@testbox/models",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["current"], "glm", "{body}");
+    assert_eq!(v["live"], false, "{body}");
+    assert_eq!(v["models"][0]["current"], true, "{body}");
+}
+
 /// A session the store holds and exposes whose daemon no longer answers with it is `stopped`, not
 /// gone: the chip has to say so. One with `/remote-control` off is no session a chat may read.
 #[test]

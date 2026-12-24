@@ -5844,20 +5844,35 @@ fn models_json(rows: &[SettingRow]) -> Result<Value, String> {
 /// the TUI asks for. Which doors a box holds keys for is a fact of the box, so the list is not a
 /// contract; its SHAPE is, and this is the one reading of the rows.
 fn session_models_route(stream: &mut TcpStream, server: &Server, model: &str) {
-    let row = match addressed(server, model) {
+    let row = match target(server, model) {
         Ok(r) => r,
         Err((status, why)) => return openai_error(stream, status, &why),
     };
-    let identity = format!("{IDENTITY_PREFIX}:models");
-    let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
-        Ok(l) => l,
-        Err(why) => return openai_error(stream, 502, &why),
-    };
-    let body = live.settings().and_then(|rows| models_json(&rows));
-    live.detach();
+    // A stopped or busy daemon still has a stored model: the chip shows it instead of an error,
+    // like the status and modes routes do. `live: false` says the list is not the daemon's.
+    let body = row.socket.as_ref().and_then(|socket| {
+        let identity = format!("{IDENTITY_PREFIX}:models");
+        let mut live = attach_live(socket, &row.session_id, &identity).ok()?;
+        let body = live.settings().and_then(|rows| models_json(&rows)).ok();
+        live.detach();
+        body
+    });
     match body {
-        Ok(v) => reply::json(stream, 200, None, &v),
-        Err(why) => openai_error(stream, 502, &why),
+        Some(v) => reply::json(stream, 200, None, &v),
+        None => {
+            let stored = store_row(server, &row.session_id);
+            let current = session_llm(None, stored.as_ref());
+            reply::json(
+                stream,
+                200,
+                None,
+                &json!({
+                    "current": current,
+                    "models": [{ "id": current, "label": current, "current": true }],
+                    "live": false,
+                }),
+            );
+        }
     }
 }
 
