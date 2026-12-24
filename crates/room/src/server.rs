@@ -832,6 +832,24 @@ impl Server {
         );
     }
 
+    /// A fact a box service raises for the operator, as a blocker in the host room: it lands on
+    /// the Waiting-on-you list. `key` makes the line's id, so a retry with the same key is one line.
+    pub fn say_system_blocker(&self, key: &str, author: &str, text: &str) -> Response {
+        let now = now_ms();
+        self.append_and_push(
+            &format!("{key}:{now}"),
+            chat::HOST_ROOM,
+            author,
+            Seat::System,
+            Some(chat::OPERATOR.to_string()),
+            None,
+            chat::with_say_ref(crate::SayKind::Blocker, &[]).unwrap_or_default(),
+            Vec::new(),
+            text,
+            now,
+        )
+    }
+
     /// The other half of [`Server::say_beacon_cut`]: a beacon got out, or a box linked, so the box is
     /// not cut off any more. Said once, and never without the notice it answers.
     fn say_beacon_back(&self, why: &str) {

@@ -1,0 +1,28 @@
+[package]
+name = "letibot-dash"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# The dashboard supervisor (component-language.md section 10): a spec binds a dashboard's tiles to
+# sources, and this keeps it current, stale, final and collected without the agent that asked.
+[dependencies]
+# The spec and document validator, from the same field tables letichat's renderer reads.
+letibot-wire.workspace = true
+# The seat_job, job, session, board and monitor sources read the daemon's store, read-only.
+letibot-tokencore.workspace = true
+# The `http` source: the tree's one blocking HTTP client.
+letibot-http.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# One supervisor per dashboard directory: an advisory lock, so a coordinator and a stray binary
+# never publish the same page twice.
+libc = "0.2"
+# The `file` source's generic parser: a regex with named groups, one field per group.
+regex = "1.13"
+
+[[bin]]
+name = "letibot-dash"
+path = "src/bin/letibot-dash.rs"

@@ -193,6 +193,11 @@ the row stays quiet until you report it with `todo_write {"task_done": ["b…"]}
 wait off and makes the row the check's again. `todo_answer` records the operator's own words on the
 row that waits for them.
 
+`dashboard_start {work}` gives a seat job, a session's job, a board row, a session or a monitor a
+live page the box keeps: the room coordinator refreshes it, turns it stale when its source goes
+silent (one blocker per transition), freezes it when the work ends, and deletes it after a week.
+Nothing to feed; the `dashboards` skill has the shapes.
+
 ## The merge queue
 
 A child's job ends at a commit and landing is yours, through the queue and never by hand. Push

@@ -73,6 +73,16 @@ impl SeatJobs {
             });
     }
 
+    /// The handle the store keys this seat's jobs under: what a `seat_job` dashboard reads by.
+    pub fn seat(&self) -> &str {
+        &self.seat
+    }
+
+    /// The daemon's store the rows are in.
+    pub fn store(&self) -> &Path {
+        &self.store
+    }
+
     /// Point the job endings at the seat's channel.
     pub fn attach(&self, outbox: Arc<Outbox>) {
         *self.outbox.lock().unwrap_or_else(|e| e.into_inner()) = Some(outbox);

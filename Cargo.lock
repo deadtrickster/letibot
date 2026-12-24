@@ -1614,6 +1614,7 @@ dependencies = [
  "letibot-blob",
  "letibot-bridge",
  "letibot-config-ref",
+ "letibot-dash",
  "letibot-dialect-glm",
  "letibot-dialect-qwen",
  "letibot-embeddings",
@@ -1684,6 +1685,7 @@ dependencies = [
  "letibot-blob",
  "letibot-builtins",
  "letibot-config-ref",
+ "letibot-dash",
  "letibot-harnessd",
  "letibot-http",
  "letibot-paths",
@@ -1740,6 +1742,19 @@ dependencies = [
  "serde",
  "toml",
  "toml_edit",
+]
+
+[[package]]
+name = "letibot-dash"
+version = "0.7.2"
+dependencies = [
+ "letibot-http",
+ "letibot-tokencore",
+ "letibot-wire",
+ "libc",
+ "regex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1818,6 +1833,7 @@ dependencies = [
  "letibot-claude",
  "letibot-code",
  "letibot-config-ref",
+ "letibot-dash",
  "letibot-dialect",
  "letibot-dialect-glm",
  "letibot-dialect-qwen",

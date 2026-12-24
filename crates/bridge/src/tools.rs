@@ -2984,6 +2984,29 @@ fn todo_list() -> Vec<Value> {
             }),
         ),
         tool(
+            "dashboard_start",
+            "Keep a live dashboard for a long job, row or session: the box refreshes, stales and \
+             freezes it, and answers the artifact id.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "work": {
+                        "type": "object",
+                        "description": "What the page follows and ends with: `{\"seat_job\": \"j12\"}` (this seat's job), `{\"job\": \"j3\", \"session\": \"s-…\"}`, `{\"row\": \"<exact content>\"}` (this seat's board, or add `session`), `{\"session\": \"s-…\"}`, `{\"monitor\": \"name\", \"session\": \"s-…\"}`."
+                    },
+                    "title": {"type": "string"},
+                    "parse": {"description": "How to read a job's log: `rsync-progress2`, `counter`, or `{\"regex\": \"(?<done>\\\\d+)/(?<total>\\\\d+)\"}` with named groups as fields."},
+                    "expect_s": {"type": "number", "description": "How often the log should speak; silent past twice this, the page says stale and you are told once."},
+                    "tiles": {"type": "array", "description": "Dashboard tiles instead of the defaults, binding `work.<field>`: `{\"type\": \"progress\", \"id\": \"p\", \"label\": \"Done\", \"bind\": {\"value\": \"work.percent\"}}`."},
+                    "sources": {"type": "object", "description": "More named sources beside `work`: `{\"api\": {\"kind\": \"http\", \"url\": \"http://…\", \"fields\": {\"n\": \"/count\"}, \"expect_s\": 60}}` or `{\"kind\": \"file\", \"path\": …, \"parse\": …}`."},
+                    "id": {"type": "string", "description": "The artifact id; defaults from the work item, and a second call with it replaces the page's spec."},
+                    "project": {"type": "string"},
+                    "ttl_s": {"type": "integer", "description": "How long a frozen page stays before it is deleted. Default 7 days."}
+                },
+                "required": ["work"]
+            }),
+        ),
+        tool(
             "seat_jobs",
             "Every job this seat has started, with the state each ended in and the file its \
              output went to.",
@@ -3016,8 +3039,12 @@ pub fn names() -> Vec<&'static str> {
     all.push(crate::queue_desk::VERB_TOOL);
     all.extend(crate::rooms::TOOLS);
     all.extend(TODO_TOOLS);
+    all.push(DASHBOARD_TOOL);
     all
 }
+
+/// The one-call live dashboard (`letibot_dash::build`).
+pub const DASHBOARD_TOOL: &str = "dashboard_start";
 
 /// The lifecycle verbs: what this folder holds, and what would be reaped. Served to every agent
 /// that loads this server, because a package's leftovers are the package's to see first.
@@ -3402,6 +3429,24 @@ pub fn call(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, String> 
                 .start(argv, cwd.as_deref(), name.as_deref())
         }
         "seat_jobs" => Ok(json!({ "jobs": bridge.seat()?.jobs().listing() })),
+        "dashboard_start" => {
+            let seat = bridge.seat()?;
+            let env = letibot_dash::Env::from_env()?;
+            let ask = letibot_dash::build::Ask {
+                work: args.get("work").unwrap_or(&Value::Null),
+                seat: Some(seat.jobs().seat()),
+                title: args.get("title").and_then(Value::as_str),
+                id: args.get("id").and_then(Value::as_str),
+                parse: args.get("parse"),
+                expect_s: args.get("expect_s").and_then(Value::as_f64),
+                tiles: args.get("tiles"),
+                sources: args.get("sources"),
+                project: args.get("project").and_then(Value::as_str),
+                ttl_s: args.get("ttl_s").and_then(Value::as_u64),
+                lede: None,
+            };
+            letibot_dash::build::start(&env.dir, &ask)
+        }
         "seat_job_kill" => {
             let job = arg_str(args, "job")?;
             bridge.seat()?.jobs().kill(&job)

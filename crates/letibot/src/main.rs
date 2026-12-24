@@ -276,6 +276,7 @@ pub const VERB_WORDS: &[&str] = &[
     "boundary",
     "browser",
     "catalogue",
+    "dash",
     "doctor",
     "fb",
     "gc",
@@ -289,6 +290,7 @@ pub const VERB_WORDS: &[&str] = &[
     "session",
     "shadow",
     "stats",
+    "ui",
     "where",
 ];
 
@@ -552,6 +554,10 @@ fn main() -> ExitCode {
                     // What this box's model catalogue is, and a fetch on demand: the daemon keeps
                     // it fresh by age, and a person asking here is not that rule.
                     catalogue::run(&tail())
+                } else if word == "dash" || word == "ui" {
+                    // `letibot dash start|list|once|run` and `letibot ui validate FILE`: the box's
+                    // live dashboards and the component checker, from the crate that owns them.
+                    letibot_dash::cli::run(&tail())
                 } else if word == "rooms" {
                     rooms::run(&tail())
                 } else if word == "log-level" {

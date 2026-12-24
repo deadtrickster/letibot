@@ -85,6 +85,9 @@ members = [
     # **Where a session starts** (R743): needs, the ladder over a fleet snapshot, the start queue
     # and its wire. Pure; harnessd reads the fleet and serves it, the bridge asks it.
     "crates/placement",
+    # **Live dashboards that do not rot**: specs on disk, sources letibot already owns, publishing
+    # through artifactd. A library the room coordinator runs, plus a small binary of the same loop.
+    "crates/dash",
     "crates/harnessd",
     "crates/opencode",
     # **Reading — and writing — a Claude Code transcript** (Package H): the `cc-`
@@ -207,6 +210,7 @@ letibot-builtins = { path = "crates/builtins" }
 # The seat's config layer: `leticode.toml` and the instruction files a leticode reads.
 leticode-config = { path = "crates/leticode-config" }
 letibot-placement = { path = "crates/placement" }
+letibot-dash = { path = "crates/dash" }
 letibot-harnessd = { path = "crates/harnessd", default-features = false }
 letibot-opencode = { path = "crates/opencode" }
 letibot-claude = { path = "crates/claude" }

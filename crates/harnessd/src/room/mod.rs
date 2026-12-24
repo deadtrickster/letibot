@@ -9,6 +9,7 @@ pub mod agents;
 pub mod asks;
 pub mod claims;
 pub mod coordinator;
+pub mod dashboards;
 pub mod link;
 pub mod logline;
 pub mod operator;

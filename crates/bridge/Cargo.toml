@@ -25,6 +25,8 @@ letibot-sessionlog.workspace = true
 letibot-transcript.workspace = true
 # Fence names, versions and route names: the head-api contract letichat is generated from.
 letibot-wire.workspace = true
+# `dashboard_start`: the spec it stores is the box supervisor's, built by the same code.
+letibot-dash.workspace = true
 # The protocol number this bridge says in its hello is the room's own, so a bump cannot leave the
 # bridge on the old one; and the two claim readings, so a room line and a bridge line flag the same
 # words the same way - one rule, one place.
