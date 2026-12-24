@@ -4,7 +4,8 @@
 use std::time::{Duration, Instant};
 
 use letibot_tools::builtins::external::web::{
-    SearchError, SearchHit, SearchProvider, SearchQuery, SearchRange, SearchResults,
+    SafeSearch, SearchError, SearchHit, SearchProvider, SearchQuery, SearchRange, SearchResults,
+    strict_unsupported,
 };
 
 use crate::{DEEPSEEK_COST_MICROS_USD, SOURCE_DEEPSEEK, TIMEOUT, emit_search_call, text_of};
@@ -203,6 +204,11 @@ impl SearchProvider for DeepSeek {
         query: &SearchQuery,
         range: &SearchRange,
     ) -> Result<SearchResults, SearchError> {
+        // DeepSeek Search has no safe-search field, so a strict query is refused here
+        // rather than answered unfiltered.
+        if query.safesearch == Some(SafeSearch::Strict) {
+            return Err(strict_unsupported("DeepSeek Search"));
+        }
         let started = Instant::now();
         let outcome = self.perform(query, range);
         let (result, cost) = match outcome {

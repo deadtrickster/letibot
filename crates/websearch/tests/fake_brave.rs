@@ -5,7 +5,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 
-use letibot_tools::builtins::external::web::{SearchError, SearchProvider, SearchQuery};
+use letibot_tools::builtins::external::web::{
+    SafeSearch, SearchError, SearchProvider, SearchQuery,
+};
 use letibot_websearch::{Brave, KeySource};
 
 struct Fake {
@@ -87,6 +89,7 @@ fn the_request_carries_the_key_and_the_answer_is_parsed_without_markup() {
             query: "rust ownership".into(),
             max_results: 2,
             site: None,
+            safesearch: None,
         })
         .expect("a 200 with hits");
 
@@ -135,6 +138,7 @@ fn a_site_restriction_goes_out_as_braves_own_operator() {
         query: "ownership".into(),
         max_results: 5,
         site: Some("doc.rust-lang.org".into()),
+        safesearch: None,
     })
     .expect("ok");
     let seen = f.seen.lock().unwrap();
@@ -155,6 +159,7 @@ fn each_failure_says_which_one_it_is() {
             query: "x".into(),
             max_results: 1,
             site: None,
+            safesearch: None,
         })
         .expect_err("401");
     match e {
@@ -175,6 +180,7 @@ fn each_failure_says_which_one_it_is() {
             query: "x".into(),
             max_results: 1,
             site: None,
+            safesearch: None,
         })
         .expect_err("429");
     assert!(
@@ -193,6 +199,7 @@ fn each_failure_says_which_one_it_is() {
             query: "x".into(),
             max_results: 1,
             site: None,
+            safesearch: None,
         })
         .expect_err("no server");
     assert!(matches!(e, SearchError::Transport(_)), "{e:?}");
@@ -206,9 +213,55 @@ fn a_query_that_matched_nothing_is_empty_rather_than_invented() {
             query: "zzz".into(),
             max_results: 5,
             site: None,
+            safesearch: None,
         })
         .expect("200");
     assert!(out.hits.is_empty());
     assert_eq!(out.considered, 0);
     assert_eq!(out.rewritten_query, None);
+}
+
+#[test]
+fn safesearch_goes_out_as_braves_own_parameter_and_is_absent_by_default() {
+    let f = fake(TWO_HITS, 200);
+    brave(&f)
+        .search(&SearchQuery {
+            query: "x".into(),
+            max_results: 1,
+            site: None,
+            safesearch: Some(SafeSearch::Strict),
+        })
+        .expect("ok");
+    let line = f.seen.lock().unwrap()[0].0.clone();
+    assert!(line.contains("safesearch=strict"), "{line}");
+
+    // Omitted is the current behaviour: no parameter, so Brave's own default stands.
+    let f = fake(TWO_HITS, 200);
+    brave(&f)
+        .search(&SearchQuery {
+            query: "x".into(),
+            max_results: 1,
+            site: None,
+            safesearch: None,
+        })
+        .expect("ok");
+    let line = f.seen.lock().unwrap()[0].0.clone();
+    assert!(!line.contains("safesearch"), "{line}");
+
+    for level in [SafeSearch::Off, SafeSearch::Moderate] {
+        let f = fake(TWO_HITS, 200);
+        brave(&f)
+            .search(&SearchQuery {
+                query: "x".into(),
+                max_results: 1,
+                site: None,
+                safesearch: Some(level),
+            })
+            .expect("ok");
+        let line = f.seen.lock().unwrap()[0].0.clone();
+        assert!(
+            line.contains(&format!("safesearch={}", level.as_str())),
+            "{line}"
+        );
+    }
 }

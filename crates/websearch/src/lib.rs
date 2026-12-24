@@ -211,6 +211,11 @@ impl SearchProvider for Brave {
     fn describe(&self) -> String {
         format!("Brave Search, key from {}", self.from)
     }
+
+    /// Brave's own `safesearch` parameter takes all three levels.
+    fn supports_safesearch(&self) -> bool {
+        true
+    }
 }
 
 impl Brave {
@@ -257,6 +262,9 @@ impl Brave {
             .query("count", &count);
         if let Some(freshness) = &freshness {
             req = req.query("freshness", freshness);
+        }
+        if let Some(level) = query.safesearch {
+            req = req.query("safesearch", level.as_str());
         }
         let resp = req
             .header("Accept", "application/json")

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use letibot_tools::builtins::external::web::{
-    SearchError, SearchProvider, SearchQuery, SearchRange,
+    SafeSearch, SearchError, SearchProvider, SearchQuery, SearchRange,
 };
 use letibot_websearch::{Brave, DeepSeek, KeySource, Mode, Router, SearchConfig, Source, assemble};
 
@@ -213,6 +213,7 @@ fn query(text: &str, max_results: usize) -> SearchQuery {
         query: text.into(),
         max_results,
         site: None,
+        safesearch: None,
     }
 }
 
@@ -565,4 +566,94 @@ fn metrics_count_each_source_and_deepseek_carries_cost() {
         ds.get("cost_micros_usd").and_then(|v| v.as_u64()),
         Some(750)
     );
+}
+
+#[test]
+fn strict_safesearch_drops_the_source_with_no_safe_search_option() {
+    for mode in [Mode::Blend, Mode::Fallback] {
+        let b = brave_stub();
+        let d = deepseek_stub();
+        let router = Router::new(
+            vec![
+                (Source::Brave, brave_provider(&b)),
+                (Source::DeepSeek, deepseek_provider(&d)),
+            ],
+            mode,
+        );
+        let mut q = query("rust", 5);
+        q.safesearch = Some(SafeSearch::Strict);
+        let out = router.search(&q).expect("brave answered");
+        assert_eq!(d.call_count(), 0, "{mode:?}: deepseek must not be asked");
+        assert_eq!(b.call_count(), 1, "{mode:?}: brave was asked once");
+        assert!(
+            out.hits.iter().all(|h| h.source == "brave"),
+            "{mode:?}: {:?}",
+            out.hits
+        );
+        assert_eq!(out.notes.len(), 1, "{mode:?}: {:?}", out.notes);
+        assert!(
+            out.notes[0].contains("deepseek"),
+            "{mode:?}: {:?}",
+            out.notes
+        );
+        assert!(out.notes[0].contains("strict"), "{mode:?}: {:?}", out.notes);
+        let line = b.requests()[0].target.clone();
+        assert!(line.contains("safesearch=strict"), "{mode:?}: {line}");
+    }
+}
+
+#[test]
+fn moderate_and_off_still_ask_every_source() {
+    for level in [SafeSearch::Moderate, SafeSearch::Off] {
+        let b = brave_stub();
+        let d = deepseek_stub();
+        let router = Router::new(
+            vec![
+                (Source::Brave, brave_provider(&b)),
+                (Source::DeepSeek, deepseek_provider(&d)),
+            ],
+            Mode::Blend,
+        );
+        let mut q = query("rust", 5);
+        q.safesearch = Some(level);
+        let out = router.search(&q).expect("both answered");
+        assert!(
+            b.call_count() == 1 && d.call_count() == 1,
+            "{}: both sources were asked",
+            level.as_str()
+        );
+        assert!(out.notes.is_empty(), "{}: {:?}", level.as_str(), out.notes);
+        let line = b.requests()[0].target.clone();
+        assert!(
+            line.contains(&format!("safesearch={}", level.as_str())),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn a_strict_search_with_only_an_unsupported_source_is_refused_not_answered() {
+    let d = deepseek_stub();
+    let mut q = query("rust", 5);
+    q.safesearch = Some(SafeSearch::Strict);
+
+    // One source attached is that provider itself, with no Router to drop it.
+    let p = deepseek_provider(&d);
+    let e = p
+        .search(&q)
+        .expect_err("deepseek has no safe-search option");
+    assert!(
+        matches!(&e, SearchError::Refused(m) if m.contains("safe-search")),
+        "{e:?}"
+    );
+    assert_eq!(d.call_count(), 0, "nothing may leave the box");
+
+    // A Router left with nothing after the drop says which source went.
+    let router = Router::new(vec![(Source::DeepSeek, p)], Mode::Blend);
+    let e = router.search(&q).expect_err("every source dropped");
+    assert!(
+        matches!(&e, SearchError::Refused(m) if m.contains("deepseek")),
+        "{e:?}"
+    );
+    assert_eq!(d.call_count(), 0);
 }

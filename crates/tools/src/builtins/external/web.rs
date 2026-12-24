@@ -21,6 +21,44 @@ pub struct SearchQuery {
     pub max_results: usize,
     /// A single host to restrict to, passed through untouched.
     pub site: Option<String>,
+    /// Adult-content filter the caller asked for. `None` leaves each backend's own default.
+    pub safesearch: Option<SafeSearch>,
+}
+
+/// How adult content is filtered, in the names Brave's API uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SafeSearch {
+    Off,
+    Moderate,
+    Strict,
+}
+
+impl SafeSearch {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SafeSearch::Off => "off",
+            SafeSearch::Moderate => "moderate",
+            SafeSearch::Strict => "strict",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<SafeSearch, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "off" => Ok(SafeSearch::Off),
+            "moderate" => Ok(SafeSearch::Moderate),
+            "strict" => Ok(SafeSearch::Strict),
+            other => Err(format!(
+                "`{other}` is not a safesearch level; there are `strict`, `moderate` and `off`"
+            )),
+        }
+    }
+}
+
+/// The refusal of a provider with no native safe-search option to a strict search.
+pub fn strict_unsupported(provider: &str) -> SearchError {
+    SearchError::Refused(format!(
+        "{provider} has no safe-search option, so it cannot answer a strict search"
+    ))
 }
 
 /// One result. `url` is not optional: a hit nobody can go and check is the
@@ -77,6 +115,12 @@ pub enum SearchError {
 pub trait SearchProvider: Send + Sync {
     fn search(&self, query: &SearchQuery) -> Result<SearchResults, SearchError>;
 
+    /// Whether this provider has a native safe-search option. One without it is dropped
+    /// from a strict search, never left to answer unfiltered.
+    fn supports_safesearch(&self) -> bool {
+        false
+    }
+
     /// Search with optional publication-time bounds. A provider that cannot apply
     /// a bound says so in `notes` rather than silently ignoring it.
     fn search_in(
@@ -84,6 +128,9 @@ pub trait SearchProvider: Send + Sync {
         query: &SearchQuery,
         range: &SearchRange,
     ) -> Result<SearchResults, SearchError> {
+        if query.safesearch == Some(SafeSearch::Strict) && !self.supports_safesearch() {
+            return Err(strict_unsupported(&self.describe()));
+        }
         let mut r = self.search(query)?;
         if !range.is_empty() {
             r.notes.push(format!(
@@ -121,6 +168,16 @@ impl SearchProvider for UnavailableSearch {
         ))
     }
 
+    /// Nothing is attached, so a strict query gets the same not-attached answer as any
+    /// other: there is no provider to filter with.
+    fn search_in(
+        &self,
+        query: &SearchQuery,
+        _range: &SearchRange,
+    ) -> Result<SearchResults, SearchError> {
+        self.search(query)
+    }
+
     fn describe(&self) -> String {
         "none attached".into()
     }
@@ -154,8 +211,10 @@ impl Tool for WebSearch {
              inbody:word (body) and uppercase AND/OR/NOT; DeepSeek also -site:host \
              (exclude host), after:DATE and before:DATE (recency). Narrow with \
              `site`, `since` and `until` (YYYY-MM-DD); `max_results` caps hits. \
-             Snippets are not pages — use `web_fetch` on a URL to read one. A search \
-             that matches nothing abstains; an unattached search says so.",
+             `safesearch` is strict, moderate or off; at strict, a backend with no \
+             safe-search option is dropped. Snippets are not pages — use `web_fetch` on a \
+             URL to read one. A search that matches nothing abstains; an unattached \
+             search says so.",
             serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -184,6 +243,13 @@ impl Tool for WebSearch {
                         "type": "string",
                         "description": "Only pages published on or before this date, \
                                         YYYY-MM-DD."
+                    },
+                    "safesearch": {
+                        "type": "string",
+                        "enum": ["strict", "moderate", "off"],
+                        "description": "Adult-content filter. `strict` drops any backend \
+                                        that has no safe-search option; omit for each \
+                                        backend's own default."
                     }
                 },
                 "required": ["query"]
@@ -234,6 +300,25 @@ impl Tool for WebSearch {
             None => DEFAULT_RESULTS,
         };
 
+        let safesearch = match args.get("safesearch") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) if s.trim().is_empty() => None,
+            Some(Value::String(s)) => match SafeSearch::parse(s) {
+                Ok(level) => Some(level),
+                Err(why) => {
+                    return Invocation::failed(
+                        why,
+                        "pass `strict`, `moderate` or `off`, or omit the argument.",
+                    );
+                }
+            },
+            Some(_) => {
+                return Invocation::failed(
+                    "`safesearch` is not a string",
+                    "pass `strict`, `moderate` or `off`, or omit the argument.",
+                );
+            }
+        };
         let q = SearchQuery {
             query: query.to_string(),
             max_results,
@@ -242,6 +327,7 @@ impl Tool for WebSearch {
                 .and_then(|v| v.as_str())
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty()),
+            safesearch,
         };
         let date_arg = |name: &str| -> Result<Option<String>, String> {
             match args.get(name) {
@@ -336,6 +422,10 @@ fn render_results(call_id: &str, q: &SearchQuery, r: SearchResults) -> Invocatio
     let scope = match &q.site {
         Some(s) => format!("`{}` restricted to {s}", q.query),
         None => format!("`{}`", q.query),
+    };
+    let scope = match q.safesearch {
+        Some(level) => format!("{scope} with safesearch {}", level.as_str()),
+        None => scope,
     };
 
     if r.hits.is_empty() {

@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use letibot_tools::builtins::external::web::{
-    SearchError, SearchHit, SearchProvider, SearchQuery, SearchRange, SearchResults,
+    SafeSearch, SearchError, SearchHit, SearchProvider, SearchQuery, SearchRange, SearchResults,
 };
 use letibot_tools::testing::external_harness;
 
@@ -77,6 +77,58 @@ fn web_search_passes_since_until_and_renders_sources_and_notes() {
 }
 
 #[test]
+fn web_search_passes_safesearch_and_refuses_a_level_it_does_not_know() {
+    let capture = Arc::new(Capture {
+        ranges: Mutex::new(Vec::new()),
+        queries: Mutex::new(Vec::new()),
+    });
+    let mut h = external_harness(letibot_tools::ExternalBackends {
+        search: capture.clone(),
+        ..letibot_tools::ExternalBackends::unattached()
+    });
+
+    let r = h.call("web_search", r#"{"query":"rust","safesearch":"strict"}"#);
+    assert_eq!(
+        r.outcome,
+        letibot_transcript::ToolOutcome::Ok,
+        "{}",
+        r.render()
+    );
+    assert_eq!(
+        capture.queries.lock().unwrap()[0].safesearch,
+        Some(SafeSearch::Strict)
+    );
+    assert!(r.render().contains("safesearch strict"), "{}", r.render());
+
+    // Omitted is the current behaviour: each backend's own default.
+    let r = h.call("web_search", r#"{"query":"rust"}"#);
+    assert_eq!(
+        r.outcome,
+        letibot_transcript::ToolOutcome::Ok,
+        "{}",
+        r.render()
+    );
+    assert_eq!(capture.queries.lock().unwrap()[1].safesearch, None);
+
+    // A level outside the three is refused before anything is sent.
+    let r = h.call("web_search", r#"{"query":"rust","safesearch":"always"}"#);
+    assert!(
+        matches!(r.outcome, letibot_transcript::ToolOutcome::Failed { .. }),
+        "{:?}",
+        r.outcome
+    );
+    let said = r.render();
+    for want in ["strict", "moderate", "off"] {
+        assert!(said.contains(want), "{want} missing: {said}");
+    }
+    assert_eq!(
+        capture.queries.lock().unwrap().len(),
+        2,
+        "the bad call never reached the provider"
+    );
+}
+
+#[test]
 fn the_description_teaches_the_working_operators_and_freshness_arguments() {
     let h = external_harness(letibot_tools::ExternalBackends::unattached());
     let s =
@@ -99,6 +151,7 @@ fn the_description_teaches_the_working_operators_and_freshness_arguments() {
         "before:DATE",
         "since",
         "until",
+        "safesearch",
     ] {
         assert!(
             s.description.contains(want),

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use letibot_tools::builtins::external::web::{
-    SearchError, SearchHit, SearchProvider, SearchQuery, SearchRange, SearchResults,
+    SafeSearch, SearchError, SearchHit, SearchProvider, SearchQuery, SearchRange, SearchResults,
 };
 
 use crate::{Brave, DeepSeek, SOURCE_BOTH, TIMEOUT};
@@ -81,6 +81,12 @@ impl Default for SearchConfig {
     }
 }
 
+/// The sources one query may use, and those dropped from it.
+struct ActiveSources {
+    kept: Vec<(Source, Arc<dyn SearchProvider>)>,
+    dropped: Vec<Source>,
+}
+
 /// Brave and/or DeepSeek behind one `SearchProvider`.
 pub struct Router {
     sources: Vec<(Source, Arc<dyn SearchProvider>)>,
@@ -103,16 +109,47 @@ impl Router {
         self
     }
 
+    /// The sources this query may use. At `strict`, a provider with no native
+    /// safe-search option is dropped, never left to answer unfiltered.
+    fn sources_for(&self, query: &SearchQuery) -> Result<ActiveSources, SearchError> {
+        if query.safesearch != Some(SafeSearch::Strict) {
+            return Ok(ActiveSources {
+                kept: self.sources.clone(),
+                dropped: Vec::new(),
+            });
+        }
+        let (kept, dropped): (Vec<_>, Vec<_>) = self
+            .sources
+            .iter()
+            .cloned()
+            .partition(|(_, p)| p.supports_safesearch());
+        if kept.is_empty() {
+            return Err(SearchError::Refused(format!(
+                "strict safesearch dropped every configured source ({} has no safe-search option)",
+                dropped
+                    .iter()
+                    .map(|(s, _)| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
+        Ok(ActiveSources {
+            kept,
+            dropped: dropped.iter().map(|(s, _)| *s).collect(),
+        })
+    }
+
     fn fallback(
         &self,
+        sources: &[(Source, Arc<dyn SearchProvider>)],
         query: &SearchQuery,
         range: &SearchRange,
     ) -> Result<SearchResults, SearchError> {
         let mut failures: Vec<(Source, SearchError)> = Vec::new();
         let mut empties: Vec<Source> = Vec::new();
         let mut last_empty: Option<SearchResults> = None;
-        for (i, (source, provider)) in self.sources.iter().enumerate() {
-            let last = i + 1 == self.sources.len();
+        for (i, (source, provider)) in sources.iter().enumerate() {
+            let last = i + 1 == sources.len();
             match provider.search_in(query, range) {
                 Ok(r) if !r.hits.is_empty() => {
                     let mut r = r;
@@ -155,13 +192,14 @@ impl Router {
 
     fn blend(
         &self,
+        sources: &[(Source, Arc<dyn SearchProvider>)],
         query: &SearchQuery,
         range: &SearchRange,
     ) -> Result<SearchResults, SearchError> {
-        let n = self.sources.len();
+        let n = sources.len();
         let (tx, rx) = std::sync::mpsc::channel();
         let deadline = Instant::now() + self.timeout;
-        for (i, (_, provider)) in self.sources.iter().enumerate() {
+        for (i, (_, provider)) in sources.iter().enumerate() {
             let provider = provider.clone();
             let query = query.clone();
             let range = range.clone();
@@ -195,7 +233,7 @@ impl Router {
         let mut successes: Vec<(usize, SearchResults)> = Vec::new();
         let mut failures: Vec<(Source, SearchError)> = Vec::new();
         for (i, slot) in got.into_iter().enumerate() {
-            let source = self.sources[i].0;
+            let source = sources[i].0;
             match slot {
                 Some(Ok(r)) => successes.push((i, r)),
                 Some(Err(e)) => failures.push((source, e)),
@@ -224,7 +262,7 @@ impl Router {
                 .collect();
             let ok: Vec<&str> = successes
                 .iter()
-                .map(|(i, _)| self.sources[*i].0.as_str())
+                .map(|(i, _)| sources[*i].0.as_str())
                 .collect();
             notes.insert(
                 0,
@@ -258,7 +296,7 @@ impl Router {
         let mut map: HashMap<String, Entry> = HashMap::new();
         let mut keys: Vec<String> = Vec::new();
         for (priority, (idx, results)) in successes.iter().enumerate() {
-            let source = self.sources[*idx].0;
+            let source = sources[*idx].0;
             for (rank, hit) in results.hits.iter().enumerate() {
                 let key = normalise_url(&hit.url);
                 if let Some(e) = map.get_mut(&key) {
@@ -323,13 +361,35 @@ impl SearchProvider for Router {
         if self.sources.is_empty() {
             return Err(SearchError::Transport("no search source".into()));
         }
-        if self.sources.len() == 1 {
-            return self.sources[0].1.search_in(query, range);
+        let ActiveSources { kept, dropped } = self.sources_for(query)?;
+        let result = if kept.len() == 1 {
+            kept[0].1.search_in(query, range)
+        } else {
+            match self.mode {
+                Mode::Blend => self.blend(&kept, query, range),
+                Mode::Fallback => self.fallback(&kept, query, range),
+            }
+        };
+        match result {
+            Ok(mut r) => {
+                if !dropped.is_empty() {
+                    let names: Vec<&str> = dropped.iter().map(|s| s.as_str()).collect();
+                    r.notes.insert(
+                        0,
+                        format!(
+                            "strict safesearch dropped {}: it has no safe-search option",
+                            names.join(", ")
+                        ),
+                    );
+                }
+                Ok(r)
+            }
+            Err(e) => Err(e),
         }
-        match self.mode {
-            Mode::Blend => self.blend(query, range),
-            Mode::Fallback => self.fallback(query, range),
-        }
+    }
+
+    fn supports_safesearch(&self) -> bool {
+        self.sources.iter().any(|(_, p)| p.supports_safesearch())
     }
 
     fn describe(&self) -> String {

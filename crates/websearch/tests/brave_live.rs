@@ -23,6 +23,7 @@ fn brave_answers_with_the_fields_this_crate_reads() {
             query: "rust programming language".into(),
             max_results: 3,
             site: None,
+            safesearch: None,
         })
         .expect("a live search");
 
