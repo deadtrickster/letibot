@@ -43,6 +43,11 @@ use crate::wire::{Answer, ROOM_PROTOCOL_VERSION, Request, Response};
 
 /// How often the clock runs by default: five seconds, eighteen passes per lease, so a claim whose
 /// beat stopped is taken back promptly and a beat that is one pass late is not mistaken for death.
+/// Marks kept for lines that have not arrived yet, at most: past it the oldest is dropped.
+const PARKED_MARKS: usize = 256;
+/// How long a mark waits for its line before it is dropped.
+const PARKED_MARK_MS: u64 = 10 * 60_000;
+
 pub const DEFAULT_SWEEP_EVERY_MS: u64 = 5_000;
 
 /// How often a manager-held listener's accept loop looks at the stop flag.
@@ -237,6 +242,9 @@ struct Inner {
     /// When each peer box's link last went down, by host: the liveness an ask across boxes
     /// escalates on, since no connection here speaks for a seat there.
     link_down: Mutex<BTreeMap<String, u64>>,
+    /// Marks from a linked box on a line not filed here yet, with when they came and from whom:
+    /// a mark can overtake its line across two links. Applied when the line is filed.
+    parked_marks: Mutex<std::collections::VecDeque<(u64, String, crate::peer::MarkRow)>>,
     /// Each session's last facts from its daemon and when they arrived: what the roster's
     /// presence is derived from. Never stored, a daemon says them again within a second.
     seats: Mutex<BTreeMap<String, (crate::seat::SeatFacts, u64)>>,
@@ -454,6 +462,7 @@ impl Server {
                 operator_token,
                 gone_since: Mutex::new(BTreeMap::new()),
                 link_down: Mutex::new(BTreeMap::new()),
+                parked_marks: Mutex::new(std::collections::VecDeque::new()),
                 seats: Mutex::new(BTreeMap::new()),
                 claims: Mutex::new(BTreeMap::new()),
                 asked_absent: Mutex::new(BTreeSet::new()),
@@ -702,8 +711,12 @@ impl Server {
                 // And what this box was told about consents while they were apart.
                 self.ship_consents(&host);
                 // And every line it kept for that box while it was away, then the marks on them.
-                self.ship_held(&host);
-                self.ship_held_marks(&host);
+                // One link for both, lines first: a mark that overtook its line would find nothing.
+                if let Some(link) = self.peer().and_then(|p| p.link_writer(&host))
+                    && self.ship_held(&host, &link)
+                {
+                    self.ship_held_marks(&host, &link);
+                }
             }
             PeerEvent::Down { host, why } => {
                 self.inner
@@ -725,6 +738,7 @@ impl Server {
             PeerEvent::Message { host, message } => {
                 let (author, seq) = (message.author.clone(), message.seq);
                 self.accept_remote(*message);
+                self.unpark_marks(&author, seq);
                 // Filed, refused or not deliverable here, the answer is final: a resend changes
                 // nothing, so the sender may stop holding it.
                 if let Some(peer) = self.peer()
@@ -742,7 +756,22 @@ impl Server {
             }
             PeerEvent::Broadcast(message) => self.accept_broadcast(*message),
             PeerEvent::Consents(rows) => self.learn_consents(rows),
-            PeerEvent::Mark { host, mark } => self.accept_mark(&host, mark),
+            PeerEvent::Mark { host, mark } => {
+                let shipped = mark.clone();
+                self.accept_mark(&host, mark, true);
+                if let Some(peer) = self.peer()
+                    && peer.acks(&host)
+                {
+                    peer.ship(&host, PeerFrame::MarkAck { mark: shipped });
+                }
+            }
+            PeerEvent::MarkAcked { host, mark } => {
+                self.inner
+                    .chat
+                    .lock()
+                    .expect("the chat lock")
+                    .mark_acked(&host, &mark);
+            }
         }
     }
 
@@ -1057,7 +1086,7 @@ impl Server {
         if let Some(id) = message.to.as_deref().and_then(crate::SeatId::parse) {
             if id.host() != host {
                 let dest = id.host().to_string();
-                let Some(with) = self.ship_blobs(&peer, &dest, &shipped) else {
+                let Some(with) = self.ship_blobs(&|f| peer.ship(&dest, f), &shipped) else {
                     self.hold_remote(&dest, shipped);
                     return Vec::new();
                 };
@@ -1090,7 +1119,7 @@ impl Server {
         }
         let mut woke = Vec::new();
         for (dest, ids) in hosts {
-            let Some(with) = self.ship_blobs(&peer, &dest, &shipped) else {
+            let Some(with) = self.ship_blobs(&|f| peer.ship(&dest, f), &shipped) else {
                 self.hold_remote(&dest, shipped.clone());
                 continue;
             };
@@ -1114,8 +1143,7 @@ impl Server {
     /// is held for a later try.
     fn ship_blobs(
         &self,
-        peer: &Peer,
-        host: &str,
+        ship: &dyn Fn(PeerFrame) -> bool,
         message: &chat::Message,
     ) -> Option<chat::Message> {
         if message.attachments.is_empty() {
@@ -1157,7 +1185,7 @@ impl Server {
                         offset: at,
                         data: crate::blob::encode_base64(piece),
                     };
-                    if !peer.ship(host, frame) {
+                    if !ship(frame) {
                         return None;
                     }
                     at += piece.len() as u64;
@@ -1272,7 +1300,7 @@ impl Server {
             shipped.author = author;
         }
         for host in peer.up() {
-            let Some(with) = self.ship_blobs(&peer, &host, &shipped) else {
+            let Some(with) = self.ship_blobs(&|f| peer.ship(&host, f), &shipped) else {
                 eprintln!(
                     "room: {host}'s link is down, so the announcement did not cross to it - what \
                      it shares is the room, and this box could not say so"
@@ -5647,13 +5675,11 @@ impl Server {
         peer.ship(host, crate::peer::PeerFrame::Consents { rows });
     }
 
-    /// Every line this box kept for a box that was away, in the order it was said. A ship that
-    /// fails leaves the rest queued: the far side's own `peer:<author>:<seq>` request id is what
-    /// stops a line that did cross before the link died from being filed twice.
-    fn ship_held(&self, host: &str) {
-        let Some(peer) = self.peer() else {
-            return;
-        };
+    /// Every line this box kept for a box that was away, in the order it was said, on `link`. A
+    /// ship that fails leaves the rest queued: the far side's own `peer:<author>:<seq>` request id
+    /// is what stops a line that did cross before the link died from being filed twice. Whether
+    /// every line went.
+    fn ship_held(&self, host: &str, link: &crate::peer::LinkWriter) -> bool {
         let rows = self
             .inner
             .chat
@@ -5663,23 +5689,23 @@ impl Server {
         let mut went = 0;
         let mut short = 0;
         for message in &rows {
-            let Some(with) = self.ship_blobs(&peer, host, message) else {
+            let Some(with) = self.ship_blobs(&|f| link.ship(f), message) else {
                 short = rows.len() - went;
                 break;
             };
-            if !peer.ship(host, crate::peer::PeerFrame::Message { message: with }) {
+            if !link.ship(PeerFrame::Message { message: with }) {
                 short = rows.len() - went;
                 break;
             }
             went += 1;
         }
+        if short > 0 {
+            eprintln!("room: {host} went away again with {short} line(s) still kept for it");
+        }
         // A box that acks is owed each line until it says it filed it: a write can land in a
         // socket the far side closes unread, and the next link ships it again.
-        if peer.acks(host) {
-            if short > 0 {
-                eprintln!("room: {host} went away again with {short} line(s) still kept for it");
-            }
-            return;
+        if link.acks() {
+            return short == 0;
         }
         if let Some(last) = rows.get(went.saturating_sub(1)).filter(|_| went > 0) {
             self.inner
@@ -5688,9 +5714,7 @@ impl Server {
                 .expect("the chat lock")
                 .shipped_to(host, last.seq);
         }
-        if short > 0 {
-            eprintln!("room: {host} went away again with {short} line(s) still kept for it");
-        }
+        short == 0
     }
 
     /// A pin or a reaction moved on `room`'s line `seq`, made by `name` with `frame`: every
@@ -5849,11 +5873,9 @@ impl Server {
         }
     }
 
-    /// The mark changes kept for a box that was away, after its lines, so each finds its line.
-    fn ship_held_marks(&self, host: &str) {
-        let Some(peer) = self.peer() else {
-            return;
-        };
+    /// The mark changes kept for a box that was away, on the link its lines just went over and
+    /// after them, so each finds its line.
+    fn ship_held_marks(&self, host: &str, link: &crate::peer::LinkWriter) {
         let rows = self
             .inner
             .chat
@@ -5863,15 +5885,13 @@ impl Server {
         let went = rows
             .iter()
             .take_while(|mark| {
-                peer.ship(
-                    host,
-                    PeerFrame::Mark {
-                        mark: (*mark).clone(),
-                    },
-                )
+                link.ship(PeerFrame::Mark {
+                    mark: (*mark).clone(),
+                })
             })
             .count();
-        if went > 0 {
+        // As for lines: a box that acks is owed each change until it says it handled it.
+        if went > 0 && !link.acks() {
             self.inner
                 .chat
                 .lock()
@@ -5880,10 +5900,45 @@ impl Server {
         }
     }
 
+    /// Keep a mark whose line has not arrived, dropping the oldest past [`PARKED_MARKS`] and any
+    /// older than [`PARKED_MARK_MS`].
+    fn park_mark(&self, from: &str, mark: crate::peer::MarkRow) {
+        let now = now_ms();
+        let mut parked = self.inner.parked_marks.lock().expect("the parked lock");
+        parked.retain(|(at, _, _)| now.saturating_sub(*at) <= PARKED_MARK_MS);
+        parked.push_back((now, from.to_string(), mark));
+        while parked.len() > PARKED_MARKS {
+            if let Some((_, from, m)) = parked.pop_front() {
+                eprintln!(
+                    "room: {from} marked #{} of {} in [{}] and its line never came; the mark is \
+                     dropped",
+                    m.seq, m.author, m.room
+                );
+            }
+        }
+    }
+
+    /// The line `author` said as `seq` was just handled: the marks that waited for it apply now.
+    fn unpark_marks(&self, author: &str, seq: u64) {
+        let now = now_ms();
+        let ready: Vec<(String, crate::peer::MarkRow)> = {
+            let mut parked = self.inner.parked_marks.lock().expect("the parked lock");
+            parked.retain(|(at, _, _)| now.saturating_sub(*at) <= PARKED_MARK_MS);
+            let (ready, wait): (Vec<_>, Vec<_>) = parked
+                .drain(..)
+                .partition(|(_, _, m)| m.author == author && m.seq == seq);
+            parked.extend(wait);
+            ready.into_iter().map(|(_, from, m)| (from, m)).collect()
+        };
+        for (from, mark) in ready {
+            self.accept_mark(&from, mark, false);
+        }
+    }
+
     /// A mark a linked box sent: applied to this box's copy of the line, told to whoever follows
     /// marks here, and passed on by the box that numbered the line to the others it went to. A line
     /// this box does not hold is not news here.
-    fn accept_mark(&self, from: &str, mark: crate::peer::MarkRow) {
+    fn accept_mark(&self, from: &str, mark: crate::peer::MarkRow, park: bool) {
         let me = self.seat_host();
         let seq = match mark.origin == me {
             true => Some(mark.seq),
@@ -5908,6 +5963,11 @@ impl Server {
         let line =
             line.filter(|m| mark.origin != me || self.principal_of(&m.author) == mark.author);
         let Some(line) = line else {
+            // A crossed line may still be on its way: the mark waits for it, a bounded while.
+            if park && mark.origin != me {
+                self.park_mark(from, mark);
+                return;
+            }
             eprintln!(
                 "room: {from} marked #{} of {} in [{}], a line this box does not hold",
                 mark.seq, mark.author, mark.room

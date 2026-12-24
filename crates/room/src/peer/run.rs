@@ -377,6 +377,12 @@ impl Inner {
         let Some(live) = at else {
             return false;
         };
+        self.ship_on(host, &live, frame)
+    }
+
+    /// Write one frame on one particular link: a replaced link's socket is shut, so the write
+    /// fails rather than reaching the link that replaced it.
+    fn ship_on(&self, host: &str, live: &Live, frame: &PeerFrame) -> bool {
         let Ok(mut stream) = live.stream.lock() else {
             return false;
         };
@@ -541,6 +547,26 @@ impl Inner {
         if let Some(event) = event {
             self.announce_event(event);
         }
+    }
+}
+
+/// The link to one box as it is now. Frames shipped through it go over that one socket in order,
+/// and none go once it is replaced, so a later frame never overtakes an earlier one.
+pub struct LinkWriter {
+    inner: Arc<Inner>,
+    host: String,
+    live: Live,
+}
+
+impl LinkWriter {
+    /// `false` is *not sent*: the link died or was replaced, and nothing after this should go.
+    pub fn ship(&self, frame: PeerFrame) -> bool {
+        self.inner.ship_on(&self.host, &self.live, &frame)
+    }
+
+    /// Do both ends of this link ack messages?
+    pub fn acks(&self) -> bool {
+        self.inner.acks && self.live.acks
     }
 }
 
@@ -722,6 +748,25 @@ impl Peer {
 
     pub fn alive(&self, host: &str) -> bool {
         self.inner.mesh.lock().expect("the mesh lock").alive(host)
+    }
+
+    /// The link to `host` as it is now, when it is up.
+    pub fn link_writer(&self, host: &str) -> Option<LinkWriter> {
+        if !self.alive(host) {
+            return None;
+        }
+        let live = self
+            .inner
+            .links
+            .lock()
+            .expect("the links lock")
+            .get(host)
+            .cloned()?;
+        Some(LinkWriter {
+            inner: Arc::clone(&self.inner),
+            host: host.to_string(),
+            live,
+        })
     }
 
     /// Do this box and `host`'s live link both ack messages? Without it a line counts as delivered
@@ -1480,6 +1525,12 @@ fn read_loop(inner: &Arc<Inner>, reader: &mut BufReader<TcpStream>, far: &str) -
                 inner.announce_event(PeerEvent::Message {
                     host: far.to_string(),
                     message: Box::new(message),
+                });
+            }
+            PeerFrame::MarkAck { mark } => {
+                inner.announce_event(PeerEvent::MarkAcked {
+                    host: far.to_string(),
+                    mark,
                 });
             }
             PeerFrame::Ack { author, seq } => {

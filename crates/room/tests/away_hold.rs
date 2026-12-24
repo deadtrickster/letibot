@@ -339,3 +339,57 @@ fn a_line_held_past_its_bound_answers_the_sender_and_goes() {
         "an expired line was answered twice"
     );
 }
+
+/// A mark can overtake its line across two links: it waits here for the line, and applies when the
+/// line is filed.
+#[test]
+fn a_mark_that_arrives_before_its_line_waits_for_it() {
+    use letibot_room::peer::{MarkRow, PeerFrame};
+    let a = Box_::open("park");
+    let target = a.seat("s-a1");
+    let mut far = FakeBox::up(a.peer.addr(), "lab2", &Cookie::of(COOKIE));
+    wait_until("the far box to link", || a.peer.alive("lab2"));
+    far.announce("lab2/s-b1", &an_identity("aaaa1111bbbb"));
+    wait_until("the far seat to arrive", || a.peer.holds("lab2/s-b1"));
+
+    far.say(&PeerFrame::Mark {
+        mark: MarkRow {
+            room: "dm".into(),
+            origin: "lab2".into(),
+            author: "lab2/s-b1".into(),
+            seq: 5,
+            by: "lab2/s-b1".into(),
+            word: Some("+1".into()),
+            on: true,
+            ms: now_ms(),
+        },
+    });
+    far.say(&PeerFrame::Message {
+        message: Message {
+            seq: 5,
+            ts: now_ms(),
+            room: "dm".into(),
+            author: "lab2/s-b1".into(),
+            kind: Seat::Session,
+            to: Some("lab1/s-a1".into()),
+            thread: None,
+            refs: Vec::new(),
+            attachments: Vec::new(),
+            text: "the line the mark is on".into(),
+            via: Vec::new(),
+        },
+    });
+    let got = target.pushed(3_000);
+    assert!(
+        got.iter().any(|m| m.text == "the line the mark is on"),
+        "the line arrived: {got:?}"
+    );
+    wait_until("the parked mark to apply to its line", || {
+        match target.call(Request::Marks { room: "dm".into() }) {
+            Response::Marks { rows, .. } => rows
+                .iter()
+                .any(|r| r.marks.reactions.get("+1").is_some_and(|v| !v.is_empty())),
+            other => panic!("{other:?}"),
+        }
+    });
+}

@@ -98,6 +98,9 @@ pub enum PeerFrame {
     /// The `Message` with this author and `seq` was filed here, so the sender may stop holding it.
     /// Sent only to a box whose handshake said `acks`.
     Ack { author: String, seq: u64 },
+    /// The `Mark` with this row was handled here: applied, or kept until its line comes. Sent only
+    /// to a box whose handshake said `acks`.
+    MarkAck { mark: MarkRow },
     /// An orderly goodbye, so the far side reads a down link as a decision rather than a fault.
     Bye { why: String },
 }
@@ -159,6 +162,7 @@ impl PeerFrame {
             PeerFrame::Consents { .. } => "consents",
             PeerFrame::Mark { .. } => "mark",
             PeerFrame::Ack { .. } => "ack",
+            PeerFrame::MarkAck { .. } => "mark_ack",
             PeerFrame::Bye { .. } => "bye",
         }
     }
@@ -278,6 +282,18 @@ mod tests {
             PeerFrame::Ack {
                 author: "lab2x1/s-1792".to_string(),
                 seq: 7,
+            },
+            PeerFrame::MarkAck {
+                mark: MarkRow {
+                    room: "host".to_string(),
+                    origin: "lab2x1".to_string(),
+                    author: "lab2x1/s-1792".to_string(),
+                    seq: 7,
+                    by: "operator".to_string(),
+                    word: None,
+                    on: true,
+                    ms: 9,
+                },
             },
             PeerFrame::Bye {
                 why: "stopping".to_string(),

@@ -2883,6 +2883,25 @@ impl Chat {
         }]);
     }
 
+    /// `host` handled one held mark change: the first row equal to `mark` is owed no more.
+    pub fn mark_acked(&mut self, host: &str, mark: &crate::peer::MarkRow) {
+        let Some(queue) = self.held_marks.get_mut(host) else {
+            return;
+        };
+        let Some(at) = queue.iter().position(|m| m == mark) else {
+            return;
+        };
+        queue.remove(at);
+        let marks: Vec<crate::peer::MarkRow> = queue.iter().cloned().collect();
+        if marks.is_empty() {
+            self.held_marks.remove(host);
+        }
+        self.write(&[Record::HeldMarks {
+            host: host.to_string(),
+            marks,
+        }]);
+    }
+
     /// Pin (`on`) or unpin a message the room still holds. A room at [`MAX_PINS`] drops its oldest
     /// pin rather than refusing the new one: the newest decision is the one a reader needs.
     pub fn pin(

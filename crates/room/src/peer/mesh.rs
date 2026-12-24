@@ -65,6 +65,11 @@ pub enum PeerEvent {
         host: String,
         message: Box<crate::chat::Message>,
     },
+    /// `host` handled the mark change this box shipped.
+    MarkAcked {
+        host: String,
+        mark: crate::peer::frame::MarkRow,
+    },
     /// `host` filed the line this box shipped as `author`'s `seq`.
     Acked {
         host: String,
