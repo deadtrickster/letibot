@@ -100,6 +100,8 @@ IS (`docs/remote-control.md:438-461`, `fixtures/completion-tool-media-image.sse`
 | `label` | the tool's human words, from the one table the TUI's tool row reads | `docs/remote-control.md:459-461` |
 | `server` | the MCP server it was mounted from, or null | `docs/remote-control.md:459-461` |
 | `name` | the raw id, which is what a fork parses | `docs/remote-control.md:460` |
+| `started_ms` | when the call started running, epoch ms. The result row's time less `duration_ms`, so stream and replay agree; the `ToolStarted` clock for a call with no row. Absent with no clock | `ToolFacts::timed` |
+| `duration_ms` | how long it ran, in ms: the result row's `ran_ms` (what the TUI shows), else `ToolFinished` less `ToolStarted`. Absent on refused calls and older rows | `ToolFacts::timed` |
 
 The whole arguments and the whole output are `GET /v1/sessions/{model}/tool/{call_id}`
 (`docs/remote-control.md:462-482`), with `full` saying whether `output` really is the whole thing.

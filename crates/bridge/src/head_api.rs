@@ -5684,7 +5684,7 @@ fn history_items(transcript: &str, rows: &[RowJson], scan: usize, take: usize) -
                 let note = settled[i].clone().or_else(|| asked.take());
                 settled_question_block(&row_text(row), note.as_deref())
             }
-            "tool" => tool_row(row, item.as_ref(), &calls),
+            "tool" => tool_row(row, item.as_ref(), &calls, *ts),
             _ => row_text(row),
         };
         items.push(json!({"seq": seq, "role": role, "text": text, "ts": ts, "turn_id": turn}));
@@ -5746,20 +5746,27 @@ fn tool_row(
     row: &Value,
     item: Option<&TranscriptItem>,
     calls: &HashMap<String, ToolCall>,
+    ts: u64,
 ) -> String {
     let call_id = row["call_id"].as_str().unwrap_or_default();
     let call = calls.get(call_id);
     let target = call
         .map(|c| display_target(&c.arguments))
         .unwrap_or_default();
-    let (payload, edits) = match item {
-        Some(TranscriptItem::ToolResult { payload, edits, .. }) => (payload.clone(), edits.clone()),
-        _ => (row_payload(row).to_string(), Vec::new()),
+    let (payload, edits, ran_ms) = match item {
+        Some(TranscriptItem::ToolResult {
+            payload,
+            edits,
+            ran_ms,
+            ..
+        }) => (payload.clone(), edits.clone(), *ran_ms),
+        _ => (row_payload(row).to_string(), Vec::new(), None),
     };
     let facts = stored_facts(
         call.map(|c| c.arguments.as_str()).unwrap_or_default(),
         &payload,
-    );
+    )
+    .timed(ran_ms, ts);
     tool_fence(
         call_id,
         tool_name(row),
@@ -7592,9 +7599,10 @@ fn child_row_json(
             outcome,
             payload,
             edits,
+            ran_ms,
             ..
         } => {
-            let facts = call_facts(call_id, payload, facts);
+            let facts = call_facts(call_id, payload, facts).timed(*ran_ms, item.ts);
             json!({
                 "kind": "tool",
                 "call_id": call_id,
@@ -8722,6 +8730,24 @@ pub struct ToolFacts {
     pub full_bytes: Option<u64>,
     /// The 16-hex name of the spill file, when the output spilled and the row is a seam of it.
     pub spill: Option<String>,
+    /// When the call started running, epoch ms.
+    pub started_ms: Option<u64>,
+    /// How long it ran, in ms: the result row's `ran_ms`, else the events' clocks.
+    pub duration_ms: Option<u64>,
+}
+
+impl ToolFacts {
+    /// Take the clock off a stored result row: the daemon's `ran_ms`, and the row's own time, which
+    /// is the call's end. The row wins over the events, so the stream and the history replay of one
+    /// row draw the same fence. A zero is no clock, never 1970.
+    fn timed(mut self, ran_ms: Option<u64>, row_ts: u64) -> Self {
+        let Some(ms) = ran_ms else {
+            return self;
+        };
+        self.duration_ms = Some(ms);
+        self.started_ms = (row_ts > ms).then(|| row_ts - ms);
+        self
+    }
 }
 
 /// Take the first `limit` characters of `text`, saying so in the text when it was cut.
@@ -8802,6 +8828,8 @@ pub fn tool_block(
         spill: facts.spill.clone().filter(|h| !h.is_empty()),
         label: tool_label(name),
         server: mcp_parts(name).map(|(server, _)| server.to_string()),
+        started_ms: facts.started_ms,
+        duration_ms: facts.duration_ms,
     }
     .to_value();
     let fallback = tool_line(name, target, outcome, payload);
@@ -9031,6 +9059,10 @@ fn follow_turn(
                     } => {
                         calls.insert(call_id.clone(), (name.clone(), target.clone()));
                     }
+                    // The call's clock from the events, for a call whose result row never came.
+                    SessionEvent::ToolStarted { call_id, .. } if ts > 0 => {
+                        tool_facts.entry(call_id.clone()).or_default().started_ms = Some(ts);
+                    }
                     SessionEvent::ToolFinished {
                         call_id,
                         outcome,
@@ -9042,6 +9074,11 @@ fn follow_turn(
                         let facts = tool_facts.entry(call_id.clone()).or_default();
                         facts.full_bytes = Some(*full_bytes);
                         facts.spill = spill.clone();
+                        if let Some(from) = facts.started_ms
+                            && ts >= from
+                        {
+                            facts.duration_ms = Some(ts - from);
+                        }
                     }
                     SessionEvent::TranscriptAppended { .. }
                     | SessionEvent::TranscriptContent { .. } => {
@@ -9073,6 +9110,7 @@ fn follow_turn(
                                     edits,
                                     media,
                                     blobs,
+                                    ran_ms,
                                     ..
                                 } if emitted.insert(call_id.clone()) => {
                                     let target = calls
@@ -9082,8 +9120,11 @@ fn follow_turn(
                                     // The diff is built once: the card draws these contracts and
                                     // the turn's summary adds up the same numbers, so the two
                                     // cannot disagree about one change.
-                                    let facts =
-                                        tool_facts.get(call_id).cloned().unwrap_or_default();
+                                    let facts = tool_facts
+                                        .get(call_id)
+                                        .cloned()
+                                        .unwrap_or_default()
+                                        .timed(*ran_ms, ts);
                                     let (block, contracts) = tool_fence(
                                         call_id, name, target, outcome, payload, edits, &facts,
                                     );
@@ -10255,6 +10296,48 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_block_carries_the_calls_clock_only_when_one_was_taken() {
+        let block = |facts: &ToolFacts| {
+            fenced(
+                &tool_block("c", "bash", "ls", &ToolOutcome::Ok, "", &[], facts),
+                TOOL_FENCE,
+            )
+        };
+        let v = block(&ToolFacts::default());
+        assert!(
+            v.get("started_ms").is_none() && v.get("duration_ms").is_none(),
+            "{v}"
+        );
+        // A stored row: `ran_ms` is the duration, the row's time its end.
+        let v = block(&ToolFacts::default().timed(Some(1_250), 10_000));
+        assert_eq!(
+            (v["started_ms"].clone(), v["duration_ms"].clone()),
+            (json!(8_750), json!(1_250))
+        );
+        // The events' clock is replaced by the row's, which the history replay reads too.
+        let live = ToolFacts {
+            started_ms: Some(8_700),
+            duration_ms: Some(1_300),
+            ..ToolFacts::default()
+        };
+        let v = block(&live.clone().timed(Some(1_250), 10_000));
+        assert_eq!(
+            (v["started_ms"].clone(), v["duration_ms"].clone()),
+            (json!(8_750), json!(1_250))
+        );
+        // A row with no `ran_ms` keeps what the events measured.
+        let v = block(&live.timed(None, 10_000));
+        assert_eq!(
+            (v["started_ms"].clone(), v["duration_ms"].clone()),
+            (json!(8_700), json!(1_300))
+        );
+        // No clock on the row: no start is made up.
+        let v = block(&ToolFacts::default().timed(Some(5), 0));
+        assert!(v.get("started_ms").is_none(), "{v}");
+        assert_eq!(v["duration_ms"], 5);
+    }
+
+    #[test]
     fn a_tool_block_carries_bounded_output_and_keeps_the_blockquote_fallback() {
         let facts = ToolFacts {
             args: r#"{"path":"notes.txt"}"#.into(),
@@ -10340,6 +10423,7 @@ mod tests {
                 args: String::new(),
                 full_bytes: Some(9_060),
                 spill: Some("0123456789abcdef".into()),
+                ..ToolFacts::default()
             },
         );
         let v = fenced(&block, TOOL_FENCE);
@@ -10357,8 +10441,7 @@ mod tests {
             &[],
             &ToolFacts {
                 args: long.clone(),
-                full_bytes: None,
-                spill: None,
+                ..ToolFacts::default()
             },
         );
         let v = fenced(&block, TOOL_FENCE);

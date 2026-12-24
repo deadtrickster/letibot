@@ -500,6 +500,10 @@
         "args_truncated": {
           "type": "boolean"
         },
+        "duration_ms": {
+          "minimum": 0,
+          "type": "integer"
+        },
         "edits": {
           "items": {
             "$ref": "#/$defs/FileDiff"
@@ -541,6 +545,10 @@
         },
         "spill": {
           "type": "string"
+        },
+        "started_ms": {
+          "minimum": 0,
+          "type": "integer"
         },
         "summary": {
           "type": "string"

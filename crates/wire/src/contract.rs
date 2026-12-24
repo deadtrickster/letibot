@@ -316,6 +316,12 @@ pub struct Tool {
     /// The MCP server the tool was mounted from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
+    /// When the call started running, in epoch ms. Absent when no clock was recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_ms: Option<u64>,
+    /// How long the call ran, start to result, in ms. Absent on refused calls and older rows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
 }
 
 pub const TOOL_OUTCOMES: &[&str] = &[
@@ -348,6 +354,8 @@ impl Described for Tool {
         opt("spill", Ty::Str),
         opt("label", Ty::Str),
         opt("server", Ty::Str),
+        opt("started_ms", Ty::Int),
+        opt("duration_ms", Ty::Int),
     ];
 }
 
@@ -724,6 +732,8 @@ pub(crate) mod samples {
                     spill: Some("0123456789abcdef".into()),
                     label: Some("Bash".into()),
                     server: Some("srv".into()),
+                    started_ms: Some(1_000),
+                    duration_ms: Some(250),
                 }
                 .to_value(),
             ),

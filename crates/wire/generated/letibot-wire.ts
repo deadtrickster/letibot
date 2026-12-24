@@ -103,6 +103,8 @@ export type ToolFence = {
   spill?: string;
   label?: string;
   server?: string;
+  started_ms?: number;
+  duration_ms?: number;
 };
 export type FileChange = {
   path: string;

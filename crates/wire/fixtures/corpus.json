@@ -115,10 +115,12 @@
         },
         "args_bytes": 26,
         "args_truncated": false,
-        "label": "Bash"
+        "label": "Bash",
+        "started_ms": 1766534400000,
+        "duration_ms": 1250
       },
       "fallback": "> **Bash** `cargo test` - ok",
-      "bytes": "```letibot-tool\n{\"args\":{\"command\":\"cargo test\"},\"args_bytes\":26,\"args_truncated\":false,\"id\":\"call_1\",\"label\":\"Bash\",\"name\":\"bash\",\"outcome\":\"ok\",\"output\":\"ok\",\"output_bytes\":2,\"output_truncated\":false,\"summary\":\"412 passed\",\"target\":\"cargo test\",\"version\":1}\n```\n<!-- letibot:fallback:start -->\n> **Bash** `cargo test` - ok\n<!-- letibot:fallback:end -->"
+      "bytes": "```letibot-tool\n{\"args\":{\"command\":\"cargo test\"},\"args_bytes\":26,\"args_truncated\":false,\"duration_ms\":1250,\"id\":\"call_1\",\"label\":\"Bash\",\"name\":\"bash\",\"outcome\":\"ok\",\"output\":\"ok\",\"output_bytes\":2,\"output_truncated\":false,\"started_ms\":1766534400000,\"summary\":\"412 passed\",\"target\":\"cargo test\",\"version\":1}\n```\n<!-- letibot:fallback:start -->\n> **Bash** `cargo test` - ok\n<!-- letibot:fallback:end -->"
     },
     {
       "name": "a card whose fallback has blank lines and a list",

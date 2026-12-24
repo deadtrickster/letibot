@@ -384,7 +384,8 @@ Rules the set pins:
 | `<since_ms>` | how long a `letibot-notice` has been standing, in the fence and in a `status` body - a timer, never the same twice |
 | `<queue_id>` | a queued prompt's row id `h<head>-<n>`: the head's counter over this session's prompts, in the list, in `withdrawn`, and in the take-back's refusal sentence |
 | `<ts>` | a queue row's `ts` (the millisecond it joined the queue), a room message's (when its line was said), or a child transcript row's (its wall clock, as the daemon wrote it) |
-| `<started_ms>` | a child row's `started_ms`: when that subagent was spawned |
+| `<started_ms>` | a child row's `started_ms`: when that subagent was spawned. In a `letibot-tool` fence, when the call started |
+| `<duration_ms>` | a `letibot-tool` fence's `duration_ms`: how long the call ran |
 | `m-<media_id>` | a media item's id: the hash of the session, the call and the slot, so another session holds another one and the mock must build it, not replay it |
 
 ## Regenerate
