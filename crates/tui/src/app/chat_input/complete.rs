@@ -31,6 +31,8 @@ pub(crate) const ROOM_VERBS: &[(&str, &str)] = &[
     ("reply", "N TEXT — answer a message"),
     ("me", "TEXT — say it as yourself"),
     ("search", "TEXT — find it in this room"),
+    ("pin", "N — pin a message for the room"),
+    ("react", "N WORD — a one-word reaction"),
     ("jump", "N — a message by seq"),
 ];
 

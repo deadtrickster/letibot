@@ -1917,3 +1917,51 @@ fn reading_every_dm_moves_no_cursor() {
     );
     assert_eq!(a.rooms.acked, 0, "the inbox cursor did not move");
 }
+
+/// `/pin N` and `/react N WORD` are the room's own frames on the open channel, and the answer is
+/// said under the composer: the marks as they stand, or the room's refusal in its words.
+#[test]
+fn pin_and_react_mark_a_line_of_the_open_room() {
+    let mut a = app();
+    assert_eq!(a.command("pin 4"), None, "no room open");
+    assert!(text_of(&a).contains("open one first"), "{}", text_of(&a));
+    let mut a = opened(1_000);
+    assert_eq!(
+        a.command("pin #4"),
+        Some(Action::RoomChat {
+            op: json!({"type": "pin", "room": "host", "seq": 4, "on": true}),
+            id: Some("mark:pin:4".into()),
+        })
+    );
+    assert_eq!(
+        a.command("unreact 4 +1"),
+        Some(Action::RoomChat {
+            op: json!({"type": "react", "room": "host", "seq": 4, "on": false, "word": "+1"}),
+            id: Some("mark:unreact:4".into()),
+        })
+    );
+    assert_eq!(a.command("react 4"), None, "a reaction needs its word");
+    assert!(text_of(&a).contains("/react N WORD"), "{}", text_of(&a));
+    assert_eq!(a.command("unpin x"), None);
+
+    reply_as(
+        &mut a,
+        "mark:react:4",
+        json!({"type": "marked", "room": "host", "seq": 4,
+               "marks": {"pinned": {"by": "operator", "ms": 1, "author": "s-a", "ts": 0,
+                                    "text": "ship it"},
+                         "reactions": {"+1": ["operator", "s-a"]}}}),
+    );
+    assert_eq!(text_of(&a), "#4: pinned, +1 2");
+    reply_as(
+        &mut a,
+        "mark:pin:9",
+        json!({"type": "refused", "id": null,
+               "why": {"refused": "unknown_message", "seq": 9}}),
+    );
+    assert!(
+        text_of(&a).starts_with("/pin 9 was refused: #9 is not a message"),
+        "{}",
+        text_of(&a)
+    );
+}

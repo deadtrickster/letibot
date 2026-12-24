@@ -846,6 +846,14 @@ impl App {
                 let rest = verb_arg(cmd, "dm").unwrap_or("").to_string();
                 self.rooms_dm(&rest)
             }
+            _ if ["pin", "unpin", "react", "unreact"]
+                .iter()
+                .any(|v| verb_arg(cmd, v).is_some()) =>
+            {
+                let verb = cmd.split_whitespace().next().unwrap_or("");
+                let rest = verb_arg(cmd, verb).unwrap_or("").to_string();
+                self.room_mark(verb, &rest)
+            }
             _ if verb_arg(cmd, "skills").is_some() => {
                 let rest = verb_arg(cmd, "skills").unwrap_or("").trim();
                 let (name, then) = match rest.split_once(char::is_whitespace) {
@@ -1633,6 +1641,10 @@ pub(crate) const SLASH_COMMANDS: &[(&str, &str)] = &[
     ("signals", "verb.signals"),
     ("dm", "verb.dm"),
     ("search", "verb.search"),
+    ("pin", "verb.pin"),
+    ("unpin", "verb.unpin"),
+    ("react", "verb.react"),
+    ("unreact", "verb.unreact"),
     ("standing", "verb.standing"),
     // The verbs and the ruling that the table is the union: five of these had a chord and no word, so they were
     // unreachable from a pipe and `/help` had no name for them, and two were implemented and simply not listed.

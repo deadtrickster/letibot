@@ -32,6 +32,9 @@ pub(crate) const RECORD: &str = "record:";
 /// channel instead of a peer's.
 pub(crate) const DMS: &str = "dms:";
 
+/// Request id prefix of a `/pin` or `/react`, so its answer is said where it was typed.
+pub(crate) const MARK: &str = "mark:";
+
 /// The channel key of the every-dm view: one key, because it is one view.
 pub(crate) const ALL_DMS: &str = "alldms";
 
@@ -906,6 +909,90 @@ impl App {
         })
     }
 
+    /// `/pin N`, `/unpin N`, `/react N WORD`, `/unreact N WORD`: a mark on line N of the channel
+    /// `/rooms` has selected. A mark is not a line, so nothing is added to the channel.
+    pub(crate) fn room_mark(&mut self, verb: &str, args: &str) -> Option<Action> {
+        let react = matches!(verb, "react" | "unreact");
+        let mut words = args.split_whitespace();
+        let seq = words
+            .next()
+            .and_then(|w| w.trim_start_matches('#').parse::<u64>().ok());
+        let word = words.next().filter(|_| react);
+        let (Some(seq), false) = (seq, react && word.is_none()) else {
+            self.say(&match react {
+                true => format!("/{verb} N WORD - a one-word reaction on line N of the open room"),
+                false => format!("/{verb} N - line N of the open room"),
+            });
+            return None;
+        };
+        let room = match self
+            .rooms
+            .selected()
+            .filter(|_| self.is_open(Surface::Rooms))
+        {
+            Some(Chan::Room(room)) => room,
+            Some(Chan::Dm(_) | Chan::Session(_)) => "dm".to_string(),
+            Some(Chan::AllDms) | None => {
+                self.say(&format!(
+                    "/{verb} works on the room /rooms has open — open one first"
+                ));
+                return None;
+            }
+        };
+        let mut op = json!({
+            "type": if react { "react" } else { "pin" },
+            "room": room,
+            "seq": seq,
+            "on": !verb.starts_with("un"),
+        });
+        if let Some(word) = word {
+            op["word"] = json!(word);
+        }
+        Some(Action::RoomChat {
+            op,
+            id: Some(format!("{MARK}{verb}:{seq}")),
+        })
+    }
+
+    /// The room's answer to a `/pin` or a `/react`, as one line under the composer.
+    fn room_marked(&mut self, what: &str, reply: &Value) {
+        let (verb, seq) = what.split_once(':').unwrap_or((what, ""));
+        let said = match reply.get("type").and_then(Value::as_str) {
+            Some("marked") => {
+                let marks = &reply["marks"];
+                let pin = match marks.get("pinned").filter(|p| !p.is_null()) {
+                    Some(_) => "pinned",
+                    None => "not pinned",
+                };
+                let reactions: Vec<String> = marks
+                    .get("reactions")
+                    .and_then(Value::as_object)
+                    .into_iter()
+                    .flatten()
+                    .map(|(word, who)| format!("{word} {}", who.as_array().map_or(0, Vec::len)))
+                    .collect();
+                match reactions.is_empty() {
+                    true => format!("#{seq}: {pin}"),
+                    false => format!("#{seq}: {pin}, {}", reactions.join(", ")),
+                }
+            }
+            _ => {
+                let why = reply
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .or_else(|| {
+                        serde_json::from_value::<letibot_room::Refused>(reply["why"].clone())
+                            .ok()
+                            .map(|r| r.to_string())
+                    })
+                    .unwrap_or_else(|| reply.to_string());
+                format!("/{verb} {seq} was refused: {why}")
+            }
+        };
+        self.say(&said);
+    }
+
     pub(crate) fn on_room_chat(&mut self, id: &str, reply: Value) {
         // The pictures' answers - a blob's parts, and the id an upload became - are told by their
         // own reply type and belong to the cache, not to the channel a poll was about.
@@ -916,6 +1003,10 @@ impl App {
         // message the conversation holds only as its first line and a pointer.
         if let Some(key) = id.strip_prefix(RECORD) {
             self.record_filled(key, &reply);
+            return;
+        }
+        if let Some(what) = id.strip_prefix(MARK) {
+            self.room_marked(what, &reply);
             return;
         }
         // An invite's or a leave's outcome is said where it was typed, the pane open or not.
