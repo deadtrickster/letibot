@@ -574,7 +574,7 @@ pub fn admit(
 ) -> Admitted {
     use letibot_transcript::blob::{BlobRef, is_blob_id, text_alt};
     let out = stored_output(payload, tool, cap, store);
-    let blobs = out
+    let blobs: Vec<BlobRef> = out
         .spill
         .iter()
         .filter(|s| is_blob_id(&s.hash))
@@ -588,11 +588,49 @@ pub fn admit(
             r
         })
         .collect();
+    let mut blobs: Vec<BlobRef> = blobs;
+    let media = media.map(|m| match admit_media(m, tool, store) {
+        Some((m, r)) => {
+            blobs.push(r);
+            m
+        }
+        None => m.clone(),
+    });
     Admitted {
         payload: out.payload,
         blobs,
-        media: media.cloned(),
+        media,
     }
+}
+
+/// A picture or document moved off the row into the store: the row keeps `blob` and an empty
+/// `data_ref`. `None` leaves the bytes inline: a store that is not the blob store (a test's), a
+/// refusal past the quota, or a row that already names its blob.
+fn admit_media(
+    m: &letibot_transcript::media::Media,
+    tool: &str,
+    store: &dyn SpillStore,
+) -> Option<(
+    letibot_transcript::media::Media,
+    letibot_transcript::blob::BlobRef,
+)> {
+    if m.blob.is_some() || m.data_ref.is_empty() {
+        return None;
+    }
+    let bytes = letibot_transcript::media::decode_base64(m.wire_base64());
+    let id = admit_bytes(tool, &bytes, store)?;
+    let mut moved = m.clone();
+    moved.data_ref = String::new();
+    moved.blob = Some(id.clone());
+    let r = letibot_transcript::blob::BlobRef::media(&id, tool, &moved);
+    Some((moved, r))
+}
+
+/// Bytes into the blob store, for a row or a prompt part to name. `None` when the store is not
+/// the blob store or refused them; the caller then keeps the bytes inline.
+pub fn admit_bytes(tool: &str, bytes: &[u8], store: &dyn SpillStore) -> Option<String> {
+    let id = store.put(tool, bytes).ok()?;
+    letibot_transcript::blob::is_blob_id(&id).then_some(id)
 }
 
 #[cfg(test)]

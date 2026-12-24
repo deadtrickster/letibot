@@ -446,7 +446,8 @@ impl Harness {
         voice: &Voice,
         mut beside: Vec<String>,
     ) -> Result<Reply, HarnessError> {
-        let (extra, refused) = crate::attachments::parts(attachments);
+        let (extra, refused) =
+            crate::attachments::parts(attachments, self.cfg.blob_dir().as_deref());
         let workspace = self.cfg.workspace.to_string_lossy().into_owned();
         if let Some(c) = context {
             // The unsaved captures are this turn's anchor for a mark the reply makes: the file on
@@ -2201,7 +2202,8 @@ impl Harness {
             else {
                 continue;
             };
-            let (extra, refused) = crate::attachments::parts(&attachments);
+            let (extra, refused) =
+                crate::attachments::parts(&attachments, self.cfg.blob_dir().as_deref());
             for said in &refused {
                 self.warn("attachment_refused", said.clone());
             }
@@ -5667,6 +5669,7 @@ impl Harness {
             at_boundary: false,
             cheap: self.cheap_turn,
             switch_ask: Some(self.switch_ask.clone()),
+            blobs: self.cfg.blob_dir(),
         }
     }
 

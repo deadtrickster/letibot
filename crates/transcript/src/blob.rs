@@ -375,6 +375,65 @@ mod tests {
         assert!(!alt.chars().any(char::is_control));
     }
 
+    fn picture_row(id: &str) -> (TranscriptItem, Vec<u8>) {
+        let png = crate::testing::png(4, 3);
+        let mut m = Media::of("a.png", &png).unwrap();
+        m.data_ref = String::new();
+        m.blob = Some(id.to_string());
+        let item = TranscriptItem::ToolResult {
+            call_id: "c".into(),
+            name: "read".into(),
+            outcome: crate::ToolOutcome::Ok,
+            payload: String::new(),
+            edits: Vec::new(),
+            origin: None,
+            media: Some(m),
+            blobs: Vec::new(),
+            ran_ms: None,
+            decision: None,
+        };
+        (item, png)
+    }
+
+    /// The row holds an id; the request that carries it holds the picture.
+    #[test]
+    fn a_request_reads_a_blob_picture_back_and_the_row_stays_a_reference() {
+        let dir = std::env::temp_dir().join(format!("blob-hydrate-{}", std::process::id()));
+        let png = crate::testing::png(4, 3);
+        let id = letibot_blob::Store::open(&dir)
+            .put(&png, Default::default())
+            .unwrap()
+            .id;
+        register_root(&dir);
+        let (row, _) = picture_row(&id);
+        let user = TranscriptItem::User {
+            speaker: Default::default(),
+            parts: vec![UserPart::Image {
+                media_type: "image/png".into(),
+                data_ref: data_ref_of(&id),
+            }],
+        };
+        let items = vec![row.clone(), user];
+        let wire = crate::media::media_in_order(&items);
+        assert_eq!(wire, vec![encode_base64(&png); 2]);
+        let Cow::Owned(sent) = hydrated(&items) else {
+            panic!("a blob row is read back, not borrowed");
+        };
+        assert!(!sent.iter().any(names_blob_bytes));
+        assert_eq!(ids_in(&items[0]), vec![id.as_str()]);
+        assert_eq!(ids_in(&items[1]), vec![id.as_str()]);
+        assert!(names_blob_bytes(&items[0]), "the row itself is untouched");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A picture no store here holds stays a reference and is counted, not sent as nothing.
+    #[test]
+    fn a_blob_not_here_stays_a_reference() {
+        let (mut row, _) = picture_row(&"d".repeat(64));
+        assert_eq!(hydrate_item(&mut row, u64::MAX), 1);
+        assert!(names_blob_bytes(&row));
+    }
+
     #[test]
     fn a_bounded_payload_names_its_blob() {
         let id = "b".repeat(64);

@@ -128,9 +128,10 @@ impl SpillStore for BlobSpill {
             }
         }
         let hints = Hints {
-            mime: std::str::from_utf8(bytes)
-                .is_ok()
-                .then(|| "text/plain".to_string()),
+            // A PDF can be all ASCII: the magic wins over "it decodes".
+            mime: (letibot_blob::sniff(&bytes[..bytes.len().min(64)]) == "text/plain"
+                && std::str::from_utf8(bytes).is_ok())
+            .then(|| "text/plain".to_string()),
             producer: Producer {
                 tool: Some(tool.to_string()),
                 session: self.session.clone(),

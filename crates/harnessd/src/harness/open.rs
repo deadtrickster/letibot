@@ -6583,7 +6583,10 @@ pub(crate) fn build_spiller(cfg: &Config) -> Result<letibot_tools::Spiller, Harn
             if let Some(old) = cfg.legacy_spill_dir() {
                 legacy = legacy.with_legacy(old);
             }
-            let blobs = letibot_blob::Store::open(crate::config::blob_dir_of(root));
+            let blob_dir = crate::config::blob_dir_of(root);
+            // A request reads a picture's bytes back by id; this store may not be the data dir's.
+            letibot_transcript::blob::register_root(&blob_dir);
+            let blobs = letibot_blob::Store::open(blob_dir);
             Box::new(
                 letibot_tools::spill::BlobSpill::new(blobs)
                     .with_legacy(legacy)

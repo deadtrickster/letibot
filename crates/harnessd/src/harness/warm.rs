@@ -511,6 +511,8 @@ fn warm_provider(job: ProviderWarm, hub: &Hub, cancel: &AtomicBool, what: &str) 
         items,
         thinking,
     } = job;
+    // The same bytes the round will send, or the warmed prefix is not the one it reads.
+    let items = letibot_transcript::blob::hydrated(&items);
     let req = TurnRequest {
         system: &system,
         tools_json: &tools_json,

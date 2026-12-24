@@ -3,15 +3,15 @@
 
 use std::borrow::Cow;
 
-use letibot_transcript::{Speaker, TranscriptItem};
+use letibot_transcript::{Speaker, TranscriptItem, UserPart};
 
 use crate::event::{Envelope, FinishReason, SessionEvent, Timings, TodoBy, TodoEntry, Usage};
 use crate::protocol::{
-    CHAT_HEAD_SINCE, COMPACTION_PREFILL_SINCE, DOOR_QUEUE_SINCE, FIRST_BYTE_SINCE,
-    FOLD_PROMPT_SIZE_SINCE, HEAD_VISIBILITY_SINCE, MODE_CONFIRM_SEAT_SINCE, MODE_WITHDRAW_SINCE,
-    OPEN_SECRETS_SINCE, OPERATOR_SHELL_INTERRUPT_SINCE, OPERATOR_SHELL_STARTED_SINCE,
-    QUEUE_PROMPT_SINCE, QUEUE_READ_SINCE, RESEAT_AT_COMPACTION_SINCE, SEARCH_SINCE,
-    SELECTION_SINCE, SUMMARY_TAIL_SINCE, TURN_ENDED_SINCE, USAGE_POLL_SINCE,
+    BLOB_MEDIA_SINCE, CHAT_HEAD_SINCE, COMPACTION_PREFILL_SINCE, DOOR_QUEUE_SINCE,
+    FIRST_BYTE_SINCE, FOLD_PROMPT_SIZE_SINCE, HEAD_VISIBILITY_SINCE, MODE_CONFIRM_SEAT_SINCE,
+    MODE_WITHDRAW_SINCE, OPEN_SECRETS_SINCE, OPERATOR_SHELL_INTERRUPT_SINCE,
+    OPERATOR_SHELL_STARTED_SINCE, QUEUE_PROMPT_SINCE, QUEUE_READ_SINCE, RESEAT_AT_COMPACTION_SINCE,
+    SEARCH_SINCE, SELECTION_SINCE, SUMMARY_TAIL_SINCE, TURN_ENDED_SINCE, USAGE_POLL_SINCE,
 };
 use crate::view::{Snapshot, TurnState};
 
@@ -29,7 +29,19 @@ pub const SPEAKER_PEER_SINCE: u32 = 75;
 pub const PARKED_SINCE: u32 = 75;
 pub const TODO_BY_PEER_SINCE: u32 = 77;
 
+/// The most bytes one picture is inlined with for a head older than the blob store: the cap a row
+/// carried them under before it.
+pub const OLD_HEAD_INLINE_MAX: u64 = 64 * 1024 * 1024;
+
 pub const SINCE: &[Since] = &[
+    Since {
+        version: BLOB_MEDIA_SINCE,
+        what: "a picture on a row named by blob id: `Media::blob` with an empty `data_ref`, a \
+               prompt part's `data_ref` as `blob:<id>`, and `ToolResult::blobs`. An older head \
+               draws a picture only from `data_ref`, so it is sent the bytes inline from this \
+               box's store, up to 64 MiB; a picture not here is sent as its summary line",
+        translated: true,
+    },
     Since {
         version: SELECTION_SINCE,
         what: "`ClientFrame::GetSelection`, `ClientFrame::SetSelection` and `ServerFrame::Selection`: \
@@ -245,6 +257,16 @@ pub(crate) fn snapshot_for(head: u32, mut s: Snapshot) -> Snapshot {
     s
 }
 
+/// A page of rows as `head` can decode it: the same translation a snapshot's rows get.
+pub(crate) fn rows_for(head: u32, rows: &mut [crate::view::SnapshotItem]) {
+    if head >= CURRENT_FROM {
+        return;
+    }
+    for item in rows.iter_mut().filter_map(|r| r.item.as_mut()) {
+        item_for(head, item);
+    }
+}
+
 pub(crate) fn todos_for(head: u32, todos: &mut [TodoEntry]) {
     if head >= TODO_BY_PEER_SINCE {
         return;
@@ -257,12 +279,49 @@ pub(crate) fn todos_for(head: u32, todos: &mut [TodoEntry]) {
 }
 
 fn item_for(head: u32, item: &mut TranscriptItem) {
+    if head < BLOB_MEDIA_SINCE && letibot_transcript::blob::names_blob_bytes(item) {
+        inline_blobs(item);
+    }
     if head < SPEAKER_PEER_SINCE
         && let TranscriptItem::User { speaker, .. } = item
         && matches!(speaker, Speaker::Peer { .. })
     {
         // Never Operator: an older head would then draw a peer's words as the person's.
         *speaker = Speaker::Agent;
+    }
+}
+
+/// A picture an older head can draw: its bytes, or the line that stands for it when they are not
+/// on this box. Never a reference the head would decode as an empty picture.
+fn inline_blobs(item: &mut TranscriptItem) {
+    if letibot_transcript::blob::hydrate_item(item, OLD_HEAD_INLINE_MAX) == 0 {
+        return;
+    }
+    match item {
+        TranscriptItem::ToolResult { media, payload, .. } => {
+            if let Some(m) = media.take_if(|m| m.data_ref.is_empty()) {
+                payload.push_str(&format!("\n[{}]", m.summary()));
+            }
+        }
+        TranscriptItem::User { parts, .. } => {
+            for p in parts.iter_mut() {
+                if let UserPart::Image {
+                    media_type,
+                    data_ref,
+                }
+                | UserPart::Document {
+                    media_type,
+                    data_ref,
+                    ..
+                } = p
+                    && letibot_transcript::blob::data_ref_blob(data_ref).is_some()
+                {
+                    let text = format!("[{media_type} attachment, not on this box]");
+                    *p = UserPart::Text { text };
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -279,7 +338,8 @@ fn needs_rewrite(head: u32, event: &SessionEvent) -> bool {
     match event {
         SessionEvent::TranscriptAppended { item: Some(i), .. }
         | SessionEvent::TranscriptContent { item: i, .. } => {
-            head < SPEAKER_PEER_SINCE && peer_item(i)
+            (head < SPEAKER_PEER_SINCE && peer_item(i))
+                || (head < BLOB_MEDIA_SINCE && letibot_transcript::blob::names_blob_bytes(i))
         }
         SessionEvent::TodosUpdated { todos } => {
             head < TODO_BY_PEER_SINCE && todos.iter().any(|t| matches!(t.by, TodoBy::Peer(_)))
@@ -417,6 +477,76 @@ mod tests {
             }
         }
         (rounds, turn_ended, ends)
+    }
+
+    fn blob_row(id: &str, png: &[u8]) -> TranscriptItem {
+        let mut m = letibot_transcript::media::Media::of("shot.png", png).unwrap();
+        m.data_ref = String::new();
+        m.blob = Some(id.to_string());
+        TranscriptItem::ToolResult {
+            call_id: "c1".into(),
+            name: "read".into(),
+            outcome: letibot_transcript::ToolOutcome::Ok,
+            payload: "read shot.png".into(),
+            edits: Vec::new(),
+            origin: None,
+            media: Some(m),
+            blobs: Vec::new(),
+            ran_ms: None,
+            decision: None,
+        }
+    }
+
+    /// A head older than the blob store draws only `data_ref`: it gets the bytes from the store, or
+    /// the summary line when no store here holds them. A current head gets the reference.
+    #[test]
+    fn an_older_head_is_sent_a_blob_picture_inline_or_as_its_summary() {
+        let png = letibot_transcript::testing::png(3, 2);
+        let root = crate::testing::scratch("compat-blob");
+        let id = letibot_blob::Store::open(&root)
+            .put(&png, Default::default())
+            .unwrap()
+            .id;
+        letibot_transcript::blob::register_root(&root);
+
+        let mut old = blob_row(&id, &png);
+        item_for(BLOB_MEDIA_SINCE - 1, &mut old);
+        let TranscriptItem::ToolResult { media: Some(m), .. } = &old else {
+            panic!("{old:?}");
+        };
+        assert_eq!(
+            letibot_transcript::media::decode_base64(m.wire_base64()),
+            png
+        );
+
+        let mut new = blob_row(&id, &png);
+        item_for(BLOB_MEDIA_SINCE, &mut new);
+        assert_eq!(new, blob_row(&id, &png));
+
+        let mut gone = blob_row(&"e".repeat(64), &png);
+        item_for(BLOB_MEDIA_SINCE - 1, &mut gone);
+        let TranscriptItem::ToolResult { media, payload, .. } = &gone else {
+            panic!("{gone:?}");
+        };
+        assert!(media.is_none());
+        assert!(
+            payload.ends_with("[image image/png 3×2 · 0 KiB]"),
+            "{payload}"
+        );
+
+        let mut part = TranscriptItem::User {
+            speaker: Speaker::Operator,
+            parts: vec![UserPart::Image {
+                media_type: "image/png".into(),
+                data_ref: letibot_transcript::blob::data_ref_of(&"e".repeat(64)),
+            }],
+        };
+        item_for(BLOB_MEDIA_SINCE - 1, &mut part);
+        let TranscriptItem::User { parts, .. } = &part else {
+            panic!()
+        };
+        assert!(matches!(&parts[0], UserPart::Text { .. }), "{parts:?}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The events an older head is sent live carry the same translation as its snapshot.

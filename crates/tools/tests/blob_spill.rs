@@ -180,3 +180,34 @@ fn recall_of_a_collected_blob_says_so() {
     assert!(said.contains(&format!("{} bytes", body.len())), "{said}");
     assert!(said.contains("nothing referenced it"), "{said}");
 }
+
+/// A picture a call read leaves the row as an id: no base64 in the stored JSON, the bytes in the
+/// store, and a ref on the row saying what it is.
+#[test]
+fn an_image_row_has_no_base64() {
+    let dir = TempDir::new();
+    let store = BlobSpill::new(blobs(&dir)).with_session("s-img");
+    let png = letibot_transcript::testing::png(320, 200);
+    let media = letibot_transcript::media::Media::of("shot.png", &png).unwrap();
+    let admitted = admit("read shot.png", Some(&media), "read", 50 * 1024, &store);
+    let m = admitted.media.expect("the picture stays on the row");
+    assert!(m.data_ref.is_empty(), "base64 left on the row");
+    let id = m.blob.clone().expect("named by blob id");
+    assert_eq!(id, letibot_blob::id_of(&png));
+    assert_eq!(blobs(&dir).read(&id).unwrap(), png);
+    let r = &admitted.blobs[0];
+    assert_eq!((r.kind.as_str(), r.mime.as_str()), ("image", "image/png"));
+    assert_eq!(
+        (r.width, r.height, r.bytes),
+        (Some(320), Some(200), png.len() as u64)
+    );
+    assert!(!r.alt.is_empty());
+    let row = serde_json::to_string(&m).unwrap();
+    assert!(row.len() < 400, "{row}");
+
+    // A store that is not the blob store keeps the bytes where they were.
+    let mem = letibot_tools::spill::MemoryStore::new();
+    let kept = admit("read shot.png", Some(&media), "read", 50 * 1024, &mem);
+    assert_eq!(kept.media.as_ref(), Some(&media));
+    assert!(kept.blobs.is_empty());
+}

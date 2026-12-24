@@ -291,7 +291,10 @@ pub fn document_text(bytes: &[u8], title: &str) -> Option<String> {
 /// chat template, a head's one-line row, an importer that has nowhere to put bytes. One spelling,
 /// because four renderers each inventing a placeholder would be four different lies about a file.
 pub fn document_as_text(data_ref: &str, filename: &str) -> String {
-    let bytes = decode_base64(wire_payload(data_ref));
+    let bytes = match crate::blob::data_ref_blob(data_ref) {
+        Some(id) => crate::blob::read(id, u64::MAX).unwrap_or_default(),
+        None => decode_base64(wire_payload(data_ref)),
+    };
     document_text(&bytes, filename).unwrap_or_else(|| {
         format!(
             "[{filename}: a PDF nothing here could read - no renderer is registered and this box \

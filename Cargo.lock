@@ -1973,6 +1973,7 @@ name = "letibot-sessionlog"
 version = "0.7.2"
 dependencies = [
  "letibot-backend",
+ "letibot-blob",
  "letibot-dialect",
  "letibot-llama",
  "letibot-metrics",
@@ -2056,6 +2057,7 @@ version = "0.7.2"
 dependencies = [
  "flate2",
  "ignore",
+ "letibot-blob",
  "letibot-builtins",
  "letibot-config-ref",
  "letibot-harnessd",

@@ -19,6 +19,46 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+/// A row that names a picture by blob id gets its bytes from this box's store, which is the
+/// daemon's: every reader of the row then draws it as a row that carried them. One that is not
+/// here stays a reference and draws its summary line.
+pub(crate) fn item_from_local_store(item: &mut TranscriptItem) {
+    if letibot_transcript::blob::names_blob_bytes(item) {
+        letibot_transcript::blob::hydrate_item(item, u64::MAX);
+    }
+}
+
+pub(crate) fn from_local_store(rows: &mut [letibot_sessionlog::view::SnapshotItem]) {
+    for item in rows.iter_mut().filter_map(|r| r.item.as_mut()) {
+        item_from_local_store(item);
+    }
+}
+
+/// The local file a row's video or model blob is, when this box holds it: what a card reads in
+/// place of the workspace path, which for a remote session is on the other machine.
+fn blob_source(
+    blobs: &[letibot_transcript::blob::BlobRef],
+) -> Option<(MediaKind, String, PathBuf)> {
+    blobs.iter().find_map(|b| {
+        let kind = match b.kind.as_str() {
+            "video" => MediaKind::Video,
+            "model" => {
+                model_kind_of_mime(&b.mime).or_else(|| b.name.as_deref().and_then(kind_of_name))?
+            }
+            _ => return None,
+        };
+        let path = letibot_transcript::blob::path_of(&b.id)?;
+        let name = b.name.clone().unwrap_or_else(|| {
+            let ext = match kind {
+                MediaKind::Model(f) => f.label(),
+                MediaKind::Video => "mp4",
+            };
+            format!("{}.{ext}", &b.id[..12])
+        });
+        Some((kind, name, path))
+    })
+}
+
 /// What names one card: the row that carries the media, and which part of it. A tool result
 /// carries one (`0`); a prompt may carry several files.
 pub(crate) type MediaKey = (String, usize);
@@ -702,7 +742,23 @@ impl App {
                         }
                     }
                 }
-                TranscriptItem::ToolResult { call_id, media, .. } => {
+                TranscriptItem::ToolResult {
+                    call_id,
+                    media,
+                    blobs,
+                    ..
+                } => {
+                    if let Some((kind, name, path)) = blob_source(blobs) {
+                        specs.push((
+                            (it.item_id.clone(), 0),
+                            MediaSpec {
+                                name,
+                                kind,
+                                source: Source::Path(path),
+                            },
+                        ));
+                        continue;
+                    }
                     let target = targets.get(call_id).cloned().unwrap_or_default();
                     let name = file_name_of(&target);
                     let path = self.media_path(&target);

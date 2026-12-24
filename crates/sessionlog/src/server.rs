@@ -2317,10 +2317,12 @@ pub fn serve_conn_on(
                 // The ordinal the page really starts at: a source that could not hand over its first
                 // row answered from a later one, and the head places a page by what it is told here.
                 let starts = rows.first().map(|(at, _)| *at).unwrap_or(from);
+                let mut rows: Vec<_> = rows.into_iter().map(|(_, r)| r).collect();
+                crate::compat::rows_for(protocol_version, &mut rows);
                 let f = ServerFrame::RowsFetched {
                     session_id: hub.session_id(),
                     from: starts,
-                    rows: rows.into_iter().map(|(_, r)| r).collect(),
+                    rows,
                     transcript,
                 };
                 writer.lock().unwrap().write(&f)?;

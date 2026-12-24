@@ -21,13 +21,17 @@ pub const MAX_DOCUMENT_BYTES: u64 = 20 * 1024 * 1024;
 pub const MAX_INLINE_TEXT: u64 = 256 * 1024;
 
 /// The parts the attachments add, in the order they were chipped, plus one sentence per
-/// attachment that could not be read. Pure with respect to the session
-pub fn parts(attachments: &[Attachment]) -> (Vec<UserPart>, Vec<String>) {
+/// attachment that could not be read. A picture or document goes into `blobs` when given, and the
+/// part names it as `blob:<id>`; without a store, or when the put fails, its bytes stay inline.
+pub fn parts(
+    attachments: &[Attachment],
+    blobs: Option<&std::path::Path>,
+) -> (Vec<UserPart>, Vec<String>) {
     let mut parts = Vec::with_capacity(attachments.len());
     let mut refused = Vec::new();
     for (nth, a) in attachments.iter().enumerate() {
         let nth = nth + 1;
-        match one(a) {
+        match one(a, blobs) {
             Ok(Some(part)) => parts.extend(part),
             Ok(None) => {}
             Err(why) => {
@@ -40,8 +44,34 @@ pub fn parts(attachments: &[Attachment]) -> (Vec<UserPart>, Vec<String>) {
     (parts, refused)
 }
 
+/// The part's `data_ref`: the blob it was put in, else the inline `data:` reference.
+fn admitted(
+    a: &Attachment,
+    bytes: &[u8],
+    mime: &str,
+    inline: &str,
+    blobs: Option<&std::path::Path>,
+) -> String {
+    let Some(root) = blobs else {
+        return inline.to_string();
+    };
+    let hints = letibot_blob::Hints {
+        mime: Some(mime.to_string()),
+        name: Some(name_of(a)),
+        producer: letibot_blob::Producer {
+            tool: Some("attach".into()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    match letibot_blob::Store::open(root).put(bytes, hints) {
+        Ok(put) => letibot_transcript::blob::data_ref_of(&put.id),
+        Err(_) => inline.to_string(),
+    }
+}
+
 /// What one attachment became, or why it did not.
-fn one(a: &Attachment) -> Result<Option<Vec<UserPart>>, String> {
+fn one(a: &Attachment, blobs: Option<&std::path::Path>) -> Result<Option<Vec<UserPart>>, String> {
     let path = std::path::Path::new(&a.path);
     let meta = std::fs::metadata(path).map_err(|e| format!("could not be read: {e}"))?;
     if meta.is_dir() {
@@ -63,7 +93,7 @@ fn one(a: &Attachment) -> Result<Option<Vec<UserPart>>, String> {
         }
         return Ok(Some(vec![UserPart::Image {
             media_type: m.mime.clone(),
-            data_ref: m.data_ref.clone(),
+            data_ref: admitted(a, &bytes, &m.mime, &m.data_ref, blobs),
         }]));
     }
     // A document is a chip the model is handed as a document, under the same ceiling: a `data:` URI
@@ -79,7 +109,7 @@ fn one(a: &Attachment) -> Result<Option<Vec<UserPart>>, String> {
         }
         return Ok(Some(vec![UserPart::Document {
             media_type: m.mime.clone(),
-            data_ref: m.data_ref.clone(),
+            data_ref: admitted(a, &bytes, &m.mime, &m.data_ref, blobs),
             filename: name_of(a),
         }]));
     }
@@ -185,7 +215,7 @@ mod tests {
         let p = d.join("memo.txt");
         let bytes = letibot_transcript::testing::pdf("the answer is 42");
         std::fs::write(&p, &bytes).unwrap();
-        let (parts, refused) = parts(&[chip(AttachmentKind::File, &p, "memo.pdf")]);
+        let (parts, refused) = parts(&[chip(AttachmentKind::File, &p, "memo.pdf")], None);
         assert!(refused.is_empty(), "{refused:?}");
         let UserPart::Document {
             media_type,
@@ -211,7 +241,7 @@ mod tests {
         let d = dir("image");
         let p = d.join("shot.png");
         std::fs::write(&p, png()).unwrap();
-        let (parts, refused) = parts(&[chip(AttachmentKind::Image, &p, "shot.png")]);
+        let (parts, refused) = parts(&[chip(AttachmentKind::Image, &p, "shot.png")], None);
         assert!(refused.is_empty(), "{refused:?}");
         let UserPart::Image {
             media_type,
@@ -228,6 +258,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// With a store the row names the picture by id, and the bytes read back from it.
+    #[test]
+    fn an_image_chip_with_a_store_is_a_blob() {
+        let d = dir("image-blob");
+        let p = d.join("shot.png");
+        std::fs::write(&p, png()).unwrap();
+        let store = d.join("blobs");
+        let (parts, refused) = parts(&[chip(AttachmentKind::Image, &p, "shot.png")], Some(&store));
+        assert!(refused.is_empty(), "{refused:?}");
+        let UserPart::Image { data_ref, .. } = &parts[0] else {
+            panic!("a png is not an image part: {parts:?}")
+        };
+        let id = letibot_transcript::blob::data_ref_blob(data_ref).expect("a blob ref");
+        assert_eq!(id, letibot_blob::id_of(&png()));
+        let held = letibot_blob::Store::open(&store).stat(id).unwrap();
+        assert_eq!(held.meta.unwrap().name.as_deref(), Some("shot.png"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// A type the head called a file, and the bytes say otherwise, is a picture. The name is
     /// a claim and the magic number is not - the rule `read` already keeps.
     #[test]
@@ -235,7 +284,10 @@ mod tests {
         let d = dir("misnamed");
         let p = d.join("really-a-picture.txt");
         std::fs::write(&p, png()).unwrap();
-        let (parts, _) = parts(&[chip(AttachmentKind::File, &p, "really-a-picture.txt")]);
+        let (parts, _) = parts(
+            &[chip(AttachmentKind::File, &p, "really-a-picture.txt")],
+            None,
+        );
         assert!(
             matches!(&parts[0], UserPart::Image { media_type, .. } if media_type == "image/png"),
             "{parts:?}"
@@ -251,7 +303,7 @@ mod tests {
         let d = dir("text");
         let p = d.join("report.csv");
         std::fs::write(&p, "region,total\nemea,3\n").unwrap();
-        let (extra, refused) = parts(&[chip(AttachmentKind::File, &p, "report.csv")]);
+        let (extra, refused) = parts(&[chip(AttachmentKind::File, &p, "report.csv")], None);
         assert!(refused.is_empty(), "{refused:?}");
         let mut all = vec![UserPart::Text {
             text: "[file 1 · report.csv · 0 B] what is this?".into(),
@@ -283,7 +335,7 @@ mod tests {
         let d = dir("binary");
         let p = d.join("model.bin");
         std::fs::write(&p, b"\xff\xfe\x00\x01not text at all\x80").unwrap();
-        let (extra, refused) = parts(&[chip(AttachmentKind::File, &p, "model.bin")]);
+        let (extra, refused) = parts(&[chip(AttachmentKind::File, &p, "model.bin")], None);
         assert!(refused.is_empty(), "{refused:?}");
         assert_eq!(extra.len(), 1, "one part and no inlined text: {extra:?}");
         assert!(matches!(&extra[0], UserPart::FileRef { .. }), "{extra:?}");
@@ -296,7 +348,7 @@ mod tests {
     fn a_missing_file_is_a_sentence_and_not_an_empty_attachment() {
         let d = dir("gone");
         let p = d.join("never-existed.csv");
-        let (extra, refused) = parts(&[chip(AttachmentKind::File, &p, "never-existed.csv")]);
+        let (extra, refused) = parts(&[chip(AttachmentKind::File, &p, "never-existed.csv")], None);
         assert_eq!(refused.len(), 1, "{refused:?}");
         assert_eq!(extra.len(), 1);
         let UserPart::Text { text } = &extra[0] else {
@@ -315,7 +367,7 @@ mod tests {
         let p = d.join("huge.log");
         let body = "x".repeat((MAX_INLINE_TEXT + 16) as usize);
         std::fs::write(&p, body).unwrap();
-        let (extra, refused) = parts(&[chip(AttachmentKind::File, &p, "huge.log")]);
+        let (extra, refused) = parts(&[chip(AttachmentKind::File, &p, "huge.log")], None);
         assert!(refused.is_empty(), "{refused:?}");
         assert_eq!(
             extra.len(),

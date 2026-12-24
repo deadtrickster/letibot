@@ -3678,6 +3678,14 @@ impl Config {
         )
     }
 
+    /// The blob store this session writes, or `None` in memory: a fixture writes no data dir.
+    pub fn blob_dir(&self) -> Option<PathBuf> {
+        match &self.spill_storage {
+            SpillStorage::Memory => None,
+            SpillStorage::Dir(root) => Some(blob_dir_of(root)),
+        }
+    }
+
     /// What an older daemon wrote under the same root: `<root>/<hash of session id>/`.
     pub fn legacy_spill_dir(&self) -> Option<PathBuf> {
         match &self.spill_storage {

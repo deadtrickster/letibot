@@ -59,6 +59,8 @@ name = "live_e2e"
 required-features = ["local"]
 
 [dev-dependencies]
+# A picture's blob, put where the compat test's older head is sent it from.
+letibot-blob.workspace = true
 # The writer, for the test that sends a mark and reads it back out of a temp metrics.db.
 letibot-metrics = { workspace = true, features = ["store"] }
 letibot-sessionlog = { path = ".", default-features = false, features = ["turn", "tools"] }

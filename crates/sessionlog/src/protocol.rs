@@ -12,13 +12,19 @@ use crate::view::Snapshot;
 /// Bumped when a frame's meaning changes in a way the other side cannot parse: a new variant is a
 /// deserialisation fault in the middle of a turn. The daemon accepts a differing head and says so,
 /// translates for an older one (`compat::SINCE`), and refuses by name only below `OLDEST_HEAD`.
-pub const PROTOCOL_VERSION: u32 = 96;
+pub const PROTOCOL_VERSION: u32 = 97;
 
 /// The first version whose daemons answer [`ClientFrame::GetSelection`] and
 /// [`ClientFrame::SetSelection`], and whose heads read [`ServerFrame::Selection`]: the selection
 /// every head of a session shares. New variants on both halves, so neither side sends one to a
 /// peer below it.
 pub const SELECTION_SINCE: u32 = 96;
+
+/// The first version whose rows may name a picture by blob id instead of carrying it: a tool
+/// result's `Media` with `blob` set and `data_ref` empty, a prompt part whose `data_ref` is
+/// `blob:<id>`, and a tool result's `blobs`. A head below it is sent the bytes inline from the
+/// store (`compat`), or the picture's summary line when they are not here.
+pub const BLOB_MEDIA_SINCE: u32 = 97;
 
 /// The first version whose daemons read [`ClientFrame::HeadVisibility`]: a head's own word about
 /// whether a person is LOOKING at it, which is what decides the queue a session's model requests

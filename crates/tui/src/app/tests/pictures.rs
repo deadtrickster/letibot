@@ -118,6 +118,64 @@ fn a_picture_under_the_chip_is_drawn_where_the_terminal_can_fill_it() {
     assert!(a.take_image_uploads().is_empty(), "the bytes went twice");
 }
 
+/// The same prompt with the picture named by blob id: the head reads it from this box's store and
+/// sends the terminal the same bytes.
+#[test]
+fn a_blob_picture_is_read_from_the_local_store() {
+    let reference = png_data_ref(320, 200);
+    let bytes = letibot_transcript::media::decode_base64(letibot_transcript::media::wire_payload(
+        &reference,
+    ));
+    let root = std::env::temp_dir().join(format!("tui-blob-picture-{}", std::process::id()));
+    let id = letibot_blob::Store::open(&root)
+        .put(&bytes, Default::default())
+        .unwrap()
+        .id;
+    letibot_transcript::blob::register_root(&root);
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    a.apply(ServerFrame::Event(env(1, testing::appended("s.0", "user"))));
+    a.apply(ServerFrame::Event(env(
+        2,
+        SessionEvent::TranscriptContent {
+            item_id: "s.0".into(),
+            item: Box::new(TranscriptItem::User {
+                speaker: letibot_transcript::Speaker::Operator,
+                parts: vec![
+                    UserPart::Text {
+                        text: "what is this? [image 1 · png · 92 KiB]".into(),
+                    },
+                    UserPart::Image {
+                        media_type: "image/png".into(),
+                        data_ref: letibot_transcript::blob::data_ref_of(&id),
+                    },
+                ],
+            }),
+        },
+    )));
+    a.set_proto(rano::term::Proto::Kitty);
+    let screen = a.screen(100, 30);
+    assert!(
+        !picture_rows_on(&screen).is_empty(),
+        "no thumbnail:\n{}",
+        screen.join("\n")
+    );
+    let uploads = a.take_image_uploads();
+    let pid = rano::term::graphics::image_id(&format!("s.0#{}1", crate::ui::render::USER_PART));
+    assert_eq!(
+        uploads[0],
+        rano::term::graphics::image_upload(
+            pid,
+            letibot_transcript::media::wire_payload(&reference)
+        ),
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[test]
 fn a_terminal_without_pictures_draws_the_chip_alone() {
     let mut a = a_prompt_with_a_picture();

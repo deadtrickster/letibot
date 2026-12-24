@@ -1949,10 +1949,11 @@ impl Harness {
     fn next_probe_body(&self) -> Option<String> {
         let provider = self.provider.as_deref()?;
         let system = self.provider_system();
+        let items = letibot_transcript::blob::hydrated(&self.session.items);
         let req = letibot_backend::TurnRequest {
             system: &system,
             tools_json: &self.prefix.tools_json,
-            items: &self.session.items,
+            items: &items,
             // The rows THIS turn opens with are not in it: the decision is made before they land.
             // They ride at the end, so the prefix the router hashes and the cache holds is the one
             // this body carries, and what they add is cold whichever way the decision goes.

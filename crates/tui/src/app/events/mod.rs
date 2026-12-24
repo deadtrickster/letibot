@@ -350,6 +350,7 @@ impl App {
         // Before the decision match below, so a row's own decision wins over a guess by call id.
         self.stored_call_facts(&s.items);
         self.items = s.items;
+        crate::app::media::from_local_store(&mut self.items);
         // Where this snapshot's first row sits in the session. The daemon trims its own view, so the window's first
         // row may not be row 0, and `items_dropped` (on the wire) is the ordinal to ask for the rows above.
         // A resync replaces the window, so what the head knew about rows below it goes too.
@@ -1226,7 +1227,8 @@ impl App {
     }
 
     /// Attach content to a transcript row, from whatever route the daemon offers.
-    pub fn record_item(&mut self, item_id: &str, item: TranscriptItem) {
+    pub fn record_item(&mut self, item_id: &str, mut item: TranscriptItem) {
+        crate::app::media::item_from_local_store(&mut item);
         let prose = matches!(item, TranscriptItem::Assistant { .. });
         // A reasoning row takes over the reasoning it carries ([`TurnPane::hand_over_reasoning`]), called
         // once the body is in `items` for it to read. A byte mark advanced before the body was placed

@@ -1506,11 +1506,14 @@ impl TurnEngine {
         if !steering_before.is_empty() {
             session.append_items(self, &steering_before, sink)?;
         }
+        // A picture the row names by blob id goes out as bytes; the row itself stays a reference.
+        let items = letibot_transcript::blob::hydrated(&session.items);
+        let tail = letibot_transcript::blob::hydrated(tail);
         let req = TurnRequest {
             system,
             tools_json,
-            items: &session.items,
-            tail,
+            items: &items,
+            tail: &tail,
             max_output_tokens,
             thinking: self.thinking,
             json: false,

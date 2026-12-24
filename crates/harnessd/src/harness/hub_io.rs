@@ -163,6 +163,8 @@ pub struct HubSteering {
     /// The one "when to switch?" this session may have open, and the cancel its `now` raises. Shared
     /// with the harness; `None` in a fixture with no ask behind it.
     pub(crate) switch_ask: Option<Arc<SwitchAsk>>,
+    /// Where a chip's picture goes so the row names it by id. `None` keeps it inline.
+    pub(crate) blobs: Option<std::path::PathBuf>,
 }
 
 impl HubSteering {
@@ -195,6 +197,7 @@ impl HubSteering {
             at_boundary: false,
             cheap: false,
             switch_ask: None,
+            blobs: None,
         }
     }
 }
@@ -399,7 +402,8 @@ impl SteeringSource for HubSteering {
                         };
                         t.say(who, &text, Some(Instant::now()));
                     }
-                    let (extra, refused) = crate::attachments::parts(&attachments);
+                    let (extra, refused) =
+                        crate::attachments::parts(&attachments, self.blobs.as_deref());
                     let mut beside = None;
                     for said in &refused {
                         self.hub.warn("attachment_refused", said.clone());

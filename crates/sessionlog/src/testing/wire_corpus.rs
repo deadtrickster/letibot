@@ -78,6 +78,67 @@ fn before_attach(hub: &Hub) {
         })),
         body_bytes: 0,
     });
+    // A picture named by blob id, in a tool row and in a prompt part (97). No store holds this id,
+    // so an older head reads the summary line in its place.
+    let id = "5e".repeat(32);
+    hub.publish(SessionEvent::TranscriptAppended {
+        item_id: "r2".into(),
+        kind: "tool_result".into(),
+        ledger_head: "beef".into(),
+        item: Some(Box::new(TranscriptItem::ToolResult {
+            call_id: "c2".into(),
+            name: "read".into(),
+            outcome: ToolOutcome::Ok,
+            payload: "read shot.png".into(),
+            edits: Vec::new(),
+            origin: None,
+            media: Some(letibot_transcript::media::Media {
+                mime: "image/png".into(),
+                bytes: 2_048,
+                width: Some(64),
+                height: Some(32),
+                data_ref: String::new(),
+                blob: Some(id.clone()),
+                delivered: true,
+            }),
+            blobs: vec![letibot_transcript::blob::BlobRef {
+                id: id.clone(),
+                kind: "image".into(),
+                mime: "image/png".into(),
+                bytes: 2_048,
+                name: None,
+                width: Some(64),
+                height: Some(32),
+                duration_ms: None,
+                poster: None,
+                state: None,
+                origin: None,
+                alt: "`read` read image image/png 64×32 · 2 KiB".into(),
+                alt_by: Some(letibot_transcript::blob::AltBy::Summary),
+            }],
+            ran_ms: Some(12),
+            decision: None,
+        })),
+        body_bytes: 0,
+    });
+    hub.publish(SessionEvent::TranscriptAppended {
+        item_id: "u4".into(),
+        kind: "user".into(),
+        ledger_head: "beef".into(),
+        item: Some(Box::new(TranscriptItem::User {
+            parts: vec![
+                UserPart::Text {
+                    text: "look at this".into(),
+                },
+                UserPart::Image {
+                    media_type: "image/png".into(),
+                    data_ref: letibot_transcript::blob::data_ref_of(&id),
+                },
+            ],
+            speaker: Speaker::Operator,
+        })),
+        body_bytes: 0,
+    });
     hub.publish(SessionEvent::TodosUpdated {
         todos: vec![peer_todo("land the corpus")],
     });

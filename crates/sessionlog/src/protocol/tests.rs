@@ -175,8 +175,12 @@ fn every_frame_is_accounted_for_at_this_version() {
     let _ = event;
     let _ = server;
     assert_eq!(
-        PROTOCOL_VERSION, 96,
-        "the match above was last reconciled with the frame list at 96. 96 added \
+        PROTOCOL_VERSION, 97,
+        "the match above was last reconciled with the frame list at 97. 97 changed no frame: a \
+             picture on a row may be named by blob id - `Media::blob` with an empty `data_ref`, a \
+             prompt part's `data_ref` as `blob:<id>`, `ToolResult::blobs` - and a head older than \
+             it draws only `data_ref`, so the daemon inlines the bytes from its store for it \
+             (`compat::inline_blobs`) or sends the summary line. 96 added \
              `ClientFrame::GetSelection`, `ClientFrame::SetSelection` and `ServerFrame::Selection`: \
              the selection every head of a session shares, kept by the daemon beside the session \
              with an optimistic rev. New variants on both halves, so a head asks only a daemon at \

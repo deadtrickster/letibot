@@ -688,13 +688,19 @@ fn payload_line(raw: &str, shown: &str, roles: Option<&[rano::style::Role]>) -> 
     }
 }
 
+/// A blob id cut to what a person compares by eye; `read_blob` takes the full id from the row. A
+/// legacy 16-hex spill hash is short already.
+fn short_id(id: &str) -> &str {
+    &id[..id.len().min(12)]
+}
+
 fn seam_line(seam: &letibot_transcript::seam::Seam) -> rano::render::Line {
     rano::render::Line::new(vec![rano::render::Span::role(
         format!(
-            "··· {} · {} lines not shown · read_spill {} ···",
+            "··· {} · {} lines not shown · read_blob {} ···",
             crate::ui::render::bytes_human(seam.bytes as u64),
             seam.lines,
-            seam.hash
+            short_id(&seam.hash)
         ),
         rano::style::Role::Info,
     )])
@@ -823,7 +829,7 @@ mod tests {
         let drawn = payload_lines(&[&seam.render()], true, None).remove(0);
         assert_eq!(
             drawn.plain(),
-            "··· 148.8 KB · 3011 lines not shown · read_spill 0123456789abcdef ···"
+            "··· 148.8 KB · 3011 lines not shown · read_blob 0123456789ab ···"
         );
         assert!(
             drawn
@@ -1006,7 +1012,7 @@ mod tests {
         assert_eq!(drawn.len(), 3, "three rows in, three rows out");
         assert_eq!(
             drawn[1].plain(),
-            "··· 148.8 KB · 3011 lines not shown · read_spill 0123456789abcdef ···",
+            "··· 148.8 KB · 3011 lines not shown · read_blob 0123456789ab ···",
             "the seam keeps the head's short form, never its own long sentence"
         );
         assert!(

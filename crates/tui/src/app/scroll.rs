@@ -1295,6 +1295,8 @@ impl App {
             }
             let n = rows.len();
             self.stored_call_facts(&rows);
+            let mut rows = rows;
+            crate::app::media::from_local_store(&mut rows);
             self.items.extend(rows);
             // A row appended while the page was in flight is one this head still does not hold.
             self.items_below = self.items_below.saturating_sub(n);
@@ -1305,6 +1307,8 @@ impl App {
             let n = rows.len();
             let lead = self.items_lead;
             self.stored_call_facts(&rows);
+            let mut rows = rows;
+            crate::app::media::from_local_store(&mut rows);
             // The page lands where the base begins, which is not the front of the list when a
             // resume republished the transcripts a compaction put behind it: those rows are above
             // the base, and a page of the base belongs under them.
@@ -1403,6 +1407,8 @@ impl App {
         }
         let n = rows.len();
         self.stored_call_facts(&rows);
+        let mut rows = rows;
+        crate::app::media::from_local_store(&mut rows);
         self.items.splice(0..0, rows);
         // The base does not move - these rows are above it and numbered by nothing - and every index
         // into `items` moves down by the page, because the page landed at the front.

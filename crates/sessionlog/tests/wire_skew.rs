@@ -149,6 +149,55 @@ fn wire_golden_frames_from_v78_still_decode_with_same_meaning() {
             if option_id == "deny_and_tell" && n == "not on main")));
 }
 
+/// 97 names a picture by blob id. The kept corpus carries the reference; a head at 96 is sent the
+/// summary line in its place (no store here holds the corpus's id), never an empty `data_ref`.
+#[test]
+fn a_blob_picture_is_a_reference_at_97_and_a_summary_below() {
+    let rows = |frames: &[ServerFrame]| -> Vec<TranscriptItem> {
+        let Some(ServerFrame::Hello {
+            snapshot: Some(snap),
+            ..
+        }) = frames.first()
+        else {
+            panic!("the corpus opens with a snapshot Hello");
+        };
+        snap.items.iter().filter_map(|r| r.item.clone()).collect()
+    };
+    let now = rows(&server(97));
+    let TranscriptItem::ToolResult {
+        media: Some(m),
+        blobs,
+        ..
+    } = &now[3]
+    else {
+        panic!("{:?}", now[3]);
+    };
+    assert!(m.data_ref.is_empty() && m.blob.as_deref() == Some(blobs[0].id.as_str()));
+    assert_eq!(blobs[0].kind, "image");
+
+    let older: Vec<ServerFrame> = wire_corpus::server_frames(96)
+        .expect("the capture")
+        .iter()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let old = rows(&older);
+    let TranscriptItem::ToolResult { media, payload, .. } = &old[3] else {
+        panic!("{:?}", old[3]);
+    };
+    assert!(media.is_none(), "{media:?}");
+    assert!(
+        payload.ends_with("[image image/png 64×32 · 2 KiB]"),
+        "{payload}"
+    );
+    let TranscriptItem::User { parts, .. } = &old[4] else {
+        panic!("{:?}", old[4]);
+    };
+    assert!(
+        !serde_json::to_string(parts).unwrap().contains("blob:"),
+        "{parts:?}"
+    );
+}
+
 /// A field renamed or retyped, or a value spelled differently, without moving the version. The
 /// corpus at this version is what the build sends today, so a change to it is a bump and a row.
 #[test]

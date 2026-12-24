@@ -309,6 +309,58 @@ fn a_tool_result_that_read_a_model_gets_a_card() {
     assert!(text.contains("2.0 x 2.0 x 2.0 mm"), "{text}");
 }
 
+/// A remote session's model is on the other machine; the row's blob is on this one, and the card
+/// draws from the blob store, never from the path the call named.
+#[test]
+fn a_remote_sessions_model_card_draws_from_the_local_store() {
+    let stl = cube_stl();
+    let root = fixture("blobs-root", b"").with_extension("d");
+    let id = letibot_blob::Store::open(&root)
+        .put(stl.as_bytes(), Default::default())
+        .unwrap()
+        .id;
+    letibot_transcript::blob::register_root(&root);
+    let mut a = an_app();
+    kitty(&mut a);
+    let gone = std::path::Path::new("/nonexistent-remote-checkout/cube.stl");
+    read_round(&mut a, "s.0", gone, 1);
+    let row = TranscriptItem::ToolResult {
+        call_id: "call_0".into(),
+        name: "read".into(),
+        outcome: letibot_transcript::ToolOutcome::Ok,
+        payload: "cube.stl — read on lab1x2".into(),
+        edits: Vec::new(),
+        origin: None,
+        media: None,
+        ran_ms: None,
+        decision: None,
+        blobs: vec![letibot_transcript::blob::BlobRef {
+            id,
+            kind: "model".into(),
+            mime: "model/stl".into(),
+            bytes: stl.len() as u64,
+            name: Some("cube.stl".into()),
+            width: None,
+            height: None,
+            duration_ms: None,
+            poster: None,
+            state: None,
+            origin: None,
+            alt: "a 2 mm cube".into(),
+            alt_by: None,
+        }],
+    };
+    shell_row(&mut a, 5, "s.1", "tool_result", row);
+    let screen = settle(&mut a, 100, 50);
+    let text = plain(&screen);
+    assert!(
+        !placeholder_rows(&screen).is_empty(),
+        "the blob drew no model card:\n{text}"
+    );
+    assert!(text.contains("2.0 x 2.0 x 2.0 mm"), "{text}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Where the terminal has no kitty graphics the model is ONE line: the name, the size and the
 /// bounding box - and no placeholder text, no upload.
 #[test]
