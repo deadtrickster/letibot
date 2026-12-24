@@ -24,7 +24,8 @@
 //!   `{req_id, kind, title, body, choices: [{index, label}], free_reply, created_ms}` with 1-based
 //!   choice indexes; an own permission card's `allow_always` choice also carries
 //!   `kind: "allow_always"` and `rule` (its default glob), and a board card keeps
-//!   `allow_always_hidden: true`.
+//!   `allow_always_hidden: true`. A card the gate asked an oracle about carries `advice`
+//!   (`{consulted, would, by, basis, cites, unsure, latency_ms}`), in the fence too.
 //! * A value ask - `sudo`'s password, an `ssh` passphrase, a key `letibot-secret` was asked for by
 //!   name - is listed as a card of the same shape with `kind` `sudo` or `secret`, `masked: true`,
 //!   no choices, `free_reply: false`, and `deadline_ms` (when the helper gives up) beside the
@@ -158,8 +159,8 @@ use crate::tools::{CHAT_HEAD_VERBS, CHAT_VERBS};
 use letibot_sessionlog::activity::Activity;
 use letibot_sessionlog::client::{HeadClient, Inbound, pump};
 use letibot_sessionlog::event::{
-    Decider, DecisionOption, Envelope, OptionKind, SessionEvent, SubagentAsk, TodoBy, TodoEntry,
-    TodoStatus, display_target,
+    Decider, DecisionOption, Envelope, ModelAdvice, OptionKind, SessionEvent, SubagentAsk, TodoBy,
+    TodoEntry, TodoStatus, display_target,
 };
 use letibot_sessionlog::protocol::{
     Ack, Caps, FEATURE_QUEUE_PROMPT, HEAD_VISIBILITY_SINCE, MODEL_FACTS_KEY, MODEL_KEY,
@@ -1270,6 +1271,8 @@ pub struct PendingCard {
     /// `PendingCard` is a value card, and this struct has no field a value could be written into:
     /// head-api never holds one.
     pub value: Option<OpenSecretAsk>,
+    /// The oracle's verdict the gate asked for, so a phone approves with the reason the TUI shows.
+    pub advice: Option<ModelAdvice>,
 }
 
 /// R693: whose card an open decision on a session is, read off its id and its `subagent` - one
@@ -1371,6 +1374,7 @@ fn card_from_event(e: &SessionEvent, session: &str, names: &SeatNames) -> Option
         options_note,
         because,
         subagent,
+        advice,
         ..
     } = e
     else {
@@ -1398,6 +1402,7 @@ fn card_from_event(e: &SessionEvent, session: &str, names: &SeatNames) -> Option
         because: because.clone(),
         owner,
         value: None,
+        advice: advice.clone(),
     })
 }
 
@@ -1427,6 +1432,7 @@ fn card_from_open(d: &OpenDecision, session: &str, names: &SeatNames) -> Option<
         because: d.because.clone(),
         owner,
         value: None,
+        advice: d.advice.clone(),
     })
 }
 
@@ -1446,6 +1452,7 @@ fn value_card(ask: &OpenSecretAsk) -> PendingCard {
         because: String::new(),
         owner: CardOwner::Session,
         value: Some(ask.clone()),
+        advice: None,
     }
 }
 
@@ -1877,7 +1884,7 @@ pub fn card_contract(card: &PendingCard) -> serde_json::Value {
         settled: false,
         note: String::new(),
         deadline_ms: None,
-        advice: None,
+        advice: card.advice.as_ref().map(advice_contract),
         owner: card.owner.contract(),
     }
     .to_value()
@@ -5344,6 +5351,7 @@ fn settled_question_block(text: &str, note: Option<&str>) -> String {
         // Whose decision it was is not in the row. The answer in `note` is what says.
         owner: CardOwner::Session,
         value: None,
+        advice: None,
     };
     let mut contract = card_contract(&card);
     contract["settled"] = json!(true);
@@ -7670,9 +7678,26 @@ fn card_json(names: &SeatNames, d: &OpenDecision, session: &str) -> Value {
         v.insert("allow_always_hidden".into(), json!(true));
     }
     v.insert("created_ms".into(), json!(d.asked_ts));
+    if let Some(advice) = &d.advice {
+        v.insert("advice".into(), advice_contract(advice).to_value());
+    }
     let mut v = Value::Object(v);
     owner.add_to(&mut v);
     v
+}
+
+/// The oracle's verdict as a card carries it, in the fence and in the dock's list. Only present
+/// when a verdict exists.
+fn advice_contract(a: &ModelAdvice) -> letibot_wire::contract::Advice {
+    letibot_wire::contract::Advice {
+        consulted: a.consulted,
+        would: a.would.clone(),
+        by: a.by.clone(),
+        basis: a.basis.trim().to_string(),
+        cites: a.cites.clone(),
+        unsure: a.unsure.clone(),
+        latency_ms: a.latency_ms,
+    }
 }
 
 /// The title the dock and the fence carry: a board question says whose it is, as the TUI heads it.
@@ -8979,6 +9004,7 @@ mod tests {
             req_id: "r1".into(),
             kind: kind.into(),
             value: None,
+            advice: None,
             summary: "which database?".into(),
             target: String::new(),
             options: vec![
@@ -9192,6 +9218,41 @@ mod tests {
             block.contains("Reply…") && block.contains("card dock"),
             "{block}"
         );
+    }
+
+    /// An advised card carries the oracle's verdict in the list and in the fence; one with
+    /// no verdict carries no `advice` key at all.
+    #[test]
+    fn an_advised_card_carries_the_verdict_and_an_unadvised_one_carries_none() {
+        let mut advised = open_card("adj-s-1-0001", "permission", 100, false);
+        advised.advice = Some(ModelAdvice {
+            consulted: true,
+            would: "admit".into(),
+            by: "qwen4".into(),
+            basis: " the operator asked for the gate run ".into(),
+            cites: vec![],
+            unsure: None,
+            latency_ms: 840,
+        });
+        let plain = open_card("adj-s-1-0002", "permission", 200, false);
+        let cards = cards_json(&SeatNames::new("testbox"), "s-1", &[advised.clone(), plain]);
+        let advice = &cards[0]["advice"];
+        assert_eq!(advice["would"], "admit");
+        assert_eq!(advice["by"], "qwen4");
+        assert_eq!(advice["basis"], "the operator asked for the gate run");
+        assert_eq!(
+            advice["cites"],
+            json!([]),
+            "an empty list is said, not dropped"
+        );
+        assert_eq!(advice["consulted"], true);
+        assert_eq!(advice["latency_ms"], 840);
+        assert!(cards[1].get("advice").is_none());
+        let names = SeatNames::new("testbox");
+        let card = card_from_open(&advised, "s-1", &names).expect("an own card");
+        let contract = card_contract(&card);
+        assert_eq!(contract["advice"]["would"], "admit");
+        letibot_wire::contract::check("CardFence", &contract).expect("the wire's card shape");
     }
 
     /// R693: the dock lists this session's own cards and the board question relayed here, oldest
