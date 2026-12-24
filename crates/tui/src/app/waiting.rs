@@ -175,6 +175,11 @@ impl App {
     }
 
     /// alt-h - fold what waits on you away, or bring it back.
+    ///
+    /// Folding says nothing. The whole point of the fold is the line it takes off the screen, and
+    /// the 12-24 sweep measured the old sentence as LONGER than the line it replaced - the fold
+    /// saved no space. The composer's edge is the record while folded: it counts them and names
+    /// the key that brings them back, in the place the eye is already looking.
     pub(crate) fn toggle_asks_folded(&mut self) {
         if self.asks_folded() {
             self.asks_hidden = None;
@@ -185,12 +190,7 @@ impl App {
             self.say("nothing is waiting on you");
             return;
         }
-        let n = keys.len();
         self.asks_hidden = Some(keys);
-        self.say(&format!(
-            "{n} waiting on you, folded away — the box's edge counts them; alt-h shows them again, \
-             /asks lists them, alt-a answers. A new one shows itself."
-        ));
     }
 
     /// `/asks`: every question waiting on you, whole, answering none - the cards put away,

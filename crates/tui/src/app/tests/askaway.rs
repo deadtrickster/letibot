@@ -528,6 +528,19 @@ fn alt_h_folds_the_waiting_line_into_a_count_on_the_edge_and_news_unfolds_it() {
     );
     a.key(Key::AltH);
     assert!(line(&a).is_empty(), "folded: {}", line(&a));
+    // And the fold takes a line OFF the screen. The sweep measured the old fold's own sentence -
+    // "N waiting on you, folded away — the box's edge counts them; alt-h …" - as LONGER than the
+    // line it replaced, so folding saved nothing. The edge chip is the whole record now.
+    let screen = a.screen(100, 30).join("\n");
+    assert!(
+        a.notice.is_none(),
+        "the fold said something instead of saving a line: {:?}",
+        a.notice
+    );
+    assert!(
+        !screen.contains("folded"),
+        "the fold drew a line about itself:\n{screen}"
+    );
     let (edge, _) = a.box_bottom(100, None);
     assert!(edge.contains("2 waiting · alt-h"), "{edge}");
     a.key(Key::AltH);
