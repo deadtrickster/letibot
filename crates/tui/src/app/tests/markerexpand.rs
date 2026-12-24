@@ -168,7 +168,7 @@ fn an_expansion_draws_no_notice_the_watermark_covers() {
     );
 
     assert_eq!(a.key(Key::CtrlN), None);
-    let cleared = a.screen(120, 40).join("\n");
+    let cleared = without_the_edge(&a.screen(120, 40));
     assert!(
         !cleared.contains("model_endpoint_retry"),
         "a warning drew a row:\n{cleared}"
@@ -186,7 +186,7 @@ fn an_expansion_draws_no_notice_the_watermark_covers() {
     news(&mut a, 4, 4_000);
 
     expand_the_tools(&mut a);
-    let open = a.screen(120, 40).join("\n");
+    let open = without_the_edge(&a.screen(120, 40));
     assert!(
         open.contains("Reading"),
         "the expansion drew nothing — the test would be vacuous:\n{open}"
@@ -249,7 +249,7 @@ fn an_expansion_draws_no_notice_the_watermark_covers() {
             },
         )));
     }
-    let landed = a.screen(120, 40).join("\n");
+    let landed = without_the_edge(&a.screen(120, 40));
     assert!(
         landed.contains("CONTENTS-a.rs") && landed.contains("CONTENTS-b.rs"),
         "the panel lost the calls the round landed:\n{landed}"
@@ -262,14 +262,14 @@ fn an_expansion_draws_no_notice_the_watermark_covers() {
 
     // Collapse and expand again: the second door must answer what the first one did.
     a.key(Key::Esc);
-    let folded = a.screen(120, 40).join("\n");
+    let folded = without_the_edge(&a.screen(120, 40));
     assert_eq!(
         folded.matches("model_endpoint_retry").count(),
         0,
         "the collapse drew a warning row:\n{folded}"
     );
     expand_the_tools(&mut a);
-    let again = a.screen(120, 40).join("\n");
+    let again = without_the_edge(&a.screen(120, 40));
     assert_eq!(
         again.matches("model_endpoint_retry").count(),
         0,
@@ -369,9 +369,7 @@ fn a_settled_runs_expansion_draws_no_notice_the_watermark_covers() {
     a.invalidate_history();
     assert_eq!(a.key(Key::CtrlN), None);
     assert!(
-        !a.screen(120, 40)
-            .join("\n")
-            .contains("model_endpoint_retry"),
+        !without_the_edge(&a.screen(120, 40)).contains("model_endpoint_retry"),
         "a warning drew a row"
     );
     // The wall re-said in other words, and one notice that is genuinely newer than the mark.
@@ -380,7 +378,7 @@ fn a_settled_runs_expansion_draws_no_notice_the_watermark_covers() {
     news(&mut a, 4, 4_000);
 
     expand_the_tools(&mut a);
-    let open = a.screen(120, 40).join("\n");
+    let open = without_the_edge(&a.screen(120, 40));
     assert!(
         open.contains("CONTENTS-0") && open.contains("CONTENTS-1"),
         "the run did not open:\n{open}"

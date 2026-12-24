@@ -2189,6 +2189,43 @@ fn an_edge_bound_warning_raises_the_alarm_and_never_becomes_a_row() {
     );
 }
 
+/// The sweep's US-48: `⚠ failed · /status` named a register and nothing else, and `/status`
+/// answered the question with a bare count, so an operator whose daemon was failing had no way to
+/// find out what failed. The edge now spells the code, and the `/status` row names the codes
+/// behind its number.
+#[test]
+fn the_fault_on_the_edge_names_the_fault() {
+    let mut a = App::new(plain_cfg(120));
+    a.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::Warning {
+            code: "memory_creep".into(),
+            detail: "this daemon's resident memory has grown on 3 readings".into(),
+            compaction: None,
+        },
+    )));
+    let _ = a.screen(120, 24);
+    assert_eq!(a.failed, 1, "a failure the model was not told");
+    let screen = a.screen(120, 24).join("\n");
+    assert!(
+        screen.contains("⚠ failed: memory_creep · /status"),
+        "the edge points at a fault without naming it:\n{screen}"
+    );
+
+    // And the screen the marker points at answers the same question: the row carries the code the
+    // session log is grepped with, not only the number.
+    a.command("status");
+    let stats = a.screen(120, 96).join("\n");
+    let row = stats
+        .lines()
+        .find(|l| without_control_lines(l).trim_start().starts_with("failed"))
+        .unwrap_or_else(|| panic!("`/status` has no `failed` row:\n{stats}"));
+    assert!(
+        row.contains("memory_creep"),
+        "the `failed` row counts without naming: {row:?}"
+    );
+}
+
 /// An edge-bound warning is moved, not deleted - and the two doors agree. The live arm must not filter the code
 /// before filing, or the sentence survives only as a `/status` count while the snapshot arm files it: a head that
 /// attached later would list the diagnostic under `/notes` and one present at the time would not.
@@ -2209,7 +2246,7 @@ fn an_edge_bound_warning_is_listed_in_notes_rather_than_deleted() {
         "the premise: it is not a row, so nothing below is about the transcript"
     );
 
-    // Held, and held BESIDE the conversation. `Placed::Before` is what makes both halves true at
+    // Held, and held BESIDE the conversation. `Placed::Beside` is what makes both halves true at
     // once: `/notes` lists every note whatever its placement, and the walk draws only a seam.
     let (place, _) = a
         .notes
@@ -2471,7 +2508,7 @@ fn a_warning_beside_a_compaction_still_draws_whole() {
         )));
     }
     let frame = a.screen(100, 30);
-    let screen = frame.join("\n");
+    let screen = without_the_edge(&frame);
     // Neither is a row: the compaction's row is the fork's own `System` row, and the chain
     // mismatch is a failure the model was not told - `/notes` holds its sentence whole.
     assert!(
@@ -2730,7 +2767,7 @@ fn a_notice_whose_row_is_above_the_window_is_not_drawn() {
             )));
         }
     }
-    let screen = a.screen(120, 40).join("\n");
+    let screen = without_the_edge(&a.screen(120, 40));
     assert!(
         a.hist_floor > 0,
         "the premise, a tail walk, not a whole one (floor {}, upto {})",
@@ -2797,7 +2834,7 @@ fn ctrl_n_then_the_counters_expansion_draws_no_notice() {
     // Premise: one counted row, and a tail window. The first frame carries the marker-facts
     // rebuild, so the second is the steady one every door below starts from.
     a.screen(200, 40);
-    let before = a.screen(200, 40).join("\n");
+    let before = without_the_edge(&a.screen(200, 40));
     assert!(note_live(&a, "model_endpoint_retry"), "{before}");
     assert!(before.contains("2 tool calls"), "{before}");
     assert!(
@@ -2809,7 +2846,7 @@ fn ctrl_n_then_the_counters_expansion_draws_no_notice() {
 
     a.key(Key::CtrlN);
     assert_eq!(a.read_upto("model_endpoint_retry"), Some(3_000));
-    let cleared = a.screen(200, 40).join("\n");
+    let cleared = without_the_edge(&a.screen(200, 40));
     assert_eq!(
         cleared.matches("model_endpoint_retry").count(),
         0,
@@ -2819,7 +2856,7 @@ fn ctrl_n_then_the_counters_expansion_draws_no_notice() {
     // Open the run - the door the operator's click takes.
     let (x, y) = where_at(&a.screen(200, 40), "2 tool calls");
     a.key(Key::Click { x: x + 1, y });
-    let open = a.screen(200, 40).join("\n");
+    let open = without_the_edge(&a.screen(200, 40));
     assert!(open.contains("CONTENTS-0"), "the run did not open:\n{open}");
     assert_eq!(
         open.matches("model_endpoint_retry").count(),
@@ -2831,7 +2868,7 @@ fn ctrl_n_then_the_counters_expansion_draws_no_notice() {
     a.key(Key::Esc);
     let (x, y) = where_at(&a.screen(200, 40), "2 tool calls");
     a.key(Key::Click { x: x + 1, y });
-    let again = a.screen(200, 40).join("\n");
+    let again = without_the_edge(&a.screen(200, 40));
     assert!(again.contains("CONTENTS-0"), "{again}");
     assert_eq!(
         again.matches("model_endpoint_retry").count(),
@@ -2868,8 +2905,7 @@ fn ctrl_n_then_a_queued_row_draws_no_notice() {
     );
     a.key(Key::CtrlN);
     assert_eq!(
-        a.screen(200, 40)
-            .join("\n")
+        without_the_edge(&a.screen(200, 40))
             .matches("model_endpoint_retry")
             .count(),
         0
@@ -2878,7 +2914,7 @@ fn ctrl_n_then_a_queued_row_draws_no_notice() {
     typed(&mut a, "and what about the queue");
     let sent = a.key(Key::Enter);
     assert!(sent.is_some(), "the line was not sent: {sent:?}");
-    let queued = a.screen(200, 40).join("\n");
+    let queued = without_the_edge(&a.screen(200, 40));
     assert!(queued.contains("queued"), "no echo on the frame:\n{queued}");
     assert_eq!(
         queued.matches("model_endpoint_retry").count(),
@@ -2932,7 +2968,7 @@ fn a_muted_warning_kind_is_never_drawn() {
         // Read and filed as always: the mute is the LISTING's, not the event's.
         Disposition::Filtered
     );
-    let drawn = muted.screen(80, 24).join("\n");
+    let drawn = without_the_edge(&muted.screen(80, 24));
     assert!(
         !drawn.contains("workspace_gone"),
         "a muted kind was drawn:\n{drawn}"

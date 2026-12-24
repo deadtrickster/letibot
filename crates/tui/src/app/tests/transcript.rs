@@ -1522,7 +1522,7 @@ fn the_sentence_for_a_run_the_daemon_may_not_look_at_is_drawn() {
             compaction: None,
         },
     )));
-    let screen = a.screen(120, 20).join("\n");
+    let screen = without_the_edge(&a.screen(120, 20));
     // The sentence is the operator's own report: held in `/notes`, counted on the edge, and not a
     // row - which is the whole of what this test is for.
     assert!(

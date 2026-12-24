@@ -250,6 +250,19 @@ impl App {
                 self.gaps
             ));
         }
+        // A fault is the reason the mark is up more often than a dropped frame, and the class word
+        // alone is not an answer: name the code, which is the word `/notes` lists and the session
+        // log is grepped with.
+        for (n, failure) in [(self.failed, true), (self.refused, false)] {
+            if n == 0 {
+                continue;
+            }
+            let word = if failure { "failed" } else { "refused" };
+            match self.fault_codes(failure).first() {
+                Some(code) => said.push_str(&format!(" · {word} {n}: {code}")),
+                None => said.push_str(&format!(" · {word} {n}")),
+            }
+        }
         said.push_str(" · /status");
         row(&facts::alarm(&said, w), self.cfg.palette())
     }
@@ -409,7 +422,7 @@ impl App {
         // on the composer's edge is drawn while either has moved since the last read.
         row(
             "refused",
-            self.refused.to_string(),
+            self.fault_line(false),
             "Warnings this head filed beside the conversation whose register is a refusal: the \
              answer to a line somebody typed, in the daemon's words. `/notes` lists each one; \
              this is the number the edge points at, so a refusal is never only in a list nobody \
@@ -417,7 +430,7 @@ impl App {
         );
         row(
             "failed",
-            self.failed.to_string(),
+            self.fault_line(true),
             "Warnings this head filed beside the conversation whose register is a failure: \
              something did not work and the model was not told. `/notes` lists each sentence \
              with its code, and this is the number the edge points at.",

@@ -458,7 +458,7 @@ fn a_protocol_skew_is_said_at_the_handshake_and_the_head_stays_attached() {
     let status = a.screen(120, 96).join("\n");
     let row = status
         .lines()
-        .find(|l| l.contains("protocol"))
+        .find(|l| l.trim_start().starts_with("protocol"))
         .unwrap_or_else(|| panic!("{status}"));
     assert!(row.contains("OLDER"), "{row}");
     assert!(row.contains(&older.to_string()), "{row}");

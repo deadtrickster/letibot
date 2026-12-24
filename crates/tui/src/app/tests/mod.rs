@@ -157,6 +157,18 @@ fn typed(a: &mut App, text: &str) {
     }
 }
 
+/// The frame as one string, without the composer's bottom edge. A warning's CODE is on that edge
+/// while the alarm is up (`⚠ failed: the-code · /status`), and a test asking whether a warning drew
+/// a ROW of the conversation is asking about the rows, not about the pointer to `/status`.
+fn without_the_edge(frame: &[String]) -> String {
+    frame
+        .iter()
+        .filter(|l| !l.contains('╰'))
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The keys into the front card's reply box, the way a person reaches it: `↑` when the composer has
 /// the keys, then `tab` from the card's marked row. Whatever is marked stays marked (R688).
 fn into_the_box(a: &mut App) {

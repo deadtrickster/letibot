@@ -169,7 +169,7 @@ fn one_retried_call_is_one_row_at_eighty_columns() {
     let wall = before.screen(80, 24);
     let had: Vec<&String> = wall
         .iter()
-        .filter(|l| l.contains("model_endpoint_retry"))
+        .filter(|l| l.contains("model_endpoint_retry") && !l.contains('⚠'))
         .collect();
     assert_eq!(
         had.len(),

@@ -261,9 +261,14 @@ impl App {
     /// The first disclosure counter that moved past what was acknowledged, by name: what the edge's
     /// triangle says, so it is not a mark with no explanation. The count is `/status`'s, so the
     /// edge does not change on every tick.
+    ///
+    /// For the two fault counters the word is the CODE behind the number, not just the class of it:
+    /// `⚠ failed · /status` named a register and left the operator to hunt the list for the fault,
+    /// which is the finding the 12-24 sweep filed. The note list is the record and the counter is
+    /// only its number, so the edge names the newest fault the list still holds.
     pub(crate) fn alarm_word(&self) -> Option<String> {
         let (now, seen) = (self.counters(), self.acked);
-        [
+        let (name, _, _) = [
             ("dropped", now.dropped, seen.dropped),
             ("scrubbed", now.scrubbed, seen.scrubbed),
             ("resync", now.resyncs, seen.resyncs),
@@ -275,8 +280,64 @@ impl App {
             ("failed", now.failed, seen.failed),
         ]
         .into_iter()
-        .find(|(_, n, s)| n > s)
-        .map(|(name, _, _)| format!("{name} · /status"))
+        .find(|(_, n, s)| n > s)?;
+        let named = match name {
+            "failed" => self.fault_codes(true).first().cloned(),
+            "refused" => self.fault_codes(false).first().cloned(),
+            _ => None,
+        };
+        Some(match named {
+            Some(code) => format!("{name}: {code} · /status"),
+            None => format!("{name} · /status"),
+        })
+    }
+
+    /// The codes behind a fault counter, newest first and deduped, read off the note list rather
+    /// than a counter of their own: the list is what `/notes` shows, and a second record of the
+    /// same faults would be a second thing to keep in step. A fault that aged out of the list is
+    /// not named, which is why the edge still falls back to the class word.
+    pub(crate) fn fault_codes(&self, failure: bool) -> Vec<String> {
+        use letibot_sessionlog::warning::class;
+        let mut out: Vec<String> = Vec::new();
+        for (_, n) in self.notes.iter().rev() {
+            let Note::Warned(w) = n else { continue };
+            // A retired or muted note is hidden on purpose, and the edge does not name what the
+            // reader put away.
+            if self.is_retired(n) {
+                continue;
+            }
+            let class = class(&w.code);
+            let hit = if failure { class.is_failure() } else { class.is_refused() };
+            if hit && !out.contains(&w.code) {
+                out.push(w.code.clone());
+            }
+        }
+        out
+    }
+
+    /// A fault counter as `/status` shows it: the number the edge points at, and the codes behind
+    /// it named. A bare `failed 1` makes the reader open `/notes` to learn what the head already
+    /// knows; the codes are the words a session log is grepped with.
+    pub(crate) fn fault_line(&self, failure: bool) -> String {
+        let n = if failure { self.failed } else { self.refused };
+        let codes = self.fault_codes(failure);
+        // A zero with codes beside it would be a count and a list that disagree: the codes are the
+        // counted faults', and a failure the daemon routes to the status line is counted nowhere.
+        if n == 0 || codes.is_empty() {
+            return n.to_string();
+        }
+        // Three names and then the count of the rest: the row is one line of a scrolling pane, and
+        // a fault list past three is a session whose sentence is the wall, not this row.
+        let (shown, rest) = (codes.len().min(3), codes.len().saturating_sub(3));
+        format!(
+            "{n} · {}{}",
+            codes[..shown].join(", "),
+            if rest > 0 {
+                format!(", +{rest} more in /notes")
+            } else {
+                String::new()
+            }
+        )
     }
 
     /// This head's six disclosure counters, as one value - the shape the alarm and its
