@@ -435,6 +435,12 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
                     "letibot_room::chat::SAY\n",
                     // The kind a chat posts with when it names none (P20).
                     "letibot_room::SayKind::",
+                    // Pins, reactions and rows filed from a line: the room's own checks and ref.
+                    "letibot_room::chat::valid_reaction",
+                    "letibot_room::chat::MAX_REF_ID",
+                    "letibot_room::Ref {",
+                    // A doc line naming where a seat's state is derived.
+                    "letibot_room::seat`",
                 ],
             };
             let allowed: usize = items.iter().map(|item| used.matches(item).count()).sum();
