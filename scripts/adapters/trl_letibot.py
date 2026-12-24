@@ -61,7 +61,7 @@ class LetibotRolloutLoop(AsyncRolloutLoop):
             "--id", rid, "--seed", str(seed),
             "--where", self.lb.get("where", "firecode"), "--verify-in", self.lb.get("verify_in", "firecode"),
             "--budget", self.lb.get("budget", "30m"), "--max-rounds", str(self.lb.get("max_rounds", 50)),
-            "--window", str(self.lb.get("window", 32768)),
+            "--window", str(self.lb.get("window", 65536)),
             "--w-eff", str(self.lb.get("w_eff", capture.W_TOOL_EFFICIENCY)),
             "--tool-budget", str(self.lb.get("tool_budget", capture.TOOL_BUDGET)),
         ])
@@ -124,7 +124,7 @@ def build_parser():
     p.add_argument("--where", default="firecode")
     p.add_argument("--vm-arg", action="append", default=[])
     p.add_argument("--harnessd")
-    p.add_argument("--window", type=int, default=32768)
+    p.add_argument("--window", type=int, default=65536)
     p.add_argument("--max-completion-length", type=int, default=8192)
     p.add_argument("--lora-r", type=int, default=32)
     p.add_argument("--lora-alpha", type=int, default=64)

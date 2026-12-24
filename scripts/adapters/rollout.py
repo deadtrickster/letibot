@@ -3,7 +3,7 @@
 
     rollout.py --task TASK_DIR --repo LETIBOT_REPO --work DIR --proxy URL --records DIR
                [--id ID] [--seed N] [--where host|firecode] [--harnessd PATH] [--model NAME]
-               [--budget 30m] [--max-rounds 50] [--window 32768] [--verify-in host|firecode]
+               [--budget 30m] [--max-rounds 50] [--window 65536] [--verify-in host|firecode]
 
 The session's model door is the recording proxy, and its id is `r-<ID>`: the proxy files the
 sampler's token ids under it. Prints one JSON summary on stdout, the shape paired-eval.py reads
@@ -241,7 +241,7 @@ def parser():
     ap.add_argument("--hard-timeout", type=int, default=2400, help="seconds before the session is killed")
     ap.add_argument("--verify-timeout", type=int, default=1800)
     ap.add_argument("--max-rounds", type=int, default=50)
-    ap.add_argument("--window", type=int, default=32768)
+    ap.add_argument("--window", type=int, default=65536)
     ap.add_argument("--w-eff", type=float, default=capture.W_TOOL_EFFICIENCY)
     ap.add_argument("--tool-budget", type=float, default=capture.TOOL_BUDGET)
     return ap

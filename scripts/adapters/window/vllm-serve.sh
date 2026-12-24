@@ -1,6 +1,7 @@
 #!/bin/bash
 # vllm-serve.sh A|B: the pilot's rollout server on one GPU (plan §4.3.1), runtime LoRA on the
-# full-attention q/k/v/o projections. A = FP8 weights, 32k window. B = bf16 text-only, 16k window.
+# full-attention q/k/v/o projections. A = FP8 weights, 64k window (the harness prompt alone is
+# ~30k tokens). B = bf16 text-only, 16k unless WINDOW says more.
 set -euo pipefail
 variant=${1:?usage: vllm-serve.sh A|B}
 RUN=${RUN:-/data/runs/qwen4-pilot}
@@ -12,7 +13,7 @@ MAX_INFLIGHT=${MAX_INFLIGHT:-16}
 case $variant in
   A)
     model=$RUN/serve/fp8
-    window=${WINDOW:-32768}
+    window=${WINDOW:-65536}
     ;;
   B)
     model=$RUN/serve/bf16
