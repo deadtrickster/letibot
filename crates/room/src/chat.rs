@@ -2773,8 +2773,9 @@ impl Chat {
             .filter(|m| m.room == room)
     }
 
-    /// The request id a message was filed under: `peer:<author>:<seq>` for a line that came over a
-    /// link, which is how a mark names the same line on another box.
+    /// The request id a message was filed under: a peer request for a line that came over a link
+    /// (`peer:<author>:<seq>`, or `peer-origin:<host>/<author>:<seq>` when the author names no box),
+    /// which is how a mark names the same line on another box.
     pub fn request_of(&self, room: &str, seq: u64) -> Option<String> {
         if let Some(((_, request), _)) = self.said.iter().find(|(_, s)| *s == seq) {
             return Some(request.clone());

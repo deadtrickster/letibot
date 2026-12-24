@@ -116,12 +116,13 @@ pub struct ConsentRow {
 }
 
 /// One mark change, naming its line the way both boxes can find it: the box that numbered it, the
-/// author as that box ships it, and its `seq` there. The far box files a crossed line under
-/// `peer:<author>:<seq>`, so that is what it looks the line up by.
+/// author as that box ships it, and its `seq` there. The origin box applies it at `seq`; any other
+/// box looks its copy up by the request it was filed under, which names the same three.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarkRow {
     pub room: String,
-    /// The host that numbered the line; empty when this box cannot tell.
+    /// The host that numbered the line, whatever its author's id says: a line carried from `host`
+    /// names it, and a peer that predates this sends none.
     #[serde(default)]
     pub origin: String,
     pub author: String,

@@ -756,7 +756,7 @@ impl Server {
             }
             PeerEvent::Message { host, message } => {
                 let (author, seq) = (message.author.clone(), message.seq);
-                self.accept_remote(*message);
+                self.accept_remote(&host, *message);
                 self.unpark_marks(&author, seq);
                 // Filed, refused or not deliverable here, the answer is final: a resend changes
                 // nothing, so the sender may stop holding it.
@@ -774,7 +774,7 @@ impl Server {
                     .expect("the chat lock")
                     .acked(&host, &author, seq);
             }
-            PeerEvent::Broadcast(message) => self.accept_broadcast(*message),
+            PeerEvent::Broadcast { host, message } => self.accept_broadcast(&host, *message),
             PeerEvent::Consents(rows) => self.learn_consents(rows),
             PeerEvent::Mark { host, mark } => {
                 let shipped = mark.clone();
@@ -916,7 +916,7 @@ impl Server {
     /// A line that came over a link, said here: the far side numbered it and said it in its own
     /// room, so this box files it under the sender and its seq - a redelivery is the same message,
     /// never a second one - and addresses it to the seat here that holds the id.
-    fn accept_remote(&self, message: chat::Message) {
+    fn accept_remote(&self, from: &str, message: chat::Message) {
         let host = self.seat_host();
         let to_id = match message.to.as_deref() {
             Some(to) => match crate::SeatId::parse(to) {
@@ -972,7 +972,7 @@ impl Server {
             );
             return;
         }
-        let request = format!("peer:{}:{}", message.author, message.seq);
+        let request = crossed_request(from, &message.author, message.seq);
         // A line shipped again because its ack did not come back is filed already: nobody is told
         // it twice.
         if self
@@ -1044,8 +1044,8 @@ impl Server {
     /// addressed it to the room and not to a seat here, so this box files it under the sender and
     /// its seq - a redelivery is the same message, never a second one - and pushes it to whoever may
     /// see that room. It is not held under an absent seat: there is no seat to hold it for.
-    fn accept_broadcast(&self, message: chat::Message) {
-        let request = format!("peer:{}:{}", message.author, message.seq);
+    fn accept_broadcast(&self, from: &str, message: chat::Message) {
+        let request = crossed_request(from, &message.author, message.seq);
         let (text, _) = self.localize_named_mentions(&message.text, &message.room);
         let (attachments, text) = self.remote_attachments(&text, &message.attachments);
         let response = self.append_and_push(
@@ -5901,8 +5901,8 @@ impl Server {
         }
     }
 
-    /// `line` named the way another box finds it: a line that came over a link by the request it
-    /// was filed under there, and this box's own line by its author's id and its seq here.
+    /// `line` named the way another box finds it: a line that came over a link by the box that
+    /// numbered it and its `seq` there, and this box's own line by its author's id and its seq here.
     fn mark_row(&self, line: &chat::Message) -> crate::peer::MarkRow {
         let request = self
             .inner
@@ -5910,21 +5910,9 @@ impl Server {
             .lock()
             .expect("the chat lock")
             .request_of(&line.room, line.seq);
-        let crossed = request
-            .as_deref()
-            .and_then(|r| r.strip_prefix("peer:"))
-            .and_then(|r| r.rsplit_once(':'))
-            .and_then(|(author, seq)| Some((author.to_string(), seq.parse::<u64>().ok()?)));
-        let (origin, author, seq) = match crossed {
-            Some((author, seq)) => (
-                crate::SeatId::parse(&author)
-                    .map(|id| id.host().to_string())
-                    .unwrap_or_default(),
-                author,
-                seq,
-            ),
-            None => (self.seat_host(), self.principal_of(&line.author), line.seq),
-        };
+        let crossed = request.as_deref().and_then(crossed_of);
+        let (origin, author, seq) = crossed
+            .unwrap_or_else(|| (self.seat_host(), self.principal_of(&line.author), line.seq));
         crate::peer::MarkRow {
             room: line.room.clone(),
             origin,
@@ -6064,13 +6052,29 @@ impl Server {
         let seq = match mark.origin == me {
             true => Some(mark.seq),
             false => {
-                let request = format!("peer:{}:{}", mark.author, mark.seq);
+                // The copy here is filed under the request the box that numbered the line wrote:
+                // `peer-origin:<host>/<author>:<seq>` for an author that names no box, else
+                // `peer:<author>:<seq>` - and a copy filed before it carried a box reads as that.
+                let plain = format!("peer:{}:{}", mark.author, mark.seq);
+                let named = match mark.origin.is_empty() {
+                    true => plain.clone(),
+                    false => crossed_request(&mark.origin, &mark.author, mark.seq),
+                };
+                let requests = match named == plain {
+                    true => vec![plain],
+                    false => vec![named, plain],
+                };
                 let (said, log) = {
                     let chat = self.inner.chat.lock().expect("the chat lock");
-                    (chat.said_seq(&mark.author, &request), chat.log_path())
+                    let said = requests.iter().find_map(|r| chat.said_seq(&mark.author, r));
+                    (said, chat.log_path())
                 };
                 said.or_else(|| {
-                    log.and_then(|p| chat::logged_request(&p, &mark.room, &mark.author, &request))
+                    log.and_then(|p| {
+                        requests
+                            .iter()
+                            .find_map(|r| chat::logged_request(&p, &mark.room, &mark.author, r))
+                    })
                 })
             }
         };
@@ -8601,6 +8605,34 @@ fn note_on_text(text: &str, note: &str) -> String {
     format!("{}\n{note}", &text[..cut])
 }
 
+/// The request a line that crossed a link is filed under on the box that received it, and the one
+/// a mark made on its copy names: `peer:<author>:<seq>` when the author's seat id names the box
+/// that numbered it, else `peer-origin:<host>/<author>:<seq>` so the box is named all the same.
+fn crossed_request(from: &str, author: &str, seq: u64) -> String {
+    match crate::SeatId::parse(author) {
+        Some(_) => format!("peer:{author}:{seq}"),
+        None => format!("peer-origin:{from}/{author}:{seq}"),
+    }
+}
+
+/// The box that numbered a crossed line, the author as it ships it and the `seq` it gave the line
+/// there, read off the request the copy here was filed under: `None` for a line this box numbered.
+fn crossed_of(request: &str) -> Option<(String, String, u64)> {
+    if let Some(rest) = request.strip_prefix("peer-origin:")
+        && let Some((host, tail)) = rest.split_once('/')
+        && let Some((author, seq)) = tail.rsplit_once(':')
+        && let Ok(seq) = seq.parse::<u64>()
+    {
+        return Some((host.to_string(), author.to_string(), seq));
+    }
+    let (author, seq) = request.strip_prefix("peer:")?.rsplit_once(':')?;
+    let seq = seq.parse::<u64>().ok()?;
+    let host = crate::SeatId::parse(author)
+        .map(|id| id.host().to_string())
+        .unwrap_or_default();
+    Some((host, author.to_string(), seq))
+}
+
 /// `text` with the whole-word `@from` mentions made `@to`.
 fn replace_mention(text: &str, from: &str, to: &str) -> String {
     let lower = text.to_ascii_lowercase();
@@ -9013,6 +9045,30 @@ pub fn protocol() -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A crossed line names the box that numbered it in the request it is filed under whatever its
+    /// author is, and a mark on its copy reads the same three back.
+    #[test]
+    fn a_crossed_request_names_the_box_that_numbered_the_line() {
+        let lead = crossed_request("lab2x1", "lab2x1/s-a1", 41);
+        assert_eq!(lead, "peer:lab2x1/s-a1:41");
+        assert_eq!(
+            crossed_of(&lead),
+            Some(("lab2x1".to_string(), "lab2x1/s-a1".to_string(), 41))
+        );
+        let operator = crossed_request("lab2x1", "operator", 7);
+        assert_eq!(operator, "peer-origin:lab2x1/operator:7");
+        assert_eq!(
+            crossed_of(&operator),
+            Some(("lab2x1".to_string(), "operator".to_string(), 7))
+        );
+        // A line filed before its link named the box reads as one no box can be named for.
+        assert_eq!(
+            crossed_of("peer:operator:7"),
+            Some((String::new(), "operator".to_string(), 7))
+        );
+        assert_eq!(crossed_of("peer-intro:lab2x1/s-a1:abc"), None);
+    }
 
     #[test]
     fn the_identity_says_a_restart_is_empty_and_not_merely_clean() {

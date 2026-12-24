@@ -60,7 +60,8 @@ pub enum PeerEvent {
         host: String,
         seats: Vec<SeatProfile>,
     },
-    /// A chat message for a seat on this box, from `host`.
+    /// A chat message for a seat on this box, over `host`'s link: the box that numbered the line
+    /// is what a mark made on this copy has to name.
     Message {
         host: String,
         message: Box<crate::chat::Message>,
@@ -77,8 +78,11 @@ pub enum PeerEvent {
         seq: u64,
     },
     /// A chat message for the ROOM both boxes hold: an announcement, which addresses no seat and so
-    /// crosses as itself rather than as one line per seat here.
-    Broadcast(Box<crate::chat::Message>),
+    /// crosses as itself rather than as one line per seat here, over `host`'s link.
+    Broadcast {
+        host: String,
+        message: Box<crate::chat::Message>,
+    },
     /// A consent table a peer sent: its whole one when the link came up, or the row that changed.
     Consents(Vec<crate::peer::frame::ConsentRow>),
     /// A pin or a reaction `host` sent, on a line this box may hold.

@@ -1675,7 +1675,10 @@ fn read_loop(inner: &Arc<Inner>, reader: &mut BufReader<TcpStream>, far: &str) -
                 });
             }
             PeerFrame::Broadcast { message } => {
-                inner.announce_event(PeerEvent::Broadcast(Box::new(message)));
+                inner.announce_event(PeerEvent::Broadcast {
+                    host: far.to_string(),
+                    message: Box::new(message),
+                });
             }
             PeerFrame::Consents { mut rows } => {
                 if rows.len() > MAX_CONSENTS {

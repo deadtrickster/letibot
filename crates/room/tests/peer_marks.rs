@@ -18,7 +18,9 @@ use letibot_room::peer::announce::Beacon;
 use letibot_room::peer::beacon::{BeaconSocket, Cadence, Sockets};
 use letibot_room::peer::{Cookie, Peer, PeerConfig, RepoIdentity, SeatProfile, Tick};
 use letibot_room::server::Server;
-use letibot_room::{Event, Marks, Message, Request, Response, Room, Seat, Speaker, room_name};
+use letibot_room::{
+    Event, Marks, Message, OPERATOR, Request, Response, Room, Seat, Speaker, room_name,
+};
 
 mod support;
 
@@ -267,7 +269,7 @@ struct Seated {
     marks: Receiver<(String, u64, Marks)>,
 }
 
-fn seat(server: &Server, name: &str) -> Seated {
+fn seat(server: &Server, name: &str, seat: Seat) -> Seated {
     let (mark_tx, marks) = mpsc::channel();
     let mark_tx = Mutex::new(mark_tx);
     let hook: letibot_room::client::MarkHook = Arc::new(move |room, seq, m| {
@@ -280,7 +282,7 @@ fn seat(server: &Server, name: &str) -> Seated {
         server.path(),
         Speaker::top_level(name),
         room_name(&server.name(), ""),
-        Seat::Session,
+        seat,
         Arc::new(|_: &Event| {}),
         hook,
     )
@@ -367,8 +369,8 @@ fn a_mark_on_a_crossed_line_reaches_the_other_box_both_ways() {
     let a = open("live-a", "lab2x1", &lan, Wire::new("lan"));
     let b = open("live-b", "mac1", &lan, Wire::new("lan"));
     publish_seat(&b.peer, "mac1", "s-b1");
-    let target = seat(&b.server, "s-b1");
-    let sender = seat(&a.server, "s-a1");
+    let target = seat(&b.server, "s-b1", Seat::Session);
+    let sender = seat(&a.server, "s-a1", Seat::Session);
     wait_until("the link", || {
         a.peer.alive("mac1") && b.peer.alive("lab2x1")
     });
@@ -409,7 +411,7 @@ fn a_mark_on_a_crossed_line_reaches_the_other_box_both_ways() {
     }
 
     // A line that stayed on its box has nobody to tell.
-    let probe = seat(&a.server, "s-a2");
+    let probe = seat(&a.server, "s-a2", Seat::Session);
     let local = probe.dm("local-1", "s-a1", "only this box");
     probe.marked(Request::Pin {
         room: "dm".into(),
@@ -432,13 +434,13 @@ fn a_mark_made_while_the_box_is_away_goes_after_its_line() {
     let a = open("held-a", "lab2x1", &lan, Wire::failing("lan"));
     let b = open("held-b", "mac1", &lan, Wire::failing("lan"));
     publish_seat(&b.peer, "mac1", "s-b1");
-    let target = seat(&b.server, "s-b1");
+    let target = seat(&b.server, "s-b1", Seat::Session);
     wait_until("the beacons to fail", || {
         a.wire.sends() > 3 && b.wire.sends() > 3
     });
     assert!(!a.peer.alive("mac1"));
 
-    let sender = seat(&a.server, "s-a1");
+    let sender = seat(&a.server, "s-a1", Seat::Session);
     let here = sender.dm("held-1", "mac1/s-b1", "kept until the link is back");
     sender.marked(Request::React {
         room: "dm".into(),
@@ -461,4 +463,52 @@ fn a_mark_made_while_the_box_is_away_goes_after_its_line() {
     wait_until("the held mark to be shipped", || {
         a.server.held_marks_away().is_empty()
     });
+}
+
+/// A line the operator of box A dms to a seat on B crosses with `operator` for its author, which
+/// names no box: a pin on the copy there still reaches the box that numbered the line, and shows
+/// pinned there under its own seq.
+#[test]
+fn a_pin_on_an_operator_line_from_another_box_reaches_the_box_that_numbered_it() {
+    let lan = Lan::new();
+    let a = open("op-a", "lab2x1", &lan, Wire::new("lan"));
+    let b = open("op-b", "mac1", &lan, Wire::new("lan"));
+    publish_seat(&b.peer, "mac1", "s-b1");
+    let target = seat(&b.server, "s-b1", Seat::Session);
+    let person = seat(&a.server, OPERATOR, Seat::Operator);
+    wait_until("the link", || {
+        a.peer.alive("mac1") && b.peer.alive("lab2x1")
+    });
+
+    let here = person.dm(
+        "op-dm-1",
+        "mac1/s-b1",
+        "restart the box when the queue is empty",
+    );
+    let there = target.line("restart the box").seq;
+
+    let marks = target.marked(Request::Pin {
+        room: "dm".into(),
+        seq: there,
+        on: true,
+    });
+    assert!(marks.pinned.is_some());
+
+    let (room, seq, marks) = person.mark();
+    assert_eq!(
+        (room.as_str(), seq),
+        ("dm", here),
+        "the line's own seq on A"
+    );
+    assert_eq!(
+        marks.pinned.expect("pinned on A").text,
+        "restart the box when the queue is empty"
+    );
+    match person.call(Request::Marks { room: "dm".into() }) {
+        Response::Marks { rows, .. } => {
+            let row = rows.iter().find(|r| r.seq == here).expect("marked on A");
+            assert!(row.marks.pinned.is_some());
+        }
+        other => panic!("{other:?}"),
+    }
 }
