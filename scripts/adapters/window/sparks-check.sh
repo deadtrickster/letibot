@@ -19,7 +19,7 @@ gate() { on "$S2" "python3 -I $RUN/code/adapters/gate.py $RUN/gate.jsonl $*"; }
 
 gate start --budget-h "$BUDGET_H"
 on "$S1" "cd $RUN && nohup env ${env_[*]} GPU=0 HOST=0.0.0.0 SYNC=nccl WINDOW=8192 MAX_INFLIGHT=8 \
-  code/adapters/window/vllm-serve.sh B --gpu-memory-utilization 0.85 </dev/null >logs/vllm-serve.out 2>&1 &"
+  code/adapters/window/vllm-serve.sh B --gpu-memory-utilization 0.92 </dev/null >logs/vllm-serve.out 2>&1 &"
 ready=""
 for _ in $(seq 1 120); do
   if curl -sf "http://$S1:8000/health" >/dev/null; then
