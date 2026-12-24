@@ -197,6 +197,10 @@ impl SayKind {
     }
 }
 
+fn yes() -> bool {
+    true
+}
+
 /// What a client sends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -322,6 +326,25 @@ pub enum Request {
         #[serde(default)]
         last: Option<u32>,
     },
+    /// Pin (`on`, the default) or unpin message `seq` of `room`, as the caller. A room keeps its
+    /// pins in its state, so a reader lands on what the room decided.
+    Pin {
+        room: String,
+        seq: u64,
+        #[serde(default = "yes")]
+        on: bool,
+    },
+    /// Put the caller's reaction `word` on message `seq` of `room`, or take it off: an ack that is
+    /// not a line, so it wakes nobody.
+    React {
+        room: String,
+        seq: u64,
+        word: String,
+        #[serde(default = "yes")]
+        on: bool,
+    },
+    /// Every marked message of `room`: its pins and its reactions. A read: it moves nothing.
+    Marks { room: String },
     /// Every dm on this box, of every pair, for the OPERATOR's seat only: the person reading what
     /// the box's seats say to each other. A read - it moves no cursor and marks nothing seen for
     /// either party - and a session that sends it is refused rather than shown another's talk.
@@ -577,6 +600,9 @@ impl Request {
             | Request::Rooms
             | Request::Read { .. }
             | Request::Search { .. }
+            | Request::Pin { .. }
+            | Request::React { .. }
+            | Request::Marks { .. }
             | Request::Dms { .. }
             | Request::Roster { .. }
             | Request::Who { .. }
@@ -813,6 +839,17 @@ pub enum Response {
         missed: Vec<MissedMention>,
     },
     History(crate::chat::History),
+    /// The answer to [`Request::Pin`] and [`Request::React`]: the message's marks as they stand.
+    Marked {
+        room: String,
+        seq: u64,
+        marks: crate::chat::Marks,
+    },
+    /// The answer to [`Request::Marks`].
+    Marks {
+        room: String,
+        rows: Vec<crate::chat::MarkView>,
+    },
     /// The ask a frame made or settled, as the room holds it now - the answer to [`Request::Ask`],
     /// [`Request::Reply`], [`Request::Decline`] and [`Request::Withdraw`].
     Asked {
@@ -1131,6 +1168,9 @@ impl Room {
             | Request::Notify { .. }
             | Request::Read { .. }
             | Request::Search { .. }
+            | Request::Pin { .. }
+            | Request::React { .. }
+            | Request::Marks { .. }
             | Request::Dms { .. }
             | Request::Roster { .. }
             | Request::Who { .. }

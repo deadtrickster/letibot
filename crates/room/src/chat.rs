@@ -389,6 +389,53 @@ pub struct Ref {
     pub id: String,
 }
 
+/// How many reactions of distinct words one message keeps, and the longest such word.
+pub const MAX_REACTIONS: usize = 20;
+pub const MAX_REACTION_BYTES: usize = 16;
+/// How many pins one room keeps: a strip a reader lands on, not a second log.
+pub const MAX_PINS: usize = 50;
+/// How much of a pinned line the pin keeps, so the strip reads it after the ring has dropped it.
+pub const PIN_TEXT_CHARS: usize = 300;
+
+/// Who pinned a message and when, with what the line said: the strip outlives the ring.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pinned {
+    pub by: String,
+    pub ms: u64,
+    pub author: String,
+    pub ts: u64,
+    pub text: String,
+}
+
+/// One message's marks: its pin, and who reacted with which word.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Marks {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<Pinned>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reactions: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Marks {
+    fn is_empty(&self) -> bool {
+        self.pinned.is_none() && self.reactions.is_empty()
+    }
+}
+
+/// A message's marks as a read answers them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkView {
+    pub room: String,
+    pub seq: u64,
+    #[serde(flatten)]
+    pub marks: Marks,
+}
+
+/// Whether a reaction word is one: short, and no whitespace, so it reads as one mark.
+pub fn valid_reaction(word: &str) -> bool {
+    !word.is_empty() && word.len() <= MAX_REACTION_BYTES && !word.chars().any(char::is_whitespace)
+}
+
 /// The ref kind that says what backs a message's claim about the world. It rides `refs` rather
 /// than a field of its own, so an older message reads unchanged and every rendering
 /// shows it without a second writer.
@@ -1627,6 +1674,20 @@ enum Record {
         session: String,
         driver: String,
     },
+    /// A message pinned (`pinned` set) or unpinned. A replay reads the last one.
+    Pin {
+        room: String,
+        seq: u64,
+        pinned: Option<Pinned>,
+    },
+    /// One reader's reaction to a message, put on or taken off.
+    React {
+        room: String,
+        seq: u64,
+        word: String,
+        by: String,
+        on: bool,
+    },
 }
 
 /// The log chat is kept in. The file the caller named is its first segment; the state sits beside
@@ -1719,6 +1780,8 @@ pub struct Chat {
     /// when it connected. A session's unaddressed post counts as addressed to these, which is the
     /// default watch nobody has to write.
     drivers: BTreeMap<String, String>,
+    /// Pins and reactions, by room and message. Room state like the asks: kept in the state file.
+    marks: BTreeMap<String, BTreeMap<u64, Marks>>,
 }
 
 /// What one peer box last said its seats were, and when: the whole list it announced, so a seat it
@@ -1882,6 +1945,16 @@ impl Chat {
             Record::Unwatch { seat, name } => self.watches.remove_quietly(&seat, &name),
             Record::Driver { session, driver } => {
                 self.drivers.insert(session, driver);
+            }
+            Record::Pin { room, seq, pinned } => self.put_pin(&room, seq, pinned),
+            Record::React {
+                room,
+                seq,
+                word,
+                by,
+                on,
+            } => {
+                self.put_reaction(&room, seq, &word, &by, on);
             }
         }
     }
@@ -2153,6 +2226,28 @@ impl Chat {
                 seat: seat.to_string(),
                 watch: watch.clone(),
             });
+        }
+        for (room, by_seq) in &self.marks {
+            for (seq, marks) in by_seq {
+                if marks.pinned.is_some() {
+                    records.push(Record::Pin {
+                        room: room.clone(),
+                        seq: *seq,
+                        pinned: marks.pinned.clone(),
+                    });
+                }
+                for (word, who) in &marks.reactions {
+                    for by in who {
+                        records.push(Record::React {
+                            room: room.clone(),
+                            seq: *seq,
+                            word: word.clone(),
+                            by: by.clone(),
+                            on: true,
+                        });
+                    }
+                }
+            }
         }
         let mut buf = String::new();
         for r in &records {
@@ -2602,6 +2697,178 @@ impl Chat {
     /// Who wrote `seq` in `room` - the one a reply there answers.
     pub fn author_of(&self, room: &str, seq: u64) -> Option<String> {
         self.find(room, seq).map(|m| m.author.clone())
+    }
+
+    /// Message `seq` of `room`, while the ring holds it.
+    pub fn message_at(&self, room: &str, seq: u64) -> Option<&Message> {
+        self.find(room, seq)
+    }
+
+    /// Pin (`on`) or unpin a message the room still holds. A room at [`MAX_PINS`] drops its oldest
+    /// pin rather than refusing the new one: the newest decision is the one a reader needs.
+    pub fn pin(
+        &mut self,
+        room: &str,
+        seq: u64,
+        by: &str,
+        on: bool,
+        now_ms: u64,
+    ) -> Result<Marks, Refused> {
+        let Some(m) = self.find(room, seq) else {
+            return Err(Refused::UnknownMessage { seq });
+        };
+        let pinned = on.then(|| Pinned {
+            by: by.to_string(),
+            ms: now_ms,
+            author: m.drawn_author(),
+            ts: m.ts,
+            text: self
+                .whole
+                .get(&seq)
+                .map_or(m.text.as_str(), String::as_str)
+                .chars()
+                .take(PIN_TEXT_CHARS)
+                .collect(),
+        });
+        let mut records = Vec::new();
+        if on {
+            let pins = self.pins(room);
+            if pins.len() >= MAX_PINS
+                && !pins.iter().any(|p| p.seq == seq)
+                && let Some(oldest) = pins
+                    .iter()
+                    .min_by_key(|p| p.marks.pinned.as_ref().map(|x| x.ms))
+            {
+                self.put_pin(room, oldest.seq, None);
+                records.push(Record::Pin {
+                    room: room.to_string(),
+                    seq: oldest.seq,
+                    pinned: None,
+                });
+            }
+        }
+        self.put_pin(room, seq, pinned.clone());
+        records.push(Record::Pin {
+            room: room.to_string(),
+            seq,
+            pinned,
+        });
+        self.write(&records);
+        Ok(self.marks_of(room, seq))
+    }
+
+    /// Put `by`'s reaction `word` on a message the room still holds, or take it off.
+    pub fn react(
+        &mut self,
+        room: &str,
+        seq: u64,
+        word: &str,
+        by: &str,
+        on: bool,
+    ) -> Result<Marks, Refused> {
+        let word = word.trim();
+        if !valid_reaction(word) {
+            return Err(Refused::BadReaction {
+                max: MAX_REACTION_BYTES as u64,
+            });
+        }
+        if self.find(room, seq).is_none() {
+            return Err(Refused::UnknownMessage { seq });
+        }
+        let known = self
+            .marks
+            .get(room)
+            .and_then(|r| r.get(&seq))
+            .map_or(0, |m| m.reactions.len());
+        let held = self
+            .marks
+            .get(room)
+            .and_then(|r| r.get(&seq))
+            .is_some_and(|m| m.reactions.contains_key(word));
+        if on && !held && known >= MAX_REACTIONS {
+            return Err(Refused::TooManyReactions {
+                max: MAX_REACTIONS as u64,
+            });
+        }
+        if self.put_reaction(room, seq, word, by, on) {
+            self.write(&[Record::React {
+                room: room.to_string(),
+                seq,
+                word: word.to_string(),
+                by: by.to_string(),
+                on,
+            }]);
+        }
+        Ok(self.marks_of(room, seq))
+    }
+
+    /// One message's marks; empty when it has none.
+    pub fn marks_of(&self, room: &str, seq: u64) -> Marks {
+        self.marks
+            .get(room)
+            .and_then(|r| r.get(&seq))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Every marked message of a room, oldest first.
+    pub fn marks_in(&self, room: &str) -> Vec<MarkView> {
+        self.marks
+            .get(room)
+            .into_iter()
+            .flatten()
+            .map(|(seq, marks)| MarkView {
+                room: room.to_string(),
+                seq: *seq,
+                marks: marks.clone(),
+            })
+            .collect()
+    }
+
+    /// A room's pinned messages, newest pin first.
+    pub fn pins(&self, room: &str) -> Vec<MarkView> {
+        let mut out: Vec<MarkView> = self
+            .marks_in(room)
+            .into_iter()
+            .filter(|m| m.marks.pinned.is_some())
+            .collect();
+        out.sort_by_key(|m| std::cmp::Reverse(m.marks.pinned.as_ref().map_or(0, |p| p.ms)));
+        out
+    }
+
+    fn put_pin(&mut self, room: &str, seq: u64, pinned: Option<Pinned>) {
+        let by_seq = self.marks.entry(room.to_string()).or_default();
+        let marks = by_seq.entry(seq).or_default();
+        marks.pinned = pinned;
+        if marks.is_empty() {
+            by_seq.remove(&seq);
+        }
+    }
+
+    /// `true` when the reaction changed anything.
+    fn put_reaction(&mut self, room: &str, seq: u64, word: &str, by: &str, on: bool) -> bool {
+        let by_seq = self.marks.entry(room.to_string()).or_default();
+        let marks = by_seq.entry(seq).or_default();
+        let changed = if on {
+            marks
+                .reactions
+                .entry(word.to_string())
+                .or_default()
+                .insert(by.to_string())
+        } else {
+            let gone = marks
+                .reactions
+                .get_mut(word)
+                .is_some_and(|who| who.remove(by));
+            if marks.reactions.get(word).is_some_and(BTreeSet::is_empty) {
+                marks.reactions.remove(word);
+            }
+            gone
+        };
+        if marks.is_empty() {
+            by_seq.remove(&seq);
+        }
+        changed
     }
 
     fn find(&self, room: &str, seq: u64) -> Option<&Message> {
@@ -4355,6 +4622,54 @@ mod store_tests {
             text,
         )
         .expect("a message")
+    }
+
+    /// Pins and reactions are room state: they survive a restart, a reaction is one per reader and
+    /// word, and taking the last one off leaves the message unmarked.
+    #[test]
+    fn pins_and_reactions_survive_a_restart() {
+        let p = path("marks");
+        let mut c = Chat::open(&p);
+        let m = say(&mut c, "1", HOST_ROOM, "ship it");
+        let other = say(&mut c, "2", HOST_ROOM, "not this one");
+        c.pin(HOST_ROOM, m.seq, "operator", true, 7)
+            .expect("pinned");
+        c.react(HOST_ROOM, m.seq, "+1", "operator", true)
+            .expect("reacted");
+        c.react(HOST_ROOM, m.seq, "+1", "s-a", true)
+            .expect("reacted");
+        c.react(HOST_ROOM, m.seq, "+1", "s-a", true)
+            .expect("a repeat is the same");
+        assert!(matches!(
+            c.react(HOST_ROOM, m.seq, "two words", "s-a", true),
+            Err(Refused::BadReaction { .. })
+        ));
+        assert!(matches!(
+            c.pin(HOST_ROOM, 999, "operator", true, 8),
+            Err(Refused::UnknownMessage { seq: 999 })
+        ));
+        let again = Chat::open(&p);
+        let marks = again.marks_of(HOST_ROOM, m.seq);
+        let pinned = marks.pinned.expect("the pin came back");
+        assert_eq!(
+            (pinned.by.as_str(), pinned.text.as_str()),
+            ("operator", "ship it")
+        );
+        assert_eq!(marks.reactions["+1"].len(), 2);
+        assert_eq!(again.pins(HOST_ROOM).len(), 1);
+        assert!(again.marks_of(HOST_ROOM, other.seq).pinned.is_none());
+        c.pin(HOST_ROOM, m.seq, "operator", false, 9)
+            .expect("unpinned");
+        c.react(HOST_ROOM, m.seq, "+1", "operator", false)
+            .expect("off");
+        c.react(HOST_ROOM, m.seq, "+1", "s-a", false).expect("off");
+        assert!(c.marks_in(HOST_ROOM).is_empty());
+        c.write_state();
+        assert!(
+            Chat::open(&p).marks_in(HOST_ROOM).is_empty(),
+            "the rewrite keeps no stale mark"
+        );
+        sweep(&p);
     }
 
     #[test]

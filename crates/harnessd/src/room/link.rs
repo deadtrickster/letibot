@@ -1930,6 +1930,23 @@ fn answer_sentence(response: &Response, me: &str) -> Result<String, String> {
             None => format!("`{room}` is back in the room lists"),
         },
         Response::Roster { room, rows } => roster_sentence(room, rows),
+        Response::Marked { room, seq, marks } => {
+            let pin = if marks.pinned.is_some() {
+                "pinned"
+            } else {
+                "not pinned"
+            };
+            let reactions: Vec<String> = marks
+                .reactions
+                .iter()
+                .map(|(word, who)| format!("{word} {}", who.len()))
+                .collect();
+            format!(
+                "#{seq} in [{room}]: {pin}, reactions: {}",
+                or_none(&reactions)
+            )
+        }
+        Response::Marks { room, rows } => format!("{} marked message(s) in [{room}]", rows.len()),
         Response::Who { rows, you } => who_sentence(rows, you),
         Response::Mesh {
             peering,
@@ -2080,6 +2097,14 @@ fn answer_sentence(response: &Response, me: &str) -> Result<String, String> {
 
 /// The `who` answer: live seats grouped by box, one line each `name@box · doing`, the caller's
 /// own row marked `(you)`.
+fn or_none(words: &[String]) -> String {
+    if words.is_empty() {
+        "none".to_string()
+    } else {
+        words.join(", ")
+    }
+}
+
 fn who_sentence(rows: &[letibot_room::chat::Presence], you: &str) -> String {
     if rows.is_empty() {
         return "no live seats".to_string();

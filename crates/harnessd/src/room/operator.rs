@@ -170,6 +170,9 @@ impl OperatorSeat {
                 | Request::Dm { .. }
                 | Request::Read { .. }
                 | Request::Search { .. }
+                | Request::Pin { .. }
+                | Request::React { .. }
+                | Request::Marks { .. }
                 | Request::Dms { .. }
                 | Request::Roster { .. }
                 | Request::Inbox { .. }

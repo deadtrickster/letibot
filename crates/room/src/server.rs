@@ -5062,6 +5062,59 @@ impl Server {
                     trimmed: false,
                 })
             }
+            // A pin and a reaction are marks on a line, not lines: they wake nobody. A reader marks
+            // only what it may read, and the room keeps the marks in its state.
+            Request::Pin { room, seq, on } | Request::React { room, seq, on, .. } => {
+                let room = match room.trim() {
+                    "" => Self::default_chat_room(seat, project),
+                    r => r.to_string(),
+                };
+                if room != chat::DM_ROOM && !self.may_see(name, seat, project, &room) {
+                    return refuse(None, Self::room_refusal(project, &room));
+                }
+                let by = self.wake_name(name);
+                let mut chat = self.inner.chat.lock().expect("the chat lock");
+                let seen = chat
+                    .message_at(&room, *seq)
+                    .is_some_and(|m| self.visible(name, seat, project, m));
+                if !seen {
+                    return refuse(None, crate::Refused::UnknownMessage { seq: *seq });
+                }
+                let marked = match frame {
+                    Request::React { word, .. } => chat.react(&room, *seq, word, &by, *on),
+                    _ => chat.pin(&room, *seq, &by, *on, now),
+                };
+                drop(chat);
+                match marked {
+                    Ok(marks) => Response::Marked {
+                        room,
+                        seq: *seq,
+                        marks,
+                    },
+                    Err(why) => refuse(None, why),
+                }
+            }
+            Request::Marks { room } => {
+                let room = match room.trim() {
+                    "" => Self::default_chat_room(seat, project),
+                    r => r.to_string(),
+                };
+                if room != chat::DM_ROOM && !self.may_see(name, seat, project, &room) {
+                    return refuse(None, Self::room_refusal(project, &room));
+                }
+                let chat = self.inner.chat.lock().expect("the chat lock");
+                let rows = chat
+                    .marks_in(&room)
+                    .into_iter()
+                    .filter(|m| {
+                        room != chat::DM_ROOM
+                            || chat
+                                .message_at(&room, m.seq)
+                                .is_some_and(|msg| self.visible(name, seat, project, msg))
+                    })
+                    .collect();
+                Response::Marks { room, rows }
+            }
             // The operator's own reading of the box: every dm, of every pair. Only the person's
             // seat may ask - a session asking is refused rather than shown another pair's talk -
             // and nothing here moves a cursor or a mark, so a party's unread count is untouched.
@@ -8233,6 +8286,9 @@ fn is_chat_frame(frame: &Request) -> bool {
             | Request::Notify { .. }
             | Request::Read { .. }
             | Request::Search { .. }
+            | Request::Pin { .. }
+            | Request::React { .. }
+            | Request::Marks { .. }
             | Request::Dms { .. }
             | Request::Roster { .. }
             | Request::Who { .. }

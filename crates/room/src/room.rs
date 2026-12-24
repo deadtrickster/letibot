@@ -306,6 +306,18 @@ pub enum Refused {
     UnknownThread {
         thread: u64,
     },
+    /// A pin or a reaction names a message the room no longer holds in its window.
+    UnknownMessage {
+        seq: u64,
+    },
+    /// A reaction that is not one short word.
+    BadReaction {
+        max: u64,
+    },
+    /// A message already carries this many reactions of distinct words.
+    TooManyReactions {
+        max: u64,
+    },
     /// A message that names somebody other than the two people a dm thread belongs to.
     ThreadIsAnotherDm {
         thread: u64,
@@ -648,6 +660,19 @@ impl fmt::Display for Refused {
                 write!(f, ". {NAMES_HINT}")
             }
 
+            Refused::UnknownMessage { seq } => write!(
+                f,
+                "#{seq} is not among the room's recent messages, so it cannot be pinned or \
+                 reacted to"
+            ),
+            Refused::BadReaction { max } => write!(
+                f,
+                "a reaction is one word of at most {max} bytes, with no spaces"
+            ),
+            Refused::TooManyReactions { max } => write!(
+                f,
+                "that message already carries {max} different reactions - add to one of them"
+            ),
             Refused::UnknownThread { thread } => write!(
                 f,
                 "#{thread} is not in the history of any room you can see, so a reply cannot hang \
