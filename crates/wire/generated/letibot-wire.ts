@@ -7,16 +7,17 @@ export const FALLBACK_START = "<!-- letibot:fallback:start -->";
 export const FALLBACK_END = "<!-- letibot:fallback:end -->";
 
 export const FENCES = {
-  "letibot-tool": { version: 1, fallback: true, optIn: false, carriedBy: ["chat.completions", "sessions.history", "child.transcript"] },
-  "letibot-card": { version: 1, fallback: true, optIn: false, carriedBy: ["chat.completions", "sessions.history", "notify"] },
-  "letibot-files": { version: 1, fallback: true, optIn: false, carriedBy: ["chat.completions"] },
-  "letibot-notice": { version: 1, fallback: false, optIn: false, carriedBy: ["chat.completions"] },
-  "letibot-media": { version: 1, fallback: true, optIn: true, carriedBy: ["chat.completions"] },
-  "letibot-delivery": { version: 1, fallback: false, optIn: false, carriedBy: ["chat.completions"] },
+  "letibot-tool": { version: 1, fallback: true, optIn: false, carriedBy: ["chat.completions", "sessions.history", "child.transcript"], versionKey: "version" },
+  "letibot-card": { version: 1, fallback: true, optIn: false, carriedBy: ["chat.completions", "sessions.history", "notify"], versionKey: "version" },
+  "letibot-files": { version: 1, fallback: true, optIn: false, carriedBy: ["chat.completions"], versionKey: "version" },
+  "letibot-notice": { version: 1, fallback: false, optIn: false, carriedBy: ["chat.completions"], versionKey: "version" },
+  "letibot-media": { version: 1, fallback: true, optIn: true, carriedBy: ["chat.completions"], versionKey: "version" },
+  "letibot-delivery": { version: 1, fallback: false, optIn: false, carriedBy: ["chat.completions"], versionKey: "version" },
+  "letibot-ui": { version: 1, fallback: true, optIn: true, carriedBy: ["chat.completions"], versionKey: "ui" },
 } as const;
 export type FenceName = keyof typeof FENCES;
 /** Fences a chat receives only when its request lists them in `letibot.fences`. */
-export const OPT_IN_FENCES = ["letibot-media"] as const;
+export const OPT_IN_FENCES = ["letibot-media", "letibot-ui"] as const;
 
 export const ROUTE_NAMES = ["info", "chat.completions", "models.list", "cards.list", "cards.answer", "cards.secret", "sessions.list", "sessions.start", "sessions.wake", "sessions.status", "sessions.modes", "sessions.history", "sessions.queue", "sessions.queue.withdraw", "sessions.children", "child.transcript", "sessions.todos", "sessions.verbs", "sessions.verb", "sessions.model", "sessions.mode", "sessions.visibility", "sessions.selection", "sessions.interrupt", "tool.payload", "media.bytes", "blobs.read", "blobs.upload", "hosts.list", "folders.list", "rooms.list", "rooms.read", "rooms.say", "rooms.events", "rooms.who", "rooms.pins", "rooms.pin", "rooms.react", "rooms.search", "rooms.announcements", "seats.list", "seats.todos", "seats.messages", "seats.message", "seats.events", "seats.todo", "rooms.marks", "attention.list", "pair.start", "pair.poll", "pair.cancel", "operator.pair.lookup", "operator.pair.approve", "operator.pair.deny", "operator.links", "operator.revoke"] as const;
 export type RouteName = (typeof ROUTE_NAMES)[number];
@@ -163,6 +164,498 @@ export type DeliveryFence = {
   delivery: "steer";
   turn_id: string;
 };
+export type UiAction = {
+  prompt?: string;
+  tool?: string;
+  args?: unknown;
+  link?: string;
+};
+export type UiItem = {
+  src: string;
+  alt?: string;
+  w?: number;
+  h?: number;
+  caption?: string;
+  thumb?: string;
+};
+export type UiTab = {
+  label: string;
+  children?: UiNode[];
+};
+export type UiColumn = {
+  key: string;
+  label?: string;
+  align?: "left" | "center" | "right";
+  format?: string;
+};
+export type UiChartSeries = {
+  name: string;
+  values: (number | null)[];
+  tone?: "good" | "warn" | "bad" | "dim" | "accent";
+};
+export type UiMarker = {
+  lat: number;
+  lng: number;
+  label?: string;
+};
+export type UiLive = {
+  state?: "live" | "final" | "orphan";
+  at?: string;
+  expect_s?: number;
+  reason?: string;
+  owner?: string;
+};
+export type UiStat = {
+  label: string;
+  value?: unknown;
+  tone?: "good" | "warn" | "bad" | "dim" | "accent";
+};
+export type UiSegment = {
+  label?: string;
+  value: number;
+  tone?: "good" | "warn" | "bad" | "dim" | "accent";
+};
+export type UiCell = {
+  text: string;
+  tone?: "good" | "warn" | "bad" | "dim" | "accent";
+  title?: string;
+};
+export type UiMatrixRow = {
+  label: string;
+  cells: unknown;
+};
+export type UiSquaresRow = {
+  label?: string;
+  cells: UiCell[];
+};
+export type UiSquaresGroup = {
+  label?: string;
+  rows: UiSquaresRow[];
+};
+export type UiLogLine = {
+  at?: string;
+  level?: string;
+  text: string;
+};
+export type UiSpan = {
+  id: string;
+  parent?: string;
+  name: string;
+  start_us: number;
+  dur_us: number;
+  status?: string;
+};
+export type UiFormField = {
+  name: string;
+  label?: string;
+  kind: "text" | "number" | "select" | "toggle" | "date" | "textarea";
+  options?: string[];
+  required?: boolean;
+  value?: unknown;
+  min?: number;
+  max?: number;
+};
+export type UiControlButton = {
+  id: string;
+  label: string;
+};
+export type UiStack = {
+  type: "stack";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  direction?: "column" | "row";
+  gap?: "s" | "m" | "l";
+  children?: UiNode[];
+};
+export type UiGrid = {
+  type: "grid";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  min_width?: number;
+  gap?: "s" | "m" | "l";
+  children?: UiNode[];
+};
+export type UiTabs = {
+  type: "tabs";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  tabs: UiTab[];
+  start?: number;
+};
+export type UiCard = {
+  type: "card";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  title?: string;
+  subtitle?: string;
+  pill?: string;
+  tone?: "good" | "warn" | "bad" | "dim" | "accent";
+  media?: UiItem;
+  body?: string;
+  actions?: UiNode[];
+  children?: UiNode[];
+};
+export type UiText = {
+  type: "text";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  markdown: string;
+};
+export type UiImage = {
+  type: "image";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  src: string;
+  w?: number;
+  h?: number;
+  caption?: string;
+  zoom?: boolean;
+};
+export type UiGallery = {
+  type: "gallery";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  items: UiItem[];
+  layout?: "grid" | "strip";
+  start?: number;
+  lightbox?: boolean;
+};
+export type UiCarousel = {
+  type: "carousel";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  items: UiItem[];
+  start?: number;
+  loop?: boolean;
+  autoplay_s?: number;
+};
+export type UiCompare = {
+  type: "compare";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  before: UiItem;
+  after: UiItem;
+  mode?: "slider" | "side";
+  labels?: string[];
+};
+export type UiTable = {
+  type: "table";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  columns: UiColumn[];
+  rows: unknown;
+  sort?: string;
+  max_rows?: number;
+};
+export type UiChart = {
+  type: "chart";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  kind: "line" | "bar" | "area" | "scatter";
+  x?: unknown;
+  series: UiChartSeries[];
+  unit?: string;
+  y_min?: number;
+  y_max?: number;
+};
+export type UiCode = {
+  type: "code";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  lang?: string;
+  text: string;
+  filename?: string;
+  highlight?: string;
+};
+export type UiDiff = {
+  type: "diff";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  lang?: string;
+  patch?: string;
+  before?: string;
+  after?: string;
+  filename?: string;
+};
+export type UiMap = {
+  type: "map";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  center: (number | null)[];
+  zoom?: number;
+  markers?: UiMarker[];
+  tiles?: string;
+};
+export type UiMedia = {
+  type: "media";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  src: string;
+  kind?: "audio" | "video";
+  poster?: string;
+  captions?: string;
+};
+export type UiNotice = {
+  type: "notice";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  tone?: "good" | "warn" | "bad" | "dim" | "accent";
+  text: string;
+};
+export type UiDashboard = {
+  type: "dashboard";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  eyebrow?: string;
+  title?: string;
+  lede?: string;
+  live?: UiLive;
+  tiles?: UiNode[];
+};
+export type UiNumber = {
+  type: "number";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  label: string;
+  value?: unknown;
+  unit?: string;
+  delta?: unknown;
+  tone?: "good" | "warn" | "bad" | "dim" | "accent";
+  state?: "measured" | "inferred" | "unknown";
+  at?: string;
+  expect_s?: number;
+  stale_after_s?: number;
+  source?: string;
+};
+export type UiSeries = {
+  type: "series";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  label: string;
+  points?: (number | null)[];
+  unit?: string;
+  top?: number;
+  at?: string;
+  expect_s?: number;
+  stale_after_s?: number;
+  source?: string;
+};
+export type UiGauge = {
+  type: "gauge";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  label: string;
+  value?: number;
+  min?: number;
+  max?: number;
+  warn?: number;
+  crit?: number;
+  unit?: string;
+  at?: string;
+  expect_s?: number;
+  stale_after_s?: number;
+  source?: string;
+};
+export type UiStatus = {
+  type: "status";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  title: string;
+  pill?: string;
+  tone?: "good" | "warn" | "bad" | "dim" | "accent";
+  blurb?: string;
+  stats?: UiStat[];
+  trend?: (number | null)[];
+  note?: string;
+  at?: string;
+  expect_s?: number;
+  stale_after_s?: number;
+  source?: string;
+};
+export type UiProgress = {
+  type: "progress";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  label: string;
+  value?: number;
+  max?: number;
+  caption?: string;
+  rate?: string;
+  eta_s?: number;
+  segments?: UiSegment[];
+  at?: string;
+  expect_s?: number;
+  stale_after_s?: number;
+  source?: string;
+};
+export type UiMatrix = {
+  type: "matrix";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  cols?: string[];
+  rows: UiMatrixRow[];
+  at?: string;
+  expect_s?: number;
+  stale_after_s?: number;
+  source?: string;
+};
+export type UiSquares = {
+  type: "squares";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  groups: UiSquaresGroup[];
+  at?: string;
+  expect_s?: number;
+  stale_after_s?: number;
+  source?: string;
+};
+export type UiLog = {
+  type: "log";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  label?: string;
+  lines?: UiLogLine[];
+  at?: string;
+  expect_s?: number;
+  stale_after_s?: number;
+  source?: string;
+};
+export type UiTrace = {
+  type: "trace";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  spans: UiSpan[];
+  at?: string;
+  expect_s?: number;
+  stale_after_s?: number;
+  source?: string;
+};
+export type UiButton = {
+  type: "button";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  label: string;
+  action: UiAction;
+  style?: "primary" | "secondary" | "danger";
+  confirm?: string;
+};
+export type UiForm = {
+  type: "form";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  fields: UiFormField[];
+  submit?: string;
+  action: UiAction;
+};
+export type UiControls = {
+  type: "controls";
+  id: string;
+  alt?: string;
+  wide?: boolean;
+  bind?: unknown;
+  layout?: "dpad" | "buttons" | "dpad+buttons" | "stick";
+  buttons?: UiControlButton[];
+  keys?: string[];
+  repeat_ms?: number;
+  action: UiAction;
+};
+export type DashSource = {
+  kind: "proc" | "file" | "http" | "seat_job" | "job" | "session" | "row" | "monitor";
+  expect_s?: number;
+  pid?: number;
+  start?: unknown;
+  path?: string;
+  parse?: unknown;
+  url?: string;
+  fields?: unknown;
+  timeout_s?: number;
+  seat?: string;
+  handle?: string;
+  session?: string;
+  content?: string;
+  name?: string;
+  log?: string;
+  store?: string;
+};
+export type DashboardSpec = {
+  id: string;
+  title: string;
+  project?: string;
+  owner?: string;
+  exit_file?: string;
+  sources: unknown;
+  heartbeat_s?: number;
+  min_publish_s?: number;
+  ttl_s?: number;
+  keep_versions?: number;
+  attention?: string[];
+  notify?: string;
+  doc: UiDashboard;
+};
+/** One component of the `letibot-ui` language. */
+export type UiNode = UiStack | UiGrid | UiTabs | UiCard | UiText | UiImage | UiGallery | UiCarousel | UiCompare | UiTable | UiChart | UiCode | UiDiff | UiMap | UiMedia | UiNotice | UiDashboard | UiNumber | UiSeries | UiGauge | UiStatus | UiProgress | UiMatrix | UiSquares | UiLog | UiTrace | UiButton | UiForm | UiControls;
+/** A component document: a component with the language version beside it. */
+export type UiDocument = UiNode & { ui: 1 };
+export const UI_VERSION = 1;
+export const UI_TYPES = ["stack", "grid", "tabs", "card", "text", "image", "gallery", "carousel", "compare", "table", "chart", "code", "diff", "map", "media", "notice", "dashboard", "number", "series", "gauge", "status", "progress", "matrix", "squares", "log", "trace", "button", "form", "controls"] as const;
+export const UI_TONES = ["good", "warn", "bad", "dim", "accent"] as const;
+export const DASH_SOURCE_KINDS = ["proc", "file", "http", "seat_job", "job", "session", "row", "monitor"] as const;
 
 /** A golden head-api answer and the fences a reader must find in it, in order. */
 export type CorpusGolden = { file: string; fences: FenceName[] };
@@ -192,10 +685,16 @@ export type CorpusProposal = {
   }[];
   fold: { typed: string; edits: string[]; prompt: string }[];
 };
+/** Component documents: each valid one validates clean, each invalid one names `paths`. */
+export type CorpusUi = {
+  valid: { name: string; doc: UiDocument }[];
+  invalid: { name: string; doc: Record<string, unknown>; paths: string[] }[];
+};
 export type Corpus = {
   version: 1;
   placeholders: string;
   goldens: CorpusGolden[];
   blocks: CorpusBlock[];
   proposal: CorpusProposal;
+  ui?: CorpusUi;
 };

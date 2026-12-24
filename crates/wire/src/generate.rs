@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 
-use crate::contract::{Entry, TYPES, Ty};
+use crate::contract::{self, Entry, Ty};
 use crate::fence::{self, FENCES};
 use crate::{HEAD_API_OLDEST_CLIENT, HEAD_API_PROTOCOL, PUSHES, ROUTE_NAMES};
 
@@ -42,12 +42,13 @@ pub fn typescript() -> String {
     out.push_str("export const FENCES = {\n");
     for f in FENCES {
         out.push_str(&format!(
-            "  {}: {{ version: {}, fallback: {}, optIn: {}, carriedBy: [{}] }},\n",
+            "  {}: {{ version: {}, fallback: {}, optIn: {}, carriedBy: [{}], versionKey: {} }},\n",
             lit(f.name),
             f.version,
             f.fallback,
             f.opt_in,
-            list(f.carried_by)
+            list(f.carried_by),
+            lit(f.version_key)
         ));
     }
     out.push_str("} as const;\n");
@@ -69,6 +70,7 @@ pub fn typescript() -> String {
     ));
     out.push_str("export type PushName = (typeof PUSHES)[number];\n\n");
     out.push_str(&type_decls());
+    out.push_str(&ui_decls());
     out.push('\n');
     out.push_str(
         "/** A golden head-api answer and the fences a reader must find in it, in order. */\n\
@@ -99,12 +101,18 @@ pub fn typescript() -> String {
            }[];\n  \
            fold: { typed: string; edits: string[]; prompt: string }[];\n\
          };\n\
+         /** Component documents: each valid one validates clean, each invalid one names `paths`. */\n\
+         export type CorpusUi = {\n  \
+           valid: { name: string; doc: UiDocument }[];\n  \
+           invalid: { name: string; doc: Record<string, unknown>; paths: string[] }[];\n\
+         };\n\
          export type Corpus = {\n  \
            version: 1;\n  \
            placeholders: string;\n  \
            goldens: CorpusGolden[];\n  \
            blocks: CorpusBlock[];\n  \
-           proposal: CorpusProposal;\n\
+           proposal: CorpusProposal;\n  \
+           ui?: CorpusUi;\n\
          };\n",
     );
     out
@@ -114,22 +122,32 @@ pub fn typescript() -> String {
 pub fn schema() -> Value {
     let fence_names: Vec<&str> = FENCES.iter().map(|f| f.name).collect();
     let mut defs = serde_json::Map::new();
-    for e in TYPES {
+    for e in contract::all() {
         defs.insert(e.name.to_string(), type_schema(e));
     }
+    defs.insert(
+        "UiNode".into(),
+        json!({
+            "description": "one component of the letibot-ui language",
+            "oneOf": crate::ui::NODES
+                .iter()
+                .map(|n| json!({"$ref": format!("#/$defs/{}", n.name)}))
+                .collect::<Vec<_>>(),
+        }),
+    );
     for f in FENCES {
-        let body = TYPES
-            .iter()
-            .find(|e| e.fence == Some(f.name))
-            .map(|e| e.name)
-            .expect("every fence has a body type");
+        let body = if f.name == fence::UI {
+            "UiNode"
+        } else {
+            contract::body_of(f.name).expect("every fence has a body type")
+        };
         defs.insert(
             f.name.to_string(),
             json!({
                 "description": f.position,
                 "allOf": [
                     {"$ref": format!("#/$defs/{body}")},
-                    {"properties": {"version": {"const": f.version}}},
+                    {"required": [f.version_key], "properties": {f.version_key: {"const": f.version}}},
                 ],
             }),
         );
@@ -182,6 +200,29 @@ pub fn schema() -> Value {
                         "bytes": {"type": "string"},
                     },
                 }},
+                "ui": {
+                    "type": "object",
+                    "required": ["valid", "invalid"],
+                    "properties": {
+                        "valid": {"type": "array", "items": {
+                            "type": "object",
+                            "required": ["name", "doc"],
+                            "properties": {
+                                "name": {"type": "string"},
+                                "doc": {"$ref": "#/$defs/letibot-ui"},
+                            },
+                        }},
+                        "invalid": {"type": "array", "items": {
+                            "type": "object",
+                            "required": ["name", "doc", "paths"],
+                            "properties": {
+                                "name": {"type": "string"},
+                                "doc": {"type": "object"},
+                                "paths": {"type": "array", "items": {"type": "string"}},
+                            },
+                        }},
+                    },
+                },
             },
         }),
     );
@@ -221,6 +262,10 @@ fn ty_schema(ty: Ty) -> Value {
         Ty::OneOf(words) => json!({"enum": words}),
         Ty::Obj(n) => json!({"$ref": format!("#/$defs/{n}")}),
         Ty::List(n) => json!({"type": "array", "items": {"$ref": format!("#/$defs/{n}")}}),
+        Ty::Num => json!({"type": "number"}),
+        Ty::NumList => json!({"type": "array", "items": {"type": ["number", "null"]}}),
+        Ty::Node => json!({"$ref": "#/$defs/UiNode"}),
+        Ty::Nodes => json!({"type": "array", "items": {"$ref": "#/$defs/UiNode"}}),
     }
 }
 
@@ -253,13 +298,17 @@ fn ty_ts(ty: Ty) -> String {
         Ty::OneOf(words) => words.iter().map(|w| lit(w)).collect::<Vec<_>>().join(" | "),
         Ty::Obj(n) => n.into(),
         Ty::List(n) => format!("{n}[]"),
+        Ty::Num => "number".into(),
+        Ty::NumList => "(number | null)[]".into(),
+        Ty::Node => "UiNode".into(),
+        Ty::Nodes => "UiNode[]".into(),
     }
 }
 
 /// The body types as TypeScript, one `export type` each.
 fn type_decls() -> String {
     let mut out = String::new();
-    for e in TYPES {
+    for e in contract::all() {
         if let Some(fence) = e.fence {
             out.push_str(&format!("/** The body of a `{fence}` fence. */\n"));
         }
@@ -275,6 +324,28 @@ fn type_decls() -> String {
         out.push_str("};\n");
     }
     out
+}
+
+/// The component language's union and its constants.
+fn ui_decls() -> String {
+    let names: Vec<&str> = crate::ui::NODES.iter().map(|n| n.name).collect();
+    let types: Vec<&str> = crate::ui::NODES.iter().map(|n| n.ty).collect();
+    format!(
+        "/** One component of the `letibot-ui` language. */\n\
+         export type UiNode = {};\n\
+         /** A component document: a component with the language version beside it. */\n\
+         export type UiDocument = UiNode & {{ ui: {} }};\n\
+         export const UI_VERSION = {};\n\
+         export const UI_TYPES = [{}] as const;\n\
+         export const UI_TONES = [{}] as const;\n\
+         export const DASH_SOURCE_KINDS = [{}] as const;\n",
+        names.join(" | "),
+        crate::ui::UI_VERSION,
+        crate::ui::UI_VERSION,
+        list(&types),
+        list(crate::ui::TONES),
+        list(crate::ui::SOURCE_KINDS),
+    )
 }
 
 /// The schema as written to disk: canonical, pretty, with a trailing newline.
@@ -304,7 +375,7 @@ mod tests {
         let s = schema();
         for f in FENCES {
             assert_eq!(
-                s["$defs"][f.name]["allOf"][1]["properties"]["version"]["const"],
+                s["$defs"][f.name]["allOf"][1]["properties"][f.version_key]["const"],
                 f.version
             );
         }

@@ -23,6 +23,14 @@ pub enum Ty {
     Obj(&'static str),
     /// A list of another described type.
     List(&'static str),
+    /// Any finite JSON number, signed or fractional.
+    Num,
+    /// A list of numbers, where `null` is a gap.
+    NumList,
+    /// One component of the `letibot-ui` language (`crate::ui`).
+    Node,
+    /// A list of components.
+    Nodes,
 }
 
 /// One key of a body.
@@ -36,7 +44,7 @@ pub struct Field {
     pub nullable: bool,
 }
 
-const fn f(name: &'static str, ty: Ty) -> Field {
+pub(crate) const fn f(name: &'static str, ty: Ty) -> Field {
     Field {
         name,
         ty,
@@ -45,7 +53,7 @@ const fn f(name: &'static str, ty: Ty) -> Field {
     }
 }
 
-const fn opt(name: &'static str, ty: Ty) -> Field {
+pub(crate) const fn opt(name: &'static str, ty: Ty) -> Field {
     Field {
         name,
         ty,
@@ -590,10 +598,7 @@ pub const TYPES: &[Entry] = &[
 /// What is wrong with `v` as a body of the named type: a missing required key or a value of the
 /// wrong JSON kind, checked down through nested types. Unknown keys are allowed.
 pub fn check(name: &str, v: &Value) -> Result<(), String> {
-    let e = TYPES
-        .iter()
-        .find(|e| e.name == name)
-        .ok_or_else(|| format!("no type {name}"))?;
+    let e = find(name).ok_or_else(|| format!("no type {name}"))?;
     let o = v
         .as_object()
         .ok_or_else(|| format!("{name} is not an object"))?;
@@ -627,6 +632,23 @@ pub fn check(name: &str, v: &Value) -> Result<(), String> {
                 }
                 true
             }
+            Ty::Num => x.as_f64().is_some_and(f64::is_finite),
+            Ty::NumList => x
+                .as_array()
+                .is_some_and(|a| a.iter().all(|n| n.is_null() || n.is_number())),
+            Ty::Node => {
+                check_node(x)?;
+                true
+            }
+            Ty::Nodes => {
+                for item in x
+                    .as_array()
+                    .ok_or_else(|| format!("{name}.{} is not a list", fld.name))?
+                {
+                    check_node(item)?;
+                }
+                true
+            }
         };
         if !ok {
             return Err(format!("{name}.{} is {x}", fld.name));
@@ -635,12 +657,28 @@ pub fn check(name: &str, v: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// A component, checked as the type its `type` names.
+fn check_node(v: &Value) -> Result<(), String> {
+    let ty = v["type"]
+        .as_str()
+        .ok_or_else(|| format!("a component has no type: {v}"))?;
+    let e = crate::ui::node(ty).ok_or_else(|| format!("unknown component type {ty}"))?;
+    check(e.name, v)
+}
+
+/// Every described type: the fence bodies, then the component language's.
+pub fn all() -> impl Iterator<Item = &'static Entry> {
+    TYPES.iter().chain(crate::ui::TYPES.iter())
+}
+
+/// A described type by name.
+pub fn find(name: &str) -> Option<&'static Entry> {
+    all().find(|e| e.name == name)
+}
+
 /// The body type of a fence.
 pub fn body_of(fence: &str) -> Option<&'static str> {
-    TYPES
-        .iter()
-        .find(|e| e.fence == Some(fence))
-        .map(|e| e.name)
+    all().find(|e| e.fence == Some(fence)).map(|e| e.name)
 }
 
 #[cfg(test)]
@@ -896,18 +934,23 @@ mod tests {
 
     #[test]
     fn every_fence_has_one_body_type() {
-        for fence in crate::fence::FENCES {
-            let n = TYPES.iter().filter(|e| e.fence == Some(fence.name)).count();
+        // A component document's body is any component (`crate::ui::NODES`), not one type.
+        for fence in crate::fence::FENCES
+            .iter()
+            .filter(|f| f.name != crate::fence::UI)
+        {
+            let n = all().filter(|e| e.fence == Some(fence.name)).count();
             assert_eq!(n, 1, "{}", fence.name);
         }
     }
 
     #[test]
     fn nested_types_are_described_before_use() {
-        for (i, e) in TYPES.iter().enumerate() {
+        let all: Vec<&Entry> = all().collect();
+        for (i, e) in all.iter().enumerate() {
             for fld in e.fields {
                 if let Ty::Obj(n) | Ty::List(n) = fld.ty {
-                    let at = TYPES.iter().position(|t| t.name == n).expect(n);
+                    let at = all.iter().position(|t| t.name == n).expect(n);
                     assert!(at < i, "{} uses {n} before it", e.name);
                 }
             }

@@ -179,3 +179,27 @@ fn the_proposal_family_matches_byte_for_byte() {
         );
     }
 }
+
+/// The component language: one valid document per component, and invalid ones with the pointers
+/// the validator must name. letichat's renderer runs the same cases through its `validate`.
+#[test]
+fn the_ui_cases_validate_as_the_manifest_says() {
+    use letibot_wire::ui::{NODES, validate};
+    let m = manifest();
+    let valid = m["ui"]["valid"].as_array().expect("ui.valid");
+    for n in NODES {
+        assert!(
+            valid.iter().any(|c| c["doc"]["type"] == n.ty),
+            "no valid case for {}",
+            n.ty
+        );
+    }
+    for c in valid {
+        let issues = validate(&c["doc"]);
+        assert!(issues.is_empty(), "{}: {issues:?}", c["name"]);
+    }
+    for c in m["ui"]["invalid"].as_array().expect("ui.invalid") {
+        let got: Vec<String> = validate(&c["doc"]).into_iter().map(|i| i.path).collect();
+        assert_eq!(got, strs(&c["paths"]), "{}", c["name"]);
+    }
+}

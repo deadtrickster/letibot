@@ -175,6 +175,118 @@
       ],
       "type": "object"
     },
+    "DashSource": {
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "expect_s": {
+          "type": "number"
+        },
+        "fields": {},
+        "handle": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "proc",
+            "file",
+            "http",
+            "seat_job",
+            "job",
+            "session",
+            "row",
+            "monitor"
+          ]
+        },
+        "log": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parse": {},
+        "path": {
+          "type": "string"
+        },
+        "pid": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seat": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "start": {},
+        "store": {
+          "type": "string"
+        },
+        "timeout_s": {
+          "type": "number"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "DashboardSpec": {
+      "properties": {
+        "attention": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "doc": {
+          "$ref": "#/$defs/UiDashboard"
+        },
+        "exit_file": {
+          "type": "string"
+        },
+        "heartbeat_s": {
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "keep_versions": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "min_publish_s": {
+          "type": "number"
+        },
+        "notify": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "sources": {},
+        "title": {
+          "type": "string"
+        },
+        "ttl_s": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "sources",
+        "doc"
+      ],
+      "type": "object"
+    },
     "DeliveryFence": {
       "properties": {
         "delivery": {
@@ -603,6 +715,1791 @@
       ],
       "type": "object"
     },
+    "UiAction": {
+      "properties": {
+        "args": {},
+        "link": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "UiButton": {
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/UiAction"
+        },
+        "alt": {
+          "type": "string"
+        },
+        "bind": {},
+        "confirm": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "style": {
+          "enum": [
+            "primary",
+            "secondary",
+            "danger"
+          ]
+        },
+        "type": {
+          "enum": [
+            "button"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "label",
+        "action"
+      ],
+      "type": "object"
+    },
+    "UiCard": {
+      "properties": {
+        "actions": {
+          "items": {
+            "$ref": "#/$defs/UiNode"
+          },
+          "type": "array"
+        },
+        "alt": {
+          "type": "string"
+        },
+        "bind": {},
+        "body": {
+          "type": "string"
+        },
+        "children": {
+          "items": {
+            "$ref": "#/$defs/UiNode"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "media": {
+          "$ref": "#/$defs/UiItem"
+        },
+        "pill": {
+          "type": "string"
+        },
+        "subtitle": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "tone": {
+          "enum": [
+            "good",
+            "warn",
+            "bad",
+            "dim",
+            "accent"
+          ]
+        },
+        "type": {
+          "enum": [
+            "card"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "type": "object"
+    },
+    "UiCarousel": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "autoplay_s": {
+          "type": "number"
+        },
+        "bind": {},
+        "id": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/UiItem"
+          },
+          "type": "array"
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "start": {
+          "type": "number"
+        },
+        "type": {
+          "enum": [
+            "carousel"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "items"
+      ],
+      "type": "object"
+    },
+    "UiCell": {
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "tone": {
+          "enum": [
+            "good",
+            "warn",
+            "bad",
+            "dim",
+            "accent"
+          ]
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "UiChart": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "bind": {},
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "line",
+            "bar",
+            "area",
+            "scatter"
+          ]
+        },
+        "series": {
+          "items": {
+            "$ref": "#/$defs/UiChartSeries"
+          },
+          "type": "array"
+        },
+        "type": {
+          "enum": [
+            "chart"
+          ]
+        },
+        "unit": {
+          "type": "string"
+        },
+        "wide": {
+          "type": "boolean"
+        },
+        "x": {},
+        "y_max": {
+          "type": "number"
+        },
+        "y_min": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "kind",
+        "series"
+      ],
+      "type": "object"
+    },
+    "UiChartSeries": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "tone": {
+          "enum": [
+            "good",
+            "warn",
+            "bad",
+            "dim",
+            "accent"
+          ]
+        },
+        "values": {
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "values"
+      ],
+      "type": "object"
+    },
+    "UiCode": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "bind": {},
+        "filename": {
+          "type": "string"
+        },
+        "highlight": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lang": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "code"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "UiColumn": {
+      "properties": {
+        "align": {
+          "enum": [
+            "left",
+            "center",
+            "right"
+          ]
+        },
+        "format": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "UiCompare": {
+      "properties": {
+        "after": {
+          "$ref": "#/$defs/UiItem"
+        },
+        "alt": {
+          "type": "string"
+        },
+        "before": {
+          "$ref": "#/$defs/UiItem"
+        },
+        "bind": {},
+        "id": {
+          "type": "string"
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "mode": {
+          "enum": [
+            "slider",
+            "side"
+          ]
+        },
+        "type": {
+          "enum": [
+            "compare"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "before",
+        "after"
+      ],
+      "type": "object"
+    },
+    "UiControlButton": {
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "UiControls": {
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/UiAction"
+        },
+        "alt": {
+          "type": "string"
+        },
+        "bind": {},
+        "buttons": {
+          "items": {
+            "$ref": "#/$defs/UiControlButton"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "keys": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "layout": {
+          "enum": [
+            "dpad",
+            "buttons",
+            "dpad+buttons",
+            "stick"
+          ]
+        },
+        "repeat_ms": {
+          "type": "number"
+        },
+        "type": {
+          "enum": [
+            "controls"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "action"
+      ],
+      "type": "object"
+    },
+    "UiDashboard": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "bind": {},
+        "eyebrow": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lede": {
+          "type": "string"
+        },
+        "live": {
+          "$ref": "#/$defs/UiLive"
+        },
+        "tiles": {
+          "items": {
+            "$ref": "#/$defs/UiNode"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "dashboard"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "type": "object"
+    },
+    "UiDiff": {
+      "properties": {
+        "after": {
+          "type": "string"
+        },
+        "alt": {
+          "type": "string"
+        },
+        "before": {
+          "type": "string"
+        },
+        "bind": {},
+        "filename": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "lang": {
+          "type": "string"
+        },
+        "patch": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "diff"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "type": "object"
+    },
+    "UiForm": {
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/UiAction"
+        },
+        "alt": {
+          "type": "string"
+        },
+        "bind": {},
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/UiFormField"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "submit": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "form"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "fields",
+        "action"
+      ],
+      "type": "object"
+    },
+    "UiFormField": {
+      "properties": {
+        "kind": {
+          "enum": [
+            "text",
+            "number",
+            "select",
+            "toggle",
+            "date",
+            "textarea"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "max": {
+          "type": "number"
+        },
+        "min": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "value": {}
+      },
+      "required": [
+        "name",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "UiGallery": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "bind": {},
+        "id": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/UiItem"
+          },
+          "type": "array"
+        },
+        "layout": {
+          "enum": [
+            "grid",
+            "strip"
+          ]
+        },
+        "lightbox": {
+          "type": "boolean"
+        },
+        "start": {
+          "type": "number"
+        },
+        "type": {
+          "enum": [
+            "gallery"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "items"
+      ],
+      "type": "object"
+    },
+    "UiGauge": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "bind": {},
+        "crit": {
+          "type": "number"
+        },
+        "expect_s": {
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "max": {
+          "type": "number"
+        },
+        "min": {
+          "type": "number"
+        },
+        "source": {
+          "type": "string"
+        },
+        "stale_after_s": {
+          "type": "number"
+        },
+        "type": {
+          "enum": [
+            "gauge"
+          ]
+        },
+        "unit": {
+          "type": "string"
+        },
+        "value": {
+          "type": "number"
+        },
+        "warn": {
+          "type": "number"
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "UiGrid": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "bind": {},
+        "children": {
+          "items": {
+            "$ref": "#/$defs/UiNode"
+          },
+          "type": "array"
+        },
+        "gap": {
+          "enum": [
+            "s",
+            "m",
+            "l"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "min_width": {
+          "type": "number"
+        },
+        "type": {
+          "enum": [
+            "grid"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "type": "object"
+    },
+    "UiImage": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "bind": {},
+        "caption": {
+          "type": "string"
+        },
+        "h": {
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "src": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "image"
+          ]
+        },
+        "w": {
+          "type": "number"
+        },
+        "wide": {
+          "type": "boolean"
+        },
+        "zoom": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "src"
+      ],
+      "type": "object"
+    },
+    "UiItem": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "caption": {
+          "type": "string"
+        },
+        "h": {
+          "type": "number"
+        },
+        "src": {
+          "type": "string"
+        },
+        "thumb": {
+          "type": "string"
+        },
+        "w": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "src"
+      ],
+      "type": "object"
+    },
+    "UiLive": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "expect_s": {
+          "type": "number"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "live",
+            "final",
+            "orphan"
+          ]
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "UiLog": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "bind": {},
+        "expect_s": {
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/UiLogLine"
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": "string"
+        },
+        "stale_after_s": {
+          "type": "number"
+        },
+        "type": {
+          "enum": [
+            "log"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "type": "object"
+    },
+    "UiLogLine": {
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "level": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "UiMap": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "bind": {},
+        "center": {
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "markers": {
+          "items": {
+            "$ref": "#/$defs/UiMarker"
+          },
+          "type": "array"
+        },
+        "tiles": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "map"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        },
+        "zoom": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "center"
+      ],
+      "type": "object"
+    },
+    "UiMarker": {
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "lat",
+        "lng"
+      ],
+      "type": "object"
+    },
+    "UiMatrix": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "bind": {},
+        "cols": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "expect_s": {
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/UiMatrixRow"
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": "string"
+        },
+        "stale_after_s": {
+          "type": "number"
+        },
+        "type": {
+          "enum": [
+            "matrix"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "UiMatrixRow": {
+      "properties": {
+        "cells": {},
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "cells"
+      ],
+      "type": "object"
+    },
+    "UiMedia": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "bind": {},
+        "captions": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "audio",
+            "video"
+          ]
+        },
+        "poster": {
+          "type": "string"
+        },
+        "src": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "media"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "src"
+      ],
+      "type": "object"
+    },
+    "UiNode": {
+      "description": "one component of the letibot-ui language",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/UiStack"
+        },
+        {
+          "$ref": "#/$defs/UiGrid"
+        },
+        {
+          "$ref": "#/$defs/UiTabs"
+        },
+        {
+          "$ref": "#/$defs/UiCard"
+        },
+        {
+          "$ref": "#/$defs/UiText"
+        },
+        {
+          "$ref": "#/$defs/UiImage"
+        },
+        {
+          "$ref": "#/$defs/UiGallery"
+        },
+        {
+          "$ref": "#/$defs/UiCarousel"
+        },
+        {
+          "$ref": "#/$defs/UiCompare"
+        },
+        {
+          "$ref": "#/$defs/UiTable"
+        },
+        {
+          "$ref": "#/$defs/UiChart"
+        },
+        {
+          "$ref": "#/$defs/UiCode"
+        },
+        {
+          "$ref": "#/$defs/UiDiff"
+        },
+        {
+          "$ref": "#/$defs/UiMap"
+        },
+        {
+          "$ref": "#/$defs/UiMedia"
+        },
+        {
+          "$ref": "#/$defs/UiNotice"
+        },
+        {
+          "$ref": "#/$defs/UiDashboard"
+        },
+        {
+          "$ref": "#/$defs/UiNumber"
+        },
+        {
+          "$ref": "#/$defs/UiSeries"
+        },
+        {
+          "$ref": "#/$defs/UiGauge"
+        },
+        {
+          "$ref": "#/$defs/UiStatus"
+        },
+        {
+          "$ref": "#/$defs/UiProgress"
+        },
+        {
+          "$ref": "#/$defs/UiMatrix"
+        },
+        {
+          "$ref": "#/$defs/UiSquares"
+        },
+        {
+          "$ref": "#/$defs/UiLog"
+        },
+        {
+          "$ref": "#/$defs/UiTrace"
+        },
+        {
+          "$ref": "#/$defs/UiButton"
+        },
+        {
+          "$ref": "#/$defs/UiForm"
+        },
+        {
+          "$ref": "#/$defs/UiControls"
+        }
+      ]
+    },
+    "UiNotice": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "bind": {},
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "tone": {
+          "enum": [
+            "good",
+            "warn",
+            "bad",
+            "dim",
+            "accent"
+          ]
+        },
+        "type": {
+          "enum": [
+            "notice"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "UiNumber": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "bind": {},
+        "delta": {},
+        "expect_s": {
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "stale_after_s": {
+          "type": "number"
+        },
+        "state": {
+          "enum": [
+            "measured",
+            "inferred",
+            "unknown"
+          ]
+        },
+        "tone": {
+          "enum": [
+            "good",
+            "warn",
+            "bad",
+            "dim",
+            "accent"
+          ]
+        },
+        "type": {
+          "enum": [
+            "number"
+          ]
+        },
+        "unit": {
+          "type": "string"
+        },
+        "value": {},
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "UiProgress": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "bind": {},
+        "caption": {
+          "type": "string"
+        },
+        "eta_s": {
+          "type": "number"
+        },
+        "expect_s": {
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "max": {
+          "type": "number"
+        },
+        "rate": {
+          "type": "string"
+        },
+        "segments": {
+          "items": {
+            "$ref": "#/$defs/UiSegment"
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": "string"
+        },
+        "stale_after_s": {
+          "type": "number"
+        },
+        "type": {
+          "enum": [
+            "progress"
+          ]
+        },
+        "value": {
+          "type": "number"
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "UiSegment": {
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "tone": {
+          "enum": [
+            "good",
+            "warn",
+            "bad",
+            "dim",
+            "accent"
+          ]
+        },
+        "value": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "type": "object"
+    },
+    "UiSeries": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "bind": {},
+        "expect_s": {
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "points": {
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": "string"
+        },
+        "stale_after_s": {
+          "type": "number"
+        },
+        "top": {
+          "type": "number"
+        },
+        "type": {
+          "enum": [
+            "series"
+          ]
+        },
+        "unit": {
+          "type": "string"
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "UiSpan": {
+      "properties": {
+        "dur_us": {
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "start_us": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "start_us",
+        "dur_us"
+      ],
+      "type": "object"
+    },
+    "UiSquares": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "bind": {},
+        "expect_s": {
+          "type": "number"
+        },
+        "groups": {
+          "items": {
+            "$ref": "#/$defs/UiSquaresGroup"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "stale_after_s": {
+          "type": "number"
+        },
+        "type": {
+          "enum": [
+            "squares"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "groups"
+      ],
+      "type": "object"
+    },
+    "UiSquaresGroup": {
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/UiSquaresRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rows"
+      ],
+      "type": "object"
+    },
+    "UiSquaresRow": {
+      "properties": {
+        "cells": {
+          "items": {
+            "$ref": "#/$defs/UiCell"
+          },
+          "type": "array"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cells"
+      ],
+      "type": "object"
+    },
+    "UiStack": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "bind": {},
+        "children": {
+          "items": {
+            "$ref": "#/$defs/UiNode"
+          },
+          "type": "array"
+        },
+        "direction": {
+          "enum": [
+            "column",
+            "row"
+          ]
+        },
+        "gap": {
+          "enum": [
+            "s",
+            "m",
+            "l"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "stack"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "type": "object"
+    },
+    "UiStat": {
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "tone": {
+          "enum": [
+            "good",
+            "warn",
+            "bad",
+            "dim",
+            "accent"
+          ]
+        },
+        "value": {}
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
+    "UiStatus": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "bind": {},
+        "blurb": {
+          "type": "string"
+        },
+        "expect_s": {
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "pill": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "stale_after_s": {
+          "type": "number"
+        },
+        "stats": {
+          "items": {
+            "$ref": "#/$defs/UiStat"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "tone": {
+          "enum": [
+            "good",
+            "warn",
+            "bad",
+            "dim",
+            "accent"
+          ]
+        },
+        "trend": {
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "type": "array"
+        },
+        "type": {
+          "enum": [
+            "status"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "title"
+      ],
+      "type": "object"
+    },
+    "UiTab": {
+      "properties": {
+        "children": {
+          "items": {
+            "$ref": "#/$defs/UiNode"
+          },
+          "type": "array"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
+    "UiTable": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "bind": {},
+        "columns": {
+          "items": {
+            "$ref": "#/$defs/UiColumn"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "max_rows": {
+          "type": "number"
+        },
+        "rows": {},
+        "sort": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "table"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "columns",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "UiTabs": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "bind": {},
+        "id": {
+          "type": "string"
+        },
+        "start": {
+          "type": "number"
+        },
+        "tabs": {
+          "items": {
+            "$ref": "#/$defs/UiTab"
+          },
+          "type": "array"
+        },
+        "type": {
+          "enum": [
+            "tabs"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "tabs"
+      ],
+      "type": "object"
+    },
+    "UiText": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "bind": {},
+        "id": {
+          "type": "string"
+        },
+        "markdown": {
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "text"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "markdown"
+      ],
+      "type": "object"
+    },
+    "UiTrace": {
+      "properties": {
+        "alt": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "bind": {},
+        "expect_s": {
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "spans": {
+          "items": {
+            "$ref": "#/$defs/UiSpan"
+          },
+          "type": "array"
+        },
+        "stale_after_s": {
+          "type": "number"
+        },
+        "type": {
+          "enum": [
+            "trace"
+          ]
+        },
+        "wide": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "spans"
+      ],
+      "type": "object"
+    },
     "corpus": {
       "description": "crates/wire/fixtures/corpus.json",
       "properties": {
@@ -628,7 +2525,8 @@
                   "letibot-files",
                   "letibot-notice",
                   "letibot-media",
-                  "letibot-delivery"
+                  "letibot-delivery",
+                  "letibot-ui"
                 ]
               },
               "name": {
@@ -657,7 +2555,8 @@
                     "letibot-files",
                     "letibot-notice",
                     "letibot-media",
-                    "letibot-delivery"
+                    "letibot-delivery",
+                    "letibot-ui"
                   ]
                 },
                 "type": "array"
@@ -676,6 +2575,58 @@
         },
         "placeholders": {
           "type": "string"
+        },
+        "ui": {
+          "properties": {
+            "invalid": {
+              "items": {
+                "properties": {
+                  "doc": {
+                    "type": "object"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "paths": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "name",
+                  "doc",
+                  "paths"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "valid": {
+              "items": {
+                "properties": {
+                  "doc": {
+                    "$ref": "#/$defs/letibot-ui"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "doc"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "valid",
+            "invalid"
+          ],
+          "type": "object"
         },
         "version": {
           "const": 1
@@ -710,7 +2661,8 @@
             "letibot-files",
             "letibot-notice",
             "letibot-media",
-            "letibot-delivery"
+            "letibot-delivery",
+            "letibot-ui"
           ],
           "type": "object"
         },
@@ -748,7 +2700,10 @@
             "version": {
               "const": 1
             }
-          }
+          },
+          "required": [
+            "version"
+          ]
         }
       ],
       "description": "one own card, ending the stream"
@@ -763,7 +2718,10 @@
             "version": {
               "const": 1
             }
-          }
+          },
+          "required": [
+            "version"
+          ]
         }
       ],
       "description": "the first paragraph of a steer's own stream, and only there"
@@ -778,7 +2736,10 @@
             "version": {
               "const": 1
             }
-          }
+          },
+          "required": [
+            "version"
+          ]
         }
       ],
       "description": "once, after the turn's last text, only if the turn changed a file"
@@ -793,7 +2754,10 @@
             "version": {
               "const": 1
             }
-          }
+          },
+          "required": [
+            "version"
+          ]
         }
       ],
       "description": "once, right after the tool fence of the call that made it"
@@ -808,7 +2772,10 @@
             "version": {
               "const": 1
             }
-          }
+          },
+          "required": [
+            "version"
+          ]
         }
       ],
       "description": "one provider trouble, on its own paragraph, never ending the stream"
@@ -823,10 +2790,31 @@
             "version": {
               "const": 1
             }
-          }
+          },
+          "required": [
+            "version"
+          ]
         }
       ],
       "description": "once per tool call, in the assistant's content"
+    },
+    "letibot-ui": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/UiNode"
+        },
+        {
+          "properties": {
+            "ui": {
+              "const": 1
+            }
+          },
+          "required": [
+            "ui"
+          ]
+        }
+      ],
+      "description": "anywhere in the assistant's content, one component document per fence"
     }
   },
   "$id": "https://github.com/deadtrickster/letibot/crates/wire/generated/letibot-wire.schema.json",

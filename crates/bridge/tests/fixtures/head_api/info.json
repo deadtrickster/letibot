@@ -9,7 +9,8 @@
     "letibot-files": 1,
     "letibot-notice": 1,
     "letibot-media": 1,
-    "letibot-delivery": 1
+    "letibot-delivery": 1,
+    "letibot-ui": 1
   },
   "routes": [
     "info",

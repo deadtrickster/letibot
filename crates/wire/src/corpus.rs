@@ -88,13 +88,18 @@ pub fn check_found(found: &Found) -> Result<(), String> {
     };
     let body: Value = serde_json::from_str(&normalise_placeholders(&found.body))
         .map_err(|e| format!("{} body: {e}", found.name))?;
-    if body["version"] != f.version {
+    if body[f.version_key] != f.version {
         return Err(format!(
             "{} says version {}, the registry {}",
-            found.name, body["version"], f.version
+            found.name, body[f.version_key], f.version
         ));
     }
-    if let Some(ty) = crate::contract::body_of(&found.name) {
+    if f.name == fence::UI {
+        let issues = crate::ui::validate(&body);
+        if let Some(first) = issues.first() {
+            return Err(format!("{} body: {first}", found.name));
+        }
+    } else if let Some(ty) = crate::contract::body_of(&found.name) {
         crate::contract::check(ty, &body)?;
     }
     if found.fallback.is_some() != f.fallback {

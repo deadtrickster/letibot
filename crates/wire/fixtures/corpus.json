@@ -218,6 +218,74 @@
       },
       "fallback": null,
       "bytes": "```letibot-delivery\n{\"delivery\":\"steer\",\"turn_id\":\"t-1\",\"version\":1}\n```"
+    },
+    {
+      "name": "a component document with a gallery",
+      "fence": "letibot-ui",
+      "body": {
+        "ui": 1,
+        "type": "stack",
+        "id": "root",
+        "children": [
+          {
+            "type": "text",
+            "id": "intro",
+            "markdown": "Garden snails, Sunday"
+          },
+          {
+            "type": "gallery",
+            "id": "snails",
+            "items": [
+              {
+                "src": "blob:3fa9",
+                "alt": "Snail on a leaf",
+                "w": 4032,
+                "h": 3024
+              }
+            ]
+          }
+        ]
+      },
+      "fallback": "Garden snails, Sunday\n\n[image] Snail on a leaf (4032 x 3024)",
+      "bytes": "```letibot-ui\n{\"children\":[{\"id\":\"intro\",\"markdown\":\"Garden snails, Sunday\",\"type\":\"text\"},{\"id\":\"snails\",\"items\":[{\"alt\":\"Snail on a leaf\",\"h\":3024,\"src\":\"blob:3fa9\",\"w\":4032}],\"type\":\"gallery\"}],\"id\":\"root\",\"type\":\"stack\",\"ui\":1}\n```\n<!-- letibot:fallback:start -->\nGarden snails, Sunday\n\n[image] Snail on a leaf (4032 x 3024)\n<!-- letibot:fallback:end -->"
+    },
+    {
+      "name": "a live dashboard with a progress tile",
+      "fence": "letibot-ui",
+      "body": {
+        "ui": 1,
+        "type": "dashboard",
+        "id": "dash",
+        "title": "Model copy",
+        "live": {
+          "state": "live",
+          "at": "2026-12-24T09:30:00Z",
+          "expect_s": 300
+        },
+        "tiles": [
+          {
+            "type": "progress",
+            "id": "copy",
+            "label": "Copied",
+            "value": 42,
+            "max": 100,
+            "rate": "52.3MB/s",
+            "at": "2026-12-24T09:29:58Z",
+            "expect_s": 15,
+            "source": "log",
+            "wide": true
+          },
+          {
+            "type": "number",
+            "id": "bytes",
+            "label": "Bytes moved",
+            "value": 2812345678,
+            "unit": "B"
+          }
+        ]
+      },
+      "fallback": "**Model copy** live\n\nCopied 42% 52.3MB/s\nBytes moved 2812345678 B",
+      "bytes": "```letibot-ui\n{\"id\":\"dash\",\"live\":{\"at\":\"2026-12-24T09:30:00Z\",\"expect_s\":300,\"state\":\"live\"},\"tiles\":[{\"at\":\"2026-12-24T09:29:58Z\",\"expect_s\":15,\"id\":\"copy\",\"label\":\"Copied\",\"max\":100,\"rate\":\"52.3MB/s\",\"source\":\"log\",\"type\":\"progress\",\"value\":42,\"wide\":true},{\"id\":\"bytes\",\"label\":\"Bytes moved\",\"type\":\"number\",\"unit\":\"B\",\"value\":2812345678}],\"title\":\"Model copy\",\"type\":\"dashboard\",\"ui\":1}\n```\n<!-- letibot:fallback:start -->\n**Model copy** live\n\nCopied 42% 52.3MB/s\nBytes moved 2812345678 B\n<!-- letibot:fallback:end -->"
     }
   ],
   "proposal": {
@@ -445,6 +513,706 @@
           "rejected proposal p2 (image)"
         ],
         "prompt": "keep the old one\n\nrejected proposal p2 (image)"
+      }
+    ]
+  },
+  "ui": {
+    "valid": [
+      {
+        "name": "a stack",
+        "doc": {
+          "ui": 1,
+          "type": "stack",
+          "id": "c-stack",
+          "direction": "row",
+          "gap": "m",
+          "children": [
+            {
+              "type": "text",
+              "id": "k1",
+              "markdown": "a"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a grid",
+        "doc": {
+          "ui": 1,
+          "type": "grid",
+          "id": "c-grid",
+          "min_width": 240,
+          "children": [
+            {
+              "type": "text",
+              "id": "k2",
+              "markdown": "b"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a tabs",
+        "doc": {
+          "ui": 1,
+          "type": "tabs",
+          "id": "c-tabs",
+          "tabs": [
+            {
+              "label": "Overview",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "k3",
+                  "markdown": "c"
+                }
+              ]
+            }
+          ],
+          "start": 0
+        }
+      },
+      {
+        "name": "a card",
+        "doc": {
+          "ui": 1,
+          "type": "card",
+          "id": "c-card",
+          "title": "Run",
+          "subtitle": "lab1x1",
+          "pill": "ok",
+          "tone": "good",
+          "media": {
+            "src": "blob:3fa9",
+            "alt": "a snail",
+            "w": 40,
+            "h": 30
+          },
+          "body": "**done**",
+          "actions": [
+            {
+              "type": "button",
+              "id": "k4",
+              "label": "Open",
+              "action": {
+                "link": "https://example.org"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "a text",
+        "doc": {
+          "ui": 1,
+          "type": "text",
+          "id": "c-text",
+          "markdown": "Hello *there*"
+        }
+      },
+      {
+        "name": "a image",
+        "doc": {
+          "ui": 1,
+          "type": "image",
+          "id": "c-image",
+          "src": "blob:3fa9",
+          "alt": "a snail",
+          "w": 40,
+          "h": 30,
+          "caption": "Sunday",
+          "zoom": true
+        }
+      },
+      {
+        "name": "a gallery",
+        "doc": {
+          "ui": 1,
+          "type": "gallery",
+          "id": "c-gallery",
+          "items": [
+            {
+              "src": "blob:3fa9",
+              "alt": "a snail",
+              "w": 40,
+              "h": 30
+            }
+          ],
+          "layout": "strip",
+          "start": 0,
+          "lightbox": true
+        }
+      },
+      {
+        "name": "a carousel",
+        "doc": {
+          "ui": 1,
+          "type": "carousel",
+          "id": "c-carousel",
+          "items": [
+            {
+              "src": "blob:3fa9",
+              "alt": "a snail",
+              "w": 40,
+              "h": 30
+            },
+            {
+              "src": "blob:3fa9",
+              "alt": "a snail",
+              "w": 40,
+              "h": 30
+            }
+          ],
+          "loop": false,
+          "autoplay_s": 0
+        }
+      },
+      {
+        "name": "a compare",
+        "doc": {
+          "ui": 1,
+          "type": "compare",
+          "id": "c-compare",
+          "before": {
+            "src": "blob:3fa9",
+            "alt": "a snail",
+            "w": 40,
+            "h": 30
+          },
+          "after": {
+            "src": "blob:3fa9",
+            "alt": "a snail",
+            "w": 40,
+            "h": 30
+          },
+          "mode": "side",
+          "labels": [
+            "v2",
+            "v3"
+          ]
+        }
+      },
+      {
+        "name": "a table",
+        "doc": {
+          "ui": 1,
+          "type": "table",
+          "id": "c-table",
+          "columns": [
+            {
+              "key": "host",
+              "label": "Host"
+            },
+            {
+              "key": "load",
+              "align": "right"
+            }
+          ],
+          "rows": [
+            {
+              "host": "lab1x1",
+              "load": {
+                "text": "31.2",
+                "tone": "warn",
+                "title": "of 32"
+              }
+            }
+          ],
+          "max_rows": 20
+        }
+      },
+      {
+        "name": "a chart",
+        "doc": {
+          "ui": 1,
+          "type": "chart",
+          "id": "c-chart",
+          "kind": "line",
+          "x": [
+            1,
+            2,
+            3
+          ],
+          "series": [
+            {
+              "name": "load",
+              "values": [
+                1,
+                null,
+                3
+              ],
+              "tone": "accent"
+            }
+          ],
+          "unit": "%",
+          "y_min": 0
+        }
+      },
+      {
+        "name": "a code",
+        "doc": {
+          "ui": 1,
+          "type": "code",
+          "id": "c-code",
+          "lang": "rust",
+          "text": "fn main() {}",
+          "filename": "main.rs",
+          "highlight": "L1-L1"
+        }
+      },
+      {
+        "name": "a diff",
+        "doc": {
+          "ui": 1,
+          "type": "diff",
+          "id": "c-diff",
+          "lang": "rust",
+          "patch": "@@ -1 +1 @@\n-a\n+b\n",
+          "filename": "a.rs"
+        }
+      },
+      {
+        "name": "a map",
+        "doc": {
+          "ui": 1,
+          "type": "map",
+          "id": "c-map",
+          "center": [
+            52.37,
+            4.9
+          ],
+          "zoom": 12,
+          "markers": [
+            {
+              "lat": 52.37,
+              "lng": 4.9,
+              "label": "here"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a media",
+        "doc": {
+          "ui": 1,
+          "type": "media",
+          "id": "c-media",
+          "src": "blob:aa11",
+          "kind": "video",
+          "poster": "blob:aa12"
+        }
+      },
+      {
+        "name": "a notice",
+        "doc": {
+          "ui": 1,
+          "type": "notice",
+          "id": "c-notice",
+          "tone": "warn",
+          "text": "The copy is slow"
+        }
+      },
+      {
+        "name": "a dashboard",
+        "doc": {
+          "ui": 1,
+          "type": "dashboard",
+          "id": "c-dashboard",
+          "eyebrow": "live",
+          "title": "Copy",
+          "lede": "6.7 GB",
+          "live": {
+            "state": "final",
+            "reason": "the job ended with exit 0"
+          },
+          "tiles": [
+            {
+              "type": "number",
+              "id": "k5",
+              "label": "Files",
+              "value": 3
+            }
+          ]
+        }
+      },
+      {
+        "name": "a number",
+        "doc": {
+          "ui": 1,
+          "type": "number",
+          "id": "c-number",
+          "label": "Files",
+          "value": 3,
+          "unit": "",
+          "delta": "+1",
+          "tone": "good",
+          "state": "measured",
+          "at": "2026-12-24T09:30:00Z",
+          "expect_s": 15
+        }
+      },
+      {
+        "name": "a series",
+        "doc": {
+          "ui": 1,
+          "type": "series",
+          "id": "c-series",
+          "label": "Rate",
+          "points": [
+            1,
+            2,
+            null,
+            4
+          ],
+          "unit": "MB/s",
+          "top": 10
+        }
+      },
+      {
+        "name": "a gauge",
+        "doc": {
+          "ui": 1,
+          "type": "gauge",
+          "id": "c-gauge",
+          "label": "Load",
+          "value": 12,
+          "min": 0,
+          "max": 32,
+          "warn": 24,
+          "crit": 30,
+          "unit": "cores"
+        }
+      },
+      {
+        "name": "a status",
+        "doc": {
+          "ui": 1,
+          "type": "status",
+          "id": "c-status",
+          "title": "lab1x1",
+          "pill": "busy",
+          "tone": "warn",
+          "blurb": "TPC-C",
+          "stats": [
+            {
+              "label": "load",
+              "value": 31,
+              "tone": "warn"
+            }
+          ],
+          "trend": [
+            1,
+            2,
+            3
+          ],
+          "note": "until noon"
+        }
+      },
+      {
+        "name": "a progress",
+        "doc": {
+          "ui": 1,
+          "type": "progress",
+          "id": "c-progress",
+          "label": "Copied",
+          "value": 42,
+          "max": 100,
+          "caption": "2.8 of 6.7 GB",
+          "rate": "52MB/s",
+          "eta_s": 75,
+          "segments": [
+            {
+              "label": "done",
+              "value": 42,
+              "tone": "good"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a matrix",
+        "doc": {
+          "ui": 1,
+          "type": "matrix",
+          "id": "c-matrix",
+          "cols": [
+            "pg",
+            "mysql"
+          ],
+          "rows": [
+            {
+              "label": "lab1x1",
+              "cells": [
+                "ok",
+                {
+                  "text": "red",
+                  "tone": "bad"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "a squares",
+        "doc": {
+          "ui": 1,
+          "type": "squares",
+          "id": "c-squares",
+          "groups": [
+            {
+              "label": "suite",
+              "rows": [
+                {
+                  "label": "a",
+                  "cells": [
+                    {
+                      "text": "pass",
+                      "tone": "good"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "a log",
+        "doc": {
+          "ui": 1,
+          "type": "log",
+          "id": "c-log",
+          "label": "Last lines",
+          "lines": [
+            {
+              "at": "2026-12-24T09:30:00Z",
+              "level": "info",
+              "text": "sent 1 file"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a trace",
+        "doc": {
+          "ui": 1,
+          "type": "trace",
+          "id": "c-trace",
+          "spans": [
+            {
+              "id": "s1",
+              "name": "turn",
+              "start_us": 0,
+              "dur_us": 1200,
+              "status": "ok"
+            },
+            {
+              "id": "s2",
+              "parent": "s1",
+              "name": "tool",
+              "start_us": 100,
+              "dur_us": 300
+            }
+          ]
+        }
+      },
+      {
+        "name": "a button",
+        "doc": {
+          "ui": 1,
+          "type": "button",
+          "id": "c-button",
+          "label": "Retry",
+          "action": {
+            "tool": "seat_job_start",
+            "args": {
+              "argv": [
+                "true"
+              ]
+            }
+          },
+          "style": "primary",
+          "confirm": "Run again?"
+        }
+      },
+      {
+        "name": "a form",
+        "doc": {
+          "ui": 1,
+          "type": "form",
+          "id": "c-form",
+          "fields": [
+            {
+              "name": "host",
+              "label": "Host",
+              "kind": "select",
+              "options": [
+                "lab1x1",
+                "lab1x2"
+              ],
+              "required": true
+            },
+            {
+              "name": "n",
+              "kind": "number",
+              "min": 1,
+              "max": 8,
+              "value": 2
+            }
+          ],
+          "submit": "Start",
+          "action": {
+            "prompt": "go on"
+          }
+        }
+      },
+      {
+        "name": "a controls",
+        "doc": {
+          "ui": 1,
+          "type": "controls",
+          "id": "c-controls",
+          "layout": "dpad+buttons",
+          "buttons": [
+            {
+              "id": "a",
+              "label": "A"
+            }
+          ],
+          "keys": [
+            "ArrowUp"
+          ],
+          "repeat_ms": 120,
+          "action": {
+            "tool": "game_move"
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "a gauge off its own scale",
+        "doc": {
+          "ui": 1,
+          "type": "gauge",
+          "id": "g",
+          "label": "load",
+          "value": 40,
+          "min": 0,
+          "max": 32
+        },
+        "paths": [
+          "/value"
+        ]
+      },
+      {
+        "name": "a gauge with half a scale",
+        "doc": {
+          "ui": 1,
+          "type": "gauge",
+          "id": "g",
+          "label": "load",
+          "min": 0
+        },
+        "paths": [
+          ""
+        ]
+      },
+      {
+        "name": "an unknown type",
+        "doc": {
+          "ui": 1,
+          "type": "sparkle",
+          "id": "s"
+        },
+        "paths": [
+          "/type"
+        ]
+      },
+      {
+        "name": "an id used twice",
+        "doc": {
+          "ui": 1,
+          "type": "stack",
+          "id": "a",
+          "children": [
+            {
+              "type": "text",
+              "id": "a",
+              "markdown": "x"
+            }
+          ]
+        },
+        "paths": [
+          "/children/0/id"
+        ]
+      },
+      {
+        "name": "a missing required prop",
+        "doc": {
+          "ui": 1,
+          "type": "number",
+          "id": "n"
+        },
+        "paths": [
+          "/label"
+        ]
+      },
+      {
+        "name": "a tone that is a colour",
+        "doc": {
+          "ui": 1,
+          "type": "notice",
+          "id": "n",
+          "tone": "red",
+          "text": "x"
+        },
+        "paths": [
+          "/tone"
+        ]
+      },
+      {
+        "name": "an action with two shapes",
+        "doc": {
+          "ui": 1,
+          "type": "button",
+          "id": "b",
+          "label": "x",
+          "action": {
+            "prompt": "a",
+            "link": "b"
+          }
+        },
+        "paths": [
+          "/action"
+        ]
+      },
+      {
+        "name": "the wrong language version",
+        "doc": {
+          "ui": 2,
+          "type": "text",
+          "id": "t",
+          "markdown": "x"
+        },
+        "paths": [
+          "/ui"
+        ]
+      },
+      {
+        "name": "progress above max",
+        "doc": {
+          "ui": 1,
+          "type": "progress",
+          "id": "p",
+          "label": "x",
+          "value": 120,
+          "max": 100
+        },
+        "paths": [
+          "/value"
+        ]
       }
     ]
   }

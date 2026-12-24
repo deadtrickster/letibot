@@ -9,6 +9,7 @@ pub const FILES: &str = "letibot-files";
 pub const NOTICE: &str = "letibot-notice";
 pub const MEDIA: &str = "letibot-media";
 pub const DELIVERY: &str = "letibot-delivery";
+pub const UI: &str = "letibot-ui";
 
 pub const CARD_VERSION: u64 = 1;
 /// 1, not 2: the bump was reverted so deployed chats keep parsing it.
@@ -17,6 +18,8 @@ pub const FILES_VERSION: u64 = 1;
 pub const NOTICE_VERSION: u64 = 1;
 pub const MEDIA_VERSION: u64 = 1;
 pub const DELIVERY_VERSION: u64 = 1;
+/// The component language's version (`crate::ui::UI_VERSION`), carried as the body's `ui` key.
+pub const UI_VERSION: u64 = crate::ui::UI_VERSION;
 
 pub const FALLBACK_START: &str = "<!-- letibot:fallback:start -->";
 pub const FALLBACK_END: &str = "<!-- letibot:fallback:end -->";
@@ -35,6 +38,8 @@ pub struct Fence {
     pub carried_by: &'static [&'static str],
     /// Where it stands in a stream, in words.
     pub position: &'static str,
+    /// The body key that carries `version`: `version`, except a component document's `ui`.
+    pub version_key: &'static str,
 }
 
 /// Every fence head-api writes. `/v1/info`'s `fences`, the TypeScript constants and the corpus
@@ -47,6 +52,7 @@ pub const FENCES: &[Fence] = &[
         opt_in: false,
         carried_by: &["chat.completions", "sessions.history", "child.transcript"],
         position: "once per tool call, in the assistant's content",
+        version_key: "version",
     },
     Fence {
         name: CARD,
@@ -55,6 +61,7 @@ pub const FENCES: &[Fence] = &[
         opt_in: false,
         carried_by: &["chat.completions", "sessions.history", "notify"],
         position: "one own card, ending the stream",
+        version_key: "version",
     },
     Fence {
         name: FILES,
@@ -63,6 +70,7 @@ pub const FENCES: &[Fence] = &[
         opt_in: false,
         carried_by: &["chat.completions"],
         position: "once, after the turn's last text, only if the turn changed a file",
+        version_key: "version",
     },
     Fence {
         name: NOTICE,
@@ -71,6 +79,7 @@ pub const FENCES: &[Fence] = &[
         opt_in: false,
         carried_by: &["chat.completions"],
         position: "one provider trouble, on its own paragraph, never ending the stream",
+        version_key: "version",
     },
     Fence {
         name: MEDIA,
@@ -79,6 +88,7 @@ pub const FENCES: &[Fence] = &[
         opt_in: true,
         carried_by: &["chat.completions"],
         position: "once, right after the tool fence of the call that made it",
+        version_key: "version",
     },
     Fence {
         name: DELIVERY,
@@ -87,6 +97,16 @@ pub const FENCES: &[Fence] = &[
         opt_in: false,
         carried_by: &["chat.completions"],
         position: "the first paragraph of a steer's own stream, and only there",
+        version_key: "version",
+    },
+    Fence {
+        name: UI,
+        version: UI_VERSION,
+        fallback: true,
+        opt_in: true,
+        carried_by: &["chat.completions"],
+        position: "anywhere in the assistant's content, one component document per fence",
+        version_key: "ui",
     },
 ];
 
