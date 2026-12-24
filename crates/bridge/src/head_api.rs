@@ -2257,6 +2257,21 @@ impl Server {
             .remove(&key);
     }
 
+    /// Whether no completion has written this card and nobody has answered it.
+    fn card_owed(&self, session: &str, req_id: &str) -> bool {
+        let key = (session.to_string(), req_id.to_string());
+        !self
+            .delivered
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&key)
+            && !self
+                .answered
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .contains(&key)
+    }
+
     /// File what the daemon says about its own provider trouble, so the status route can still
     /// answer with it long after the stream that saw it closed. Every event reaches this - the
     /// watch head's and a completion's - and a lift takes the held notice down instead of joining
@@ -8815,12 +8830,24 @@ fn emit_opening(emitter: &mut Emitter<'_>, opening: &[String]) -> bool {
 /// when it opens a line of its own, and the text the turn says after it must not be glued to its
 /// close.
 fn emit_notice(emitter: &mut Emitter<'_>, block: &str) -> bool {
-    let prefix = match emitter.content.as_str() {
+    let prefix = paragraph_break(emitter);
+    emitter.content(&format!("{prefix}{block}\n"))
+}
+
+/// What puts the next block at the start of its own paragraph: a fence glued to the text before
+/// it is not a fence to the client's parser.
+fn paragraph_break(emitter: &Emitter<'_>) -> &'static str {
+    match emitter.content.as_str() {
         s if s.is_empty() || s.ends_with("\n\n") => "",
         s if s.ends_with('\n') => "\n",
         _ => "\n\n",
-    };
-    emitter.content(&format!("{prefix}{block}\n"))
+    }
+}
+
+/// An own card, in its own paragraph after whatever the stream said before it.
+fn emit_card(emitter: &mut Emitter<'_>, card: &PendingCard) -> bool {
+    let prefix = paragraph_break(emitter);
+    emitter.content(&format!("{prefix}{}", card_block(card)))
 }
 
 /// Follow the session's events until the turn ends or raises a card. `wait` says whether the
@@ -8853,6 +8880,21 @@ fn follow_turn(
     let mut files = diffs::TurnFiles::default();
     let mut round_text = 0usize;
     let mut round_reasoning = 0usize;
+    // A follow attaches at the tip: an own card raised between the answer and this attach is in
+    // the snapshot only, and the turn waits on it. The stream ends at it as at a live one.
+    if wait.is_none()
+        && let Some(card) = live
+            .open
+            .iter()
+            .filter_map(|d| card_from_open(d, session_id, &server.seat_names))
+            .find(|c| c.owner.streams_into_chat() && server.card_owed(session_id, &c.req_id))
+    {
+        if !emit_card(emitter, &card) {
+            return FollowEnd::ClientGone;
+        }
+        server.mark_delivered(session_id, &card.req_id);
+        return FollowEnd::Card;
+    }
     loop {
         let until = if spoke {
             deadline
@@ -8917,8 +8959,7 @@ fn follow_turn(
                 if let Some(card) = card_from_event(&event, session_id, &server.seat_names)
                     && card.owner.streams_into_chat()
                 {
-                    let block = card_block(&card);
-                    if !emitter.content(&block) {
+                    if !emit_card(emitter, &card) {
                         return FollowEnd::ClientGone;
                     }
                     // The card is in the chat's message now: the watch must not announce it again.

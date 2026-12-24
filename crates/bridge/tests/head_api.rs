@@ -5045,7 +5045,8 @@ fn a_follow_completion_ends_at_the_next_own_card() {
     assert_eq!(status, 200, "{body}");
     let chunks = sse_chunks(&body);
     let content = streamed_content(&chunks);
-    let card = fence_json(&content, "card").expect("the second own card's fence");
+    let card = fence_json(&content, "card")
+        .unwrap_or_else(|| panic!("the second own card's fence: {body}"));
     assert_eq!(card["kind"], "question", "{card}");
     assert_eq!(
         card["body"], "which toolchain should the artifacts build use?",
@@ -5061,6 +5062,63 @@ fn a_follow_completion_ends_at_the_next_own_card() {
         !content.contains("after-the-second-card"),
         "the follow stream carried on past the card: {body}"
     );
+
+    let (status, _) = answer_card(addr, &model, &second, json!({"choice": 1}));
+    assert_eq!(status, 200);
+    gate.release();
+    wait_until("the turn to end", || !hub.turn_in_flight());
+}
+
+/// R695: an own card raised before the follow completion attached is in its snapshot only, and the
+/// turn waits on it: the follow ends at that card rather than waiting for an event already gone.
+#[test]
+fn a_follow_completion_ends_at_an_own_card_raised_before_it_attached() {
+    let _env = lock_env();
+    let gate = Gate::new();
+    let world = World::start(
+        "fcardpre",
+        vec![
+            ask_tool_call(),
+            Script::HoldAfterFirst {
+                first: "after-the-first-answer".into(),
+                rest: vec![json!({"choices":[{"delta":{},"finish_reason":"stop"}]})],
+                gate: gate.clone(),
+            },
+        ],
+    );
+    // A failed assertion must not leave the turn held: the world's drop waits for it.
+    let held = gate.clone();
+    world.on_drop(move || held.release());
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, first) = chat(addr, &model, "start a question");
+    assert_eq!(status, 200, "{first}");
+    let hub = world.registry.get(&world.session).expect("the hub");
+    let req_id = hub
+        .snapshot()
+        .open_decisions
+        .first()
+        .map(|d| d.req_id.clone())
+        .expect("the first own card");
+    let (status, answered) = answer_card(addr, &model, &req_id, json!({"choice": 1}));
+    assert_eq!(status, 200, "{answered}");
+    assert_eq!(answered["follow"], true, "{answered}");
+
+    let second = format!("q-{}-0002", world.session);
+    hub.publish(own_question(&second, &world.session, &["alpha", "beta"]));
+    let follow = json!({
+        "model": model,
+        "stream": true,
+        "letibot": {"follow": true},
+    })
+    .to_string();
+    let (status, body) = call(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&follow));
+    assert_eq!(status, 200, "{body}");
+    let content = streamed_content(&sse_chunks(&body));
+    let card = fence_json(&content, "card")
+        .unwrap_or_else(|| panic!("the second own card's fence: {body}"));
+    assert_eq!(card["kind"], "question", "{card}");
 
     let (status, _) = answer_card(addr, &model, &second, json!({"choice": 1}));
     assert_eq!(status, 200);
