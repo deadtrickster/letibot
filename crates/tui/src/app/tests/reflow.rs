@@ -281,6 +281,7 @@ impl Feed {
                 edits,
                 origin: None,
                 media: None,
+                blobs: Vec::new(),
                 ran_ms: None,
                 decision: None,
             },

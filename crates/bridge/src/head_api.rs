@@ -10747,6 +10747,7 @@ mod tests {
             token: token.into(),
             created: None,
             owner,
+            scopes: None,
         };
         let dir = std::env::temp_dir().join(format!("term-door-{}", std::process::id()));
         let start = |on: bool| {
