@@ -65,6 +65,9 @@ members = [
     # so a renamed field breaks a compilation rather than a sentence, the way
     # `crates/sessionlog/src/pane.rs` does for the pane.
     "crates/plugin-sdk",
+    # The head-api contract: fence names and versions, route names, the fixture corpus every head
+    # tests against, and the generator for letichat's TypeScript and JSON schema.
+    "crates/wire",
     # **The plugin layers the binary carries** (`docs/plugins-plan.md` §7 step 10): its build
     # script compiles `plugins/builtin/*` for `wasm32-unknown-unknown` into `OUT_DIR`, and the
     # crate is the table a stack reads its `builtin` scope from. Next to the stack because it is
@@ -192,6 +195,7 @@ letibot-code = { path = "crates/code" }
 letibot-plugins = { path = "crates/plugins" }
 letibot-plugins-rano = { path = "crates/plugins-rano" }
 letibot-plugin = { path = "crates/plugin-sdk" }
+letibot-wire = { path = "crates/wire" }
 letibot-builtins = { path = "crates/builtins" }
 # The seat's config layer: `leticode.toml` and the instruction files a leticode reads.
 leticode-config = { path = "crates/leticode-config" }

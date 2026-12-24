@@ -1687,6 +1687,7 @@ dependencies = [
  "letibot-turn",
  "letibot-webfetch",
  "letibot-websearch",
+ "letibot-wire",
  "libc",
  "rano",
  "serde",
@@ -2115,6 +2116,13 @@ dependencies = [
  "serde",
  "serde_json",
  "ureq",
+]
+
+[[package]]
+name = "letibot-wire"
+version = "0.7.2"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

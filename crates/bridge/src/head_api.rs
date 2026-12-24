@@ -205,10 +205,8 @@ pub const SESSION_MODES_TAIL: &str = "modes";
 /// The queue read, `PATH_SESSIONS/<model id>/queue`, and the named take-back one segment
 /// deeper: `PATH_SESSIONS/<model id>/queue/<row id>`.
 pub const SESSION_QUEUE_TAIL: &str = "queue";
-/// The fence a steered delivery is announced in, one line at the top of the completion. A
-/// chat that knows the tag draws where the prompt went; one that does not sees a fenced json
-/// block and ignores it, the same contract the notice fences keep.
-pub const DELIVERY_FENCE: &str = "letibot-delivery";
+/// The fence a steered delivery is announced in, one line at the top of the completion.
+pub use letibot_wire::fence::DELIVERY as DELIVERY_FENCE;
 /// The box's rooms, for a chat (P20): the list, and the one stream that is not a room's own path.
 pub const PATH_ROOMS: &str = "/v1/rooms";
 pub const PATH_ROOMS_EVENTS: &str = "/v1/rooms/events";
@@ -253,13 +251,8 @@ pub const CHILD_PREVIEW_CHARS: usize = 200;
 /// off the queue, so this is a round trip and not a person's pause.
 pub const BOARD_PATIENCE: Duration = Duration::from_secs(10);
 
-/// The L3 version this server speaks, and the oldest client version it still answers - the floor
-/// `docs/protocol/versioning.md` PROPOSED 5 asks for by name, and Q16 takes it named, printed at
-/// startup and answered by `/v1/info`. L3 has never moved, so both numbers are 1 today; they are
-/// two constants because they answer two questions: what this server speaks, and how far back it
-/// will still talk.
-pub const HEAD_API_PROTOCOL: &str = "1";
-pub const HEAD_API_OLDEST_CLIENT: &str = "1";
+/// The L3 version and floor, from the contract crate every head reads.
+pub use letibot_wire::{HEAD_API_OLDEST_CLIENT, HEAD_API_PROTOCOL};
 
 /// `GET /v1/info`: what this box speaks, for a client that has to know before it starts
 /// (`docs/protocol/versioning.md` PROPOSED 1, Q15). Unauthenticated - it names no session.
@@ -1772,27 +1765,15 @@ pub fn describe_card(card: &PendingCard) -> String {
     s
 }
 
-/// The fences a chat client parses instead of guessing at markdown. A plain OpenAI client sees
-/// the markdown fallback after the fence; the LibreChat fork hides the fallback and draws the
-/// structured block.
-pub const CARD_FENCE: &str = "letibot-card";
-pub const TOOL_FENCE: &str = "letibot-tool";
-/// The fence a turn that changed files ends with: every file it changed, once, with its counts.
-pub const FILES_FENCE: &str = "letibot-files";
-/// The fence naming what a call made that is not text - a picture, a model, a clip. It follows the
-/// tool fence of the call it belongs to and carries no byte: `media` is the contract and the route.
-pub const MEDIA_FENCE: &str = "letibot-media";
-/// The `version` of every fence this server writes, kept together so `/v1/info` answers what the
-/// writers emit instead of what somebody remembered (`TOOL_FENCE_VERSION` sits with the tool
-/// fence's own builder). A number moves only when a key changes meaning
-/// (`docs/protocol/versioning.md` PROPOSED 4).
-pub const CARD_FENCE_VERSION: u64 = 1;
-pub const FILES_FENCE_VERSION: u64 = 1;
-pub const NOTICE_FENCE_VERSION: u64 = 1;
-pub const MEDIA_FENCE_VERSION: u64 = 1;
-pub const DELIVERY_FENCE_VERSION: u64 = 1;
-pub const FALLBACK_START: &str = "<!-- letibot:fallback:start -->";
-pub const FALLBACK_END: &str = "<!-- letibot:fallback:end -->";
+/// The fences a chat client parses instead of guessing at markdown, and their versions. Defined
+/// in `letibot-wire`, which letichat's TypeScript is generated from.
+pub use letibot_wire::fence::{
+    CARD as CARD_FENCE, CARD_VERSION as CARD_FENCE_VERSION,
+    DELIVERY_VERSION as DELIVERY_FENCE_VERSION, FALLBACK_END, FALLBACK_START, FILES as FILES_FENCE,
+    FILES_VERSION as FILES_FENCE_VERSION, MEDIA as MEDIA_FENCE,
+    MEDIA_VERSION as MEDIA_FENCE_VERSION, NOTICE_VERSION as NOTICE_FENCE_VERSION,
+    TOOL as TOOL_FENCE,
+};
 
 mod diffs;
 mod media;
@@ -1888,10 +1869,8 @@ pub fn card_block(card: &PendingCard) -> String {
 /// The two halves of a card fence: the JSON a client draws from, and the markdown for one that
 /// does not. Kept apart so a card that settled long ago can carry its answer in both.
 fn card_fence(contract: &Value, fallback: &str) -> String {
-    format!(
-        "```{CARD_FENCE}\n{contract}\n```\n{FALLBACK_START}\n{}\n{FALLBACK_END}\n",
-        fallback.trim_end()
-    )
+    let block = letibot_wire::fence::block(CARD_FENCE, &contract.to_string(), fallback.trim_end());
+    format!("{block}\n")
 }
 
 /// One card LibreChat was told about, under the label(s) and names it was told under: a resolved
@@ -3309,14 +3288,7 @@ fn base_url(stream: &TcpStream, req: &crate::browser::http::Request) -> String {
 /// does not carry. `letibot-tool` is 1 and not 2: the bump was reverted so a deployed chat keeps
 /// parsing it (`TOOL_FENCE_VERSION`).
 fn fence_versions() -> Value {
-    json!({
-        TOOL_FENCE: TOOL_FENCE_VERSION,
-        CARD_FENCE: CARD_FENCE_VERSION,
-        FILES_FENCE: FILES_FENCE_VERSION,
-        notices::NOTICE_FENCE: NOTICE_FENCE_VERSION,
-        MEDIA_FENCE: MEDIA_FENCE_VERSION,
-        DELIVERY_FENCE: DELIVERY_FENCE_VERSION,
-    })
+    letibot_wire::fence_versions()
 }
 
 /// The stable NAMES of the routes this server answers (`docs/protocol/versioning.md` PROPOSED 1):
@@ -3324,52 +3296,7 @@ fn fence_versions() -> Value {
 /// exists today - step 2's authorization endpoints are not routes yet and are not named here. The
 /// two `/.well-known/…` documents are not either: their URIs are fixed by their RFCs, which is the
 /// whole reason `routes` holds names rather than paths.
-const ROUTE_NAMES: &[&str] = &[
-    "info",
-    "chat.completions",
-    "models.list",
-    "cards.list",
-    "cards.answer",
-    "cards.secret",
-    "sessions.list",
-    "sessions.start",
-    "sessions.wake",
-    "sessions.status",
-    "sessions.modes",
-    "sessions.history",
-    "sessions.queue",
-    "sessions.queue.withdraw",
-    "sessions.children",
-    "child.transcript",
-    "sessions.todos",
-    "sessions.verbs",
-    "sessions.verb",
-    "sessions.model",
-    "sessions.mode",
-    "sessions.visibility",
-    "sessions.interrupt",
-    "tool.payload",
-    "media.bytes",
-    "hosts.list",
-    "folders.list",
-    "rooms.list",
-    "rooms.read",
-    "rooms.say",
-    "rooms.events",
-    "seats.list",
-    "seats.todos",
-    "seats.messages",
-    "seats.message",
-    "seats.events",
-    "pair.start",
-    "pair.poll",
-    "pair.cancel",
-    "operator.pair.lookup",
-    "operator.pair.approve",
-    "operator.pair.deny",
-    "operator.links",
-    "operator.revoke",
-];
+use letibot_wire::ROUTE_NAMES;
 
 /// `GET /v1/info` (`docs/protocol/versioning.md` PROPOSED 1 and 5; Q15 and Q16): the protocol
 /// version, the build, the box, the fences, the route names and the floor a client may not be
@@ -4579,7 +4506,7 @@ fn delivery_of(v: &Value) -> Result<PromptDelivery, String> {
 fn delivery_block(turn_id: &str) -> String {
     let body =
         json!({ "version": DELIVERY_FENCE_VERSION, "delivery": "steer", "turn_id": turn_id });
-    format!("```{DELIVERY_FENCE}\n{body}\n```")
+    letibot_wire::fence::bare(DELIVERY_FENCE, &body.to_string())
 }
 
 /// Where `model` points: an exposed session and its socket, or - for one the store holds with
@@ -6326,9 +6253,7 @@ fn consent_answer(
 /// The client listed `fence` in `letibot.fences`: a fence newer than a deployed chat is sent only
 /// to a chat that said it reads it.
 fn reads_fence(body: &Value, fence: &str) -> bool {
-    body.pointer("/letibot/fences")
-        .and_then(Value::as_array)
-        .is_some_and(|fences| fences.iter().any(|f| f.as_str() == Some(fence)))
+    letibot_wire::fence::requested(body, fence)
 }
 
 fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool, body: &[u8]) {
@@ -8318,7 +8243,7 @@ fn args_value(raw: &str) -> (Value, bool) {
 }
 
 /// The tool fence's `version`, kept at 1 so deployed clients keep parsing it.
-pub const TOOL_FENCE_VERSION: u64 = 1;
+pub use letibot_wire::fence::TOOL_VERSION as TOOL_FENCE_VERSION;
 
 /// The JSON contract of one tool call, followed by the blockquote fallback in comment markers.
 ///
@@ -8378,7 +8303,7 @@ pub fn tool_block(
         json["server"] = json!(server);
     }
     let fallback = tool_line(name, target, outcome, payload);
-    format!("```{TOOL_FENCE}\n{json}\n```\n{FALLBACK_START}\n{fallback}\n{FALLBACK_END}")
+    letibot_wire::fence::block(TOOL_FENCE, &json.to_string(), &fallback)
 }
 
 /// The fence for one tool result and the file contracts it drew, from the row's own excerpts.

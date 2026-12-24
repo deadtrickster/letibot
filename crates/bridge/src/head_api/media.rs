@@ -213,12 +213,7 @@ pub fn block(call_id: &str, items: &[Item]) -> String {
         "items": rendered,
     });
     let fallback = items.iter().map(Item::line).collect::<Vec<_>>().join("\n");
-    format!(
-        "```{}\n{json}\n```\n{}\n{fallback}\n{}",
-        super::MEDIA_FENCE,
-        super::FALLBACK_START,
-        super::FALLBACK_END,
-    )
+    letibot_wire::fence::block(super::MEDIA_FENCE, &json.to_string(), &fallback)
 }
 
 /// What a chat that does not read the fence gets: the fallback lines alone, no markers.

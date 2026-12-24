@@ -16,7 +16,7 @@ use letibot_sessionlog::warning::{limit_words, quota_sentence};
 use serde_json::{Value, json};
 
 /// The fence a notice travels in. A client that does not know it still sees a json code block.
-pub const NOTICE_FENCE: &str = "letibot-notice";
+pub use letibot_wire::fence::NOTICE as NOTICE_FENCE;
 
 /// The three registers a chip is drawn in. This is the CHAT's, not the log's:
 /// [`letibot_sessionlog::warning::Class`] says how a row is drawn in the conversation's margin,
@@ -103,7 +103,7 @@ impl Notice {
 
 /// The block one notice is: the fence, the object, the fence, and nothing beside it.
 pub fn notice_block(notice: &Notice, since_ms: u64) -> String {
-    format!("```{NOTICE_FENCE}\n{}\n```", notice.body(since_ms))
+    letibot_wire::fence::bare(NOTICE_FENCE, &notice.body(since_ms).to_string())
 }
 
 /// R719: the completion's own ending when the turn it asked for has not answered by the

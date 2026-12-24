@@ -1,0 +1,12 @@
+[package]
+name = "letibot-wire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# The head-api contract every head reads: the TUI in Rust, letichat in TypeScript, and the Android
+# shell through letichat. No IO and no clock, so it builds for wasm32-unknown-unknown.
+[dependencies]
+serde_json.workspace = true

@@ -284,13 +284,7 @@ const FALLBACK_FILES: usize = 8;
 
 /// The turn's summary as one fence plus the fallback a client that does not parse it reads.
 pub fn files_block(files: &Value) -> String {
-    format!(
-        "```{}\n{files}\n```\n{}\n{}\n{}",
-        super::FILES_FENCE,
-        super::FALLBACK_START,
-        files_line(files),
-        super::FALLBACK_END,
-    )
+    letibot_wire::fence::block(super::FILES_FENCE, &files.to_string(), &files_line(files))
 }
 
 /// The same fact in prose: ``Files changed: `a.rs` (+3 -1), `b.rs` (+0 -12)``.
