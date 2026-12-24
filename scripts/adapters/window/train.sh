@@ -11,8 +11,8 @@ TASKS=${TASKS:-$HOME/letibot-build/adapters-tasks/tasks}
 REPO=${REPO:-$HOME/Projects/letibot/letibot}
 here=$(cd "$(dirname "$0")/.." && pwd)
 case $variant in
-  A) args=(--model "$RUN/serve/bf16" --load-in-4bit --window 32768) ;;
-  B) args=(--model "$RUN/serve/bf16" --window 16384) ;;
+  A) args=(--model "$RUN/serve/bf16" --load-in-4bit --window "${WINDOW:-65536}") ;;
+  B) args=(--model "$RUN/serve/bf16" --window "${WINDOW:-16384}") ;;
   *)
     echo "variant is A or B" >&2
     exit 2
