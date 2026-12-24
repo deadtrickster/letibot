@@ -1877,3 +1877,84 @@ fn a_permission_card_reads_in_russian_at_eighty_columns() {
     }
     crate::i18n::set_active(crate::i18n::Lang::En);
 }
+
+/// The approval card at 80x15 and at 80x40. The grant sentence is explanatory: a short pane drops
+/// it so the content viewport keeps its rows for the evidence, while the ladder's hint row, the
+/// rule preview and the keys that reach them stay.
+#[test]
+fn the_grant_sentence_gives_its_rows_to_the_evidence_on_a_short_pane() {
+    use letibot_sessionlog::event::OptionKind;
+    let card = || {
+        let mut a = app();
+        a.session_id = "s".into();
+        let mut d = decision_with(&[
+            OptionKind::AllowOnce,
+            OptionKind::AllowSession,
+            OptionKind::AllowAlways,
+            OptionKind::RejectOnce,
+            OptionKind::RejectAlways,
+        ]);
+        d.summary = "run `cargo test -p letibot-tui`".into();
+        d.target = "cargo test -p letibot-tui".into();
+        a.open.push(d);
+        a.sync_front();
+        a
+    };
+    let grant = "a session grant lasts until the daemon stops";
+    let durable = "a durable rule is written";
+
+    // 80x40: the pane holds the whole card, so the sentence that says what a grant lasts and where
+    // a durable rule lands is on the glass.
+    let tall = card().screen(80, 40).join("\n");
+    assert!(tall.contains(grant), "{tall}");
+    assert!(tall.contains(durable), "{tall}");
+    assert!(
+        tall.contains("to ~/.config/letibot/permission.json"),
+        "{tall}"
+    );
+
+    // 80x15: the sentence is dropped, and the row it would have taken is the evidence's.
+    let mut a = card();
+    let short = a.screen(80, 15).join("\n");
+    assert!(!short.contains(grant), "{short}");
+    assert!(!short.contains(durable), "{short}");
+    assert!(
+        short.contains("no oracle was consulted"),
+        "the evidence did not get the row back:\n{short}"
+    );
+    // The ladder's hint row stays, and the composer is still the frame's last row.
+    assert!(
+        short.contains(crate::ui::cards::decision::ladder_hint()),
+        "{short}"
+    );
+    assert!(short.trim_end().ends_with('›'), "{short}");
+    // And the hint bar does not repeat the card's own hint row at this height.
+    assert_eq!(
+        short
+            .matches(crate::ui::cards::decision::ladder_hint())
+            .count(),
+        1,
+        "{short}"
+    );
+
+    // The keys still work on the short pane: `3` marks the always-allow, `tab` reaches the rule box,
+    // and the preview - which stays - says what Enter will write.
+    assert_eq!(a.key(Key::Char('3')), None, "a move, not an answer");
+    assert_eq!(a.sel, 2, "the always-allow is marked");
+    assert_eq!(a.key(Key::Tab), None, "tab reaches the box");
+    assert!(a.card_focus && a.card_in_field);
+    typed(&mut a, "mv*");
+    let short = a.screen(80, 15).join("\n");
+    assert!(
+        short.contains("writes the rule `mv*` to permission.json"),
+        "the rule preview stays:\n{short}"
+    );
+    assert!(
+        !short.contains(grant) && !short.contains(durable),
+        "{short}"
+    );
+    assert!(
+        short.contains(crate::i18n::t("card.focus.field.rule")),
+        "the box's own hint row stays:\n{short}"
+    );
+}

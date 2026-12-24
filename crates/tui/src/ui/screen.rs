@@ -9,6 +9,9 @@ use rano::agent::composer::{BoxBottom, BoxTop};
 use rano::agent::screens;
 use rano::style::Role;
 
+/// The smallest pane the session header is drawn on: below it the row is the transcript's.
+pub(crate) const HEADER_MIN_ROWS: usize = 6;
+
 impl App {
     /// One frame: `h` lines of at most `w` columns, and while the view is held the same frame every time. The
     /// hold is a wrapper because the frame is composed once and returned byte for byte, which is what lets a
@@ -230,6 +233,9 @@ impl App {
         // Which card the slot holds, as a click target - set by the arm that drew it,
         // so the record names the card on the screen and not one that is merely open.
         let mut card_target: Option<Target> = None;
+        // Whether the pane is too short to hold the decision card it drew whole: the card has
+        // already dropped its explanatory rows, and the hint bar stops repeating its hint row.
+        let mut card_short = false;
         let (dec, dec_pinned): (Vec<String>, Vec<String>) =
             match (shown_secret, shown_prompt, self.open.first()) {
                 (Some(ask), _, _) => (self.secret_lines(ask, w), Vec::new()),
@@ -262,7 +268,9 @@ impl App {
                 }
                 (None, None, Some(d)) => {
                     card_target = Some(Target::Decision);
-                    self.decision_card(d, w)
+                    let (dec, pinned, short) = self.decision_card(d, w, h);
+                    card_short = short;
+                    (dec, pinned)
                 }
                 // The mode card rides the ask card's slot: a compact card at the bottom with the transcript still
                 // above it. The two are never up at once, since a decision owns the ladder keys, so the card waits
@@ -351,7 +359,7 @@ impl App {
         // because both of them budget the frame and the header is one of its rows: told the terminal is `h`
         // rows when one of them is the header's, the ladder kept one row too many and the frame's tail - the
         // composer - was what the final truncate took.
-        let (header, header_path) = if h >= 6 && !self.session_id.is_empty() {
+        let (header, header_path) = if h >= HEADER_MIN_ROWS && !self.session_id.is_empty() {
             let (row, path) = self.header_row(w);
             (Some(row), path)
         } else {
@@ -488,7 +496,10 @@ impl App {
         } else if self.alarmed() {
             chrome.push(self.status_line(w));
         }
-        if hint {
+        // On a short pane a decision card's own hint row above the composer already says these
+        // words: the bar does not repeat them, and the row goes to the transcript instead.
+        let bar_repeats_the_card = card_short && matches!(card_target, Some(Target::Decision));
+        if hint && !bar_repeats_the_card {
             // The find bar takes the hint bar's row while it is open: one row that always exists,
             // so a bar does not reflow the conversation under it, and it is the row that already
             // talks about keys.

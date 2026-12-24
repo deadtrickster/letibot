@@ -660,8 +660,14 @@ impl App {
     /// The card split in two: `content` is the question and its evidence, a viewport that shrinks
     /// and scrolls; `choices` is the ladder, the reply box and the hints, never trimmed or scrolled,
     /// because they are the answer. The answer half is wholly this head's, so rano's rungs take its
-    /// words.
-    pub(crate) fn decision_card(&self, d: &OpenDecision, w: usize) -> (Vec<String>, Vec<String>) {
+    /// words. The third element says the pane at `h` is too short for the card: its grant sentence
+    /// has been dropped, and `compose_screen` does not draw the hint bar over its own hint row.
+    pub(crate) fn decision_card(
+        &self,
+        d: &OpenDecision,
+        w: usize,
+        h: usize,
+    ) -> (Vec<String>, Vec<String>, bool) {
         let view = self.decision_view(d);
         let (mut content, _) = view.split(w);
         // The question in the attention register while the card has the keys: the header is the
@@ -718,10 +724,13 @@ impl App {
         };
         // What a grant lasts, where the button cannot say it: the label is one line, and the
         // sentence a person needs to weigh the rungs is read in the half that scrolls.
+        let mut grant_at = None;
         if let Some(said) = grant_sentence(d, &self.mode_current()) {
+            let first = content.len();
             for l in super::wrap_hung(&format!("  {said}"), w) {
                 content.push(rano::agent::text::one(l, rano::style::Role::Faint));
             }
+            grant_at = Some(first..content.len());
         }
         // The shadow's verdict on a relayed card: observe-only, so it sits with the facts.
         if let Some(line) = d.shadow.as_deref().filter(|l| !l.trim().is_empty()) {
@@ -803,7 +812,29 @@ impl App {
         // The diff last in the content half, so the facts above it stay on the first screenful.
         let mut content = row_strings(&content, p);
         content.extend(self.card_diff_rows(d, w));
-        (content, row_strings(&choices, p))
+        let pinned = row_strings(&choices, p);
+        // The grant sentence is explanatory: it is drawn only where the pane holds the whole card and
+        // the frame's chrome, and dropped below that so the content viewport keeps its rows for the
+        // evidence. The same short pane stops the hint bar repeating the card's own hint row.
+        let short = !self.pane_holds_card(content.len() + pinned.len(), h);
+        if short && let Some(range) = grant_at {
+            content.drain(range);
+        }
+        (content, pinned, short)
+    }
+
+    /// Whether the pane is tall enough to hold a card of `card_rows` whole with the frame's chrome
+    /// at the ladder's fullest: the header (`HEADER_MIN_ROWS`), the turn's status row, the boxed
+    /// composer and the hint bar, with the row of transcript the ladder keeps left over. This is
+    /// `fit_ladder`'s stopping condition read from the layout code, so a card can give up its
+    /// explanatory rows before the ladder gives up the composer's box for them.
+    fn pane_holds_card(&self, card_rows: usize, h: usize) -> bool {
+        let header =
+            usize::from(h >= crate::ui::screen::HEADER_MIN_ROWS && !self.session_id.is_empty());
+        let boxed_composer = 2 + self.editor.height(self.composer_cols(), h);
+        // The turn's status row and the hint bar.
+        let chrome = 2;
+        card_rows + header + chrome + boxed_composer < h
     }
 
     /// Whether *no oracle was consulted* tells the operator anything: only where this session's
@@ -893,7 +924,8 @@ impl App {
     /// and the tests' entry point rather than the drawing path.
     #[cfg(test)]
     pub(crate) fn decision_lines(&self, d: &OpenDecision, w: usize) -> Vec<String> {
-        let (mut content, choices) = self.decision_card(d, w);
+        // The card whole: no pane to be short of.
+        let (mut content, choices, _) = self.decision_card(d, w, usize::MAX);
         content.extend(choices);
         content
     }
