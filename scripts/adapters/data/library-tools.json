@@ -1,0 +1,304 @@
+{
+ "source": "arangodb1 ~/rag/bin/rag-search.py + library.py TOOLS (read from source 12-24; the MCP at :8532 needs a token, not read)",
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "kb_search",
+    "description": "Search the home knowledge bases (STEM Wikipedia ru/en/de, programming docs, books). Hybrid BM25 + bge-m3 vector search fused by reciprocal rank. Returns chunks with title, section, url/source, base, score and a cite_id. Cite a hit as [cite:<cite_id>] right after the sentence it supports; the reader opens the cited page from it.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "query": {
+       "type": "string",
+       "description": "Natural-language question or keywords, any of ru/en/de."
+      },
+      "bases": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "description": "Restrict to these knowledge bases (see kb_bases). Omit for all."
+      },
+      "lang": {
+       "type": "string",
+       "enum": [
+        "en",
+        "ru",
+        "de"
+       ],
+       "description": "Only chunks in this language."
+      },
+      "k": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 50,
+       "default": 8
+      },
+      "mode": {
+       "type": "string",
+       "enum": [
+        "fused",
+        "bm25",
+        "vector"
+       ],
+       "default": "fused"
+      },
+      "categories": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "description": "science, mathematics, technology, languages, health, philosophy, religion-debate, self-help, behavioural, history-society, fiction, children"
+      },
+      "audience": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "description": "kids, all-ages, adult. 'kids' also matches age marks like '8+'."
+      },
+      "sources": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "description": "Chunk sets to search and fuse, by name (RAG_SOURCE_SETS). With RAG_FUSION_BOOKS on, a query that can reach a book base searches the library and the book chunk set by default; name [\"primary\"] for the old single-set path, or name two or more to fuse any sets. \"shared\" is what was shared to the library from a phone or browser."
+      },
+      "dedupe": {
+       "type": "boolean",
+       "default": true,
+       "description": "With several sources: keep one hit per overlapping page span — the table chunk for tabular content, the pdftotext chunk for code and prose."
+      },
+      "items": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "description": "Only chunks whose 'item' field is one of these (used by the fusion pilot)."
+      }
+     },
+     "required": [
+      "query"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "kb_bases",
+    "description": "List the knowledge bases with chunk counts per language.",
+    "parameters": {
+     "type": "object",
+     "properties": {}
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "kb_books",
+    "description": "List books in the home library (for reading aloud or citing). Filter by category, audience (kids|all-ages|adult), lang, reading_level, or a title/author query.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "category": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "audience": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "lang": {
+       "type": "string",
+       "enum": [
+        "en",
+        "ru",
+        "de"
+       ]
+      },
+      "reading_level": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "query": {
+       "type": "string",
+       "description": "Part of the title or author."
+      },
+      "limit": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 500,
+       "default": 50
+      },
+      "offset": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 0
+      }
+     }
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "kb_toc",
+    "description": "Table of contents of one book: sections with a cursor for kb_read.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "book_id": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "book_id"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "kb_factcheck",
+    "description": "Fact-check one claim against the library. Returns a verdict - SUPPORTED, CONTRADICTED, PARTIAL or NOT COVERED - the reason, and the decisive excerpts with cite ids. Start your answer with the verdict in brackets, e.g. [SUPPORTED], and cite excerpts as [cite:<cite_id>].",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "claim": {
+       "type": "string",
+       "description": "The statement to check, one claim."
+      },
+      "bases": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "lang": {
+       "type": "string",
+       "enum": [
+        "en",
+        "ru",
+        "de"
+       ]
+      },
+      "k": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 10,
+       "default": 6
+      }
+     },
+     "required": [
+      "claim"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "kb_page",
+    "description": "The page a cite_id points to: the page text with the cited passage marked.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "cite": {
+       "type": "string",
+       "description": "A cite_id from kb_search or kb_factcheck."
+      },
+      "q": {
+       "type": "string",
+       "description": "Words to mark on the page as well."
+      }
+     },
+     "required": [
+      "cite"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "kb_share",
+    "description": "Add a web page or PDF by URL to the library. Returns a job; kb_share_status follows it to 'searchable' with the chunk count.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "url": {
+       "type": "string",
+       "description": "A web page or PDF to add to the library."
+      },
+      "title": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "url"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "kb_share_status",
+    "description": "State of a kb_share job.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "job": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "job"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "kb_read",
+    "description": "Read a book aloud passage by passage. Returns whole paragraphs in reading order from `from` (a cursor; omit to start at the beginning) and a `next` cursor; pass `next` back to continue. Stops at the end of a chapter/story unless stop_at_section is false.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "book_id": {
+       "type": "string"
+      },
+      "from": {
+       "type": "string",
+       "description": "Cursor like '3.0' from next, kb_toc or a kb_search hit."
+      },
+      "chars": {
+       "type": "integer",
+       "minimum": 200,
+       "maximum": 12000,
+       "default": 3000
+      },
+      "stop_at_section": {
+       "type": "boolean",
+       "default": true
+      }
+     },
+     "required": [
+      "book_id"
+     ]
+    }
+   }
+  }
+ ]
+}
