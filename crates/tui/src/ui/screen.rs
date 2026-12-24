@@ -953,6 +953,33 @@ fn box_top_label(line: &rano::render::Line, needle: &str) -> Option<(usize, usiz
     label
 }
 
+/// rano's top edge with a word inlaid at the left, where `BoxTop::line` leaves none. The edge is
+/// [`open`][fill][right legend…][`close`] already laid out, so the word takes its cells from the
+/// fill exactly as `box_edge` would have given them: the right legend keeps its column, and the
+/// click target read off the line after this is read in its final place.
+fn left_legend(mut line: rano::render::Line, legend: &str) -> rano::render::Line {
+    if line.spans.len() < 3 {
+        return line;
+    }
+    let fill = line.spans.remove(1);
+    let room = fill.content.chars().count();
+    let taken = 3 + visible_width(legend);
+    if room > taken {
+        // The word in the plain register, as the card's own box label is; the edge around it stays
+        // the line's faint style.
+        line.spans.insert(1, rano::render::Span::raw("─ "));
+        line.spans
+            .insert(2, rano::render::Span::role(legend.to_string(), Role::Plain));
+        line.spans.insert(
+            3,
+            rano::render::Span::raw(format!(" {}", "─".repeat(room - taken))),
+        );
+    } else {
+        line.spans.insert(1, fill);
+    }
+    line
+}
+
 impl App {
     /// Where the waiting words sit in a drawn status line, in the line's own columns. The answer is
     /// cached against the line's text ([`App::waiting_hit`]): an unchanged frame takes the cached
@@ -1009,6 +1036,12 @@ impl App {
             monitors_live: self.monitors.iter().filter(|m| m.live).count(),
         };
         let mut line = top.line(w);
+        // A decision card over the composer has its own framed box (`╭─ reply`), and two framed
+        // inputs stacked read as two places to type (US-119): the composer's edge names itself while
+        // a card is up, as the card's box names itself.
+        if !self.open.is_empty() {
+            line = left_legend(line, "prompt");
+        }
         // The focus marker's other half: Strong while the composer has the keys and an open pane
         // beside it could have them instead. See `App::composer_frame`.
         line.style = rano::render::Style::of(self.composer_frame());

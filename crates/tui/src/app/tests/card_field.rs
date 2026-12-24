@@ -98,6 +98,31 @@ fn a_prompt_typed_under_another_seats_question_is_a_prompt_and_the_card_stays() 
     );
 }
 
+/// US-119: the card's reply box sits right over the composer, and two framed inputs stacked read as
+/// two places to type. While a card is up the frame names both boxes - the card's `reply`, the
+/// composer's `prompt` - and names the composer's only then.
+#[test]
+fn a_card_over_the_composer_names_both_boxes() {
+    let mut a = attached(false);
+    let bare = a.screen(100, 24).join("\n");
+    assert!(
+        !bare.contains("╭─ prompt "),
+        "with no card up the composer's edge is as it was: {bare}"
+    );
+    ask(
+        &mut a,
+        1,
+        testing::asked("q1", "which branch?", &["main", "release"], ""),
+    );
+    let frame = a.screen(100, 24).join("\n");
+    assert_eq!(frame.matches("╭─ reply ").count(), 1, "{frame}");
+    assert_eq!(frame.matches("╭─ prompt ").count(), 1, "{frame}");
+    // The card's box is the upper one: the reply the card takes, then the line the prompt goes to.
+    let reply = frame.find("╭─ reply ").expect("the card's box");
+    let prompt = frame.find("╭─ prompt ").expect("the composer's box");
+    assert!(reply < prompt, "{frame}");
+}
+
 /// A question card has no `Reply…` row any more: the reply in the person's own words is a bordered
 /// box drawn inside the card, under the rows, always - on a permission too, where it carries the
 /// marked rung's words and says which.
