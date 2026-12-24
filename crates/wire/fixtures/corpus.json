@@ -101,42 +101,74 @@
       "name": "a tool call with its one-line fallback",
       "fence": "letibot-tool",
       "body": {
+        "version": 1,
         "id": "call_1",
         "name": "bash",
-        "outcome": "ok",
         "target": "cargo test",
-        "version": 1
+        "outcome": "ok",
+        "summary": "412 passed",
+        "output": "ok",
+        "output_bytes": 2,
+        "output_truncated": false,
+        "args": {
+          "command": "cargo test"
+        },
+        "args_bytes": 26,
+        "args_truncated": false,
+        "label": "Bash"
       },
       "fallback": "> **Bash** `cargo test` - ok",
-      "bytes": "```letibot-tool\n{\"id\":\"call_1\",\"name\":\"bash\",\"outcome\":\"ok\",\"target\":\"cargo test\",\"version\":1}\n```\n<!-- letibot:fallback:start -->\n> **Bash** `cargo test` - ok\n<!-- letibot:fallback:end -->"
+      "bytes": "```letibot-tool\n{\"args\":{\"command\":\"cargo test\"},\"args_bytes\":26,\"args_truncated\":false,\"id\":\"call_1\",\"label\":\"Bash\",\"name\":\"bash\",\"outcome\":\"ok\",\"output\":\"ok\",\"output_bytes\":2,\"output_truncated\":false,\"summary\":\"412 passed\",\"target\":\"cargo test\",\"version\":1}\n```\n<!-- letibot:fallback:start -->\n> **Bash** `cargo test` - ok\n<!-- letibot:fallback:end -->"
     },
     {
       "name": "a card whose fallback has blank lines and a list",
       "fence": "letibot-card",
       "body": {
-        "choices": [
-          "yes",
-          "no"
+        "version": 1,
+        "kind": "question",
+        "title": "A question",
+        "body": "Ship it?",
+        "because": "",
+        "target": "",
+        "options": [
+          {
+            "number": 1,
+            "label": "yes",
+            "option_id": null,
+            "kind": "choice",
+            "disabled": false
+          },
+          {
+            "number": 2,
+            "label": "no",
+            "option_id": null,
+            "kind": "choice",
+            "disabled": false
+          }
         ],
-        "question": "Ship it?",
-        "version": 1
+        "options_note": "",
+        "reply": true,
+        "free_text": true,
+        "settled": false,
+        "note": "",
+        "owner": "session"
       },
       "fallback": "Ship it?\n\n1. yes\n2. no",
-      "bytes": "```letibot-card\n{\"choices\":[\"yes\",\"no\"],\"question\":\"Ship it?\",\"version\":1}\n```\n<!-- letibot:fallback:start -->\nShip it?\n\n1. yes\n2. no\n<!-- letibot:fallback:end -->"
+      "bytes": "```letibot-card\n{\"because\":\"\",\"body\":\"Ship it?\",\"free_text\":true,\"kind\":\"question\",\"note\":\"\",\"options\":[{\"disabled\":false,\"kind\":\"choice\",\"label\":\"yes\",\"number\":1,\"option_id\":null},{\"disabled\":false,\"kind\":\"choice\",\"label\":\"no\",\"number\":2,\"option_id\":null}],\"options_note\":\"\",\"owner\":\"session\",\"reply\":true,\"settled\":false,\"target\":\"\",\"title\":\"A question\",\"version\":1}\n```\n<!-- letibot:fallback:start -->\nShip it?\n\n1. yes\n2. no\n<!-- letibot:fallback:end -->"
     },
     {
       "name": "a turn's files, with backticks in the fallback",
       "fence": "letibot-files",
       "body": {
+        "version": 1,
         "files": [
           {
-            "added": 2,
-            "created": false,
             "path": "src/lib.rs",
-            "removed": 1
+            "added": 2,
+            "removed": 1,
+            "created": false
           }
-        ],
-        "version": 1
+        ]
       },
       "fallback": "Files changed: `src/lib.rs` (+2 -1)",
       "bytes": "```letibot-files\n{\"files\":[{\"added\":2,\"created\":false,\"path\":\"src/lib.rs\",\"removed\":1}],\"version\":1}\n```\n<!-- letibot:fallback:start -->\nFiles changed: `src/lib.rs` (+2 -1)\n<!-- letibot:fallback:end -->"
@@ -145,28 +177,31 @@
       "name": "media with a non-ASCII name",
       "fence": "letibot-media",
       "body": {
+        "version": 1,
         "call_id": "call_2",
         "items": [
           {
+            "id": "m-1",
             "kind": "image",
-            "name": "café.png"
+            "mime": "image/png",
+            "name": "café.png",
+            "bytes": 3
           }
-        ],
-        "version": 1
+        ]
       },
-      "fallback": "Made `café.png`",
-      "bytes": "```letibot-media\n{\"call_id\":\"call_2\",\"items\":[{\"kind\":\"image\",\"name\":\"café.png\"}],\"version\":1}\n```\n<!-- letibot:fallback:start -->\nMade `café.png`\n<!-- letibot:fallback:end -->"
+      "fallback": "> media: café.png - image image/png, 3 B",
+      "bytes": "```letibot-media\n{\"call_id\":\"call_2\",\"items\":[{\"bytes\":3,\"id\":\"m-1\",\"kind\":\"image\",\"mime\":\"image/png\",\"name\":\"café.png\"}],\"version\":1}\n```\n<!-- letibot:fallback:start -->\n> media: café.png - image image/png, 3 B\n<!-- letibot:fallback:end -->"
     },
     {
       "name": "a notice has no fallback",
       "fence": "letibot-notice",
       "body": {
-        "code": "provider_stall",
+        "version": 1,
         "level": "warn",
-        "model": "glm/glm-5.4",
-        "since_ms": 12,
+        "code": "provider_stall",
         "text": "glm/glm-5.4 has gone quiet",
-        "version": 1
+        "model": "glm/glm-5.4",
+        "since_ms": 12
       },
       "fallback": null,
       "bytes": "```letibot-notice\n{\"code\":\"provider_stall\",\"level\":\"warn\",\"model\":\"glm/glm-5.4\",\"since_ms\":12,\"text\":\"glm/glm-5.4 has gone quiet\",\"version\":1}\n```"
@@ -175,9 +210,9 @@
       "name": "a steer's delivery has no fallback",
       "fence": "letibot-delivery",
       "body": {
+        "version": 1,
         "delivery": "steer",
-        "turn_id": "t-1",
-        "version": 1
+        "turn_id": "t-1"
       },
       "fallback": null,
       "bytes": "```letibot-delivery\n{\"delivery\":\"steer\",\"turn_id\":\"t-1\",\"version\":1}\n```"

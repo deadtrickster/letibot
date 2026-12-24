@@ -13,6 +13,7 @@ use letibot_sessionlog::activity::Activity;
 use letibot_sessionlog::event::SessionEvent;
 use letibot_sessionlog::view::Warned;
 use letibot_sessionlog::warning::{limit_words, quota_sentence};
+use letibot_wire::contract::{Described, NoticeFollow};
 use serde_json::{Value, json};
 
 /// The fence a notice travels in. A client that does not know it still sees a json code block.
@@ -82,22 +83,20 @@ impl Notice {
     /// The notice as the wire's object. `since_ms` is how long ago the event happened: for a
     /// stream delta the transport lag, for the status route how long it has been unresolved.
     pub fn body(&self, since_ms: u64) -> Value {
-        let mut body = json!({
-            "version": super::NOTICE_FENCE_VERSION,
-            "level": self.level,
-            "code": self.code,
-            "text": self.text,
-            "model": self.model,
-            "since_ms": since_ms,
-        });
-        if let Some(follow) = &self.follow {
-            body["follow"] = json!({
-                "method": follow.method,
-                "path": follow.path,
-                "body": follow.body(),
-            });
+        letibot_wire::contract::Notice {
+            version: super::NOTICE_FENCE_VERSION,
+            level: self.level,
+            code: self.code.clone(),
+            text: self.text.clone(),
+            model: self.model.clone(),
+            since_ms,
+            follow: self.follow.as_ref().map(|f| NoticeFollow {
+                method: f.method,
+                path: f.path,
+                body: f.body(),
+            }),
         }
-        body
+        .to_value()
     }
 }
 

@@ -94,6 +94,9 @@ pub fn check_found(found: &Found) -> Result<(), String> {
             found.name, body["version"], f.version
         ));
     }
+    if let Some(ty) = crate::contract::body_of(&found.name) {
+        crate::contract::check(ty, &body)?;
+    }
     if found.fallback.is_some() != f.fallback {
         return Err(format!(
             "{} fallback present: {}, registry: {}",

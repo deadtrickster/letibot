@@ -1295,6 +1295,27 @@ pub enum CardOwner {
 impl CardOwner {
     /// `owner` (and for a board question who asks) written into `v`: the same keys in a fence, a
     /// list row and a push.
+    /// The owner keys as the card fence's contract carries them: the same keys [`Self::add_to`]
+    /// writes into a list row and a push.
+    fn contract(&self) -> letibot_wire::contract::Owner {
+        let mut o = letibot_wire::contract::Owner::session();
+        match self {
+            CardOwner::Session => {}
+            CardOwner::Board {
+                seat,
+                seat_id,
+                board_row,
+            } => {
+                o.owner = "board".into();
+                o.seat = Some(seat.clone());
+                o.seat_id = Some(seat_id.clone());
+                o.board_row = Some(board_row.clone());
+            }
+            CardOwner::Elsewhere => o.owner = "elsewhere".into(),
+        }
+        o
+    }
+
     fn add_to(&self, v: &mut Value) {
         let Some(o) = v.as_object_mut() else {
             return;
@@ -1785,38 +1806,38 @@ pub fn card_contract(card: &PendingCard) -> serde_json::Value {
         // The same fence shape, with a masked field to type into instead of a ladder. `masked` is
         // always true here: every ask behind a card is a password or a key.
         let kind = value_kind(ask);
-        let mut v = json!({
-            "version": CARD_FENCE_VERSION,
-            "kind": kind,
-            "masked": true,
-            "title": value_title(kind),
-            "body": value_body(ask),
-            "because": "",
-            "target": ask.command.trim(),
-            "options": [],
-            "options_note": "",
-            "reply": false,
-            "free_text": false,
-            "settled": false,
-            "note": "",
-            "deadline_ms": ask.deadline_ms,
-        });
-        card.owner.add_to(&mut v);
-        return v;
+        return Card {
+            version: CARD_FENCE_VERSION,
+            kind: kind.to_string(),
+            masked: true,
+            title: value_title(kind),
+            body: value_body(ask),
+            because: String::new(),
+            target: ask.command.trim().to_string(),
+            options: Vec::new(),
+            options_note: String::new(),
+            reply: false,
+            free_text: false,
+            settled: false,
+            note: String::new(),
+            deadline_ms: Some(ask.deadline_ms),
+            advice: None,
+            owner: card.owner.contract(),
+        }
+        .to_value();
     }
     let question = card.kind == "question";
-    let options: Vec<serde_json::Value> = if question {
+    let options: Vec<WireOption> = if question {
         card.choices
             .iter()
             .enumerate()
-            .map(|(i, choice)| {
-                json!({
-                    "number": i + 1,
-                    "label": choice.trim(),
-                    "option_id": null,
-                    "kind": "choice",
-                    "disabled": false,
-                })
+            .map(|(i, choice)| WireOption {
+                number: i as u64 + 1,
+                label: choice.trim().to_string(),
+                option_id: None,
+                kind: "choice".into(),
+                disabled: false,
+                rule: None,
             })
             .collect()
     } else {
@@ -1826,39 +1847,40 @@ pub fn card_contract(card: &PendingCard) -> serde_json::Value {
             .enumerate()
             .map(|(i, o)| {
                 let always = is_allow_always(o);
-                let mut opt = json!({
-                    "number": i + 1,
-                    "label": o.label.trim(),
-                    "option_id": o.option_id,
-                    "kind": o.kind,
-                    "disabled": always && !own,
-                });
-                if always
-                    && own
-                    && let Some(rule) = default_rule(&o.label)
-                {
-                    opt["rule"] = json!(rule);
+                WireOption {
+                    number: i as u64 + 1,
+                    label: o.label.trim().to_string(),
+                    option_id: Some(o.option_id.clone()),
+                    kind: o.kind.clone(),
+                    disabled: always && !own,
+                    rule: if always && own {
+                        default_rule(&o.label)
+                    } else {
+                        None
+                    },
                 }
-                opt
             })
             .collect()
     };
-    let mut v = json!({
-        "version": CARD_FENCE_VERSION,
-        "kind": card.kind,
-        "title": card_title(&card.owner, question),
-        "body": card.summary.trim(),
-        "because": card.because.trim(),
-        "target": card.target.trim(),
-        "options": options,
-        "options_note": card.options_note.trim(),
-        "reply": question,
-        "free_text": question,
-        "settled": false,
-        "note": "",
-    });
-    card.owner.add_to(&mut v);
-    v
+    Card {
+        version: CARD_FENCE_VERSION,
+        kind: card.kind.clone(),
+        masked: false,
+        title: card_title(&card.owner, question),
+        body: card.summary.trim().to_string(),
+        because: card.because.trim().to_string(),
+        target: card.target.trim().to_string(),
+        options,
+        options_note: card.options_note.trim().to_string(),
+        reply: question,
+        free_text: question,
+        settled: false,
+        note: String::new(),
+        deadline_ms: None,
+        advice: None,
+        owner: card.owner.contract(),
+    }
+    .to_value()
 }
 
 /// A card as one fenced JSON block, followed by the markdown fallback in comment markers.
@@ -3297,6 +3319,7 @@ fn fence_versions() -> Value {
 /// two `/.well-known/…` documents are not either: their URIs are fixed by their RFCs, which is the
 /// whole reason `routes` holds names rather than paths.
 use letibot_wire::ROUTE_NAMES;
+use letibot_wire::contract::{Card, CardOption as WireOption, Described};
 
 /// `GET /v1/info` (`docs/protocol/versioning.md` PROPOSED 1 and 5; Q15 and Q16): the protocol
 /// version, the build, the box, the fences, the route names and the floor a client may not be
@@ -4504,8 +4527,12 @@ fn delivery_of(v: &Value) -> Result<PromptDelivery, String> {
 /// went, and the turn id names the turn it joined. A client that does not know the tag sees
 /// a fenced json block and ignores it, as it ignores the notice fences.
 fn delivery_block(turn_id: &str) -> String {
-    let body =
-        json!({ "version": DELIVERY_FENCE_VERSION, "delivery": "steer", "turn_id": turn_id });
+    let body = letibot_wire::contract::Delivery {
+        version: DELIVERY_FENCE_VERSION,
+        delivery: "steer",
+        turn_id: turn_id.to_string(),
+    }
+    .to_value();
     letibot_wire::fence::bare(DELIVERY_FENCE, &body.to_string())
 }
 
@@ -8267,41 +8294,34 @@ pub fn tool_block(
     // `full_bytes` is what the daemon measured. Without its finish event this head has only the
     // row, and the row is all there is.
     let output_bytes = facts.full_bytes.unwrap_or(payload.len() as u64);
-    let mut json = json!({
-        // Still version 1 on the wire: a deployed chat drops a fence whose version it does not
-        // know, and every key added since is one an older parser ignores.
-        "version": TOOL_FENCE_VERSION,
-        "id": call_id,
-        "name": name,
-        "target": target.trim(),
-        "outcome": outcome_word(outcome),
-        "summary": tool_summary(payload),
-        "output": output,
-        "output_bytes": output_bytes,
-        // The chat is not seeing the whole output: either the bound cut it here, or the row itself
-        // is the seam of a result that went to the spill store.
-        "output_truncated": preview_cut || output_bytes > payload.len() as u64,
-        "args": args,
-        "args_bytes": facts.args.len() as u64,
-        "args_truncated": args_cut,
-    });
-    if !edits.is_empty() {
-        json["edits"] = Value::Array(edits.to_vec());
-    }
-    if let Some(hash) = facts.spill.as_deref().filter(|h| !h.is_empty()) {
-        json["spill"] = json!(hash);
-    }
     // The words a person reads, beside the id they stand for. `name` stays raw and first: the fork's
     // parser reads it as the tool's identity and matches the fallback blockquote on it, so a label
     // put there would break both. `server` is its own field because the label names the tool, not
     // where it was mounted from - the chat's "in {{server}}" subtitle is the same fact.
     use letibot_transcript::tool_labels::{mcp_parts, tool_label};
-    if let Some(label) = tool_label(name) {
-        json["label"] = json!(label);
+    let json = letibot_wire::contract::Tool {
+        // Still version 1 on the wire: a deployed chat drops a fence whose version it does not
+        // know, and every key added since is one an older parser ignores.
+        version: TOOL_FENCE_VERSION,
+        id: call_id.to_string(),
+        name: name.to_string(),
+        target: target.trim().to_string(),
+        outcome: outcome_word(outcome),
+        summary: tool_summary(payload),
+        output,
+        output_bytes,
+        // The chat is not seeing the whole output: either the bound cut it here, or the row itself
+        // is the seam of a result that went to the spill store.
+        output_truncated: preview_cut || output_bytes > payload.len() as u64,
+        args,
+        args_bytes: facts.args.len() as u64,
+        args_truncated: args_cut,
+        edits: edits.to_vec(),
+        spill: facts.spill.clone().filter(|h| !h.is_empty()),
+        label: tool_label(name),
+        server: mcp_parts(name).map(|(server, _)| server.to_string()),
     }
-    if let Some((server, _)) = mcp_parts(name) {
-        json["server"] = json!(server);
-    }
+    .to_value();
     let fallback = tool_line(name, target, outcome, payload);
     letibot_wire::fence::block(TOOL_FENCE, &json.to_string(), &fallback)
 }

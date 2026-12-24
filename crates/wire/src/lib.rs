@@ -2,6 +2,7 @@
 //! and the stable route names `/v1/info` answers. The bridge writes from these constants, and
 //! letichat's TypeScript is generated from them, so the two cannot name different versions.
 
+pub mod contract;
 pub mod corpus;
 pub mod fence;
 pub mod generate;

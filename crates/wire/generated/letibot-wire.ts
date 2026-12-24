@@ -24,6 +24,134 @@ export type RouteName = (typeof ROUTE_NAMES)[number];
 export const PUSHES = ["notify"] as const;
 export type PushName = (typeof PUSHES)[number];
 
+export type Advice = {
+  consulted: boolean;
+  would: "admit" | "refuse" | "ask" | "unavailable";
+  by: string;
+  basis: string;
+  cites: string[];
+  unsure: string | null;
+  latency_ms: number;
+};
+export type CardOption = {
+  number: number;
+  label: string;
+  option_id: string | null;
+  kind: string;
+  disabled: boolean;
+  rule?: string;
+};
+/** The body of a `letibot-card` fence. */
+export type CardFence = {
+  version: number;
+  kind: string;
+  masked?: boolean;
+  title: string;
+  body: string;
+  because: string;
+  target: string;
+  options: CardOption[];
+  options_note: string;
+  reply: boolean;
+  free_text: boolean;
+  settled: boolean;
+  note: string;
+  deadline_ms?: number;
+  advice?: Advice;
+  owner: "session" | "board" | "elsewhere";
+  seat?: string;
+  seat_id?: string;
+  board_row?: string;
+};
+export type DiffLine = {
+  op: "context" | "add" | "del";
+  old: number | null;
+  new: number | null;
+  text: string;
+};
+export type Hunk = {
+  old_start: number;
+  old_lines: number;
+  new_start: number;
+  new_lines: number;
+  lines: DiffLine[];
+};
+export type FileDiff = {
+  path: string;
+  created: boolean;
+  added: number;
+  removed: number;
+  truncated: boolean;
+  hunks: Hunk[];
+  note?: string;
+};
+/** The body of a `letibot-tool` fence. */
+export type ToolFence = {
+  version: number;
+  id: string;
+  name: string;
+  target: string;
+  outcome: "ok" | "abstained" | "failed" | "denied" | "timeout" | "not run" | "backgrounded";
+  summary: string;
+  output: string;
+  output_bytes: number;
+  output_truncated: boolean;
+  args: unknown;
+  args_bytes: number;
+  args_truncated: boolean;
+  edits?: FileDiff[];
+  spill?: string;
+  label?: string;
+  server?: string;
+};
+export type FileChange = {
+  path: string;
+  added: number;
+  removed: number;
+  created: boolean;
+};
+/** The body of a `letibot-files` fence. */
+export type FilesFence = {
+  version: number;
+  files: FileChange[];
+};
+export type MediaItem = {
+  id: string;
+  kind: "image" | "model" | "video" | "file";
+  mime: string;
+  name: string;
+  bytes?: number;
+  width?: number;
+  height?: number;
+};
+/** The body of a `letibot-media` fence. */
+export type MediaFence = {
+  version: number;
+  call_id: string;
+  items: MediaItem[];
+};
+export type NoticeFollow = {
+  method: string;
+  path: string;
+  body: unknown;
+};
+/** The body of a `letibot-notice` fence. */
+export type NoticeFence = {
+  version: number;
+  level: "warn" | "info" | "error";
+  code: string;
+  text: string;
+  model: string;
+  since_ms: number;
+  follow?: NoticeFollow;
+};
+/** The body of a `letibot-delivery` fence. */
+export type DeliveryFence = {
+  version: number;
+  delivery: "steer";
+  turn_id: string;
+};
+
 /** A golden head-api answer and the fences a reader must find in it, in order. */
 export type CorpusGolden = { file: string; fences: FenceName[] };
 /** One fence as written: a writer must produce `bytes`, a reader must get the rest back. */

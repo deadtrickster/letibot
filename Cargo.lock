@@ -2122,6 +2122,7 @@ dependencies = [
 name = "letibot-wire"
 version = "0.7.2"
 dependencies = [
+ "serde",
  "serde_json",
 ]
 

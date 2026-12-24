@@ -4,6 +4,7 @@
 
 use serde_json::{Value, json};
 
+use crate::contract::{Entry, TYPES, Ty};
 use crate::fence::{self, FENCES};
 use crate::{HEAD_API_OLDEST_CLIENT, HEAD_API_PROTOCOL, PUSHES, ROUTE_NAMES};
 
@@ -67,6 +68,8 @@ pub fn typescript() -> String {
         list(PUSHES)
     ));
     out.push_str("export type PushName = (typeof PUSHES)[number];\n\n");
+    out.push_str(&type_decls());
+    out.push('\n');
     out.push_str(
         "/** A golden head-api answer and the fences a reader must find in it, in order. */\n\
          export type CorpusGolden = { file: string; fences: FenceName[] };\n\
@@ -92,14 +95,23 @@ pub fn typescript() -> String {
 pub fn schema() -> Value {
     let fence_names: Vec<&str> = FENCES.iter().map(|f| f.name).collect();
     let mut defs = serde_json::Map::new();
+    for e in TYPES {
+        defs.insert(e.name.to_string(), type_schema(e));
+    }
     for f in FENCES {
+        let body = TYPES
+            .iter()
+            .find(|e| e.fence == Some(f.name))
+            .map(|e| e.name)
+            .expect("every fence has a body type");
         defs.insert(
             f.name.to_string(),
             json!({
                 "description": f.position,
-                "type": "object",
-                "required": ["version"],
-                "properties": {"version": {"const": f.version}},
+                "allOf": [
+                    {"$ref": format!("#/$defs/{body}")},
+                    {"properties": {"version": {"const": f.version}}},
+                ],
             }),
         );
     }
@@ -180,6 +192,72 @@ pub fn canonical(v: &Value) -> Value {
     }
 }
 
+fn ty_schema(ty: Ty) -> Value {
+    match ty {
+        Ty::Str => json!({"type": "string"}),
+        Ty::Int => json!({"type": "integer", "minimum": 0}),
+        Ty::Bool => json!({"type": "boolean"}),
+        Ty::StrList => json!({"type": "array", "items": {"type": "string"}}),
+        Ty::Any => json!({}),
+        Ty::OneOf(words) => json!({"enum": words}),
+        Ty::Obj(n) => json!({"$ref": format!("#/$defs/{n}")}),
+        Ty::List(n) => json!({"type": "array", "items": {"$ref": format!("#/$defs/{n}")}}),
+    }
+}
+
+/// A body's schema. Unknown keys are allowed: a newer server adds keys an older reader ignores.
+fn type_schema(e: &Entry) -> Value {
+    let mut props = serde_json::Map::new();
+    for fld in e.fields {
+        let mut s = ty_schema(fld.ty);
+        if fld.nullable {
+            s = json!({"anyOf": [s, {"type": "null"}]});
+        }
+        props.insert(fld.name.to_string(), s);
+    }
+    let required: Vec<&str> = e
+        .fields
+        .iter()
+        .filter(|f| !f.optional)
+        .map(|f| f.name)
+        .collect();
+    json!({"type": "object", "required": required, "properties": props})
+}
+
+fn ty_ts(ty: Ty) -> String {
+    match ty {
+        Ty::Str => "string".into(),
+        Ty::Int => "number".into(),
+        Ty::Bool => "boolean".into(),
+        Ty::StrList => "string[]".into(),
+        Ty::Any => "unknown".into(),
+        Ty::OneOf(words) => words.iter().map(|w| lit(w)).collect::<Vec<_>>().join(" | "),
+        Ty::Obj(n) => n.into(),
+        Ty::List(n) => format!("{n}[]"),
+    }
+}
+
+/// The body types as TypeScript, one `export type` each.
+fn type_decls() -> String {
+    let mut out = String::new();
+    for e in TYPES {
+        if let Some(fence) = e.fence {
+            out.push_str(&format!("/** The body of a `{fence}` fence. */\n"));
+        }
+        out.push_str(&format!("export type {} = {{\n", e.name));
+        for fld in e.fields {
+            let mut ty = ty_ts(fld.ty);
+            if fld.nullable {
+                ty = format!("{ty} | null");
+            }
+            let q = if fld.optional { "?" } else { "" };
+            out.push_str(&format!("  {}{q}: {ty};\n", fld.name));
+        }
+        out.push_str("};\n");
+    }
+    out
+}
+
 /// The schema as written to disk: canonical, pretty, with a trailing newline.
 pub fn schema_text() -> String {
     let mut s = serde_json::to_string_pretty(&canonical(&schema())).expect("a value serialises");
@@ -207,7 +285,7 @@ mod tests {
         let s = schema();
         for f in FENCES {
             assert_eq!(
-                s["$defs"][f.name]["properties"]["version"]["const"],
+                s["$defs"][f.name]["allOf"][1]["properties"]["version"]["const"],
                 f.version
             );
         }

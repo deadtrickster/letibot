@@ -15,8 +15,9 @@
 use std::collections::HashMap;
 
 use letibot_transcript::ToolEditExcerpt;
+use letibot_wire::contract::{Described, DiffLine, FileChange, FileDiff, Files, Hunk};
 use rano::diff::{Op, Row, diff_lines, hunks};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// Lines of unchanged text either side of a change: the `diff -u` convention, and the number the
 /// TUI re-diffs its excerpt with (`crates/tui/src/ui/transcript/call.rs`), so both heads agree on
@@ -90,7 +91,7 @@ fn one_file(e: &ToolEditExcerpt, budget: &mut Budget) -> Value {
     }
 
     let all = hunks(&diff, CONTEXT);
-    let mut hunks_json: Vec<Value> = Vec::new();
+    let mut hunks_json: Vec<Hunk> = Vec::new();
     // A file the tool cut is already a partial diff; a hunk this budget drops is another cut on top.
     let mut truncated = e.truncated;
     if !all.is_empty() {
@@ -116,19 +117,17 @@ fn one_file(e: &ToolEditExcerpt, budget: &mut Budget) -> Value {
         }
     }
 
-    let mut v = json!({
-        "path": e.path,
-        "created": e.created,
-        "added": added,
-        "removed": removed,
-        "truncated": truncated,
-        "hunks": hunks_json,
-    });
-    if !e.note.is_empty() {
+    FileDiff {
+        path: e.path.clone(),
+        created: e.created,
+        added: added as u64,
+        removed: removed as u64,
+        truncated,
+        hunks: hunks_json,
         // The call did not apply: these sides are what it proposed, and the card says so above them.
-        v["note"] = json!(e.note);
+        note: (!e.note.is_empty()).then(|| e.note.clone()),
     }
-    v
+    .to_value()
 }
 
 /// One hunk as a unified-diff section: `@@` numbers and the lines, each with its own line number
@@ -144,8 +143,8 @@ fn hunk_json(
     after: &[&str],
     e: &ToolEditExcerpt,
     chars_left: &mut usize,
-) -> (Value, bool) {
-    let mut lines: Vec<Value> = Vec::with_capacity(rows.len());
+) -> (Hunk, bool) {
+    let mut lines: Vec<DiffLine> = Vec::with_capacity(rows.len());
     let mut cut = false;
     let mut old_lines = 0usize;
     let mut new_lines = 0usize;
@@ -195,18 +194,23 @@ fn hunk_json(
         };
         let (text, line_cut) = fit(raw, chars_left);
         cut |= line_cut;
-        lines.push(json!({"op": op, "old": old, "new": new, "text": text}));
+        lines.push(DiffLine {
+            op,
+            old: old.map(|n| n as u64),
+            new: new.map(|n| n as u64),
+            text,
+        });
     }
     (
-        json!({
+        Hunk {
             // `0` is the `diff -u` spelling of "this side has no lines here": a created file's
             // old side, and nothing else reaches zero.
-            "old_start": old_at.map(|a| e.before_start + a).unwrap_or(0),
-            "old_lines": old_lines,
-            "new_start": new_at.map(|b| e.after_start + b).unwrap_or(0),
-            "new_lines": new_lines,
-            "lines": lines,
-        }),
+            old_start: old_at.map(|a| e.before_start + a).unwrap_or(0) as u64,
+            old_lines: old_lines as u64,
+            new_start: new_at.map(|b| e.after_start + b).unwrap_or(0) as u64,
+            new_lines: new_lines as u64,
+            lines,
+        },
         cut,
     )
 }
@@ -267,15 +271,26 @@ impl TurnFiles {
         if self.order.is_empty() {
             return None;
         }
-        let files: Vec<Value> = self
+        let files: Vec<FileChange> = self
             .order
             .iter()
             .map(|path| {
                 let (added, removed, created) = self.by_path[path];
-                json!({"path": path, "added": added, "removed": removed, "created": created})
+                FileChange {
+                    path: path.clone(),
+                    added,
+                    removed,
+                    created,
+                }
             })
             .collect();
-        Some(json!({"version": super::FILES_FENCE_VERSION, "files": files}))
+        Some(
+            Files {
+                version: super::FILES_FENCE_VERSION,
+                files,
+            }
+            .to_value(),
+        )
     }
 }
 
@@ -319,6 +334,7 @@ fn files_line(files: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     /// An excerpt as the tool writes it: the whole file when it fits, so the line numbers are the
     /// file's own.

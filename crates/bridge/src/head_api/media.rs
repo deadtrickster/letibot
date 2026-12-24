@@ -26,7 +26,8 @@ use std::path::{Path, PathBuf};
 use letibot_sessionlog::view::Snapshot;
 use letibot_transcript::media::Media;
 use letibot_transcript::{ToolOutcome, TranscriptItem};
-use serde_json::{Value, json};
+use letibot_wire::contract::Described;
+use serde_json::Value;
 
 /// The most bytes one media answer carries. A file above it is a 413 naming the cap: a chat that
 /// asks for a rendered feature film gets a sentence, not a connection stalled for an hour.
@@ -61,23 +62,16 @@ pub struct Item {
 }
 
 impl Item {
-    fn json(&self) -> Value {
-        let mut v = json!({
-            "id": self.id,
-            "kind": self.kind,
-            "mime": self.mime,
-            "name": self.name,
-        });
-        if let Some(bytes) = self.bytes {
-            v["bytes"] = json!(bytes);
+    fn contract(&self) -> letibot_wire::contract::MediaItem {
+        letibot_wire::contract::MediaItem {
+            id: self.id.clone(),
+            kind: self.kind,
+            mime: self.mime.clone(),
+            name: self.name.clone(),
+            bytes: self.bytes,
+            width: self.width,
+            height: self.height,
         }
-        if let Some(w) = self.width {
-            v["width"] = json!(w);
-        }
-        if let Some(h) = self.height {
-            v["height"] = json!(h);
-        }
-        v
     }
 
     /// The markdown line a client that parses no fence sees.
@@ -206,12 +200,12 @@ pub fn find(snap: &Snapshot, session: &str, media_id: &str, workspace: &Path) ->
 
 /// The fence: the contract, then the fallback a plain OpenAI client reads. One line per item.
 pub fn block(call_id: &str, items: &[Item]) -> String {
-    let rendered: Vec<Value> = items.iter().map(Item::json).collect();
-    let json = json!({
-        "version": super::MEDIA_FENCE_VERSION,
-        "call_id": call_id,
-        "items": rendered,
-    });
+    let json = letibot_wire::contract::Media {
+        version: super::MEDIA_FENCE_VERSION,
+        call_id: call_id.to_string(),
+        items: items.iter().map(Item::contract).collect(),
+    }
+    .to_value();
     let fallback = items.iter().map(Item::line).collect::<Vec<_>>().join("\n");
     letibot_wire::fence::block(super::MEDIA_FENCE, &json.to_string(), &fallback)
 }

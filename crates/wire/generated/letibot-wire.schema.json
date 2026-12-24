@@ -1,5 +1,561 @@
 {
   "$defs": {
+    "Advice": {
+      "properties": {
+        "basis": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        },
+        "cites": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "consulted": {
+          "type": "boolean"
+        },
+        "latency_ms": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unsure": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "would": {
+          "enum": [
+            "admit",
+            "refuse",
+            "ask",
+            "unavailable"
+          ]
+        }
+      },
+      "required": [
+        "consulted",
+        "would",
+        "by",
+        "basis",
+        "cites",
+        "unsure",
+        "latency_ms"
+      ],
+      "type": "object"
+    },
+    "CardFence": {
+      "properties": {
+        "advice": {
+          "$ref": "#/$defs/Advice"
+        },
+        "because": {
+          "type": "string"
+        },
+        "board_row": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "deadline_ms": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "free_text": {
+          "type": "boolean"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "masked": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/CardOption"
+          },
+          "type": "array"
+        },
+        "options_note": {
+          "type": "string"
+        },
+        "owner": {
+          "enum": [
+            "session",
+            "board",
+            "elsewhere"
+          ]
+        },
+        "reply": {
+          "type": "boolean"
+        },
+        "seat": {
+          "type": "string"
+        },
+        "seat_id": {
+          "type": "string"
+        },
+        "settled": {
+          "type": "boolean"
+        },
+        "target": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "version": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "kind",
+        "title",
+        "body",
+        "because",
+        "target",
+        "options",
+        "options_note",
+        "reply",
+        "free_text",
+        "settled",
+        "note",
+        "owner"
+      ],
+      "type": "object"
+    },
+    "CardOption": {
+      "properties": {
+        "disabled": {
+          "type": "boolean"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "number": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "option_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rule": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "label",
+        "option_id",
+        "kind",
+        "disabled"
+      ],
+      "type": "object"
+    },
+    "DeliveryFence": {
+      "properties": {
+        "delivery": {
+          "enum": [
+            "steer"
+          ]
+        },
+        "turn_id": {
+          "type": "string"
+        },
+        "version": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "delivery",
+        "turn_id"
+      ],
+      "type": "object"
+    },
+    "DiffLine": {
+      "properties": {
+        "new": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "old": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "op": {
+          "enum": [
+            "context",
+            "add",
+            "del"
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "old",
+        "new",
+        "text"
+      ],
+      "type": "object"
+    },
+    "FileChange": {
+      "properties": {
+        "added": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "created": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "removed": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "added",
+        "removed",
+        "created"
+      ],
+      "type": "object"
+    },
+    "FileDiff": {
+      "properties": {
+        "added": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "created": {
+          "type": "boolean"
+        },
+        "hunks": {
+          "items": {
+            "$ref": "#/$defs/Hunk"
+          },
+          "type": "array"
+        },
+        "note": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "removed": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "created",
+        "added",
+        "removed",
+        "truncated",
+        "hunks"
+      ],
+      "type": "object"
+    },
+    "FilesFence": {
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/FileChange"
+          },
+          "type": "array"
+        },
+        "version": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "files"
+      ],
+      "type": "object"
+    },
+    "Hunk": {
+      "properties": {
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/DiffLine"
+          },
+          "type": "array"
+        },
+        "new_lines": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "new_start": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "old_lines": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "old_start": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "old_start",
+        "old_lines",
+        "new_start",
+        "new_lines",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "MediaFence": {
+      "properties": {
+        "call_id": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/MediaItem"
+          },
+          "type": "array"
+        },
+        "version": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "call_id",
+        "items"
+      ],
+      "type": "object"
+    },
+    "MediaItem": {
+      "properties": {
+        "bytes": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "height": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "image",
+            "model",
+            "video",
+            "file"
+          ]
+        },
+        "mime": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "width": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "mime",
+        "name"
+      ],
+      "type": "object"
+    },
+    "NoticeFence": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "follow": {
+          "$ref": "#/$defs/NoticeFollow"
+        },
+        "level": {
+          "enum": [
+            "warn",
+            "info",
+            "error"
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "since_ms": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        },
+        "version": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "level",
+        "code",
+        "text",
+        "model",
+        "since_ms"
+      ],
+      "type": "object"
+    },
+    "NoticeFollow": {
+      "properties": {
+        "body": {},
+        "method": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "method",
+        "path",
+        "body"
+      ],
+      "type": "object"
+    },
+    "ToolFence": {
+      "properties": {
+        "args": {},
+        "args_bytes": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "args_truncated": {
+          "type": "boolean"
+        },
+        "edits": {
+          "items": {
+            "$ref": "#/$defs/FileDiff"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "ok",
+            "abstained",
+            "failed",
+            "denied",
+            "timeout",
+            "not run",
+            "backgrounded"
+          ]
+        },
+        "output": {
+          "type": "string"
+        },
+        "output_bytes": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "output_truncated": {
+          "type": "boolean"
+        },
+        "server": {
+          "type": "string"
+        },
+        "spill": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "version": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "id",
+        "name",
+        "target",
+        "outcome",
+        "summary",
+        "output",
+        "output_bytes",
+        "output_truncated",
+        "args",
+        "args_bytes",
+        "args_truncated"
+      ],
+      "type": "object"
+    },
     "corpus": {
       "description": "crates/wire/fixtures/corpus.json",
       "properties": {
@@ -135,76 +691,94 @@
       "type": "object"
     },
     "letibot-card": {
-      "description": "one own card, ending the stream",
-      "properties": {
-        "version": {
-          "const": 1
+      "allOf": [
+        {
+          "$ref": "#/$defs/CardFence"
+        },
+        {
+          "properties": {
+            "version": {
+              "const": 1
+            }
+          }
         }
-      },
-      "required": [
-        "version"
       ],
-      "type": "object"
+      "description": "one own card, ending the stream"
     },
     "letibot-delivery": {
-      "description": "the first paragraph of a steer's own stream, and only there",
-      "properties": {
-        "version": {
-          "const": 1
+      "allOf": [
+        {
+          "$ref": "#/$defs/DeliveryFence"
+        },
+        {
+          "properties": {
+            "version": {
+              "const": 1
+            }
+          }
         }
-      },
-      "required": [
-        "version"
       ],
-      "type": "object"
+      "description": "the first paragraph of a steer's own stream, and only there"
     },
     "letibot-files": {
-      "description": "once, after the turn's last text, only if the turn changed a file",
-      "properties": {
-        "version": {
-          "const": 1
+      "allOf": [
+        {
+          "$ref": "#/$defs/FilesFence"
+        },
+        {
+          "properties": {
+            "version": {
+              "const": 1
+            }
+          }
         }
-      },
-      "required": [
-        "version"
       ],
-      "type": "object"
+      "description": "once, after the turn's last text, only if the turn changed a file"
     },
     "letibot-media": {
-      "description": "once, right after the tool fence of the call that made it",
-      "properties": {
-        "version": {
-          "const": 1
+      "allOf": [
+        {
+          "$ref": "#/$defs/MediaFence"
+        },
+        {
+          "properties": {
+            "version": {
+              "const": 1
+            }
+          }
         }
-      },
-      "required": [
-        "version"
       ],
-      "type": "object"
+      "description": "once, right after the tool fence of the call that made it"
     },
     "letibot-notice": {
-      "description": "one provider trouble, on its own paragraph, never ending the stream",
-      "properties": {
-        "version": {
-          "const": 1
+      "allOf": [
+        {
+          "$ref": "#/$defs/NoticeFence"
+        },
+        {
+          "properties": {
+            "version": {
+              "const": 1
+            }
+          }
         }
-      },
-      "required": [
-        "version"
       ],
-      "type": "object"
+      "description": "one provider trouble, on its own paragraph, never ending the stream"
     },
     "letibot-tool": {
-      "description": "once per tool call, in the assistant's content",
-      "properties": {
-        "version": {
-          "const": 1
+      "allOf": [
+        {
+          "$ref": "#/$defs/ToolFence"
+        },
+        {
+          "properties": {
+            "version": {
+              "const": 1
+            }
+          }
         }
-      },
-      "required": [
-        "version"
       ],
-      "type": "object"
+      "description": "once per tool call, in the assistant's content"
     }
   },
   "$id": "https://github.com/deadtrickster/letibot/crates/wire/generated/letibot-wire.schema.json",
