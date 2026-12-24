@@ -1,0 +1,29 @@
+# lab2x1's hosts as of 2026-12-23, keys left out, with the flags the operator's rules need.
+[host.lab2x1]
+hostname = "lab2x1"
+root = "~/letibot-remote"
+
+[host.lubuntu3]
+hostname = "lubuntu3"
+root = "~/letibot-remote"
+flags = ["deploy-only"]
+
+[host.xmg]
+hostname = "192.168.1.55"
+root = "~/letibot-remote"
+rustc_wrapper = "~/.cargo/bin/sccache-rustc"
+sccache_dir = "~/.cache/sccache"
+cargo_home = "~/.cargo"
+stable_paths = true
+flags = ["out"]
+
+[host.lab1x1]
+reserve = 4
+hostname = "lab1x1"
+root = "~/letibot-remote"
+flags = ["build"]
+
+[host.lab1x2]
+hostname = "lab1x2"
+root = "~/letibot-remote"
+flags = ["build"]

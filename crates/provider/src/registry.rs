@@ -75,6 +75,7 @@ const KEYS: &[&str] = &[
     "cache_ttl_s",
     "cached_price_per_mille",
     "keep_warm",
+    "vision",
 ];
 
 /// Sampling keys `fixed` may name: the ones a cloud request carries.
@@ -170,6 +171,9 @@ struct Entry {
     /// `keep_warm = true | false`: whether this box sends the background request that holds the
     /// door's cache open. `None` leaves the door's kind and the arithmetic to decide.
     keep_warm: Option<bool>,
+    /// `vision`: whether this door's model takes images. Read by placement, which has no catalogue
+    /// row for a self-hosted model.
+    vision: Option<bool>,
 }
 
 /// The doors as read once: built-ins first (each changed by its entry, if any), then env doors,
@@ -247,6 +251,7 @@ impl Registry {
                 cache_ttl_s: kv.and_then(stated_cache_ttl_s),
                 cached_price_per_mille: kv.and_then(stated_cached_price_per_mille),
                 keep_warm: kv.and_then(stated_keep_warm),
+                vision: kv.and_then(stated_vision),
             });
         }
         for (name, spec) in env_doors(env) {
@@ -277,6 +282,7 @@ impl Registry {
                 cache_ttl_s: kv.and_then(stated_cache_ttl_s),
                 cached_price_per_mille: kv.and_then(stated_cached_price_per_mille),
                 keep_warm: kv.and_then(stated_keep_warm),
+                vision: kv.and_then(stated_vision),
             });
         }
         for (i, (name, kv)) in sections.iter().enumerate() {
@@ -305,6 +311,7 @@ impl Registry {
                 cache_ttl_s: stated_cache_ttl_s(kv),
                 cached_price_per_mille: stated_cached_price_per_mille(kv),
                 keep_warm: stated_keep_warm(kv),
+                vision: stated_vision(kv),
             });
         }
         // A running daemon says each new sentence once and moves on with the file it can read; a
@@ -507,6 +514,9 @@ impl Registry {
     /// What the entry for `name` states through `f`: the lookup every one of these keys uses - the
     /// entry whose name or alias matches, and only a door that built cleanly.
     fn stated<T>(&self, name: &str, f: impl Fn(&Entry) -> Option<T>) -> Option<T> {
+    /// `vision` as this entry stated it. `None` when the file said nothing; the catalogue answers
+    /// for a metered model.
+    pub fn vision(&self, name: &str) -> Option<bool> {
         let want = name.trim();
         self.entries
             .iter()
@@ -516,6 +526,7 @@ impl Registry {
             })
             .filter(|e| e.door.is_ok())
             .and_then(f)
+            .and_then(|e| e.vision)
     }
 
     /// Every door that can be used, in listing order.
@@ -745,6 +756,14 @@ fn stated_max_concurrent(kv: &BTreeMap<String, String>) -> Option<usize> {
         .filter(|n| *n > 0)
 }
 
+fn stated_vision(kv: &BTreeMap<String, String>) -> Option<bool> {
+    match kv.get("vision").map(|v| v.trim()) {
+        Some("true") => Some(true),
+        Some("false") => Some(false),
+        _ => None,
+    }
+}
+
 /// `mid_system` on this entry, when it said so in a word this build knows. A value it does not
 /// know has already refused the entry ([`build`]), so this is what a usable door carries: `None`
 /// means the file left the answer to the protocol.
@@ -904,6 +923,11 @@ fn build(
                 ));
             }
         }
+    }
+    if let Some(v) = kv.get("vision")
+        && !matches!(v.trim(), "true" | "false")
+    {
+        return Err(at("vision", format!("`{v}` is not `true` or `false`")));
     }
     // `tail_share` is per-mille of the window, and a share the watch cannot honour is refused by
     // name: above 250 is a tail that spends a quarter of the window on one fold, and zero is a

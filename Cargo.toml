@@ -206,6 +206,7 @@ letibot-wire = { path = "crates/wire" }
 letibot-builtins = { path = "crates/builtins" }
 # The seat's config layer: `leticode.toml` and the instruction files a leticode reads.
 leticode-config = { path = "crates/leticode-config" }
+letibot-placement = { path = "crates/placement" }
 letibot-harnessd = { path = "crates/harnessd", default-features = false }
 letibot-opencode = { path = "crates/opencode" }
 letibot-claude = { path = "crates/claude" }

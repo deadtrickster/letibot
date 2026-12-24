@@ -44,6 +44,7 @@ letibot-code.workspace = true
 letibot-flowy.workspace = true
 # The cloud providers (D10 mode 3): the one crate with a TLS stack in it.
 letibot-provider.workspace = true
+letibot-placement.workspace = true
 letibot-websearch.workspace = true
 # The curl fetcher behind `web_fetch` (`--web-fetch`).
 letibot-webfetch.workspace = true

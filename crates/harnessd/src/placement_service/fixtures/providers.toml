@@ -1,0 +1,66 @@
+# lab2x1's doors as of 2026-12-23, keys left out.
+[glm-coding]
+model = "glm-5.4"
+key = "test-not-a-key"
+
+[default]
+provider = "deepseek41"
+model = "deepseek-v4.1-flash"
+
+[fallback]
+models = ["glm-coding/glm-5.4"]
+
+[provider.darwin]
+protocol = "chat-completions"
+url = "http://192.168.1.79:8084/v1/chat/completions"
+model = "darwin"
+hosting = "self"
+window = 262144
+
+[provider.darwin-strata]
+max_concurrent = 2
+protocol = "chat-completions"
+url = "http://192.168.1.79:8084/v1/chat/completions"
+model = "darwin"
+hosting = "self"
+window = 262144
+
+[provider.darwin-fork]
+max_concurrent = 2
+protocol = "chat-completions"
+url = "http://192.168.1.79:8084/v1/chat/completions"
+model = "darwin"
+hosting = "self"
+window = 262144
+
+[provider.darwin-fork-l1]
+max_concurrent = 2
+protocol = "chat-completions"
+url = "http://192.168.1.79:8084/v1/chat/completions"
+model = "darwin"
+hosting = "self"
+window = 262144
+
+[provider.deepseek41]
+max_concurrent = 4
+protocol = "chat-completions"
+url = "http://127.0.0.1:8090/v1/chat/completions"
+model = "deepseek-v4.1-flash"
+hosting = "self"
+window = 524288
+
+[provider.qwen4]
+protocol = "chat-completions"
+url = "http://192.168.1.163:8080/v1/chat/completions"
+model = "qwen4-35b-a3b"
+effort = "budget"
+hosting = "self"
+window = 262144
+
+[provider.mia]
+protocol = "chat-completions"
+url = "http://192.168.1.168:8888/v1/chat/completions"
+model = "DeepSeek-V4.1-Flash-1214"
+hosting = "self"
+window = 500000
+max_concurrent = 3

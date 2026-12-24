@@ -1828,6 +1828,7 @@ dependencies = [
  "letibot-metrics",
  "letibot-opencode",
  "letibot-paths",
+ "letibot-placement",
  "letibot-plugin",
  "letibot-plugins",
  "letibot-plugins-rano",
