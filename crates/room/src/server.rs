@@ -391,6 +391,10 @@ pub struct SeatRow {
     /// handle (`cc@dead`), else the handle its title gives it, else the name it speaks as. A peer
     /// resolves a written name against it and still sends to [`SeatRow::id`].
     pub handle: String,
+    /// The seat's doing line, as its own box words it.
+    pub doing: String,
+    /// The state its own box derived, forwarded for a peer's roster.
+    pub state: crate::seat::SeatState,
 }
 
 /// A principal's chat while it has no connection - see [`Inner::pending`]. `dropped` is what did
@@ -1659,14 +1663,6 @@ impl Server {
     /// connections of one id, and a mesh that carried both would offer a peer one seat twice.
     pub fn seat_rows(&self) -> Vec<SeatRow> {
         let host = self.seat_host();
-        let facts: BTreeMap<String, crate::seat::SeatFacts> = self
-            .inner
-            .seats
-            .lock()
-            .expect("the seats lock")
-            .iter()
-            .map(|(name, (facts, _))| (name.clone(), facts.clone()))
-            .collect();
         let mut rows: BTreeMap<String, SeatRow> = BTreeMap::new();
         // The name each session's own title gives it - what the room takes for it, and so what
         // another box resolves it by. A bridge has no tree member and answers by the name it speaks
@@ -1685,21 +1681,17 @@ impl Server {
             .into_iter()
             .filter(|c| matches!(c.seat, Seat::Session | Seat::External))
         {
-            let working = facts.get(&c.who.session).map(|f| f.working.clone());
+            let view = self.seat_view(&c.who.session, true, now_ms());
             let id = c.seat(&host);
             rows.insert(
                 id.clone(),
                 SeatRow {
                     id,
                     project: c.project.clone(),
-                    branch: working
-                        .as_ref()
-                        .map(|w| w.branch.clone())
-                        .unwrap_or_default(),
-                    task: working
-                        .as_ref()
-                        .map(|w| w.row.trim().to_string())
-                        .unwrap_or_default(),
+                    branch: view.working.branch.clone(),
+                    task: view.working.row.trim().to_string(),
+                    doing: view.doing,
+                    state: view.state,
                     nick: if c.nick.is_empty() {
                         self.inner
                             .nicks
@@ -4462,9 +4454,12 @@ impl Server {
         for row in rows.iter_mut() {
             if matches!(row.kind, Seat::Session | Seat::External) {
                 let view = self.seat_view(&row.id, row.connected, now);
-                row.doing = match view.doing.is_empty() {
-                    true => view.says.clone(),
-                    false => view.doing.clone(),
+                row.doing = match (view.doing.is_empty(), row.kind) {
+                    // A peer seat's doing is only what its box forwarded: when it forwards none,
+                    // the announced task and branch are the fallback, never an unknown sentence.
+                    (true, Seat::External) => String::new(),
+                    (true, _) => view.says.clone(),
+                    (false, _) => view.doing.clone(),
                 };
                 row.seat = Some(view);
             }
@@ -4566,6 +4561,15 @@ impl Server {
             Some((f, at)) => (Some(f.clone()), Some(*at)),
             None => (None, None),
         };
+        // Another box's seat has no daemon facts here: what its own box last announced, with the
+        // facts it forwards, is all this box can draw.
+        if facts.is_none()
+            && let Some(id) = crate::SeatId::parse(session)
+            && id.host() != self.seat_host()
+            && let Some(profile) = self.announced_seats().into_iter().find(|s| s.id == session)
+        {
+            return self.peer_seat_view(&profile, connected, now);
+        }
         use crate::seat::{Pending, PendingKind};
         let mut waits = Vec::new();
         let mut pending = Vec::new();
@@ -4616,6 +4620,67 @@ impl Server {
             .map(|c| c.line(now))
             .collect();
         view
+    }
+
+    /// A seat on another box, as its own box last announced it. An older peer forwards no facts, and
+    /// then `doing` stays empty so the announced task and branch are the fallback rather than an
+    /// unknown sentence. An away box's seats are stopped, whatever they were doing when it left.
+    fn peer_seat_view(
+        &self,
+        profile: &SeatProfile,
+        connected: bool,
+        now: u64,
+    ) -> crate::seat::SeatView {
+        use crate::seat::{SeatState, SeatView, WorkingOn};
+        if !connected {
+            return crate::seat::derive(
+                None,
+                &crate::seat::RoomSide {
+                    connected: false,
+                    ..Default::default()
+                },
+                now,
+            );
+        }
+        let Some(facts) = profile.facts.as_ref() else {
+            return SeatView {
+                state: SeatState::Unknown {
+                    why: "its box forwards no facts".into(),
+                },
+                connected,
+                last_call: None,
+                working: WorkingOn::default(),
+                says: "unknown: its box forwards no facts".into(),
+                doing: String::new(),
+                owns: Vec::new(),
+            };
+        };
+        let state = facts.state.clone().unwrap_or_else(|| SeatState::Unknown {
+            why: "its box forwards no state".into(),
+        });
+        let working = WorkingOn {
+            row: if facts.task.is_empty() {
+                profile.task.clone()
+            } else {
+                facts.task.clone()
+            },
+            branch: if facts.branch.is_empty() {
+                profile.branch.clone()
+            } else {
+                facts.branch.clone()
+            },
+            repo: profile.label.clone(),
+            ..WorkingOn::default()
+        };
+        SeatView {
+            says: state.line(now, None),
+            doing: facts.doing.clone(),
+            state,
+            connected,
+            last_call: None,
+            working,
+            owns: Vec::new(),
+        }
     }
 
     // ===== Ownership =====
@@ -9961,6 +10026,73 @@ mod tests {
             host: "lab2x1".into(),
         });
         assert_eq!(host_room(&server).len(), 2);
+        server.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A seat on another box has no daemon facts here: its box's forwarded facts are what its view
+    /// draws, and an older peer that forwards none leaves doing empty so the announced task and
+    /// branch are the fallback rather than an unknown sentence.
+    #[test]
+    fn a_peer_seats_view_uses_its_forwarded_facts_and_leaves_doing_empty_without_them() {
+        use crate::peer::{Cookie, PeerConfig, PeerFacts, RepoIdentity};
+        use crate::seat::SeatState;
+        let dir = std::env::temp_dir().join(format!(
+            "letibot-room-peer-seat-view-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let server = Server::serve(&dir.join("room.sock"), Room::new()).expect("a socket");
+        server.with_seat_host("lab1");
+        let (peer, events) = Peer::open(
+            PeerConfig::new("lab1", Cookie::of("a word for this lan"))
+                .with_bind(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+                .with_tick(crate::peer::Tick::new(60_000, 4))
+                .without_announce(),
+        )
+        .expect("a peer");
+        server.with_peer(peer, events);
+        let now = now_ms();
+        let old = SeatProfile::new(
+            "lab2/s-b1",
+            &RepoIdentity::named("github.com/o/r@1a2b3c4d"),
+            "main",
+            "provider fixes",
+        );
+        server
+            .inner
+            .chat
+            .lock()
+            .expect("the chat lock")
+            .peer_announced("lab2", std::slice::from_ref(&old), now);
+        let view = server.seat_view("lab2/s-b1", true, now);
+        assert!(
+            view.doing.is_empty(),
+            "no forwarded facts leaves doing empty: {:?}",
+            view.doing
+        );
+        assert!(matches!(view.state, SeatState::Unknown { .. }), "{view:?}");
+
+        let fresh = old.with_facts(PeerFacts {
+            doing: "on \"provider fixes\" · r@main".into(),
+            task: "provider fixes".into(),
+            branch: "main".into(),
+            state: Some(SeatState::InTurn {
+                since_ms: now - 5_000,
+            }),
+        });
+        server
+            .inner
+            .chat
+            .lock()
+            .expect("the chat lock")
+            .peer_announced("lab2", std::slice::from_ref(&fresh), now);
+        let view = server.seat_view("lab2/s-b1", true, now);
+        assert_eq!(view.doing, "on \"provider fixes\" · r@main");
+        assert!(matches!(view.state, SeatState::InTurn { .. }), "{view:?}");
+        assert!(view.says.starts_with("in turn 5s"), "{}", view.says);
+        assert_eq!(view.working.row, "provider fixes");
+        assert_eq!(view.working.branch, "main");
         server.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }

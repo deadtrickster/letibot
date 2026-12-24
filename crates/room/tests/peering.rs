@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use letibot_room::client::Client;
 use letibot_room::peer::{
-    Cookie, CookieError, Peer, PeerConfig, RepoIdentity, SeatProfile, Tick, cookie,
+    Cookie, CookieError, Peer, PeerConfig, PeerFacts, RepoIdentity, SeatProfile, Tick, cookie,
     handshake::{Dialer, nonce},
 };
 use letibot_room::server::Server;
@@ -150,6 +150,12 @@ impl Box {
                 SeatProfile::new(row.id, &identity, &row.branch, &row.task)
                     .with_nick(&row.nick)
                     .with_handle(&row.handle)
+                    .with_facts(PeerFacts {
+                        doing: row.doing,
+                        task: row.task.clone(),
+                        branch: row.branch.clone(),
+                        state: Some(row.state),
+                    })
             })
             .collect();
         self.peer.publish(seats);
@@ -1901,6 +1907,91 @@ fn who_lists_a_remote_session_and_hides_its_bridge_until_all() {
     };
     let all_names: Vec<&str> = all.iter().map(|r| r.name.as_str()).collect();
     assert!(all_names.contains(&"dead@lab2"), "{all_names:?}");
+}
+
+/// A seat's facts cross the peer link with its profile: the far box's roster draws the doing line
+/// and the state the seat's own box derived, not an unknown sentence.
+#[test]
+fn a_seats_facts_cross_the_link_and_show_on_the_far_roster() {
+    let identity = an_identity("9a9a8b8b7c7c");
+    let (a, b) = two_boxes("seat-facts", &identity, &identity, (true, true));
+    let sender = a.seat("s-a1");
+    let far = b.seat("s-b1");
+    let now = letibot_metrics::now_ms();
+    far.call(Request::Seat {
+        facts: letibot_room::seat::SeatFacts {
+            turn_since_ms: Some(now - 5_000),
+            working: letibot_room::seat::WorkingOn {
+                row: "provider fixes".into(),
+                repo: "letibot".into(),
+                branch: "main".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        root: String::new(),
+    });
+    b.announces(&identity);
+    wait_until("the far seat's facts to arrive", || {
+        a.peer
+            .seat("lab2/s-b1")
+            .is_some_and(|s| s.facts.as_ref().is_some_and(|f| !f.doing.is_empty()))
+    });
+    let who = match sender.call(Request::Who { all: true }) {
+        Response::Who { rows, .. } => rows,
+        other => panic!("who: {other:?}"),
+    };
+    let row = who
+        .iter()
+        .find(|r| r.id == "lab2/s-b1")
+        .unwrap_or_else(|| panic!("the far seat is in who: {who:?}"));
+    assert_eq!(row.doing, "on \"provider fixes\" · letibot@main");
+    let view = row.seat.as_ref().expect("a remote seat has a view");
+    assert!(
+        matches!(view.state, letibot_room::SeatState::InTurn { .. }),
+        "{view:?}"
+    );
+    assert!(view.says.starts_with("in turn "), "{}", view.says);
+    assert_eq!(view.doing, row.doing);
+}
+
+/// A peer of the older build forwards no facts: its seat's announced task and branch are what the
+/// roster shows, never an "unknown: its daemon reports no facts" line.
+#[test]
+fn an_older_peers_seat_shows_its_announced_task_and_branch() {
+    let identity = an_identity("1b1b2c2c3d3d");
+    let a = Box::open("old-facts", "lab1", A);
+    a.project_identity(&identity, true);
+    let sender = a.seat("s-a1");
+    let mut far = FakeBox::up(a.peer.addr(), "lab2", &Cookie::of(COOKIE));
+    wait_until("the far box to link", || a.peer.alive("lab2"));
+    far.say(&letibot_room::peer::PeerFrame::Profiles {
+        seats: vec![SeatProfile::new(
+            "lab2/s-b1",
+            &RepoIdentity::named(&identity),
+            "main",
+            "provider fixes",
+        )],
+    });
+    wait_until("the far seat to arrive", || a.peer.holds("lab2/s-b1"));
+    let view = a
+        .server
+        .seat_view("lab2/s-b1", true, letibot_metrics::now_ms());
+    assert!(
+        view.doing.is_empty(),
+        "no forwarded facts leaves doing empty: {:?}",
+        view.doing
+    );
+    let who = match sender.call(Request::Who { all: true }) {
+        Response::Who { rows, .. } => rows,
+        other => panic!("who: {other:?}"),
+    };
+    let row = who
+        .iter()
+        .find(|r| r.id == "lab2/s-b1")
+        .unwrap_or_else(|| panic!("the far seat is in who: {who:?}"));
+    assert_eq!(row.doing, "provider fixes · letibot@main");
+    assert!(!row.doing.contains("unknown"), "{}", row.doing);
 }
 
 /// An unknown `@mention` still posts, and the result names it with the closest roster name. A

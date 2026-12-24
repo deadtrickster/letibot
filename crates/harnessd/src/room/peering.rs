@@ -18,7 +18,7 @@ use std::time::Duration;
 use letibot_room::Server;
 use letibot_room::peer::cookie;
 use letibot_room::peer::{
-    Cookie, Peer, PeerConfig, PeerEvent, ProjectProfile, RepoIdentity, SeatProfile,
+    Cookie, Peer, PeerConfig, PeerEvent, PeerFacts, ProjectProfile, RepoIdentity, SeatProfile,
 };
 use letibot_sessionlog::SessionEvent;
 
@@ -222,6 +222,12 @@ pub fn publish(server: &Server, peer: &Peer) {
             SeatProfile::new(row.id, &identity, &row.branch, &row.task)
                 .with_nick(&row.nick)
                 .with_handle(&row.handle)
+                .with_facts(PeerFacts {
+                    doing: row.doing,
+                    task: row.task.clone(),
+                    branch: row.branch.clone(),
+                    state: Some(row.state),
+                })
         })
         .collect();
     peer.publish_projects(projects);

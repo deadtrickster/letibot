@@ -7,6 +7,8 @@
 
 use std::collections::BTreeSet;
 
+use crate::seat::SeatState;
+
 /// Where a repository is, as two boxes can agree on it: `github.com/deadtrickster/letibot@1a2b3c4d5e6f`.
 ///
 /// A repository with no remote is `local@<root commit>`: two clones of one bare path still match,
@@ -142,6 +144,29 @@ pub struct SeatProfile {
     /// stays the address; empty for a build that did not say.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub handle: String,
+    /// What the seat's own box knows about it, forwarded for a peer's roster. Additive: an older
+    /// peer sends none and a newer one reads its absence, so the protocol number stays 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facts: Option<PeerFacts>,
+}
+
+/// What a seat's own box knows about it, as much as another box's roster draws: the doing line, the
+/// task and branch it is on, and the state it derived. Cheap and safe - never the seat's edits, its
+/// raw daemon facts or the contents of a card.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PeerFacts {
+    /// The seat's doing line, as its own box words it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub doing: String,
+    /// The in-progress row's title.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub task: String,
+    /// The branch the seat is on.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub branch: String,
+    /// The state its own box derived, so a peer draws the same state it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<SeatState>,
 }
 
 impl SeatProfile {
@@ -160,6 +185,7 @@ impl SeatProfile {
             task: task.trim().to_string(),
             nick: String::new(),
             handle: String::new(),
+            facts: None,
         }
     }
 
@@ -174,6 +200,13 @@ impl SeatProfile {
     /// what a person writes, and the room turns it back into the id the way it does a local name.
     pub fn with_handle(mut self, handle: &str) -> SeatProfile {
         self.handle = handle.trim().to_string();
+        self
+    }
+
+    /// The same profile with what its own box knows about the seat: the doing line, its task and
+    /// branch, and the state it derived.
+    pub fn with_facts(mut self, facts: PeerFacts) -> SeatProfile {
+        self.facts = Some(facts);
         self
     }
 

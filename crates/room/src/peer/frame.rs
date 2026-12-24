@@ -320,4 +320,43 @@ mod tests {
         assert!(why.contains("peering protocol"), "{why}");
         assert!(protocol_refusal(0).is_some());
     }
+
+    /// An older peer sends a seat with none of the facts this build forwards: the frame reads, and
+    /// the seat has no facts, because the protocol number stays 1 for exactly this.
+    #[test]
+    fn an_older_peers_profiles_frame_reads_with_no_forwarded_facts() {
+        let line = r#"{"type":"profiles","seats":[{"id":"lab2/s-b1","repo":"github.com/o/r@1a2b3c4d","label":"r","branch":"main","task":"provider fixes"}]}"#;
+        let Some(PeerFrame::Profiles { seats }) = PeerFrame::of(line) else {
+            panic!("an old-shape profiles frame must read: {line}");
+        };
+        assert_eq!(seats.len(), 1);
+        assert_eq!(seats[0].id, "lab2/s-b1");
+        assert!(seats[0].facts.is_none(), "{seats:?}");
+    }
+
+    /// The forwarded facts are an additive field on the seat: they cross in the same frame and read
+    /// back whole.
+    #[test]
+    fn a_profiles_frame_carries_the_forwarded_facts_additively() {
+        use crate::peer::{PeerFacts, RepoIdentity, SeatProfile};
+        use crate::seat::SeatState;
+        let seat = SeatProfile::new(
+            "lab2/s-b1",
+            &RepoIdentity::named("github.com/o/r@1a2b3c4d"),
+            "main",
+            "provider fixes",
+        )
+        .with_facts(PeerFacts {
+            doing: "on \"provider fixes\" · r@main".into(),
+            task: "provider fixes".into(),
+            branch: "main".into(),
+            state: Some(SeatState::InTurn { since_ms: 12 }),
+        });
+        let frame = PeerFrame::Profiles {
+            seats: vec![seat.clone()],
+        };
+        let line = frame.line();
+        assert!(line.contains("\"facts\""), "{line}");
+        assert_eq!(PeerFrame::of(&line), Some(frame));
+    }
 }
