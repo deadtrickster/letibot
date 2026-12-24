@@ -9928,18 +9928,13 @@ mod tests {
     /// The room's facts ride as their own keys, built from the lines the daemon really writes.
     #[test]
     fn a_history_notice_says_what_it_is_and_a_room_message_keeps_its_facts() {
-        let said = |seq: u64, room: &str, author: &str, text: &str| letibot_room::Message {
-            seq,
-            ts: 10,
-            room: room.into(),
-            author: author.into(),
-            kind: letibot_room::Seat::Session,
-            to: None,
-            thread: None,
-            refs: Vec::new(),
-            attachments: Vec::new(),
-            text: text.into(),
-            via: Vec::new(),
+        // Built from its wire JSON: `bridge` names the room's message only as a wire type.
+        let said = |seq: u64, room: &str, author: &str, text: &str| {
+            serde_json::from_value::<letibot_room::Message>(json!({
+                "seq": seq, "ts": 10, "room": room, "author": author, "kind": "session",
+                "text": text,
+            }))
+            .expect("a room message")
         };
         let agent = |text: String| TranscriptItem::User {
             parts: vec![UserPart::Text { text }],
