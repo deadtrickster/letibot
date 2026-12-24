@@ -604,8 +604,7 @@ impl App {
              which is the setting a permission card decides by. `/verbosity` with nothing after it \
              shows every profile and what each one gives you — conversation, read-edits, terse, \
              normal, loud — and `/verbosity NAME` sets one; a switch moved off a profile reads as \
-             `custom …`. It used to sit on the composer's border, which was a row of \
-             attention paid for ever for a fact read once.",
+             `custom …`. On the composer's edge while it hides rows, as `verbosity: NAME`.",
         );
         if !self.wiring.workspace.is_empty() {
             row(

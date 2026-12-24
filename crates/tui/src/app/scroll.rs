@@ -1746,10 +1746,14 @@ impl App {
     }
 
     /// Whether the row is drawn is the set's question, and the name on the status row is the set's name: the
-    /// profile when the set is one, and `custom …` when a switch has moved.
+    /// profile when the set is one, and `custom …` when a switch has moved. Labelled, because the
+    /// bare profile (`read-edits`) sat on the composer's edge in the slot a reader takes for the
+    /// permission mode, and the 12-24 sweep read `read-edits` as a permission bug on an `automode`
+    /// session. The label is the `/status` row's own key, so the chip and the row share one word.
     pub fn rung_state(&self) -> Option<String> {
         let v = self.visibility;
-        (v.hides_the_working() || v.profile().is_none()).then(|| v.as_str())
+        (v.hides_the_working() || v.profile().is_none())
+            .then(|| format!("verbosity: {}", v.as_str()))
     }
 
     /// Does this rung draw this row as a row - the one place the question is asked about a row

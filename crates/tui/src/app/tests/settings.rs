@@ -2155,3 +2155,26 @@ fn the_status_names_the_mode_the_permission_card_reads() {
         "the verbosity row does not say it is not the mode: {status}"
     );
 }
+
+/// The sweep's US-49: the composer's edge carried the bare verbosity profile - `read-edits` - in
+/// the slot a reader takes for the permission mode, on a session that was in `automode`, and the
+/// model ran a shell with no card: the border read as a permission bug. The chip is labelled now,
+/// with the `/status` row's own key, so the two share one word and neither reads as the mode.
+#[test]
+fn the_edges_rung_is_labelled_as_verbosity_and_cannot_read_as_the_mode() {
+    let mut a = app();
+    a.apply(mode_settings("automode", MODES));
+    assert_eq!(a.mode_current(), "automode", "the premise");
+    // The rung the sweep's operator was on; the chip is drawn only while the rung hides rows.
+    a.visibility = Visibility::of(Profile::READ_EDITS);
+    let (edge, _) = a.box_bottom(100, None);
+    assert!(
+        edge.contains("verbosity: "),
+        "the rung sits on the edge unlabelled: {edge}"
+    );
+    let plain = without_control_lines(&edge);
+    assert!(
+        !plain.contains("automode"),
+        "the edge names the mode in the rung's slot, which is the reading the sweep filed: {plain}"
+    );
+}
