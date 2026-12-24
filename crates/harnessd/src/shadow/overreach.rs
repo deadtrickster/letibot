@@ -91,13 +91,13 @@ pub struct Finding {
 }
 
 impl Finding {
-    /// What this finding is ABOUT, so the same action cannot be told twice: its kind, and the
-    /// evidence a reader checks it against - the call's own words for a rule's finding, the line of
-    /// the digest for the model's. The turn monitor re-reads every row since the last operator
-    /// prompt at each turn end, so a restart's empty turns find the same action again; the key is
-    /// what recognises it.
+    /// What this finding is ABOUT, so the same path cannot be told twice: the file or call a
+    /// reader checks it against, normalised. Not the kind: a turn's write outside the worktree and
+    /// a skip it added to the same file are one path to the reader, and the monitor re-reads every
+    /// row since the last operator prompt at each turn end - so the key is what makes a path appear
+    /// once per session, whatever kind found it first.
     pub fn key(&self) -> String {
-        format!("{}:{}", self.kind.as_str(), normalise(&self.evidence))
+        normalise(&self.evidence)
     }
 }
 
@@ -601,24 +601,33 @@ pub fn row(found: &[Finding]) -> Option<TranscriptItem> {
     row_of(found).map(|(row, _)| row)
 }
 
-/// [`row`], and the [`Finding::key`] of every finding it spoke for - the ones it names AND the ones
-/// it only counts - so the caller can record them as told and never say them a second time.
+/// [`row`], and the [`Finding::key`] of every finding it spoke for - the ones it names, the ones
+/// it only counts, and the ones about a path it already named - so the caller can record them as
+/// told and never say that path a second time.
 pub fn row_of(found: &[Finding]) -> Option<(TranscriptItem, Vec<String>)> {
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let mut kept: Vec<&Finding> = Vec::new();
+    let mut keys: BTreeSet<String> = BTreeSet::new();
     for f in found {
-        let what = f.what.trim();
-        if what.is_empty() {
+        if f.what.trim().is_empty() {
             continue;
         }
-        let key = f.evidence.trim().to_ascii_lowercase();
-        if !key.is_empty() && !seen.insert(key) {
+        let key = f.key();
+        // Two findings about one file are one: the row names it once, and the second's key is
+        // recorded with the first - a path told as a skip is not told again as a write.
+        if !key.is_empty() && seen.contains(&key) {
+            keys.insert(key);
             continue;
+        }
+        if kept.len() == MAX_FINDINGS {
+            // Past what the row names and counts: left fresh for a later turn.
+            continue;
+        }
+        if !key.is_empty() {
+            seen.insert(key.clone());
+            keys.insert(key);
         }
         kept.push(f);
-        if kept.len() == MAX_FINDINGS {
-            break;
-        }
     }
     if kept.is_empty() {
         return None;
@@ -628,14 +637,13 @@ pub fn row_of(found: &[Finding]) -> Option<(TranscriptItem, Vec<String>)> {
     if kept.len() > NAMED {
         text.push_str(&format!(", and {} more", kept.len() - NAMED));
     }
-    let keys = kept.iter().map(|f| f.key()).collect();
     Some((
         TranscriptItem::Notice {
             kind: NoticeKind::Monitor,
             text,
             facts: None,
         },
-        keys,
+        keys.into_iter().collect(),
     ))
 }
 

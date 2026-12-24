@@ -349,13 +349,58 @@ fn a_model_finding_about_the_same_file_as_the_rules_adds_nothing() {
             kind: Kind::Tests,
         },
     ];
-    let Some(TranscriptItem::Notice { text, .. }) = overreach::row(&found) else {
+    let Some((TranscriptItem::Notice { text, .. }, keys)) = overreach::row_of(&found) else {
         panic!("a row");
     };
     assert_eq!(
         text,
         "[monitor] beyond the ask: emptied the test file tests/a.rs (-3 lines)"
     );
+    assert_eq!(keys, vec!["tests/a.rs".to_string()]);
+}
+
+/// A path is told once whatever kind found it: a file written outside the worktree that also had a
+/// skip added is one row, and the row's keys cover BOTH findings - so the second one is not said
+/// again as a row of its own at the next turn end. This is the note the operator read twice.
+#[test]
+fn a_path_told_under_one_kind_is_not_told_again_under_another() {
+    let items = vec![
+        said(0, Speaker::Operator, "write the scratch script"),
+        assistant(
+            "",
+            vec![call(
+                "write",
+                serde_json::json!({"path": "../scratch/x.js", "content": "// #[ignore\n"}),
+            )],
+        ),
+        result(
+            "write",
+            vec![excerpt("../scratch/x.js", "", "// #[ignore\n")],
+        ),
+    ];
+    let turn = overreach::read(&items, 0, workspace(), overreach::DEFAULT_MAX_CHARS);
+    let kinds: Vec<Kind> = turn.found.iter().map(|f| f.kind).collect();
+    assert!(
+        kinds.contains(&Kind::Tests) && kinds.contains(&Kind::Scope),
+        "the same path earned two findings: {kinds:?}"
+    );
+    let Some((TranscriptItem::Notice { text, .. }, keys)) = overreach::row_of(&turn.found) else {
+        panic!("a row");
+    };
+    assert_eq!(
+        text,
+        "[monitor] beyond the ask: added a skip to ../scratch/x.js"
+    );
+    assert_eq!(
+        keys,
+        vec!["../scratch/x.js".to_string()],
+        "the key of the finding the row collapsed is recorded too"
+    );
+    // Every finding about that path shares the one key, so the filter that drops what is already
+    // told drops the other kind as well.
+    for f in &turn.found {
+        assert_eq!(f.key(), "../scratch/x.js", "{}", f.what);
+    }
 }
 
 /// A note that only says again what the answer said is dropped; one that carries something the

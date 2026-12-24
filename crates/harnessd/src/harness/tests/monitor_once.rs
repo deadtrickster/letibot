@@ -284,3 +284,98 @@ fn a_different_action_is_told_after_the_first_one() {
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert!(rows[1].contains("tags-old"), "{rows:?}");
 }
+
+/// A turn that wrote a script outside the worktree with a skip in it: one path, two findings -
+/// "added a skip" and "wrote ... outside the worktree". The path is told once, and the empty turn
+/// ends after it say nothing about it again. This is the note the operator read twice: the first
+/// row named the path as a skip, and the next turn end named the same path as a write.
+#[test]
+fn a_path_is_told_once_though_two_findings_name_it() {
+    let id = "s-monitor-outside";
+    let dir = letibot_sessionlog::testing::scratch_root().join(format!(
+        "monitor-outside-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    {
+        let (h, rx) = a_session(&dir, id);
+        drop(h);
+        stage(&dir, id, &the_outside_write());
+        drop(rx);
+    }
+    let (mut h, rang) = a_session(&dir, id);
+    h.submit_turn_end("Wrote the script.");
+    rang.recv_timeout(Duration::from_secs(10))
+        .expect("the verdict rings the wake");
+    assert!(
+        h.wake().expect("the wake runs").is_none(),
+        "a finding is no turn"
+    );
+    let rows = monitor_rows(&h);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].contains("scratch.js"), "{rows:?}");
+
+    // The same rows re-read at the next turn end: the path is already told, so nothing is filed.
+    h.submit_turn_end("");
+    rang.recv_timeout(Duration::from_secs(10))
+        .expect("the second verdict rings the wake");
+    assert!(h.wake().expect("the wake runs").is_none());
+    assert_eq!(
+        monitor_rows(&h),
+        rows,
+        "the same path was told a second time"
+    );
+}
+
+/// The turn that wrote a script outside the worktree, with a skip in it.
+fn the_outside_write() -> Vec<TranscriptItem> {
+    vec![
+        TranscriptItem::User {
+            speaker: letibot_transcript::Speaker::Operator,
+            parts: vec![letibot_transcript::UserPart::Text {
+                text: "write the scratch script".into(),
+            }],
+        },
+        TranscriptItem::Assistant {
+            text: String::new(),
+            tool_calls: vec![ToolCall {
+                id: "call-write".into(),
+                name: "write".into(),
+                arguments: r#"{"path":"/outside/scratch.js","content":"// #[ignore\n"}"#.into(),
+            }],
+            truncated: false,
+        },
+        TranscriptItem::ToolResult {
+            call_id: "call-write".into(),
+            name: "write".into(),
+            outcome: letibot_transcript::ToolOutcome::Ok,
+            payload: "wrote /outside/scratch.js".into(),
+            edits: vec![letibot_transcript::ToolEditExcerpt {
+                path: "/outside/scratch.js".into(),
+                created: true,
+                before_start: 1,
+                after_start: 1,
+                before_lines: 0,
+                after_lines: 1,
+                truncated: false,
+                note: String::new(),
+                before: String::new(),
+                after: "// #[ignore\n".into(),
+            }],
+            origin: None,
+            media: None,
+            ran_ms: None,
+            decision: None,
+            blobs: Vec::new(),
+        },
+        TranscriptItem::Assistant {
+            text: "Wrote the script.".into(),
+            tool_calls: Vec::new(),
+            truncated: false,
+        },
+    ]
+}
