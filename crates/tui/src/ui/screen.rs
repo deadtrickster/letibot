@@ -343,6 +343,28 @@ impl App {
         // chip shares this edge for the same reason.
         let completions = self.completions_legend(w).or_else(|| self.context_legend());
 
+        // The session header, pinned above everything: one row, and both surveyed heads spend their first on
+        // it. It costs a row of transcript and answers which session this is and how big it has grown, which is
+        // the question a reader has after a switch. Decided here, before the ladder and before the backstop,
+        // because both of them budget the frame and the header is one of its rows: told the terminal is `h`
+        // rows when one of them is the header's, the ladder kept one row too many and the frame's tail - the
+        // composer - was what the final truncate took.
+        let (header, header_path) = if h >= 6 && !self.session_id.is_empty() {
+            let (row, path) = self.header_row(w);
+            (Some(row), path)
+        } else {
+            (None, None)
+        };
+        // The rows the chrome may have: the terminal's, less the header's, less the one row the body
+        // always keeps. The ladder and the backstop budget the same frame, and the ladder is told one
+        // row more than the backstop allows because its stop is strict - it breaks when what it has
+        // laid out is SHORTER than the height it is given, leaving that row for the transcript, which
+        // is exactly the row the body keeps. Tell the ladder the terminal's own `h` and it is one row
+        // out everywhere a header is drawn; tell it the backstop's number and it gives up the answer
+        // field to find a row that the body was never going to take.
+        let rows_below_header = h - usize::from(header.is_some());
+        let chrome_rows = rows_below_header.saturating_sub(1).max(1);
+
         let Fit {
             rows,
             hint,
@@ -353,7 +375,7 @@ impl App {
             boxed,
             content_rows,
         } = fit_ladder(&FitInput {
-            h,
+            h: rows_below_header,
             composer: self.editor.height(self.composer_cols(), h),
             card: dec.len(),
             pinned: dec_pinned.len(),
@@ -375,6 +397,16 @@ impl App {
             stopping: stopping.len(),
             alarmed: self.alarmed(),
         });
+
+        // The ladder gives up the box before it gives up the card's content, and for the three asks
+        // whose answer is typed into the composer that is backwards: the box is the only thing on the
+        // frame that says where the keys go, because the field's own text is dots or nothing until it
+        // is typed. Buy the box back with rows of the card, which has a seam to say what it lost.
+        let (boxed, content_rows) = if boxed || !self.is_answer_field() {
+            (boxed, content_rows)
+        } else {
+            (true, content_rows.saturating_sub(2))
+        };
 
         let (input_rows, caret_row, caret_col) = self.composer_rows(w, rows, boxed);
         let mut chrome: Vec<String> = Vec::new();
@@ -466,23 +498,17 @@ impl App {
         let pre_chrome = chrome.len();
         // Backstop. The ladder above cannot always win - `h` can be 2 - and a head
         // that returns more lines than the terminal has scrolls its own composer
-        // off the bottom.
-        if chrome.len() >= h {
-            chrome.drain(..chrome.len() - h.max(1));
+        // off the bottom. The budget is `chrome_rows`, the same one the ladder was given; draining
+        // to the terminal's `h` left the frame `h + 2` long, and the `truncate(h)` at the end then
+        // cut the frame's tail - the composer's bottom edge, its input row, the hint bar - which is
+        // the one thing the composer must never be.
+        if chrome.len() > chrome_rows {
+            chrome.drain(..chrome.len() - chrome_rows);
         }
         // Clicks on the setting card are trusted only when the whole card survived, since a click into a list
         // nobody saw whole would pick a value nobody saw. The arrows work either way.
         let pick_whole = content_rows == dec_full && pre_chrome == chrome.len();
 
-        // The session header, pinned above everything: one row, and both surveyed heads spend their first on
-        // it. It costs a row of transcript and answers which session this is and how big it has grown, which is
-        // the question a reader has after a switch.
-        let (header, header_path) = if h >= 6 && !self.session_id.is_empty() {
-            let (row, path) = self.header_row(w);
-            (Some(row), path)
-        } else {
-            (None, None)
-        };
         let room = h
             .saturating_sub(chrome.len() + usize::from(header.is_some()))
             .max(1);
