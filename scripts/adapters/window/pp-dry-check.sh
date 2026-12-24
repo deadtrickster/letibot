@@ -17,7 +17,7 @@ on() {
   shift
   ssh -i "$key" -o BatchMode=yes "dead@$host" "$@"
 }
-env_="RUN=$RUN C_INCLUDE_PATH=$PYINC NCCL_SOCKET_IFNAME=enp1s0f0np0 GLOO_SOCKET_IFNAME=enp1s0f0np0"
+env_="RUN=$RUN HF_DEACTIVATE_ASYNC_LOAD=1 C_INCLUDE_PATH=$PYINC NCCL_SOCKET_IFNAME=enp1s0f0np0 GLOO_SOCKET_IFNAME=enp1s0f0np0"
 for h in "$S1" "$S2"; do
   on "$h" "cd $RUN && : >logs/mem.log && setsid -f env $env_ code/adapters/window/memguard.sh </dev/null >/dev/null 2>&1"
 done

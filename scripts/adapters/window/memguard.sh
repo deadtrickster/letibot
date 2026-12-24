@@ -17,11 +17,11 @@ while :; do
   if [ "$used" -gt "$LIMIT_MIB" ]; then
     echo "$(date +%s) GUARD $used > $LIMIT_MIB, stopping the run" >>"$log"
     pkill -INT -u "$USER" -f 'trl_letibot[.]py'
-    pkill -INT -u "$USER" -f 'pp_stage[.]py'
+    pkill -INT -u "$USER" -f 'pp_stage[.]py|pp_dry[.]py'
     pkill -u "$USER" -f 'logprob_gap[.]py'
     sleep 15
     if [ "$(used_mib)" -gt "$LIMIT_MIB" ]; then
-      pkill -KILL -u "$USER" -f 'trl_letibot[.]py|pp_stage[.]py'
+      pkill -KILL -u "$USER" -f 'trl_letibot[.]py|pp_stage[.]py|pp_dry[.]py'
       pkill -u "$USER" -f 'vllm serve'
     fi
   fi
