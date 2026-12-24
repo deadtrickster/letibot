@@ -620,7 +620,7 @@ fn info_names_the_version_the_build_the_fences_and_the_routes() {
     // Every fence is version 1: the `letibot-tool` bump to 2 was reverted in `8ebcbd2bf`, so the
     // `2` in the spec's example is not what this box writes.
     let fences = v["fences"].as_object().expect("fences is an object");
-    assert_eq!(fences.len(), 6, "{body}");
+    assert_eq!(fences.len(), 7, "{body}");
     for name in [
         "letibot-tool",
         "letibot-card",
@@ -628,6 +628,7 @@ fn info_names_the_version_the_build_the_fences_and_the_routes() {
         "letibot-notice",
         "letibot-media",
         "letibot-delivery",
+        "letibot-ui",
     ] {
         assert_eq!(fences[name], json!(1), "{name}");
     }

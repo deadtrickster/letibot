@@ -3734,7 +3734,7 @@ mod tests {
     fn the_forty_one_tools_are_listed_with_schemas() {
         let listed = list();
         let tools = listed["tools"].as_array().expect("tools");
-        assert_eq!(tools.len(), 44, "{listed}");
+        assert_eq!(tools.len(), 45, "{listed}");
         let mut named: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
         named.sort_unstable();
         let mut want = names();

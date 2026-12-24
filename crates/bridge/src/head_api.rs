@@ -10871,7 +10871,11 @@ mod tests {
         assert_eq!(fences[notices::NOTICE_FENCE], json!(NOTICE_FENCE_VERSION));
         assert_eq!(fences[MEDIA_FENCE], json!(MEDIA_FENCE_VERSION));
         assert_eq!(fences[DELIVERY_FENCE], json!(DELIVERY_FENCE_VERSION));
-        assert_eq!(fences.as_object().expect("an object").len(), 6);
+        assert_eq!(
+            fences[letibot_wire::fence::UI],
+            json!(letibot_wire::fence::UI_VERSION)
+        );
+        assert_eq!(fences.as_object().expect("an object").len(), 7);
         // The delivery block on the wire is the number the map answers, and every fence this
         // server writes is still version 1.
         assert!(delivery_block("t1").contains(&format!("\"version\":{DELIVERY_FENCE_VERSION}")));
