@@ -4451,13 +4451,20 @@ impl Server {
             }
             by_seat
         };
+        let host = self.seat_host();
         for row in rows.iter_mut() {
             if matches!(row.kind, Seat::Session | Seat::External) {
                 let view = self.seat_view(&row.id, row.connected, now);
                 row.doing = match (view.doing.is_empty(), row.kind) {
-                    // A peer seat's doing is only what its box forwarded: when it forwards none,
-                    // the announced task and branch are the fallback, never an unknown sentence.
-                    (true, Seat::External) => String::new(),
+                    // Another box's seat says what its box forwarded and nothing else: when it
+                    // forwards none, `who_rows` falls back to the announced task and branch, so a
+                    // peer never reads as an unknown sentence. This box's own bridge keeps its
+                    // state line, which is the only thing its reader has.
+                    (true, Seat::External)
+                        if crate::SeatId::parse(&row.id).is_some_and(|s| s.host() != host) =>
+                    {
+                        String::new()
+                    }
                     (true, _) => view.says.clone(),
                     (false, _) => view.doing.clone(),
                 };

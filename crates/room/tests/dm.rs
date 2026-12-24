@@ -429,6 +429,16 @@ fn who_lists_live_seats_only_and_all_adds_the_hidden_ones() {
         "the gatekeeper row: {all_names:?}"
     );
     assert!(all_names.iter().any(|n| n.contains("mac")), "{all_names:?}");
+    // This box's own bridge has no daemon facts, and its state line is what its reader has: an
+    // empty doing, which only another box's seat gets, would drop it from the row.
+    let bridge_row = all
+        .iter()
+        .find(|r| r.name.contains("mac"))
+        .expect("the bridge row");
+    assert!(
+        !bridge_row.doing.is_empty(),
+        "a local bridge keeps its state line: {bridge_row:?}"
+    );
 }
 
 /// A dm thread is between the two people in it. A `say` that names a third stays refused rather
