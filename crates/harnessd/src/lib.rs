@@ -64,6 +64,7 @@ pub mod catalogue_refresh;
 pub mod changelog_scope;
 pub mod child_todos;
 pub mod citations;
+pub mod claude_engine;
 pub mod cli;
 pub mod close_settle;
 pub mod commands;
