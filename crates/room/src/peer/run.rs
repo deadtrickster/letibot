@@ -435,15 +435,25 @@ impl Inner {
         }
         let now = self.now();
         let generation = self.next_generation.fetch_add(1, Ordering::SeqCst);
-        let previous = self.links.lock().expect("the links lock").insert(
-            host.to_string(),
-            Live {
-                generation,
-                preferred,
-                acks,
-                stream: Arc::new(Mutex::new(stream)),
-            },
-        );
+        let previous = {
+            let mut links = self.links.lock().expect("the links lock");
+            // Checked under the lock `stop` takes after setting the flag: a handshake that ends
+            // after the stop must not leave a link a stopped box never closes.
+            if self.stop.load(Ordering::SeqCst) {
+                drop(links);
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+                return None;
+            }
+            links.insert(
+                host.to_string(),
+                Live {
+                    generation,
+                    preferred,
+                    acks,
+                    stream: Arc::new(Mutex::new(stream)),
+                },
+            )
+        };
         // The link this one REPLACES is shut down here, and that is the whole of this box's
         // descriptor budget: a box that reconnects while its old socket is still open (both ends
         // dial at once, and a reconnect is the same race) leaves the old reader blocked on a
@@ -1411,6 +1421,10 @@ fn answer_handshake(
         }
         theirs = frame_proto(&frame).or(theirs);
         let step = state.on(&frame, &inner.cookie);
+        // A stopped box says no `Ready`: the dialer would file a link nobody here keeps.
+        if step.is_up() && inner.stop.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
         if let Some(say) = &step.say {
             write_frame(writer, say)?;
         }

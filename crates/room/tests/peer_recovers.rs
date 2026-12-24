@@ -266,10 +266,27 @@ impl Drop for Machine {
     }
 }
 
+/// The tick a test watches a link in: 60 ms, called away after four misses.
+const TICK_MS: u64 = 60;
+const MISSES: u32 = 4;
+
+/// How long a loaded box may stall before its link is called away: the window `TICK_MS` x `MISSES`
+/// is 240 ms, which a busy test box can miss without the link being down.
+const LOAD_MARGIN_MS: u64 = 2_000;
+
+/// The test's tick with [`LOAD_MARGIN_MS`] added to its window, in whole ticks.
+fn patient_tick() -> Tick {
+    let window = TICK_MS * u64::from(MISSES) + LOAD_MARGIN_MS;
+    Tick::new(
+        TICK_MS,
+        u32::try_from(window.div_ceil(TICK_MS)).unwrap_or(u32::MAX),
+    )
+}
+
 fn config(host: &str, lan: &Arc<Lan>, wire: &Wire) -> PeerConfig {
     PeerConfig::new(host, Cookie::of(COOKIE))
         .with_bind(IpAddr::V4(Ipv4Addr::LOCALHOST))
-        .with_tick(Tick::new(60, 4))
+        .with_tick(Tick::new(TICK_MS, MISSES))
         .with_beacon(cadence(), sockets(Arc::clone(lan), host, wire.clone()))
 }
 
@@ -691,8 +708,17 @@ fn status_shows_the_beacon_error_and_then_ok() {
 #[test]
 fn status_shows_a_box_away_with_its_error_and_then_linked() {
     let lan = Lan::new();
-    let a = open("status-box-a", "lab2x1", &lan, Wire::new("lan"));
-    let b = open("status-box-b", "mac1", &lan, Wire::new("lan"));
+    // The error asserted is the close's: under load a short window could call the box away first.
+    let patient = |tag: &str, host: &str| {
+        let wire = Wire::new("lan");
+        open_with(
+            tag,
+            config(host, &lan, &wire).with_tick(patient_tick()),
+            wire,
+        )
+    };
+    let a = patient("status-box-a", "lab2x1");
+    let b = patient("status-box-b", "mac1");
     wait_until("the first link", || {
         a.peer.alive("mac1") && b.peer.alive("lab2x1")
     });
@@ -722,7 +748,7 @@ fn status_shows_a_box_away_with_its_error_and_then_linked() {
 
     // It comes back on a new port: the row is linked again, with no error and the new address.
     drop(b);
-    let b2 = open("status-box-b2", "mac1", &lan, Wire::new("lan"));
+    let b2 = patient("status-box-b2", "mac1");
     wait_until("the row to be linked again", || {
         let peer = row(&probe);
         peer.up
