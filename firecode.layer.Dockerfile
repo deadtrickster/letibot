@@ -1,60 +1,105 @@
-# letibot's guest layer, as an IMPORTED IMAGE — the shared cache for this project.
+# letibot's guest layer, imported once and shared read-only by every VM of this project and its
+# copies. `firecode.layer` stays the recipe; on a guest with this image each of its lines finds its
+# work done.
 #
-# WHY THIS EXISTS ALONGSIDE `firecode.layer`. That file is the RECIPE: what a fresh guest needs,
-# which firecode applies before a VM is announced up. It is applied per copy, and every
-# daemon-spawned child is a copy with its own path — so its own project, so its own layer. Measured
-# 2026-10-10 by looking at what those layers weigh: 144 M where nothing ran, 1.8 G for a toolchain
-# alone, 2.0 G for a toolchain plus the registry, 2.6 G where the llama build also ran. One layer per
-# SESSION id, every one of them filled from scratch — which is why a reviewer VM paid the whole two
-# minutes again. The operator's words: *"2 minutes is too much if layer was saved."*
+# Built on the base the guest boots (firecode's scripts/base-image.sh makes firecode/rootfs:latest
+# from it), and exported as a delta: the last stage is FROM scratch and holds only what this file
+# adds, so the layer does not carry a second copy of the base.
 #
-# An imported image is the layer firecode shares: its own table says so — *"imported images: docker
-# images added with `firecode layer add`, one per digest"*, read-only and mounted into every VM. So
-# the expensive half is baked here once, on the host's cores, and every copy inherits it.
+#   docker build --network=host -f firecode.layer.Dockerfile -t letibot-layer:3 .
+#   docker build --network=host --build-arg PREFETCH_REGISTRY=1 -f firecode.layer.Dockerfile \
+#       -t letibot-layer:3 .        # also bake the crates.io registry for this Cargo.lock
+#   firecode layer add letibot-layer:3 --project <letibot checkout>
 #
-# THE RECIPE KEEPS ITS GUARDS, which is what makes the pairing work: `firecode.layer` still runs on a
-# fresh copy, and every line of it finds its work already done — the toolchain search finds cargo,
-# the clone's `-d .git` test passes, cmake re-links nothing, `cargo fetch` finds a warm registry. The
-# apply goes from two minutes to seconds and stays correct if this image is ever absent.
+# Rebuild after the base changes: the delta carries the base's dpkg status with its own packages
+# added, and a stale one would hide packages a newer base installed.
 #
-# NOT baked here, deliberately: the crates.io registry. A probe measured a cold `cargo fetch` inside
-# a 5.85 s check, so it is seconds, and baking it would mean shipping this repo's Cargo.lock into a
-# shared cache that other projects also read.
+# The vocabulary shards (~20 MB) are not baked. Tests look for them under $HOME/models, and the
+# host's ~/models is the whole model store, so stage just the shards and mount them read-only:
+#
+#   v=~/.cache/firecode-vocab/models
+#   mkdir -p $v/qwen3.8-flash-next $v/glm-5.3-flash
+#   cp ~/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf $v/qwen3.8-flash-next/
+#   cp ~/models/glm-5.3-flash/GLM-5.3-Flash-UD-Q4_K_XL-00001-of-00006.gguf $v/glm-5.3-flash/
+#   firecode up --add-dir $v                  # read-only, at the same path in the guest
+#   firecode in 'ln -sfn ~/.cache/firecode-vocab/models ~/models'
 
-FROM firecode/rootfs:latest
+ARG PREFETCH_REGISTRY=0
 
+FROM firecode/rootfs:latest AS build
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive
+RUN dpkg-query -W -f '${binary:Package} ${Version}\n' | sort >/tmp/pkgs.before
 
-# ── The dev packages the build scripts need ──────────────────────────────────────────────────────
-# The guest has the RUNTIME libsqlite3.so.0 and no sqlite3.pc and no /usr/include/sqlite3.h. `cc` is
-# NOT named: it is a virtual package on Ubuntu, and asking apt for it killed the layer line that
-# named it (exit 100, two seconds in) — three lines behind it never ran.
-RUN set -eux; apt-get update; apt-get install -y --no-install-recommends libsqlite3-dev pkg-config cmake ninja-build git; rm -rf /var/lib/apt/lists/*
+# Build scripts, the adapters verifier and the tools/tui tests. Most are in the base already and
+# are named so a base without them still yields a working layer. cmake and ninja build llama only.
+RUN apt-get update; \
+    apt-get install -y --no-install-recommends libsqlite3-dev pkg-config gcc libc6-dev git tmux \
+        python3 ripgrep openssh-client cmake ninja-build
 
-# ── The Rust toolchain, system-wide, and reachable by uid 1000 ───────────────────────────────────
-# `RUSTUP_HOME`/`CARGO_HOME` under /usr/local because the guest's work runs as uid 1000 and a
-# toolchain in root's home is invisible to it — and the PROFILE FILE is the load-bearing half: a
-# probe proved a stripped shell cannot run cargo without it even with the toolchain installed.
+# The toolchain rust-toolchain.toml pins, complete, so nothing is fetched on first use. Under
+# /usr/local because the work runs as uid 1000.
+ARG RUST_VERSION=1.100.0
 ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo
-RUN set -eux; curl --proto =https --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --default-toolchain stable; ln -sfn /usr/local/cargo/bin/cargo /usr/local/bin/cargo; ln -sfn /usr/local/cargo/bin/rustc /usr/local/bin/rustc; ln -sfn /usr/local/cargo/bin/rustup /usr/local/bin/rustup; cargo --version; rustc --version
-RUN printf 'export RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo\n' > /etc/profile.d/10-letibot-rust.sh
-# ── Ownership, so the recipe's chown finds nothing to do ─────────────────────────────────────
-#
-# MEASURED: any edit to `firecode.layer` re-runs EVERY one of its RUN lines — the stamp is per FILE —
-# and the recipe's `chown -R 1000:1000 /usr/local/cargo /usr/local/rustup` costs about 24 of the 40
-# seconds such a boot takes, against about 14 on an unchanged layer file. The image should own its own
-# toolchain so that line is a no-op. The crates.io registry is deliberately NOT here: it needs this
-# repo's Cargo.lock, and the recipe's own fetch measured seconds.
-RUN set -eux; chown -R 1000:1000 /usr/local/cargo /usr/local/rustup; ls -ld /usr/local/cargo /usr/local/rustup
+RUN curl --proto =https --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path \
+        --profile minimal --default-toolchain "$RUST_VERSION" \
+        -c clippy -c rustfmt -t wasm32-unknown-unknown; \
+    rm -rf "$RUSTUP_HOME/downloads" "$RUSTUP_HOME/tmp"; \
+    "$CARGO_HOME/bin/cargo" --version | grep -F "cargo $RUST_VERSION "; \
+    "$CARGO_HOME/bin/rustup" target list --installed | grep -Fx wasm32-unknown-unknown; \
+    "$CARGO_HOME/bin/cargo" clippy --version; "$CARGO_HOME/bin/rustfmt" --version
 
-# ── The llama.cpp checkout crates/llama/build.rs insists on ──────────────────────────────────────
-# The FORK, at the absolute path the build reads by default (DEFAULT_LLAMA_DIR), which is why nothing
-# sets LETIBOT_LLAMA_DIR anywhere: the path IS the default. /home/dead/Projects does not exist in the
-# guest, so the mkdir is load-bearing.
-RUN set -eux; mkdir -p /home/dead/Projects; git clone --depth 1 https://github.com/deadtrickster/llama.cpp.git /home/dead/Projects/llama.cpp; test -f /home/dead/Projects/llama.cpp/include/llama.h
+# Wrappers rather than symlinks: a rustup proxy without RUSTUP_HOME looks in ~/.rustup, and
+# `firecode exec` runs commands without a login shell, so the profile file alone is not enough.
+RUN for t in cargo rustc rustdoc rustup rustfmt cargo-fmt cargo-clippy clippy-driver; do \
+        printf '#!/bin/sh\n: "${RUSTUP_HOME:=/usr/local/rustup}" "${CARGO_HOME:=/usr/local/cargo}"\nexport RUSTUP_HOME CARGO_HOME\nexec /usr/local/cargo/bin/%s "$@"\n' "$t" >"/usr/local/bin/$t"; \
+        chmod 0755 "/usr/local/bin/$t"; \
+    done; \
+    printf 'export RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo\n' \
+        >/etc/profile.d/10-letibot-rust.sh
 
-# ── The real library, built here rather than in a guest ──────────────────────────────────────────
-# This is the step that dominates the two minutes in a guest (4 cores, no swap). CPU-only: a guest
-# has no GPU to pass through, and a reviewer checks that a branch COMPILES AND PASSES. Tests,
-# examples and the server are off because nothing under test runs them.
-RUN set -eux; cd /home/dead/Projects/llama.cpp; cmake -B build-glm -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF; cmake --build build-glm --target llama --parallel 8; ls -l /home/dead/Projects/llama.cpp/build-glm/bin/libllama.so
+# The llama.cpp fork crates/llama/build.rs reads at its default path, built CPU-only. Its test
+# vocabularies and docs are dropped (~130 MB); the build reads neither.
+RUN mkdir -p /home/dead/Projects; \
+    git clone --depth 1 https://github.com/deadtrickster/llama.cpp.git /home/dead/Projects/llama.cpp; \
+    cd /home/dead/Projects/llama.cpp; \
+    rm -rf models docs; \
+    cmake -B build-glm -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=OFF -DLLAMA_CURL=OFF \
+        -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_SERVER=OFF; \
+    cmake --build build-glm --target llama --parallel 8; \
+    test -f build-glm/bin/libllama.so
+
+# Optional: the registry for this Cargo.lock and every plugins/builtin/* lock, for a VM with no
+# network. About 1 GB, so off by default.
+ARG PREFETCH_REGISTRY
+COPY . /src
+RUN if [ "$PREFETCH_REGISTRY" = 1 ]; then \
+        cd /src; \
+        cargo fetch --locked; \
+        for m in plugins/builtin/*/Cargo.toml; do cargo fetch --locked --manifest-path "$m"; done; \
+        du -sh "$CARGO_HOME/registry" "$CARGO_HOME/git"; \
+    fi; \
+    rm -rf /src
+
+# What this file added: files of new or changed packages, dpkg's own record of them, the loader
+# cache, and the toolchain. Directories come along only as parents.
+RUN dpkg-query -W -f '${binary:Package} ${Version}\n' | sort >/tmp/pkgs.after; \
+    mkdir /delta; \
+    comm -13 /tmp/pkgs.before /tmp/pkgs.after | cut -d' ' -f1 >/tmp/pkgs.new; \
+    while read -r p; do \
+        dpkg-query -L "$p" | while read -r f; do \
+            if [ -L "$f" ] || [ -f "$f" ]; then cp -a --parents "$f" /delta; fi; \
+        done; \
+        cp -a --parents /var/lib/dpkg/info/"$p".* /delta; \
+    done </tmp/pkgs.new; \
+    cp -a --parents /var/lib/dpkg/status /var/lib/dpkg/alternatives /etc/alternatives \
+        /etc/ld.so.cache /etc/profile.d/10-letibot-rust.sh /home/dead/Projects/llama.cpp /delta; \
+    for t in cargo rustc rustdoc rustup rustfmt cargo-fmt cargo-clippy clippy-driver; do \
+        cp -a --parents "/usr/local/bin/$t" /delta; \
+    done; \
+    echo "new or changed packages: $(tr '\n' ' ' </tmp/pkgs.new)"
+
+FROM scratch
+COPY --from=build /delta/ /
+COPY --from=build --chown=1000:1000 /usr/local/rustup /usr/local/rustup
+COPY --from=build --chown=1000:1000 /usr/local/cargo /usr/local/cargo

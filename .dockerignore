@@ -1,0 +1,4 @@
+# Build context for firecode.layer.Dockerfile: sources and lock files only.
+.git
+/target
+**/target
