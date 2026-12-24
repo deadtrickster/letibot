@@ -148,6 +148,9 @@
 //! the operator's (`Voice::Operator`) - a LibreChat account is an operator's own head, not an
 //! agent. A line may also carry its `YYYY-MM-DD` date and the `owner` marker, in that order:
 //! `<label> <token> [YYYY-MM-DD] [owner]`. Only an `owner` line may list, start or wake sessions.
+//!
+//! `GET /v1/term` (off unless `--term`, owner only) is a websocket terminal on the box: byobu or
+//! the TUI on one session (`term`, `docs/protocol/terminal.md`).
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -282,6 +285,7 @@ pub mod read_marks;
 pub mod reply;
 pub mod rooms;
 pub mod seats;
+pub mod term;
 
 /// Device-code pairing: a LibreChat account links itself to a token without copying one across.
 /// The client-facing half needs no bearer (the device secret is the credential); the operator half
@@ -425,6 +429,8 @@ pub struct Options {
     /// How long a completion waits for a first token before ending with an error (R683); `None`
     /// keeps [`FIRST_TOKEN_PATIENCE`].
     pub first_token: Option<Duration>,
+    /// `--term`: serve `GET /v1/term` to owner tokens. Off by default.
+    pub term: bool,
 }
 
 /// `head-api --listen ADDR:PORT --token-file PATH [--notify-url URL --notify-token-file PATH]`.
@@ -437,6 +443,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut notify_token_file: Option<PathBuf> = None;
     let mut state_file: Option<PathBuf> = None;
     let mut first_token: Option<Duration> = None;
+    let mut term = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -478,6 +485,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
                 }
                 first_token = Some(Duration::from_secs(n));
             }
+            "--term" => term = true,
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
@@ -509,6 +517,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         notify_token_file,
         state_file,
         first_token,
+        term,
     })
 }
 
@@ -2052,6 +2061,8 @@ pub struct Server {
     consents: Arc<std::sync::Mutex<HashMap<String, ConsentAsk>>>,
     /// Room read marks per token label: in memory, or beside the state file when serving.
     read_marks: read_marks::Marks,
+    /// Whether `GET /v1/term` is served at all.
+    term: bool,
 }
 
 impl Server {
@@ -2092,12 +2103,19 @@ impl Server {
             rooms: rooms::Rooms::at(crate::rooms::socket_path()),
             consents: Arc::new(std::sync::Mutex::new(HashMap::new())),
             read_marks: read_marks::Marks::in_memory(),
+            term: false,
         }
     }
 
     /// The same server, keeping room read marks in `path` so they outlive a restart.
     pub fn with_marks_file(mut self, path: PathBuf) -> Server {
         self.read_marks = read_marks::Marks::at(path);
+        self
+    }
+
+    /// The same server, serving `GET /v1/term` to owner tokens when `on`.
+    pub fn with_term(mut self, on: bool) -> Server {
+        self.term = on;
         self
     }
 
@@ -3210,6 +3228,9 @@ fn handle(stream: &mut TcpStream, server: &Server) {
             },
         );
     };
+    if path == term::PATH_TERM {
+        return term_route(stream, server, &req, &label, owner);
+    }
     // The Stop button is the one route under `/v1/sessions/` that is not an owner's alone: any
     // token that may chat may stop, so it is answered before the owner gate.
     if let Some(model) = interrupt_target(path) {
@@ -3588,6 +3609,42 @@ fn json_body(body: &[u8]) -> Result<Value, String> {
 }
 
 /// The `{error:{code,message}}` shape the session routes answer with.
+/// `GET /v1/term`: off unless `--term`, then owner only; the upgrade and the pty are [`term`]'s.
+fn term_route(
+    stream: &mut TcpStream,
+    server: &Server,
+    req: &crate::browser::http::Request,
+    label: &str,
+    owner: bool,
+) {
+    if !server.term {
+        return api_error(
+            stream,
+            404,
+            "term_off",
+            "this head-api serves no terminal: it was started without `--term`",
+        );
+    }
+    if req.method != "GET" {
+        return openai_error(stream, 405, "wrong method");
+    }
+    if !require_owner(stream, owner) {
+        return;
+    }
+    let prepared = match term::prepare(req) {
+        Ok(p) => p,
+        Err(r) => return api_error(stream, r.status, r.code, &r.message),
+    };
+    let cmd = match term::command_for(&prepared.target) {
+        Ok(c) => c,
+        Err(why) => return api_error(stream, 503, "term_unavailable", &why),
+    };
+    match stream.try_clone() {
+        Ok(s) => term::serve(s, prepared, label, &server.host, cmd),
+        Err(e) => api_error(stream, 500, "term_unavailable", &e.to_string()),
+    }
+}
+
 fn api_error(stream: &mut TcpStream, status: u16, code: &str, message: &str) {
     reply::json(
         stream,
@@ -9189,11 +9246,16 @@ pub fn run(options: Options) -> i32 {
     eprintln!(
         "letibot-mcp head-api: serving OpenAI-compatible /v1 on http://{bound}; {} token(s) from {}; \
          store {}; box {host}; protocol {HEAD_API_PROTOCOL} (oldest client {HEAD_API_OLDEST_CLIENT}); \
-         pairing on (state {}); {notifying}",
+         pairing on (state {}); {notifying}; terminal {}",
         tokens.len(),
         path.display(),
         store.display(),
-        state_path.display()
+        state_path.display(),
+        if options.term {
+            "on (owner tokens)"
+        } else {
+            "off"
+        }
     );
     let base = Server::new(tokens, store, rundir, host)
         .with_marks_file(state_path.with_file_name("head-api-read-marks.json"))
@@ -9203,7 +9265,8 @@ pub fn run(options: Options) -> i32 {
     let base = match options.first_token {
         Some(p) => base.with_first_token(p),
         None => base,
-    };
+    }
+    .with_term(options.term);
     let server = match notify {
         Some(n) => base.with_notify(n),
         None => base,
@@ -10656,5 +10719,84 @@ mod tests {
             format!("http://{addr}")
         );
         drop(client);
+    }
+    #[test]
+    fn term_is_off_unless_asked_for() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let base = ["--listen", "127.0.0.1:1", "--token-file", "/t"];
+        assert!(!parse_args(&args(&base)).unwrap().term);
+        let mut on = base.to_vec();
+        on.push("--term");
+        assert!(parse_args(&args(&on)).unwrap().term);
+    }
+
+    /// `GET /v1/term`: off by default, owner only when on, then a websocket with a known target.
+    #[test]
+    fn the_terminal_door_is_off_then_owner_only_then_a_websocket() {
+        let token = |label: &str, token: &str, owner: bool| Token {
+            label: label.into(),
+            token: token.into(),
+            created: None,
+            owner,
+        };
+        let dir = std::env::temp_dir().join(format!("term-door-{}", std::process::id()));
+        let start = |on: bool| {
+            let server = Server::new(
+                vec![
+                    token("own", "tok-own", true),
+                    token("phone", "tok-phone", false),
+                ],
+                dir.join("store"),
+                dir.join("run"),
+                "box1".into(),
+            )
+            .with_term(on);
+            let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+            let addr = listener.local_addr().unwrap();
+            std::thread::spawn(move || serve(listener, Arc::new(server)));
+            addr
+        };
+        let ask = |addr: SocketAddr, token: &str, path: &str, upgrade: bool| {
+            let mut s = TcpStream::connect(addr).unwrap();
+            let extra = if upgrade {
+                "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
+                 Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+            } else {
+                ""
+            };
+            write!(
+                s,
+                "GET {path} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {token}\r\n{extra}\r\n"
+            )
+            .unwrap();
+            let mut text = String::new();
+            let _ = std::io::Read::read_to_string(&mut s, &mut text);
+            let status: u16 = text[9..12].parse().unwrap();
+            let body = text.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
+            let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            (
+                status,
+                v["error"]["code"].as_str().unwrap_or("").to_string(),
+            )
+        };
+        let off = start(false);
+        assert_eq!(
+            ask(off, "tok-own", "/v1/term?target=byobu", true),
+            (404, "term_off".into())
+        );
+        let on = start(true);
+        assert_eq!(
+            ask(on, "tok-phone", "/v1/term?target=byobu", true),
+            (403, "not_owner".into())
+        );
+        assert_eq!(
+            ask(on, "tok-own", "/v1/term?target=byobu", false),
+            (400, "not_websocket".into())
+        );
+        assert_eq!(
+            ask(on, "tok-own", "/v1/term?target=sh", true),
+            (400, "invalid_query".into())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

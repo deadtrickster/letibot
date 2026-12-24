@@ -94,6 +94,7 @@ Today:
 | `streams-and-fences.md` | the OpenAI-shaped stream, every fence and its version, the markdown fallback, heartbeats and patience timers |
 | `rooms.md` | the box's rooms as head-api exposes them, and the operator seat |
 | `media.md` | the media fence, id derivation, the byte route, the workspace boundary |
+| `terminal.md` | `GET /v1/term`: the websocket pty door behind `--term` |
 | `errors.md` | every error code head-api answers today, in one table, with the four shapes it arrives in |
 | `versioning.md` | the numbers, capability negotiation, the skew table, and PROPOSED deprecation rules |
 | `auth.md` | PROPOSAL: OAuth 2.1, PKCE, RFC 8628 device flow, scopes, revocation, and how today's token file migrates |

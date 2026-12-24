@@ -50,6 +50,8 @@ IS. "Shape" is the one the code arrives in. "Golden" is the pinned file under
 | `no_title` | api | `/rename` with no title on the line | `head_api.rs:5276-5283` | - |
 | `no_content` | api | a board write with no row words | `head_api.rs:6810`, `:6844` | - |
 | `bad_status` | api | a board write whose state is outside the five words | `head_api.rs:6814`, `:6842` | - |
+| `not_websocket` | api | `GET /v1/term` without the websocket upgrade headers | `head_api/term.rs` `prepare` | - |
+| `invalid_query` | api | `GET /v1/term` with a `target` other than `byobu`/`tui`, a bad `name` or `session`, or a non-numeric `rows`/`cols` | `head_api/term.rs` `parse_query` | - |
 | `unknown_delivery` | openai+code | a `delivery` word outside `steer` and `queue`; nothing is sent | `head_api.rs:5981` | - |
 | `delivery_needs_prompt` | openai+code | `delivery` on a follow completion, which sends no prompt | `head_api.rs:5970-5976` | - |
 | `follow_needs_stream` | openai+code | `letibot.follow` with `stream` false | `head_api.rs:5962-5968` | - |
@@ -73,6 +75,7 @@ IS. "Shape" is the one the code arrives in. "Golden" is the pinned file under
 | 404 | `no_call` | api | a call id the session does not hold; it never says what the call held | `head_api.rs:6197-6202` | `tool-404-no-call.json` |
 | 404 | `no_media` | api | an id the session's rows hold no media for, or a file that is gone (an unreadable workspace is also `502 no_media`) | `head_api/media.rs:241`, `:244` | `media-404-no-media.json` |
 | 404 | `no_row` | api | a board `PATCH` for words no row carries: words that are not a row are not an invitation to add one | `head_api.rs:6916-6924` | - |
+| 404 | `term_off` | api | `GET /v1/term` on a head-api started without `--term`; answered to any valid token, before the owner check | `head_api.rs` `term_route` | - |
 | 404 | `not_queued` | api | a queue take-back after the row's turn started, after it was taken back, or for a row never queued here | `head_api.rs:4162` | `queue-withdraw-404.json` |
 | 404 | `stale` | card | `POST /v1/cards/secret` on a card that is no longer open | `head_api.rs:7398-7400` | `cards-secret-404-stale.json` |
 | 404 | `unknown_chat_room` | api | a room no derivation would have written (the room's own code, passed through) | `head_api/rooms.rs:58-64` | `rooms-read-404.json` |
@@ -94,6 +97,7 @@ IS. "Shape" is the one the code arrives in. "Golden" is the pinned file under
 | 502 | `daemon_too_old` | api | the daemon holding this session speaks a protocol below 93 and does not answer queue reads or take-backs; restart it | `head_api.rs:4098-4107`, `:4173-4182` | - |
 | 502 | *(none)* | openai / card | an attach failure, a frame the daemon would not take, a consent frame nobody answered | `head_api.rs:4048`, `:4062-4066`, `:5900`, `:5906`, `:5936-5940` | - |
 | 503 | `room_unreachable` | api | no coordinator at the socket, or the connection and the redial both died; names the socket, never an empty list | `head_api/rooms.rs:66` | - |
+| 503 | `term_unavailable` | api | `GET /v1/term`: neither byobu nor tmux, or no `letibot`, on the box (a pty or spawn failure is the same code with 500) | `head_api/term.rs` `command_for`, `serve` | - |
 | 504 | `no_answer` | api | the daemon took a board write and never answered for it within 10 s; the frame was sent once and may still apply | `head_api.rs:7028-7037` | - |
 
 The room's own refusals are passed through with **the room's code and the room's sentence**, so a chat

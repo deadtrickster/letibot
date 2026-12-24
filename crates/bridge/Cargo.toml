@@ -56,6 +56,8 @@ letibot-webfetch.workspace = true
 # `scripts/letibot` derives it (`sha12`): a different hash names a socket no daemon
 # listened on and starts a second one for one folder.
 sha2 = "0.10"
+# `GET /v1/term`'s websocket handshake: `Sec-WebSocket-Accept` is a SHA-1 by RFC 6455.
+sha1 = "0.10"
 # Where this box's data directory is: the store, the room's record, the nick files. One rule for
 # the launcher, the daemon, the head and this bridge, so a relative `XDG_DATA_HOME` means nothing.
 letibot-paths.workspace = true
