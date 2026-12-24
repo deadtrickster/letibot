@@ -17,6 +17,10 @@ fn main() {
     // goes through, and only once the process turns out to be a DAEMON: `--latest-session`
     // and the other one-shot verbs must not print the caps line on the operator's terminal.
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Claude Code's `PreToolUse` hook for the claude engine: answers and exits, never a daemon.
+    if args.first().map(String::as_str) == Some(letibot_harnessd::claude_engine::RM_GUARD_FLAG) {
+        std::process::exit(letibot_harnessd::claude_engine::rm_guard_main());
+    }
     match letibot_harnessd::cli::run(&args) {
         Ok(code) => std::process::exit(code),
         Err(e) => {

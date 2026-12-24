@@ -171,6 +171,9 @@ fn a_session_id_maps_to_one_stable_claude_id() {
         model: Some("opus".into()),
         deny: DENY.iter().map(|s| s.to_string()).collect(),
         extra: vec!["--x".into()],
+        rm_guard: Some("/bin/harnessd --claude-rm-guard".into()),
+        room_wait: false,
+        room_name: default_room_name(&a),
     };
     let argv = launch.args();
     let pair = |k: &str, v: &str| argv.windows(2).any(|w| w[0] == k && w[1] == v);
@@ -181,6 +184,15 @@ fn a_session_id_maps_to_one_stable_claude_id() {
     assert!(pair("--disallowedTools", "Bash(git push --force:*)"));
     assert!(argv.contains(&"Bash(* | sh)".to_string()));
     assert_eq!(argv.last().unwrap(), "--x");
+    let settings: Value = argv
+        .windows(2)
+        .find(|w| w[0] == "--settings")
+        .map(|w| serde_json::from_str(&w[1]).unwrap())
+        .unwrap();
+    assert_eq!(
+        settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
+        "/bin/harnessd --claude-rm-guard"
+    );
     let resumed = Launch {
         resume: true,
         ..launch
@@ -373,4 +385,29 @@ fn the_reaper_spares_turns_and_live_background_work() {
     assert_eq!(reap_verdict(false, 0, 10 * min), Some(Reap::Idle));
     assert_eq!(reap_verdict(false, 2, 20 * min), None);
     assert_eq!(reap_verdict(false, 2, 30 * min), Some(Reap::Silent));
+}
+
+/// The rm guard: inside the working folder passes; outside it, a home path, a climb out with
+/// `..`, the folder itself and a path made at runtime are refused.
+#[test]
+fn the_rm_guard_keeps_removal_inside_the_working_folder() {
+    let cwd = Path::new("/work/project");
+    let home = Path::new("/home/alex");
+    assert_eq!(rm_outside("rm -rf build target/debug", cwd, home), None);
+    assert_eq!(rm_outside("cargo test && rm -f ./out.txt", cwd, home), None);
+    assert_eq!(rm_outside("echo rm /etc/passwd", cwd, home), None);
+    assert!(rm_outside("rm -rf /tmp/other", cwd, home).is_some());
+    assert!(rm_outside("rm -rf ../sibling", cwd, home).is_some());
+    assert!(rm_outside("ls; sudo rm -r ~/notes", cwd, home).is_some());
+    assert!(rm_outside("rm -rf .", cwd, home).is_some());
+    assert!(rm_outside("rm -rf \"$TARGET\"", cwd, home).is_some());
+    assert!(rm_outside("FOO=1 /bin/rm /work/other/x", cwd, home).is_some());
+}
+
+/// A room message reaches Claude Code as the turn's words, marked as the room's.
+#[test]
+fn a_room_message_is_a_prompt_that_names_the_room() {
+    let p = room_prompt("#12 [dm] operator -> you: status?\n");
+    assert!(p.starts_with("[letibot room]"));
+    assert!(p.contains("#12 [dm] operator -> you: status?"));
 }

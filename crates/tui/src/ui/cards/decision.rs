@@ -750,7 +750,15 @@ impl App {
         // What a grant lasts, where the button cannot say it: the label is one line, and the
         // sentence a person needs to weigh the rungs is read in the half that scrolls.
         let mut grant_at = None;
-        if let Some(said) = grant_sentence(d, &self.mode_current()) {
+        // A card Claude Code raised is decided under its own mode, not letibot's.
+        let engine_mode = self
+            .settings
+            .iter()
+            .find(|r| r.key == letibot_sessionlog::protocol::ENGINE_MODE_KEY)
+            .map(|r| r.value.clone())
+            .filter(|_| d.req_id.starts_with("cc-"));
+        let mode = engine_mode.unwrap_or_else(|| self.mode_current());
+        if let Some(said) = grant_sentence(d, &mode) {
             let first = content.len();
             for l in super::wrap_hung(&format!("  {said}"), w) {
                 content.push(rano::agent::text::one(l, rano::style::Role::Faint));

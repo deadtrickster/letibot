@@ -424,6 +424,13 @@ session's first turn exactly as a completion sends one - the operator's own row,
 a root of origin `operator`, never a seat's package, and no head is held once the request ends.
 `/remote-control` is turned on, so `/v1/models` lists it at once.
 
+`"engine": "claude"` starts the session on Claude Code (`claude -p`, owned by the session's
+daemon): `model` beside it is then Claude Code's own `--model`, and `"claude_session": "<uuid>"`
+resumes that Claude Code session under its own id instead of a fresh one. An engine word other than
+`letibot` or `claude` is `400 unknown_engine`, and a `claude_session` that is not a uuid, or given
+without the engine, is `400 invalid_request`. Both keys are additive; a body without them starts the
+session as before.
+
 `201` answers the row `GET /v1/sessions` spells for it, live: `{id, title, model_id, llm,
 workspace, host, state, live, remote_control, last_activity_ms, open_cards, held}` (`held` is
 `null`: its own daemon holds it), `model_id` being

@@ -5454,7 +5454,11 @@ fn start_want(body: &[u8]) -> Result<StartWant, (&'static str, String)> {
         Some(Value::String(s)) => Ok(Some(s.clone())),
         Some(_) => Err(("invalid_request", format!("`{key}` must be a string"))),
     };
-    let model = optional("model")?;
+    let model = claude_model(
+        optional("model")?,
+        optional("engine")?,
+        optional("claude_session")?,
+    )?;
     let mode = optional("mode")?
         .filter(|m| !m.trim().is_empty())
         .unwrap_or_else(|| crate::tools::DEFAULT_MODE.to_string());
@@ -5466,6 +5470,98 @@ fn start_want(body: &[u8]) -> Result<StartWant, (&'static str, String)> {
         mode,
         prompt,
     })
+}
+
+/// A start's model when its engine is Claude Code: `{"engine":"claude"}` is the `claude` model,
+/// `claude_session` resumes that Claude Code session under its own id, and a `model` beside it is
+/// Claude Code's own `--model`. Any other engine word is refused rather than ignored.
+fn claude_model(
+    model: Option<String>,
+    engine: Option<String>,
+    session: Option<String>,
+) -> Result<Option<String>, (&'static str, String)> {
+    let engine = engine
+        .map(|e| e.trim().to_string())
+        .filter(|e| !e.is_empty());
+    match engine.as_deref() {
+        None | Some("letibot") if session.is_none() => return Ok(model),
+        None | Some("letibot") => {
+            return Err((
+                "invalid_request",
+                "`claude_session` is a Claude Code session: send it with `\"engine\":\"claude\"`"
+                    .into(),
+            ));
+        }
+        Some("claude") => {}
+        Some(other) => {
+            return Err((
+                "unknown_engine",
+                format!("`engine` is `letibot` or `claude`, not `{other}`"),
+            ));
+        }
+    }
+    let mut word = match model.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+        Some(m) => format!("claude/{m}"),
+        None => "claude".to_string(),
+    };
+    if let Some(id) = session.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        if !letibot_claude::is_session_id(id) || id.len() != 36 {
+            return Err((
+                "invalid_request",
+                format!("`claude_session` is a Claude Code session uuid, not `{id}`"),
+            ));
+        }
+        word.push('#');
+        word.push_str(&id.to_ascii_lowercase());
+    }
+    Ok(Some(word))
+}
+
+#[cfg(test)]
+mod claude_start_tests {
+    use super::*;
+
+    fn s(v: &str) -> Option<String> {
+        Some(v.to_string())
+    }
+
+    /// A chat starts Claude Code by engine, with its own model, or resumes a session by its id.
+    #[test]
+    fn an_engine_word_becomes_the_claude_model() {
+        assert_eq!(claude_model(s("deepseek"), None, None), Ok(s("deepseek")));
+        assert_eq!(claude_model(None, s("claude"), None), Ok(s("claude")));
+        assert_eq!(
+            claude_model(s("opus"), s("claude"), None),
+            Ok(s("claude/opus"))
+        );
+        assert_eq!(
+            claude_model(None, s("claude"), s("053AD213-08E0-49AE-9DBA-CC3FE46A282F")),
+            Ok(s("claude#053ad213-08e0-49ae-9dba-cc3fe46a282f"))
+        );
+        assert_eq!(
+            claude_model(None, s("claude"), s("../x")).unwrap_err().0,
+            "invalid_request"
+        );
+        assert_eq!(
+            claude_model(None, None, s("053ad213-08e0-49ae-9dba-cc3fe46a282f"))
+                .unwrap_err()
+                .0,
+            "invalid_request"
+        );
+        assert_eq!(
+            claude_model(None, s("gpt"), None).unwrap_err().0,
+            "unknown_engine"
+        );
+        let want = start_want(
+            br#"{"folder":"/work/project","host":"local","engine":"claude","claude_session":"053ad213-08e0-49ae-9dba-cc3fe46a282f"}"#,
+        )
+        .ok()
+        .unwrap();
+        assert_eq!(
+            want.model.as_deref(),
+            Some("claude#053ad213-08e0-49ae-9dba-cc3fe46a282f")
+        );
+    }
 }
 
 /// How long a start waits for the session's row and for its daemon to hold it live.
