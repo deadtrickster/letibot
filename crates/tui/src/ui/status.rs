@@ -292,17 +292,14 @@ impl App {
             row(
                 "session",
                 self.session_id.clone(),
-                "In full, because this is the form a command takes. \
-                 The header shows the last eight characters, which is the part \
-                 two sessions differ in.",
+                "In full, the form a command takes; the header shows the last eight characters.",
             );
         }
         if !self.head_id.is_empty() {
             row(
                 "head",
                 format!("{} · {} attached", self.head_id, self.heads.max(1)),
-                "Every head on this session sees the same stream from its own \
-                 read mark. Closing one does not stop the turn.",
+                "Heads attached to this session. Closing one does not stop the turn.",
             );
         }
         // The session's mode, read through the SAME function the permission card's `mode \`x\``
@@ -313,9 +310,7 @@ impl App {
             row(
                 "mode",
                 mode,
-                "What this session is allowed to do now, from the daemon's own `mode` setting — \
-                 the row `/mode` writes and the one the permission card's `mode` line prints. \
-                 The `verbosity` row below is not this: it is what this HEAD draws.",
+                "What this session may do without asking; `/mode` sets it. Not the verbosity below.",
             );
         }
         // A stood-down auto-compaction is a state, not an event, so it sits beside `session` and
@@ -380,14 +375,12 @@ impl App {
         row(
             "seq",
             format!("{} · {} rendered", self.seq, self.rendered),
-            "The log's monotonic, gap-free position, and how many of those events \
-             reached the screen. Both counted by this head, not by the daemon.",
+            "The log's position and how many of its events reached the screen.",
         );
         row(
             "filtered",
             format!("{} ({})", self.filtered, self.visibility.as_str()),
-            "Events this head chose not to show at the current filter. \
-             /verbosity with nothing after it shows every profile and what each gives you.",
+            "Events the current verbosity hides. `/verbosity` lists the profiles.",
         );
         // The notes this head holds and how many the reader retired. Present and at zero, because
         // "retired nothing" and "does not count what it retired" must not look alike. Beside
@@ -406,16 +399,10 @@ impl App {
                     n => format!(" · {n} not drawn"),
                 }
             ),
-            "What this head is holding: a guard that fired, a decision that settled, a \
-             sentence the daemon interrupted with. A retired note is HIDDEN, and still \
-             here — `/notes` lists every one with its text and `/notes restore` puts the \
-             retired ones back, which is the difference between a disclosure and a \
-             deletion. The session log holds them either way; a note is how a head shows \
-             a durable fact once. **A note that is not drawn** is one that arrived with a \
-             snapshot — it happened before this head attached, so it is listed and counted \
-             rather than planted in a conversation it did not precede (R19) — or one filed \
-             beside the conversation on purpose, which is where every warning's sentence goes: \
-             `/notes` lists it and the conversation never draws it.",
+            "What this head is holding: a guard that fired, a settled decision, a sentence the \
+             daemon interrupted with. Retired means hidden, not deleted: `/notes` lists every one, \
+             `/notes restore` brings the retired back. Not drawn: it came with a snapshot, or it is a \
+             warning, which is never a row.",
         );
         // The two numbers the edge points at. A fault filed only in `/notes` is a fault nobody
         // read, so every refusal and every failure the daemon raises is counted here and the `⚠`
@@ -423,35 +410,27 @@ impl App {
         row(
             "refused",
             self.fault_line(false),
-            "Warnings this head filed beside the conversation whose register is a refusal: the \
-             answer to a line somebody typed, in the daemon's words. `/notes` lists each one; \
-             this is the number the edge points at, so a refusal is never only in a list nobody \
-             opened.",
+            "Refusals of something somebody typed, with their codes; `/notes` has each sentence.",
         );
         row(
             "failed",
             self.fault_line(true),
-            "Warnings this head filed beside the conversation whose register is a failure: \
-             something did not work and the model was not told. `/notes` lists each sentence \
-             with its code, and this is the number the edge points at.",
+            "Things that did not work, with their codes; `/notes` has each sentence.",
         );
         row(
             "dropped",
             self.dropped.to_string(),
-            "Events the daemon's bounded scrollback threw away before this head \
-             asked for them. Not a rendering choice: they are gone.",
+            "Events the daemon's scrollback threw away before this head asked. Gone, not hidden.",
         );
         row(
             "scrubbed",
             self.scrubbed.to_string(),
-            "Interactive-only frames withheld from a head that attached late — \
-             partial tool output and the like, which has no durable form.",
+            "Live-only frames a late head was not sent (partial tool output and the like).",
         );
         row(
             "resync",
             self.resyncs.to_string(),
-            "Times this head threw its state away and took a fresh snapshot, \
-             because the gap since its read mark was past the daemon's bound.",
+            "Times this head fell too far behind and took a fresh snapshot.",
         );
         // Three rows and not one, because they are three facts about three places and a single number
         // cannot tell them apart: `gaps` is the wire losing them, `behind` is the daemon still holding
@@ -459,27 +438,19 @@ impl App {
         row(
             "gaps",
             self.gaps.to_string(),
-            "Times the log's seq jumped, which means events the daemon sent never \
-             reached this head. Counted and said because a gap repaired in silence \
-             looks exactly like a session that never had one — and then nobody learns \
-             that a socket, a queue or a compaction is losing rows.",
+            "Times events the daemon sent never reached this head. The hole is repaired; the count \
+             says it happened.",
         );
         row(
             "behind",
             self.behind.to_string(),
-            "How far the daemon last said it was ahead of this head, in events. A head \
-             that is behind has drawn everything it was given and has nothing to draw \
-             — the same screen as a head that is current. This is the number that tells \
-             the two apart, from the seq the daemon states on an `Accepted` or a \
-             `Rejected`.",
+            "How far ahead of this head the daemon last said it was, in events.",
         );
         // Present and zero, like every counter here.
         row(
             "orphan",
             self.orphan_bodies.to_string(),
-            "Bodies that arrived for rows this head is not holding. The words cannot be \
-             drawn — a snapshot replaced the rows and this one was not in it — so the \
-             count is the only trace they leave.",
+            "Bodies that arrived for rows this head no longer holds, so could not be drawn.",
         );
         // A diagnostic and not an event in the conversation: nothing about the turn is wrong, so this
         // is a number to read when the triangle is up. The daemon's code is in the gloss because
@@ -487,11 +458,8 @@ impl App {
         row(
             "first byte",
             self.slow_first_byte.to_string(),
-            "Times the provider took longer than this head's patience to send the first \
-             byte of an answer — the daemon's code for it is `model_slow_first_byte`. \
-             Nothing is wrong with the turn, which is why this is a count here and not a row \
-             in the conversation: the latency is a fact about the provider now, and the \
-             conversation is not different because of it.",
+            "Times the provider was slow to send the first byte (`model_slow_first_byte`). Nothing \
+             is wrong with the turn; a fact about the provider.",
         );
 
         // What the last turn's ending measured. The trap is that zero reuse is one number for
@@ -500,20 +468,14 @@ impl App {
         row(
             "prefix",
             self.prefix_check_line(),
-            "The post-flight check on the last turn's ending, as the daemon sent it. `held` with \
-             a shortfall is the SERVER's cache - the prompts are proven identical over that span - \
-             while `DIVERGED` is a prompt of ours that did not extend the last one, which is the \
-             only verdict here that is a defect in us. `not run` deliberately does not look like \
-             a pass: a check nobody ran is not a check that held. Nothing said is a daemon older \
-             than the field, or a session with no ending since this head attached.",
+            "The last turn's cache check. `held`: the server reused the prompt. `DIVERGED`: our \
+             prompt changed, which is a defect in us. `not run`: no verdict, not a pass.",
         );
         if !self.dialect_template_sha.is_empty() {
             row(
                 "dialect",
                 self.dialect_template_sha.clone(),
-                "The dialect's `template_sha` on the last turn's ending: the prompt's own \
-                 identity. A model update that changes the template shows up here as a \
-                 different dialect rather than as an unexplained cache miss.",
+                "The prompt template's identity on the last turn; a model update changes it.",
             );
         }
 
@@ -533,8 +495,8 @@ impl App {
             "unfilled",
             unfilled.len().to_string(),
             &format!(
-                "Rows a SNAPSHOT announced whose content never arrived. Named, because a \
-                 count is not checkable: {}",
+                "Rows a snapshot announced whose content never arrived; named, since a count is \
+                 not checkable: {}",
                 if unfilled.is_empty() {
                     "none".to_string()
                 } else {
@@ -547,11 +509,8 @@ impl App {
         row(
             "unreadable",
             self.unreadable.to_string(),
-            "Frames that arrived and could not be parsed. Almost always a daemon \
-             newer than this head: the frames the two share read fine, and the first \
-             one they do not is this. The head stays attached and says so on the \
-             border once it has happened; nothing is acked for one, because nothing \
-             was read.",
+            "Frames that arrived and could not be parsed: almost always a daemon newer than this \
+             head. The head stays attached and says so on the border.",
         );
         // The version, always present: which build is on the other end of this socket is answered
         // nowhere else on the screen and is the first thing to check when a head behaves strangely.
@@ -574,12 +533,9 @@ impl App {
                     }
                 ),
             },
-            "The protocol both halves were built against, compared at the handshake. \
-             A NEWER daemon sends frames this build may not know: they are reported as \
-             they arrive and skipped. An OLDER one cannot read a command it has never \
-             heard of, and answers that by closing the connection — so this head holds \
-             its sends read-only until `ctrl-^` says otherwise, and a restart of the \
-             daemon is the fix either way.",
+            "The daemon's protocol against this head's. A newer daemon's unknown frames are skipped; \
+             an older one drops the connection on a command it has never heard of, so this head \
+             holds its sends read-only until `ctrl-^`. Restarting the daemon fixes either.",
         );
         // Which PROCESS is on the other end, from `SO_PEERCRED` on this head's own connection - the
         // fact a `ps` was reached for after a stop that did not happen. A head does not signal it:
@@ -590,21 +546,16 @@ impl App {
                 Some(p) => p.to_string(),
                 None => "not told (the kernel did not name the peer)".to_string(),
             },
-            "The process serving this connection, from SO_PEERCRED — the same number `ps` \
-             shows. `letibot --stop` asks it to stop over the protocol, and this head asks \
-             with the quit card's second row: that one WAITS until the daemon has gone and \
-             says so on stderr if it has not, so a stop that did not happen is not \
-             something you find out a day later.",
+            "The daemon's process id, the number `ps` shows. `letibot --stop` asks it to stop; the \
+             quit card's second row does the same and waits until it has gone.",
         );
         row(
             "verbosity",
             self.visibility.as_str(),
-            "What reaches the transcript at the current filter — a SET of switches, and the \
-             profile is the name of one. NOT the session's mode: that is the `mode` row above, \
-             which is the setting a permission card decides by. `/verbosity` with nothing after it \
-             shows every profile and what each one gives you — conversation, read-edits, terse, \
-             normal, loud — and `/verbosity NAME` sets one; a switch moved off a profile reads as \
-             `custom …`. On the composer's edge while it hides rows, as `verbosity: NAME`.",
+            "What this head draws. NOT the session's mode: that is the `mode` row above. \
+             `/verbosity` lists the profiles (conversation, read-edits, terse, normal, loud), \
+             `/verbosity NAME` sets one, and a switch moved off a profile reads as `custom …`. On \
+             the composer's edge while it hides rows, as `verbosity: NAME`.",
         );
         if !self.wiring.workspace.is_empty() {
             row(
@@ -643,7 +594,12 @@ impl App {
                  could have reused"
             ),
             Some(P::Violated { detail }) => format!("DIVERGED: {detail}"),
-            Some(P::Skipped { reason }) => format!("not run: {reason}"),
+            // The engine's reasons open with the invariant they cite (`SKIPPED I1: …`), which is a
+            // word for its own log and not for a person reading this row.
+            Some(P::Skipped { reason }) => {
+                let reason = reason.strip_prefix("SKIPPED I1: ").unwrap_or(reason);
+                format!("not run: {reason}")
+            }
         }
     }
 }

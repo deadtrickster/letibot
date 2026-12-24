@@ -2178,3 +2178,59 @@ fn the_edges_rung_is_labelled_as_verbosity_and_cannot_read_as_the_mode() {
         "the edge names the mode in the rung's slot, which is the reading the sweep filed: {plain}"
     );
 }
+
+/// The sweep's US-55: `/status` explained every counter in two to five lines and leaked the
+/// internals it was written from - raw `**markdown**`, a review's finding number, a socket option,
+/// the engine's invariant id. The glosses are one sentence each now, and a person reading the
+/// screen meets none of those.
+#[test]
+fn the_status_says_each_row_once_and_leaks_no_internals() {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    a.apply(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+    a.apply(ServerFrame::Event(env(
+        2,
+        SessionEvent::TurnFinished {
+            turn_id: "t1".into(),
+            finish_reason: letibot_sessionlog::event::FinishReason::Eos,
+            usage: Usage {
+                prompt_tokens: 41_233,
+                cached_tokens: 38_100,
+                predicted_tokens: 200,
+                ..Default::default()
+            },
+            timings: Default::default(),
+            ends_turn: true,
+            prefix_check: Some(letibot_sessionlog::event::PrefixCheck::Skipped {
+                reason: "SKIPPED I1: this backend guarantees Asserted, not Structural".into(),
+            }),
+            dialect_template_sha: String::new(),
+        },
+    )));
+    let status = a.status_lines(120).join("\n");
+    for leak in ["**", "(R19)", "SO_PEERCRED", "SKIPPED I1", "used to sit"] {
+        assert!(
+            !status.contains(leak),
+            "`/status` leaks {leak:?}:\n{status}"
+        );
+    }
+    // The reason itself stays: it is the backend's answer, and the row is where it is read.
+    assert!(
+        status.contains("not run: this backend guarantees"),
+        "the prefix row lost its reason:\n{status}"
+    );
+    // And no row of the report is a paragraph: at a width where nothing wraps, every row is key,
+    // value and gloss on one line, and a gloss is a sentence - a few lines of it are the wall the
+    // sweep filed.
+    for l in a.status_lines(400) {
+        let cols = visible_width(&l);
+        assert!(
+            cols <= 320,
+            "a row runs {cols} columns, which is a paragraph:\n{l}"
+        );
+    }
+}

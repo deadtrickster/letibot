@@ -1244,6 +1244,36 @@ fn the_help_names_the_card_keys() {
     }
 }
 
+/// The sweep's US-55: `/help`'s entries for `a card` and `alt-h` ran five and six lines each, a
+/// paragraph in a list a person scans. Each entry is at most three rows at 120 columns now, and
+/// the keys the sweep looked for are still named.
+#[test]
+fn the_helps_entries_are_scannable() {
+    let cfg = plain_cfg(120);
+    let help = crate::ui::panes::help::help_lines(&cfg, 120, &Default::default());
+    let row_of = |key: &str| {
+        help.iter()
+            .position(|l| l.trim_start().starts_with(key))
+            .unwrap_or_else(|| panic!("no `{key}` row:\n{}", help.join("\n")))
+    };
+    // An entry's rows are the ones from its key to the next key's: a wrapped continuation is
+    // indented under the entry and does not open with a key.
+    for (key, next) in [
+        ("a card", "alt-h"),
+        ("alt-h", "alt-r alt-p"),
+        ("click", "alt-n"),
+    ] {
+        let from = row_of(key);
+        let to = row_of(next);
+        assert!(
+            to - from <= 3,
+            "`{key}` takes {} rows:\n{}",
+            to - from,
+            help[from..to].join("\n")
+        );
+    }
+}
+
 /// A late `Peeked` after the pane that asked was closed does not open over what came next.
 #[test]
 fn a_late_peek_reply_after_its_pane_closed_is_not_opened() {

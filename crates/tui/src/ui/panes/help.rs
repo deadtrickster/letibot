@@ -44,30 +44,20 @@ pub(crate) fn help_lines_with(
         ),
         (
             "a card",
-            "a question or permission card: ↑↓ marks a row, and a permission's row number does too. enter \
-             answers the card while it has the keys, and typing under it is always your prompt — the bar \
-             says which (answering: … or prompt). the card's own reply box, ↓ off the last row or tab from \
-             any row, is where its words go: a question's reply, a deny's reason, the glob an \
-             always-allow is written with, each previewed on the card. esc on the card is back to the \
-             prompt; esc with the \
-             prompt's keys puts any card away unanswered — it keeps waiting, a line above the prompt says \
-             so — and alt-a brings it back; alt-a also opens a todo row's question waiting on you. \
-             in a question's reply box `abstain` answers nothing and `<choice> -- <note>` puts your \
-             note on that choice",
+            "a question or permission card: ↑↓ marks a row and a permission's row number does too; \
+             enter answers, typing is always your prompt, ↓ or tab is its reply box. esc puts it away \
+             — alt-a brings it back. `abstain` answers nothing; `<choice> -- note` adds your note",
         ),
         (
             "alt-h",
-            "another seat's board questions wait on one line (`N questions from other seats`) and \
-             never take the keyboard: alt-h opens the oldest as a card, alt-h or esc puts it back. \
-             with none waiting, alt-h folds the yellow line of what waits on you away while you \
-             dig: the box's bottom edge counts them instead (`N waiting · alt-h`), alt-h brings the \
-             line back, and a new question shows itself. `/asks` lists every one whole, answering none",
+            "opens the oldest question from another seat; with none waiting, folds the line of what \
+             waits on you — the box's edge counts them (`N waiting · alt-h`), alt-h brings the line \
+             back, and a new question shows itself. `/asks` lists them all",
         ),
         (
             "alt-r alt-p",
-            "a stale prompt (the PROMPT IS STALE strip): alt-r reseats now — `/reseat` typed is \
-             the same — and alt-p shows the reseat card again. In the editor alt-p is the \
-             editor's own: it shows the change again",
+            "a stale prompt (the PROMPT IS STALE strip): alt-r reseats now, or `/reseat`; alt-p \
+             shows the reseat card again. In the editor alt-p shows the change again",
         ),
         (
             "↑ ↓",
@@ -107,18 +97,13 @@ pub(crate) fn help_lines_with(
         ),
         (
             "!term COMMAND",
-            "run a program that owns the screen IN THE PANE — `!term mc`, `!term nano notes.txt`, \
-             `!term top`. The conversation's rectangle is given to the program and the composer \
-             keeps its rows; your keys go to it verbatim, and `ctrl-\\` LEAVES it running (the \
-             program never sees that key, so it cannot trap it) — `!term` comes back to the same \
-             run, and `!term close` ends it, after asking",
+            "run a program that owns the pane: `!term mc`, `!term nano notes.txt`. ctrl-\\ leaves \
+             it running, `!term` comes back to it, `!term close` ends it after asking",
         ),
         (
             "!send LINE",
-            "send a line to a command of yours that is still running — `!send Y` answers a \
-             `Continue? [Y/n]`, and a bare `!send` is an Enter, which is a real answer. This is \
-             the way in when no card is up: a card appears by itself when the daemon can see \
-             the command blocked on its stdin, and this verb needs no such signal",
+            "send a line to your running command: `!send Y` answers a `Continue? [Y/n]`, a bare \
+             `!send` is an Enter",
         ),
         (
             "tab",
@@ -127,27 +112,19 @@ pub(crate) fn help_lines_with(
         ),
         (
             "click",
-            "moves the cursor to the row under the pointer — in every pane with rows, the \
-             session list, a setting card, the decision card's answers and the quit card; enter \
-             still acts. On an edit or write row it opens the change in a popup, the whole file \
-             with the edit inline: esc closes it, ctrl-] takes it to the editor. On a finished \
-             subagent's line it goes to that child's session, so its answer can be read where it \
-             is — esc comes back up. On any other notice line (`click for details`) it opens the \
-             notice whole; alt-n opens the newest. On the subagents \
-             or jobs count in the prompt's top edge, it opens that pane. A click on nothing is \
-             nobody's",
+            "moves the cursor to the row under the pointer, in every pane; enter still acts. On an \
+             edit or write row, the diff popup (ctrl-] takes it to the editor); on a finished \
+             subagent's line, its session; on a notice, its whole text; on the subagents or jobs count, \
+             that pane",
         ),
         (
             "alt-n",
-            "open the newest notice whole — every notice in the conversation is one line ending \
-             `click for details`, and a click on one opens its text in the same popup; esc \
-             closes it",
+            "open the newest notice whole; a click on a notice line does the same, esc closes it",
         ),
         (
             "alt-t",
             "open the newest call whose arguments are prose its row could not show: a child's brief, \
-             a message sent to one. The clause under such a row says so, and a click on that row opens \
-             the same popup; esc closes it",
+             a message sent to one; a click on that row opens the same popup",
         ),
         (
             "alt-d",
@@ -175,11 +152,9 @@ pub(crate) fn help_lines_with(
         ),
         (
             "the editor",
-            "the pane opens on the newest file this conversation changed, on the change — a click \
-             on an edit or write row opens that one in the diff popup first. In the pane, the \
-             hint row leads with the four chords above and then the pane's own keys, and where the \
-             cursor is rides the status row: alt-p shows the change again, and ctrl-q or ^X closes \
-             it, asking first about unsaved edits",
+            "opens on the newest file this conversation changed, on the change; a click on an edit \
+             or write row opens that one in the diff popup first. alt-p shows the change again; \
+             ctrl-q or ^X closes it, asking about unsaved edits",
         ),
         (
             "ctrl-p",
@@ -197,18 +172,16 @@ pub(crate) fn help_lines_with(
         ),
         (
             "ctrl-e",
-            "on an empty prompt: the editor (rano), asking for a file to open; with the editor \
-             open, it puts it away and brings it back, files and places kept — ctrl-] moves the \
-             keyboard between it and the prompt, ctrl-q closes it. With text typed it is \
-             end-of-line",
+            "on an empty prompt, the editor; with it open, puts it away and brings it back, files \
+             and places kept; ctrl-] moves between it and the prompt, ctrl-q closes it. With text \
+             typed it is end-of-line",
         ),
         ("ctrl-l", "repaint the screen"),
         (
             "ctrl-n",
-            "retire every note this head is showing — hidden, still counted on /status, \
-             `/notes` prints them and `/notes restore` brings them back. Retired is not \
-             deleted: a head that can silently drop a warning is a head whose warnings \
-             cannot be trusted to be complete",
+            "retire every note this head is showing — hidden, still counted on /status, `/notes` \
+             lists them and `/notes restore` brings them back. Retired is not deleted: a head that \
+             silently drops a warning is a head whose warnings cannot be trusted",
         ),
         (
             "/verbosity",
