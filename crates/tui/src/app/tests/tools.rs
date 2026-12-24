@@ -443,7 +443,7 @@ fn a_spilled_result_reads_as_the_harness_working_not_as_damage() {
     )));
     let screen = a.screen(160, 12).join("\n");
     assert!(screen.contains("8.0 KB of 468.8 KB"), "{screen}");
-    assert!(screen.contains("read_spill hash=9fa3c1"), "{screen}");
+    assert!(screen.contains("read_blob id=9fa3c1"), "{screen}");
     assert!(screen.contains("the rest is kept"), "{screen}");
 }
 

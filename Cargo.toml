@@ -216,7 +216,7 @@ letibot-opencode = { path = "crates/opencode" }
 letibot-claude = { path = "crates/claude" }
 # The one rano pin. A bump is one line here, and every crate that draws, parses or runs plugins
 # moves together. Co-develop with an uncommitted `[patch."https://github.com/deadtrickster/rano"]`.
-rano = { git = "https://github.com/deadtrickster/rano", rev = "f36545db4ebe34dbfc62e902836484b2d9c046e0" }
+rano = { git = "https://github.com/deadtrickster/rano", rev = "ef5af824c5997f6b979333a7e73da7ede1d7f61a" }
 letibot-bridge = { path = "crates/bridge" }
 letibot-activation = { path = "crates/activation" }
 letibot-paths = { path = "crates/paths" }

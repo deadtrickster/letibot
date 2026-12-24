@@ -15,7 +15,7 @@ const HUE_PAINTS: [Paint; HUES as usize] = [
     Paint::StringLit,  // green
     Paint::NumberLit,  // yellow
     Paint::DiagError,  // red, and not `Failure`: nobody failed, this is a hue
-    Paint::FuncName,   // blue
+    Paint::FuncName,   // bright blue
     Paint::Heading,    // cyan, bold
     Paint::Subheading, // blue, bold
 ];

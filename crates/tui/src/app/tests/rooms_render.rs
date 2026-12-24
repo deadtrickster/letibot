@@ -725,12 +725,13 @@ fn a_hue_maps_to_a_theme_colour_on_dark_and_light() {
     for h in 0..8u8 {
         let p = paint(h);
         let (d, l) = (Table::Colour.look(p), Table::Light.look(p));
-        // The eight foregrounds are slots 1..=6 - the terminal's own colours, never slot 0 or 7,
-        // which are a background and its opposite on one of the two themes.
+        // A foreground is never slot 0 or 7: each is a background on one of the two themes, and a
+        // hue that is the background vanishes on it. The bright band is in, since hue 5 is the
+        // name roles' bright blue.
         for look in [d, l] {
             match look.fg {
                 Some(Hue::Slot(n)) => assert!(
-                    (1..=6).contains(&n),
+                    matches!(n, 1..=6 | 8..=15),
                     "hue {h} is slot {n}, which vanishes on one background"
                 ),
                 other => panic!("hue {h} has no theme colour: {other:?}"),

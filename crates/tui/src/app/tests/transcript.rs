@@ -7950,6 +7950,78 @@ fn a_parents_message_is_drawn_as_markdown() {
     );
 }
 
+/// A ```scad fence is source like any other: rano's `Lang::OpenScad` colours it, so the box names
+/// the grammar and a module's keyword and the calls' names are drawn in their own roles. The
+/// sequences are built from the palette, so this says which token carries which role, not which
+/// bytes the role spells.
+#[test]
+fn a_scad_fence_is_drawn_highlighted_by_the_openscad_grammar() {
+    use crate::ui::transcript::item::RowClass;
+
+    const REPLY: &str = "The bracket:\n\n```scad\nmodule bracket(w = 5) {\n  cube([w, w, 10], center = true);\n}\n```\n";
+    let reply = TranscriptItem::Assistant {
+        text: REPLY.into(),
+        tool_calls: Vec::new(),
+        truncated: false,
+    };
+    let (class, lines) = item_rendered(false, reply.clone());
+    assert_eq!(class, RowClass::Speech, "a reply is the model speaking");
+    // The box is the code's own rows, and its label is `Lang::name()`'s spelling.
+    assert!(
+        lines.iter().any(|l| l.trim_start() == "┌─ openscad")
+            && lines
+                .iter()
+                .any(|l| l.trim_start() == "│ module bracket(w = 5) {"),
+        "the fence is drawn as its box, named by its grammar: {}",
+        lines.join("\n")
+    );
+    let (_, painted) = item_rendered(true, reply);
+    let palette = RenderConfig {
+        color: true,
+        ..RenderConfig::default()
+    }
+    .palette();
+    // A span is its opening sequence then its text, so the token's own role is what is asserted.
+    // Under colour a row is found by one word of its own: two tokens are never contiguous there,
+    // a sequence sits between them, and a bare digit is also some other row's.
+    let row_of = |word: &str| {
+        painted
+            .iter()
+            .find(|l| l.contains(word))
+            .cloned()
+            .unwrap_or_default()
+    };
+    let (def, call) = (row_of("module"), row_of("cube"));
+    assert!(
+        !def.is_empty() && !call.is_empty(),
+        "both code rows are drawn: {painted:?}"
+    );
+    let opens = |row: &str, r: rano::style::Role, token: &str| {
+        row.contains(&format!(
+            "{}{token}",
+            rano::render::Style::of(r).look(palette).sgr()
+        ))
+    };
+    for (row, role, token) in [
+        (&def, rano::style::Role::Keyword, "module"),
+        (&def, rano::style::Role::FuncName, "bracket"),
+        (&def, rano::style::Role::NumberLit, "5"),
+        (&call, rano::style::Role::FuncName, "cube"),
+        (&call, rano::style::Role::NumberLit, "10"),
+    ] {
+        assert!(
+            opens(row, role, token),
+            "{token:?} is not drawn as {role:?}: {row:?}"
+        );
+    }
+    // A box drawn plain, or by a grammar that does not know the language, paints every token
+    // alike; here the keyword and the name it defines are two registers.
+    assert!(
+        !opens(&def, rano::style::Role::FuncName, "module"),
+        "`module` is drawn as a name: {def:?}"
+    );
+}
+
 /// The clock stays at the end of the last row a parent's message draws, however many rows the
 /// markdown gives it.
 #[test]
