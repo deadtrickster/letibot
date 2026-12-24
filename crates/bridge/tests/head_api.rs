@@ -12137,3 +12137,68 @@ fn a_pinned_announce_is_listed_until_it_is_unpinned() {
     assert_eq!(list(), json!([]), "unpinned is resolved");
     drop(writer);
 }
+
+/// A pasted picture said to a seat by its printed handle, as the chat's dm composer sends it:
+/// uploaded first, then one line in `dm` naming the blob, with words and without.
+#[test]
+fn a_dm_carries_a_pasted_picture_to_a_seat_by_its_handle() {
+    let _env = lock_env();
+    let world = World::start("dmpic", vec![Script::Text("unused".into())]);
+    let room = Coordinator::start("dmpic");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let seat = seated(
+        &room.socket(),
+        "cc",
+        letibot_room::Seat::External,
+        "lab2x1/cc-053ad213-0000-0000-0000-000000000000",
+        "letibot",
+    );
+    let png = letibot_transcript::testing::png(64, 32);
+    let (status, _, body) = raw_call(
+        addr,
+        "POST",
+        "/v1/rooms/blobs",
+        TOKEN_A,
+        &[("X-Filename", "image.png")],
+        &png,
+    );
+    let body = String::from_utf8_lossy(&body).to_string();
+    assert_eq!(status, 201, "{body}");
+    let id = serde_json::from_str::<Value>(&body).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for said in [
+        json!({ "text": "look", "to": "letibot@lab2x1", "attachments": [{ "id": id, "name": "image.png" }] }),
+        json!({ "text": "", "to": "letibot@lab2x1", "attachments": [{ "id": id, "name": "image.png" }] }),
+    ] {
+        let (status, v) = json_call(
+            addr,
+            "POST",
+            "/v1/rooms/dm/messages",
+            Some(TOKEN_A),
+            Some(&said.to_string()),
+        );
+        assert_eq!(status, 201, "{said}: {v}");
+    }
+    let read = seat
+        .request(&letibot_room::Request::Read {
+            room: "dm".into(),
+            since: 0,
+            last: None,
+            thread: None,
+            before: None,
+        })
+        .expect("the seat reads its dms");
+    match read {
+        letibot_room::Response::History(h) => assert_eq!(
+            h.rows
+                .iter()
+                .filter(|m| m.author == "operator" && m.attachments.len() == 1)
+                .count(),
+            2,
+            "{h:?}"
+        ),
+        other => panic!("the seat's dm read: {other:?}"),
+    }
+}
