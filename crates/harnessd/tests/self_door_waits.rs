@@ -121,16 +121,27 @@ fn a_self_door_that_refuses_for_longer_than_the_short_ladder_waits_and_answers()
         ),
     )
     .expect("providers.toml");
-    // The door is down for longer than the first short retry, and comes back inside the brief
-    // bound R683 put on an address with nothing behind it.
+    let cfg = config(&scratch, "self", "selfy");
+    let hub = Hub::new(cfg.session_id.clone());
+    // The door comes up once the head has been told it refused, so the refusal is seen however
+    // long the session takes to open. The retry after it lands inside the restart budget.
+    let budget = cfg.self_door_restart_budget;
+    let watch = hub.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(300));
+        let start = Instant::now();
+        while !warnings(&watch)
+            .iter()
+            .any(|s| s.starts_with("endpoint_refused:"))
+        {
+            if start.elapsed() > budget {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         serve_on(port);
     });
 
-    let cfg = config(&scratch, "self", "selfy");
     let parts = Parts::load(&cfg).expect("parts load");
-    let hub = Hub::new(cfg.session_id.clone());
     let mut h = Harness::open(&parts, cfg, hub.clone()).expect("session opens");
     let out = run_turn(&mut h, &mut Bare, Door::Prompt, |h| {
         h.submit_operator(PROMPT).map(Some)

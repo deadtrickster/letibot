@@ -7773,8 +7773,8 @@ fn the_events_stream_delivers_what_the_rooms_say() {
     assert!(head.contains("text/event-stream"), "{head}");
 
     seat_says(&writer, "host", "a seat says hello");
-    // The needle is the row's end, so a read that stops on it holds the whole frame.
-    let seen = read_until(&mut stream, r#""a seat says hello","refs":[]}"#);
+    // A frame is complete at its blank line, which can arrive in a later read than its row.
+    let seen = read_until_event(&mut stream, |e| e["text"] == "a seat says hello");
     assert!(seen.contains("event: message"), "{seen}");
     let theirs = sse_events(&seen);
     assert_eq!(

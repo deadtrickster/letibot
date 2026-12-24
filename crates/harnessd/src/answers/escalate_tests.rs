@@ -533,8 +533,16 @@ impl crate::shadow::record::Recorder for Rows {
     }
 }
 
-/// The main session's shadow, its permission job on, answering through `judge` with a 300ms
-/// deadline, installed as the set's annotator.
+/// The judge's deadline where it is meant to answer in time. A 20 ms judge on a loaded box can be
+/// scheduled hundreds of milliseconds late, and nothing here waits on this bound unless it fails.
+const IN_TIME: Duration = crate::testing::PATIENCE;
+
+/// The judge's deadline where it is meant to miss: its judge sleeps past it. A card held for the
+/// judge would be first seen after it.
+const MISSED: Duration = Duration::from_secs(1);
+
+/// The main session's shadow, its permission job on, answering through `judge` by [`IN_TIME`],
+/// installed as the set's annotator.
 fn with_shadow(w: &World, judge: Slow) -> Arc<Rows> {
     with_shadow_rules(w, judge, &["bash clippy-driver *"]).0
 }
@@ -564,6 +572,17 @@ fn with_shadow_lines(
     rules: &[&str],
     lines: letibot_provider::keys::ShadowLines,
 ) -> (Arc<Rows>, Arc<crate::shadow::permission::Answering>) {
+    with_shadow_by(w, judge, rules, lines, IN_TIME)
+}
+
+/// [`with_shadow_lines`] with the judge's `deadline`.
+fn with_shadow_by(
+    w: &World,
+    judge: impl crate::shadow::judge::Judge + 'static,
+    rules: &[&str],
+    lines: letibot_provider::keys::ShadowLines,
+    deadline: Duration,
+) -> (Arc<Rows>, Arc<crate::shadow::permission::Answering>) {
     use crate::shadow::runner::{Shadow, Timing};
     let rows = Arc::new(Rows::default());
     let cfg = crate::shadow::config::ShadowConfig::from_lines(lines, "local".into()).unwrap();
@@ -575,7 +594,7 @@ fn with_shadow_lines(
         rows.clone(),
         &|_, _| judge.clone(),
         &|_| Timing {
-            deadline: Duration::from_millis(300),
+            deadline,
             budget: Duration::from_secs(5),
             misses: 3,
             window: 5,
@@ -615,9 +634,18 @@ fn with_shadow_lines(
     (rows, answering)
 }
 
+/// Wait up to `look` for the open card `req_id` to carry the shadow's line.
+fn line_within(main: &Arc<Hub>, req_id: &str, look: Duration) {
+    crate::testing::wait_until(look, || {
+        open_of(main)
+            .iter()
+            .any(|o| o.req_id == req_id && o.shadow.is_some())
+    });
+}
+
 /// A reviewer's `clippy-driver --version`, asked through the gatekeeper with no head of its own.
-/// The main head sees the card at once, waits `look`, and answers allow; the card it saw last is
-/// returned with how long the first sight took.
+/// The main head sees the card at once, waits up to `look` for its line, and answers allow; the
+/// card it saw last is returned with how long the first sight took.
 fn relay_a_probe(w: &World, look: Duration) -> (OpenDecision, Duration, AdjudicationDecision) {
     let adj = SubagentAdjudicator::new(
         SubagentAsk {
@@ -643,7 +671,7 @@ fn relay_a_probe(w: &World, look: Duration) -> (OpenDecision, Duration, Adjudica
     let head = w.head.clone();
     let answerer = answer_when_open(w.main.clone(), stop.clone(), move |d| {
         let first = started.elapsed();
-        std::thread::sleep(look);
+        line_within(&main, &d.req_id, look);
         let last = open_of(&main)
             .into_iter()
             .find(|o| o.req_id == d.req_id)
@@ -670,11 +698,8 @@ fn a_relayed_card_carries_the_shadows_line_when_it_answers_in_time() {
             sleep: Duration::from_millis(20),
         },
     );
-    let (card, first, d) = relay_a_probe(&w, Duration::from_millis(250));
-    assert!(
-        first < Duration::from_millis(200),
-        "the card waited {first:?}"
-    );
+    let (card, first, d) = relay_a_probe(&w, IN_TIME);
+    assert!(first < MISSED, "the card waited {first:?}");
     assert_eq!(
         card.shadow.as_deref(),
         Some("shadow (deepseek): allow - matches rule \"bash clippy-driver *\"")
@@ -703,18 +728,22 @@ fn a_relayed_card_carries_the_shadows_line_when_it_answers_in_time() {
 #[test]
 fn a_relayed_card_shows_no_line_and_no_wait_when_the_shadow_times_out() {
     let w = world();
-    with_shadow(
+    with_shadow_by(
         &w,
         Slow {
             reply: r#"{"verdict":"allow","rule":"bash clippy-driver *","evidence":""}"#,
-            sleep: Duration::from_millis(900),
+            sleep: MISSED * 3,
         },
+        &["bash clippy-driver *"],
+        letibot_provider::keys::ShadowLines {
+            enabled: vec!["permission".into()],
+            answer_reads: Some(true),
+            ..Default::default()
+        },
+        MISSED,
     );
-    let (card, first, d) = relay_a_probe(&w, Duration::from_millis(500));
-    assert!(
-        first < Duration::from_millis(200),
-        "the card waited {first:?}"
-    );
+    let (card, first, d) = relay_a_probe(&w, MISSED * 2);
+    assert!(first < MISSED, "the card waited {first:?}");
     assert_eq!(card.shadow, None, "a late verdict draws no line");
     assert!(
         matches!(d.outcome, DecisionOutcome::Selected { .. }),
@@ -1009,7 +1038,7 @@ fn reviewer_adjudicator(w: &World) -> SubagentAdjudicator {
 }
 
 /// Ask `req` through the reviewer, watching the main session: the first card seen and its
-/// shadow line, answered `option` by the operator after `look`.
+/// shadow line, answered `option` by the operator once the line is on it or `look` has passed.
 fn ask_watching(
     w: &World,
     req: &AdjudicationRequest,
@@ -1019,7 +1048,7 @@ fn ask_watching(
     let stop = Arc::new(AtomicBool::new(false));
     let (main, head) = (w.main.clone(), w.head.clone());
     let answerer = answer_when_open(w.main.clone(), stop.clone(), move |d| {
-        std::thread::sleep(look);
+        line_within(&main, &d.req_id, look);
         let last = open_of(&main)
             .into_iter()
             .find(|o| o.req_id == d.req_id)
@@ -1111,7 +1140,7 @@ fn a_reviewers_read_write_ask_still_shows_the_card_with_the_shadow_line() {
         "/build/letibot-r1",
         letibot_tools::Access::Write,
     );
-    let (card, d) = ask_watching(&w, &req, "grant_rw", Duration::from_millis(250));
+    let (card, d) = ask_watching(&w, &req, "grant_rw", IN_TIME);
 
     let card = card.expect("the operator was asked");
     assert_eq!(
@@ -1150,10 +1179,22 @@ fn a_denylisted_path_is_never_auto_granted() {
 
 #[test]
 fn a_shadow_timeout_on_a_read_shows_the_card() {
-    let (w, _, answering) = view_world(Slow {
-        reply: ALLOW_READ,
-        sleep: Duration::from_millis(900),
-    });
+    let w = world();
+    name_reviewer(&w.set);
+    let (_, answering) = with_shadow_by(
+        &w,
+        Slow {
+            reply: ALLOW_READ,
+            sleep: MISSED * 3,
+        },
+        &[READ_RULE],
+        letibot_provider::keys::ShadowLines {
+            enabled: vec!["permission".into()],
+            answer_reads: Some(true),
+            ..Default::default()
+        },
+        MISSED,
+    );
     let req = view_request(
         "adj-view-0004",
         "/build/letibot-r1",
@@ -1331,7 +1372,7 @@ fn a_later_no_to_a_granted_shape_counts_toward_the_breaker() {
         "/build/letibot-r1/b",
         letibot_tools::Access::Read,
     );
-    let (card, d) = ask_watching(&w, &req, "deny", Duration::from_millis(50));
+    let (card, d) = ask_watching(&w, &req, "deny", IN_TIME);
     let card = card.expect("a call the reviewer did not settle leaves the card to the operator");
     let line = card.shadow.unwrap_or_default();
     assert!(line.starts_with("shadow:deepseek would ask"), "{line}");
@@ -1403,7 +1444,7 @@ fn the_permission_job_alone_never_answers_a_read() {
         "/build/letibot-r1",
         letibot_tools::Access::Read,
     );
-    let (card, d) = ask_watching(&w, &req, "grant_ro", Duration::from_millis(250));
+    let (card, d) = ask_watching(&w, &req, "grant_ro", IN_TIME);
     let card = card.expect("the operator was asked");
     assert_eq!(
         card.shadow.as_deref(),
@@ -1646,14 +1687,20 @@ fn a_shadow_timeout_is_not_asked_again_beside_the_card() {
     let w = world();
     name_reviewer(&w.set);
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let (rows, _) = with_shadow_rules(
+    let (rows, _) = with_shadow_by(
         &w,
         Counted {
             reply: ALLOW_READ,
-            sleep: Duration::from_millis(600),
+            sleep: MISSED * 2,
             calls: calls.clone(),
         },
         &[READ_RULE],
+        letibot_provider::keys::ShadowLines {
+            enabled: vec!["permission".into()],
+            answer_reads: Some(true),
+            ..Default::default()
+        },
+        MISSED,
     );
     let req = view_request(
         "adj-view-1000",

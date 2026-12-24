@@ -215,9 +215,10 @@ pub fn sse_head(stream: &mut TcpStream, origin: &str) -> std::io::Result<()> {
     stream.flush()
 }
 
-/// One event. `data` is one line of JSON, which `serde_json` never breaks.
+/// One event. `data` is one line of JSON, which `serde_json` never breaks. Built whole and sent in
+/// one write: formatting straight into the socket sends a frame in pieces a reader sees apart.
 pub fn event(stream: &mut TcpStream, name: &str, data: &serde_json::Value) -> std::io::Result<()> {
-    write!(stream, "event: {name}\ndata: {data}\n\n")?;
+    stream.write_all(format!("event: {name}\ndata: {data}\n\n").as_bytes())?;
     stream.flush()
 }
 
