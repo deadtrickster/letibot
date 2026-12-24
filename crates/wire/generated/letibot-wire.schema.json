@@ -420,6 +420,9 @@
         "poster": {
           "type": "string"
         },
+        "proposal": {
+          "$ref": "#/$defs/MediaProposal"
+        },
         "width": {
           "minimum": 0,
           "type": "integer"
@@ -430,6 +433,29 @@
         "kind",
         "mime",
         "name"
+      ],
+      "type": "object"
+    },
+    "MediaProposal": {
+      "properties": {
+        "base_version": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "proposed",
+            "accepted",
+            "rejected"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "state"
       ],
       "type": "object"
     },

@@ -153,6 +153,7 @@ fn the_proposal_family_matches_byte_for_byte() {
         let action = match c["action"].as_str().unwrap() {
             "edited" => EditAction::Edited,
             "accepted" => EditAction::Accepted,
+            "rejected" => EditAction::Rejected,
             "restored" => EditAction::Restored {
                 from_version: n("restored_from"),
             },

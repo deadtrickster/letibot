@@ -4,6 +4,10 @@
 //!
 //! Versions are not stored anywhere new. v1 is the fence; every later version is the final text
 //! of a Done or Restore message the person sent after it, read back off the transcript.
+//!
+//! A media proposal (a picture, an SVG, a diagram, a CAD part) is an edit of something the chat
+//! already versions. Its lines name the content's versions and carry no text: the bytes live in
+//! the version store, and the person's own edit is told as a short summary.
 
 use std::collections::BTreeMap;
 
@@ -15,6 +19,11 @@ pub enum ProposalKind {
     Reply,
     Config,
     Text,
+    Image,
+    Svg,
+    Drawio,
+    Mermaid,
+    Cad,
 }
 
 impl ProposalKind {
@@ -25,7 +34,24 @@ impl ProposalKind {
             ProposalKind::Reply => "reply",
             ProposalKind::Config => "config",
             ProposalKind::Text => "text",
+            ProposalKind::Image => "image",
+            ProposalKind::Svg => "svg",
+            ProposalKind::Drawio => "drawio",
+            ProposalKind::Mermaid => "mermaid",
+            ProposalKind::Cad => "cad",
         }
+    }
+
+    /// An edit of versioned content rather than of text the person types over.
+    pub fn is_media(self) -> bool {
+        matches!(
+            self,
+            ProposalKind::Image
+                | ProposalKind::Svg
+                | ProposalKind::Drawio
+                | ProposalKind::Mermaid
+                | ProposalKind::Cad
+        )
     }
 
     /// Code and config keep their lines; prose wraps.
@@ -39,6 +65,11 @@ impl ProposalKind {
             "pr" | "pull-request" | "pr-body" => ProposalKind::Pr,
             "reply" | "email" | "message" => ProposalKind::Reply,
             "config" => ProposalKind::Config,
+            "image" | "picture" => ProposalKind::Image,
+            "svg" => ProposalKind::Svg,
+            "drawio" | "draw.io" => ProposalKind::Drawio,
+            "mermaid" => ProposalKind::Mermaid,
+            "cad" => ProposalKind::Cad,
             _ => ProposalKind::Text,
         }
     }
@@ -293,6 +324,8 @@ pub enum EditAction {
     Accepted,
     /// An older version copied forward as the newest.
     Restored { from_version: usize },
+    /// Turned down: the content stays at the version it was.
+    Rejected,
 }
 
 /// One edit, ready to be said: letichat's `ProposalEdit`.
@@ -303,7 +336,8 @@ pub struct Edit {
     pub action: EditAction,
     pub from: usize,
     pub to: usize,
-    /// The final text: the version the person left the proposal at.
+    /// The final text: the version the person left the proposal at. For a media kind, the short
+    /// account of the person's own edit (`crop, 2 pen`), or empty.
     pub text: String,
     pub before: String,
 }
@@ -312,7 +346,11 @@ pub struct Edit {
 /// a proposal, byte for byte.
 pub fn edit_line(e: &Edit) -> String {
     let name = format!("proposal {} ({})", e.id, e.kind.as_str());
+    if e.kind.is_media() {
+        return media_line(e, &name);
+    }
     let head = match e.action {
+        EditAction::Rejected => return format!("rejected {name}"),
         EditAction::Accepted => return format!("accepted {name} v{} unchanged", e.to),
         EditAction::Restored { from_version } => {
             format!("restored {name} to v{from_version} as v{}", e.to)
@@ -330,6 +368,24 @@ pub fn edit_line(e: &Edit) -> String {
         format!("{head}\n\n{fin}")
     } else {
         format!("{head}\n\n{}\n\n{fin}", fenced(&diff, "diff"))
+    }
+}
+
+/// A media proposal's line: the content's versions, and the person's own edit in brackets.
+fn media_line(e: &Edit, name: &str) -> String {
+    let summary = e.text.trim();
+    let tail = if summary.is_empty() {
+        String::new()
+    } else {
+        format!(" ({summary})")
+    };
+    match e.action {
+        EditAction::Accepted => format!("accepted {name} as v{}", e.to),
+        EditAction::Edited => format!("edited {name} v{} -> v{}{tail}", e.from, e.to),
+        EditAction::Restored { from_version } => {
+            format!("restored {name} to v{from_version} as v{}", e.to)
+        }
+        EditAction::Rejected => format!("rejected {name}"),
     }
 }
 
@@ -490,6 +546,76 @@ mod tests {
         assert_eq!(diff.lines().filter(|l| l.starts_with("@@ ")).count(), 2);
         assert!(diff.contains("@@ -1,5 +1,5 @@"), "{diff}");
         assert!(diff.contains("@@ -16,5 +16,5 @@"), "{diff}");
+    }
+
+    fn media(action: EditAction, from: usize, to: usize, text: &str) -> String {
+        edit_line(&Edit {
+            id: "p2".into(),
+            kind: parse_meta("kind=image").kind,
+            action,
+            from,
+            to,
+            text: text.into(),
+            before: String::new(),
+        })
+    }
+
+    #[test]
+    fn a_media_proposal_names_versions_and_carries_no_text() {
+        assert_eq!(
+            media(EditAction::Accepted, 2, 3, ""),
+            "accepted proposal p2 (image) as v3"
+        );
+        assert_eq!(
+            media(EditAction::Edited, 3, 4, "crop, 2 pen"),
+            "edited proposal p2 (image) v3 -> v4 (crop, 2 pen)"
+        );
+        assert_eq!(
+            media(EditAction::Edited, 3, 4, " "),
+            "edited proposal p2 (image) v3 -> v4"
+        );
+        assert_eq!(
+            media(EditAction::Rejected, 2, 2, ""),
+            "rejected proposal p2 (image)"
+        );
+        assert_eq!(
+            media(EditAction::Restored { from_version: 1 }, 4, 5, ""),
+            "restored proposal p2 (image) to v1 as v5"
+        );
+        /* A media line is never read back as a text version. */
+        assert!(versions_in(&media(EditAction::Edited, 3, 4, "crop")).is_empty());
+    }
+
+    #[test]
+    fn every_media_kind_parses_and_an_unknown_one_is_still_text() {
+        for (word, kind) in [
+            ("image", ProposalKind::Image),
+            ("picture", ProposalKind::Image),
+            ("svg", ProposalKind::Svg),
+            ("draw.io", ProposalKind::Drawio),
+            ("mermaid", ProposalKind::Mermaid),
+            ("cad", ProposalKind::Cad),
+        ] {
+            let k = parse_meta(&format!("kind={word}")).kind;
+            assert_eq!(k, kind, "{word}");
+            assert!(k.is_media() && !k.is_code());
+        }
+        assert_eq!(parse_meta("kind=video").kind, ProposalKind::Text);
+        assert!(!ProposalKind::Commit.is_media());
+    }
+
+    #[test]
+    fn a_rejected_text_proposal_is_one_line() {
+        let e = Edit {
+            id: "p1".into(),
+            kind: ProposalKind::Commit,
+            action: EditAction::Rejected,
+            from: 1,
+            to: 1,
+            text: "x".into(),
+            before: String::new(),
+        };
+        assert_eq!(edit_line(&e), "rejected proposal p1 (commit)");
     }
 
     #[test]

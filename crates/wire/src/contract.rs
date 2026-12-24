@@ -396,6 +396,29 @@ impl Described for Files {
 
 pub const MEDIA_KINDS: &[&str] = &["image", "model", "video", "file"];
 
+pub const MEDIA_PROPOSAL_STATES: &[&str] = &["proposed", "accepted", "rejected"];
+
+/// A media item the model offers as an edit of something versioned, for the person to accept,
+/// reject or edit. The answer goes back as `proposal::edit_line`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MediaProposal {
+    /// The proposal's id, as its answer line names it.
+    pub id: String,
+    pub state: &'static str,
+    /// The content version the edit was made on; accepting it on top of a later one asks first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_version: Option<u64>,
+}
+
+impl Described for MediaProposal {
+    const NAME: &'static str = "MediaProposal";
+    const FIELDS: &'static [Field] = &[
+        f("id", Ty::Str),
+        f("state", Ty::OneOf(MEDIA_PROPOSAL_STATES)),
+        opt("base_version", Ty::Int),
+    ];
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MediaItem {
     /// The opaque id the media route is asked by.
@@ -420,6 +443,9 @@ pub struct MediaItem {
     pub duration_ms: Option<u64>,
     /// Whether the route can answer the bytes now. Always written; optional for older servers.
     pub available: bool,
+    /// Set when the item is offered as an edit rather than made outright.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<MediaProposal>,
 }
 
 impl Described for MediaItem {
@@ -436,6 +462,7 @@ impl Described for MediaItem {
         opt("poster", Ty::Str),
         opt("duration_ms", Ty::Int),
         opt("available", Ty::Bool),
+        opt("proposal", Ty::Obj("MediaProposal")),
     ];
 }
 
@@ -552,6 +579,7 @@ pub const TYPES: &[Entry] = &[
     entry::<Tool>(),
     entry::<FileChange>(),
     entry::<Files>(),
+    entry::<MediaProposal>(),
     entry::<MediaItem>(),
     entry::<Media>(),
     entry::<NoticeFollow>(),
@@ -674,6 +702,11 @@ pub(crate) mod samples {
             poster: Some("b2".into()),
             duration_ms: Some(4),
             available: true,
+            proposal: Some(MediaProposal {
+                id: "p2".into(),
+                state: "proposed",
+                base_version: Some(3),
+            }),
         };
         let follow = NoticeFollow {
             method: "POST",
@@ -754,6 +787,10 @@ pub(crate) mod samples {
                     files: vec![],
                 }
                 .to_value(),
+            ),
+            (
+                "MediaProposal",
+                item.proposal.clone().expect("sample proposal").to_value(),
             ),
             ("MediaItem", item.clone().to_value()),
             (

@@ -117,6 +117,11 @@ export type FilesFence = {
   version: number;
   files: FileChange[];
 };
+export type MediaProposal = {
+  id: string;
+  state: "proposed" | "accepted" | "rejected";
+  base_version?: number;
+};
 export type MediaItem = {
   id: string;
   kind: "image" | "model" | "video" | "file";
@@ -129,6 +134,7 @@ export type MediaItem = {
   poster?: string;
   duration_ms?: number;
   available?: boolean;
+  proposal?: MediaProposal;
 };
 /** The body of a `letibot-media` fence. */
 export type MediaFence = {
@@ -176,7 +182,7 @@ export type CorpusProposal = {
     name: string;
     id: string;
     kind: string;
-    action: 'edited' | 'accepted' | 'restored';
+    action: 'edited' | 'accepted' | 'restored' | 'rejected';
     restored_from?: number;
     from: number;
     to: number;

@@ -86,6 +86,7 @@ impl Item {
             poster: self.poster.clone(),
             duration_ms: self.duration_ms,
             available: self.available,
+            proposal: None,
         }
     }
 

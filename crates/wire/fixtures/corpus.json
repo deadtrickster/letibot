@@ -281,6 +281,24 @@
         "kind": "text",
         "id": null,
         "title": null
+      },
+      {
+        "info": "kind=image id=p2 title=\"Street, bicycle\"",
+        "kind": "image",
+        "id": "p2",
+        "title": "Street, bicycle"
+      },
+      {
+        "info": "kind=draw.io id=d1",
+        "kind": "drawio",
+        "id": "d1",
+        "title": null
+      },
+      {
+        "info": "kind=video id=v1",
+        "kind": "text",
+        "id": "v1",
+        "title": null
       }
     ],
     "diff": [
@@ -347,6 +365,62 @@
         "text": "run ```make```\n",
         "before": "run ```make```\n",
         "line": "restored proposal c1 (text) to v1 as v4\n\nfinal text:\n````text\nrun ```make```\n````"
+      },
+      {
+        "name": "a media proposal accepted becomes the content's next version",
+        "id": "p2",
+        "kind": "image",
+        "action": "accepted",
+        "from": 2,
+        "to": 3,
+        "text": "",
+        "before": "",
+        "line": "accepted proposal p2 (image) as v3"
+      },
+      {
+        "name": "a media proposal edited by the person: the summary in brackets, no text",
+        "id": "p2",
+        "kind": "image",
+        "action": "edited",
+        "from": 3,
+        "to": 4,
+        "text": "crop, 2 pen",
+        "before": "",
+        "line": "edited proposal p2 (image) v3 -> v4 (crop, 2 pen)"
+      },
+      {
+        "name": "a media proposal rejected: one line, no version",
+        "id": "p2",
+        "kind": "image",
+        "action": "rejected",
+        "from": 2,
+        "to": 2,
+        "text": "",
+        "before": "",
+        "line": "rejected proposal p2 (image)"
+      },
+      {
+        "name": "a media restore names the content versions",
+        "id": "p2",
+        "kind": "image",
+        "action": "restored",
+        "from": 4,
+        "to": 5,
+        "text": "",
+        "before": "",
+        "line": "restored proposal p2 (image) to v1 as v5",
+        "restored_from": 1
+      },
+      {
+        "name": "a rejected text proposal is one line too",
+        "id": "p1",
+        "kind": "commit",
+        "action": "rejected",
+        "from": 1,
+        "to": 1,
+        "text": "Fix the login redirect\n",
+        "before": "",
+        "line": "rejected proposal p1 (commit)"
       }
     ],
     "fold": [
@@ -364,6 +438,13 @@
           "b"
         ],
         "prompt": "a\n\nb"
+      },
+      {
+        "typed": "keep the old one",
+        "edits": [
+          "rejected proposal p2 (image)"
+        ],
+        "prompt": "keep the old one\n\nrejected proposal p2 (image)"
       }
     ]
   }

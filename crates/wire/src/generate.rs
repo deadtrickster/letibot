@@ -89,7 +89,7 @@ pub fn typescript() -> String {
              name: string;\n    \
              id: string;\n    \
              kind: string;\n    \
-             action: 'edited' | 'accepted' | 'restored';\n    \
+             action: 'edited' | 'accepted' | 'restored' | 'rejected';\n    \
              restored_from?: number;\n    \
              from: number;\n    \
              to: number;\n    \
