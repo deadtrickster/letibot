@@ -508,6 +508,9 @@ fn an_undeclared_host_is_unjudged_with_a_sentence_that_names_the_file() {
 /// `[queue] gate_host` do anything at all.
 #[test]
 fn an_unset_host_runs_the_gate_here_and_a_set_one_does_not() {
+    // The local gate's apparatus probe reaches the user manager through `XDG_RUNTIME_DIR`, which a
+    // parallel fixture may have moved: held, the probe reads this box's own.
+    let _env = letibot_testenv::EnvGuard::lock();
     assert_eq!(gate_host(), None, "nothing set this process's host");
     let wt = std::env::temp_dir().join(format!("letibot-gate-host-seam-{}", std::process::id()));
     std::fs::create_dir_all(&wt).expect("a tree");
@@ -539,8 +542,8 @@ fn an_unset_host_runs_the_gate_here_and_a_set_one_does_not() {
     );
     assert!(matches!(host.verdict, GateVerdict::Infra(_)), "{host:#?}");
     assert_eq!(host.steps[0].outcome, MergeGateOutcome::NotRun);
-    // A step that DEMANDS apparatus runs here byte for byte - no probe, no prefix taken off, no scope
-    // the local gate is `run_with_memory` and nothing else, whatever the machine has.
+    // A step that DEMANDS apparatus runs here byte for byte - no prefix taken off, no scope - on a
+    // machine the probe finds able to meet it, and is refused unrun on one it does not.
     let demanding = vec![format!(
         "{APPARATUS_ENV}=1 sh -c 'echo demand=[$LETIBOT_REQUIRE_APPARATUS]'"
     )];
@@ -551,12 +554,27 @@ fn an_unset_host_runs_the_gate_here_and_a_set_one_does_not() {
         &ctl,
         letibot_tools::exec::memory::Ask::Uncapped,
     );
-    assert_eq!(local.verdict, GateVerdict::Passed, "{local:#?}");
-    assert!(
-        local.steps[0].output.starts_with("demand=[1]\n"),
-        "the demand reaches the step as the project wrote it: {local:#?}"
-    );
-    assert!(!local.steps[0].output.contains("[gate on "), "{local:#?}");
+    let here = std::process::Command::new("sh")
+        .args(["-c", &apparatus_probe()])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .expect("the probe runs");
+    let here = apparatus_from(&String::from_utf8_lossy(&here.stdout));
+    if here.missing.is_empty() {
+        assert_eq!(local.verdict, GateVerdict::Passed, "{local:#?}");
+        assert!(
+            local.steps[0].output.starts_with("demand=[1]\n"),
+            "the demand reaches the step as the project wrote it: {local:#?}"
+        );
+        assert!(!local.steps[0].output.contains("[gate on "), "{local:#?}");
+    } else {
+        assert!(
+            matches!(&local.verdict, GateVerdict::Infra(w) if w.contains(&here.missing[0])),
+            "a machine without the apparatus refuses the step by name: {local:#?}"
+        );
+        assert_eq!(local.steps[0].outcome, MergeGateOutcome::NotRun);
+    }
     assert_eq!(local.steps[0].command, demanding[0]);
     // And the name a row carries is the host's, so the queue's green line says which machine
     // judged the target.

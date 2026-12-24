@@ -1756,6 +1756,9 @@ fn a_row_written_before_the_cause_existed_still_reads_as_a_persons_stop() {
 /// A guessed `person` is FINAL, so the first refusal is the direction that cannot cost a resume.
 #[test]
 fn the_two_ungated_doors_leave_different_rows_on_one_child() {
+    let Some(_) = a_scope_tree() else {
+        return;
+    };
     use letibot_tools::builtins::task::TaskRunner as _;
     use letibot_transcript::{ToolCall, ToolOutcome};
     let (runner, handle, slot, store, dir, place) = a_queued_child("actor-two-ungated-doors");
@@ -5522,4 +5525,13 @@ fn an_unsaid_stop_survives_the_row_and_refuses_a_resume() {
     assert!(why.contains("did not say who"), "{why}");
     assert!(!why.contains("a person"), "no person stood there: {why}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A box that cannot make a command a cgroup of its own seats no `bash` and refuses a confined
+/// seat, so a test that runs a command or opens one needs the tree.
+fn a_scope_tree() -> Option<()> {
+    letibot_tokencore::apparatus::present(
+        "a process-lifetime tree (cgroup v2; process groups on macOS)",
+        letibot_tools::host_tree().map(|t| t.prune()).is_ok(),
+    )
 }

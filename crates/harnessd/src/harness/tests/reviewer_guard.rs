@@ -155,6 +155,9 @@ fn assert_the_guards_own_words(tell: &str, guard: &Endpoint) {
 /// this change's to move.
 #[test]
 fn an_attended_sessions_card_for_a_guard_that_does_not_answer_is_unchanged() {
+    let Some(_) = a_scope_tree() else {
+        return;
+    };
     let dir = Scratch::new("reviewer-guard-attended");
     let guard = a_dead_guard();
     let parts = Parts::load(&Config::for_this_box(&dir.0)).expect("the tokeniser loads");
@@ -271,4 +274,13 @@ fn a_reviewer_whose_guard_does_not_answer_is_refused_and_nobody_is_asked() {
         crate::queue_asks::open_asks(&store, QUEUE).is_empty(),
         "a queue board waits on the operator"
     );
+}
+
+/// A box that cannot make a command a cgroup of its own seats no `bash` and refuses a confined
+/// seat, so a test that runs a command or opens one needs the tree.
+fn a_scope_tree() -> Option<()> {
+    letibot_tokencore::apparatus::present(
+        "a process-lifetime tree (cgroup v2; process groups on macOS)",
+        letibot_tools::host_tree().map(|t| t.prune()).is_ok(),
+    )
 }

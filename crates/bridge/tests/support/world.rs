@@ -16,6 +16,12 @@ use serde_json::json;
 
 pub const ANSWER: &str = "answer-marker: said";
 
+/// The world's models catalogue: `glm-5.4` is Zhipu's newest, so a session on `[glm]` with no
+/// model named starts on it. The shipped snapshot fills in every other model.
+pub const CATALOGUE: &str = r#"{"zhipuai":{"models":{"glm-5.4":{
+"limit":{"context":200000,"output":131072},"modalities":{"output":["text"]},
+"release_date":"2026-11-23","tool_call":true}}}}"#;
+
 /// A directory that removes itself.
 pub struct TempDir(PathBuf);
 
@@ -212,8 +218,16 @@ impl World {
         let dir = TempDir::new(tag);
         let root = dir.path().to_path_buf();
         std::fs::create_dir_all(root.join("config/letibot")).expect("config dir");
+        std::fs::create_dir_all(root.join("home")).expect("home dir");
+        // The models catalogue picks `[glm]`'s default model. A box's own cache under `$HOME`
+        // would pick it instead, so the world names the catalogue it serves.
+        let catalogue = root.join("models.json");
+        std::fs::write(&catalogue, CATALOGUE).expect("models.json");
         // SAFETY: one test per binary, set before the daemon, the bridge or any config reader.
         unsafe {
+            std::env::set_var("HOME", root.join("home"));
+            std::env::set_var("XDG_CACHE_HOME", root.join("cache"));
+            std::env::set_var("LETIBOT_MODELS_JSON", &catalogue);
             std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
             std::env::set_var("XDG_DATA_HOME", root.join("data"));
             std::env::set_var("LETIBOT_STORE", root.join("sessions.db"));

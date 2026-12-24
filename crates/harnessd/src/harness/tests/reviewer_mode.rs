@@ -49,6 +49,9 @@ fn bash<'a>(args: &'a serde_json::Value, ws: &'a str) -> GateCall<'a> {
 
 #[test]
 fn a_reviewer_at_the_operators_allow_all_asks_nothing_at_all() {
+    let Some(_) = a_scope_tree() else {
+        return;
+    };
     let ws = letibot_sessionlog::testing::scratch_root().join(format!(
         "letibot-reviewer-mode-{}-{}",
         std::process::id(),
@@ -123,4 +126,13 @@ fn a_reviewer_at_the_operators_allow_all_asks_nothing_at_all() {
     if let Some(db) = &cfg.store {
         let _ = std::fs::remove_file(db);
     }
+}
+
+/// A box that cannot make a command a cgroup of its own seats no `bash` and refuses a confined
+/// seat, so a test that runs a command or opens one needs the tree.
+fn a_scope_tree() -> Option<()> {
+    letibot_tokencore::apparatus::present(
+        "a process-lifetime tree (cgroup v2; process groups on macOS)",
+        letibot_tools::host_tree().map(|t| t.prune()).is_ok(),
+    )
 }

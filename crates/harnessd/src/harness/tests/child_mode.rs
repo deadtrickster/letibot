@@ -1560,6 +1560,9 @@ fn gate_verdict(h: &Harness, command: &str) -> letibot_tools::GateDecision {
 /// it, and clamped them to `writes allowed`, whose `exec` is *ask*.
 #[test]
 fn a_child_of_an_allow_all_parent_runs_exec_without_a_card() {
+    let Some(_) = a_scope_tree() else {
+        return;
+    };
     use std::sync::atomic::Ordering;
     let dir = Scratch::new("child-mode-live-allow-all");
     let cards: Cards = Default::default();
@@ -1637,6 +1640,9 @@ fn a_child_of_an_allow_all_parent_runs_exec_without_a_card() {
 /// keeps it.
 #[test]
 fn a_stored_allow_all_beats_the_daemons_argv_mode_for_a_child() {
+    let Some(_) = a_scope_tree() else {
+        return;
+    };
     use std::sync::atomic::Ordering;
     let dir = Scratch::new("child-mode-argv-vs-row");
     let path = dir.0.join("sessions.db");
@@ -1719,6 +1725,9 @@ fn a_stored_allow_all_beats_the_daemons_argv_mode_for_a_child() {
 /// it denied is not seated at all.
 #[test]
 fn a_childs_deny_list_narrows_the_point_it_inherits() {
+    let Some(_) = a_scope_tree() else {
+        return;
+    };
     use std::sync::atomic::Ordering;
     let dir = Scratch::new("child-mode-deny-list");
     let cards: Cards = Default::default();
@@ -1776,6 +1785,9 @@ fn a_childs_deny_list_narrows_the_point_it_inherits() {
 /// edge is this seat's own conversation (`cc-r625`), and the session has not been prompted yet.
 #[test]
 fn a_seat_sets_allow_all_at_the_start_of_the_session_it_owns() {
+    let Some(_) = a_scope_tree() else {
+        return;
+    };
     let dir = Scratch::new("mode-owned-start");
     let (parts, mut cfg, registry, path) = daemon_at(&dir, Mode::WRITES_ALLOWED);
     cfg.seat = crate::config::Seat::Coder;
@@ -1833,6 +1845,9 @@ fn a_seat_sets_allow_all_at_the_start_of_the_session_it_owns() {
 /// start recorded the confirm.
 #[test]
 fn a_session_owned_by_its_parent_edge_restores_allow_all_without_a_head() {
+    let Some(_) = a_scope_tree() else {
+        return;
+    };
     let dir = Scratch::new("mode-owned-restore");
     let (parts, mut cfg, registry, _path) = daemon_at(&dir, Mode::WRITES_ALLOWED);
     cfg.seat = crate::config::Seat::Coder;
@@ -1944,4 +1959,13 @@ fn a_vouched_move_says_the_confinement_the_substrate_holds() {
          survives the move: {said}"
     );
     let _ = std::fs::remove_dir_all(&dir.0);
+}
+
+/// A box that cannot make a command a cgroup of its own seats no `bash` and refuses a confined
+/// seat, so a test that runs a command or opens one needs the tree.
+fn a_scope_tree() -> Option<()> {
+    letibot_tokencore::apparatus::present(
+        "a process-lifetime tree (cgroup v2; process groups on macOS)",
+        letibot_tools::host_tree().map(|t| t.prune()).is_ok(),
+    )
 }

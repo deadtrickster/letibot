@@ -26,7 +26,11 @@ fn a_versioned_or_dated_model_name_in_providers_toml_does_not_stop_the_session_o
     .expect("the fixture's providers");
     let mut cfg = Config::for_this_box(&dir);
     cfg.session_id = "s-task-config-models".into();
-    cfg.seat = crate::config::Seat::Coder;
+    // A seat that seats `task` and runs no command: a confined seat needs a cgroup and bwrap, and
+    // what is under test is the description, not a boundary.
+    cfg.seat = crate::config::Seat::Leticode;
+    cfg.unconfined = true;
+    cfg.allow_bash = false;
     at_always_ask(&mut cfg);
     cfg.providers_file = Some(file);
     cfg.store = Some(dir.join("sessions.db"));

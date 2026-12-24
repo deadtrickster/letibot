@@ -50,11 +50,14 @@ fn the_sessions_own_dir(sid: &str) -> std::path::PathBuf {
 /// session is handed the one for its own session.
 #[test]
 fn a_session_opens_with_a_tmux_directory_of_its_own_and_a_childs_is_its_own() {
-    let root = letibot_sessionlog::testing::scratch_root()
-        .join(format!("own-tmux-{}", std::process::id()));
-    std::fs::create_dir_all(&root).expect("the scratch directory");
-    let parent = opened(&root, "s-own-tmux");
-    let child = opened(&root, "s-own-tmux-sub-1");
+    let Some(_) = a_scope_tree() else {
+        return;
+    };
+    // The owner roots sit under the cache dir, which on a box may be one this user cannot write.
+    let own = OwnBox::new("own-tmux", "");
+    let root = own.workspace();
+    let parent = opened(root, "s-own-tmux");
+    let child = opened(root, "s-own-tmux-sub-1");
 
     let theirs = the_tmux_dir_a_command_got(&parent);
     let theirs_child = the_tmux_dir_a_command_got(&child);
@@ -72,4 +75,13 @@ fn a_session_opens_with_a_tmux_directory_of_its_own_and_a_childs_is_its_own() {
         theirs, theirs_child,
         "a subagent's exec environment must not be its parent's, or one `kill-server` ends both"
     );
+}
+
+/// A box that cannot make a command a cgroup of its own seats no `bash` and refuses a confined
+/// seat, so a test that runs a command or opens one needs the tree.
+fn a_scope_tree() -> Option<()> {
+    letibot_tokencore::apparatus::present(
+        "a process-lifetime tree (cgroup v2; process groups on macOS)",
+        letibot_tools::host_tree().map(|t| t.prune()).is_ok(),
+    )
 }
