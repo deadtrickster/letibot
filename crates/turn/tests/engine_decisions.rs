@@ -2868,7 +2868,7 @@ fn nudge_rows(session: &Session) -> Vec<String> {
                 speaker: letibot_transcript::Speaker::Agent,
                 parts,
             } => parts.iter().find_map(|part| match part {
-                UserPart::Text { text } if text.starts_with("Your reply said nothing") => {
+                UserPart::Text { text } if text.starts_with("That reply came back") => {
                     Some(text.clone())
                 }
                 _ => None,
@@ -2963,6 +2963,14 @@ fn an_empty_reply_after_a_tool_result_is_asked_again_with_a_nudge() {
         1,
         "the nudge is one row of the record, where the model is sent it"
     );
+    // And the row says it is a re-ask, in the words the person reads it by: the 12-24 sweep read
+    // the old opening - *Your reply said nothing* - as the reply having failed, on a turn that
+    // went on to answer in full.
+    let nudge = &nudge_rows(&session)[0];
+    assert!(
+        nudge.contains("the same request sent once more"),
+        "the nudge does not say it is a re-ask: {nudge}"
+    );
     assert_eq!(
         session
             .items
@@ -2974,7 +2982,7 @@ fn an_empty_reply_after_a_tool_result_is_asked_again_with_a_nudge() {
                     parts
                 } if parts.iter().any(|p| matches!(
                     p,
-                    UserPart::Text { text } if text.starts_with("Your reply said nothing")
+                    UserPart::Text { text } if text.starts_with("That reply came back")
                 ))
             ))
             .expect("the nudge is a row"),

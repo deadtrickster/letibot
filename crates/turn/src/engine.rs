@@ -261,13 +261,16 @@ fn round_said_something(ok: &TurnOk) -> bool {
 /// What the harness says when it asks a round again because the answer said nothing: one line, in
 /// the harness's own voice (`Speaker::Agent`, the shape every harness notice has), naming what came
 /// back and the two moves that answer it. A row rather than a `tail` item because it is an event the
-/// model is sent, and the conversation keeps one row per event.
+/// model is sent, and the conversation keeps one row per event. The row is read by the person too,
+/// verbatim, so it says it is a re-ask: the 12-24 sweep read the old opening - *Your reply said
+/// nothing* - as the reply having failed, on turns that went on to answer in full.
 fn continuation_nudge() -> TranscriptItem {
     TranscriptItem::User {
         speaker: letibot_transcript::Speaker::Agent,
         parts: vec![letibot_transcript::UserPart::Text {
-            text: "Your reply said nothing and called no tool. Continue where you stopped: make \
-                   the next tool call, or give the answer."
+            text: "That reply came back with nothing in it (no content, no tool call), so this is \
+                   the same request sent once more. Continue where you stopped: make the next tool \
+                   call, or give the answer."
                 .into(),
         }],
     }
