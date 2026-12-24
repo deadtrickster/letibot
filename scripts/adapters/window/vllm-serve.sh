@@ -10,6 +10,10 @@ GPU=${GPU:-0}
 PORT=${PORT:-8000}
 MAX_STALENESS=${MAX_STALENESS:-8}
 MAX_INFLIGHT=${MAX_INFLIGHT:-16}
+HOST=${HOST:-127.0.0.1}
+# lora: the trainer publishes adapter files vLLM loads (one box, or a shared filesystem).
+# nccl: merged weights over NCCL, for a trainer on another box with no shared filesystem (Sparks).
+SYNC=${SYNC:-lora}
 case $variant in
   A)
     model=$RUN/serve/fp8
@@ -24,11 +28,23 @@ case $variant in
     exit 2
     ;;
 esac
+case $SYNC in
+  lora)
+    sync=(--enable-lora --max-lora-rank 32 --max-loras $((MAX_STALENESS + 2))
+      --lora-target-modules q_proj k_proj v_proj o_proj)
+    export VLLM_ALLOW_RUNTIME_LORA_UPDATING=1
+    ;;
+  nccl) sync=(--weight-transfer-config '{"backend":"nccl"}') ;;
+  *)
+    echo "SYNC is lora or nccl" >&2
+    exit 2
+    ;;
+esac
 mkdir -p "$RUN/logs"
-export CUDA_VISIBLE_DEVICES=$GPU VLLM_SERVER_DEV_MODE=1 VLLM_ALLOW_RUNTIME_LORA_UPDATING=1
+export CUDA_VISIBLE_DEVICES=$GPU VLLM_SERVER_DEV_MODE=1
 exec "$ENVS/vllm/bin/vllm" serve "$model" \
   --served-model-name qwen4-rollout \
-  --host 127.0.0.1 --port "$PORT" \
+  --host "$HOST" --port "$PORT" \
   --language-model-only \
   --max-model-len "$window" \
   --max-num-seqs $((2 * MAX_INFLIGHT)) \
@@ -36,6 +52,5 @@ exec "$ENVS/vllm/bin/vllm" serve "$model" \
   --enable-auto-tool-choice --tool-call-parser qwen3_xml --reasoning-parser qwen3 \
   --default-chat-template-kwargs '{"enable_thinking": false}' \
   --return-tokens-as-token-ids --logprobs-mode processed_logprobs \
-  --enable-lora --max-lora-rank 32 --max-loras $((MAX_STALENESS + 2)) \
-  --lora-target-modules q_proj k_proj v_proj o_proj \
+  "${sync[@]}" \
   "${@:2}" 2>&1 | tee -a "$RUN/logs/vllm-$variant.log"
