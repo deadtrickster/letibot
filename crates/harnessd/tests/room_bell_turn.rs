@@ -441,6 +441,9 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
                     "letibot_room::Ref {",
                     // A doc line naming where a seat's state is derived.
                     "letibot_room::seat`",
+                    // Room attachments: the count and size limits a say or an upload is held to.
+                    "letibot_room::chat::MAX_ATTACHMENTS",
+                    "letibot_room::blob::MAX_BLOB",
                 ],
             };
             let allowed: usize = items.iter().map(|item| used.matches(item).count()).sum();
