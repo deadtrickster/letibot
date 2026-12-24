@@ -33,6 +33,8 @@ letibot-dash.workspace = true
 letibot-room.workspace = true
 # The store the package sessions of every daemon on this box are listed from.
 letibot-tokencore.workspace = true
+# head-api's `claude-code` session kind reads Claude Code transcripts through the importer.
+letibot-claude.workspace = true
 serde_json.workspace = true
 # The browser bridge's `/ask` body.
 serde.workspace = true

@@ -477,13 +477,19 @@ impl Source {
         Ok(report)
     }
 
+    /// The transcript file `id` names, for a reader that pages it by byte ranges itself.
+    pub fn locate(&self, id: &str) -> Result<PathBuf> {
+        self.find(id)
+    }
+
     /// Where `<id>` is, by walking the projects one level deep. The id is the file's stem.
     fn find(&self, id: &str) -> Result<PathBuf> {
         let not_found = || ImportError::NoSuchSession {
             id: id.to_string(),
             dir: self.dir.clone(),
         };
-        if id.is_empty() {
+        // The id becomes a file name, so a `/` or `..` would name a file outside the directory.
+        if !is_session_id(id) {
             return Err(not_found());
         }
         let projects = std::fs::read_dir(&self.dir).map_err(|e| ImportError::NoDirectory {
@@ -538,6 +544,44 @@ impl Source {
             .flatten()
             .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("jsonl"))
             .count() as u64
+    }
+}
+
+/// Whether `id` can be a transcript's stem: Claude Code names them by uuid, and anything that is
+/// not a bare word of hex digits and dashes is refused before it reaches a path.
+pub fn is_session_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+}
+
+/// The per-line interpreter [`Source::read`] runs, for a caller that feeds lines itself: a page
+/// read backwards from a byte offset, or a tail of a file that is still growing. The state (the
+/// calls seen, a sidechain in progress) carries across [`LineReader::line`] calls.
+#[derive(Default)]
+pub struct LineReader {
+    st: State,
+    report: Report,
+}
+
+impl LineReader {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// One complete line. `line_no` is echoed on what it emits and is whatever the caller pages by.
+    pub fn line(&mut self, sid: &str, line_no: u64, raw: &str, sink: &mut dyn FnMut(Event)) {
+        interpret(
+            sid,
+            line_no,
+            raw.trim_end(),
+            true,
+            &mut self.st,
+            &mut self.report,
+            sink,
+        );
+    }
+
+    pub fn report(&self) -> &Report {
+        &self.report
     }
 }
 
