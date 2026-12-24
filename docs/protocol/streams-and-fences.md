@@ -140,34 +140,37 @@ turn whose edits happened before that moment has nothing to summarise (`docs/rem
 
 ### `letibot-notice` v1
 
-IS (`docs/remote-control.md:214-231`, `head_api/notices.rs`):
+IS (`docs/remote-control.md:268-298`, `head_api/notices.rs`):
 
 ```json
-{"version":1,"level":"warn","code":"provider_stall","text":"glm/glm-5.4 has gone quiet - nothing \
-came back for 90 seconds","model":"glm/glm-5.4","since_ms":12,"id":"provider_stall@1797947424000"}
+{"version":1,"level":"warn","code":"self_door_waiting","text":"the model server for local/qwen \
+at 127.0.0.1:8080 is not answering; waiting for it to come back","model":"local/qwen","since_ms":12,\
+"id":"self_door_waiting@1797947424000"}
 ```
 
-* It rides the stream on a line of its own and **never ends the stream** (`docs/remote-control.md:214-216`).
-* `level` is `warn` for a trouble the session is working through, `info` for the end of one or a name
-  the ladder skipped, `error` for the one no wait lifts (a spent account)
-  (`docs/remote-control.md:224-226`, the code table at `head_api/notices.rs:134-144`).
-* `code` is the warning's own code, or `provider_<kind>` for the provider's four troubles
-  (`head_api/notices.rs:34`, `:200`). The codes a chat is told about are `model_fallback`,
-  `limit_park`, `provider_rate_limit`, `provider_timeout`, `provider_stall`, `model_fallback_skip`,
-  `limit_resumed`, `limit_returned`, `provider_quota`, `model_endpoint_retry`, `endpoint_refused`,
-  `self_door_waiting`, `self_door_back`, `self_door_down`, `provider_answered` and `provider_back`
-  (`notices.rs:136-143`); anything else is not a notice at all (`:143`).
-* `model` is the model it is about, empty when the event names none (`docs/remote-control.md:226-227`).
+* It rides the stream on a line of its own and **never ends the stream** (`docs/remote-control.md:268-270`).
+* `level` is `warn` for a line that stands, `info` for a line that comes down (a door or an endpoint
+  that answers again), `error` for a note the log files as a failure - a spent account, a refused
+  connection (`docs/remote-control.md:278-288`, `head_api/notices.rs::noted`).
+* The events are the TUI's: one model, `letibot_sessionlog::notice`, decides for both heads which
+  line stands and when it comes down. A standing line is `self_door_waiting`, the limit line
+  (`limit_park`, `model_fallback`, `limit_resumed`, `limit_returned`) and `model_retry` while the
+  ladder tries an endpoint; a note is the TUI's conversation note (`endpoint_refused`,
+  `model_endpoint_retry`, `provider_quota`, `provider_back`, `model_fallback_skip`,
+  `provider_refusal_body`, ...) and is said once, standing on no line. The ladder's `rate_limit`,
+  `timeout` and `stall` are the retry row's to say and are not notices
+  (`notices.rs::notice_of`, `letibot_sessionlog::notice::shown`).
+* `model` is the model it is about, empty when the event names none (`docs/remote-control.md:283-284`).
 * `id` (additive, `code@ts`) is the notice's own identity: the same event keeps it across polls and
   a new event gets a new one, so a client dismisses a notice by `id` and keeps it dismissed until a
   different `id` arrives. An older daemon sends none.
-* `follow` (additive, `turn_continues` only) and `action` (additive, `provider_back` and
-  `self_door_down` only: `{id, label, method, path, body}`) are optional objects; every other
-  notice omits both. The action is one tap on a head - the verb route's `/retry` - and the daemon
-  never resumes a stopped turn by itself (`docs/remote-control.md`, the recovery-offer section).
+* `follow` (additive, `turn_continues` only) and `action` (additive, `provider_back` only:
+  `{id, label, method, path, body}`) are optional objects; every other notice omits both. The
+  action is one tap on a head - the verb route's `/retry` - and the daemon never resumes a stopped
+  turn by itself (`docs/remote-control.md`, the recovery-offer section).
 * The notice is said to the person reading the chat and never sent to the model
-  (`docs/remote-control.md:228-229`). Only a lift takes a standing notice down; a skipped name is
-  said once and forgotten (`docs/remote-control.md:230-231`). The standing trouble is what
+  (`docs/remote-control.md:287-288`). Only a line's stand and its lift are held; a note is said once
+  and forgotten (`docs/remote-control.md:290-298`). The line still standing is what
   `GET …/status` answers as `notice` (`docs/remote-control.md`, `fixtures/status-200.json`).
 
 ### `letibot-delivery` v1

@@ -2049,10 +2049,10 @@ pub struct Server {
     /// The notifier thread's queue; `None` until the background starts (or forever, notifications
     /// off).
     outbox: std::sync::Mutex<Option<mpsc::Sender<Value>>>,
-    /// The provider trouble each session last left standing, with the instant it was filed: what
-    /// `GET /v1/sessions/{model}/status` answers with. A lift takes it down, so an entry is always
-    /// a trouble still unresolved.
-    notices: std::sync::Mutex<HashMap<String, (Notice, u64)>>,
+    /// The provider-trouble lines each session has left standing, as the one model the TUI draws
+    /// from: what `GET /v1/sessions/{model}/status` answers with. The feed is created when a head
+    /// attaches to the session, so an entry means this server has seen its events since then.
+    notices: std::sync::Mutex<HashMap<String, letibot_sessionlog::notice::Feed>>,
     background: AtomicBool,
     /// Set by [`Server::stop`]: the accept loop and the watch supervisor return at their next turn.
     stopped: AtomicBool,
@@ -2283,20 +2283,21 @@ impl Server {
 
     /// File what the daemon says about its own provider trouble, so the status route can still
     /// answer with it long after the stream that saw it closed. Every event reaches this - the
-    /// watch head's and a completion's - and a lift takes the held notice down instead of joining
-    /// it, so an entry is always a trouble still unresolved.
+    /// watch head's and a completion's - and each one goes through the model the TUI draws from, so
+    /// a line stands and comes down on the same events in both heads.
     fn remember_notice(&self, session: &str, event: &SessionEvent, ts: u64) {
-        let Some(notice) = notice_of(event) else {
-            return;
-        };
         let mut held = self.notices.lock().unwrap_or_else(|e| e.into_inner());
-        match notice.effect() {
-            notices::Effect::Lift => held.remove(session),
-            notices::Effect::Trouble => held.insert(session.to_string(), (notice, ts)),
-            // A skipped name is said in the stream and then forgotten: it neither raises a notice
-            // nor takes the standing one down.
-            notices::Effect::Remark => None,
-        };
+        held.entry(session.to_string())
+            .or_default()
+            .apply(event, ts);
+    }
+
+    /// The lines a snapshot's warnings leave standing, filed when a head attaches: a trouble that
+    /// was already on screen before this server started is not lost by the first event after it.
+    fn seed_notices(&self, session: &str, warnings: &[letibot_sessionlog::view::Warned]) {
+        let mut held = self.notices.lock().unwrap_or_else(|e| e.into_inner());
+        held.entry(session.to_string())
+            .or_insert_with(|| notices::feed_from_warnings(warnings));
     }
 
     /// The labels a session's cards go to: the account that last drove it, else every configured
@@ -3130,12 +3131,17 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
     else {
         return;
     };
-    let (open, asks) = match &hello {
+    let (open, asks, warnings) = match &hello {
         ServerFrame::Hello {
             snapshot: Some(s), ..
-        } => (s.open_decisions.clone(), s.open_secrets.clone()),
-        _ => (Vec::new(), Vec::new()),
+        } => (
+            s.open_decisions.clone(),
+            s.open_secrets.clone(),
+            s.warnings.clone(),
+        ),
+        _ => (Vec::new(), Vec::new(), Vec::new()),
     };
+    server.seed_notices(session, &warnings);
     let (tx, rx) = mpsc::channel();
     let spawned = std::thread::Builder::new()
         .name("head-api-watch-pump".into())
@@ -5254,9 +5260,10 @@ fn mode_word(point: letibot_tools::mode::Mode) -> &'static str {
     }
 }
 
-/// The notice a chip shows: the newer of what this server saw live and what the daemon's snapshot
-/// filed beside the conversation, and `null` when the newest of the two is a lift. `since_ms` is
-/// how long it has been standing.
+/// The notice a chip shows: the newest line still standing for this session, and `null` when
+/// nothing does. `since_ms` is how long it has been standing. A server that has seen the session's
+/// events holds the feed itself; one that has not replays the snapshot's warnings, as a head that
+/// attached mid-episode does.
 fn latest_notice(
     server: &Server,
     session: &str,
@@ -5268,17 +5275,13 @@ fn latest_notice(
         .unwrap_or_else(|e| e.into_inner())
         .get(session)
         .cloned();
-    let newest = held
-        .into_iter()
-        .chain(notices::latest_filed(filed))
-        .max_by_key(|(_, ts)| *ts)?;
-    (newest.0.effect() != notices::Effect::Lift).then(|| {
-        newest.0.body(
-            notices::age_ms(newest.1, letibot_sessionlog::registry::now_ms()),
-            &notices::notice_id(&newest.0.code, newest.1),
-            session,
-        )
-    })
+    let feed = held.unwrap_or_else(|| notices::feed_from_warnings(filed));
+    let newest = feed.newest()?;
+    Some(notices::standing(newest).body(
+        notices::age_ms(newest.at_ms, letibot_sessionlog::registry::now_ms()),
+        &notices::notice_id(&newest.code, newest.at_ms),
+        session,
+    ))
 }
 
 /// One bounded attach for the status route: the daemon's briefs and this session's snapshot, from
@@ -9229,7 +9232,7 @@ fn follow_turn(
                 // A provider trouble rides the stream as one `letibot-notice` line and never ends
                 // it: a chat has no status line, and the notice is said to the person reading the
                 // message, never into the model's context. The turn goes on underneath it.
-                if let Some(notice) = notice_of(&event) {
+                if let Some(notice) = notice_of(&event, ts) {
                     server.remember_notice(session_id, &event, ts);
                     let since = notices::age_ms(ts, letibot_sessionlog::registry::now_ms());
                     let id = notice_id(&notice.code, ts);

@@ -53,6 +53,8 @@ pub mod fleet;
 pub mod hub;
 pub mod log;
 pub mod metrics_tap;
+// What a head shows for a provider trouble, and when it stops: one model for the TUI and a chat.
+pub mod notice;
 /// Who a session is for - the rule every list of sessions is grouped by. See [`origin`].
 pub mod origin;
 // The pane contract's document (`docs/plugins-slice1.md`): the shapes a `pane_<name>`

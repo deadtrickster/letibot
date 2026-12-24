@@ -135,15 +135,19 @@ Rules the set pins:
   and not an invitation to add one (`404` `no_row`); words the board already holds are `409`
   `already_there`; no content is `400` `no_content` and a state outside the five words is `400`
   `bad_status`. A daemon that takes the write and never answers for it is `504` `no_answer`.
-- A provider trouble published mid-turn rides the completion as one `letibot-notice` fence, on its
-  own paragraph, and never ends the stream; it never reaches the model's next read. A limit park is
-  what `status` answers as `notice` until its lift takes it down, and a name the ladder skipped is
-  said once and leaves the standing trouble standing. The notice carries an additive `id`
-  (`code@ts`): the same event keeps it across polls, so a chat dismisses the notice by `id` and
-  keeps it dismissed until a different `id` arrives (a new trouble, or a recovery offer) - the
-  server keeps no dismissal state. A provider that answers again - a request here, or a probe or
-  request in another session on the same door - lifts the standing notice with `info`, code
-  `provider_answered`. A completion that gets no reply before its
+- The lines a chat is told about are the TUI's, off the one model both heads draw from
+  (`letibot_sessionlog::notice`): a waiting row, a limit line and a retry row stand and lift on the
+  same events, in the same order, on a screen and in a chat. A standing line is what `status`
+  answers as `notice` until it comes down; a note beside the conversation (`provider_quota`,
+  `provider_back`, a skipped name) is said once and stands on no line. A provider trouble published
+  mid-turn rides the completion as one `letibot-notice` fence, on its own paragraph, and never ends
+  the stream; it never reaches the model's next read. A limit park is what `status` answers as
+  `notice` until a turn that ends after it closes the line, and a name the ladder skipped is said
+  once and leaves the standing line standing. The notice carries an additive `id` (`code@ts`): the
+  same event keeps it across polls, so a chat dismisses the notice by `id` and keeps it dismissed
+  until a different `id` arrives (a new line, or a recovery offer) - the server keeps no dismissal
+  state. A provider that answers again - a request here, or a probe or request in another session
+  on the same door - lifts the standing line with `info`, code `provider_answered`. A completion that gets no reply before its
   first-token deadline ends with one `letibot-notice` fence of its own (`code: completion_no_reply`)
   instead of a 502: the text says whether the turn started and what `status` says holds the
   session. A completion whose turn outlives the stream's deadline ends the same way, with an
@@ -318,7 +322,7 @@ Rules the set pins:
 | `todos-200.json` | `GET /v1/sessions/{model}/todos` for an owner: the model's row with the edge it waits on, and the operator's row under it. |
 | `todos-post-202.json` | `POST /v1/sessions/{model}/todos` with `{"content":"Pin the card dock"}`: accepted, the operator's, `pending` because the body said no state. |
 | `todos-patch-403-not-yours.json` | `PATCH` moving the state of the model's row: `not_yours`, and the row stands where the model left it. |
-| `completion-trouble.sse` | a completion with a provider stall published while it ran: the fence sits between two text deltas on its own paragraph; `finish_reason: "stop"` and `[DONE]` still close it. |
+| `completion-trouble.sse` | a completion with a spent account published while it ran: the note's `error` fence sits between two text deltas on its own paragraph, the stall beside it says nothing; `finish_reason: "stop"` and `[DONE]` still close it. |
 | `tool-missing-spill-200.json` | `GET /v1/sessions/{model}/tool/{call_id}` on a call whose output spilled and whose spill file is gone: `full: false`, `spill` named, `output_bytes` the size the seam gives, and `output` what the row keeps. |
 | `tool-404-no-call.json` | the same route with a call id the session does not hold: `404` `no_call`, and it never says what the call held. |
 | `completion-steer.sse` | `POST /v1/chat/completions` with `"delivery": "steer"` while a turn runs: the stream opens with one `letibot-delivery` fence naming the turn it joined (`finish_reason: "stop"`, `[DONE]` close it when that turn ends). |

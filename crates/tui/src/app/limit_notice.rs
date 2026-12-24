@@ -5,37 +5,30 @@
 use super::*;
 use rano::agent::status as facts;
 
-/// The warning codes that raise the limit notice: a session that moved models, parked, or came back.
-pub(crate) const LIMIT_NOTICES: &[&str] = &[
-    "model_fallback",
-    "limit_park",
-    "limit_resumed",
-    "limit_returned",
-];
-
 impl App {
-    /// The limit episode's notice: its newest note, which supersedes the older ones (still in
-    /// `/notes`). A park, a lift or a return closes once a turn has ended after it.
+    /// The limit episode's notice, read off the shared trouble model: its newest line, which
+    /// supersedes the older ones (still in `/notes`). A park, a lift or a return closes once a turn
+    /// has ended after it.
     pub(crate) fn limit_notice(&self) -> Option<String> {
-        let newest = self
-            .notes
-            .iter()
-            .filter_map(|(_, n)| match n {
-                Note::Warned(w)
-                    if LIMIT_NOTICES.contains(&w.code.as_str()) && !self.is_retired(n) =>
-                {
-                    Some(w)
-                }
-                _ => None,
-            })
-            .next_back()?;
-        match newest.code.as_str() {
+        let shown = self.trouble.line(letibot_sessionlog::notice::Line::Limit)?;
+        // A dismissal is the note's own, by the key `ctrl-n` retires it under.
+        let n = Note::Warned(letibot_sessionlog::view::Warned {
+            code: shown.code.clone(),
+            detail: shown.detail.clone(),
+            ts: shown.at_ms,
+        });
+        if self.is_retired(&n) {
+            return None;
+        }
+        match shown.code.as_str() {
             // The parked turn's own line says it, in local time.
             "limit_park" if self.turn_parked() => None,
-            "limit_park" | "limit_resumed" | "limit_returned" if self.turn_ended_ts > newest.ts => {
+            "limit_park" | "limit_resumed" | "limit_returned"
+                if self.turn_ended_ts > shown.at_ms =>
+            {
                 None
             }
-            _ => Some(limit_words(&newest.code, &newest.detail)),
+            _ => Some(shown.text.clone()),
         }
     }
 
@@ -55,11 +48,4 @@ impl App {
         let said = format!("{said} · ctrl-n dismisses");
         crate::ui::render::row_strings(&facts::warning(&said, w), self.cfg.palette())
     }
-}
-
-/// One line for a limit warning: `glm/glm-5.3 hit its limit (resets 07:15:00 UTC) - now on
-/// deepseek/deepseek-flash`. The wording is the log's, not this head's: a chat head drawing the
-/// same warning says the same sentence, so one event is never said two ways.
-pub(crate) fn limit_words(code: &str, detail: &str) -> String {
-    letibot_sessionlog::warning::limit_words(code, detail).text
 }

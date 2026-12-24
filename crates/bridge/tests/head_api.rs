@@ -4015,7 +4015,9 @@ fn bad_pairing_requests_are_refused() {
 }
 
 /// R683: a turn that fails in the daemon reaches LibreChat as an OpenAI-style error rather than
-/// as text or as a stream left open.
+/// as text or as a stream left open. The refusal the provider answered is a note the TUI files
+/// beside the conversation, so the chat is told it first - and the stream it opened ends on the
+/// error chunk that carries the failure's own words.
 #[test]
 fn a_failed_turn_reaches_librechat_as_an_openai_error() {
     let _env = lock_env();
@@ -4029,13 +4031,25 @@ fn a_failed_turn_reaches_librechat_as_an_openai_error() {
     let addr = start_server(&world);
     expose(&world);
     let (status, body) = chat(addr, &model_id(&world), "say hello");
-    assert_eq!(status, 502, "a failed turn was not an error: {body}");
-    let v: Value = serde_json::from_str(&body).expect("an OpenAI error body");
-    assert_eq!(v["error"]["type"], "server_error", "{body}");
-    let msg = v["error"]["message"].as_str().unwrap_or_default();
+    assert_eq!(status, 200, "the note opened the stream: {body}");
+    let note = fence_json(&streamed_content(&sse_chunks(&body)), "notice")
+        .expect("the refusal note rides the stream");
+    assert_eq!(note["code"], "provider_refusal_body", "{body}");
+    assert_eq!(note["level"], "info", "{body}");
+    let err = sse_chunks(&body)
+        .into_iter()
+        .find_map(|c| c["error"].as_object().cloned())
+        .unwrap_or_else(|| panic!("a failed turn was not an error: {body}"));
+    assert_eq!(err["type"], "server_error", "{body}");
+    let msg = err["message"].as_str().unwrap_or_default();
     assert!(
         msg.contains("the endpoint cannot answer this"),
         "the failure's own words are the message: {body}"
+    );
+    assert!(
+        body.find("provider_refusal_body").expect("the note")
+            < body.find("turn_failed").expect("the error"),
+        "the note came before the error it explains: {body}"
     );
 }
 
@@ -6220,9 +6234,10 @@ fn the_priority_verb_sets_the_word_the_status_route_reads_back() {
     assert!(v["priority"]["effective"].is_null(), "{v}");
 }
 
-/// A provider trouble that arrives mid-completion rides the stream as one `letibot-notice` fence,
-/// on its own markdown line, and the turn's own text carries on after it: the notice is said to
-/// the person reading the chat and never into the model's context.
+/// A provider trouble that is a note rides the completion as one `letibot-notice` fence, on its
+/// own markdown line, and the turn's own text carries on after it: the notice is said to the
+/// person reading the chat and never into the model's context. The chat's list is the TUI's: a
+/// stall is the retry row's to say, and the line that stands is the row's own.
 #[test]
 fn a_provider_trouble_rides_the_completion_and_never_ends_it() {
     let _env = lock_env();
@@ -6242,8 +6257,17 @@ fn a_provider_trouble_rides_the_completion_and_never_ends_it() {
         ],
     );
     expose(&world);
-    let addr = start_server(&world);
+    let stub = NotifyStub::start();
+    let addr = start_server_notifying(
+        &world,
+        &stub,
+        &format!("alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B}\n"),
+        "trouble-secret",
+    );
     let model = model_id(&world);
+    // The watch head is what keeps a line standing for the status route, so the checks below
+    // read it, not a snapshot replayed before it attached.
+    wait_until("the watch head attaches", || watch_attached(&world));
     let body = json!({
         "model": model,
         "stream": true,
@@ -6254,11 +6278,14 @@ fn a_provider_trouble_rides_the_completion_and_never_ends_it() {
     let head = read_until(&mut stream, "before-the-trouble");
     assert!(head.contains("before-the-trouble"), "{head}");
     let hub = world.registry.get(&world.session).expect("the hub");
+    // The ladder's stall is the retry row's to say, as it is in the TUI: nothing rides the stream
+    // for it. A spent account is a note beside the conversation, and it is.
     hub.publish(trouble(
         "stall",
         "glm/glm-5.4",
         "nothing came back for 90 seconds",
     ));
+    hub.publish(trouble("quota", "glm/glm-5.4", "insufficient credit"));
     gate.release();
     let mut rest = Vec::new();
     stream
@@ -6273,13 +6300,12 @@ fn a_provider_trouble_rides_the_completion_and_never_ends_it() {
     let chunks = sse_chunks(&body);
     let content = streamed_content(&chunks);
     let notice = fence_json(&content, "notice").expect("a letibot-notice fence, on its own line");
-    assert_eq!(notice["level"], "warn", "{notice}");
-    assert_eq!(notice["code"], "provider_stall", "{notice}");
+    assert_eq!(notice["level"], "error", "{notice}");
+    assert_eq!(notice["code"], "provider_quota", "{notice}");
     assert_eq!(
-        notice["text"], "glm/glm-5.4 has gone quiet - nothing came back for 90 seconds",
+        notice["text"], "glm/glm-5.4: insufficient credit",
         "{notice}"
     );
-    assert_eq!(notice["model"], "glm/glm-5.4", "{notice}");
     assert!(notice["since_ms"].is_number(), "{notice}");
     assert!(
         content.contains("after-the-trouble"),
@@ -6295,6 +6321,10 @@ fn a_provider_trouble_rides_the_completion_and_never_ends_it() {
         content.find("before-the-trouble").expect("the first text")
             < content.find("```letibot-notice").expect("the notice"),
         "the notice came after the text it was said during: {content}"
+    );
+    assert!(
+        !content.contains("gone quiet"),
+        "a stall is the retry row's to say: {content}"
     );
     assert_golden(
         "completion-trouble.sse",
@@ -6315,13 +6345,45 @@ fn a_provider_trouble_rides_the_completion_and_never_ends_it() {
         world.fake.requests()[1]
     );
 
-    // And it stands, after the stream closed: the chip reads it off the status route.
+    // A note is said once and stands on no line: the chip is empty after the stream closed.
     let (status, said) = call(addr, "GET", &status_path(&model), Some(TOKEN_A), None);
     assert_eq!(status, 200, "{said}");
     let v: Value = serde_json::from_str(&said).unwrap();
-    assert_eq!(v["notice"]["code"], "provider_stall", "{said}");
-    assert_eq!(v["notice"]["level"], "warn", "{said}");
-    assert!(v["notice"]["since_ms"].is_number(), "{said}");
+    assert!(v["notice"].is_null(), "a note is no standing line: {said}");
+
+    // The retry row is the line that stands, as it is on the TUI's screen: the chip reads it off
+    // the status route until the endpoint answers again.
+    let retry = |gone: bool| letibot_sessionlog::event::SessionEvent::ModelRetry {
+        host: "api.glm.ai".into(),
+        attempts: 2,
+        said: "retrying: 2 attempts, 429 rate limited, 41s".into(),
+        log: Vec::new(),
+        ended: None,
+        gone,
+    };
+    hub.publish(retry(false));
+    let standing = |addr: SocketAddr, model: &str| -> Option<Value> {
+        let (status, said) = call(addr, "GET", &status_path(model), Some(TOKEN_A), None);
+        assert_eq!(status, 200, "{said}");
+        let v: Value = serde_json::from_str(&said).unwrap();
+        (!v["notice"].is_null()).then(|| v["notice"].clone())
+    };
+    let mut notice = None;
+    wait_until("the retry line to stand", || {
+        notice = standing(addr, &model);
+        notice.is_some()
+    });
+    let notice = notice.expect("the retry row stands");
+    assert_eq!(notice["code"], "model_retry", "{notice}");
+    assert_eq!(notice["level"], "warn", "{notice}");
+    assert_eq!(
+        notice["text"], "retrying: 2 attempts, 429 rate limited, 41s",
+        "{notice}"
+    );
+    hub.publish(retry(true));
+    wait_until("the retry line to come down", || {
+        standing(addr, &model).is_none()
+    });
 }
 
 /// A limit park is the notice a chip shows until its lift takes it down. The sentences are the
@@ -6331,9 +6393,16 @@ fn a_limit_park_stands_as_the_notice_and_its_lift_takes_it_down() {
     let _env = lock_env();
     let world = World::start("park", vec![Script::Text("ok".into())]);
     expose(&world);
-    let addr = start_server(&world);
+    let stub = NotifyStub::start();
+    let addr = start_server_notifying(
+        &world,
+        &stub,
+        &format!("alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B}\n"),
+        "park-secret",
+    );
     let model = model_id(&world);
     let hub = world.registry.get(&world.session).expect("the hub");
+    wait_until("the watch head attaches", || watch_attached(&world));
 
     hub.warn(
         "limit_park",
@@ -6384,18 +6453,36 @@ fn a_limit_park_stands_as_the_notice_and_its_lift_takes_it_down() {
     );
     assert_eq!(v["notice"]["model"], "deepseek/deepseek-flash", "{body}");
 
-    // The lift is news, not a trouble: the chip comes down.
+    // The lift is the same line rewritten, as the TUI's notice above the composer is, and it
+    // stands until a turn ends after it.
     hub.warn(
         "limit_resumed",
         "the limit on glm/glm-5.4 lifted, so the turn it stopped goes on",
     );
-    let (status, body) = call(addr, "GET", &status_path(&model), Some(TOKEN_A), None);
-    assert_eq!(status, 200, "{body}");
-    let v: Value = serde_json::from_str(&body).unwrap();
-    assert!(
-        v["notice"].is_null(),
-        "the lift did not take the notice down: {body}"
+    let notice_of = |addr: SocketAddr, model: &str| -> Value {
+        let (status, body) = call(addr, "GET", &status_path(model), Some(TOKEN_A), None);
+        assert_eq!(status, 200, "{body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        v["notice"].clone()
+    };
+    let mut notice = Value::Null;
+    wait_until("the lift to rewrite the line", || {
+        notice = notice_of(addr, &model);
+        notice["code"] == "limit_resumed"
+    });
+    assert_eq!(notice["level"], "warn", "{notice}");
+    assert_eq!(
+        notice["text"], "glm/glm-5.4's limit lifted - the turn goes on",
+        "{notice}"
     );
+
+    // A turn that ended after the lift closes the line, as it does on the TUI's screen.
+    hub.publish(letibot_sessionlog::event::SessionEvent::TurnEnded {
+        turn_id: "t1".into(),
+    });
+    wait_until("the turn's end to take the line down", || {
+        notice_of(addr, &model).is_null()
+    });
 }
 
 // R694: `POST /v1/sessions` opens a NEW session for the chat, in a folder `GET /v1/folders` lists

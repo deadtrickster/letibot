@@ -1,6 +1,6 @@
 data: {"id":"chatcmpl-<id>","object":"chat.completion.chunk","created":<created>,"model":"<model>","choices":[{"index":0,"delta":{"content":"before-the-trouble"},"finish_reason":null}]}
 
-data: {"id":"chatcmpl-<id>","object":"chat.completion.chunk","created":<created>,"model":"<model>","choices":[{"index":0,"delta":{"content":"\n\n```letibot-notice\n{\"version\":1,\"level\":\"warn\",\"code\":\"provider_stall\",\"text\":\"glm/glm-5.4 has gone quiet - nothing came back for 90 seconds\",\"model\":\"glm/glm-5.4\",\"since_ms\":<since_ms>,\"id\":\"provider_stall@<ts>\"}\n```\n"},"finish_reason":null}]}
+data: {"id":"chatcmpl-<id>","object":"chat.completion.chunk","created":<created>,"model":"<model>","choices":[{"index":0,"delta":{"content":"\n\n```letibot-notice\n{\"version\":1,\"level\":\"error\",\"code\":\"provider_quota\",\"text\":\"glm/glm-5.4: insufficient credit\",\"model\":\"\",\"since_ms\":<since_ms>,\"id\":\"provider_quota@<ts>\"}\n```\n"},"finish_reason":null}]}
 
 data: {"id":"chatcmpl-<id>","object":"chat.completion.chunk","created":<created>,"model":"<model>","choices":[{"index":0,"delta":{"content":"after-the-trouble"},"finish_reason":null}]}
 

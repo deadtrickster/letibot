@@ -411,3 +411,98 @@ fn a_snapshot_replays_the_door_wait_until_the_turn_it_belonged_to_ended() {
         "the wait names the model it waits for"
     );
 }
+
+/// The screen is the shared model: the waiting row, the limit line and the retry row stand and
+/// lift exactly where `notice::Feed` says they do. head-api reads the same model for a chat's
+/// chip, so the two heads cannot disagree about what is standing.
+#[test]
+fn the_trouble_lines_on_screen_are_the_model_s_standing_lines() {
+    use letibot_sessionlog::notice::{Feed, Line};
+    let said_wait = "the model server for local/qwen at 127.0.0.1:8080 is not answering; waiting \
+                     for it to come back, for up to 1h before the turn ends and says so.";
+    let parked = "glm-coding/glm-5.3 said `429 usage limit, resets at 2026-11-15 07:15:00`, so \
+                  this session is paused until 07:15:02 UTC. Nothing is lost - the daemon opens \
+                  the turn by itself and a prompt sent meanwhile waits with it.";
+    let events: Vec<SessionEvent> = vec![
+        SessionEvent::Warning {
+            code: "self_door_waiting".into(),
+            detail: said_wait.into(),
+            compaction: None,
+        },
+        SessionEvent::ModelRetry {
+            host: "127.0.0.1:8080".into(),
+            attempts: 1,
+            said: "retrying: 1 attempts, connection refused, 2s".into(),
+            log: vec!["10:31:01 · connection refused".into()],
+            ended: None,
+            gone: false,
+        },
+        SessionEvent::Warning {
+            code: "limit_park".into(),
+            detail: parked.into(),
+            compaction: None,
+        },
+        SessionEvent::TurnEnded {
+            turn_id: "t1".into(),
+        },
+        SessionEvent::ModelRetry {
+            host: "127.0.0.1:8080".into(),
+            attempts: 2,
+            said: "retrying: 2 attempts, connection refused, 4s".into(),
+            log: vec![],
+            ended: Some("the endpoint at 127.0.0.1:8080 answers again".into()),
+            gone: true,
+        },
+        SessionEvent::Warning {
+            code: "self_door_back".into(),
+            detail: "the model server for local/qwen at 127.0.0.1:8080 answers again, after 4m"
+                .into(),
+            compaction: None,
+        },
+        SessionEvent::Warning {
+            code: "provider_back".into(),
+            detail: "the model server for local/qwen at 127.0.0.1:8080 answers again, after 4m"
+                .into(),
+            compaction: None,
+        },
+    ];
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    let mut feed = Feed::new();
+    for (i, e) in events.into_iter().enumerate() {
+        let ts = 10 * (i as u64 + 1);
+        a.apply(ServerFrame::Event(env_at(i as u64 + 1, ts, e.clone())));
+        feed.apply(&e, ts);
+        assert_eq!(
+            a.waiting_provider.is_some(),
+            feed.line(Line::Waiting).is_some(),
+            "the waiting row vs the model at step {i}: {:?} / {:?}",
+            a.waiting_provider,
+            feed.standing()
+        );
+        let retrying = a
+            .notes
+            .iter()
+            .any(|(_, n)| matches!(n, Note::Retrying(r) if r.live()));
+        assert_eq!(
+            retrying,
+            feed.line(Line::Retrying).is_some(),
+            "the retry row vs the model at step {i}: {:?}",
+            a.notes
+        );
+        let limit = feed.line(Line::Limit).map(|s| s.text.clone());
+        assert_eq!(
+            a.limit_notice(),
+            limit,
+            "the limit line vs the model at step {i}"
+        );
+    }
+    // The last step is the offer, which is a note and no line: nothing stands and the row is there.
+    assert!(a.waiting_provider.is_none());
+    assert!(a.limit_notice().is_none());
+    assert!(a.trouble.standing().is_empty());
+}

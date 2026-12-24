@@ -198,14 +198,14 @@ fn a_park_on_a_limit_reads_as_one_line() {
                   this session is paused until 07:15:02 UTC. Nothing is lost - the daemon opens \
                   the turn by itself and a prompt sent meanwhile waits with it.";
     assert_eq!(
-        crate::app::limit_notice::limit_words("limit_park", detail),
+        letibot_sessionlog::warning::limit_words("limit_park", detail).text,
         "glm-coding/glm-5.3 hit its limit - paused until 07:15:02 UTC"
     );
     let outage = "the model at glm/glm-5.3 is out — 503 — and the retry ladder has nothing left \
                   to wait for, so this turn ends here and the session moves to deepseek/x, the \
                   first name in `[fallback]` that answers.";
     assert_eq!(
-        crate::app::limit_notice::limit_words("model_fallback", outage),
+        letibot_sessionlog::warning::limit_words("model_fallback", outage).text,
         "glm/glm-5.3 is out - now on deepseek/x"
     );
 }

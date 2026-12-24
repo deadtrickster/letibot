@@ -1,18 +1,21 @@
 //! The provider notice: what the daemon says about its own trouble, in the chat's text.
 //!
-//! A TUI head has a status line and `/notes` for a move, a park or a stall. A LibreChat head has
-//! the message, so each of those events rides the completion's stream as one fenced block of its
-//! own, and the newest one still unresolved is what `GET /v1/sessions/{model}/status` answers
-//! with. A notice never ends the stream and never enters the model's context: it is said to the
-//! person reading the chat, and the turn goes on underneath it.
+//! The lines are the TUI's, read off the one model both heads share
+//! ([`letibot_sessionlog::notice`]): a waiting row, a limit line and a retry row stand and lift
+//! on the same events, in the same order, for a chat and for a screen. A chat has no status line,
+//! so each event rides the completion's stream as one fenced block of its own, and the line that
+//! still stands is what `GET /v1/sessions/{model}/status` answers with. A notice never ends the
+//! stream and never enters the model's context: it is said to the person reading the chat, and
+//! the turn goes on underneath it.
 //!
 //! The sentences are the log's: [`letibot_sessionlog::warning::limit_words`] is the one spelling
-//! the TUI draws its status row from, so the two heads say one thing about one event.
+//! the TUI draws its own lines from, so the two heads say one thing about one event.
 
 use letibot_sessionlog::activity::Activity;
 use letibot_sessionlog::event::SessionEvent;
+use letibot_sessionlog::notice::{Feed, Line, Note as LineNote, Shown, Step};
 use letibot_sessionlog::view::Warned;
-use letibot_sessionlog::warning::{limit_words, quota_sentence};
+use letibot_sessionlog::warning::limit_words;
 use letibot_wire::contract::{Described, NoticeAction, NoticeFollow};
 use serde_json::{Value, json};
 
@@ -22,8 +25,8 @@ pub use letibot_wire::fence::NOTICE as NOTICE_FENCE;
 /// The three registers a chip is drawn in. This is the CHAT's, not the log's:
 /// [`letibot_sessionlog::warning::Class`] says how a row is drawn in the conversation's margin,
 /// where a handled wait is dim housekeeping; a chat head has no other channel for the fact, so a
-/// trouble the session is working through is a `warn`, the end of one is news, and only what no
-/// wait lifts is an `error`.
+/// standing line is a `warn`, a note the log files is `info` unless it is a failure, and only a
+/// failure is an `error`.
 const INFO: &str = "info";
 const WARN: &str = "warn";
 const ERROR: &str = "error";
@@ -44,6 +47,8 @@ pub struct Notice {
     /// R737: the one tap a recovery offer carries - `/retry` through the verb route. Additive:
     /// every other notice leaves it out.
     pub action: Option<Action>,
+    /// What it does to the chip the standing line holds.
+    pub effect: Effect,
 }
 
 /// One tap a notice offers: the words on the button, and the verb route that carries the line.
@@ -116,18 +121,7 @@ impl Follow {
 impl Notice {
     /// What this notice does to the one standing before it.
     pub fn effect(&self) -> Effect {
-        match self.level {
-            // A wake is a fact about how the stream started, said once: it is not news the status
-            // chip holds, and it must not take a standing trouble down with it.
-            INFO if self.code == "model_fallback_skip"
-                || self.code == "session_woken"
-                || self.code == "turn_continues" =>
-            {
-                Effect::Remark
-            }
-            INFO => Effect::Lift,
-            _ => Effect::Trouble,
-        }
+        self.effect
     }
 
     /// The notice as the wire's object. `since_ms` is how long ago the event happened: for a
@@ -205,6 +199,7 @@ pub fn no_reply_notice(patience: std::time::Duration, taken: bool, activity: &Ac
         model: String::new(),
         follow: None,
         action: None,
+        effect: Effect::Trouble,
     }
 }
 
@@ -219,6 +214,7 @@ pub fn turn_continues_notice() -> Notice {
         model: String::new(),
         follow: Some(Follow::CHAT),
         action: None,
+        effect: Effect::Remark,
     }
 }
 
@@ -245,195 +241,161 @@ pub fn woken_notice() -> Notice {
         model: String::new(),
         follow: None,
         action: None,
+        effect: Effect::Remark,
     }
 }
 
-/// What a notice does to the one the chip holds. Every notice is said in the stream; only the
-/// first two are remembered.
+/// What a notice does to the chip that holds the standing line. Every notice is said in the
+/// stream; only a line's stand and its lift are remembered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Effect {
-    /// A trouble, `warn` or `error`: it stands until a lift.
+    /// A line of trouble stands: the chip holds it until the line comes down.
     Trouble,
-    /// The trouble's end: it takes the standing notice down instead of replacing it.
+    /// A line came down: it takes that standing notice down instead of replacing it.
     Lift,
-    /// A name the ladder skipped: news for the person reading, but the session is no less in
-    /// trouble for it, so it neither raises a notice nor takes the standing one down.
+    /// A note beside the conversation: news for the person reading, but it neither raises a chip
+    /// nor takes a standing line down.
     Remark,
 }
 
 /// The notice this event is worth, or `None` for one the chat has no business showing: a trouble
-/// the fallback already said, the ladder's live line while it runs, and every event that is not
+/// the retry row already says, the ladder's live line while it runs, and every event that is not
 /// trouble at all.
-pub fn notice_of(event: &SessionEvent) -> Option<Notice> {
-    match event {
-        SessionEvent::Warning { code, detail, .. } => warning_notice(code, detail),
-        SessionEvent::ProviderTrouble {
-            kind,
-            model,
-            detail,
-            reset_ms,
-            count,
-            switched_to,
-        } => trouble_notice(
-            kind,
-            model,
-            detail,
-            *reset_ms,
-            *count,
-            switched_to.as_deref(),
-        ),
-        // The retry line at the one moment it ends: the endpoint came back. While it runs the line
-        // is the live row's business, and the trouble above it has already been said.
-        SessionEvent::ModelRetry {
-            host, ended, gone, ..
-        } => {
-            if !*gone {
-                return None;
-            }
-            Some(Notice {
-                level: INFO,
-                code: "model_retry".into(),
-                text: ended
-                    .clone()
-                    .unwrap_or_else(|| format!("the endpoint at {host} answers again")),
-                model: String::new(),
-                follow: None,
-                action: None,
-            })
-        }
-        _ => None,
+pub fn notice_of(event: &SessionEvent, ts: u64) -> Option<Notice> {
+    match letibot_sessionlog::notice::shown(event, ts) {
+        Step::Stand(s) => Some(standing(&s)),
+        Step::Lift(Line::Retrying) => lift_retry(event),
+        Step::Lift(Line::Waiting) => lift_wait(event),
+        Step::Lift(Line::Limit) => None,
+        Step::Note(n) => Some(noted(&n)),
+        Step::Nothing => None,
     }
 }
 
-/// The newest warning a snapshot holds that is worth remembering, with the instant it was filed.
-/// A lift is returned like any other: it is what takes the notice down. A remark is passed over.
-pub fn latest_filed(warnings: &[Warned]) -> Option<(Notice, u64)> {
-    warnings
-        .iter()
-        .filter_map(|w| Some((warning_notice(&w.code, &w.detail)?, w.ts)))
-        .rfind(|(n, _)| n.effect() != Effect::Remark)
+/// A line that stands: the chip holds it. `warn` whatever the line is, since the session is
+/// working through it and the sentence says which line it is.
+pub fn standing(s: &Shown) -> Notice {
+    Notice {
+        level: WARN,
+        code: s.code.clone(),
+        text: s.text.clone(),
+        model: s.model.clone(),
+        follow: None,
+        action: None,
+        effect: Effect::Trouble,
+    }
 }
 
-/// The warnings a chat head is told about. A lift is `info`: the trouble ending, not a new one.
-fn warning_notice(code: &str, detail: &str) -> Option<Notice> {
-    let level = match code {
-        "model_fallback"
-        | "limit_park"
-        | "provider_rate_limit"
-        | "provider_timeout"
-        | "provider_stall"
-        | "self_door_waiting"
-        | "provider_back" => WARN,
-        "model_fallback_skip"
-        | "limit_resumed"
-        | "limit_returned"
-        | "self_door_back"
-        | "provider_answered" => INFO,
-        "provider_quota" | "model_endpoint_retry" | "endpoint_refused" | "self_door_down" => ERROR,
-        _ => return None,
+/// The retry row's own ending: the endpoint answers again. `info`: a recovered retry is not a
+/// finding.
+fn lift_retry(event: &SessionEvent) -> Option<Notice> {
+    let SessionEvent::ModelRetry { host, ended, .. } = event else {
+        return None;
     };
-    // R737: the self-hosted door's own notices. The wait and the lift are the log's sentence; the
-    // ending and the recovery offer carry the one tap that resumes the turn, never a replay.
-    match code {
-        "self_door_waiting" | "self_door_back" | "provider_answered" => {
-            return Some(Notice {
-                level,
-                code: code.to_string(),
-                text: one_line(detail, 200),
-                model: String::new(),
-                follow: None,
-                action: None,
-            });
-        }
-        "self_door_down" => {
-            return Some(Notice {
-                level,
-                code: code.to_string(),
-                text: one_line(detail, 200),
-                model: String::new(),
-                follow: None,
-                action: Some(Action::RETRY),
-            });
-        }
-        "provider_back" => {
-            return Some(Notice {
-                level,
-                code: code.to_string(),
-                text: format!(
-                    "{} - `/retry` resumes the turn it stopped",
-                    one_line(detail, 160)
-                ),
-                model: String::new(),
-                follow: None,
-                action: Some(Action::RETRY),
-            });
-        }
-        _ => {}
+    Some(Notice {
+        level: INFO,
+        code: "model_retry".into(),
+        text: ended
+            .clone()
+            .unwrap_or_else(|| format!("the endpoint at {host} answers again")),
+        model: String::new(),
+        follow: None,
+        action: None,
+        effect: Effect::Lift,
+    })
+}
+
+/// The waiting row's ending: the door answered. `self_door_down` is the turn's own ending, and the
+/// chat gets it as the completion's error rather than as a second sentence beside it.
+fn lift_wait(event: &SessionEvent) -> Option<Notice> {
+    let SessionEvent::Warning { code, detail, .. } = event else {
+        return None;
+    };
+    if code == "self_door_down" {
+        return None;
     }
-    if code == "model_fallback_skip"
-        && let Some((name, why)) = skipped(detail)
-    {
-        return Some(Notice {
+    Some(Notice {
+        level: INFO,
+        code: code.clone(),
+        text: one_line(detail, 200),
+        model: String::new(),
+        follow: None,
+        action: None,
+        effect: Effect::Lift,
+    })
+}
+
+/// A note the log files beside the conversation: said once, in the stream, and never the chip. A
+/// failure is drawn as one; the rest are `info`.
+fn noted(n: &LineNote) -> Notice {
+    let level = if letibot_sessionlog::warning::class(&n.code).is_failure() {
+        ERROR
+    } else {
+        INFO
+    };
+    // R737: the recovery offer carries the one tap that resumes the turn it stopped, never a
+    // replay; the sentence says the same thing in words.
+    if n.code == "provider_back" {
+        return Notice {
             level,
-            code: code.to_string(),
+            code: n.code.clone(),
+            text: format!(
+                "{} - `/retry` resumes the turn it stopped",
+                one_line(&n.text, 160)
+            ),
+            model: String::new(),
+            follow: None,
+            action: Some(Action::RETRY),
+            effect: Effect::Remark,
+        };
+    }
+    if n.code == "model_fallback_skip"
+        && let Some((name, why)) = skipped(&n.text)
+    {
+        return Notice {
+            level,
+            code: n.code.clone(),
             text: format!("`{name}` is not a name this session can take - {why}"),
             model: name,
             follow: None,
             action: None,
-        });
+            effect: Effect::Remark,
+        };
     }
     // The sentence is the log's, for the shapes it reads and for the ones it does not: a detail
     // of an unknown shape keeps its first clause rather than saying nothing.
-    let words = limit_words(code, detail);
-    Some(Notice {
+    let words = limit_words(&n.code, &n.text);
+    Notice {
         level,
-        code: code.to_string(),
+        code: n.code.clone(),
         text: words.text,
         model: words.model.unwrap_or_default(),
         follow: None,
         action: None,
-    })
+        effect: Effect::Remark,
+    }
 }
 
-/// One of the provider's four troubles, as the event says it. A trouble that moved the session is
-/// said by `model_fallback` with the refusal behind it, and the ladder repeats the event once per
-/// attempt: the notice is the episode's, so `count` past 1 says nothing new.
-fn trouble_notice(
-    kind: &str,
-    model: &str,
-    detail: &str,
-    reset_ms: Option<u64>,
-    count: u32,
-    switched_to: Option<&str>,
-) -> Option<Notice> {
-    if switched_to.is_some() || count > 1 {
-        return None;
+/// The lines a snapshot's warnings leave standing, in order: what a head that attached mid-episode
+/// draws. `turn_failed` is the ending that lifts the waiting line; the rest go through the one
+/// model, as they do live.
+pub fn feed_from_warnings(warnings: &[Warned]) -> Feed {
+    let mut feed = Feed::new();
+    for w in warnings {
+        if w.code == "turn_failed" {
+            feed.lift(Line::Waiting);
+            continue;
+        }
+        feed.apply(
+            &SessionEvent::Warning {
+                code: w.code.clone(),
+                detail: w.detail.clone(),
+                compaction: None,
+            },
+            w.ts,
+        );
     }
-    let (level, text) = match kind {
-        "rate_limit" => (
-            WARN,
-            format!("{model} hit its limit - {}", one_line(detail, 160)),
-        ),
-        "timeout" => (
-            WARN,
-            format!("{model} did not answer - {}", one_line(detail, 160)),
-        ),
-        "stall" => (
-            WARN,
-            format!("{model} has gone quiet - {}", one_line(detail, 160)),
-        ),
-        // No wait lifts a spent account, so this is the one trouble that asks for a person.
-        "quota" => (ERROR, quota_sentence(model, detail, reset_ms, count)),
-        _ => return None,
-    };
-    Some(Notice {
-        level,
-        code: format!("provider_{kind}"),
-        text,
-        model: model.to_string(),
-        follow: None,
-        action: None,
-    })
+    feed
 }
 
 /// `` `[fallback]` names `NAME` and this session cannot take it: WHY. Trying the next name. ``
@@ -494,16 +456,31 @@ mod tests {
         }
     }
 
+    fn retry(attempts: u32, ended: Option<&str>, gone: bool) -> SessionEvent {
+        SessionEvent::ModelRetry {
+            host: "api.glm.ai".into(),
+            attempts,
+            said: "retrying: 3 attempts, 429 rate limited, 41s".into(),
+            log: Vec::new(),
+            ended: ended.map(str::to_string),
+            gone,
+        }
+    }
+
     #[test]
     fn a_move_is_said_in_the_log_s_words_and_names_the_model_that_answers() {
-        let n = notice_of(&warn(
-            "model_fallback",
-            "[fallback] glm/glm-5.4 reset 07:15:00 UTC is past wait_if_within 5m - on \
-             deepseek/deepseek-flash until then.",
-        ))
+        let n = notice_of(
+            &warn(
+                "model_fallback",
+                "[fallback] glm/glm-5.4 reset 07:15:00 UTC is past wait_if_within 5m - on \
+                 deepseek/deepseek-flash until then.",
+            ),
+            1,
+        )
         .expect("a move is a notice");
         assert_eq!(n.code, "model_fallback");
         assert_eq!(n.level, WARN);
+        assert_eq!(n.effect(), Effect::Trouble, "the limit line stands");
         assert_eq!(
             n.text,
             "glm/glm-5.4 hit its limit (resets 07:15:00 UTC) - now on deepseek/deepseek-flash"
@@ -512,12 +489,15 @@ mod tests {
     }
 
     #[test]
-    fn a_park_is_said_and_a_lift_is_info_that_names_the_limited_model() {
-        let p = notice_of(&warn(
-            "limit_park",
-            "glm/glm-5.4 said `rate limit exceeded`, so this session is parked until \
-             07:15:00 UTC. Nothing is lost.",
-        ))
+    fn a_park_and_its_lift_are_the_one_limit_line_the_tui_draws() {
+        let p = notice_of(
+            &warn(
+                "limit_park",
+                "glm/glm-5.4 said `rate limit exceeded`, so this session is parked until \
+                 07:15:00 UTC. Nothing is lost.",
+            ),
+            1,
+        )
         .expect("a park is a notice");
         assert_eq!(p.level, WARN);
         assert_eq!(p.code, "limit_park");
@@ -526,25 +506,35 @@ mod tests {
             "glm/glm-5.4 hit its limit - parked until 07:15:00 UTC"
         );
         assert_eq!(p.model, "glm/glm-5.4");
-        let r = notice_of(&warn(
-            "limit_resumed",
-            "the limit on glm/glm-5.4 lifted, so the turn it stopped goes on",
-        ))
+        // The lift is the same line rewritten, as the TUI's notice above the composer is: it
+        // stands until a turn ends after it, which the feed lifts.
+        let r = notice_of(
+            &warn(
+                "limit_resumed",
+                "the limit on glm/glm-5.4 lifted, so the turn it stopped goes on",
+            ),
+            2,
+        )
         .expect("a lift is a notice");
-        assert_eq!(r.level, INFO);
+        assert_eq!(r.level, WARN);
+        assert_eq!(r.effect(), Effect::Trouble);
         assert_eq!(r.text, "glm/glm-5.4's limit lifted - the turn goes on");
         assert_eq!(r.model, "glm/glm-5.4");
     }
 
     #[test]
     fn a_skip_names_the_name_that_was_refused_and_says_the_ladder_is_trying() {
-        let n = notice_of(&warn(
-            "model_fallback_skip",
-            "`[fallback]` names `glm/glm-4.6` and this session cannot take it: no key for \
-             `glm`. Trying the next name.",
-        ))
+        let n = notice_of(
+            &warn(
+                "model_fallback_skip",
+                "`[fallback]` names `glm/glm-4.6` and this session cannot take it: no key for \
+                 `glm`. Trying the next name.",
+            ),
+            1,
+        )
         .expect("a skip is a notice");
         assert_eq!(n.level, INFO, "nothing moved; the round is still going");
+        assert_eq!(n.effect(), Effect::Remark);
         assert_eq!(n.model, "glm/glm-4.6");
         assert_eq!(
             n.text,
@@ -553,27 +543,56 @@ mod tests {
     }
 
     #[test]
-    fn a_trouble_stands_a_lift_takes_it_down_and_a_skip_does_neither() {
-        let trouble = notice_of(&trouble("stall", "glm/glm-5.4", "no byte for 90s", 1))
-            .expect("a stall is a notice");
-        assert_eq!(trouble.effect(), Effect::Trouble);
-        let lift = notice_of(&warn(
-            "limit_resumed",
-            "the limit on glm/glm-5.4 lifted, so the turn it stopped goes on",
-        ))
-        .expect("a lift is a notice");
-        assert_eq!(lift.effect(), Effect::Lift);
-        let skip = notice_of(&warn(
-            "model_fallback_skip",
-            "`[fallback]` names `glm/glm-4.6` and this session cannot take it: no key for `glm`.",
-        ))
-        .expect("a skip is a notice");
-        assert_eq!(
-            skip.effect(),
-            Effect::Remark,
-            "a skipped name is said and then forgotten: the standing trouble outlives it"
+    fn the_three_lines_stand_the_lifts_take_them_down_and_a_note_does_neither() {
+        let waiting = notice_of(
+            &warn(
+                "self_door_waiting",
+                "the model server for local at 127.0.0.1:8080 is not answering; waiting for it to \
+                 come back",
+            ),
+            1,
+        )
+        .expect("the wait is a notice");
+        assert_eq!(waiting.effect(), Effect::Trouble);
+        assert_eq!(waiting.code, "self_door_waiting");
+        assert_eq!(waiting.model, "local");
+        let back = notice_of(
+            &warn(
+                "self_door_back",
+                "the model server for local at 127.0.0.1:8080 answers again; the turn goes on.",
+            ),
+            2,
+        )
+        .expect("the lift is a notice");
+        assert_eq!(back.effect(), Effect::Lift);
+        assert_eq!(back.level, INFO);
+        assert_eq!(back.code, "self_door_back");
+        // The turn's own ending says the door stayed down: the chat gets it as the completion's
+        // error, not as a second sentence beside it.
+        assert!(
+            notice_of(
+                &warn(
+                    "self_door_down",
+                    "local at 127.0.0.1:8080: connection refused - the model server is not \
+                     running.",
+                ),
+                3,
+            )
+            .is_none()
         );
-        // So the newest thing the snapshot holds is still the park the skip followed, not the skip.
+        // A skip is said and then forgotten: the standing line outlives it.
+        let skip = notice_of(
+            &warn(
+                "model_fallback_skip",
+                "`[fallback]` names `glm/glm-4.6` and this session cannot take it: no key for \
+                 `glm`.",
+            ),
+            4,
+        )
+        .expect("a skip is a notice");
+        assert_eq!(skip.effect(), Effect::Remark);
+        // So the newest thing a snapshot's warnings leave standing is still the line the skip
+        // followed, not the skip.
         let filed = vec![
             Warned {
                 code: "limit_park".into(),
@@ -586,43 +605,37 @@ mod tests {
                 ts: 200,
             },
         ];
-        let (n, ts) = latest_filed(&filed).expect("the park is the newest thing that stands");
-        assert_eq!(n.code, "limit_park");
-        assert_eq!(ts, 100, "the remark at 200 was passed over");
+        let feed = feed_from_warnings(&filed);
+        let newest = feed.newest().expect("the park is the newest line standing");
+        assert_eq!(newest.code, "limit_park");
+        assert_eq!(newest.at_ms, 100, "the note at 200 was passed over");
     }
 
     #[test]
     fn a_detail_of_a_shape_not_read_keeps_its_first_clause() {
-        let n = notice_of(&warn("limit_park", "something the head has never read."))
+        let n = notice_of(&warn("limit_park", "something the head has never read."), 1)
             .expect("a limit warning is still a notice");
         assert_eq!(n.text, "something the head has never read");
         assert!(n.model.is_empty(), "the sentence named no model");
     }
 
     #[test]
-    fn the_troubles_are_one_notice_per_episode_and_a_spent_account_is_an_error() {
-        let s = notice_of(&trouble(
-            "stall",
-            "glm/glm-5.4",
-            "nothing came back for 90s",
-            1,
-        ))
-        .expect("a stall is a notice");
-        assert_eq!(s.code, "provider_stall");
-        assert_eq!(s.level, WARN);
-        assert_eq!(
-            s.text,
-            "glm/glm-5.4 has gone quiet - nothing came back for 90s"
-        );
-        assert_eq!(s.model, "glm/glm-5.4");
-        assert!(
-            notice_of(&trouble("stall", "glm/glm-5.4", "still quiet", 2)).is_none(),
-            "the ladder repeats the event; the notice is the episode's, not the attempt's"
-        );
-        let q = notice_of(&trouble("quota", "glm/glm-5.4", "insufficient credit", 1))
-            .expect("a spent account is a notice");
+    fn the_ladder_s_trouble_is_the_retry_row_s_and_a_spent_account_is_a_note() {
+        // The TUI shows nothing for a stall, a timeout or a rate limit: the retry row says it.
+        for kind in ["rate_limit", "timeout", "stall"] {
+            assert!(
+                notice_of(&trouble(kind, "glm/glm-5.4", "no byte for 90s", 1), 1).is_none(),
+                "{kind} is the retry row's to say"
+            );
+        }
+        let q = notice_of(
+            &trouble("quota", "glm/glm-5.4", "insufficient credit", 1),
+            2,
+        )
+        .expect("a spent account is a notice");
         assert_eq!(q.code, "provider_quota");
         assert_eq!(q.level, ERROR);
+        assert_eq!(q.effect(), Effect::Remark, "a note beside the conversation");
         assert_eq!(q.text, "glm/glm-5.4: insufficient credit");
     }
 
@@ -636,42 +649,42 @@ mod tests {
             count: 1,
             switched_to: Some("deepseek/deepseek-flash".into()),
         };
-        assert!(notice_of(&e).is_none(), "`model_fallback` is the one row");
+        assert!(
+            notice_of(&e, 1).is_none(),
+            "`model_fallback` is the one row"
+        );
     }
 
     #[test]
-    fn the_retry_line_is_said_only_when_it_ends() {
-        let running = SessionEvent::ModelRetry {
-            host: "api.glm.ai".into(),
-            attempts: 3,
-            said: "retrying: 3 attempts, 429 rate limited, 41s".into(),
-            log: Vec::new(),
-            ended: None,
-            gone: false,
-        };
-        assert!(notice_of(&running).is_none(), "the line is still going");
-        let back = SessionEvent::ModelRetry {
-            host: "api.glm.ai".into(),
-            attempts: 3,
-            said: "retrying: 3 attempts, 429 rate limited, 41s".into(),
-            log: Vec::new(),
-            ended: None,
-            gone: true,
-        };
-        let n = notice_of(&back).expect("the recovery is said");
-        assert_eq!(n.level, INFO);
-        assert_eq!(n.code, "model_retry");
-        assert_eq!(n.text, "the endpoint at api.glm.ai answers again");
+    fn the_retry_row_stands_while_it_runs_and_its_ending_lifts_it() {
+        let running = notice_of(&retry(3, None, false), 10).expect("the live row is a notice");
+        assert_eq!(running.level, WARN);
+        assert_eq!(running.code, "model_retry");
+        assert_eq!(running.effect(), Effect::Trouble);
+        assert_eq!(running.text, "retrying: 3 attempts, 429 rate limited, 41s");
+        assert_eq!(running.model, "api.glm.ai");
+        let back = notice_of(&retry(3, None, true), 20).expect("the recovery is said");
+        assert_eq!(back.level, INFO);
+        assert_eq!(back.code, "model_retry");
+        assert_eq!(back.effect(), Effect::Lift);
+        assert_eq!(back.text, "the endpoint at api.glm.ai answers again");
+        let ended = notice_of(&retry(3, Some("gave up after 3 attempts"), true), 30)
+            .expect("the settled row is the lift's sentence");
+        assert_eq!(ended.text, "gave up after 3 attempts");
     }
 
     #[test]
     fn nothing_else_is_a_notice_and_the_spent_ladder_is_an_error() {
-        let n = notice_of(&warn(
-            "model_endpoint_retry",
-            "the waits are spent. Trying again in 60s.",
-        ))
+        let n = notice_of(
+            &warn(
+                "model_endpoint_retry",
+                "the waits are spent. Trying again in 60s.",
+            ),
+            1,
+        )
         .expect("the red half of the wait is said");
         assert_eq!(n.level, ERROR);
+        assert_eq!(n.effect(), Effect::Remark);
         assert_eq!(n.text, "the waits are spent");
         for quiet in [
             warn("auto_compact", "folded 40 rows"),
@@ -682,12 +695,12 @@ mod tests {
                 text: "hi".into(),
             },
         ] {
-            assert!(notice_of(&quiet).is_none(), "{quiet:?} is no notice");
+            assert!(notice_of(&quiet, 1).is_none(), "{quiet:?} is no notice");
         }
     }
 
     #[test]
-    fn the_newest_filed_warning_wins_and_a_lift_outranks_the_trouble_it_ends() {
+    fn the_newest_filed_line_wins_and_a_turn_ending_takes_a_limit_line_down() {
         let filed = vec![
             Warned {
                 code: "limit_park".into(),
@@ -702,21 +715,32 @@ mod tests {
                 ts: 200,
             },
         ];
-        let (n, ts) = latest_filed(&filed).expect("the park is the newest warning worth saying");
-        assert_eq!(ts, 100);
-        assert_eq!(n.code, "limit_park");
-        let lifted = vec![Warned {
+        let feed = feed_from_warnings(&filed);
+        let newest = feed.newest().expect("the park is the newest line standing");
+        assert_eq!(newest.at_ms, 100);
+        assert_eq!(newest.code, "limit_park");
+        assert!(feed_from_warnings(&[]).newest().is_none());
+
+        // A turn that ended after the lift closes the line, as the TUI's notice closes.
+        let mut feed = feed_from_warnings(&[Warned {
             code: "limit_resumed".into(),
             detail: "the limit on glm/glm-5.4 lifted, so the turn it stopped goes on".into(),
             ts: 300,
-        }];
-        let (n, _) = latest_filed(&lifted).expect("a lift is still the newest fact");
+        }]);
         assert_eq!(
-            n.effect(),
-            Effect::Lift,
-            "the caller takes the notice down on a lift"
+            feed.newest().map(|s| s.code.as_str()),
+            Some("limit_resumed")
         );
-        assert!(latest_filed(&[]).is_none());
+        feed.apply(
+            &SessionEvent::TurnEnded {
+                turn_id: "t1".into(),
+            },
+            400,
+        );
+        assert!(
+            feed.newest().is_none(),
+            "the turn's end takes the line down"
+        );
     }
 
     #[test]
@@ -757,11 +781,12 @@ mod tests {
     fn a_notice_block_is_one_fenced_json_object_and_nothing_beside_it() {
         let n = Notice {
             level: WARN,
-            code: "provider_stall".into(),
-            text: "glm/glm-5.4 has gone quiet".into(),
-            model: "glm/glm-5.4".into(),
+            code: "self_door_waiting".into(),
+            text: "the model server for local at 127.0.0.1:8080 is not answering".into(),
+            model: "local".into(),
             follow: None,
             action: None,
+            effect: Effect::Trouble,
         };
         let block = notice_block(&n, 250, &notice_id(&n.code, 1_700_000_000_000), "s-1");
         let body = block
@@ -770,12 +795,15 @@ mod tests {
             .expect("one fenced block, nothing beside it");
         let v: Value = serde_json::from_str(body).expect("the body is json");
         assert_eq!(v["level"], "warn");
-        assert_eq!(v["code"], "provider_stall");
-        assert_eq!(v["text"], "glm/glm-5.4 has gone quiet");
-        assert_eq!(v["model"], "glm/glm-5.4");
+        assert_eq!(v["code"], "self_door_waiting");
+        assert_eq!(
+            v["text"],
+            "the model server for local at 127.0.0.1:8080 is not answering"
+        );
+        assert_eq!(v["model"], "local");
         assert_eq!(v["since_ms"], 250);
         assert_eq!(
-            v["id"], "provider_stall@1700000000000",
+            v["id"], "self_door_waiting@1700000000000",
             "a client dismisses the notice by its id, which does not move while the event stands"
         );
         assert!(v.get("follow").is_none(), "a trouble names no follow route");
@@ -808,19 +836,27 @@ mod tests {
     }
 
     /// R737: the recovery offer after a self-hosted door came back carries one tap - the verb
-    /// route's `/retry` for this session - and the ending that preceded it carries the same tap.
+    /// route's `/retry` for this session - and the sentence names the same line.
     #[test]
     fn a_door_that_comes_back_offers_one_retry_and_the_ending_carries_it_too() {
-        let back = notice_of(&warn(
-            "provider_back",
-            "the model server for local at 127.0.0.1:8080 answers again",
-        ))
+        let back = notice_of(
+            &warn(
+                "provider_back",
+                "the model server for local at 127.0.0.1:8080 answers again",
+            ),
+            1,
+        )
         .expect("a recovery is a notice");
-        assert_eq!(back.level, WARN);
+        assert_eq!(back.level, INFO);
         assert_eq!(
             back.effect(),
-            Effect::Trouble,
-            "the offer stands until answered"
+            Effect::Remark,
+            "the offer is a note, as the TUI's card is: it stands on no line"
+        );
+        assert_eq!(
+            back.text,
+            "the model server for local at 127.0.0.1:8080 answers again - `/retry` resumes the \
+             turn it stopped"
         );
         assert_eq!(back.action, Some(Action::RETRY));
         let v = back.body(500, "provider_back@1", "s-42");
@@ -829,27 +865,132 @@ mod tests {
         assert_eq!(v["action"]["method"], "POST");
         assert_eq!(v["action"]["path"], "/v1/sessions/s-42/verb");
         assert_eq!(v["action"]["body"]["line"], "/retry");
-        let down = notice_of(&warn(
-            "self_door_down",
-            "local at 127.0.0.1:8080: connection refused - the model server is not running. \
-             tried 4 times over 1h, then gave up; the session keeps watching for it and `/retry` \
-             asks again when it is back",
-        ))
-        .expect("the ending is a notice");
-        assert_eq!(down.level, ERROR);
-        assert_eq!(down.action, Some(Action::RETRY));
-        let waiting = notice_of(&warn(
-            "self_door_waiting",
-            "the model server at 127.0.0.1:8080 is not answering; waiting for it to come back",
-        ))
-        .expect("the wait is a notice");
-        assert_eq!(waiting.level, WARN);
-        assert!(waiting.action.is_none());
-        let lift = notice_of(&warn(
-            "self_door_back",
-            "the model server for local at 127.0.0.1:8080 answers again; the turn goes on.",
-        ))
-        .expect("the lift is a notice");
-        assert_eq!(lift.effect(), Effect::Lift);
+    }
+
+    /// The chat's list is the TUI's list: every event goes through the one model, and the notices
+    /// that stand are the model's standing lines, in the order they stand. A head that watched a
+    /// sequence and one that read the same sequence from a snapshot agree.
+    #[test]
+    fn the_chat_s_notices_are_the_model_s_standing_lines() {
+        let events = vec![
+            warn(
+                "self_door_waiting",
+                "the model server for local at 127.0.0.1:8080 is not answering; waiting for it to \
+                 come back",
+            ),
+            retry(1, None, false),
+            warn(
+                "limit_park",
+                "glm/glm-5.4 said `rate limit exceeded`, so this session is parked until \
+                 07:15:00 UTC. Nothing is lost.",
+            ),
+            SessionEvent::TurnEnded {
+                turn_id: "t1".into(),
+            },
+            retry(2, None, true),
+            warn(
+                "self_door_back",
+                "the model server for local at 127.0.0.1:8080 answers again; the turn goes on.",
+            ),
+            warn(
+                "provider_back",
+                "the model server for local at 127.0.0.1:8080 answers again",
+            ),
+            warn(
+                "self_door_waiting",
+                "the model server for local at 127.0.0.1:8080 is not answering",
+            ),
+            warn(
+                "provider_answered",
+                "the provider local at 127.0.0.1:8080 answers again; the trouble notice comes down.",
+            ),
+        ];
+        let mut feed = Feed::new();
+        let mut said: Vec<Notice> = Vec::new();
+        for (i, e) in events.iter().enumerate() {
+            let ts = 10 * (i as u64 + 1);
+            let step = feed.apply(e, ts);
+            let notice = notice_of(e, ts);
+            if let Some(n) = &notice {
+                said.push(n.clone());
+            }
+            match &step {
+                Step::Stand(s) => {
+                    let n = notice.expect("a standing line is a notice");
+                    assert_eq!(n.code, s.code, "step {i}: the notice is the line's own");
+                    assert_eq!(n.text, s.text, "step {i}: the same sentence");
+                    assert_eq!(n.effect(), Effect::Trouble, "step {i}");
+                }
+                Step::Lift(l) => {
+                    // The chat gets a lift for the two lines it holds; a limit line comes down on
+                    // a turn's end, which is no notice, and a door that stayed down is the
+                    // completion's own error.
+                    let turn_end = matches!(
+                        e,
+                        SessionEvent::TurnEnded { .. }
+                            | SessionEvent::TurnFailed { .. }
+                            | SessionEvent::TurnInterrupted { .. }
+                    );
+                    match (l, &notice) {
+                        (Line::Retrying, Some(n)) => {
+                            assert_eq!(n.effect(), Effect::Lift, "step {i}");
+                            assert_eq!(n.code, "model_retry", "step {i}: the retry row's lift");
+                        }
+                        (Line::Waiting, Some(n)) => {
+                            assert_eq!(n.effect(), Effect::Lift, "step {i}");
+                            assert_ne!(n.code, "self_door_down", "step {i}");
+                        }
+                        (_, None) => assert!(
+                            turn_end || matches!(l, Line::Limit),
+                            "step {i}: {e:?} lifted {l:?} with no notice"
+                        ),
+                        (_, Some(n)) => {
+                            panic!("step {i}: {e:?} lifted {l:?} as {n:?}")
+                        }
+                    }
+                }
+                Step::Note(_) => {
+                    let n = notice.expect("a note is a notice");
+                    assert_eq!(n.effect(), Effect::Remark, "step {i}");
+                }
+                Step::Nothing => {
+                    // Nothing changed in the model. The stream may still say a lift for a line
+                    // that was not standing - an info chip that takes nothing down - and nothing
+                    // else.
+                    if let Some(n) = &notice {
+                        assert_eq!(n.effect(), Effect::Lift, "step {i}: {n:?}");
+                    }
+                }
+            }
+        }
+        // The last step lifted the wait: nothing stands, and the status route answers with null.
+        assert!(feed.standing().is_empty(), "{:?}", feed.standing());
+        assert!(feed.newest().is_none());
+        assert!(
+            said.iter()
+                .any(|n| n.code == "provider_back" && n.action.is_some()),
+            "the offer was said: {said:?}"
+        );
+        // A snapshot of the same facts replays the warnings alone, as a head that attached mid
+        // episode does: the turn's end that closed the limit line is no warning, so the line it
+        // closed is the one thing still standing there - as the TUI's own notice is.
+        let filed: Vec<Warned> = events
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| match e {
+                SessionEvent::Warning { code, detail, .. } => Some(Warned {
+                    code: code.clone(),
+                    detail: detail.clone(),
+                    ts: 10 * (i as u64 + 1),
+                }),
+                _ => None,
+            })
+            .collect();
+        let replayed = feed_from_warnings(&filed);
+        assert_eq!(
+            replayed.newest().map(|s| s.code.as_str()),
+            Some("limit_park"),
+            "the snapshot's one standing line"
+        );
     }
 }

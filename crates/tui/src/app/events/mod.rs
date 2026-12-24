@@ -482,7 +482,7 @@ impl App {
             Vec::new()
         };
         let mut before: Vec<(Placed, Note)> = Vec::new();
-        self.waiting_from_snapshot(&s.warnings);
+        self.trouble_from_snapshot(&s.warnings);
         for w in s.warnings {
             // Same rule as the live arm: `turn_failed` is the log's record of what the turn's own terminal state
             // already says on the screen, so filtering it here is what stops a snapshot putting it back.
@@ -614,6 +614,10 @@ impl App {
         if let Some(t) = self.turn.as_mut() {
             t.last_ms = ts.max(t.last_ms);
         }
+        // The provider-trouble model, applied before the arms: what the TUI shows for a trouble is
+        // the same list, with the same lifetime, that head-api sends to a chat.
+        let step = self.trouble.apply(&e, ts);
+        self.show_trouble(&step);
         match e {
             e @ (SessionEvent::SessionRenamed { .. }
             | SessionEvent::HeadAttached { .. }

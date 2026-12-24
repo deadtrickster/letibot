@@ -1475,6 +1475,9 @@ pub struct App {
     /// R737: a self-hosted door the turn is waiting for, as `(model, since_ms)`: the status row
     /// says `waiting for <model> to come back` until the lift, the ending or a new round.
     pub(crate) waiting_provider: Option<(String, u64)>,
+    /// The provider-trouble model: which lines stand, and for how long. The same model head-api
+    /// sends to a chat, so the two heads show one list with one lifetime.
+    pub(crate) trouble: letibot_sessionlog::notice::Feed,
     /// A drawn status line and where the waiting words sit in it, from the last frame that computed
     /// them: an unchanged frame records the `Target::WaitingMonitor` door from this without
     /// recomputing `waiting_words` or rescanning the row, which is what keeps the per-frame path
@@ -2064,6 +2067,7 @@ impl App {
             first_byte: None,
             door_queue: None,
             waiting_provider: None,
+            trouble: letibot_sessionlog::notice::Feed::new(),
             waiting_hit: (String::new(), None),
             auto_compact_off: None,
             nags_paused: None,

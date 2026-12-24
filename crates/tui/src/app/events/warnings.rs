@@ -6,14 +6,6 @@ use letibot_sessionlog::event::SessionEvent;
 use letibot_sessionlog::view::Warned;
 use letibot_ui::text::without_control;
 
-/// R737: the model a self-hosted door's wait notice names, read off the daemon's sentence:
-/// `the model server for local/qwen at 127.0.0.1:8080 is not answering; …`.
-pub(crate) fn waiting_provider_of(detail: &str) -> Option<String> {
-    let rest = detail.strip_prefix("the model server for ")?;
-    let (model, _) = rest.split_once(" at ")?;
-    (!model.is_empty()).then(|| model.to_string())
-}
-
 /// The daemon's boot steps (`cli::Boot`): `daemon_starting` names the step, `daemon_started`
 /// ends it.
 pub(crate) const DAEMON_STARTING: &str = "daemon_starting";
@@ -115,23 +107,49 @@ impl App {
         }
     }
 
-    /// R737: the self-hosted door's wait as a snapshot replays it, in order: the wait sets the
-    /// status row, and the lift, the ending or the turn's own end clears it. A head that attaches
-    /// after the turn ended must not draw a wait that is over.
-    pub(crate) fn waiting_from_snapshot(&mut self, warnings: &[Warned]) {
+    /// What the model's step does to the screen: the one line the TUI draws as state is the
+    /// waiting row; a limit line and a retry row are notes, and the arms that draw them read the
+    /// model rather than a second copy of its rules.
+    pub(crate) fn show_trouble(&mut self, step: &letibot_sessionlog::notice::Step) {
+        use letibot_sessionlog::notice::{Line, Step};
+        match step {
+            Step::Stand(s) if s.line == Line::Waiting => {
+                self.end_the_wait_row();
+                let model = if s.model.is_empty() {
+                    "the model server".to_string()
+                } else {
+                    s.model.clone()
+                };
+                self.waiting_provider = Some((model, s.at_ms));
+            }
+            Step::Lift(Line::Waiting) => self.waiting_provider = None,
+            _ => {}
+        }
+    }
+
+    /// A snapshot's warnings through the same model, in order, so a head that attached mid-outage
+    /// draws the lines a head that watched it does. `turn_failed` is the ending that lifts the
+    /// waiting row; the limit line is the head's own clock and stays as the snapshot found it.
+    pub(crate) fn trouble_from_snapshot(&mut self, warnings: &[Warned]) {
+        use letibot_sessionlog::notice::Line;
+        self.trouble.clear_all();
         self.waiting_provider = None;
         for w in warnings {
-            match w.code.as_str() {
-                "self_door_waiting" => {
-                    let model = waiting_provider_of(&w.detail)
-                        .unwrap_or_else(|| "the model server".to_string());
-                    self.waiting_provider = Some((model, self.now_ms));
+            if w.code == "turn_failed" {
+                if self.trouble.lift(Line::Waiting) {
+                    self.show_trouble(&letibot_sessionlog::notice::Step::Lift(Line::Waiting));
                 }
-                "self_door_back" | "provider_answered" | "self_door_down" | "turn_failed" => {
-                    self.waiting_provider = None;
-                }
-                _ => {}
+                continue;
             }
+            let step = self.trouble.apply(
+                &SessionEvent::Warning {
+                    code: w.code.clone(),
+                    detail: w.detail.clone(),
+                    compaction: None,
+                },
+                w.ts,
+            );
+            self.show_trouble(&step);
         }
     }
 
@@ -152,16 +170,12 @@ impl App {
                 }
                 // R737: the self-hosted door's wait is live state on the status row, not a note:
                 // the row says what it waits for and how long, and the lift or the ending clears it.
+                // The model has already set it; the sentence is not a note.
                 if code == "self_door_waiting" {
-                    self.end_the_wait_row();
-                    let model = waiting_provider_of(&detail)
-                        .unwrap_or_else(|| "the model server".to_string());
-                    self.waiting_provider = Some((model, ts));
                     return Disposition::Filtered;
                 }
-                if code == "self_door_back" || code == "provider_answered" {
-                    self.waiting_provider = None;
-                }
+                // The lift of the wait: the model has already taken the row down; the sentence
+                // falls through as the note it was.
                 // The daemon's boot, as a state and not as rows - the line on the
                 // tail and the label on a queued prompt; the steps are not the conversation.
                 if self.boot_warning(&code, &detail) {

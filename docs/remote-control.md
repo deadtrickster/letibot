@@ -265,45 +265,56 @@ turn from the moment it attaches, ending at turn end (or at the next own card) w
 `delta.content` and `stop`. The `follow` key is additive: every notice that is not this one omits
 it, and a client that does not know it still sees a json code block.
 
-A provider trouble that arrives while the stream is open - a rate limit, a park, a move to another
-model, a door that has gone quiet - rides it as one fenced block of its own, on a line of its own,
-and never ends the stream:
+A provider trouble that arrives while the stream is open - a waiting door, a limit line, a retry
+row, a note beside the conversation - rides it as one fenced block of its own, on a line of its
+own, and never ends the stream:
 
 ````markdown
 ```letibot-notice
-{"version":1,"level":"warn","code":"provider_stall","text":"glm/glm-5.4 has gone quiet - nothing came back for 90 seconds","model":"glm/glm-5.4","since_ms":12,"id":"provider_stall@1797947424000"}
+{"version":1,"level":"warn","code":"self_door_waiting","text":"the model server for local/qwen at 127.0.0.1:8080 is not answering; waiting for it to come back","model":"local/qwen","since_ms":12,"id":"self_door_waiting@1797947424000"}
 ```
 ````
 
-`level` is `warn` for a trouble the session is working through, `info` for the end of one (a lift,
-an endpoint that answers again) or for a name the ladder skipped, and `error` for the one no wait
-lifts: a spent account. `code` is the warning's own code, or `provider_<kind>` for the provider's
-four troubles; `model` is the model it is about, empty when the event names none; `id` (additive,
-`code@ts`) is the notice's own identity - the same event keeps it across polls, a new event gets a
-new one, and a client dismisses the notice by it (see the status route below). A client that does
-not know the fence still sees a json code block. The notice is said to the person reading the chat:
-it is never sent to the model, and the turn carries on underneath it. Only a lift takes the standing
-notice down; a skipped name is said once and forgotten, because the session is no less in trouble
-for it.
+The lines a chat is told about are the TUI's, read off the one model both heads draw from
+(`letibot_sessionlog::notice`): the waiting row, the limit line and the retry row stand and lift
+on the same events, in the same order, on a screen and in a chat. `level` is `warn` for a line that
+stands, `info` for a line that comes down (a door that answers again, an endpoint that answers
+again), and `error` for a note the log files as a failure - a spent account, a refused connection.
+`code` is the warning's own code, or `model_retry` for the retry row; `model` is the model the line
+is about, empty when the event names none; `id` (additive, `code@ts`) is the notice's own identity
+- the same event keeps it across polls, a new event gets a new one, and a client dismisses the
+notice by it (see the status route below). A client that does not know the fence still sees a json
+code block. The notice is said to the person reading the chat: it is never sent to the model, and
+the turn carries on underneath it.
+
+A **standing line** is what the status route answers with until it comes down: `self_door_waiting`
+while a self-hosted door is waited out, the limit line (`limit_park`, `model_fallback`,
+`limit_resumed`, `limit_returned` - the newest one, closed by a turn that ends after it), and
+`model_retry` while the ladder is trying an endpoint. A **note** is said once and forgotten: it
+neither raises a chip nor takes a standing line down. The notes are the ones the TUI files beside
+the conversation - `endpoint_refused`, `model_endpoint_retry`, `provider_quota`, `provider_back`,
+`model_fallback_skip`, `provider_refusal_body` and the rest of the ladder's diagnostics. The
+ladder's `rate_limit`, `timeout` and `stall` are the retry row's to say and are not notices of
+their own.
 
 A provider trouble is lifted as soon as the provider answers a request or a health probe again -
 in this session or in another session on the same door - with `info`, code `provider_answered`: the
-standing notice names a trouble that is over, and a chip must not keep saying it.
+standing line names a trouble that is over, and a chip must not keep saying it.
 
 A self-hosted provider (`hosting = "self"`) that is down - a refused connection, a reset before
 the first byte, or a `503` while the server loads - is waited out by the turn for up to
 `[provider] restart_budget` (an hour unless `leticode.toml` says otherwise), and the wait is said
 once as `warn`, code `self_door_waiting`. Each wait ends in a cheap health probe, and the prompt is
-sent again only once the door answers; a door that answers before the turn ends lifts the notice
-with `info`, code `self_door_back`. When the window runs out the turn ends with `error`, code
-`self_door_down`, whose sentence names the window and says `/retry` asks again when the door is
-back. The session keeps watching for the door without running a turn, and when it answers files
-`warn`, code `provider_back`, with an additive `action` object naming the one tap that resumes the
-turn it stopped - never a replay the daemon makes on its own:
+sent again only once the door answers; a door that answers before the turn ends lifts the line
+with `info`, code `self_door_back`. When the window runs out the turn ends with `TurnFailed`, whose
+sentence names the window and says `/retry` asks again when the door is back - that ending is the
+completion's error, not a notice of its own. The session keeps watching for the door without
+running a turn, and when it answers files `provider_back`, a note with an additive `action` object
+naming the one tap that resumes the turn it stopped - never a replay the daemon makes on its own:
 
 ````markdown
 ```letibot-notice
-{"version":1,"level":"warn","code":"provider_back","text":"the model server for local/qwen at 127.0.0.1:8080 answers again - `/retry` resumes the turn it stopped","model":"","since_ms":4000,"id":"provider_back@1797947424000","action":{"id":"retry","label":"Resume the turn","method":"POST","path":"/v1/sessions/s-1/verb","body":{"line":"/retry"}}}
+{"version":1,"level":"info","code":"provider_back","text":"the model server for local/qwen at 127.0.0.1:8080 answers again - `/retry` resumes the turn it stopped","model":"","since_ms":4000,"id":"provider_back@1797947424000","action":{"id":"retry","label":"Resume the turn","method":"POST","path":"/v1/sessions/s-1/verb","body":{"line":"/retry"}}}
 ```
 ````
 
@@ -496,16 +507,15 @@ the point it stands at, in the three words the chat has. `ctx` is the session's 
 the prompt tokens of its last turn, the window it plans its compaction against, and what share of
 that prompt the provider served from cache; zeros are **not measured yet**, which a chip draws
 differently from a full window. `turn_id` is the running turn's, `null` while idle. `notice` is the
-provider trouble still unresolved - the same object a stream carries - and `null` when the newest
-of what this server saw live and what the daemon filed beside the conversation is a lift;
-`since_ms` in it is how long it has been standing, and `0` when the event carried no time. A
-name the ladder skipped is in neither: it is said in the stream and leaves the standing trouble
-standing. `id` in it (`code@ts`) is the notice's own identity: it is the same on every poll while
-the event stands, so a client that dismissed the notice remembers that `id` and hides the notice
-until a different `id` arrives - a new trouble event, or a recovery offer - and forgets it when
-`notice` answers `null`. The server keeps no dismissal state of its own: a dismissal is the
-client's, keyed on `id`. A session with `/remote-control` off is `404`, as every other route.
-`priority` is the session's `/priority` word (R723): `set` is what the
+line still standing - the same object a stream carries, and `null` when nothing does; `since_ms` in
+it is how long it has been standing, and `0` when the event carried no time. A note is in neither:
+it is said in the stream and leaves the standing line standing. `id` in it (`code@ts`) is the
+notice's own identity: it is the same on every poll while the event stands, so a client that
+dismissed the notice remembers that `id` and hides the notice until a different `id` arrives - a
+new line, or a recovery offer - and forgets it when `notice` answers `null`. The server keeps no
+dismissal state of its own: a dismissal is the client's, keyed on `id`. A session with
+`/remote-control` off is `404`, as every other route. `priority` is the session's `/priority` word
+(R723): `set` is what the
 operator set - `interactive`, `background`, or `auto` when they set nothing - and `effective` is the
 word its next model request carries, `interactive` or `batch`, which this route can only state when
 the setting is explicit (the `background` setting is what the wire calls `batch`). Under `auto` it is
@@ -1035,10 +1045,10 @@ its buttons. The next message in the chat answers the card through the ordinary 
   no_board`, and a dark coordinator `503 room_unreachable`.
 - `crates/bridge/src/head_api/rooms.rs` unit tests: the `kind` word list and the refusal that
   names what fits, and which room refusal is a 404, which a 400 and which a 503.
-- `crates/bridge/src/head_api/notices.rs` unit tests: the sentence each trouble and each limit
-  warning is said in (the log's, not the chat's), the level that makes a lift a lift and the skip
-  that is neither a lift nor a trouble, the one notice per episode rather than one per attempt, and
-  the fence's shape.
+- `crates/bridge/src/head_api/notices.rs` unit tests: the sentence each line and each note is
+  said in (the log's, not the chat's), the level that makes a line stand and a note a remark, the
+  chat's notice list compared with the shared model's standing lines event by event, and the
+  fence's shape.
 - `crates/bridge/src/head_api.rs` unit tests: token-file parsing and auth (with the optional
   date), the pairing state machine, the token book's reload, card moves and the `Reply…` row,
   `allow_always` with its rule, the notify flags, secret-file mode, backoff and no secret in a refusal.

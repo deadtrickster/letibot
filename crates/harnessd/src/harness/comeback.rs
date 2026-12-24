@@ -35,17 +35,15 @@ impl ProviderTroubles {
     }
 }
 
-/// The warning codes a chat head holds as a standing provider trouble, and the ones that take the
-/// standing notice down. The daemon's copy of `bridge::head_api::notices`' mapping: the daemon has
-/// to know whether a session has a notice to lift before it lifts it.
+/// The warning codes a session holds as a provider trouble a door's answer lifts, and the ones
+/// that lift it. The daemon's copy of the door family in `letibot_sessionlog::notice`'s model: a
+/// limit line is not one of them - the limit's own events close it, not the door answering.
 fn notice_stands(code: &str) -> bool {
     matches!(
         code,
         "endpoint_refused"
             | "provider_quota"
             | "model_endpoint_retry"
-            | "model_fallback"
-            | "limit_park"
             | "self_door_waiting"
             | "self_door_down"
             | "provider_back"
@@ -53,10 +51,7 @@ fn notice_stands(code: &str) -> bool {
 }
 
 fn notice_lifts(code: &str) -> bool {
-    matches!(
-        code,
-        "provider_answered" | "self_door_back" | "limit_resumed" | "limit_returned"
-    )
+    matches!(code, "provider_answered" | "self_door_back")
 }
 
 /// The newest warning in `warnings` a head draws as a notice: `Some` while that notice is a

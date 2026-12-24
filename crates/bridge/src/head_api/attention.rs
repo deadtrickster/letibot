@@ -91,14 +91,17 @@ pub(super) fn attention_route(stream: &mut TcpStream, server: &Server) {
 
     items.extend(board_items(server, &model_of, &carded, &mut errors));
 
-    let held: Vec<(String, (super::Notice, u64))> = server
+    let held: Vec<(String, super::Notice, u64)> = server
         .notices
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
+        .filter_map(|(k, v)| {
+            let line = v.newest()?;
+            Some((k.clone(), super::notices::standing(line), line.at_ms))
+        })
         .collect();
-    for (session, (notice, ts)) in held {
+    for (session, notice, ts) in held {
         let (model, title) = model_of.get(&session).cloned().unwrap_or_default();
         let mut v = item(
             "notice",
