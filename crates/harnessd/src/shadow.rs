@@ -157,6 +157,8 @@ pub fn watches(cfg: &crate::config::Config) -> bool {
         && !letibot_sessionlog::is_gatekeeper_session(&cfg.session_id)
         && cfg.seat != crate::config::Seat::Shadow
         && cfg.store_at().is_some()
+        // Claude Code judges its own calls: a shadow would watch a loop it cannot see.
+        && cfg.engine != crate::claude_engine::Engine::Claude
 }
 
 /// Whether the shadow is this session's oracle: [`watches`], with a stage promoted.

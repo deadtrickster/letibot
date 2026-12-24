@@ -99,20 +99,19 @@ fn thinking_asks_failures_and_subagents_map_apart() {
         .filter(|o| matches!(o, Out::Approval { .. }))
         .collect();
     assert_eq!(asks.len(), 1);
-    let Out::Approval {
-        request_id,
-        tool,
-        input,
-        tool_use_id,
-    } = asks[0]
-    else {
+    let Out::Approval(a) = asks[0] else {
         unreachable!()
     };
     assert_eq!(
-        (request_id.as_str(), tool.as_str(), tool_use_id.as_str()),
+        (
+            a.request_id.as_str(),
+            a.tool.as_str(),
+            a.tool_use_id.as_str()
+        ),
         ("req-7", "Bash", "toolu_rm")
     );
-    assert_eq!(input["command"], "rm old.txt");
+    assert_eq!(a.input["command"], "rm old.txt");
+    assert_eq!(a.suggestions[0]["destination"], "session");
 
     let failed = main.iter().find_map(|i| match i {
         TranscriptItem::ToolResult {
@@ -145,7 +144,7 @@ fn thinking_asks_failures_and_subagents_map_apart() {
 #[test]
 fn the_lines_written_to_claude_are_what_it_reads() {
     let u: Value = serde_json::from_str(&user_line("hi \"there\"")).unwrap();
-    assert_eq!(u["message"]["content"], "hi \"there\"");
+    assert_eq!(u["message"]["content"][0]["text"], "hi \"there\"");
     let i: Value = serde_json::from_str(&interrupt_line("x1")).unwrap();
     assert_eq!(i["request"]["subtype"], "interrupt");
     let input = json!({"command": "ls"});
@@ -165,11 +164,213 @@ fn a_session_id_maps_to_one_stable_claude_id() {
     assert_ne!(a, claude_id("s-1796771920593962811"));
     assert_eq!(a.len(), 36);
     assert_eq!(&a[14..15], "5");
-    let argv = args(&a, false, "auto");
-    assert!(argv.windows(2).any(|w| w[0] == "--session-id" && w[1] == a));
+    let launch = Launch {
+        claude_id: a.clone(),
+        resume: false,
+        mode: "auto".into(),
+        model: Some("opus".into()),
+        deny: DENY.iter().map(|s| s.to_string()).collect(),
+        extra: vec!["--x".into()],
+    };
+    let argv = launch.args();
+    let pair = |k: &str, v: &str| argv.windows(2).any(|w| w[0] == k && w[1] == v);
+    assert!(pair("--session-id", &a));
+    assert!(pair("--permission-prompt-tool", "stdio"));
+    assert!(pair("--permission-mode", "auto"));
+    assert!(pair("--model", "opus"));
+    assert!(pair("--disallowedTools", "Bash(git push --force:*)"));
+    assert!(argv.contains(&"Bash(* | sh)".to_string()));
+    assert_eq!(argv.last().unwrap(), "--x");
+    let resumed = Launch {
+        resume: true,
+        ..launch
+    };
     assert!(
-        argv.windows(2)
-            .any(|w| w[0] == "--permission-prompt-tool" && w[1] == "stdio")
+        resumed
+            .args()
+            .windows(2)
+            .any(|w| w[0] == "--resume" && w[1] == a)
     );
-    assert!(args(&a, true, "auto").contains(&"--resume".to_string()));
+}
+
+/// `/models claude`, a model, and a terminal session handed over by its own id.
+#[test]
+fn a_choice_names_the_model_and_the_session_it_resumes() {
+    assert_eq!(Choice::parse("claude"), Some(Choice::default()));
+    let c = Choice::parse("claude/opus#053AD213-08E0-49AE-9DBA-CC3FE46A282F").unwrap();
+    assert_eq!(c.model.as_deref(), Some("opus"));
+    assert_eq!(
+        c.session.as_deref(),
+        Some("053ad213-08e0-49ae-9dba-cc3fe46a282f")
+    );
+    assert_eq!(Choice::parse(&c.name()), Some(c));
+    assert_eq!(Choice::parse("deepseek/flash"), None);
+    assert_eq!(Choice::parse("claude#../etc"), None);
+    assert_eq!(Choice::parse("claudette"), None);
+}
+
+fn ask(tool: &str, input: Value) -> Ask {
+    Ask {
+        request_id: "req-7".into(),
+        tool: tool.into(),
+        input,
+        tool_use_id: "toolu_1".into(),
+        description: "Remove old.txt".into(),
+        suggestions: json!([{"type": "addRules", "behavior": "allow", "destination": "session",
+                              "rules": [{"toolName": "Bash", "ruleContent": "rm old.txt"}]}]),
+    }
+}
+
+fn response(line: &str) -> Value {
+    let v: Value = serde_json::from_str(line).unwrap();
+    assert_eq!(v["type"], "control_response");
+    assert_eq!(v["response"]["request_id"], "req-7");
+    v["response"]["response"].clone()
+}
+
+/// A permission ask is a card with the ladder and a deadline that denies; each rung answers
+/// Claude Code in its own words, and "allow for this session" carries its rule back.
+#[test]
+fn a_permission_ask_is_a_card_and_each_rung_answers_it() {
+    let a = ask("Bash", json!({"command": "rm old.txt"}));
+    let SessionEvent::DecisionRequested {
+        req_id,
+        kind,
+        target,
+        options,
+        deadline,
+        on_timeout,
+        ..
+    } = a.card(1000)
+    else {
+        panic!("a card")
+    };
+    assert_eq!(req_id, "cc-req-7");
+    assert_eq!(kind, "permission");
+    assert_eq!(target, "rm old.txt");
+    assert_eq!(options.len(), 3);
+    assert_eq!(deadline, Some(1000 + ASK_PATIENCE.as_millis() as u64));
+    assert_eq!(on_timeout, OnTimeout::Deny);
+
+    let rung = |id: &str| {
+        response(&a.answer_line(&Reply::Permission {
+            option_id: id.into(),
+            pattern: None,
+            note: None,
+        }))
+    };
+    let once = rung("allow_once");
+    assert_eq!(once["behavior"], "allow");
+    assert_eq!(once["updatedInput"]["command"], "rm old.txt");
+    assert!(once.get("updatedPermissions").is_none());
+    let session = rung("allow_session");
+    assert_eq!(session["updatedPermissions"][0]["destination"], "session");
+    assert_eq!(rung("reject_once")["behavior"], "deny");
+    assert_eq!(response(&a.timed_out_line())["behavior"], "deny");
+}
+
+/// `AskUserQuestion` waits for the person, and the chosen label comes back as its answer.
+#[test]
+fn a_question_waits_and_its_answer_fills_the_input() {
+    let q = ask(
+        "AskUserQuestion",
+        json!({"questions": [{"question": "Which db?", "header": "db", "multiSelect": false,
+                              "options": [{"label": "sqlite"}, {"label": "postgres"}]}]}),
+    );
+    let SessionEvent::DecisionRequested {
+        kind,
+        summary,
+        choices,
+        deadline,
+        ..
+    } = q.card(0)
+    else {
+        panic!("a card")
+    };
+    assert_eq!(kind, "question");
+    assert_eq!(summary, "Which db?");
+    assert_eq!(choices, vec!["sqlite".to_string(), "postgres".to_string()]);
+    assert_eq!(deadline, None);
+    let picked = response(&q.answer_line(&Reply::Question(
+        letibot_sessionlog::question::QuestionAnswer {
+            option: Some(1),
+            ..Default::default()
+        },
+    )));
+    assert_eq!(picked["behavior"], "allow");
+    assert_eq!(picked["updatedInput"]["answers"]["Which db?"], "postgres");
+    let abstained = response(&q.answer_line(&Reply::Question(
+        letibot_sessionlog::question::QuestionAnswer {
+            abstain: true,
+            ..Default::default()
+        },
+    )));
+    assert_eq!(abstained["behavior"], "deny");
+}
+
+/// Background work opens and settles by task id; a subagent's own shell is not the session's.
+#[test]
+fn background_tasks_open_and_settle() {
+    let mut m = Mapper::new("x");
+    let started =
+        r#"{"type":"system","subtype":"task_started","task_id":"a1","is_backgrounded":true}"#;
+    let inner =
+        r#"{"type":"system","subtype":"task_started","task_id":"b1","owned_by_subagent":true}"#;
+    let done =
+        r#"{"type":"system","subtype":"task_notification","task_id":"a1","status":"completed"}"#;
+    assert_eq!(
+        m.line(started),
+        vec![Out::Task {
+            id: "a1".into(),
+            open: true
+        }]
+    );
+    assert!(m.line(inner).is_empty());
+    let foreground =
+        r#"{"type":"system","subtype":"task_started","task_id":"f1","is_backgrounded":false}"#;
+    assert!(m.line(foreground).is_empty());
+    assert_eq!(
+        m.line(done),
+        vec![Out::Task {
+            id: "a1".into(),
+            open: false
+        }]
+    );
+    let agent_start = r#"{"type":"system","subtype":"task_started","task_id":"a2","task_type":"local_agent","tool_use_id":"toolu_9","is_backgrounded":true}"#;
+    assert_eq!(
+        m.line(agent_start),
+        vec![Out::Task {
+            id: "a2".into(),
+            open: true
+        }]
+    );
+    let agent = r#"{"type":"system","subtype":"task_notification","task_id":"a2","status":"completed","summary":"probe agent"}"#;
+    assert_eq!(
+        m.line(agent),
+        vec![
+            Out::Task {
+                id: "a2".into(),
+                open: false
+            },
+            Out::AgentDone {
+                call: "toolu_9".into(),
+                summary: "probe agent".into()
+            }
+        ]
+    );
+    let opened =
+        r#"{"type":"stream_event","event":{"type":"message_start"},"parent_tool_use_id":null}"#;
+    assert_eq!(m.line(opened), vec![Out::TurnOpened]);
+}
+
+/// The reaper never closes a turn, spares open background work until the silence cap, and
+/// closes a quiet idle process.
+#[test]
+fn the_reaper_spares_turns_and_live_background_work() {
+    let min = Duration::from_secs(60);
+    assert_eq!(reap_verdict(true, 0, 60 * min), None);
+    assert_eq!(reap_verdict(false, 0, 9 * min), None);
+    assert_eq!(reap_verdict(false, 0, 10 * min), Some(Reap::Idle));
+    assert_eq!(reap_verdict(false, 2, 20 * min), None);
+    assert_eq!(reap_verdict(false, 2, 30 * min), Some(Reap::Silent));
 }

@@ -1401,6 +1401,25 @@ impl Harness {
         when: Option<SwitchWhen>,
         mut lines: Vec<String>,
     ) -> crate::slash::SlashReply {
+        // Claude Code is an engine, not a door: the switch moves who runs the turns.
+        if !subagents {
+            let named = match model {
+                Some(m) => crate::claude_engine::Choice::parse(&format!("{provider}/{m}")),
+                None => crate::claude_engine::Choice::parse(provider),
+            };
+            if let Some(choice) = named {
+                return self.run_on_claude(choice, lines);
+            }
+            if self.cfg.engine == crate::claude_engine::Engine::Claude {
+                self.cfg.engine = crate::claude_engine::Engine::Letibot;
+                crate::harness::claude_turn::release(&self.cfg.session_id);
+                lines.push(
+                    "turns leave Claude Code: its process is closed, and this conversation's \
+                     rows stay"
+                        .into(),
+                );
+            }
+        }
         // The session's OWN providers file, the one its provider is built from: a door resolved
         // out of the box default is one this session may not be able to run, and reading the box
         // default at all makes the act answer differently depending on what the machine holds.
@@ -1955,6 +1974,9 @@ impl Harness {
     /// which model the session is on rather than what answers it: the session row a restart reads back, and the retry
     /// loop's fallback. `provider_line` is the other question, the one a person reads, and they are not merged.
     pub fn model_name(&self) -> String {
+        if self.cfg.engine == crate::claude_engine::Engine::Claude {
+            return self.cfg.claude.name();
+        }
         match &self.cfg.provider {
             None => "local".to_string(),
             Some(pc) => match &pc.model {
@@ -2271,6 +2293,12 @@ impl Harness {
             Some(stored) => stored,
             None => self.door_from_model_id()?,
         };
+        if let Some(choice) = crate::claude_engine::Choice::parse(&stored) {
+            self.cfg.engine = crate::claude_engine::Engine::Claude;
+            self.cfg.claude = choice;
+            self.publish_settings();
+            return Some("restored on Claude Code".into());
+        }
         if stored == "local" {
             self.cfg.provider.as_ref()?;
             return match self.set_provider(None) {

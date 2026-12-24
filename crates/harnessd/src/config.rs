@@ -932,6 +932,13 @@ pub struct Config {
     pub engine: crate::claude_engine::Engine,
     /// Claude Code's `--permission-mode` for that engine. Auto is how the operator runs it.
     pub claude_mode: String,
+    /// Claude Code's model and, for a handed-over terminal session, its own session id.
+    pub claude: crate::claude_engine::Choice,
+    /// `--disallowedTools` rules every claude process gets; [`crate::claude_engine::DENY`] unless
+    /// `--claude-deny` names its own.
+    pub claude_deny: Vec<String>,
+    /// Arguments passed through to every claude process (`--claude-arg`), such as a channel flag.
+    pub claude_args: Vec<String>,
     /// How long a metered provider may take to answer AT ALL - its response headers - before the
     /// round fails as a timeout. `None` is the provider's own ten minutes, which is right for a box
     /// that has no opinion; an operator who must react to a model API timeout sets its own patience.
@@ -2523,6 +2530,12 @@ impl Config {
             stall_rounds: 5,
             engine: crate::claude_engine::Engine::Letibot,
             claude_mode: "auto".to_string(),
+            claude: Default::default(),
+            claude_deny: crate::claude_engine::DENY
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            claude_args: Vec::new(),
             // The provider's own ten minutes: a box that has an opinion sets it, and a fixture that
             // must measure a timeout sets a short one.
             provider_timeout: None,
@@ -3190,6 +3203,16 @@ impl Config {
                     ),
                     Err(_) => pc.name.clone(),
                 },
+            };
+            // Claude Code is a choice on every box that has `claude`, and what answers when the
+            // session's engine is it.
+            if crate::claude_engine::available() && !names.iter().any(|n| n == "claude") {
+                names.push("claude".into());
+                facts.push(crate::claude_engine::FACTS.into());
+            }
+            let now = match self.engine {
+                crate::claude_engine::Engine::Claude => self.claude.name(),
+                crate::claude_engine::Engine::Letibot => now,
             };
             // A model the operator named that is not one of the defaults is still
             // where this conversation is, so it joins the list rather than being

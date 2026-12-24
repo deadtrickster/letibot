@@ -1,201 +1,692 @@
-//! A turn under `--engine claude`: the turn's words go to the session's `claude -p` on stdin, and
-//! what streams back becomes this session's rows and events. Claude Code runs the tools; the rows
-//! and Stop stay letibot's.
+//! A turn under the claude engine: the turn's words go to the session's `claude -p` on stdin, and
+//! what streams back becomes this session's rows, events and cards. Claude Code runs the tools;
+//! the rows, the cards and Stop stay letibot's.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::RecvTimeoutError;
-use std::sync::{Mutex, OnceLock};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
+use letibot_sessionlog::SessionEvent;
+use letibot_sessionlog::event::{Decider, DecisionOutcome};
+use letibot_sessionlog::hub::{AnswerSink, Hub, Reply as HubReply};
 use letibot_turn::{EventSink, FinishReason, SteeringSource, TurnEvent, TurnMetrics};
 
 use super::*;
-use crate::claude_engine::{Finish, Out, Proc, approval_line, claude_id, user_line};
+use crate::claude_engine::{
+    Ask, AskKind, Engine, Finish, Launch, Out, Proc, claude_id, has_transcript, user_message,
+};
 use crate::harness::turns::CapturingSink;
 
 /// One process per session, kept between turns: background agents and their completion turns
-/// outlive the turn that started them.
+/// outlive the turn that started them. A turn takes its process out and puts it back.
 fn procs() -> &'static Mutex<HashMap<String, Proc>> {
     static P: OnceLock<Mutex<HashMap<String, Proc>>> = OnceLock::new();
     P.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-const POLL: Duration = Duration::from_millis(100);
+/// Close a session's process: the engine was switched away, or the session closed.
+pub(crate) fn release(session: &str) {
+    let gone = procs()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(session);
+    drop(gone);
+}
 
-/// Until approvals become cards, an ask is refused with this, and the model reads it.
-const NO_CARDS_YET: &str = "this letibot build cannot show Claude Code's permission asks to the \
-     operator yet, so the call was not run";
+const POLL: Duration = Duration::from_millis(100);
+/// How long a wake waits for Claude Code to begin a turn of its own before it says there was none.
+const WAKE_PATIENCE: Duration = Duration::from_secs(3);
+const STOP_CARD: &str = "cc-stop";
+
+/// Where a person's answer on one of this engine's cards goes: back to the turn that raised it.
+struct CardSink {
+    tx: Mutex<Sender<(String, HubReply)>>,
+    hub: Weak<Hub>,
+}
+
+impl AnswerSink for CardSink {
+    fn answer(&self, req_id: &str, identity: &str, reply: &HubReply) -> bool {
+        let sent = self
+            .tx
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .send((req_id.to_string(), reply.clone()))
+            .is_ok();
+        if sent && let Some(hub) = self.hub.upgrade() {
+            let option_id = match reply {
+                HubReply::Permission { option_id, .. } => option_id.clone(),
+                HubReply::Question(_) => "answered".into(),
+            };
+            hub.publish(SessionEvent::DecisionAnswered {
+                req_id: req_id.to_string(),
+                outcome: DecisionOutcome::Selected { option_id },
+                by: Decider {
+                    kind: "human".into(),
+                    identity: identity.to_string(),
+                },
+                basis: "answered on the card; sent to Claude Code".into(),
+                late: false,
+            });
+        }
+        sent
+    }
+
+    fn cancel(&self, _why: &str) {}
+
+    fn describe(&self) -> String {
+        "the operator, for Claude Code's asks".into()
+    }
+}
+
+/// An open card this turn raised.
+enum Open {
+    Ask(Box<Ask>, Instant),
+    Stop,
+}
+
+/// What a turn keeps while it draws Claude Code's lines.
+struct Drawn {
+    appended: Vec<TranscriptItem>,
+    answer: String,
+    calls: usize,
+    agents: HashSet<String>,
+    /// Calls drawn as running: Claude Code runs them, and a head counts a call busy until it ends.
+    running: HashSet<String>,
+}
 
 impl Harness {
+    /// `/models claude[/model][#id]`: this session's turns move to Claude Code.
+    pub(crate) fn run_on_claude(
+        &mut self,
+        choice: crate::claude_engine::Choice,
+        mut lines: Vec<String>,
+    ) -> crate::slash::SlashReply {
+        if !crate::claude_engine::available() {
+            lines.push(
+                "this box has no `claude` on PATH, so turns cannot run on Claude Code here".into(),
+            );
+            return crate::slash::SlashReply { lines, ok: false };
+        }
+        release(&self.cfg.session_id);
+        self.cfg.engine = Engine::Claude;
+        self.cfg.claude = choice;
+        // Claude Code judges its own calls: a shadow would watch a loop it cannot see.
+        self.shadow = crate::shadow::Slot::Off;
+        if let Err(why) = self.persist_provider_choice() {
+            lines.push(why);
+        }
+        self.publish_settings();
+        lines.push(format!(
+            "turns now run on Claude Code (`claude -p`, permission mode {}): it runs its own \
+             tools; letibot keeps the rows, the cards and Stop",
+            self.cfg.claude_mode
+        ));
+        crate::slash::SlashReply { lines, ok: true }
+    }
+
+    /// A turn opened by somebody's words.
     pub(crate) fn claude_rounds(&mut self) -> Result<Reply, HarnessError> {
-        let prompt = trailing_words(self.items());
-        if prompt.trim().is_empty() {
+        let (context, words) = trailing_rows(self.items());
+        if words.trim().is_empty() && context.is_empty() {
             return Err(HarnessError::Setup(
                 "a Claude Code turn needs words to send".into(),
             ));
         }
-        let session = self.cfg.session_id.clone();
-        let mut all = procs().lock().unwrap_or_else(|e| e.into_inner());
-        if !all.get_mut(&session).is_some_and(Proc::alive) {
-            let id = claude_id(&session);
-            let p = Proc::spawn(&self.cfg.workspace, &id, &self.cfg.claude_mode).map_err(|e| {
-                HarnessError::Setup(format!("could not start `claude -p` for this session: {e}"))
-            })?;
-            all.insert(session.clone(), p);
-        }
-        let proc = all.get_mut(&session).expect("inserted above");
-        proc.write(&user_line(&prompt))
-            .map_err(|e| HarnessError::Setup(format!("claude stopped reading its input: {e}")))?;
+        let line = user_message(&context, &words);
+        self.claude_drive(Some(line))?
+            .ok_or_else(|| HarnessError::Setup("Claude Code opened no turn".into()))
+    }
 
+    /// The wake under this engine: Claude Code spoke while no turn was open (a background agent
+    /// finished, a monitor fired, a wakeup came due), so its turn is drawn as one of ours.
+    pub(crate) fn claude_wake(&mut self) -> Result<Option<Reply>, HarnessError> {
+        let has = procs()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&self.cfg.session_id);
+        if !has {
+            return Ok(None);
+        }
+        self.claude_drive(None)
+    }
+
+    fn claude_launch(&self) -> Result<Launch, HarnessError> {
+        let id = self
+            .cfg
+            .claude
+            .session
+            .clone()
+            .unwrap_or_else(|| claude_id(&self.cfg.session_id));
+        let resume = has_transcript(&id);
+        // Two writers fork the transcript into competing branches: never resume one held elsewhere.
+        if resume && letibot_claude::live::sessions().contains(&id) {
+            return Err(HarnessError::Setup(format!(
+                "Claude Code session `{id}` is held by another process on this box (a terminal, or \
+                 another daemon); end it there first, or start a fresh one"
+            )));
+        }
+        Ok(Launch {
+            claude_id: id,
+            resume,
+            mode: self.cfg.claude_mode.clone(),
+            model: self.cfg.claude.model.clone(),
+            deny: self.cfg.claude_deny.clone(),
+            extra: self.cfg.claude_args.clone(),
+        })
+    }
+
+    /// Take the session's process out of the map, starting one when there is none to write to.
+    fn claude_take(&mut self) -> Result<Proc, HarnessError> {
+        let session = self.cfg.session_id.clone();
+        let held = procs()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&session);
+        if let Some(p) = held.filter(Proc::usable) {
+            return Ok(p);
+        }
+        let launch = self.claude_launch()?;
+        let bell = self.session_registry.bell().clone();
+        let ring_id = session.clone();
+        let ring: crate::claude_engine::Ring = Arc::new(move || bell.ring_wake(&ring_id));
+        let hub = Arc::downgrade(&self.hub);
+        let say: crate::claude_engine::Say = Arc::new(move |s| {
+            if let Some(h) = hub.upgrade() {
+                h.warn("claude_reaped", s);
+            }
+        });
+        Proc::spawn(&self.cfg.workspace, &launch, ring, say).map_err(|e| {
+            HarnessError::Setup(format!("could not start `claude -p` for this session: {e}"))
+        })
+    }
+
+    /// One turn: write `line` when there is one, then draw Claude Code's turn until its `result`.
+    fn claude_drive(&mut self, line: Option<String>) -> Result<Option<Reply>, HarnessError> {
+        let mut proc = self.claude_take()?;
+        let out = self.claude_drive_with(&mut proc, line);
+        proc.set_in_turn(false);
+        if proc.usable() {
+            procs()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(self.cfg.session_id.clone(), proc);
+        }
+        out
+    }
+
+    fn claude_drive_with(
+        &mut self,
+        proc: &mut Proc,
+        line: Option<String>,
+    ) -> Result<Option<Reply>, HarnessError> {
+        proc.set_in_turn(true);
+        let woken = line.is_none();
+        if let Some(line) = &line {
+            proc.write(line).map_err(|e| {
+                HarnessError::Setup(format!("claude stopped reading its input: {e}"))
+            })?;
+        }
+        let (tx, answers) = mpsc::channel::<(String, HubReply)>();
+        let sink: Arc<dyn AnswerSink> = Arc::new(CardSink {
+            tx: Mutex::new(tx),
+            hub: Arc::downgrade(&self.hub),
+        });
         let began = Instant::now();
         let turn_id = format!("t-{}", letibot_transcript::mint_call_id());
-        let mut sink = CapturingSink::new(self.hub.clone());
-        sink.emit(TurnEvent::TurnStarted {
-            turn_id: turn_id.clone(),
-            model: "claude-code".into(),
-            ledger_head: String::new(),
-            began_ms: Some(letibot_sessionlog::event::now_ms()),
-        });
+        let mut events = CapturingSink::new(self.hub.clone());
+        let mut opened = !woken;
+        if opened {
+            self.claude_turn_started(&mut events, &turn_id);
+        }
         let mut steering = self.steering();
-        let mut appended: Vec<TranscriptItem> = Vec::new();
-        let mut answer = String::new();
-        let mut calls = 0usize;
+        let mut drawn = Drawn {
+            appended: Vec::new(),
+            answer: String::new(),
+            calls: 0,
+            agents: HashSet::new(),
+            running: HashSet::new(),
+        };
         let mut stopped = false;
+        let mut open: HashMap<String, Open> = HashMap::new();
         let finish = loop {
             match proc.lines.recv_timeout(POLL) {
-                Ok(line) => {
+                Ok(raw) => {
                     let mut done = None;
-                    for out in proc.mapper.line(&line) {
+                    for out in proc.mapper.line(&raw) {
+                        if !opened
+                            && matches!(out, Out::TurnOpened | Out::Row(_) | Out::Approval(_))
+                        {
+                            opened = true;
+                            self.claude_turn_started(&mut events, &turn_id);
+                        }
                         match out {
-                            Out::Delta(target, text) => sink.emit(TurnEvent::Delta {
+                            Out::TurnOpened | Out::Task { .. } => {}
+                            Out::AgentDone { call, summary } => {
+                                self.hub.publish(subagent_event(
+                                    &call,
+                                    "done",
+                                    &summary,
+                                    Some(summary.clone()),
+                                ));
+                            }
+                            Out::Delta(target, text) => events.emit(TurnEvent::Delta {
                                 turn_id: turn_id.clone(),
                                 target,
                                 text,
                             }),
                             Out::Row(item) => {
-                                if let TranscriptItem::Assistant {
-                                    text, tool_calls, ..
-                                } = &item
-                                {
-                                    for c in tool_calls {
-                                        calls += 1;
-                                        sink.emit(TurnEvent::ToolCallProposed {
-                                            turn_id: turn_id.clone(),
-                                            call_id: c.id.clone(),
-                                            name: c.name.clone(),
-                                            args_digest: String::new(),
-                                            arguments: c.arguments.clone(),
-                                        });
-                                    }
-                                    if !text.is_empty() {
-                                        answer = text.clone();
-                                    }
-                                }
+                                self.claude_row_events(&item, &turn_id, &mut events, &mut drawn);
                                 self.session.append_items(
                                     &self.engine,
                                     std::slice::from_ref(&item),
-                                    &mut sink,
+                                    &mut events,
                                 )?;
-                                appended.push(item);
+                                drawn.appended.push(item);
                             }
-                            // Subagent rows become child rows in the next slice; the Agent call and
-                            // its result are already the parent's rows.
-                            Out::Child { .. } => {}
-                            Out::Approval {
-                                request_id, input, ..
-                            } => {
-                                self.hub
-                                    .warn("claude_ask_refused", NO_CARDS_YET.to_string());
-                                let _ = proc.write(&approval_line(
-                                    &request_id,
-                                    false,
-                                    &input,
-                                    NO_CARDS_YET,
+                            Out::Child { parent, item } => {
+                                self.hub.publish(subagent_event(
+                                    &parent,
+                                    "running",
+                                    &row_line(&item),
+                                    None,
                                 ));
+                            }
+                            Out::Approval(ask) => {
+                                let card = ask.card(letibot_sessionlog::event::now_ms());
+                                if self.hub.post_relayed(card, sink.clone()) {
+                                    open.insert(
+                                        ask.req_id(),
+                                        Open::Ask(Box::new(ask), Instant::now()),
+                                    );
+                                } else {
+                                    let _ = proc.write(&ask.timed_out_line());
+                                }
                             }
                             Out::Finished(f) => done = Some(f),
                         }
                     }
                     if let Some(f) = done {
-                        break f;
+                        if opened {
+                            break f;
+                        }
+                        // A `result` with no turn before it: Claude Code's own empty turn.
+                        return Ok(None);
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
+                    if !opened && began.elapsed() >= WAKE_PATIENCE {
+                        return Ok(None);
+                    }
+                    self.claude_answers(proc, &answers, &mut open, &mut stopped);
+                    self.claude_expire(proc, &mut open);
                     while let Some(m) = steering.try_next() {
                         if m.urgent && self.stopped.load(Ordering::SeqCst) {
-                            if !stopped {
-                                stopped = true;
-                                let _ = proc.interrupt();
-                            }
+                            self.claude_stop(proc, &mut open, &sink, &mut stopped);
                         } else if !m.text.trim().is_empty() {
                             // stdin streaming: words said mid-turn are Claude Code's next turn.
-                            let _ = proc.write(&user_line(&m.text));
+                            let _ = proc.write(&user_message(&[], &m.text));
                         }
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => {
-                    all.remove(&session);
+                    self.claude_close_cards(&mut open, "Claude Code's process ended");
                     return Err(HarnessError::Setup(
                         "`claude -p` exited in the middle of the turn".into(),
                     ));
                 }
             }
         };
-        drop(all);
-        self.reconcile(&mut sink, &appended);
+        self.claude_close_cards(&mut open, "the turn ended before an answer");
+        // A call with no result by the turn's end is not left drawn as running.
+        for call_id in drawn.running.drain() {
+            self.hub.publish(tool_finished(
+                &turn_id,
+                &call_id,
+                letibot_transcript::ToolOutcome::Failed {
+                    reason: "no result before the turn ended".into(),
+                },
+                0,
+            ));
+        }
+        self.reconcile(&mut events, &drawn.appended);
         self.persist()?;
+        self.claude_limit(&finish);
         let metrics = metrics_of(&turn_id, &finish, stopped, began);
-        sink.emit(TurnEvent::TurnFinished {
+        events.emit(TurnEvent::TurnFinished {
             turn_id,
             finish_reason: metrics.finish_reason,
             proposed_calls: false,
             metrics: Box::new(metrics.clone()),
         });
-        if finish.is_error && !stopped {
-            self.hub.warn(
-                "claude_turn_failed",
-                format!("Claude Code ended the turn as `{}`", finish.subtype),
-            );
-        }
-        Ok(Reply {
-            text: if answer.is_empty() {
+        Ok(Some(Reply {
+            text: if drawn.answer.is_empty() {
                 finish.text
             } else {
-                answer
+                drawn.answer
             },
             metrics: vec![metrics],
             rounds: 1,
-            tool_calls: calls,
+            tool_calls: drawn.calls,
             truncated: false,
-        })
+        }))
+    }
+
+    fn claude_turn_started(&self, sink: &mut CapturingSink, turn_id: &str) {
+        sink.emit(TurnEvent::TurnStarted {
+            turn_id: turn_id.to_string(),
+            model: self.cfg.claude.name(),
+            ledger_head: String::new(),
+            began_ms: Some(letibot_sessionlog::event::now_ms()),
+        });
+    }
+
+    /// What a main row says beyond itself: calls proposed, a subagent opened or finished.
+    fn claude_row_events(
+        &self,
+        item: &TranscriptItem,
+        turn_id: &str,
+        sink: &mut CapturingSink,
+        drawn: &mut Drawn,
+    ) {
+        match item {
+            TranscriptItem::Assistant {
+                text, tool_calls, ..
+            } => {
+                for c in tool_calls {
+                    drawn.calls += 1;
+                    sink.emit(TurnEvent::ToolCallProposed {
+                        turn_id: turn_id.to_string(),
+                        call_id: c.id.clone(),
+                        name: c.name.clone(),
+                        args_digest: String::new(),
+                        arguments: c.arguments.clone(),
+                    });
+                    drawn.running.insert(c.id.clone());
+                    self.hub.publish(SessionEvent::ToolStarted {
+                        turn_id: turn_id.to_string(),
+                        call_id: c.id.clone(),
+                        name: c.name.clone(),
+                        access: String::new(),
+                        holds: None,
+                    });
+                    if matches!(c.name.as_str(), "Agent" | "Task") {
+                        drawn.agents.insert(c.id.clone());
+                        let args: serde_json::Value =
+                            serde_json::from_str(&c.arguments).unwrap_or_default();
+                        let mut e = subagent_event(
+                            &c.id,
+                            "opening",
+                            args["description"].as_str().unwrap_or("subagent"),
+                            None,
+                        );
+                        if let SessionEvent::Subagent { task, .. } = &mut e {
+                            *task = args["prompt"].as_str().unwrap_or("").to_string();
+                        }
+                        self.hub.publish(e);
+                    }
+                }
+                if !text.is_empty() {
+                    drawn.answer = text.clone();
+                }
+            }
+            TranscriptItem::ToolResult {
+                call_id,
+                payload,
+                outcome,
+                ..
+            } => {
+                if drawn.running.remove(call_id) {
+                    self.hub.publish(tool_finished(
+                        turn_id,
+                        call_id,
+                        outcome.clone(),
+                        payload.len() as u64,
+                    ));
+                }
+                if !drawn.agents.contains(call_id) {
+                    return;
+                }
+                // A background agent's call answers at once with its launch; its own end comes as
+                // a later turn, so only a payload that is not the launch line finishes it.
+                if !payload.contains("launched") {
+                    let first = payload.lines().next().unwrap_or("").to_string();
+                    self.hub
+                        .publish(subagent_event(call_id, "done", &first, Some(first.clone())));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Answers that arrived on this turn's cards, written back to Claude Code.
+    fn claude_answers(
+        &mut self,
+        proc: &mut Proc,
+        answers: &Receiver<(String, HubReply)>,
+        open: &mut HashMap<String, Open>,
+        stopped: &mut bool,
+    ) {
+        while let Ok((req_id, reply)) = answers.try_recv() {
+            match open.remove(&req_id) {
+                Some(Open::Ask(ask, _)) => {
+                    let _ = proc.write(&ask.answer_line(&reply));
+                }
+                Some(Open::Stop) => {
+                    if matches!(&reply, HubReply::Question(q) if q.option == Some(0)) {
+                        *stopped = true;
+                        let _ = proc.interrupt();
+                    } else {
+                        // Kept running: the turn is not a stopped one after all.
+                        self.stopped.store(false, Ordering::SeqCst);
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// A permission nobody answered in time is denied; a question and a plan wait.
+    fn claude_expire(&mut self, proc: &mut Proc, open: &mut HashMap<String, Open>) {
+        let late: Vec<String> = open
+            .iter()
+            .filter_map(|(id, o)| match o {
+                Open::Ask(ask, at)
+                    if ask.kind() == AskKind::Permission
+                        && at.elapsed() >= crate::claude_engine::ASK_PATIENCE =>
+                {
+                    Some(id.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        for id in late {
+            if let Some(Open::Ask(ask, _)) = open.remove(&id) {
+                let _ = proc.write(&ask.timed_out_line());
+                self.hub
+                    .withdraw_relayed(&id, "denied: no answer from the operator in 10 minutes");
+            }
+        }
+    }
+
+    /// Stop. With background work open it asks first, because Claude Code's interrupt also stops
+    /// the background agents.
+    fn claude_stop(
+        &mut self,
+        proc: &mut Proc,
+        open: &mut HashMap<String, Open>,
+        sink: &Arc<dyn AnswerSink>,
+        stopped: &mut bool,
+    ) {
+        if *stopped || open.contains_key(STOP_CARD) {
+            return;
+        }
+        let background = proc.open_tasks();
+        if background > 0 && self.hub.post_relayed(stop_card(background), sink.clone()) {
+            open.insert(STOP_CARD.to_string(), Open::Stop);
+            return;
+        }
+        *stopped = true;
+        let _ = proc.interrupt();
+    }
+
+    /// Every card still open when the turn ends is taken down.
+    fn claude_close_cards(&mut self, open: &mut HashMap<String, Open>, why: &str) {
+        for (id, _) in open.drain() {
+            self.hub.withdraw_relayed(&id, why);
+        }
+    }
+
+    /// A turn Claude Code ended on its usage limit is a notice with the reset, the same object a
+    /// provider's limit is.
+    fn claude_limit(&self, f: &Finish) {
+        let Some(reset) = limit_of(f, letibot_sessionlog::event::now_ms()) else {
+            return;
+        };
+        let now = letibot_sessionlog::event::now_ms();
+        let first = f.text.lines().next().unwrap_or("").to_string();
+        self.hub.publish(SessionEvent::ProviderTrouble {
+            kind: "rate_limit".into(),
+            model: self.cfg.claude.name(),
+            detail: first.clone(),
+            reset_ms: reset,
+            count: 1,
+            switched_to: None,
+        });
+        let when = match reset {
+            Some(at) => format!(
+                "it resets in {} minute(s)",
+                at.saturating_sub(now) / 60_000 + 1
+            ),
+            None => "it did not say when it resets".into(),
+        };
+        self.hub.warn(
+            "claude_limit",
+            format!("Claude Code hit its usage limit ({first}); {when}"),
+        );
     }
 }
 
-/// The words this turn opened with: every user row after the last thing anyone else said.
-fn trailing_words(items: &[TranscriptItem]) -> String {
+/// `Some(reset)` when a turn ended on Claude Code's usage limit, with the reset when its words
+/// name one; `None` for any other ending.
+fn limit_of(f: &Finish, now_ms: u64) -> Option<Option<u64>> {
+    let lower = f.text.to_ascii_lowercase();
+    let limited = lower.contains("limit reached")
+        || (f.is_error && (lower.contains("usage limit") || lower.contains("rate limit")));
+    limited.then(|| crate::mergequeue::model_limit::reset_in_run_words(&f.text, now_ms))
+}
+
+/// A call Claude Code ran, settled for the heads that drew it running.
+fn tool_finished(
+    turn_id: &str,
+    call_id: &str,
+    outcome: letibot_transcript::ToolOutcome,
+    bytes: u64,
+) -> SessionEvent {
+    SessionEvent::ToolFinished {
+        turn_id: turn_id.to_string(),
+        call_id: call_id.to_string(),
+        outcome,
+        payload_digest: String::new(),
+        inline_bytes: bytes,
+        full_bytes: bytes,
+        spill: None,
+        repairs: 0,
+        edits: Vec::new(),
+    }
+}
+
+/// The card Stop raises while background work is open.
+fn stop_card(background: usize) -> SessionEvent {
+    SessionEvent::DecisionRequested {
+        req_id: STOP_CARD.into(),
+        subagent: None,
+        kind: "question".into(),
+        call_id: None,
+        access: String::new(),
+        summary: format!(
+            "Stop the turn and {background} background task(s)? Claude Code's stop ends both."
+        ),
+        target: String::new(),
+        write_targets: Vec::new(),
+        edits: Vec::new(),
+        detail: String::new(),
+        options: Vec::new(),
+        options_note: String::new(),
+        choices: vec![
+            "Stop the turn and the background work".into(),
+            "Keep it running".into(),
+        ],
+        because: String::new(),
+        advice: None,
+        shadow: None,
+        deadline: None,
+        on_timeout: letibot_sessionlog::event::OnTimeout::Ask,
+    }
+}
+
+/// A Claude Code subagent as a child a head draws, keyed by its `Agent` call.
+fn subagent_event(call_id: &str, state: &str, line: &str, answer: Option<String>) -> SessionEvent {
+    SessionEvent::Subagent {
+        subagent_id: format!("cc-agent-{call_id}"),
+        state: state.into(),
+        prompt: line.chars().take(200).collect(),
+        role: "claude-code".into(),
+        task: String::new(),
+        model: "claude".into(),
+        answer,
+        slug: String::new(),
+    }
+}
+
+/// One line saying what a child row is.
+fn row_line(item: &TranscriptItem) -> String {
+    match item {
+        TranscriptItem::Assistant {
+            text, tool_calls, ..
+        } => match tool_calls.first() {
+            Some(c) => format!(
+                "{} {}",
+                c.name,
+                c.arguments.chars().take(120).collect::<String>()
+            ),
+            None => text.lines().next().unwrap_or("").to_string(),
+        },
+        TranscriptItem::ToolResult { name, .. } => format!("{name} returned"),
+        _ => String::new(),
+    }
+}
+
+/// The user rows after the last thing anyone else said: an agent row is context the daemon put
+/// there, every other row is somebody's words.
+fn trailing_rows(items: &[TranscriptItem]) -> (Vec<String>, String) {
     let start = items
         .iter()
         .rposition(|i| !matches!(i, TranscriptItem::User { .. }))
         .map_or(0, |i| i + 1);
-    items[start..]
-        .iter()
-        .filter_map(|i| match i {
-            TranscriptItem::User { parts, .. } => Some(
-                parts
-                    .iter()
-                    .filter_map(|p| match p {
-                        letibot_transcript::UserPart::Text { text } => Some(text.as_str()),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ),
-            _ => None,
-        })
-        .filter(|t| !t.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n")
+    let mut context = Vec::new();
+    let mut words = Vec::new();
+    for i in &items[start..] {
+        if let TranscriptItem::User { parts, speaker } = i {
+            let text = parts
+                .iter()
+                .filter_map(|p| match p {
+                    letibot_transcript::UserPart::Text { text } => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            if text.trim().is_empty() {
+                continue;
+            }
+            match speaker {
+                letibot_transcript::Speaker::Agent => context.push(text),
+                _ => words.push(text),
+            }
+        }
+    }
+    (context, words.join("\n\n"))
 }
 
 /// Claude Code's own counts and cost. No ledger and no prefix check: neither means anything for a
@@ -239,53 +730,4 @@ fn metrics_of(turn_id: &str, f: &Finish, stopped: bool, began: Instant) -> TurnM
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use letibot_transcript::{Speaker, UserPart};
-
-    fn user(text: &str) -> TranscriptItem {
-        TranscriptItem::User {
-            speaker: Speaker::Operator,
-            parts: vec![UserPart::Text { text: text.into() }],
-        }
-    }
-
-    #[test]
-    fn the_turns_words_are_the_user_rows_after_the_last_answer() {
-        let items = vec![
-            user("old question"),
-            TranscriptItem::Assistant {
-                text: "old answer".into(),
-                tool_calls: vec![],
-                truncated: false,
-            },
-            user("context row"),
-            user("new question"),
-        ];
-        assert_eq!(trailing_words(&items), "context row\n\nnew question");
-        assert_eq!(trailing_words(&[user("only")]), "only");
-    }
-
-    #[test]
-    fn metrics_carry_claude_codes_counts_and_cost() {
-        let f = Finish {
-            subtype: "success".into(),
-            input_tokens: 4,
-            cache_read: 100,
-            cache_write: 20,
-            output_tokens: 7,
-            cost_usd: Some(0.25),
-            ..Default::default()
-        };
-        let m = metrics_of("t1", &f, false, Instant::now());
-        assert_eq!(m.prompt_tokens, 124);
-        assert_eq!(m.cached_tokens, 100);
-        assert_eq!(m.predicted_tokens, 7);
-        assert_eq!(m.cost.micros_usd, Some(250_000));
-        assert_eq!(m.finish_reason, FinishReason::Eos);
-        assert_eq!(
-            metrics_of("t1", &f, true, Instant::now()).finish_reason,
-            FinishReason::Aborted
-        );
-    }
-}
+mod tests;

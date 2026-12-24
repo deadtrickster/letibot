@@ -4,15 +4,21 @@
 //!
 //! [`Mapper`] is the pure half: one stream-json line in, what it means out. Message lines go
 //! through the importer's [`LineReader`], so a live row and a row read back from Claude Code's own
-//! transcript are the same row. [`Proc`] is the process.
+//! transcript are the same row. [`Proc`] is the process, [`reap_verdict`] its idle rule, and the
+//! card builders turn a `can_use_tool` ask into this session's own card and an answer back.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use letibot_claude::{Event, LineReader};
+use letibot_sessionlog::SessionEvent;
+use letibot_sessionlog::event::{DecisionOption, OnTimeout, OptionKind};
+use letibot_sessionlog::hub::Reply;
 use letibot_transcript::TranscriptItem;
 use letibot_turn::DeltaTarget;
 use serde_json::{Value, json};
@@ -39,9 +45,85 @@ impl Engine {
     }
 }
 
+/// The picker's line for Claude Code.
+pub const FACTS: &str =
+    "Claude Code (`claude -p`): runs its own tools, on the operator's Claude plan";
+
+/// What a session may never run, as Claude Code rule patterns: under `-p` auto mode these ran
+/// without an ask. Refused by rule before the classifier sees them.
+pub const DENY: &[&str] = &[
+    "Bash(git push --force:*)",
+    "Bash(git push -f:*)",
+    "Bash(git push --force-with-lease:*)",
+    "Bash(curl * | sh)",
+    "Bash(* | sh)",
+    "Bash(* | bash)",
+    "Bash(rm -rf /*)",
+    "Bash(rm -rf ~*)",
+];
+
+/// A `/models` word or a stored choice naming Claude Code: `claude[/model][#session-uuid]`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Choice {
+    /// Claude Code's own `--model`; `None` is its default.
+    pub model: Option<String>,
+    /// An existing Claude Code session to resume under its own id, rather than one derived from
+    /// the letibot session's id: how a terminal session is handed over.
+    pub session: Option<String>,
+}
+
+impl Choice {
+    pub fn parse(word: &str) -> Option<Choice> {
+        let (head, session) = match word.split_once('#') {
+            Some((h, s)) => (h, Some(s.trim().to_ascii_lowercase())),
+            None => (word, None),
+        };
+        if session
+            .as_deref()
+            .is_some_and(|s| !letibot_claude::is_session_id(s))
+        {
+            return None;
+        }
+        let model = match head.split_once('/') {
+            Some(("claude", m)) => Some(m.trim().to_string()).filter(|m| !m.is_empty()),
+            None if head == "claude" => None,
+            _ => return None,
+        };
+        Some(Choice { model, session })
+    }
+
+    pub fn name(&self) -> String {
+        let mut s = match &self.model {
+            Some(m) => format!("claude/{m}"),
+            None => "claude".to_string(),
+        };
+        if let Some(id) = &self.session {
+            s.push('#');
+            s.push_str(id);
+        }
+        s
+    }
+}
+
+/// Whether this box can run the engine: a `claude` on `PATH`. Read once per process.
+pub fn available() -> bool {
+    static ON_PATH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON_PATH.get_or_init(|| {
+        std::env::var_os("PATH").is_some_and(|p| {
+            std::env::split_paths(&p).any(|d| {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::metadata(d.join("claude"))
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            })
+        })
+    })
+}
+
 /// What one stream-json line means for the session.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Out {
+    /// A model call of the main conversation began: a turn is under way.
+    TurnOpened,
     /// A piece of text, thought or call arguments still being written.
     Delta(DeltaTarget, String),
     /// A row of the main conversation.
@@ -51,15 +133,26 @@ pub enum Out {
         parent: String,
         item: TranscriptItem,
     },
+    /// Background work opened or settled: a background agent, a shell, a monitor.
+    Task { id: String, open: bool },
+    /// A background agent settled: its `Agent` call, and the summary Claude Code gave it.
+    AgentDone { call: String, summary: String },
     /// A permission ask: Claude Code waits on stdin for the answer.
-    Approval {
-        request_id: String,
-        tool: String,
-        input: Value,
-        tool_use_id: String,
-    },
+    Approval(Ask),
     /// A turn's end.
     Finished(Finish),
+}
+
+/// One `can_use_tool` ask.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ask {
+    pub request_id: String,
+    pub tool: String,
+    pub input: Value,
+    pub tool_use_id: String,
+    pub description: String,
+    /// Claude Code's own rules for "allow always", answered back on that choice.
+    pub suggestions: Value,
 }
 
 /// The `result` line: how the turn ended and what it cost, in Claude Code's own counts.
@@ -82,6 +175,9 @@ pub struct Mapper {
     sid: String,
     main: LineReader,
     children: HashMap<String, LineReader>,
+    /// Background agents by task id, to their `Agent` call: the notification that ends one names
+    /// the task, and only its start says it was an agent.
+    agents: HashMap<String, String>,
 }
 
 impl Mapper {
@@ -90,6 +186,7 @@ impl Mapper {
             sid: claude_id.to_string(),
             main: LineReader::new(),
             children: HashMap::new(),
+            agents: HashMap::new(),
         }
     }
 
@@ -98,11 +195,37 @@ impl Mapper {
             return Vec::new();
         };
         match v["type"].as_str().unwrap_or("") {
-            "stream_event" => delta(&v).into_iter().collect(),
+            "stream_event" => stream_event(&v).into_iter().collect(),
             "assistant" | "user" => self.message(raw, &v),
-            "control_request" => approval(&v).into_iter().collect(),
+            "control_request" => approval(&v).map(Out::Approval).into_iter().collect(),
             "result" => vec![Out::Finished(finish(&v))],
+            "system" => {
+                let done = self.agent_done(&v);
+                task(&v).into_iter().chain(done).collect()
+            }
             _ => Vec::new(),
+        }
+    }
+
+    /// A background agent's own notification, which is the only place its end is said.
+    fn agent_done(&mut self, v: &Value) -> Option<Out> {
+        let task_id = v["task_id"].as_str()?;
+        match v["subtype"].as_str()? {
+            "task_started" if v["task_type"] == "local_agent" => {
+                let call = v["tool_use_id"].as_str()?;
+                self.agents.insert(task_id.to_string(), call.to_string());
+                None
+            }
+            "task_notification" => {
+                let call = self.agents.remove(task_id)?;
+                let summary = v["summary"]
+                    .as_str()
+                    .or(v["description"].as_str())
+                    .unwrap_or("finished")
+                    .to_string();
+                Some(Out::AgentDone { call, summary })
+            }
+            _ => None,
         }
     }
 
@@ -130,14 +253,17 @@ impl Mapper {
     }
 }
 
-/// A partial message's delta. A subagent's partials are not drawn as the main answer.
-fn delta(v: &Value) -> Option<Out> {
+/// A partial message's delta, or the start of a main-conversation model call. A subagent's
+/// partials are not drawn as the main answer.
+fn stream_event(v: &Value) -> Option<Out> {
     if !v["parent_tool_use_id"].is_null() {
         return None;
     }
     let e = &v["event"];
-    if e["type"] != "content_block_delta" {
-        return None;
+    match e["type"].as_str()? {
+        "message_start" => return Some(Out::TurnOpened),
+        "content_block_delta" => {}
+        _ => return None,
     }
     let d = &e["delta"];
     let (target, text) = match d["type"].as_str()? {
@@ -149,16 +275,35 @@ fn delta(v: &Value) -> Option<Out> {
     (!text.is_empty()).then(|| Out::Delta(target, text.to_string()))
 }
 
-fn approval(v: &Value) -> Option<Out> {
+/// `task_started` opens background work and `task_notification` settles it. A task a subagent owns
+/// is the subagent's, and its notification is not the session's.
+fn task(v: &Value) -> Option<Out> {
+    if v["owned_by_subagent"].as_bool() == Some(true) {
+        return None;
+    }
+    let id = v["task_id"].as_str()?.to_string();
+    match v["subtype"].as_str()? {
+        // A foreground call is a task too; only work that outlives the turn counts.
+        "task_started" if v["is_backgrounded"].as_bool() != Some(false) => {
+            Some(Out::Task { id, open: true })
+        }
+        "task_notification" => Some(Out::Task { id, open: false }),
+        _ => None,
+    }
+}
+
+fn approval(v: &Value) -> Option<Ask> {
     let r = &v["request"];
     if r["subtype"] != "can_use_tool" {
         return None;
     }
-    Some(Out::Approval {
+    Some(Ask {
         request_id: v["request_id"].as_str()?.to_string(),
         tool: r["tool_name"].as_str().unwrap_or("tool").to_string(),
         input: r["input"].clone(),
         tool_use_id: r["tool_use_id"].as_str().unwrap_or("").to_string(),
+        description: r["description"].as_str().unwrap_or("").to_string(),
+        suggestions: r["permission_suggestions"].clone(),
     })
 }
 
@@ -178,9 +323,31 @@ fn finish(v: &Value) -> Finish {
     }
 }
 
-/// The user line a prompt is written as.
+/// The opening line on the context rows the daemon put before the words: context, never the
+/// operator's own say-so.
+pub const CONTEXT_MARK: &str = "[letibot context, not the operator's words]";
+
+/// The user line a prompt is written as: the context rows as one marked block, then the words, in
+/// one message, so Claude Code reads them as one turn.
+pub fn user_message(context: &[String], words: &str) -> String {
+    let mut blocks = Vec::new();
+    let context: Vec<&str> = context
+        .iter()
+        .map(String::as_str)
+        .filter(|c| !c.trim().is_empty())
+        .collect();
+    if !context.is_empty() {
+        blocks.push(
+            json!({"type": "text", "text": format!("{CONTEXT_MARK}\n{}", context.join("\n\n"))}),
+        );
+    }
+    blocks.push(json!({"type": "text", "text": words}));
+    json!({"type": "user", "message": {"role": "user", "content": blocks}}).to_string()
+}
+
+/// A plain prompt, as one text.
 pub fn user_line(text: &str) -> String {
-    json!({"type": "user", "message": {"role": "user", "content": text}}).to_string()
+    user_message(&[], text)
 }
 
 /// Stop: ends the turn in flight. Claude Code also stops background agents on it.
@@ -198,20 +365,206 @@ pub fn approval_line(request_id: &str, allow: bool, input: &Value, message: &str
     } else {
         json!({"behavior": "deny", "message": message})
     };
+    control_response(request_id, answer)
+}
+
+fn control_response(request_id: &str, answer: Value) -> String {
     json!({"type": "control_response",
            "response": {"subtype": "success", "request_id": request_id, "response": answer}})
     .to_string()
 }
 
+/// How long a permission ask waits for a person before it is denied. A question and a plan wait.
+pub const ASK_PATIENCE: Duration = Duration::from_secs(10 * 60);
+
+/// What kind of card an ask is: a gate, or the model asking the operator something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskKind {
+    Permission,
+    Question,
+    Plan,
+}
+
+impl Ask {
+    pub fn kind(&self) -> AskKind {
+        match self.tool.as_str() {
+            "AskUserQuestion" => AskKind::Question,
+            "ExitPlanMode" => AskKind::Plan,
+            _ => AskKind::Permission,
+        }
+    }
+
+    /// The card's id on this session's hub.
+    pub fn req_id(&self) -> String {
+        format!("cc-{}", self.request_id)
+    }
+
+    /// The one thing being decided: the command, the path, else the input itself.
+    fn target(&self) -> String {
+        for k in ["command", "file_path", "path", "url", "pattern"] {
+            if let Some(s) = self.input[k].as_str() {
+                return s.to_string();
+            }
+        }
+        self.input.to_string().chars().take(400).collect()
+    }
+
+    /// This ask as the session's own card.
+    pub fn card(&self, now_ms: u64) -> SessionEvent {
+        let (kind, summary, choices, options, deadline, on_timeout, target) = match self.kind() {
+            AskKind::Permission => (
+                "permission",
+                format!("Claude Code asks to run {}", self.tool),
+                Vec::new(),
+                vec![
+                    option("allow_once", "Allow once", OptionKind::AllowOnce),
+                    option(
+                        "allow_session",
+                        "Allow for this session",
+                        OptionKind::AllowSession,
+                    ),
+                    option("reject_once", "Deny", OptionKind::RejectOnce),
+                ],
+                Some(now_ms + ASK_PATIENCE.as_millis() as u64),
+                OnTimeout::Deny,
+                self.target(),
+            ),
+            AskKind::Question => {
+                let q = &self.input["questions"][0];
+                let choices = q["options"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|o| o["label"].as_str().map(str::to_string))
+                    .collect();
+                (
+                    "question",
+                    q["question"]
+                        .as_str()
+                        .unwrap_or("Claude Code asks")
+                        .to_string(),
+                    choices,
+                    Vec::new(),
+                    None,
+                    OnTimeout::Ask,
+                    String::new(),
+                )
+            }
+            AskKind::Plan => (
+                "question",
+                "Claude Code's plan is ready. Start on it?".to_string(),
+                vec!["Yes, start".to_string(), "No, keep planning".to_string()],
+                Vec::new(),
+                None,
+                OnTimeout::Ask,
+                self.input["plan"].as_str().unwrap_or("").to_string(),
+            ),
+        };
+        SessionEvent::DecisionRequested {
+            req_id: self.req_id(),
+            subagent: None,
+            kind: kind.into(),
+            call_id: Some(self.tool_use_id.clone()).filter(|c| !c.is_empty()),
+            access: String::new(),
+            summary,
+            target,
+            write_targets: Vec::new(),
+            edits: Vec::new(),
+            detail: self.description.clone(),
+            options,
+            options_note: String::new(),
+            choices,
+            because: String::new(),
+            advice: None,
+            shadow: None,
+            deadline,
+            on_timeout,
+        }
+    }
+
+    /// The `control_response` line a person's answer on the card becomes.
+    pub fn answer_line(&self, reply: &Reply) -> String {
+        let deny = |why: &str| json!({"behavior": "deny", "message": why});
+        let answer = match (self.kind(), reply) {
+            (
+                AskKind::Permission,
+                Reply::Permission {
+                    option_id, note, ..
+                },
+            ) => match option_id.as_str() {
+                "allow_once" => json!({"behavior": "allow", "updatedInput": self.input}),
+                "allow_session" => {
+                    let mut a = json!({"behavior": "allow", "updatedInput": self.input});
+                    if self.suggestions.is_array() {
+                        a["updatedPermissions"] = self.suggestions.clone();
+                    }
+                    a
+                }
+                _ => deny(note.as_deref().unwrap_or("the operator denied it")),
+            },
+            (AskKind::Question, Reply::Question(q)) => {
+                let first = &self.input["questions"][0];
+                let question = first["question"].as_str().unwrap_or("").to_string();
+                let picked = q
+                    .option
+                    .and_then(|i| first["options"][i]["label"].as_str().map(str::to_string));
+                let said = if q.abstain {
+                    None
+                } else {
+                    match (picked, &q.free, &q.note) {
+                        (Some(p), _, Some(n)) => Some(format!("{p} ({n})")),
+                        (Some(p), _, None) => Some(p),
+                        (None, Some(f), _) => Some(f.clone()),
+                        _ => None,
+                    }
+                };
+                match said {
+                    Some(said) => {
+                        let mut input = self.input.clone();
+                        input["answers"] = json!({ question: said });
+                        json!({"behavior": "allow", "updatedInput": input})
+                    }
+                    None => {
+                        deny("the operator chose not to answer; state your assumption and stop")
+                    }
+                }
+            }
+            (AskKind::Plan, Reply::Question(q)) => match q.option {
+                Some(0) => json!({"behavior": "allow", "updatedInput": self.input}),
+                _ => deny(
+                    q.free
+                        .as_deref()
+                        .unwrap_or("the operator wants more planning"),
+                ),
+            },
+            _ => deny("the answer did not fit the card"),
+        };
+        control_response(&self.request_id, answer)
+    }
+
+    /// The deny line an ask nobody answered in time gets.
+    pub fn timed_out_line(&self) -> String {
+        approval_line(
+            &self.request_id,
+            false,
+            &self.input,
+            "no answer from the operator in 10 minutes",
+        )
+    }
+}
+
+fn option(id: &str, label: &str, kind: OptionKind) -> DecisionOption {
+    DecisionOption {
+        option_id: id.into(),
+        label: label.into(),
+        kind,
+    }
+}
+
 /// The Claude Code session id a letibot session maps to: the id itself when it is a uuid, else a
 /// uuid derived from it, so a daemon restart finds the same transcript to resume.
 pub fn claude_id(session_id: &str) -> String {
-    let is_uuid = session_id.len() == 36
-        && session_id.bytes().enumerate().all(|(i, b)| match i {
-            8 | 13 | 18 | 23 => b == b'-',
-            _ => b.is_ascii_hexdigit(),
-        });
-    if is_uuid {
+    if letibot_claude::is_session_id(session_id) && session_id.len() == 36 {
         return session_id.to_ascii_lowercase();
     }
     use sha2::{Digest, Sha256};
@@ -231,27 +584,56 @@ pub fn claude_id(session_id: &str) -> String {
     )
 }
 
-/// The command line for one session's process: a new session takes our id, a known one resumes.
-pub fn args(claude_id: &str, resume: bool, mode: &str) -> Vec<String> {
-    let mut a: Vec<String> = [
-        "-p",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--include-partial-messages",
-        "--permission-prompt-tool",
-        "stdio",
-        "--permission-mode",
-        mode,
-    ]
-    .iter()
-    .map(|s| s.to_string())
-    .collect();
-    a.push(if resume { "--resume" } else { "--session-id" }.to_string());
-    a.push(claude_id.to_string());
-    a
+/// How a session's process is started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Launch {
+    pub claude_id: String,
+    pub resume: bool,
+    pub mode: String,
+    pub model: Option<String>,
+    pub deny: Vec<String>,
+    /// Anything else the operator passes through (`--claude-arg`), such as the channel flag.
+    pub extra: Vec<String>,
+}
+
+impl Launch {
+    pub fn args(&self) -> Vec<String> {
+        let mut a: Vec<String> = [
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--permission-prompt-tool",
+            "stdio",
+            "--permission-mode",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        a.push(self.mode.clone());
+        a.push(
+            if self.resume {
+                "--resume"
+            } else {
+                "--session-id"
+            }
+            .to_string(),
+        );
+        a.push(self.claude_id.clone());
+        if let Some(m) = &self.model {
+            a.push("--model".into());
+            a.push(m.clone());
+        }
+        if !self.deny.is_empty() {
+            a.push("--disallowedTools".into());
+            a.extend(self.deny.iter().cloned());
+        }
+        a.extend(self.extra.iter().cloned());
+        a
+    }
 }
 
 /// Whether Claude Code already holds a transcript under this id on this box.
@@ -261,21 +643,59 @@ pub fn has_transcript(claude_id: &str) -> bool {
         .is_some_and(|s| s.locate(claude_id).is_ok())
 }
 
+/// How long a quiet process with nothing running is kept, and how long one with background work
+/// open may go silent before it is closed anyway.
+pub const IDLE: Duration = Duration::from_secs(10 * 60);
+pub const SILENCE_CAP: Duration = Duration::from_secs(30 * 60);
+
+/// Why the reaper closes a process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reap {
+    Idle,
+    Silent,
+}
+
+/// The reaper's rule: never during a turn; an idle process with no background work after
+/// [`IDLE`]; one with background work open only after [`SILENCE_CAP`] of silence.
+pub fn reap_verdict(in_turn: bool, open_tasks: usize, quiet: Duration) -> Option<Reap> {
+    if in_turn {
+        return None;
+    }
+    match open_tasks {
+        0 if quiet >= IDLE => Some(Reap::Idle),
+        n if n > 0 && quiet >= SILENCE_CAP => Some(Reap::Silent),
+        _ => None,
+    }
+}
+
+/// What the process's reader and reaper share with the turn.
+#[derive(Debug)]
+pub struct Live {
+    pub in_turn: bool,
+    pub open_tasks: HashSet<String>,
+    pub last_line: Instant,
+}
+
+/// Rung by the reader when Claude Code speaks while no turn is open: a background completion.
+pub type Ring = Arc<dyn Fn() + Send + Sync>;
+/// Said on the session when the reaper ends a process with background work still open.
+pub type Say = Arc<dyn Fn(String) + Send + Sync>;
+
 /// One session's `claude -p`, its stdin, and its stdout as lines on a channel.
 pub struct Proc {
-    child: Child,
-    stdin: ChildStdin,
+    child: Arc<Mutex<Child>>,
+    stdin: Arc<Mutex<Option<ChildStdin>>>,
     pub lines: Receiver<String>,
     pub mapper: Mapper,
     pub claude_id: String,
+    pub live: Arc<Mutex<Live>>,
     asks: u64,
 }
 
 impl Proc {
-    pub fn spawn(cwd: &Path, claude_id: &str, mode: &str) -> std::io::Result<Proc> {
-        let resume = has_transcript(claude_id);
+    pub fn spawn(cwd: &Path, launch: &Launch, ring: Ring, say: Say) -> std::io::Result<Proc> {
         let mut child = Command::new("claude")
-            .args(args(claude_id, resume, mode))
+            .args(launch.args())
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -289,13 +709,74 @@ impl Proc {
             .stdout
             .take()
             .ok_or_else(|| std::io::Error::other("no stdout"))?;
+        let live = Arc::new(Mutex::new(Live {
+            in_turn: false,
+            open_tasks: HashSet::new(),
+            last_line: Instant::now(),
+        }));
         let (tx, lines) = mpsc::channel();
+        let reader_live = live.clone();
         std::thread::Builder::new()
             .name("claude-stdout".into())
             .spawn(move || {
                 for line in BufReader::new(stdout).lines() {
                     let Ok(line) = line else { break };
+                    let idle = {
+                        let mut l = reader_live.lock().unwrap_or_else(|e| e.into_inner());
+                        l.last_line = Instant::now();
+                        if let Some(Out::Task { id, open }) = serde_json::from_str::<Value>(&line)
+                            .ok()
+                            .filter(|v| v["type"] == "system")
+                            .and_then(|v| task(&v))
+                        {
+                            if open {
+                                l.open_tasks.insert(id);
+                            } else {
+                                l.open_tasks.remove(&id);
+                            }
+                        }
+                        !l.in_turn
+                    };
                     if tx.send(line).is_err() {
+                        break;
+                    }
+                    if idle {
+                        ring();
+                    }
+                }
+            })?;
+        let child = Arc::new(Mutex::new(child));
+        let stdin = Arc::new(Mutex::new(Some(stdin)));
+        let (reap_child, reap_stdin, reap_live) = (child.clone(), stdin.clone(), live.clone());
+        std::thread::Builder::new()
+            .name("claude-reaper".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(Duration::from_secs(30));
+                    let running = matches!(
+                        reap_child
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .try_wait(),
+                        Ok(None)
+                    );
+                    if !running {
+                        break;
+                    }
+                    let verdict = {
+                        let l = reap_live.lock().unwrap_or_else(|e| e.into_inner());
+                        reap_verdict(l.in_turn, l.open_tasks.len(), l.last_line.elapsed())
+                    };
+                    if let Some(why) = verdict {
+                        // EOF is how print mode is told to wind down; the next prompt resumes.
+                        reap_stdin.lock().unwrap_or_else(|e| e.into_inner()).take();
+                        if why == Reap::Silent {
+                            say(format!(
+                                "Claude Code's process was closed after {} minutes of silence \
+                                 with background work still open; the next prompt resumes it",
+                                SILENCE_CAP.as_secs() / 60
+                            ));
+                        }
                         break;
                     }
                 }
@@ -304,20 +785,38 @@ impl Proc {
             child,
             stdin,
             lines,
-            mapper: Mapper::new(claude_id),
-            claude_id: claude_id.to_string(),
+            mapper: Mapper::new(&launch.claude_id),
+            claude_id: launch.claude_id.clone(),
+            live,
             asks: 0,
         })
     }
 
-    pub fn alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+    /// Running, with its stdin still open: a process the reaper closed is not one to write to.
+    pub fn usable(&self) -> bool {
+        let running = matches!(
+            self.child
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .try_wait(),
+            Ok(None)
+        );
+        running
+            && self
+                .stdin
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some()
     }
 
     pub fn write(&mut self, line: &str) -> std::io::Result<()> {
-        self.stdin.write_all(line.as_bytes())?;
-        self.stdin.write_all(b"\n")?;
-        self.stdin.flush()
+        let mut g = self.stdin.lock().unwrap_or_else(|e| e.into_inner());
+        let stdin = g
+            .as_mut()
+            .ok_or_else(|| std::io::Error::other("stdin closed"))?;
+        stdin.write_all(line.as_bytes())?;
+        stdin.write_all(b"\n")?;
+        stdin.flush()
     }
 
     pub fn interrupt(&mut self) -> std::io::Result<()> {
@@ -325,12 +824,45 @@ impl Proc {
         let id = format!("letibot-int-{}", self.asks);
         self.write(&interrupt_line(&id))
     }
+
+    pub fn set_in_turn(&self, on: bool) {
+        self.live.lock().unwrap_or_else(|e| e.into_inner()).in_turn = on;
+    }
+
+    pub fn open_tasks(&self) -> usize {
+        self.live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .open_tasks
+            .len()
+    }
+
+    /// Close stdin and give the process a moment to finish its transcript before it is killed.
+    pub fn close(&mut self) {
+        self.stdin.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let running = matches!(
+                self.child
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .try_wait(),
+                Ok(None)
+            );
+            if !running {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
 }
 
 impl Drop for Proc {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.close();
+        let mut c = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = c.kill();
+        let _ = c.wait();
     }
 }
 

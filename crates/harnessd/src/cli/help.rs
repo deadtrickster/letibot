@@ -399,6 +399,18 @@ pub(super) const FLAGS: &[Flag] = &[
         None,
     ),
     flag(
+        &["--claude-deny"],
+        Some("RULE"),
+        "a claude `--disallowedTools` rule; replaces the built-in list",
+        None,
+    ),
+    flag(
+        &["--claude-arg"],
+        Some("ARG"),
+        "one argument passed through to every `claude -p`",
+        None,
+    ),
+    flag(
         &["--stall-rounds"],
         Some("N"),
         "the no-progress band; 0 turns it off",

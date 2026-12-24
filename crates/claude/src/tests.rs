@@ -729,3 +729,17 @@ fn a_line_reader_matches_a_whole_read() {
     assert_eq!(named.as_deref(), Some("Bash"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The line Claude Code writes when a turn is stopped is not the operator speaking.
+#[test]
+fn an_interrupt_marker_is_not_the_operators_words() {
+    let mut reader = LineReader::new();
+    let line = r#"{"type":"user","uuid":"i1","timestamp":"2026-10-07T12:28:34.023Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}"#;
+    let mut rows = 0;
+    reader.line(UUID, 1, line, &mut |e| {
+        if let Event::Row(_) = e {
+            rows += 1
+        }
+    });
+    assert_eq!(rows, 0);
+}
