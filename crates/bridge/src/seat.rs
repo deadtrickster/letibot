@@ -244,10 +244,12 @@ impl Seat {
     fn free_waits(&self) -> Option<String> {
         let held = |row: &TodoItem| {
             !matches!(row.status, TodoStatus::Completed | TodoStatus::Cancelled)
-                && row
-                    .needs
-                    .iter()
-                    .any(|n| matches!(n, TodoNeed::Todo { .. } | TodoNeed::Queue { .. }))
+                && row.needs.iter().any(|n| {
+                    matches!(
+                        n,
+                        TodoNeed::Todo { .. } | TodoNeed::Queue { .. } | TodoNeed::Placement { .. }
+                    )
+                })
         };
         if !self.board.snapshot().iter().any(held) {
             return None;
@@ -300,6 +302,21 @@ impl Seat {
                         }
                     }
                 }
+                // A queued start whose follower is gone (a bridge restart): asked once per sweep.
+                TodoNeed::Placement { id, .. } => {
+                    use crate::placement::{Asked, by_hold, socket};
+                    match by_hold(&socket(), id) {
+                        Asked::Queued(_) => None,
+                        Asked::Placed(a) => Some(format!(
+                            "placement {id} is placed: {}. Call `leticode_start` with `hold: \
+                             \"{id}\"` and the same worktree and brief to start it",
+                            a.line
+                        )),
+                        Asked::Refused(why) | Asked::Away(why) => {
+                            Some(format!("placement {id} ended: {why}"))
+                        }
+                    }
+                }
                 _ => None,
             },
             |r| {
@@ -330,6 +347,74 @@ impl Seat {
             });
         }
         note
+    }
+
+    /// A `needs` start queued at the placement service: one row of the seat's own, waiting on the
+    /// hold. Its words are the row's address for the notes that follow.
+    pub fn placement_queued(&self, hold: &str, words: &str, position: usize) -> Value {
+        self.board.upsert_model(&[(
+            words.to_string(),
+            TodoStatus::Pending,
+            vec![TodoNeed::Placement {
+                id: hold.to_string(),
+                door: String::new(),
+                host: String::new(),
+                position,
+            }],
+        )]);
+        self.persisted(json!({ "row": words }))
+    }
+
+    /// Take the hold's wait off its rows and say `text` once: the hold was placed, or it ended.
+    pub fn placement_freed(&self, hold: &str, text: &str) -> Vec<String> {
+        let freed = self.board.resolve_waits(
+            |need| match need {
+                TodoNeed::Placement { id, .. } if id == hold => Some(text.to_string()),
+                _ => None,
+            },
+            |_| None,
+        );
+        let rows: Vec<String> = freed.into_iter().flat_map(|r| r.rows).collect();
+        // Said only by whoever took the wait off: the sweep and the follower may both look.
+        if !rows.is_empty() {
+            let _ = self.persisted(json!({}));
+            self.say(text);
+        }
+        rows
+    }
+
+    /// The start ran: each row that waited on the hold now waits on the session.
+    pub fn placement_started(&self, hold: &str, session: &str) {
+        let rows = self.placement_freed(hold, &format!("placement {hold} started as {session}"));
+        for content in rows {
+            let _ = self.board.attach(
+                &content,
+                TodoNeed::Child {
+                    id: session.to_string(),
+                },
+            );
+        }
+        let _ = self.persisted(json!({}));
+    }
+
+    /// One note on this seat's channel, or to a waiting `todo-wait`.
+    pub fn say(&self, text: &str) {
+        let n = self.notes.fetch_add(1, Ordering::SeqCst);
+        if self.nag.note(text) {
+            return;
+        }
+        if let Some(outbox) = self
+            .outbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            outbox.record(
+                format!("placement:{n}"),
+                notice(&self.handle, "placement", text),
+            );
+        }
+        self.dirty.store(true, Ordering::SeqCst);
     }
 
     /// The operator's reply to a row's question, recorded on the row as the words they used. A seat

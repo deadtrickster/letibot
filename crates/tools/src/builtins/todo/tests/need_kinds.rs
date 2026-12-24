@@ -285,9 +285,11 @@ fn door(need: &TodoNeed) -> Door {
         | TodoNeed::Todo { .. }
         | TodoNeed::Queue { .. } => Door::Needs,
         TodoNeed::Ask { .. } => Door::Ask,
+        // The bridge writes a placement wait for a queued start; no model door does.
         TodoNeed::Room { .. }
         | TodoNeed::Answered { .. }
         | TodoNeed::Owed { .. }
+        | TodoNeed::Placement { .. }
         | TodoNeed::Unknown => Door::Settled,
     }
 }
@@ -334,6 +336,12 @@ fn samples() -> Vec<TodoNeed> {
             ask: None,
         },
         TodoNeed::Owed { ask: 1 },
+        TodoNeed::Placement {
+            id: "p-1".into(),
+            door: String::new(),
+            host: String::new(),
+            position: 1,
+        },
         TodoNeed::Unknown,
     ]
 }

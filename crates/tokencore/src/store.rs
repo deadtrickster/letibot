@@ -1362,6 +1362,17 @@ pub enum TodoNeed {
     /// always - the asker waits, not this board - and it is the room pass's key for its own row,
     /// the way [`TodoNeed::Room`] keys a reminder row.
     Owed { ask: u64 },
+    /// A START queued at the box's placement service, by its hold (`p-…`). Only the bridge writes
+    /// it; the wait comes off when the hold is placed or ends, saying which.
+    Placement {
+        id: String,
+        #[serde(default)]
+        door: String,
+        #[serde(default)]
+        host: String,
+        #[serde(default)]
+        position: usize,
+    },
     /// A kind this build does not know: a need written by a newer build. It is a variant because
     /// the alternative is worse - a resumed session's board would lose the row - and a need
     /// nobody can evaluate must never read as met.

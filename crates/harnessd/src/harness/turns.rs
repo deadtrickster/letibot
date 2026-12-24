@@ -6261,6 +6261,14 @@ impl Harness {
                     letibot_tokencore::store::TodoNeed::Queue { id } => {
                         letibot_sessionlog::event::TodoNeed::Queue { id }
                     }
+                    // Only a seat's board carries one, so it crosses as words and the wire is
+                    // unchanged; a head drawing it says what it waits for.
+                    letibot_tokencore::store::TodoNeed::Placement { id, .. } => {
+                        letibot_sessionlog::event::TodoNeed::External {
+                            what: format!("placement hold {id}"),
+                            since_ms: None,
+                        }
+                    }
                     letibot_tokencore::store::TodoNeed::Unknown => {
                         letibot_sessionlog::event::TodoNeed::Unknown
                     }

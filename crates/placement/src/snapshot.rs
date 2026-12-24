@@ -188,11 +188,14 @@ impl Snapshot {
             .map_or(0, |v| v.iter().filter(|r| *r == requester).count())
     }
 
-    /// Whether someone other than `requester` waits for `pool`.
+    /// Whether a requester holding fewer of `pool`'s seats than `requester` waits for it. Fewer,
+    /// not any: two waiters at the same share must not both leave a free seat idle.
     pub fn contended(&self, pool: &str, requester: &str) -> bool {
-        self.waiters
-            .get(pool)
-            .is_some_and(|w| w.iter().any(|r| r != requester))
+        let mine = self.held_by(pool, requester);
+        self.waiters.get(pool).is_some_and(|w| {
+            w.iter()
+                .any(|r| r != requester && self.held_by(pool, r) < mine)
+        })
     }
 
     /// Rank among equals: `[default]` first, then `[fallback]` order, then the rest.

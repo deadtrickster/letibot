@@ -1089,3 +1089,43 @@ fn a_queue_need_is_written_shown_and_holds_the_row() {
         r.payload
     );
 }
+
+/// A placement wait is the bridge's: it comes off when the hold ends, and a model cannot write one.
+#[test]
+fn a_placement_wait_is_the_bridges_and_comes_off_when_its_hold_ends() {
+    let board = TodoBoard::new(Vec::new());
+    board.upsert_model(&[(
+        "start p-1: build it".into(),
+        TodoStatus::Pending,
+        vec![TodoNeed::Placement {
+            id: "p-1".into(),
+            door: String::new(),
+            host: String::new(),
+            position: 1,
+        }],
+    )]);
+    let freed = board.resolve_waits(
+        |n| {
+            matches!(n, TodoNeed::Placement { id, .. } if id == "p-1").then(|| "placed".to_string())
+        },
+        |_| None,
+    );
+    assert_eq!(freed.len(), 1);
+    assert_eq!(freed[0].handle, "placement p-1");
+    assert!(board.snapshot()[0].needs.is_empty());
+
+    let (rt, _board) = runtime();
+    let mut sink = RecordingToolSink::new();
+    let r = rt.invoke(
+        "t1",
+        &call(
+            r#"{"todos": [{"content": "x", "status": "pending", "needs": [{"kind": "placement", "id": "p-1"}]}]}"#,
+        ),
+        &mut sink,
+    );
+    assert!(
+        matches!(r.outcome, ToolOutcome::Failed { .. }),
+        "{}",
+        r.payload
+    );
+}

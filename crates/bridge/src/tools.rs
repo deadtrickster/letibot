@@ -580,6 +580,7 @@ impl Bridge {
         worktree: &str,
         brief: &str,
         needs: &Value,
+        hold: Option<&str>,
         pin: (Option<&str>, Option<&str>, Option<bool>),
         mode: &str,
         package: Option<&str>,
@@ -601,7 +602,11 @@ impl Bridge {
             return Ok(v);
         }
         let socket = pl::socket();
-        match pl::ask(&socket, worktree, needs, mode, &self.seat_id()) {
+        let asked = match hold {
+            Some(h) => pl::by_hold(&socket, h),
+            None => pl::ask(&socket, worktree, needs, mode, &self.seat_id()),
+        };
+        match asked {
             Asked::Away(said) => {
                 let mut v =
                     self.start_with_base(worktree, brief, None, mode, None, None, package, base)?;
@@ -609,10 +614,35 @@ impl Bridge {
                 Ok(v)
             }
             Asked::Refused(why) => Err(format!("nothing was started: {why}")),
-            Asked::Queued(a) => Err(format!(
-                "nothing was started: no seat free now ({}). Ask again later",
-                a.why
-            )),
+            Asked::Queued(a) => {
+                let asked_by_hold = hold.is_some();
+                let hold = a.hold.clone().unwrap_or_default();
+                let words = pl::row_words(&hold, brief);
+                // The row waits on the hold; the follower frees it when the hold is placed.
+                let row = match self.seat() {
+                    // Asked again by its hold: the row and its follower are already there.
+                    Ok(_) if asked_by_hold => None,
+                    Ok(seat) => {
+                        seat.placement_queued(&hold, &words, a.position.unwrap_or(0));
+                        pl::follow(seat, socket.clone(), hold.clone());
+                        Some(words)
+                    }
+                    Err(_) => None,
+                };
+                Ok(json!({
+                    "session": null,
+                    "queued": true,
+                    "hold": hold,
+                    "position": a.position,
+                    "why": a.why,
+                    "line": a.line,
+                    "row": row,
+                    "next": format!(
+                        "nothing runs yet. This seat is told when `{hold}` is placed; then call \
+                         `leticode_start` with `hold: \"{hold}\"` and the same worktree and brief"
+                    ),
+                }))
+            }
             Asked::Placed(a) => {
                 let hold = a.hold.clone().unwrap_or_default();
                 let started = self.start_with_base(
@@ -629,6 +659,9 @@ impl Bridge {
                     Ok(mut v) => {
                         if let Some(session) = v["session"].as_str() {
                             pl::started(&socket, &hold, session);
+                            if let Ok(seat) = self.seat() {
+                                seat.placement_started(&hold, session);
+                            }
                         }
                         v["placed_by"] = pl::answer_field(&a);
                         Ok(v)
@@ -2633,7 +2666,8 @@ pub fn list() -> Value {
                     "package": { "type": "string", "description": "A name: make this a package, a worktree of that repository on its own branch, cut from the repository's queue target (default), the HEAD of `worktree` (`base: head`), or `base`'s ref. Omitted: run in `worktree` as it is." },
                     "base": { "type": "string", "description": "For `package`: where the branch is cut from - `target` (default, the repository's queue target: `origin/<target>` after a fetch, else the local branch), `head` (the HEAD of `worktree`), or a ref." },
                     "vm": { "type": "boolean", "description": "Run this session's tools inside a firecode VM. Omitted: `[seat] default`, which is a VM for a session with no head; `false` runs them on this box (or on `host`), and a machine that cannot start a VM falls back to this box with a warning saying why." },
-                    "needs": { "type": "object", "description": "What the work needs, instead of `model` and `host`: the box's placement service picks the door and the machine. Keys: `window` (tokens, `512k`), `vision`, `builds` (`none`|`rust`), `jobs`, `staging` (a service to bring up), `host` {`only`, `avoid`, `class`}, `priority` (`interactive`|`batch`), `by` (ISO-8601 UTC). With `model`, `host` or `vm` the pin wins." }
+                    "needs": { "type": "object", "description": "What the work needs, instead of `model` and `host`: the box's placement service picks the door and the machine. Keys: `window` (tokens, `512k`), `vision`, `builds` (`none`|`rust`), `jobs`, `staging` (a service to bring up), `host` {`only`, `avoid`, `class`}, `priority` (`interactive`|`batch`), `by` (ISO-8601 UTC). With `model`, `host` or `vm` the pin wins. When nothing fits now the start is queued: the answer has `hold`, and a board row waits on it." },
+                    "hold": { "type": "string", "description": "A placement hold (`p-…`) a queued `needs` start answered: start it now that it is placed." }
                 },
                 "required": ["worktree", "brief"]
             }),
@@ -3226,11 +3260,14 @@ pub fn call(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, String> 
             let vm = arg_opt_bool(args, "vm")?;
             let package = arg_opt_str(args, "package")?;
             let base = arg_opt_str(args, "base")?;
-            if let Some(needs) = args.get("needs").filter(|v| !v.is_null()) {
+            let hold = arg_opt_str(args, "hold")?;
+            let needs = args.get("needs").filter(|v| !v.is_null());
+            if needs.is_some() || hold.is_some() {
                 return bridge.start_with_needs(
                     &worktree,
                     &brief,
-                    needs,
+                    needs.unwrap_or(&json!({})),
+                    hold.as_deref(),
                     (model.as_deref(), host.as_deref(), vm),
                     &mode,
                     package.as_deref(),

@@ -26,7 +26,7 @@ pub(crate) struct FakeFleet {
     pub asked: Mutex<Vec<String>>,
     pub daemons: Vec<LiveDaemon>,
     pub counts: Option<Counts>,
-    pub live: Mutex<BTreeSet<String>>,
+    pub live: std::sync::Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl FakeFleet {
@@ -57,7 +57,7 @@ impl FakeFleet {
             asked: Mutex::new(Vec::new()),
             daemons: Vec::new(),
             counts: Some(Counts::default()),
-            live: Mutex::new(BTreeSet::new()),
+            live: Default::default(),
         }
     }
 }

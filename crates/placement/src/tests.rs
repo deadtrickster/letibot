@@ -2,6 +2,7 @@
 
 use serde_json::json;
 
+use crate::queue::LEASE_GRACE_MS;
 use crate::*;
 
 const DARWIN: &str = "http://192.168.1.79:8084";
@@ -467,4 +468,186 @@ fn fitting_pools_names_every_server_a_start_could_wait_on() {
             "http://192.168.1.168:8888".to_string()
         ]
     );
+}
+
+// --- the queue (P4) ---
+
+fn one_door(cap: usize) -> Snapshot {
+    let mut s = fleet();
+    s.doors.retain(|d| d.name == "mia");
+    s.doors[0].cap = Some(cap);
+    s
+}
+
+fn by(requester: &str, needs: serde_json::Value) -> Request {
+    Request {
+        requester: requester.into(),
+        ..req(needs)
+    }
+}
+
+fn placed_hold(o: Offer) -> String {
+    match o {
+        Offer::Placed { hold, .. } => hold,
+        other => panic!("expected a placement, got {other:?}"),
+    }
+}
+
+fn queued_hold(o: Offer) -> (String, usize) {
+    match o {
+        Offer::Queued { hold, position, .. } => (hold, position),
+        other => panic!("expected a queued start, got {other:?}"),
+    }
+}
+
+#[test]
+fn two_requesters_on_one_door_take_turns_as_seats_free() {
+    let s = one_door(2);
+    let mut q = Queue::new();
+    let a1 = placed_hold(q.offer(&s, by("A", json!({})), 0).0);
+    let a2 = placed_hold(q.offer(&s, by("A", json!({})), 0).0);
+    q.bind(&a1, "s-a1");
+    q.bind(&a2, "s-a2");
+    let (a3, pos) = queued_hold(q.offer(&s, by("A", json!({})), 1).0);
+    assert_eq!(pos, 1);
+    let (b1, pos) = queued_hold(q.offer(&s, by("B", json!({})), 2).0);
+    assert_eq!(pos, 2);
+    let (b2, _) = queued_hold(q.offer(&s, by("B", json!({})), 3).0);
+
+    // A's first session closes: B holds none and waits, so the seat is B's, not A's older start.
+    assert!(q.closed("s-a1"));
+    let ev = q.wake(&s, 10);
+    assert_eq!(
+        ev,
+        vec![Event::Granted {
+            hold: b1.clone(),
+            requester: "B".into()
+        }]
+    );
+    q.bind(&b1, "s-b1");
+    assert!(q.hold(&a3).unwrap().is_queued());
+
+    // The next seat goes round: A's turn.
+    assert!(q.closed("s-a2"));
+    let ev = q.wake(&s, 20);
+    assert_eq!(
+        ev,
+        vec![Event::Granted {
+            hold: a3.clone(),
+            requester: "A".into()
+        }]
+    );
+    q.bind(&a3, "s-a3");
+    assert!(
+        q.hold(&b2).unwrap().is_queued(),
+        "full again: B's second waits"
+    );
+}
+
+#[test]
+fn a_queued_start_is_released_by_a_session_closing() {
+    let s = one_door(1);
+    let mut q = Queue::new();
+    let a = placed_hold(q.offer(&s, by("A", json!({})), 0).0);
+    q.bind(&a, "s-a");
+    let (b, _) = queued_hold(q.offer(&s, by("B", json!({})), 1).0);
+    assert!(q.wake(&s, 2).is_empty(), "nothing frees while s-a runs");
+    let live: std::collections::BTreeSet<String> = ["s-other".to_string()].into();
+    assert_eq!(q.close_sessions(&live), 1, "s-a is not live any more");
+    assert_eq!(q.ended(&a), Some("its session closed"));
+    let ev = q.wake(&s, 3);
+    assert_eq!(
+        ev,
+        vec![Event::Granted {
+            hold: b.clone(),
+            requester: "B".into()
+        }]
+    );
+    assert!(matches!(
+        q.hold(&b).unwrap().state,
+        HoldState::Placed { .. }
+    ));
+}
+
+#[test]
+fn a_newcomer_never_takes_a_seat_a_waiter_fits() {
+    let s = one_door(1);
+    let mut q = Queue::new();
+    let a = placed_hold(q.offer(&s, by("A", json!({})), 0).0);
+    q.bind(&a, "s-a");
+    let (b, _) = queued_hold(q.offer(&s, by("B", json!({})), 1).0);
+    q.closed("s-a");
+    // C arrives before any wake: the offer wakes the queue first, so B gets the seat.
+    let (o, ev) = q.offer(&s, by("C", json!({})), 2);
+    assert_eq!(
+        ev,
+        vec![Event::Granted {
+            hold: b,
+            requester: "B".into()
+        }]
+    );
+    assert!(matches!(o, Offer::Queued { .. }), "{o:?}");
+}
+
+#[test]
+fn no_head_of_line_blocking_and_interactive_goes_first() {
+    let mut s = fleet();
+    for d in s.doors.iter_mut().filter(|d| d.name == "deepseek41") {
+        d.taken = Some(4);
+    }
+    let mut q = Queue::new();
+    let (big, _) = queued_hold(q.offer(&s, by("A", json!({"window": "512k"})), 0).0);
+    let small = q.offer(&s, by("B", json!({})), 1).0;
+    assert!(
+        matches!(small, Offer::Placed { .. }),
+        "a start that fits runs past a 512k waiter"
+    );
+    let (later, _) = queued_hold(
+        q.offer(
+            &s,
+            by("C", json!({"window": "512k", "priority": "interactive"})),
+            2,
+        )
+        .0,
+    );
+    assert_eq!(q.position(&later), Some(1), "interactive before batch");
+    assert_eq!(q.position(&big), Some(2));
+}
+
+#[test]
+fn the_sweep_lapses_what_nobody_holds_and_tells_an_overdue_start_once() {
+    let s = one_door(1);
+    let mut q = Queue::new();
+    let a = placed_hold(q.offer(&s, by("A", json!({})), 0).0);
+    let (b, _) = queued_hold(
+        q.offer(&s, by("B", json!({"by": "1970-01-01T00:00:10Z"})), 1)
+            .0,
+    );
+    let ev = q.sweep(10_000);
+    assert_eq!(ev.len(), 1);
+    assert!(matches!(&ev[0], Event::Overdue { hold, .. } if *hold == b));
+    assert!(q.sweep(10_001).is_empty(), "told once");
+    q.touch(&b, 50_000);
+    let ev = q.sweep(LEASE_GRACE_MS + 1);
+    assert!(
+        matches!(&ev[..], [Event::Lapsed { hold, .. }] if *hold == a),
+        "a placed start never bound lapses: {ev:?}"
+    );
+    let ev = q.sweep(50_000 + LEASE_GRACE_MS);
+    assert!(
+        matches!(&ev[..], [Event::Lapsed { hold, .. }] if *hold == b),
+        "{ev:?}"
+    );
+    assert_eq!(q.ended(&b), Some("nobody waited on it within the grace"));
+}
+
+#[test]
+fn a_cancelled_hold_says_so_to_a_late_reader() {
+    let s = one_door(1);
+    let mut q = Queue::new();
+    let a = placed_hold(q.offer(&s, by("A", json!({})), 0).0);
+    assert!(q.cancel(&a));
+    assert!(q.hold(&a).is_none());
+    assert_eq!(q.ended(&a), Some("cancelled by its requester"));
+    assert!(!q.cancel(&a));
 }

@@ -1,8 +1,7 @@
 //! The box socket and its verbs. A start is decided by the ladder over a fresh snapshot; a placed
 //! start holds a seat until its session closes, so the next decision counts it before the server
-//! has seen a request from it.
+//! has seen a request from it. A start that fits nothing free waits in the queue.
 
-use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -11,7 +10,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use letibot_placement::wire::{Answer, Call};
-use letibot_placement::{Decision, Needs, Request, Snapshot, decide};
+use letibot_placement::{Event, HoldState, Needs, Offer, Queue, Request, Snapshot};
 use letibot_room::lease::{Acquired, CoordinatorLease};
 use serde_json::{Value, json};
 
@@ -20,9 +19,7 @@ use super::readers::{Fleet, ProbeCache, snapshot};
 /// The environment variable that puts the box socket somewhere else: a test's door.
 pub const SOCKET_ENV: &str = "LETIBOT_BOX_SOCKET";
 
-/// How long a placed start may stay unbound to a session before its hold lapses. The lease
-/// grace of the boxd design.
-pub const LEASE_GRACE_MS: u64 = 60_000;
+pub use letibot_placement::queue::LEASE_GRACE_MS;
 
 /// The service's own beat: sweep holds, beat the fleet lease, wake the queue.
 pub const BEAT: Duration = Duration::from_secs(5);
@@ -52,47 +49,13 @@ fn now_ms() -> u64 {
     letibot_room::server::now_ms()
 }
 
-/// A seat the service placed a start on.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Held {
-    pub id: String,
-    pub requester: String,
-    pub door: String,
-    pub pool: String,
-    pub host: Option<String>,
-    pub session: Option<String>,
-    pub since_ms: u64,
-    pub why: String,
-}
-
-#[derive(Default)]
-pub(crate) struct State {
-    next: u64,
-    pub(crate) holds: BTreeMap<String, Held>,
-}
-
-impl State {
-    fn mint(&mut self) -> String {
-        self.next += 1;
-        format!("p-{}", self.next)
-    }
-
-    /// The holds as the ladder counts them: one requester per seat, by pool.
-    fn held(&self) -> BTreeMap<String, Vec<String>> {
-        let mut m: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for h in self.holds.values() {
-            m.entry(h.pool.clone())
-                .or_default()
-                .push(h.requester.clone());
-        }
-        m
-    }
-}
+/// How often the queue is woken while starts wait: the daemon's seat beat.
+pub const PROBE_BEAT: Duration = Duration::from_secs(3);
 
 pub(crate) struct Inner {
     pub(crate) fleet: Box<dyn Fleet>,
     cache: ProbeCache,
-    pub(crate) state: Mutex<State>,
+    pub(crate) queue: Mutex<Queue>,
     pub(crate) wake: Condvar,
 }
 
@@ -101,15 +64,18 @@ impl Inner {
         Inner {
             fleet,
             cache: ProbeCache::default(),
-            state: Mutex::new(State::default()),
+            queue: Mutex::new(Queue::new()),
             wake: Condvar::new(),
         }
     }
 
-    pub(crate) fn snapshot(&self, probe_hosts: bool, st: &State) -> Snapshot {
-        let mut s = snapshot(&*self.fleet, probe_hosts, &self.cache, Instant::now());
-        s.held = st.held();
-        s
+    /// A fresh reading, taken outside the queue's lock: seat and host reads are network calls.
+    fn read(&self, probe_hosts: bool) -> Snapshot {
+        snapshot(&*self.fleet, probe_hosts, &self.cache, Instant::now())
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// One call, one answer.
@@ -139,34 +105,30 @@ impl Inner {
                 self.start(req)
             }
             Call::Started { hold, session } => {
-                let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                match st.holds.get_mut(&hold) {
-                    Some(h) => {
-                        h.session = Some(session);
-                        ok("ok")
-                    }
-                    None => gone(&hold),
+                if self.lock().bind(&hold, &session) {
+                    ok("ok")
+                } else {
+                    gone(&hold, self.lock().ended(&hold))
                 }
             }
             Call::Cancel { hold } => {
-                let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                let found = st.holds.remove(&hold).is_some();
-                drop(st);
-                self.wake.notify_all();
-                if found { ok("ok") } else { gone(&hold) }
+                let found = self.lock().cancel(&hold);
+                self.tick(now_ms());
+                if found { ok("ok") } else { gone(&hold, None) }
             }
             Call::Closed { session } => {
-                self.release_sessions(&[session]);
+                self.lock().closed(&session);
+                self.tick(now_ms());
                 ok("ok")
             }
-            Call::Wait { hold, .. } => gone(&hold),
+            Call::Wait { hold, timeout_ms } => self.wait(&hold, Duration::from_millis(timeout_ms)),
             Call::Status => {
-                let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                let snap = self.snapshot(false, &st);
+                let snap = self.read(false);
+                let q = self.lock();
                 Answer {
                     ok: true,
                     outcome: "ok".into(),
-                    status: Some(status_json(&snap, &st)),
+                    status: Some(status_json(&q.fold(snap), &q)),
                     ..Answer::default()
                 }
             }
@@ -174,78 +136,139 @@ impl Inner {
     }
 
     fn start(&self, req: Request) -> Answer {
-        let probe = req.needs.asks_for_a_host(&self.fleet.local());
-        if probe {
-            // The ssh round trips go here, outside the lock; the snapshot under it reads the cache.
-            snapshot(&*self.fleet, true, &self.cache, Instant::now());
-        }
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let snap = self.snapshot(probe, &st);
+        let snap = self.read(req.needs.asks_for_a_host(&self.fleet.local()));
         if let Err(why) = req.needs.validate(&snap) {
             return Answer::refused(why);
         }
-        match decide(&snap, &req) {
-            Decision::Placed(p) => {
-                let id = st.mint();
-                st.holds.insert(
-                    id.clone(),
-                    Held {
-                        id: id.clone(),
-                        requester: req.requester.clone(),
-                        door: p.door.clone(),
-                        pool: p.pool.clone(),
-                        host: p.host.clone(),
-                        session: None,
-                        since_ms: now_ms(),
-                        why: p.why.clone(),
-                    },
-                );
-                placed_answer(&p, id)
-            }
-            Decision::Wait { why, .. } => Answer::refused(format!("nothing free now: {why}")),
-            Decision::Refused { why, .. } => Answer::refused(why),
-            Decision::Pinned => Answer {
-                ok: true,
-                outcome: "pinned".into(),
-                ..Answer::default()
-            },
-        }
-    }
-
-    /// Release the holds of these sessions.
-    pub(crate) fn release_sessions(&self, sessions: &[String]) {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.holds
-            .retain(|_, h| !h.session.as_ref().is_some_and(|s| sessions.contains(s)));
-        drop(st);
-        self.wake.notify_all();
-    }
-
-    /// The beat: a bound hold whose session is gone, and an unbound one past the grace, lapse.
-    pub(crate) fn sweep(&self, now: u64) {
-        let bound: Vec<String> = {
-            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            st.holds
-                .values()
-                .filter_map(|h| h.session.clone())
-                .collect()
-        };
-        let live = if bound.is_empty() {
-            Default::default()
-        } else {
-            self.fleet.live_sessions(&bound)
-        };
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let before = st.holds.len();
-        st.holds.retain(|_, h| match &h.session {
-            Some(s) => live.contains(s),
-            None => now.saturating_sub(h.since_ms) < LEASE_GRACE_MS,
-        });
-        let changed = st.holds.len() != before;
-        drop(st);
-        if changed {
+        let (offer, events) = self.lock().offer(&snap, req, now_ms());
+        if !events.is_empty() {
             self.wake.notify_all();
         }
+        match offer {
+            Offer::Placed { hold, placed } => placed_answer(&placed, hold),
+            Offer::Queued {
+                hold,
+                position,
+                why,
+            } => queued_answer(hold, position, &why, false),
+            Offer::Refused { why } => Answer::refused(why),
+            Offer::Pinned => ok("pinned"),
+        }
+    }
+
+    /// Block until `hold` is placed or gone, or `within` passes. Each wait is the requester
+    /// saying it still wants the start.
+    fn wait(&self, hold: &str, within: Duration) -> Answer {
+        let deadline = Instant::now() + within.min(Duration::from_secs(120));
+        let mut q = self.lock();
+        loop {
+            q.touch(hold, now_ms());
+            match q.hold(hold) {
+                None => return gone(hold, q.ended(hold)),
+                Some(h) => match &h.state {
+                    HoldState::Placed {
+                        session: Some(s), ..
+                    } => {
+                        return Answer {
+                            ok: true,
+                            outcome: "started".into(),
+                            hold: Some(hold.to_string()),
+                            line: format!("{hold} already started as {s}"),
+                            ..Answer::default()
+                        };
+                    }
+                    HoldState::Placed { placed, .. } => {
+                        return placed_answer(placed, hold.to_string());
+                    }
+                    HoldState::Queued { why, overdue } => {
+                        let now = Instant::now();
+                        if now >= deadline {
+                            let position = q.position(hold).unwrap_or(0);
+                            return queued_answer(hold.to_string(), position, why, *overdue);
+                        }
+                        q = self
+                            .wake
+                            .wait_timeout(q, deadline - now)
+                            .unwrap_or_else(|e| e.into_inner())
+                            .0;
+                    }
+                },
+            }
+        }
+    }
+
+    /// The beat, and every event that may free a seat: lapse what nobody holds, release the holds
+    /// of closed sessions, then try the queued starts.
+    pub(crate) fn tick(&self, now: u64) -> Vec<Event> {
+        let (sessions, probe) = {
+            let q = self.lock();
+            let local = self.fleet.local();
+            let probe = q
+                .holds()
+                .any(|h| h.is_queued() && h.request.needs.asks_for_a_host(&local));
+            (q.sessions(), probe)
+        };
+        let live = if sessions.is_empty() {
+            Default::default()
+        } else {
+            self.fleet.live_sessions(&sessions)
+        };
+        let mut events = {
+            let mut q = self.lock();
+            q.close_sessions(&live);
+            q.sweep(now)
+        };
+        if self.lock().queued() > 0 {
+            let snap = self.read(probe);
+            events.extend(self.lock().wake(&snap, now));
+        }
+        for e in &events {
+            eprintln!("harnessd: placement {}", event_line(e));
+        }
+        self.wake.notify_all();
+        events
+    }
+}
+
+fn event_line(e: &Event) -> String {
+    match e {
+        Event::Granted { hold, requester } => format!("{hold} granted to {requester}"),
+        Event::Refused {
+            hold,
+            requester,
+            why,
+        } => format!("{hold} of {requester} refused: {why}"),
+        Event::Overdue {
+            hold,
+            requester,
+            why,
+        } => format!("{hold} of {requester} overdue: {why}"),
+        Event::Lapsed {
+            hold,
+            requester,
+            why,
+        } => format!("{hold} of {requester} lapsed: {why}"),
+    }
+}
+
+fn queued_answer(hold: String, position: usize, why: &str, overdue: bool) -> Answer {
+    let ahead = position.saturating_sub(1);
+    let line = if overdue {
+        format!(
+            "queued #{position}, past its bound: {why}. Take the best available with a smaller \
+             need, or cancel"
+        )
+    } else {
+        format!("queued #{position}: {why}, {ahead} ahead; it starts when a seat frees")
+    };
+    Answer {
+        ok: true,
+        outcome: "queued".into(),
+        hold: Some(hold),
+        position: Some(position),
+        why: why.to_string(),
+        line,
+        ..Answer::default()
     }
 }
 
@@ -257,12 +280,17 @@ fn ok(outcome: &str) -> Answer {
     }
 }
 
-fn gone(hold: &str) -> Answer {
+fn gone(hold: &str, ended: Option<&str>) -> Answer {
+    let why = match ended {
+        Some(how) => format!("the hold `{hold}` is gone: {how}"),
+        None => format!("no hold `{hold}`: it was released, lapsed or never existed"),
+    };
     Answer {
         ok: false,
         outcome: "gone".into(),
         hold: Some(hold.to_string()),
-        why: format!("no hold `{hold}`: it was released, lapsed or never existed"),
+        line: why.clone(),
+        why,
         ..Answer::default()
     }
 }
@@ -295,10 +323,8 @@ pub(crate) fn placed_answer(p: &letibot_placement::Placed, hold: String) -> Answ
     }
 }
 
-/// `placement.status`: doors with their seats, hosts, and who holds what since when.
-pub(crate) fn status_json(snap: &Snapshot, st: &State) -> Value {
-    let mut pools: Vec<String> = snap.doors.iter().map(|d| d.pool.clone()).collect();
-    pools.dedup();
+/// `placement.status`: doors with their seats, hosts, and every hold - who, what, since when.
+pub(crate) fn status_json(snap: &Snapshot, q: &Queue) -> Value {
     let doors: Vec<Value> = snap
         .doors
         .iter()
@@ -315,13 +341,22 @@ pub(crate) fn status_json(snap: &Snapshot, st: &State) -> Value {
             |h| json!({"host": h.name, "flags": h.flags, "reserve": h.reserve, "placed": h.placed}),
         )
         .collect();
-    let holds: Vec<Value> = st
-        .holds
-        .values()
+    let holds: Vec<Value> = q
+        .holds()
         .map(|h| {
-            json!({"hold": h.id, "kind": "seat", "door": h.door, "host": h.host,
-                   "holder": h.requester, "session": h.session, "since_ms": h.since_ms,
-                   "why": h.why})
+            let (state, door, host, session) = match &h.state {
+                HoldState::Placed { placed, session } => (
+                    "placed",
+                    Some(placed.door.clone()),
+                    placed.host.clone(),
+                    session.clone(),
+                ),
+                HoldState::Queued { .. } => ("queued", None, None, None),
+            };
+            json!({"hold": h.id, "kind": h.kind, "resource": h.resource, "state": state,
+                   "door": door, "host": host, "holder": h.holder, "session": session,
+                   "since_ms": h.since_ms, "expires_ms": h.expires_ms,
+                   "position": q.position(&h.id), "why": h.why})
         })
         .collect();
     json!({"doors": doors, "hosts": hosts, "holds": holds})
@@ -460,14 +495,19 @@ fn spawn_beat(inner: Arc<Inner>, lease: Option<CoordinatorLease>, stop: Arc<Atom
         .name("placement-beat".into())
         .spawn(move || {
             while !stop.load(Ordering::SeqCst) {
-                std::thread::sleep(BEAT);
+                let every = if inner.lock().queued() > 0 {
+                    PROBE_BEAT
+                } else {
+                    BEAT
+                };
+                std::thread::sleep(every);
                 if stop.load(Ordering::SeqCst) {
                     break;
                 }
                 if let Some(l) = &lease {
                     let _ = l.beat(now_ms());
                 }
-                inner.sweep(now_ms());
+                inner.tick(now_ms());
             }
         });
 }

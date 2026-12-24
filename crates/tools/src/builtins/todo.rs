@@ -1250,6 +1250,7 @@ fn need_key(need: &TodoNeed) -> Option<String> {
         TodoNeed::Todo { seat, content } => Some(format!("todo {seat}:{content}")),
         // A merge-queue row: one read of the store answers every edge on it, so the key is its id.
         TodoNeed::Queue { id } => Some(format!("queue {id}")),
+        TodoNeed::Placement { id, .. } => Some(format!("placement {id}")),
         _ => None,
     }
 }
@@ -3035,6 +3036,11 @@ fn unmet_needs(
             // A merge-queue row is the same shape one queue over: this board cannot land it, and the
             // sweep frees the edge - and closes the row - when the branch lands.
             TodoNeed::Queue { id } => out.push((format!("queue `{id}`"), NeedFate::BoardWaiting)),
+            // A queued start: the placement service frees the edge when it places or ends the hold.
+            TodoNeed::Placement { id, position, .. } => out.push((
+                format!("placement hold `{id}` (#{position} in line)"),
+                NeedFate::BoardWaiting,
+            )),
             // Nothing here can watch it, so it is not met - and the words are the name, because they
             // are all the edge has.
             TodoNeed::External { what, since_ms: _ } => {
@@ -6632,6 +6638,9 @@ fn row_line(t: &TodoItem, n: usize) -> String {
                     // A merge-queue row, by the id `queue` prints: the reader sees which
                     // branch its row waits on, and the sweep closes the row when it lands.
                     TodoNeed::Queue { id } => format!("the queue row `{id}`"),
+                    TodoNeed::Placement { id, .. } => {
+                        format!("the placement hold `{id}`, a start waiting for a seat")
+                    }
                     TodoNeed::Unknown => "a kind this build cannot evaluate".to_string(),
                 })
                 .collect();

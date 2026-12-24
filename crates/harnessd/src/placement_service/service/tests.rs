@@ -61,12 +61,7 @@ fn a_start_is_placed_over_the_socket_and_its_hold_is_shown() {
         },
     );
     assert!(b.ok);
-    assert_eq!(
-        svc.inner.state.lock().unwrap().holds[&hold]
-            .session
-            .as_deref(),
-        Some("s-1")
-    );
+    assert_eq!(svc.inner.lock().sessions(), vec!["s-1".to_string()]);
 }
 
 #[test]
@@ -87,60 +82,113 @@ fn a_bad_need_or_unknown_host_is_refused_by_name() {
 }
 
 #[test]
-fn placed_holds_count_against_the_door_until_their_session_closes() {
+fn placed_holds_count_against_the_door_and_a_queued_start_is_released_by_a_close() {
     let path = temp_socket("holds");
-    let _svc = Service::start(&path, Box::new(FakeFleet::new()), None).unwrap();
-    let mut holds = Vec::new();
+    let svc = Service::start(&path, Box::new(FakeFleet::new()), None).unwrap();
     for i in 0..4 {
-        let a = ask(&path, &start_call("r", json!({"window": "512k"})));
+        let a = ask(&path, &start_call("A", json!({"window": "512k"})));
         assert_eq!(a.door.as_deref(), Some("deepseek41"), "start {i}: {a:?}");
         let hold = a.hold.unwrap();
         ask(
             &path,
             &Call::Started {
-                hold: hold.clone(),
+                hold,
                 session: format!("s-{i}"),
             },
         );
-        holds.push(hold);
     }
-    let full = ask(&path, &start_call("r", json!({"window": "512k"})));
-    assert!(!full.ok && full.why.contains("deepseek41 4/4"), "{full:?}");
+    let q = ask(&path, &start_call("B", json!({"window": "512k"})));
+    assert_eq!(q.outcome, "queued", "{q:?}");
+    assert_eq!(q.position, Some(1));
+    assert!(q.line.contains("deepseek41 4/4"), "{}", q.line);
+    let hold = q.hold.clone().unwrap();
+    let waiter = {
+        let path = path.clone();
+        let hold = hold.clone();
+        std::thread::spawn(move || {
+            call(
+                &path,
+                &Call::Wait {
+                    hold,
+                    timeout_ms: 20_000,
+                },
+                Duration::from_secs(30),
+            )
+            .unwrap()
+        })
+    };
+    std::thread::sleep(Duration::from_millis(200));
     ask(
         &path,
         &Call::Closed {
             session: "s-0".into(),
         },
     );
-    let a = ask(&path, &start_call("r", json!({"window": "512k"})));
+    let placed = waiter.join().unwrap();
     assert_eq!(
-        a.outcome, "placed",
-        "a closed session frees its seat: {a:?}"
+        placed.outcome, "placed",
+        "the wait returns the seat: {placed:?}"
     );
+    assert_eq!(placed.hold.as_deref(), Some(hold.as_str()));
+    assert_eq!(placed.door.as_deref(), Some("deepseek41"));
+    drop(svc);
 }
 
 #[test]
-fn the_sweep_lapses_an_unbound_hold_and_one_whose_session_is_gone() {
+fn two_requesters_on_one_door_take_turns_through_the_service() {
     let fleet = FakeFleet::new();
-    fleet.live.lock().unwrap().insert("s-live".into());
+    for s in ["a0", "a1", "a2", "a3"] {
+        fleet.live.lock().unwrap().insert(format!("s-{s}"));
+    }
+    let live = std::sync::Arc::clone(&fleet.live);
     let inner = Inner::new(Box::new(fleet));
+    for i in 0..4 {
+        let a = inner.handle(start_call("A", json!({"window": "512k"})));
+        inner.handle(Call::Started {
+            hold: a.hold.unwrap(),
+            session: format!("s-a{i}"),
+        });
+    }
+    let a4 = inner.handle(start_call("A", json!({"window": "512k"})));
+    let b1 = inner.handle(start_call("B", json!({"window": "512k"})));
+    assert_eq!(
+        (a4.outcome.as_str(), b1.outcome.as_str()),
+        ("queued", "queued")
+    );
+    // A session ends on its own: the beat sees it gone and the seat is B's, who holds none.
+    live.lock().unwrap().remove("s-a0");
+    let ev = inner.tick(now_ms());
+    assert_eq!(
+        ev,
+        vec![Event::Granted {
+            hold: b1.hold.clone().unwrap(),
+            requester: "B".into()
+        }]
+    );
+    let st = inner.handle(Call::Status);
+    let holds = st.status.unwrap()["holds"].clone();
+    let queued: Vec<&serde_json::Value> = holds
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|h| h["state"] == "queued")
+        .collect();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0]["holder"], "A");
+}
+
+#[test]
+fn a_wait_on_a_cancelled_hold_says_how_it_ended() {
+    let inner = Inner::new(Box::new(FakeFleet::new()));
     let a = inner.handle(start_call("r", json!({})));
-    let b = inner.handle(start_call("r", json!({})));
-    let c = inner.handle(start_call("r", json!({})));
-    inner.handle(Call::Started {
-        hold: b.hold.clone().unwrap(),
-        session: "s-live".into(),
+    let hold = a.hold.unwrap();
+    inner.handle(Call::Cancel { hold: hold.clone() });
+    let w = inner.handle(Call::Wait {
+        hold,
+        timeout_ms: 10,
     });
-    inner.handle(Call::Started {
-        hold: c.hold.clone().unwrap(),
-        session: "s-gone".into(),
-    });
-    inner.sweep(now_ms());
-    let left: Vec<String> = inner.state.lock().unwrap().holds.keys().cloned().collect();
-    assert_eq!(left, vec![a.hold.clone().unwrap(), b.hold.clone().unwrap()]);
-    inner.sweep(now_ms() + LEASE_GRACE_MS + 1);
-    let left: Vec<String> = inner.state.lock().unwrap().holds.keys().cloned().collect();
-    assert_eq!(left, vec![b.hold.unwrap()], "unbound past the grace lapses");
+    assert_eq!(w.outcome, "gone");
+    assert!(w.why.contains("cancelled by its requester"), "{}", w.why);
 }
 
 #[test]

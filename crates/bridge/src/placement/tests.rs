@@ -159,3 +159,125 @@ fn a_warning_is_added_beside_any_already_there() {
     assert_eq!(v["warnings"][0]["code"], AWAY);
     assert_eq!(v["warnings"][1]["code"], PINNED);
 }
+
+/// A fake service for several calls, one connection each: the answers in order, then silence.
+fn fake_many(path: &Path, replies: Vec<String>) -> mpsc::Receiver<Value> {
+    let listener = UnixListener::bind(path).unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for reply in replies {
+            let Ok((s, _)) = listener.accept() else {
+                return;
+            };
+            let mut w = s.try_clone().unwrap();
+            let mut line = String::new();
+            BufReader::new(s).read_line(&mut line).unwrap();
+            let _ = tx.send(serde_json::from_str(&line).unwrap_or(Value::Null));
+            w.write_all(reply.as_bytes()).unwrap();
+            w.write_all(b"\n").unwrap();
+        }
+    });
+    rx
+}
+
+fn a_seat(tag: &str) -> crate::seat::Seat {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    let dir = std::env::temp_dir().join(format!(
+        "letibot-bridge-placement-seat-{tag}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("sessions.db");
+    letibot_tokencore::store::Store::open(&path).expect("the store");
+    crate::seat::Seat::new("cc@t", "cc@t", path, Arc::new(Mutex::new(HashMap::new())))
+}
+
+fn answer(outcome: &str, line: &str) -> String {
+    serde_json::to_string(&Answer {
+        ok: outcome != "gone",
+        outcome: outcome.into(),
+        hold: Some("p-2".into()),
+        door: (outcome == "placed").then(|| "mia".to_string()),
+        line: line.into(),
+        why: line.into(),
+        ..Answer::default()
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_queued_row_waits_on_its_hold_until_the_follower_frees_it() {
+    use letibot_tokencore::store::TodoNeed;
+    let seat = a_seat("follow");
+    let words = row_words("p-2", "build the thing\nmore lines");
+    assert_eq!(words, "start p-2: build the thing");
+    seat.placement_queued("p-2", &words, 1);
+    assert!(matches!(
+        &seat.rows()[0].needs[..],
+        [TodoNeed::Placement { id, position: 1, .. }] if id == "p-2"
+    ));
+    let path = temp_socket("follow");
+    let sent = fake_many(
+        &path,
+        vec![
+            answer("queued", "queued #1: mia 3/3"),
+            answer("placed", "mia, tools on this box"),
+            answer("placed", "mia, tools on this box"),
+            answer("ok", ""),
+        ],
+    );
+    follow_on(
+        &seat,
+        &path,
+        "p-2",
+        Duration::from_millis(20),
+        Duration::ZERO,
+    );
+    assert!(
+        seat.rows()[0].needs.is_empty(),
+        "placed frees the row's wait"
+    );
+    let verbs: Vec<String> = sent
+        .try_iter()
+        .map(|v| v["verb"].as_str().unwrap_or("").to_string())
+        .collect();
+    assert_eq!(
+        verbs,
+        [
+            "placement.wait",
+            "placement.wait",
+            "placement.wait",
+            "placement.cancel"
+        ],
+        "a placed hold nobody starts is kept, then given back"
+    );
+}
+
+#[test]
+fn a_started_hold_moves_the_row_onto_the_child() {
+    use letibot_tokencore::store::TodoNeed;
+    let seat = a_seat("started");
+    seat.placement_queued("p-3", "start p-3: x", 2);
+    seat.placement_started("p-3", "s-9");
+    assert_eq!(
+        seat.rows()[0].needs,
+        vec![TodoNeed::Child { id: "s-9".into() }]
+    );
+}
+
+#[test]
+fn a_service_that_goes_away_frees_the_row_and_says_so() {
+    let seat = a_seat("away");
+    seat.placement_queued("p-4", "start p-4: x", 1);
+    let path = temp_socket("follow-away");
+    follow_on(
+        &seat,
+        &path,
+        "p-4",
+        Duration::from_millis(20),
+        Duration::from_secs(1),
+    );
+    assert!(seat.rows()[0].needs.is_empty());
+}
