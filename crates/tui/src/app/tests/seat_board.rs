@@ -74,18 +74,31 @@ fn a_seats_board_is_drawn_in_the_todo_pane_with_its_rows() {
             .any(|l| l.contains("cc@proj — a Claude Code seat's board, 1 open")),
         "{lines:#?}"
     );
-    // Every row, with the mark a session's row gets and the author in the pane's own word.
+    // Every OPEN row, with the mark a session's row gets and the author in the pane's own word.
     assert!(
         lines
             .iter()
             .any(|l| l.contains("[~] collect the package  — model")),
         "{lines:#?}"
     );
+    // A seat's finished rows fold with the pane's own (US-56): the header says `1 open`, and the
+    // pane that said it does not then draw twenty finished rows under it.
     assert!(
-        lines
+        !lines.iter().any(|l| l.contains("land the port")),
+        "a done row of a seat's board is folded away: {lines:#?}"
+    );
+    assert!(
+        lines.iter().any(|l| l.contains("done (1) · d shows them")),
+        "and the fold says how many it hides: {lines:#?}"
+    );
+    // `d` is one switch for the whole pane: the seat's row comes back with the session's.
+    a.key(Key::Char('d'));
+    let shown = a.todos_lines(120);
+    assert!(
+        shown
             .iter()
             .any(|l| l.contains("[x] land the port  — model")),
-        "a done row of a seat's board is drawn done: {lines:#?}"
+        "`d` shows a seat's done row: {shown:#?}"
     );
     // And the session's own half is untouched.
     assert!(

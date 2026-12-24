@@ -374,6 +374,8 @@ impl App {
     /// the seat in another process writes this board and nothing here can act on a row of it.
     pub(crate) fn seat_board_lines(&self) -> Vec<Line> {
         let mut out: Vec<Line> = Vec::new();
+        // One fold for the whole pane: the same `d` that folds this session's rows folds a seat's.
+        let folded = self.todos_fold_done;
         // Only a `Todos` reply refreshes these, so a board read a while ago says so.
         let read = self
             .seat_boards_at_ms
@@ -382,6 +384,7 @@ impl App {
             .unwrap_or_default();
         for (i, board) in self.seat_boards.iter().enumerate() {
             let (open, postponed) = todo_counts(&board.todos);
+            let done = board.todos.len().saturating_sub(open + postponed);
             let also = match postponed {
                 0 => String::new(),
                 n => format!(" · {n} postponed"),
@@ -400,7 +403,21 @@ impl App {
                 out.push(pane::faint("    none yet."));
             }
             for t in &board.todos {
+                // The same fold the session's own rows get: `d` is one switch for the whole pane,
+                // and a seat's board of forty finished rows is what pushed this session's own plan
+                // off the screen (US-56). The header's count and what is drawn now agree.
+                if folded && matches!(t.status, TodoStatus::Completed | TodoStatus::Cancelled) {
+                    continue;
+                }
                 out.push(self.seat_row(t));
+            }
+            // The seat's finished rows are counted, not listed, while folded - and said, so the
+            // block does not read as a board with nothing in it.
+            if folded && done > 0 {
+                out.push(pane::faint(format!(
+                    "         {}",
+                    done_group_words(done, true)
+                )));
             }
         }
         if !out.is_empty() {
