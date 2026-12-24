@@ -884,6 +884,9 @@ fn the_sessions_list_shows_a_stopped_session_and_the_live_one() {
     assert_eq!(stopped_row["host"], "local", "{body}");
     assert_eq!(stopped_row["workspace"], world.worktree(), "{body}");
     assert_eq!(stopped_row["remote_control"], true, "{body}");
+    // A row a wake can act on carries no holder: the key is always drawn, `null` when nobody
+    // else holds the session.
+    assert_eq!(stopped_row["held"], Value::Null, "{body}");
     let live_row = sessions
         .iter()
         .find(|r| r["id"] == world.session.as_str())
@@ -891,6 +894,11 @@ fn the_sessions_list_shows_a_stopped_session_and_the_live_one() {
     assert_eq!(live_row["live"], true, "{body}");
     assert_eq!(live_row["remote_control"], true, "{body}");
     assert_eq!(live_row["state"], "idle", "{body}");
+    assert_eq!(
+        live_row["held"],
+        Value::Null,
+        "its own daemon holds it: {body}"
+    );
     assert!(
         sessions.iter().all(|r| r["id"] != "s-head-plain"),
         "a session with `/remote-control` off is not a panel row: {body}"
@@ -922,6 +930,97 @@ fn the_sessions_list_shows_a_stopped_session_and_the_live_one() {
     assert!(
         !all.contains(&"s-head-child"),
         "a subagent never is: {body}"
+    );
+}
+
+/// A session another live process holds says so in the list, with the holder: its box, its pid,
+/// when the claim was taken, and the holding daemon's folder when a runtime record places its
+/// pid. A dead claim is not held, and neither is a row its own daemon answers with: each is a
+/// row a wake can act on, so a client shows Wake there and only there.
+#[test]
+fn a_session_held_elsewhere_says_so_in_the_list() {
+    let _env = lock_env();
+    let world = World::start("heldlst", vec![Script::Text("ok".into())]);
+    expose(&world);
+    for (id, title) in [
+        ("s-head-held-box", "held by another box"),
+        ("s-head-held-head", "held by another head"),
+        ("s-head-held-dead", "held by a dead pid"),
+        ("s-head-held-free", "held by nobody"),
+    ] {
+        stored_session(&world, id, title);
+    }
+    let store = Store::open(&world.store_path).expect("the store");
+    let host = letibot_harnessd::mergequeue::lease::this_daemon()
+        .host
+        .clone();
+    let now = letibot_sessionlog::registry::now_ms();
+    store
+        .claim_session_writer("s-head-held-box", "box2/4242/1", 4242, "box2", now, 0)
+        .expect("a process on another box holds it");
+    // A runtime record placing that pid's daemon in a folder of its own, the way a launcher
+    // leaves one beside a socket: it is what names the holding head.
+    std::fs::write(
+        world.rundir.join("holder.json"),
+        json!({ "workspace": "/holder/wt", "pid": 1, "socket": "holder.sock" }).to_string(),
+    )
+    .expect("the holder's record");
+    store
+        .claim_session_writer("s-head-held-head", "elsewhere/1/1", 1, &host, now, 0)
+        .expect("another daemon on this box holds it");
+    let mut dead = std::process::Command::new("true")
+        .spawn()
+        .expect("a process to die");
+    let dead_pid = dead.id();
+    dead.wait().expect("it ran");
+    store
+        .claim_session_writer("s-head-held-dead", "gone/1/1", dead_pid, &host, now, 0)
+        .expect("a claim its process no longer backs");
+
+    let addr = start_server(&world);
+    let (status, body) = call(addr, "GET", "/v1/sessions?all=1", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let row = |id: &str| {
+        v["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            .unwrap_or_else(|| panic!("`{id}` is a row: {body}"))
+    };
+    let by_box = row("s-head-held-box");
+    assert_eq!(by_box["state"], "stopped", "{body}");
+    assert_eq!(by_box["live"], false, "{body}");
+    assert_eq!(by_box["held"]["box"], "box2", "{body}");
+    assert_eq!(by_box["held"]["pid"], 4242, "{body}");
+    assert_eq!(by_box["held"]["head"], Value::Null, "{body}");
+    assert_eq!(by_box["held"]["since_ms"], now, "{body}");
+    let by_head = row("s-head-held-head");
+    assert_eq!(by_head["held"]["box"], host, "{body}");
+    assert_eq!(by_head["held"]["pid"], 1, "{body}");
+    assert_eq!(by_head["held"]["head"], "/holder/wt", "{body}");
+    assert_eq!(by_head["held"]["since_ms"], now, "{body}");
+    for free in [
+        "s-head-held-dead",
+        "s-head-held-free",
+        world.session.as_str(),
+    ] {
+        assert_eq!(row(free)["held"], Value::Null, "`{free}`: {body}");
+    }
+    // And a held row is the one a wake refuses, by the same rule the list read.
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/v1/sessions/s-head-held-box/wake",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["error"]["code"],
+        "held_elsewhere",
+        "{body}"
     );
 }
 

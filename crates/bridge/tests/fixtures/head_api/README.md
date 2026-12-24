@@ -52,7 +52,11 @@ Rules the set pins:
   and `live: false`; rows are newest activity first. The panel's own filter (R731) is the store's:
   by default `/v1/sessions` lists only the top-level sessions with `/remote-control` on, live or
   stopped - a session nobody exposed, a subagent and a shadow are not rows - and `?all=1` is the
-  old answer, every row the head can see (still no subagent).
+  old answer, every row the head can see (still no subagent). Every row carries `held`, additive
+  and `null` on a row a wake can act on; it is `{"box","head","pid","since_ms}` only when
+  another live process holds the session and its own daemon does not answer with it, which is
+  exactly when a wake answers `409` `held_elsewhere` (the mock seeds such a row as held rather
+  than waiting for the tap to fail). No fence or protocol number moved for it.
 - `POST /v1/sessions/<id>/wake {"model"?: "<name>"}` is owner-only like those lists, and wakes a
   stored session: its folder's daemon is started on the id when down, the session resumed when an
   up daemon holds none of it, then `/remote-control on` and, when asked, the model moved (resolved

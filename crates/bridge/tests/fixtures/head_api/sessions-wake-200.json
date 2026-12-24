@@ -1,2 +1,2 @@
 HTTP/1.1 200
-{"session":{"id":"s-head-woken","title":"woken one","model_id":"<model_id>","llm":"<llm>","workspace":"<workspace>","host":"local","state":"idle","live":true,"remote_control":true,"last_activity_ms":<last_activity_ms>,"open_cards":0}}
+{"session":{"id":"s-head-woken","title":"woken one","model_id":"<model_id>","llm":"<llm>","workspace":"<workspace>","host":"local","state":"idle","live":true,"remote_control":true,"last_activity_ms":<last_activity_ms>,"open_cards":0,"held":null}}

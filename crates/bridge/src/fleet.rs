@@ -144,6 +144,32 @@ pub fn scan_in(
     })
 }
 
+/// Who holds a session open when the daemon serving its folder does not answer with it: the box
+/// the claim names, the folder of the daemon its pid belongs to when a runtime record places it,
+/// the pid, and when the claim was taken. A wake of this session answers `409 held_elsewhere`, so
+/// a list carries the fact before the tap.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    /// The claim's `host`: the box the holder runs on, `box` on the wire.
+    pub host: String,
+    /// The holder daemon's folder, or `None` when no runtime record names its pid.
+    pub head: Option<String>,
+    pub pid: u32,
+    /// The claim's `claimed_ms`.
+    pub since_ms: u64,
+}
+
+impl Held {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "box": self.host,
+            "head": self.head,
+            "pid": self.pid,
+            "since_ms": self.since_ms,
+        })
+    }
+}
+
 /// One row of `GET /v1/sessions`, as LibreChat's picker reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeadRow {
@@ -158,6 +184,9 @@ pub struct HeadRow {
     pub remote_control: bool,
     pub last_activity_ms: i64,
     pub open_cards: usize,
+    /// Another live process holds the session and its own daemon does not answer with it: the
+    /// reason a wake would be `409 held_elsewhere`. `None` for every row a wake can act on.
+    pub held: Option<Held>,
 }
 
 impl HeadRow {
@@ -174,6 +203,7 @@ impl HeadRow {
             "remote_control": self.remote_control,
             "last_activity_ms": self.last_activity_ms,
             "open_cards": self.open_cards,
+            "held": self.held.as_ref().map(Held::to_json),
         })
     }
 }
@@ -211,6 +241,8 @@ pub fn head_rows(
         }
         by_ws.entry(s.workspace_root.clone()).or_default().push(s);
     }
+    // A holder's folder, by pid: read once, and only when some row turns out to be held.
+    let folders: std::sync::OnceLock<HashMap<u32, String>> = std::sync::OnceLock::new();
     let mut out = Vec::new();
     for (workspace, members) in by_ws {
         let socket = socket_in(rundir, &key(Path::new(&workspace)));
@@ -260,6 +292,29 @@ pub fn head_rows(
                 remote_control: remote.contains(&s.id),
                 last_activity_ms: s.last_activity_ms,
                 open_cards,
+                // Only a row its own daemon did not answer with can be somebody else's: a live
+                // one is held by the daemon that just said so, and waking it needs no refusal.
+                held: if brief.is_none() {
+                    letibot_harnessd::writer::holder(&store, &s.id)
+                        .ok()
+                        .flatten()
+                        .map(|w| Held {
+                            head: folders
+                                .get_or_init(|| {
+                                    letibot_tools::lifecycle::daemon_records_in(rundir)
+                                        .into_iter()
+                                        .filter_map(|(_, ws, pid, _)| pid.map(|p| (p, ws)))
+                                        .collect()
+                                })
+                                .get(&w.pid)
+                                .cloned(),
+                            host: w.host,
+                            pid: w.pid,
+                            since_ms: w.claimed_ms,
+                        })
+                } else {
+                    None
+                },
             });
         }
     }

@@ -80,6 +80,17 @@ pub(crate) fn held(store: &Store, session_id: &str) -> Result<Held, String> {
     )
 }
 
+/// The live process that holds `session_id`'s transcript open, by the rule [`claim`] refuses by:
+/// `None` when nobody holds it, or when the claim is one this box may take over (its pid is gone,
+/// or another box's claim is past its TTL). head-api's session list reads this, so a row that
+/// says a session is held and a wake that answers `held_elsewhere` cannot disagree.
+pub fn holder(store: &Store, session_id: &str) -> Result<Option<SessionWriter>, String> {
+    Ok(match held(store, session_id)? {
+        Held::By(holder) => Some(holder),
+        Held::Takeable { .. } => None,
+    })
+}
+
 fn held_at(store: &Store, session_id: &str, host: &str, now: u64) -> Result<Held, String> {
     Ok(
         match store

@@ -425,7 +425,8 @@ a root of origin `operator`, never a seat's package, and no head is held once th
 `/remote-control` is turned on, so `/v1/models` lists it at once.
 
 `201` answers the row `GET /v1/sessions` spells for it, live: `{id, title, model_id, llm,
-workspace, host, state, live, remote_control, last_activity_ms, open_cards}`, `model_id` being
+workspace, host, state, live, remote_control, last_activity_ms, open_cards, held}` (`held` is
+`null`: its own daemon holds it), `model_id` being
 what a completion addresses it by. A start the chain refuses is `502 {"error":{"code":
 "start_failed","message":<the start's own sentence>}}`: a mode or model name this box cannot
 answer to, a host whose daemon already holds the folder on another machine, or `allow-all`, which
@@ -437,7 +438,7 @@ opened stays at the daemon's own point, unexposed, and nothing ran). A valid tok
 
 Owner-only. This is the remote-control panel, so it lists the conversations a remote operator can
 act on: the **top-level** sessions with `/remote-control` on, live or stopped, each row `{id, title,
-model_id, llm, workspace, host, state, live, remote_control, last_activity_ms, open_cards}`.
+model_id, llm, workspace, host, state, live, remote_control, last_activity_ms, open_cards, held}`.
 "Top-level" is the one test `--continue` and the sidebar read
 (`letibot_sessionlog::is_operator_top_level`, applied to the store's row), so a session is not in
 the panel and out of the picker: a subagent, a shadow and the review queue's own work are not a
@@ -445,6 +446,21 @@ conversation to return to, and a session nobody exposed is not remote control's 
 that listed every row of the box was a task manager. `?all=1` is the escape for a caller that wants
 every row the head can see (still no subagent - `head_rows` has never listed one); `?archived=1`
 adds the archived ones, which are still only the exposed top-level ones.
+
+`held` is the additive key a client reads before it offers Wake. It is `null` on every row a wake
+can act on - live or stopped, held by nobody, or held by a claim whose process is gone. It is an
+object when another live process holds the session and the daemon serving its folder does not
+answer with it, which is exactly when `POST /v1/sessions/{id}/wake` answers `409 held_elsewhere`:
+
+```json
+"held": {"box": "lab2x1", "head": "/home/dead/Projects/letibot", "pid": 4242, "since_ms": 1766412345678}
+```
+
+`box` is the box the claim names (another machine, or this one), `head` the folder of the holding
+daemon when a launcher record places its pid and `null` when none does, `pid` the holder, and
+`since_ms` when the claim was taken. The same rule the resume door refuses by decides whether a
+row is held (`harnessd::writer::holder`), so the list and a wake cannot disagree. The key was
+added without moving the protocol or any fence: a client that ignores it reads the row as before.
 
 ### `POST /v1/sessions/{id}/wake`: bring a stopped session back
 
@@ -465,7 +481,8 @@ next turn (an unreadable name is `400 invalid_model` before anything starts).
   cannot come up, or one that is gone by the time the bound passes.
 
 One line per wake goes to the head-api log: what woke, how long it took, and the folder it came up
-in - or why it did not.
+in - or why it did not. The list says beforehand which rows would be refused: `held` on the row
+(`a_session_held_elsewhere_says_so_in_the_list`), read by the same rule as the refusal.
 
 ### `GET /v1/sessions/{model}/verbs` and `POST /v1/sessions/{model}/verb`
 

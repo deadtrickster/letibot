@@ -54,7 +54,7 @@ IS. The golden column names the pinned bytes under
 | route | answers | golden |
 |---|---|---|
 | `GET /v1/models` | `{"data":[{id,object:"model",created,owned_by:"letibot",session_id}]}` | (OpenAI shape; `models_route` `head_api.rs:3609-3631`) |
-| `GET /v1/sessions[?archived=1]` | `{"sessions":[{id,title,model_id,llm,workspace,host,state,live,remote_control,last_activity_ms,open_cards}]}`, newest activity first; `archived=1` asks for the ones put out of sight | `sessions-list.json` (`sessions_route` `head_api.rs:3635-3650`) |
+| `GET /v1/sessions[?archived=1]` | `{"sessions":[{id,title,model_id,llm,workspace,host,state,live,remote_control,last_activity_ms,open_cards,held}]}`, newest activity first; `archived=1` asks for the ones put out of sight | `sessions-list.json` (`sessions_route` `head_api.rs:3635-3650`) |
 | `GET /v1/hosts` | `local` then every `hosts.toml` name | `hosts.json` |
 | `GET /v1/folders` | distinct workspace roots, newest first, at most 20 | `folders.json` |
 | `GET /v1/sessions/{model}/status` | the six facts a chip bar draws: `{"state","llm","mode","ctx":{"resident","window","cached_pct"},"turn_id","notice"}`; `stopped` with zeroed `ctx` for a session no daemon answers with | `status-200.json`, `status-stopped.json` (`head_api.rs:3051`) |
@@ -86,6 +86,8 @@ IS. The golden column names the pinned bytes under
 `needs` it waits on (`todos-200.json`, `:3087`). Both writes are accepted, not applied: the row
 lands when the daemon takes it, and `GET` is how it is read back. A daemon that takes the write and
 never answers is `504 no_answer` (`head_api.rs:7028-7037`).
+
+`held` is additive and always drawn: `null` on a row a wake can act on, and `{box, head, pid, since_ms}` when another live process holds the session and the daemon serving its folder does not answer with it - the one case `POST /v1/sessions/{id}/wake` answers `409 held_elsewhere`. `box` is the box the claim names, `head` the holding daemon's folder when a launcher record places its pid (else `null`), `since_ms` when the claim was taken. `harnessd::writer::holder` is the rule both the list and the resume door read, so they cannot disagree (`fleet::head_rows`, `fleet::Held`). No fence or protocol number moved for it.
 
 ## What a chat message is, and is not
 
