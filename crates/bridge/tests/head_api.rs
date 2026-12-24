@@ -7663,7 +7663,12 @@ fn the_events_stream_delivers_what_the_rooms_say() {
         Some(r#"{"text":"the chat says hi"}"#),
     );
     assert_eq!(status, 201, "{body}");
-    let seen = read_until(&mut stream, "the chat says hi");
+    let mut seen = read_until(&mut stream, "the chat says hi");
+    // The text sits mid-line: read on to the event's end, or a split write parses half a row.
+    let at = seen.find("the chat says hi").expect("the line");
+    if !seen[at..].contains("\n\n") {
+        seen.push_str(&read_until(&mut stream, "\n\n"));
+    }
 
     let events = sse_events(&seen);
     assert_eq!(events.len(), 1, "{seen}");
