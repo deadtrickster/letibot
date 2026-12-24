@@ -43,6 +43,8 @@ pub const ROUTE_NAMES: &[&str] = &[
     "sessions.interrupt",
     "tool.payload",
     "media.bytes",
+    "blobs.read",
+    "blobs.upload",
     "hosts.list",
     "folders.list",
     "rooms.list",

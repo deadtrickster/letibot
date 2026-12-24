@@ -140,7 +140,8 @@
 //! call and the slot, so it is not a path and another session's id is no route here. A file is
 //! answered from inside the session's workspace only (`403 outside_workspace` for one outside it,
 //! `404 no_media` for one gone) and up to 64 MiB (`413 too_large`). The contract is `mod media`;
-//! `docs/remote-control.md` has the section.
+//! `docs/remote-control.md` has the section. Bytes in the blob store are `…/blobs/{id}` by content
+//! id, with Range and an immutable cache, behind `media:read` (`mod blobs`).
 //!
 //! Auth is a bearer token file (0600) with one `<label> <token>` per line. The label is the
 //! source recorded on the head this request attaches as (`librechat:<label>`), and the words stay
@@ -392,7 +393,13 @@ pub struct Token {
     pub created: Option<String>,
     /// The operator's `owner` marker: only a line that carries it may list, start or wake sessions.
     pub owner: bool,
+    /// A trailing `scope=a,b` narrows what the line may do. Absent keeps everything it had.
+    pub scopes: Option<Vec<String>>,
 }
+
+/// The scope a token needs for a session's media and blob bytes: a narrowing of reading the
+/// session, so a line with `scope=` and without it may read transcripts and not pictures.
+pub const SCOPE_MEDIA_READ: &str = "media:read";
 
 /// Where `letibot-mcp head-api` binds and where its bearer tokens come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -659,7 +666,19 @@ fn parse_tokens(path: &Path, text: &str, empty_ok: bool) -> Result<Vec<Token>, S
             continue;
         }
         let n = at + 1;
-        let words: Vec<&str> = line.split_whitespace().collect();
+        let mut words: Vec<&str> = line.split_whitespace().collect();
+        let scopes = match words.last().and_then(|w| w.strip_prefix("scope=")) {
+            Some(list) => {
+                words.pop();
+                Some(
+                    list.split(',')
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .collect::<Vec<_>>(),
+                )
+            }
+            None => None,
+        };
         let parsed: Option<(&str, &str, Option<&str>, bool)> = match words.as_slice() {
             [label, token] => Some((label, token, None, false)),
             [label, token, "owner"] => Some((label, token, None, true)),
@@ -694,6 +713,7 @@ fn parse_tokens(path: &Path, text: &str, empty_ok: bool) -> Result<Vec<Token>, S
             token: second.to_string(),
             created: created.map(str::to_string),
             owner,
+            scopes,
         });
     }
     if out.is_empty() && !empty_ok {
@@ -820,6 +840,20 @@ impl TokenBook {
         found
     }
 
+    /// Whether the token `given` may use `scope`: a line with no `scope=` may use every one.
+    fn allows(&self, given: &str, scope: &str) -> bool {
+        let mut g = self.lock();
+        self.refresh(&mut g);
+        g.tokens
+            .iter()
+            .find(|t| crate::browser::same(given.as_bytes(), t.token.as_bytes()))
+            .is_some_and(|t| {
+                t.scopes
+                    .as_ref()
+                    .is_none_or(|s| s.iter().any(|have| have == scope))
+            })
+    }
+
     /// The tokens as the file reads now.
     fn snapshot(&self) -> Vec<Token> {
         let mut g = self.lock();
@@ -841,6 +875,7 @@ impl TokenBook {
             token: token.to_string(),
             created: Some(created.to_string()),
             owner: false,
+            scopes: None,
         });
         write_token_file(path, &next)?;
         g.tokens = next;
@@ -913,11 +948,15 @@ fn write_token_file(path: &Path, tokens: &[Token]) -> Result<(), String> {
     let mut text = String::new();
     for t in tokens {
         match (&t.created, t.owner) {
-            (Some(day), true) => text.push_str(&format!("{} {} {day} owner\n", t.label, t.token)),
-            (Some(day), false) => text.push_str(&format!("{} {} {day}\n", t.label, t.token)),
-            (None, true) => text.push_str(&format!("{} {} owner\n", t.label, t.token)),
-            (None, false) => text.push_str(&format!("{} {}\n", t.label, t.token)),
+            (Some(day), true) => text.push_str(&format!("{} {} {day} owner", t.label, t.token)),
+            (Some(day), false) => text.push_str(&format!("{} {} {day}", t.label, t.token)),
+            (None, true) => text.push_str(&format!("{} {} owner", t.label, t.token)),
+            (None, false) => text.push_str(&format!("{} {}", t.label, t.token)),
         }
+        if let Some(scopes) = &t.scopes {
+            text.push_str(&format!(" scope={}", scopes.join(",")));
+        }
+        text.push('\n');
     }
     write_private(path, &text)
 }
@@ -1806,6 +1845,7 @@ pub use letibot_wire::fence::{
     TOOL as TOOL_FENCE,
 };
 
+mod blobs;
 mod diffs;
 mod media;
 mod selection;
@@ -2422,6 +2462,11 @@ impl Server {
     /// The label and whether the line carries the `owner` marker.
     pub fn authorize_with_owner(&self, given: &str) -> Option<(String, bool)> {
         self.tokens.authorize(given)
+    }
+
+    /// Whether the token `given` carries `scope` (see [`SCOPE_MEDIA_READ`]).
+    pub fn allows(&self, given: &str, scope: &str) -> bool {
+        self.tokens.allows(given, scope)
     }
 }
 
@@ -3052,7 +3097,16 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
 fn handle(stream: &mut TcpStream, server: &Server) {
     // R734: every non-2xx answer the reply wrapper writes logs one line naming this request.
     let log = reply::RequestScope::enter();
-    let req = match crate::browser::http::read_request(stream, MAX_BODY) {
+    // An upload into a session's blobs is the one body bigger than a JSON request.
+    let cap = |method: &str, path: &str| {
+        let path = path.split('?').next().unwrap_or("");
+        if method == "POST" && path.starts_with("/v1/sessions/") && path.ends_with("/blobs") {
+            blobs::MAX_BLOB_UPLOAD
+        } else {
+            MAX_BODY
+        }
+    };
+    let req = match crate::browser::http::read_request_capped(stream, cap) {
         Ok(r) => r,
         Err(r) => return openai_error(stream, r.status, &r.why),
     };
@@ -3168,6 +3222,25 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         }
         return openai_error(stream, 404, &format!("no route {}", req.path));
     }
+    // `/v1/sessions/<model>/blobs[/<id>]`: a session's blobs by content id (`mod blobs`). Bytes a
+    // session's rows name need `media:read` on top of the owner gate above.
+    if let Some(rest) = path.strip_prefix("/v1/sessions/")
+        && let Some((model, tail)) = rest.split_once("/blobs")
+        && !model.is_empty()
+        && !model.contains('/')
+    {
+        let model = decode_segment(model);
+        return match (req.method.as_str(), tail) {
+            ("POST", "") => blob_upload_route(stream, server, &model, &req),
+            ("GET" | "HEAD", tail) if tail.len() > 1 && tail.starts_with('/') => {
+                if !require_scope(stream, server, given, SCOPE_MEDIA_READ) {
+                    return;
+                }
+                blob_route(stream, server, &model, &tail[1..], &req, &label)
+            }
+            _ => openai_error(stream, 405, "wrong method"),
+        };
+    }
     if let Some((model, tail)) = session_verb_path(path) {
         return match (req.method.as_str(), tail) {
             ("GET", SESSION_VERBS_TAIL) => verbs_route(stream, server, model),
@@ -3274,8 +3347,18 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         && !media_id.is_empty()
         && !media_id.contains('/')
     {
+        if !require_scope(stream, server, given, SCOPE_MEDIA_READ) {
+            return;
+        }
         return match req.method.as_str() {
-            "GET" => media_route(stream, server, &decode_segment(model), media_id, &label),
+            "GET" | "HEAD" => media_route(
+                stream,
+                server,
+                &decode_segment(model),
+                media_id,
+                &req,
+                &label,
+            ),
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
@@ -3440,6 +3523,20 @@ fn api_error(stream: &mut TcpStream, status: u16, code: &str, message: &str) {
         None,
         &json!({ "error": { "code": code, "message": message } }),
     );
+}
+
+/// Refuse a token whose line narrows it to scopes without `scope`; true when the caller may go on.
+fn require_scope(stream: &mut TcpStream, server: &Server, given: &str, scope: &str) -> bool {
+    if server.allows(given, scope) {
+        return true;
+    }
+    api_error(
+        stream,
+        403,
+        "insufficient_scope",
+        &format!("this token's line does not carry `{scope}`"),
+    );
+    false
 }
 
 /// Refuse a valid token that is not marked `owner`; true when the caller may go on.
@@ -6732,7 +6829,14 @@ fn tool_payload_route(
 /// covers the path, so they are the owner's alone. The id is re-derived from the session's own rows
 /// rather than looked up in a table, which is what makes another session's id simply not here; a
 /// file is answered only from inside the session's workspace, and only up to the cap `media` names.
-fn media_route(stream: &mut TcpStream, server: &Server, model: &str, media_id: &str, label: &str) {
+fn media_route(
+    stream: &mut TcpStream,
+    server: &Server,
+    model: &str,
+    media_id: &str,
+    req: &crate::browser::http::Request,
+    label: &str,
+) {
     let row = match addressed(server, model) {
         Ok(row) => row,
         Err((404, why)) => return api_error(stream, 404, "no_session", &why),
@@ -6756,12 +6860,92 @@ fn media_route(stream: &mut TcpStream, server: &Server, model: &str, media_id: &
             &format!("session `{model}` holds no media `{media_id}`"),
         );
     };
+    // An item whose bytes are a blob is the blob route's answer: Range, ETag and the cache.
+    if let media::Source::Blob(id) = &item.source {
+        let named = blobs::Named {
+            mime: Some(item.mime.clone()),
+            name: Some(item.name.clone()),
+            ..blobs::named(&snap, id).unwrap_or_default()
+        };
+        return blobs::answer(stream, id, &named, &blob_ask(req));
+    }
+    if req.method == "HEAD" {
+        return openai_error(stream, 405, "HEAD is answered for a blob item only");
+    }
     match media::read(&item, workspace) {
         Ok(bytes) => reply::file(stream, 200, &item.mime, Some(&item.name), &bytes),
         Err(why) => {
             let (status, code) = why.status();
             api_error(stream, status, code, &why.message())
         }
+    }
+}
+
+fn blob_ask(req: &crate::browser::http::Request) -> blobs::Ask<'_> {
+    blobs::Ask {
+        head_only: req.method == "HEAD",
+        range: req.header("range"),
+        if_none_match: req.header("if-none-match"),
+    }
+}
+
+/// `GET`/`HEAD /v1/sessions/{model}/blobs/{id}`: one blob the session's rows name, streamed from the
+/// box's store. An id no row of this session names is not here, whoever else holds it.
+fn blob_route(
+    stream: &mut TcpStream,
+    server: &Server,
+    model: &str,
+    id: &str,
+    req: &crate::browser::http::Request,
+    label: &str,
+) {
+    if !letibot_transcript::blob::is_blob_id(id) {
+        return api_error(stream, 404, "no_media", &format!("`{id}` is not a blob id"));
+    }
+    let row = match addressed(server, model) {
+        Ok(row) => row,
+        Err((404, why)) => return api_error(stream, 404, "no_session", &why),
+        Err((status, why)) => return api_error(stream, status, "no_store", &why),
+    };
+    let identity = head_identity(label);
+    let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
+        Ok(live) => live,
+        Err(why) => return api_error(stream, 502, "no_daemon", &why),
+    };
+    let snap = match read_rows(&mut live, &row.session_id) {
+        Ok(snap) => snap,
+        Err(why) => return api_error(stream, 502, "no_daemon", &why),
+    };
+    let Some(named) = blobs::named(&snap, id) else {
+        return api_error(
+            stream,
+            404,
+            "no_media",
+            &format!("session `{model}` names no blob `{id}`"),
+        );
+    };
+    blobs::answer(stream, id, &named, &blob_ask(req));
+}
+
+/// `POST /v1/sessions/{model}/blobs`: the raw body into the box's store, for a prompt to name by
+/// id. Answers the id, the sniffed mime, the size and the kind.
+fn blob_upload_route(
+    stream: &mut TcpStream,
+    server: &Server,
+    model: &str,
+    req: &crate::browser::http::Request,
+) {
+    let row = match addressed(server, model) {
+        Ok(row) => row,
+        Err((404, why)) => return api_error(stream, 404, "no_session", &why),
+        Err((status, why)) => return api_error(stream, status, "no_store", &why),
+    };
+    if req.body.is_empty() {
+        return api_error(stream, 400, "empty_body", "an upload needs a body");
+    }
+    match blobs::put(&row.session_id, req.header("x-filename"), &req.body) {
+        Ok(v) => reply::json(stream, 201, None, &v),
+        Err(why) => api_error(stream, 500, "no_store", &why),
     }
 }
 
@@ -8614,6 +8798,7 @@ fn follow_turn(
                                     payload,
                                     edits,
                                     media,
+                                    blobs,
                                     ..
                                 } if emitted.insert(call_id.clone()) => {
                                     let target = calls
@@ -8636,12 +8821,13 @@ fn follow_turn(
                                     // right after the one that names the call: a card is drawn from
                                     // the pair, and the bytes stay one GET away.
                                     if matches!(outcome, ToolOutcome::Ok) {
-                                        let made = media::items(
+                                        let made = media::items_with(
                                             session_id,
                                             call_id,
                                             &facts.args,
                                             workspace,
                                             media.as_ref(),
+                                            blobs,
                                         );
                                         let block = if emitter.reads_media {
                                             media::block(call_id, &made)

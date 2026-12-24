@@ -9200,6 +9200,196 @@ fn a_picture_a_tool_read_lands_in_a_media_fence_and_the_route_streams_its_bytes(
     assert_golden("media-404-no-media.json", &reply(status, &body));
 }
 
+/// One request with headers of the caller's own and raw bytes: the head lowercased, the body bytes.
+fn raw_call(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    token: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> (u16, String, Vec<u8>) {
+    let mut s = TcpStream::connect(addr).expect("connect");
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let mut head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nAuthorization: Bearer {token}\r\n"
+    );
+    for (k, v) in headers {
+        head.push_str(&format!("{k}: {v}\r\n"));
+    }
+    if !body.is_empty() {
+        head.push_str(&format!("Content-Length: {}\r\n", body.len()));
+    }
+    head.push_str("\r\n");
+    s.write_all(head.as_bytes()).expect("write head");
+    s.write_all(body).expect("write body");
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).expect("read the answer");
+    let at = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("a header end");
+    let head = String::from_utf8_lossy(&raw[..at]).to_ascii_lowercase();
+    let status = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
+    (status, head, raw[at + 4..].to_vec())
+}
+
+/// A picture a tool read is a blob: the fence names its id, and `…/blobs/{id}` answers it with one
+/// Range, an ETag that is the id and an immutable cache. Another id is not this session's, a token
+/// narrowed without `media:read` is refused, and an upload is stored but not readable until a row
+/// names it.
+#[test]
+fn a_blob_the_session_names_is_streamed_with_range_etag_and_cache() {
+    let _env = lock_env();
+    let png = letibot_transcript::testing::png(8, 8);
+    let world = World::start(
+        "blobroute",
+        vec![
+            Script::ToolCall {
+                id: "call_read_pic".into(),
+                name: "read".into(),
+                arguments: json!({"path": "shot.png"}),
+            },
+            Script::Text("done-marker".into()),
+        ],
+    );
+    std::fs::write(world.worktree.join("shot.png"), &png).expect("write the picture");
+    expose(&world);
+    const NARROW: &str = "tok-narrow-not-a-real-one";
+    let addr = start_server_tokens(
+        &world,
+        None,
+        None,
+        None,
+        &format!(
+            "alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B}\nreader {NARROW} owner scope=sessions:read\n"
+        ),
+    );
+    let model = model_id(&world);
+    let (status, body) = chat(addr, &model, "what is in shot.png");
+    assert_eq!(status, 200, "{body}");
+    let content = streamed_content(&sse_chunks(&body));
+    let fences = fence_jsons(&content, "media");
+    let item = &fences[0]["items"][0];
+    let id = item["blob"]
+        .as_str()
+        .expect("the picture is a blob")
+        .to_string();
+    assert_eq!(id, letibot_blob::id_of(&png));
+    assert_eq!(item["available"], true, "{item}");
+
+    let route = format!("/v1/sessions/{model}/blobs/{id}");
+    let (status, head, got) = raw_call(addr, "GET", &route, TOKEN_A, &[], b"");
+    assert_eq!(status, 200, "{head}");
+    assert_eq!(got, png);
+    for line in [
+        "content-type: image/png".to_string(),
+        format!("etag: \"{id}\""),
+        "cache-control: private, max-age=31536000, immutable".into(),
+        "accept-ranges: bytes".into(),
+        format!("content-length: {}", png.len()),
+    ] {
+        assert!(head.contains(&line), "{line} missing: {head}");
+    }
+
+    let (status, head, got) =
+        raw_call(addr, "GET", &route, TOKEN_A, &[("Range", "bytes=0-7")], b"");
+    assert_eq!(status, 206, "{head}");
+    assert_eq!(got, &png[..8]);
+    assert!(
+        head.contains(&format!("content-range: bytes 0-7/{}", png.len())),
+        "{head}"
+    );
+    let (status, head, got) = raw_call(addr, "GET", &route, TOKEN_A, &[("Range", "bytes=-4")], b"");
+    assert_eq!(status, 206, "{head}");
+    assert_eq!(got, &png[png.len() - 4..]);
+
+    let (status, head, got) = raw_call(
+        addr,
+        "GET",
+        &route,
+        TOKEN_A,
+        &[("Range", "bytes=99999-")],
+        b"",
+    );
+    assert_eq!(status, 416, "{head}");
+    assert!(got.is_empty());
+    assert!(
+        head.contains(&format!("content-range: bytes */{}", png.len())),
+        "{head}"
+    );
+
+    let (status, head, got) = raw_call(addr, "HEAD", &route, TOKEN_A, &[], b"");
+    assert_eq!(status, 200, "{head}");
+    assert!(got.is_empty(), "a HEAD carries no body");
+    assert!(
+        head.contains(&format!("content-length: {}", png.len())),
+        "{head}"
+    );
+
+    let etag = format!("\"{id}\"");
+    let (status, _, got) = raw_call(
+        addr,
+        "GET",
+        &route,
+        TOKEN_A,
+        &[("If-None-Match", &etag)],
+        b"",
+    );
+    assert_eq!(status, 304);
+    assert!(got.is_empty());
+
+    // The old media route answers the same bytes from the store.
+    let media = format!("/v1/sessions/{model}/media/{}", media_id(&fences[0], 0));
+    let (status, head, got) =
+        raw_call(addr, "GET", &media, TOKEN_A, &[("Range", "bytes=1-2")], b"");
+    assert_eq!(status, 206, "{head}");
+    assert_eq!(got, &png[1..3]);
+
+    // Another session's bytes, or bytes nobody named, are not here.
+    let other = format!("/v1/sessions/{model}/blobs/{}", "f".repeat(64));
+    let (status, body) = call(addr, "GET", &other, Some(TOKEN_A), None);
+    assert_eq!(status, 404, "{body}");
+    assert_golden("blobs-404-not-named.json", &reply(status, &body));
+    let (status, body) = call(addr, "GET", &route, Some(TOKEN_B), None);
+    assert_eq!(status, 403, "{body}");
+    assert!(body.contains("not_owner"), "{body}");
+    let (status, body) = call(addr, "GET", &route, Some(NARROW), None);
+    assert_eq!(status, 403, "{body}");
+    assert_golden("blobs-403-insufficient-scope.json", &reply(status, &body));
+    let (status, body) = call(addr, "GET", &media, Some(NARROW), None);
+    assert_eq!(status, 403, "{body}");
+    assert!(body.contains("insufficient_scope"), "{body}");
+
+    // An upload is stored and answered by id; no row names it yet, so it is not readable.
+    let (status, _, body) = raw_call(
+        addr,
+        "POST",
+        &format!("/v1/sessions/{model}/blobs"),
+        TOKEN_A,
+        &[("Content-Type", "image/png"), ("X-Filename", "up.png")],
+        &letibot_transcript::testing::png(2, 2),
+    );
+    let body = String::from_utf8(body).unwrap();
+    assert_eq!(status, 201, "{body}");
+    let up: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(up["mime"], "image/png", "{up}");
+    assert_eq!(up["kind"], "image", "{up}");
+    assert_golden("blobs-upload-201.json", &reply(status, &body));
+    let (status, _) = call(
+        addr,
+        "GET",
+        &format!("/v1/sessions/{model}/blobs/{}", up["id"].as_str().unwrap()),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 404, "an upload no row names is not readable");
+}
+
 /// A file a tool wrote that a chat can look at — a model, a clip — is an item of the kind its
 /// name says, and the route streams the file out of the session's own workspace. A file that
 /// outgrew the cap is a 413 that names it, and says nothing about the clip beside it.

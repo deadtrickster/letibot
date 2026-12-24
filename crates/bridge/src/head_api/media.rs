@@ -24,6 +24,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use letibot_sessionlog::view::Snapshot;
+use letibot_transcript::blob::BlobRef;
 use letibot_transcript::media::Media;
 use letibot_transcript::{ToolOutcome, TranscriptItem};
 use letibot_wire::contract::Described;
@@ -40,6 +41,8 @@ pub enum Source {
     Inline(String),
     /// The file the call named, exactly as it named it — relative to the workspace, or absolute.
     Path(String),
+    /// A blob in the box's store: the route streams it from there (`blobs`).
+    Blob(String),
 }
 
 /// One thing a call made that a chat can look at. No bytes: the fence names, the route brings.
@@ -59,6 +62,14 @@ pub struct Item {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub source: Source,
+    /// The blob id the bytes are, so a client may fetch `…/blobs/{id}` and cache by it.
+    pub blob: Option<String>,
+    /// A video's poster frame, its own blob.
+    pub poster: Option<String>,
+    pub duration_ms: Option<u64>,
+    /// Whether the route can answer the bytes now: a blob on another host, or a file gone from
+    /// the workspace, is named and not here.
+    pub available: bool,
 }
 
 impl Item {
@@ -71,6 +82,10 @@ impl Item {
             bytes: self.bytes,
             width: self.width,
             height: self.height,
+            blob: self.blob.clone(),
+            poster: self.poster.clone(),
+            duration_ms: self.duration_ms,
+            available: self.available,
         }
     }
 
@@ -112,6 +127,7 @@ pub fn id(session: &str, call_id: &str, slot: &str) -> String {
 /// arguments name, because for a `read` of a PNG both speak of the same bytes and two cards for
 /// one picture is one card too many. The fence is a LIST so that a call which grows a second
 /// output needs no new contract, only a second slot.
+#[cfg(test)]
 pub fn items(
     session: &str,
     call_id: &str,
@@ -119,20 +135,64 @@ pub fn items(
     workspace: &Path,
     media: Option<&Media>,
 ) -> Vec<Item> {
+    items_with(session, call_id, args, workspace, media, &[])
+}
+
+/// [`items`] for a row that also names blobs: a video, model or file blob is the item when the row
+/// has no picture, ahead of the path the arguments name, because the blob is the copy on this box.
+pub fn items_with(
+    session: &str,
+    call_id: &str,
+    args: &str,
+    workspace: &Path,
+    media: Option<&Media>,
+    blobs: &[BlobRef],
+) -> Vec<Item> {
     let named = named_path(args);
     let item = match media {
-        Some(media) => Item {
+        Some(media) => {
+            let (source, blob) = match &media.blob {
+                Some(b) if media.data_ref.is_empty() => (Source::Blob(b.clone()), Some(b.clone())),
+                b => (Source::Inline(media.data_ref.clone()), b.clone()),
+            };
+            Item {
+                id: id(session, call_id, "0"),
+                kind: kind_of_mime(&media.mime),
+                mime: media.mime.clone(),
+                name: named
+                    .as_deref()
+                    .map(file_name)
+                    .unwrap_or_else(|| unnamed_of(&media.mime)),
+                bytes: Some(media.bytes as u64),
+                width: media.width,
+                height: media.height,
+                available: match &source {
+                    Source::Blob(b) => blob_here(b),
+                    _ => true,
+                },
+                source,
+                blob,
+                poster: None,
+                duration_ms: None,
+            }
+        }
+        None if let Some(r) = blobs.iter().find(|b| b.kind != "text") => Item {
             id: id(session, call_id, "0"),
-            kind: kind_of_mime(&media.mime),
-            mime: media.mime.clone(),
-            name: named
-                .as_deref()
-                .map(file_name)
-                .unwrap_or_else(|| unnamed_of(&media.mime)),
-            bytes: Some(media.bytes as u64),
-            width: media.width,
-            height: media.height,
-            source: Source::Inline(media.data_ref.clone()),
+            kind: kind_of_mime(&r.mime),
+            mime: r.mime.clone(),
+            name: r
+                .name
+                .clone()
+                .or_else(|| named.as_deref().map(file_name))
+                .unwrap_or_else(|| unnamed_of(&r.mime)),
+            bytes: Some(r.bytes),
+            width: r.width,
+            height: r.height,
+            source: Source::Blob(r.id.clone()),
+            blob: Some(r.id.clone()),
+            poster: r.poster.clone(),
+            duration_ms: r.duration_ms,
+            available: blob_here(&r.id),
         },
         None => {
             // A name this table does not know is not media, and the fence says nothing about it:
@@ -143,15 +203,20 @@ pub fn items(
             let Some((kind, mime)) = kind_of_name(&path) else {
                 return Vec::new();
             };
+            let bytes = size_of(&path, workspace);
             Item {
                 id: id(session, call_id, "0"),
                 kind,
                 mime: mime.to_string(),
                 name: file_name(&path),
-                bytes: size_of(&path, workspace),
+                bytes,
                 width: None,
                 height: None,
                 source: Source::Path(path),
+                blob: None,
+                poster: None,
+                duration_ms: None,
+                available: bytes.is_some(),
             }
         }
     };
@@ -175,6 +240,7 @@ pub fn find(snap: &Snapshot, session: &str, media_id: &str, workspace: &Path) ->
                 call_id,
                 outcome,
                 media,
+                blobs,
                 ..
             } => {
                 // A call that did not run made nothing, whatever its arguments pointed at.
@@ -185,9 +251,10 @@ pub fn find(snap: &Snapshot, session: &str, media_id: &str, workspace: &Path) ->
                     .get(call_id.as_str())
                     .map(String::as_str)
                     .unwrap_or_default();
-                if let Some(item) = items(session, call_id, args, workspace, media.as_ref())
-                    .into_iter()
-                    .find(|item| item.id == media_id)
+                if let Some(item) =
+                    items_with(session, call_id, args, workspace, media.as_ref(), blobs)
+                        .into_iter()
+                        .find(|item| item.id == media_id)
                 {
                     return Some(item);
                 }
@@ -260,6 +327,16 @@ impl NoBytes {
 /// against the session's workspace, and one that resolves outside it is refused rather than read.
 pub fn read(item: &Item, workspace: &Path) -> Result<Vec<u8>, NoBytes> {
     match &item.source {
+        // The route answers a blob from the store before it gets here; this is the whole-read
+        // fallback for a caller that wants bytes.
+        Source::Blob(id) => {
+            let path = letibot_transcript::blob::path_of(id).ok_or(NoBytes::Gone)?;
+            let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            if len > MAX_MEDIA_BYTES {
+                return Err(NoBytes::TooLarge(len));
+            }
+            std::fs::read(&path).map_err(|e| NoBytes::Unreadable(format!("reading blob {id}: {e}")))
+        }
         Source::Inline(data_ref) => {
             let bytes = letibot_transcript::media::decode_base64(payload_of(data_ref));
             if bytes.len() as u64 > MAX_MEDIA_BYTES {
@@ -400,6 +477,11 @@ fn file_name(path: &str) -> String {
 fn unnamed_of(mime: &str) -> String {
     let ext = mime.rsplit('/').next().unwrap_or("bin");
     format!("media.{ext}")
+}
+
+/// Whether this box's store holds a blob now.
+fn blob_here(id: &str) -> bool {
+    letibot_transcript::blob::path_of(id).is_some()
 }
 
 /// How big the file is, when this process can see it. `None` says the fence does not know, which
@@ -560,6 +642,10 @@ mod tests {
             width: None,
             height: None,
             source: Source::Path("cube.stl".into()),
+            blob: None,
+            poster: None,
+            duration_ms: None,
+            available: true,
         };
         assert_eq!(read(&inside, &root).expect("read"), b"solid");
 
@@ -602,6 +688,10 @@ mod tests {
             width: None,
             height: None,
             source: Source::Path("big.stl".into()),
+            blob: None,
+            poster: None,
+            duration_ms: None,
+            available: true,
         };
         let err = read(&item, &root).expect_err("over the cap");
         assert_eq!(err.status(), (413, "too_large"));

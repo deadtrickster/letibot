@@ -402,6 +402,16 @@ pub struct MediaItem {
     pub width: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<u32>,
+    /// The blob id the bytes are: a client fetches `…/blobs/{id}` and caches by it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blob: Option<String>,
+    /// A video's poster frame, its own blob.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poster: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    /// Whether the route can answer the bytes now. Always written; optional for older servers.
+    pub available: bool,
 }
 
 impl Described for MediaItem {
@@ -414,6 +424,10 @@ impl Described for MediaItem {
         opt("bytes", Ty::Int),
         opt("width", Ty::Int),
         opt("height", Ty::Int),
+        opt("blob", Ty::Str),
+        opt("poster", Ty::Str),
+        opt("duration_ms", Ty::Int),
+        opt("available", Ty::Bool),
     ];
 }
 
@@ -648,6 +662,10 @@ pub(crate) mod samples {
             bytes: Some(3),
             width: Some(1),
             height: Some(1),
+            blob: Some("b1".into()),
+            poster: Some("b2".into()),
+            duration_ms: Some(4),
+            available: true,
         };
         let follow = NoticeFollow {
             method: "POST",

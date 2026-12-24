@@ -42,6 +42,15 @@ fn refuse(status: u16, why: impl Into<String>) -> Refusal {
 /// Read one request. The body is read only up to `max_body`; a larger `Content-Length` is a 413
 /// that names both numbers, and nothing past the head is read for it.
 pub fn read_request(stream: &mut TcpStream, max_body: usize) -> Result<Request, Refusal> {
+    read_request_capped(stream, |_, _| max_body)
+}
+
+/// [`read_request`] with the body cap chosen per method and path, once the head is read: one route
+/// may take an upload the rest of the server refuses.
+pub fn read_request_capped(
+    stream: &mut TcpStream,
+    cap: impl Fn(&str, &str) -> usize,
+) -> Result<Request, Refusal> {
     let mut reader = BufReader::new(stream);
     let mut head = Vec::new();
     loop {
@@ -85,6 +94,7 @@ pub fn read_request(stream: &mut TcpStream, max_body: usize) -> Result<Request, 
         headers,
         body: Vec::new(),
     };
+    let max_body = cap(&req.method, &req.path);
     let len = match req.header("content-length") {
         Some(v) => v
             .parse::<usize>()
@@ -112,6 +122,8 @@ pub(crate) fn reason(status: u16) -> &'static str {
         200 => "OK",
         202 => "Accepted",
         204 => "No Content",
+        206 => "Partial Content",
+        304 => "Not Modified",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
@@ -119,8 +131,10 @@ pub(crate) fn reason(status: u16) -> &'static str {
         405 => "Method Not Allowed",
         409 => "Conflict",
         413 => "Payload Too Large",
+        416 => "Range Not Satisfiable",
         431 => "Request Header Fields Too Large",
         502 => "Bad Gateway",
+        503 => "Service Unavailable",
         _ => "Error",
     }
 }

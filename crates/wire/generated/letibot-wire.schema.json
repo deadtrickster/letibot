@@ -382,7 +382,17 @@
     },
     "MediaItem": {
       "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "blob": {
+          "type": "string"
+        },
         "bytes": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "duration_ms": {
           "minimum": 0,
           "type": "integer"
         },
@@ -405,6 +415,9 @@
           "type": "string"
         },
         "name": {
+          "type": "string"
+        },
+        "poster": {
           "type": "string"
         },
         "width": {

@@ -201,7 +201,9 @@ Rules the set pins:
   whose extension is one of the media kinds; a model or a video is never in the row's `media`, so for
   those two the path in the arguments is all the session keeps. `bytes` is absent when it could not be
   measured, and `width`/`height` are a picture's pixels only. A name whose extension is none of them
-  makes no fence at all, and a call that did not end `ok` makes none.
+  makes no fence at all, and a call that did not end `ok` makes none. Additive keys: `blob`, the
+  content id of the bytes when they are in the box's blob store; `poster` and `duration_ms` for a
+  video; `available`, always present, whether the route can answer the bytes now.
 - `GET /v1/sessions/{model}/media/{id}` answers the bytes one media fence names, owner-only like every
   route under `/v1/sessions/`: the file as it is, with the item's own `Content-Type`, `Content-Length`,
   `Cache-Control: no-store` and an `inline` `Content-Disposition` carrying its name - so it is the one
@@ -209,7 +211,20 @@ Rules the set pins:
   and the slot, never a path. A file is read from the session's workspace: one that resolves outside it
   is `403` `outside_workspace` and is not read at all, one that is gone is `404` `no_media`, one over
   **64 MiB** is `413` `too_large` naming both numbers (the cap is the file's size at that moment, not
-  what the fence measured), and an id the session's rows hold no media for is `404` `no_media`.
+  what the fence measured), and an id the session's rows hold no media for is `404` `no_media`. An
+  item whose bytes are a blob is answered as `…/blobs/{blob}` answers it.
+- `GET`/`HEAD /v1/sessions/{model}/blobs/{id}` answers one blob the session's rows name, by its
+  64-hex content id: `Content-Type`, `Content-Length`, `ETag: "<id>"`, `Accept-Ranges: bytes`,
+  `Cache-Control: private, max-age=31536000, immutable`, and `Content-Disposition` when a name is
+  known. One `Range` (`bytes=a-b`, `a-`, `-n`) is `206` with `Content-Range`; any other or past the
+  end is `416` with `Content-Range: bytes */<size>`; a matching `If-None-Match` is `304`. An id no
+  row of this session names is `404` `no_media`; a blob the store deleted is `404` `blob_gone`; one
+  still on another host is `503` `blob_on_host` naming the host. Both this route and `…/media/{id}`
+  need `media:read`: a token line ending `scope=a,b` without it is `403` `insufficient_scope`, and a
+  line with no `scope=` keeps every scope.
+- `POST /v1/sessions/{model}/blobs` puts the raw body (up to 64 MiB, optional `X-Filename`) in the
+  box's store and answers `201` `{"id","mime","bytes","kind"}`, the mime sniffed from the bytes. The
+  blob is readable through the route above once a row of the session names it.
 - A session's own two settings are owner-only too (R697). `GET /v1/sessions/{model}/models` lists
   the picker as the rows this box can take, always with exactly one `"current": true`; `window` is
   the catalogue's count or `null`. `POST …/model` answers `{"current":…, "applies":…}`, where
@@ -318,6 +333,9 @@ Rules the set pins:
 | `completion-tool-media-file.sse` | a turn that wrote a `.stl` and a `.mp4`: two media fences, each after its own call's tool fence and in call order, with `kind` `model` and `video` from the names and no `width` to claim. |
 | `media-403-outside.json` | `GET /v1/sessions/{model}/media/{id}` for a file the call named OUTSIDE its workspace: `403` `outside_workspace`, and the refusal does not echo the path. |
 | `media-404-no-media.json` | the same route with an id the session's rows hold no media for: `404` `no_media`. |
+| `blobs-404-not-named.json` | `GET /v1/sessions/{model}/blobs/{id}` for an id no row of the session names: `404` `no_media`. |
+| `blobs-403-insufficient-scope.json` | the same route with an owner token whose line is `scope=sessions:read`: `403` `insufficient_scope`. |
+| `blobs-upload-201.json` | `POST /v1/sessions/{model}/blobs` with a small PNG: `201` and its id, mime, size and kind. |
 | `media-413-too-large.json` | the same route for a file that grew past 64 MiB: `413` `too_large`, naming the size and the cap. |
 | `model-400.json` | `POST /v1/sessions/{model}/model` with `{"llm":"nope/not-a-model","when":"now"}`: the daemon's no to the door, relayed. |
 | `model-200.json` | the same route with a door the box holds a key for, on an idle session: the model moved, and `applies` is `now`. |

@@ -158,6 +158,28 @@ pub fn json(stream: &mut TcpStream, status: u16, origin: Option<&str>, body: &se
     json_with(stream, status, origin, "", body);
 }
 
+/// The `Content-Disposition` line for a name a row or an upload gave, quotes and controls dropped.
+pub fn disposition(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .filter(|c| *c != '"' && *c != '\\' && !c.is_control())
+        .take(128)
+        .collect();
+    format!("Content-Disposition: inline; filename=\"{clean}\"\r\n")
+}
+
+/// A response head with the stamps, for a body the caller streams after it. `lines` are the
+/// caller's header lines, each `\r\n`-terminated.
+pub fn head(stream: &mut TcpStream, status: u16, lines: &str) -> std::io::Result<()> {
+    write!(
+        stream,
+        "HTTP/1.1 {status} {}\r\n{}{}{lines}Connection: close\r\n\r\n",
+        crate::browser::http::reason(status),
+        stamps(),
+        crate::browser::http::cors(None),
+    )
+}
+
 /// One whole file, with the type its row gave it and the same `inline` disposition
 /// `browser::http::file` gives it. The bytes go out as they are: a PNG is not UTF-8.
 pub fn file(
@@ -167,14 +189,7 @@ pub fn file(
     name: Option<&str>,
     body: &[u8],
 ) {
-    let disposition = name.map(|name| {
-        let clean: String = name
-            .chars()
-            .filter(|c| *c != '"' && *c != '\\' && !c.is_control())
-            .take(128)
-            .collect();
-        format!("Content-Disposition: inline; filename=\"{clean}\"\r\n")
-    });
+    let disposition = name.map(disposition);
     let _ = write!(
         stream,
         "HTTP/1.1 {status} {}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{}{}{}Cache-Control: no-store\r\nConnection: close\r\n\r\n",
