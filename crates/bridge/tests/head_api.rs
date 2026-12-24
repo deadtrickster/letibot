@@ -11843,6 +11843,117 @@ fn a_stopped_sessions_board_is_answered_where_it_is_stored_unless_it_is_held() {
     assert_eq!(v["error"]["code"], "no_daemon", "{v}");
 }
 
+/// The seat's DM thread and the `dm` room are one history: a line said through either route is
+/// read by both with the same `seq`, and the thread is that room filtered to the seat's own names -
+/// another seat's line is the other thread's and stays out of this one.
+#[test]
+fn a_seats_dm_thread_and_the_dm_room_read_one_history() {
+    let _env = lock_env();
+    let world = World::start("onedm", vec![Script::Text("unused".into())]);
+    let room = Coordinator::start("onedm");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    const SEAT: &str = "lab2x1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab";
+    let client = seated(
+        &room.socket(),
+        "cc",
+        letibot_room::Seat::External,
+        SEAT,
+        "cc-seat",
+    );
+    let other = seated(
+        &room.socket(),
+        "other",
+        letibot_room::Seat::External,
+        "lab2x1/cc-other",
+        "other-seat",
+    );
+    let (status, v) = json_call(
+        addr,
+        "POST",
+        &format!("/v1/seats/{SEAT}/messages"),
+        Some(TOKEN_A),
+        Some(r#"{"text":"via the seats route"}"#),
+    );
+    assert_eq!(status, 201, "{v}");
+    let via_seats = v["seq"].as_u64().expect("the seq");
+    let (status, v) = json_call(
+        addr,
+        "POST",
+        "/v1/rooms/dm/messages",
+        Some(TOKEN_A),
+        Some(r#"{"text":"via the rooms route","to":"cc@lab2x1"}"#),
+    );
+    assert_eq!(status, 201, "{v}");
+    let via_rooms = v["seq"].as_u64().expect("the seq");
+    for (who, id, text) in [
+        (&client, "seat-dm-1", "the seat's reply"),
+        (&other, "other-dm-1", "another seat's line"),
+    ] {
+        let sent = who
+            .request(&letibot_room::Request::Dm {
+                id: id.into(),
+                to: "operator".into(),
+                text: text.into(),
+                thread: None,
+                attachments: Vec::new(),
+            })
+            .expect("a dm to the operator");
+        assert!(
+            matches!(sent, letibot_room::Response::Said { .. }),
+            "{sent:?}"
+        );
+    }
+    let (_, whole) = json_call(
+        addr,
+        "GET",
+        "/v1/rooms/dm/messages?since=0",
+        Some(TOKEN_A),
+        None,
+    );
+    let (_, thread) = json_call(
+        addr,
+        "GET",
+        &format!("/v1/seats/{SEAT}/messages?since=0"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(thread["last_seq"], whole["last_seq"], "{thread} vs {whole}");
+    let lines = thread["messages"].as_array().expect("the thread");
+    assert_eq!(
+        lines.len(),
+        3,
+        "two of the operator's and the seat's own: {thread}"
+    );
+    for line in lines {
+        assert!(
+            whole["messages"].as_array().unwrap().contains(line),
+            "every line of the thread is the room's, byte for byte: {line} vs {whole}"
+        );
+    }
+    let room_lines = whole["messages"].as_array().expect("the room");
+    assert_eq!(
+        room_lines.len(),
+        4,
+        "the other seat's line is in the room too: {whole}"
+    );
+    assert!(
+        room_lines
+            .iter()
+            .any(|m| m["seq"] == via_seats && m["text"] == "via the seats route"),
+        "{whole}"
+    );
+    assert!(
+        room_lines
+            .iter()
+            .any(|m| m["seq"] == via_rooms && m["text"] == "via the rooms route"),
+        "{whole}"
+    );
+    assert!(
+        lines.iter().all(|m| m["text"] != "another seat's line"),
+        "another seat's thread is not this one's: {thread}"
+    );
+}
+
 /// The data of every whole `name` event in an events stream's text so far.
 fn named_events(body: &str, name: &str) -> Vec<Value> {
     let whole = match body.rfind('\n') {

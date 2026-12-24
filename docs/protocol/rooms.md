@@ -67,6 +67,15 @@ the host half of `seat_id`, empty when the seat has none.
 IS. A dm is a post to `dm` with `to`: `POST /v1/rooms/dm/messages {"text","to":"<seat>"}`. The
 seat reads it in its own `dm`, and `GET /v1/rooms/dm/messages` reads it back with `to` set.
 
+The seat routes' thread (`GET /v1/seats/{id}/messages`, `head_api/seats.rs`) is **the same room**:
+it is `Rooms::read("dm", …)` on the same coordinator connection, with the rows filtered to the
+lines between `operator` and the seat's own names (`in_thread`). A line said through either POST is
+read by both GETs with the same `seq`, and the room has every seat's lines where the thread has
+one seat's (`a_seats_dm_thread_and_the_dm_room_read_one_history`). The one way the two can differ:
+a line addressed to a name the seat no longer answers to - a Claude Code bridge mints its handle
+at connect - is in the room and not in the thread, because the filter knows only the seat's current
+names.
+
 A message row is the facts a line is drawn from (`message_row`):
 
 ```json
