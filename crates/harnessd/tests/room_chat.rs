@@ -84,17 +84,20 @@ fn sessions_the_operator_and_the_daemons_facts_share_the_rooms() {
         wake::take("s-chat-a1").is_empty(),
         "an author is not woken by itself"
     );
+    // The dm's own ring is spent: what is asserted below is the bell the announcement did not ring.
+    rung.lock().unwrap().clear();
 
-    // A session's announcement in the host room wakes the sessions of EVERY project: it addresses
-    // the room and not a reader, so a session of another project is owed the wake, and that is the
-    // whole of the kind (R460). It used to wake nobody - the room stored no trace that the line had
-    // been an announcement at all, so it read as host chatter between others and left no row.
+    // A session's announcement in the host room reaches the sessions of EVERY project - it
+    // addresses the room and not a reader, so a session of another project is owed the line - and
+    // starts a turn in none of them: it asks nothing of its reader, so it is held for each
+    // session's next turn and rings no bell. It used to wake every idle session in the host room,
+    // for a line that asked them nothing (R460 made it reach them; the wake was the noise).
     a1.call(
         "say",
         &json!({"room": "host", "text": "the box restarts at six", "kind": "announce"}),
     )
     .unwrap();
-    let woken = wait_for("b1 woken by the announcement", || {
+    let woken = wait_for("b1 told of the announcement", || {
         let got = wake::take("s-chat-b1");
         got.iter()
             .any(|l| l.contains("the box restarts at six"))
@@ -102,11 +105,16 @@ fn sessions_the_operator_and_the_daemons_facts_share_the_rooms() {
     });
     assert!(
         woken.iter().any(|l| l.contains(", announce")),
-        "the wake does not say the line was an announcement: {woken:?}"
+        "the line does not say it was an announcement: {woken:?}"
     );
     assert!(
-        !woken.iter().any(|l| l.contains("passing by")),
-        "an announcement is for the whole room, so nobody passed by it: {woken:?}"
+        woken.iter().any(|l| l.contains(", passing by")),
+        "an announcement asks nothing of its reader, so it is a note: {woken:?}"
+    );
+    assert!(
+        !rung.lock().unwrap().iter().any(|s| s == "s-chat-b1"),
+        "an announcement rang an idle session's bell: {:?}",
+        rung.lock().unwrap()
     );
 
     // The operator's unaddressed word in the host room wakes both.

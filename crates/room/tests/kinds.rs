@@ -283,9 +283,13 @@ fn an_fyi_wakes_only_the_reader_it_names_and_a_blocker_wakes_its_room_and_its_ta
 
     let fyi = said(a.say("f", SayKind::Fyi, "the port moved to 5433", None));
     // An `fyi` reaches its room and never rings: its reason for being read is `passing by`.
-    assert!(fyi.wakes("s-b", false, |r| r == chat::project_room(A)));
+    assert!(fyi.reaches("s-b", false, |r| r == chat::project_room(A)));
     assert!(
-        !fyi.wakes("s-b", false, |_| false),
+        !fyi.wakes("s-b", false, |r| r == chat::project_room(A)),
+        "an fyi started a turn in the room it was said in"
+    );
+    assert!(
+        !fyi.reaches("s-b", false, |_| false),
         "an fyi reached a session of another room"
     );
     assert_eq!(fyi.reach(false), chat::Reach::Passing);
@@ -326,8 +330,8 @@ fn an_fyi_wakes_only_the_reader_it_names_and_a_blocker_wakes_its_room_and_its_ta
     );
     assert_eq!(blocker.reach(false), chat::Reach::Addressed);
     assert!(
-        !blocker.wakes("s-b", false, |_| false),
-        "a blocker woke a session in another room"
+        !blocker.reaches("s-b", false, |_| false),
+        "a blocker reached a session in another room"
     );
 
     // A dm is addressed to one person, so even an fyi wakes that person and nobody else.
@@ -347,9 +351,12 @@ fn an_fyi_wakes_only_the_reader_it_names_and_a_blocker_wakes_its_room_and_its_ta
 }
 
 /// An `announce` names the ROOM and not a reader, so the room keeps that fact and every seat it may
-/// show the line to is owed the wake - a session whose own room is elsewhere included. Before this
-/// an announcement was stored as an ordinary post with no kind ref at all, so every reader downstream
-/// saw host chatter between others and dropped it.
+/// show the line to is owed it - a session whose own room is elsewhere included. It asks nothing of
+/// its reader, so it is a NOTE there: a seat it does not name holds the line for its next turn and
+/// is not woken - an announcement that started a turn in every idle session of the host room was a
+/// cold prefill per session for a line none of them had to answer. Before this an announcement was
+/// stored as an ordinary post with no kind ref at all, so every reader downstream saw host chatter
+/// between others and dropped it.
 #[test]
 fn an_announcement_is_read_back_and_reaches_every_seat_of_the_room() {
     let dir = Scratch::new();
@@ -374,24 +381,44 @@ fn an_announcement_is_read_back_and_reaches_every_seat_of_the_room() {
         announce.line()
     );
     assert!(
-        announce.wakes("s-b", false, |_| false),
-        "an announcement woke nobody who was not already sitting in the room it was said in"
+        announce.reaches("s-b", false, |_| false),
+        "an announcement did not reach a seat that was not already sitting in the room it was said \
+         in"
+    );
+    assert!(
+        !announce.wakes("s-b", false, |_| false),
+        "an announcement woke a seat it did not name"
     );
     assert_eq!(
         announce.reach(false),
-        chat::Reach::Addressed,
-        "an announcement is for everybody it reached, so it is never passing by"
+        chat::Reach::Passing,
+        "an announcement asks nothing of its reader, so it is a note to it"
     );
     assert!(
-        !announce.delivered(false, 600).contains("passing by"),
+        announce
+            .delivered(false, 600)
+            .contains(", announce, passing by"),
         "{}",
         announce.delivered(false, 600)
     );
+    // A seat the announcement NAMES is addressed by it, and is woken.
+    let named = said(a.call(Request::Say {
+        id: "an2".into(),
+        room: HOST_ROOM.into(),
+        text: "@s-b the box restarts at six".into(),
+        to: None,
+        thread: None,
+        refs: Vec::new(),
+        attachments: Vec::new(),
+        kind: SayKind::Announce,
+    }));
+    assert_eq!(named.reach(true), chat::Reach::Addressed);
+    assert!(named.wakes("s-b", true, |_| false));
     // And the author is still not woken by its own line.
     let author = announce.author.clone();
     assert!(
-        !announce.wakes(&author, false, |_| false),
-        "a seat is woken by its own announcement"
+        !announce.reaches(&author, false, |_| false),
+        "a seat is reached by its own announcement"
     );
 }
 

@@ -1089,6 +1089,7 @@ fn a_room_line_put_back_rings_the_session_that_owes_it() {
             arrived: SystemTime::now(),
             passing: false,
             held: false,
+            no_turn: false,
         })],
         ack: 7,
         cheap: false,
@@ -1278,6 +1279,7 @@ fn three_held_passing_lines_are_one_digest_turn_after_the_quiet_window() {
             Reach::Passing,
             said.into(),
             true,
+            false,
         );
     }
     // The same message queued twice - the live push and a reconnect's replay - is one line, and
@@ -1289,6 +1291,7 @@ fn three_held_passing_lines_are_one_digest_turn_after_the_quiet_window() {
         Reach::Passing,
         "#2 a peer speaks".into(),
         true,
+        false,
     );
     crate::room::wake::push_chat_in(
         "s-r203-digest",
@@ -1297,6 +1300,7 @@ fn three_held_passing_lines_are_one_digest_turn_after_the_quiet_window() {
         Reach::Passing,
         "#3 the host says so".into(),
         true,
+        false,
     );
     assert_eq!(
         crate::room::wake::waiting("s-r203-digest"),
@@ -1367,6 +1371,85 @@ fn three_held_passing_lines_are_one_digest_turn_after_the_quiet_window() {
     d.read(&now);
     assert_eq!(crate::room::wake::waiting("s-r203-digest"), 0, "one take");
     let _ = crate::room::wake::hold("s-r203-digest");
+}
+
+/// A note by its kind - an `fyi`, an `announce` - is never a turn of its own: it is not on the quiet
+/// window's clock, so an idle session is not woken for it however long it waits. The next turn owed
+/// for another reason says it under the one `[meanwhile]` heading, in arrival order.
+#[test]
+fn an_announcement_waits_for_the_next_turn_and_never_rings_the_digest() {
+    use letibot_room::chat::Reach;
+    use letibot_sessionlog::registry::{Registry, SessionWiring, Work, WorkOrIdle};
+
+    let dir = Scratch::new("announce-waits");
+    let registry = Registry::new();
+    let hub = registry
+        .create("s-announce-waits", "", SessionWiring::default())
+        .expect("the session is in the registry");
+    // The create rang an Open; what this test reads is the ring the digest does not make.
+    assert!(matches!(registry.next_work(), Some(Work::Open(_))));
+    let w = JobWatchers::watching_tasks(&hub, Some(Arc::clone(registry.bell())));
+    let d = room_deliveries(&w, &dir, Duration::from_secs(600), "s-announce-waits");
+    let _ = crate::room::wake::hold("s-announce-waits");
+
+    let quiet = Duration::from_millis(120);
+    crate::room::wake::push_chat_in(
+        "s-announce-waits",
+        "host",
+        1,
+        Reach::Passing,
+        "#1 [host] from s-peer (session) to all, announce, passing by\n> the box restarts at six"
+            .into(),
+        true,
+        true,
+    );
+    let pushed_at = SystemTime::now();
+    // Past the quiet window a held passing line is due a digest turn of its own. A note by its kind
+    // is not: it asks nothing of its reader and waits for a turn somebody else's line starts.
+    clock_past(pushed_at, quiet);
+    assert!(
+        !crate::room::wake::due_digest("s-announce-waits", quiet, SystemTime::now()),
+        "an announcement was due a digest turn of its own"
+    );
+    assert!(
+        matches!(
+            registry.next_work_until(Some(std::time::Instant::now())),
+            WorkOrIdle::Idle
+        ),
+        "an announcement rang the idle digest"
+    );
+
+    // The next real turn: a dm to the session. The announcement is said with it under the one
+    // `[meanwhile]` heading, and it arrived first, so it is said first.
+    crate::room::wake::push_chat_in(
+        "s-announce-waits",
+        "dm",
+        2,
+        Reach::Dm,
+        "#2 [dm] from s-peer (session) to dm\n> who has the disk?".into(),
+        false,
+        false,
+    );
+    let now = d.at_turn_start_unread();
+    let text = now.text();
+    assert!(
+        text.starts_with("[meanwhile] 1 room message while you were idle:"),
+        "{text}"
+    );
+    let note = text
+        .find("the box restarts at six")
+        .unwrap_or_else(|| panic!("the announcement was not said at the next turn: {text}"));
+    let dm = text
+        .find("who has the disk?")
+        .unwrap_or_else(|| panic!("the dm that rang was not said: {text}"));
+    assert!(note < dm, "not in arrival order: {text}");
+    assert!(!now.cheap, "a dm with the note made a cheap turn");
+    d.read(&now);
+    assert_eq!(
+        crate::room::wake::waiting("s-announce-waits"),
+        0,
+        "one take"
+    );
 }
 
 /// A session with a store of its own, opened the way a daemon's child is: a `Hub` the registry

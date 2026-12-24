@@ -76,6 +76,9 @@ pub struct RoomLine {
     /// and it is said as one digest. A line that rang a bell is not held: a turn is already coming
     /// for it.
     pub held: bool,
+    /// A note by its kind (`fyi`, `announce`) that asks nothing of its reader: it never starts a
+    /// turn of its own, not even the quiet-window digest, and rides the session's next turn.
+    pub no_turn: bool,
 }
 
 impl RoomLine {

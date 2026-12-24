@@ -1,9 +1,8 @@
-//! What a `say`'s kind does to the wake path: an `fyi` is a note to the room it sits in and an
-//! ADDRESS to the reader it names, a `blocker` rings the room it was said in and arrives as a full
-//! turn, an `announce` is for every seat of the room and not for a reader it can name, and an
-//! ordinary line keeps waking as before. The `announce` case is the reported one: a session whose
-//! own room is elsewhere was woken by no host-room announcement at all, and was left with no
-//! transcript row for it.
+//! What a `say`'s kind does to the wake path: an `fyi` and an `announce` are notes to the room they
+//! are said in and an ADDRESS to the reader they name, a `blocker` rings the room it was said in and
+//! arrives as a full turn, and an ordinary line keeps waking as before. The `announce` case is the
+//! reported one: a session whose own room is elsewhere met a host-room announcement with a turn of
+//! its own, for a line that asked it nothing.
 
 use super::*;
 
@@ -177,9 +176,9 @@ fn an_fyi_rings_only_the_reader_it_names_and_a_blocker_is_a_full_turn() {
     server.stop();
 }
 
-/// An `announce` is for every seat of the room, not for a reader it can name: a session whose own
-/// room is elsewhere is owed the wake, and what it wakes is a full turn rather than something a
-/// cheap turn passes over - the way a steer is taken at the next boundary.
+/// An `announce` reaches every seat of the room and starts a turn in nobody it did not name: a
+/// session whose own room is elsewhere holds the line for its next turn, and rings no bell. The
+/// line it holds says what it was - an announcement, and passing by - so a model stays quiet on it.
 #[test]
 fn an_announcement_is_not_host_chatter_between_others() {
     let scratch = Scratch::new("announce");
@@ -210,32 +209,34 @@ fn an_announcement_is_not_host_chatter_between_others() {
         a_note_is_waiting(me_id),
         "the announcement never reached `{me_id}`'s queue: read as ordinary host chatter between others"
     );
+    assert!(
+        !rung.lock().unwrap().iter().any(|s| s == me_id),
+        "an announcement rang the bell, which is a turn for every idle session it reached: {:?}",
+        rung.lock().unwrap()
+    );
     let taken = wake::take_wake(me_id);
     let noted = taken.text();
     let line = noted
         .iter()
         .find(|line| line.contains("the box restarts at six"))
         .unwrap_or_else(|| panic!("the announcement was not noted: {taken:?}"));
+    assert!(line.contains(", announce"), "{line}");
     assert!(
-        !line.contains("passing by"),
-        "an announcement is not something a session passed by: {line}"
+        line.contains(", passing by"),
+        "an announcement asks nothing of its reader, so it is a note like any other: {line}"
     );
     assert!(
-        !taken.cheap,
-        "an announcement woke a cheap turn, which is the one take a session mid-turn passes over: {taken:?}"
-    );
-    assert!(
-        rung.lock().unwrap().iter().any(|s| s == me_id),
-        "an announcement did not ring the bell: {:?}",
-        rung.lock().unwrap()
+        taken.cheap,
+        "an announcement made the wake a full turn, which is what spent a session's context on \
+         nothing: {taken:?}"
     );
     the_ack_landed(&server, me_id);
-    // And a session that was mid-turn does not lose it to the cheap take: the wake it rang runs a
-    // full turn after instead.
+    // It is a passing-by note, so a cheap turn already running may say it at its next poll: it is
+    // not addressed to the session and asks nothing of it.
     wake::put_back(me_id, taken.lines);
     assert!(
-        wake::take_if_cheap(me_id).is_empty(),
-        "a cheap turn took an announcement, which is the one line it must pass over"
+        !wake::take_if_cheap(me_id).is_empty(),
+        "a cheap turn passed over a note that asked nothing"
     );
     server.stop();
 }

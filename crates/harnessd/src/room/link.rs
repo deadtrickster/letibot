@@ -373,11 +373,17 @@ impl SessionRoom {
                 let wakes = m.kind != letibot_room::Seat::System || names;
                 // A peer's passing line rings only a seat whose work it touches (an owned scope, an
                 // edited file, its branch), or a seat with nothing to judge by; the rest take it as a
-                // note. An `fyi` rings exactly whom it NAMES. A `blocker` always rings.
-                if plain && wakes && m.wakes(&me, names, &sits_in) {
+                // note. An `fyi` and an `announce` ask nothing of their reader: they ring exactly whom
+                // they NAME and ride everyone else's next turn as a `[meanwhile]` note. A `blocker`
+                // always rings.
+                if plain && wakes && m.reaches(&me, names, &sits_in) {
+                    let kind = m.say_kind();
                     let reach = wake::reach(m, names);
-                    let fyi = m.say_kind() == letibot_room::SayKind::Fyi;
-                    let ring = match fyi {
+                    let note = matches!(
+                        kind,
+                        letibot_room::SayKind::Fyi | letibot_room::SayKind::Announce
+                    );
+                    let ring = match note {
                         true => reach != letibot_room::chat::Reach::Passing,
                         false => {
                             reach != letibot_room::chat::Reach::Passing
@@ -397,6 +403,7 @@ impl SessionRoom {
                         reach,
                         wake::chat_sentence(m, names),
                         !ring,
+                        note,
                     );
                     // A line nothing rang for waits for a turn that may never come, so the pen's
                     // own bound rings once it holds HELD_ROOM_MAX of them: the whole batch is then

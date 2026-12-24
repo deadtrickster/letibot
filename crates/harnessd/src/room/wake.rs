@@ -77,7 +77,8 @@ pub fn push(session: &str, line: String) {
 
 /// A chat message's line, remembered by its room and `seq` so the turn that carries it can tell the
 /// room - and so the same message queued twice is one line. Only a `Passing` line leaves the wake
-/// cheap; `held` says nothing rang for it, which is what the idle digest is made of.
+/// cheap; `held` says nothing rang for it, which is what the idle digest is made of. `no_turn` is a
+/// note by its kind (`fyi`, `announce`): it never rings, not even the quiet-window digest.
 pub fn push_chat_in(
     session: &str,
     room: &str,
@@ -85,10 +86,15 @@ pub fn push_chat_in(
     reach: letibot_room::chat::Reach,
     line: String,
     held: bool,
+    no_turn: bool,
 ) {
     let passing = reach == letibot_room::chat::Reach::Passing;
     let mut q = queues().lock().unwrap_or_else(|e| e.into_inner());
-    enqueue(&mut q, session, note_room(&line, room, seq, passing, held));
+    enqueue(
+        &mut q,
+        session,
+        note_room(&line, room, seq, passing, held, no_turn),
+    );
     if let Some(entry) = q.map.get_mut(session) {
         entry.chat_seq = entry.chat_seq.max(seq);
         entry.full |= !passing;
@@ -98,14 +104,21 @@ pub fn push_chat_in(
 /// [`push_chat_in`] for a caller that knows neither the room nor whether anything rang: a test, and
 /// a door that queues a line it is about to ring for.
 pub fn push_chat(session: &str, seq: u64, reach: letibot_room::chat::Reach, line: String) {
-    push_chat_in(session, "", seq, reach, line, false)
+    push_chat_in(session, "", seq, reach, line, false, false)
 }
 
 fn note(line: &str, seq: u64, passing: bool) -> RoomLine {
-    note_room(line, "", seq, passing, false)
+    note_room(line, "", seq, passing, false, false)
 }
 
-fn note_room(line: &str, room: &str, seq: u64, passing: bool, held: bool) -> RoomLine {
+fn note_room(
+    line: &str,
+    room: &str,
+    seq: u64,
+    passing: bool,
+    held: bool,
+    no_turn: bool,
+) -> RoomLine {
     RoomLine {
         seq,
         stands_for: Vec::new(),
@@ -114,6 +127,7 @@ fn note_room(line: &str, room: &str, seq: u64, passing: bool, held: bool) -> Roo
         arrived: SystemTime::now(),
         passing,
         held,
+        no_turn,
     }
 }
 
@@ -200,12 +214,15 @@ fn digest(entry: &Queue) -> Option<RoomLine> {
         arrived: first,
         passing: true,
         held: true,
+        no_turn: false,
     })
 }
 
 /// Has this session held room lines for a whole quiet window? The idle digest's clock: `true` says
 /// ring it now, and records the ring so one window rings once however often the pass runs. A line
-/// nothing rang for would otherwise wait for a turn that may never come.
+/// nothing rang for would otherwise wait for a turn that may never come. A note by its kind
+/// (`no_turn`: an `fyi`, an `announce`) is not on this clock: it asks nothing of its reader and is
+/// said at that session's next turn, never as a turn of its own.
 pub fn due_digest(session: &str, quiet: Duration, now: SystemTime) -> bool {
     let mut q = queues().lock().unwrap_or_else(|e| e.into_inner());
     let Some(entry) = q.map.get_mut(session) else {
@@ -214,6 +231,7 @@ pub fn due_digest(session: &str, quiet: Duration, now: SystemTime) -> bool {
     let Some(oldest) = entry
         .lines
         .iter()
+        .filter(|l| !l.no_turn)
         .map(|l| l.arrived)
         .chain(entry.folded.first)
         .min()
@@ -870,32 +888,64 @@ mod tests {
     fn the_same_message_queued_twice_is_one_line() {
         use letibot_room::chat::Reach;
         let s = "s-room-twice";
-        push_chat_in(s, "host", 1326, Reach::Passing, "#1326 a".into(), true);
-        push_chat_in(s, "host", 1326, Reach::Passing, "#1326 a".into(), true);
+        push_chat_in(
+            s,
+            "host",
+            1326,
+            Reach::Passing,
+            "#1326 a".into(),
+            true,
+            false,
+        );
+        push_chat_in(
+            s,
+            "host",
+            1326,
+            Reach::Passing,
+            "#1326 a".into(),
+            true,
+            false,
+        );
         assert_eq!(waiting(s), 1, "the second copy of a message is not a line");
         assert_eq!(hold(s).lines.len(), 1);
         // A hand-back of a line the pen already holds is dropped too.
-        push_chat_in(s, "host", 1327, Reach::Passing, "#1327 b".into(), true);
+        push_chat_in(
+            s,
+            "host",
+            1327,
+            Reach::Passing,
+            "#1327 b".into(),
+            true,
+            false,
+        );
         let taken = hold(s);
         put_back(s, taken.lines.clone());
         put_back(s, taken.lines.clone());
         assert_eq!(waiting(s), 1, "a put-back of a put-back is one line");
         // Two rooms, one seq: two messages (plus the hand-back still in the pen).
-        push_chat_in(s, "host", 7, Reach::Passing, "a".into(), true);
-        push_chat_in(s, "dm", 7, Reach::Passing, "b".into(), true);
+        push_chat_in(s, "host", 7, Reach::Passing, "a".into(), true, false);
+        push_chat_in(s, "dm", 7, Reach::Passing, "b".into(), true, false);
         assert_eq!(waiting(s), 3, "the same seq in two rooms is two messages");
         discard(s);
     }
 
     /// The idle digest's clock: nothing before the window is out, once when it is, and never twice
-    /// inside one window however often the daemon's pass asks.
+    /// inside one window however often the daemon's pass asks. A note by its kind - an `fyi`, an
+    /// `announce` - is not on it at all: it asks nothing of its reader and waits for a real turn.
     #[test]
     fn the_digest_clock_is_a_quiet_window_and_rings_once() {
         use letibot_room::chat::Reach;
         let s = "s-room-digest-clock";
         let quiet = Duration::from_millis(80);
         assert!(!due_digest(s, quiet, SystemTime::now()), "nothing held");
-        push_chat_in(s, "host", 1, Reach::Passing, "#1 a".into(), true);
+        push_chat_in(s, "host", 2, Reach::Passing, "#2 a note".into(), true, true);
+        std::thread::sleep(quiet + Duration::from_millis(30));
+        assert!(
+            !due_digest(s, quiet, SystemTime::now()),
+            "a kind that asks nothing rang a turn of its own"
+        );
+        discard(s);
+        push_chat_in(s, "host", 1, Reach::Passing, "#1 a".into(), true, false);
         assert!(
             !due_digest(s, quiet, SystemTime::now()),
             "a line held for no time at all is not due"

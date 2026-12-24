@@ -710,9 +710,9 @@ impl Message {
     }
 
     /// Why this message reached a reader, from the room's `names_you`, so a model can stay quiet
-    /// without reasoning about it. An `fyi` is a note to everyone it only passes and an address to
-    /// the reader it NAMES; a `blocker` and an `announce` are never a cheap turn whatever they name -
-    /// an announcement is for the whole room, so nobody it reached passed by.
+    /// without reasoning about it. A `blocker` is never a cheap turn. An `fyi` and an `announce`
+    /// ask nothing of their reader, so they reach it as a note (`Passing`) unless they NAME it: a
+    /// line said for the whole room starts no turn in anyone it did not name.
     pub fn reach(&self, names_you: bool) -> Reach {
         if self.kind == Seat::Operator {
             return Reach::Operator;
@@ -721,8 +721,8 @@ impl Message {
             return Reach::Dm;
         }
         match self.say_kind() {
-            crate::SayKind::Fyi if !names_you => Reach::Passing,
-            crate::SayKind::Blocker | crate::SayKind::Announce => Reach::Addressed,
+            crate::SayKind::Blocker => Reach::Addressed,
+            crate::SayKind::Fyi | crate::SayKind::Announce if !names_you => Reach::Passing,
             _ if names_you => Reach::Addressed,
             _ => Reach::Passing,
         }
@@ -815,14 +815,14 @@ impl Message {
         self.to.as_deref() == Some(who) || names_in_text(&self.text, who)
     }
 
-    /// Does this message reach `who` at all? `named` counts a reply to your own message. The
-    /// operator wakes wherever they speak; a room line wakes that room's own sessions; talk between
-    /// two others wakes nobody else. An `fyi` reaches its room as a note (`Passing`) and whoever
-    /// it names as an address. A `blocker` rings its target and the room, which is blocked on it.
-    /// An `announce` rings EVERY seat the room may show it to, whoever that session's own room is:
-    /// it addresses the room and not a reader, so a session of another project is owed the wake -
-    /// that is the whole of the kind.
-    pub fn wakes(&self, who: &str, named: bool, sits_in: impl Fn(&str) -> bool) -> bool {
+    /// Does this message reach `who` at all - into its pen as a note or as a turn? `named` counts a
+    /// reply to your own message. The operator reaches wherever they speak; a room line reaches
+    /// that room's own sessions; talk between two others reaches nobody else. An `fyi` reaches its
+    /// room as a note (`Passing`) and whoever it names as an address. A `blocker` reaches its
+    /// target and the room, which is blocked on it. An `announce` reaches EVERY seat the room may
+    /// show it to, whoever that session's own room is: it addresses the room and not a reader, so
+    /// a session of another project is owed the note - that is the whole of the kind.
+    pub fn reaches(&self, who: &str, named: bool, sits_in: impl Fn(&str) -> bool) -> bool {
         if self.author == who {
             return false;
         }
@@ -834,7 +834,7 @@ impl Message {
             // The room pushes a line to a seat only if that seat may see it
             // (`Server::visible` -> `may_see`), so every seat this predicate is asked about is one
             // the room already showed the announcement to. `sits_in` is not consulted: a session of
-            // another project is owed this wake too, and it sits in no room but its own.
+            // another project is reached by it too, and it sits in no room but its own.
             crate::SayKind::Announce => return true,
             _ => {}
         }
@@ -844,6 +844,20 @@ impl Message {
                 && self.thread.is_none()
                 && mentions(&self.text).is_empty()
                 && sits_in(&self.room))
+    }
+
+    /// Does this message START A TURN in `who`? A line reaches a seat as a note unless something
+    /// directs it: an `fyi` and an `announce` ask nothing of their readers, so they wake only the
+    /// seat they NAME (a mention, a dm's addressee, a watch's match), and a `blocker` wakes the
+    /// room it was said in and its target. This is the list a `say` reports as `woke`: a seat that
+    /// only holds the line for its next turn was not woken.
+    pub fn wakes(&self, who: &str, named: bool, sits_in: impl Fn(&str) -> bool) -> bool {
+        self.reaches(who, named, sits_in)
+            && (named
+                || !matches!(
+                    self.say_kind(),
+                    crate::SayKind::Fyi | crate::SayKind::Announce
+                ))
     }
 
     /// Does `attention` let this message through to `who`? Their own never pass.
@@ -4150,6 +4164,17 @@ mod tests {
                 Reach::Passing,
                 "#15 [host] from s-peer (external) to @s-b, passing by\n> @s-b status?",
             ),
+            // A kind that asks nothing of its reader is a note to the room, not a turn there.
+            (
+                {
+                    let mut m = msg(HOST_ROOM, Seat::Session, None, "box restarts at six");
+                    m.refs = with_say_ref(crate::SayKind::Announce, &[]).expect("a kind");
+                    m
+                },
+                false,
+                Reach::Passing,
+                "#15 [host] from s-peer (session) to all, announce, passing by\n> box restarts at six",
+            ),
         ];
         for (m, names, reach, want) in cases {
             assert_eq!(m.reach(names), reach, "{want}");
@@ -4504,8 +4529,10 @@ mod tests {
         }
     }
 
-    /// Who a message wakes: the one it names, everyone in a room that is theirs, and nobody at all
-    /// for talk between two others - which is what left the host room a room of strangers.
+    /// Who a message reaches: the one it names, everyone in a room that is theirs, and nobody at
+    /// all for talk between two others - which is what left the host room a room of strangers. And
+    /// what it WAKES: an `announce` and an `fyi` reach the room as a note and wake only whom they
+    /// name, so a line said for the whole room starts no turn in a seat that was not named.
     #[test]
     fn a_wake_is_a_name_a_room_of_ones_own_or_the_operators_words() {
         let a = "project/aaaaaaaaaaaa";
@@ -4521,24 +4548,24 @@ mod tests {
             None,
             "anyone seen the build?",
         );
-        assert!(broadcast.wakes("s-a", false, sits_in), "a room of mine");
+        assert!(broadcast.reaches("s-a", false, sits_in), "a room of mine");
         assert!(
-            !broadcast.wakes("s-b", false, sits_in),
+            !broadcast.reaches("s-b", false, sits_in),
             "my own never wakes me"
         );
 
         let other_room = at(b, "s-b", Seat::Session, None, None, "build talk");
         assert!(
-            !other_room.wakes("s-a", false, sits_in),
+            !other_room.reaches("s-a", false, sits_in),
             "a room I am not in is somebody else's"
         );
         let host = at(HOST_ROOM, "s-b", Seat::Session, None, None, "build talk");
         assert!(
-            !host.wakes("s-a", false, sits_in),
+            !host.reaches("s-a", false, sits_in),
             "host chatter between others"
         );
         assert!(
-            host.wakes("s-a", true, sits_in),
+            host.reaches("s-a", true, sits_in),
             "unless the room says it names me"
         );
 
@@ -4564,6 +4591,35 @@ mod tests {
             operator.wakes("s-a", false, sits_in),
             "the operator's words reach every session"
         );
+
+        // A kind that asks nothing of its reader reaches the room it is said in and wakes nobody
+        // there; the seat it NAMES is addressed by it and is woken.
+        let in_any_room = |_: &str| true;
+        for kind in [crate::SayKind::Fyi, crate::SayKind::Announce] {
+            let mut note = at(
+                HOST_ROOM,
+                "s-b",
+                Seat::Session,
+                None,
+                None,
+                "the box restarts",
+            );
+            note.refs = with_say_ref(kind, &[]).expect("a recorded kind");
+            assert!(
+                note.reaches("s-a", false, in_any_room),
+                "`{kind:?}` reaches every seat the room shows it to"
+            );
+            assert!(
+                !note.wakes("s-a", false, in_any_room),
+                "`{kind:?}` started a turn in a seat it did not name"
+            );
+            assert!(
+                note.wakes("s-a", true, in_any_room),
+                "a named seat is woken"
+            );
+            assert_eq!(note.reach(false), Reach::Passing, "`{kind:?}` is a note");
+            assert_eq!(note.reach(true), Reach::Addressed);
+        }
     }
 
     /// A reply is looked up in any room its reader may see, so a thread told to a session in

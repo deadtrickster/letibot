@@ -56,7 +56,7 @@ rendering keep their shape, and the header says what it is (`, blocker`, `, deci
 | `ask` | an answer from one named principal, held until given | the target, and its own board carries the wait |
 | `blocker` | somebody is stopped until this is answered | the room it was said in, its target, and it flags the operator |
 | `decision` | nothing, but it is what the thread concluded | as `post`; the digest ranks it above the talk |
-| `announce` | one line for the whole room, naming nobody | as `post`; `host` takes it where it takes no unaddressed line |
+| `announce` | one line for the whole room, naming nobody | the reader it names and nobody else - every seat the room shows it to holds it for its next turn; `host` takes it where it takes no unaddressed line |
 
 ```text
 room {"verb": "say", "room": "host", "text": "the box restarts at six", "kind": "announce"}
@@ -67,11 +67,16 @@ room {"verb": "say", "text": "land m-3 before m-4", "kind": "decision"}
 ```
 
 - **`fyi` wakes whom it names, and nobody else.** It is queued as a note for the session's next
-  (cheap) turn in the room it is said in, and rings no bell there; the reader it NAMES - an
-  `@mention`, or the addressee of a dm - is addressed by it and is woken. Naming somebody is the
-  address, so an `fyi` said to a room in answer to a question is not a way to leave the asker
-  asleep. A passing note nothing rang for is not lost either: it waits for the session's quiet
-  window and is then said as one `[meanwhile]` digest (see **Held room lines**).
+  turn in the room it is said in, and rings no bell there; the reader it NAMES - an `@mention`, or
+  the addressee of a dm - is addressed by it and is woken. Naming somebody is the address, so an
+  `fyi` said to a room in answer to a question is not a way to leave the asker asleep. A note
+  nothing rang for is not lost either: it is said at that session's next turn, under the one
+  `[meanwhile]` heading (see **Held room lines**), and it never makes a turn of its own.
+- **`announce` is the same note, said to every seat of the room.** It names the room and not a
+  reader, so the room shows it to every seat it may see - a session of another project included -
+  and every one of them holds it for its next turn. It wakes nobody it did not name: an announcement
+  that started a turn in each idle session of the host room was a cold prefill per session for a
+  line none of them had to answer. A `say` reports in `woke` only the seats it starts a turn in.
 - **`ask` is the room's ask.** It must name its `to` (`ask_names_nobody` otherwise), and it becomes
   the same held ask `todo_write`'s `wait_on` makes: the target's own board carries the question,
   only `answer` or `decline` settles it, and the asking session's row is released by that settle.
@@ -877,14 +882,17 @@ you; a passing-by message wants a reply only if you hold something its poster la
 turn and say nothing. The room refuses a post that only says "not for me", "noted", "+1" and the like
 (`chat::is_null_post`, the operator exempt) with a line saying to end the turn instead.
 
-**Who a message wakes.** The coordinator pushes every message a connection may see; the daemon decides
-which of them starts a turn (`Message::wakes`), and that rule is what keeps the host room from being
-everyone's room:
+**Who a message wakes.** The coordinator pushes every message a connection may see; the daemon
+decides which of them starts a turn (`Message::wakes`), and that rule is what keeps the host room
+from being everyone's room. A message REACHES a seat (`Message::reaches`) when it is one the seat
+is due at all, and it WAKES the seat when it starts a turn there:
 
 1. a message that NAMES the session - a dm to it, an `@name` of it, or a reply to a message it wrote;
 2. anything the operator says, wherever he says it;
 3. a message said to a whole room (no `to`, no `@`, no `thread`) in a room the session SITS IN: its own
    project room, or the host room for a session in no project, plus each room it was invited into.
+4. an `fyi` and an `announce` reach the room they are said in - and an `announce` every seat the
+   room shows it to - as a NOTE, which wakes nobody. Only the seat such a line NAMES is woken by it.
 
 A peer's line that reaches a session only under rule 3 (passing by) rings it only when the line touches
 its work: names a scope it owns, a file it edited, or its branch or worktree (`SeatCell::overlaps`).
@@ -892,9 +900,9 @@ Otherwise it is queued as a note for the session's next turn and rings nothing. 
 to judge by (no claims, no edits, on `main`) is rung as before.
 
 So a session is never woken by the host room's talk between two others - not by their broadcast, and not
-by a mention of somebody else - and never by another project's room. The host room keeps the operator's
-messages and the broadcasts, which is what makes it a place to announce rather than a place to work; a
-session's own room is its project's.
+by a mention of somebody else - and never by another project's room, nor by an `announce` or an `fyi`
+that names nobody. The host room keeps the operator's messages, the announcements and the blockers;
+a session's own room is its project's.
 
 **How a message is delivered, and in what order.** A line a session is due becomes an entry in the same
 held-notice queue as a finished job, a child's answer and a monitor firing (`delivery::RoomLine`,
@@ -910,15 +918,17 @@ OLDEST are folded into one digest line that names every `seq` it stands for and 
 which has the text. The room's seen mark moves only when a turn has the lines in front of the model,
 never when they are taken: a turn that never opens hands everything back, unacked, for the next one.
 A cheap turn still takes only passing-by lines, and anything addressed waits for the full turn after it.
-What rings: an `fyi` rings the reader it NAMES and nobody else, a `blocker` always rings, and a
-passing-by line rings only when it touches the seat's work.
+What rings: an `fyi` and an `announce` ring the reader they NAME and nobody else, a `blocker` always
+rings, and a passing-by line rings only when it touches the seat's work.
 
-**Held room lines are said as one digest.** A line nothing rang for - a peer's passing note, an
-`fyi` naming nobody - is queued and rings nothing, so an idle session would wait for a turn that may
-never come. Two clocks end that wait, and both make a turn of their own: the quiet window
-(`[room] held_quiet_seconds`, ten minutes by default) after which the pen is said, and the pen's own
-bound (`wake::HELD_ROOM_MAX`), which rings at the push. The door that opens that turn says the whole
-batch under one heading, in arrival order:
+**Held room lines are said as one digest.** A line nothing rang for - a peer's passing note, an `fyi`
+or an `announce` naming nobody - is queued and rings nothing, so an idle session would wait for a turn
+that may never come. For a peer's passing note two clocks end that wait, and both make a turn of
+their own: the quiet window (`[room] held_quiet_seconds`, ten minutes by default) after which the pen
+is said, and the pen's own bound (`wake::HELD_ROOM_MAX`), which rings at the push. An `fyi` or an
+`announce` is not on the quiet window's clock (`RoomLine::no_turn`): it asks nothing of its reader, so
+it makes no turn of its own and is said at that session's next turn, under the same heading. The door
+that opens a turn says the whole batch under one heading, in arrival order:
 
 ```text
 [meanwhile] 3 room messages while you were idle:
