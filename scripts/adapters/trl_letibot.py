@@ -213,10 +213,50 @@ def build_parser():
     p.add_argument("--save-steps", type=int, default=5)
     p.add_argument("--w-eff", type=float, default=capture.W_TOOL_EFFICIENCY)
     p.add_argument("--resume-from-checkpoint")
+    p.add_argument("--vllm-sync-to", help="user@host of a vLLM on another box: adapters are mirrored there")
+    p.add_argument("--ngram-buffer", action="store_true", help="keep the n-gram table whole per rank (FSDP)")
     return p
 
 
 NGRAM = "model.language_model.layers.1.ple.ple_embedding.ngram_embedding"
+
+
+def ngram_as_buffers(model):
+    """The frozen n-gram tables as buffers, not Parameters: FSDP shards Parameters and would all-gather the
+    whole 38 GiB table for every lookup; a buffer stays whole on each rank and is never trained or sharded."""
+    import torch
+
+    moved = 0
+    for name, module in model.named_modules():
+        if ".ngram_embedding" in name and isinstance(module, torch.nn.Embedding):
+            w = module.weight.data
+            del module.weight
+            module.register_buffer("weight", w, persistent=False)
+            moved += w.numel() * w.element_size()
+    return moved
+
+
+def sync_adapters_to(trainer, target, lora_dir):
+    """vLLM on another box reads the adapter path TRL posts: mirror the adapter folder there first (same
+    absolute path, tens of MB), then let TRL load it. Only the main process loads adapters."""
+    import subprocess
+
+    client = trainer.vllm_client
+    load = client.load_lora_adapter
+
+    def load_remote(name, path):
+        t0 = time.monotonic()
+        subprocess.run(["ssh", "-o", "BatchMode=yes", target, "mkdir", "-p", lora_dir], check=True)
+        subprocess.run(["rsync", "-a", "--delete", "-e", "ssh -o BatchMode=yes", lora_dir.rstrip("/") + "/",
+                        f"{target}:{lora_dir.rstrip('/')}/"], check=True)
+        t1 = time.monotonic()
+        out = load(name, path)
+        append_jsonl(os.path.join(os.path.dirname(lora_dir), "sync.jsonl"),
+                     {"ts": time.time(), "adapter": name, "rsync_s": round(t1 - t0, 3),
+                      "load_s": round(time.monotonic() - t1, 3)})
+        return out
+
+    client.load_lora_adapter = load_remote
 
 
 def load_model(path, four_bit, gpu=0, ngram_on_cpu=True):
@@ -269,6 +309,8 @@ def main(argv=None):
     peft_config = LoraConfig(r=a.lora_r, lora_alpha=a.lora_alpha,
                              target_modules=a.lora_target_modules.split(","), task_type="CAUSAL_LM")
     model = load_model(a.model, a.load_in_4bit, a.gpu, a.ngram_device == "cpu")
+    if a.ngram_buffer:
+        ngram_as_buffers(model)
     letibot = {
         "workload": a.workload,
         "tasks_dir": a.tasks_dir, "split": a.split, "repo": a.repo, "work": a.work, "records": a.records,
@@ -279,6 +321,8 @@ def main(argv=None):
     trainer = LetibotAsyncGRPOTrainer(model=model, args=config, train_dataset=dataset, processing_class=tokenizer,
                                       peft_config=peft_config, letibot=letibot)
     trainer.add_callback(JsonlLog(os.path.join(a.output_dir, "train.jsonl")))
+    if a.vllm_sync_to and getattr(trainer, "vllm_client", None) is not None:
+        sync_adapters_to(trainer, a.vllm_sync_to, trainer._lora_dir)
     trainer.train(resume_from_checkpoint=a.resume_from_checkpoint)
     trainer.save_model()
 

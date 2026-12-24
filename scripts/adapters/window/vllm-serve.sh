@@ -11,6 +11,8 @@ PORT=${PORT:-8000}
 MAX_STALENESS=${MAX_STALENESS:-8}
 MAX_INFLIGHT=${MAX_INFLIGHT:-16}
 HOST=${HOST:-127.0.0.1}
+# GPU="0,1" with TP=2 spreads one server over both 96 GB cards.
+TP=${TP:-1}
 # lora: the trainer publishes adapter files vLLM loads (one box, or a shared filesystem).
 # nccl: merged weights over NCCL, for a trainer on another box with no shared filesystem (Sparks).
 SYNC=${SYNC:-lora}
@@ -45,6 +47,7 @@ export CUDA_VISIBLE_DEVICES=$GPU VLLM_SERVER_DEV_MODE=1
 exec "$ENVS/vllm/bin/vllm" serve "$model" \
   --served-model-name qwen4-rollout \
   --host "$HOST" --port "$PORT" \
+  --tensor-parallel-size "$TP" \
   --language-model-only \
   --max-model-len "$window" \
   --max-num-seqs $((2 * MAX_INFLIGHT)) \
