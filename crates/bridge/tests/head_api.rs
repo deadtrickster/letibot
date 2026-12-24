@@ -135,6 +135,9 @@ fn start_server_patiences(
     rooms: Option<std::path::PathBuf>,
     text: &str,
 ) -> SocketAddr {
+    // A start or a wake first reads the build stamp out of this process's executable, once per
+    // process. A debug test binary is a gigabyte, so it is read here, outside any read timeout.
+    let _ = letibot_bridge::exe_stamp::refuse_if_replaced();
     let path = world.dir.path().join("tokens");
     std::fs::write(&path, text).unwrap();
     #[cfg(unix)]
@@ -6397,16 +6400,22 @@ fn speaker_of(world: &World, id: &str, text: &str) -> Option<letibot_transcript:
         })
 }
 
-/// The id of the one session the store holds besides the world's own: what a start opened.
-fn opened_besides(world: &World) -> String {
-    let ids: Vec<String> = Store::open(&world.store_path)
+/// The sessions the store holds besides the world's own and its daemon's review queue, which the
+/// daemon opens on an idle pass of its own: what a start opened.
+fn opened_ids(world: &World) -> Vec<String> {
+    Store::open(&world.store_path)
         .expect("the store")
         .list_sessions()
         .expect("the rows")
         .into_iter()
         .map(|s| s.id)
-        .filter(|id| id != &world.session)
-        .collect();
+        .filter(|id| id != &world.session && !letibot_sessionlog::is_gatekeeper_session(id))
+        .collect()
+}
+
+/// The id of the one session a start opened.
+fn opened_besides(world: &World) -> String {
+    let ids = opened_ids(world);
     assert_eq!(ids.len(), 1, "one session was opened: {ids:?}");
     ids[0].clone()
 }
@@ -6609,15 +6618,7 @@ fn a_start_refuses_a_folder_or_host_not_on_the_lists() {
     let world = World::start("startbad", vec![Script::Text("never sent".into())]);
     expose(&world);
     let addr = start_server(&world);
-    let rows = || {
-        Store::open(&world.store_path)
-            .expect("the store")
-            .list_sessions()
-            .expect("the rows")
-            .len()
-    };
-    let before = rows();
-
+    let rows = || opened_ids(&world).len();
     // A folder `GET /v1/folders` does not list, and one that is on disk but holds no session.
     let (status, v) = start_session(
         addr,
@@ -6695,7 +6696,7 @@ fn a_start_refuses_a_folder_or_host_not_on_the_lists() {
     assert_eq!(status, 400, "{v}");
     assert_eq!(v["error"]["code"], "invalid_request", "{v}");
 
-    assert_eq!(before, rows(), "nothing was started");
+    assert_eq!(rows(), 0, "nothing was started");
     assert!(
         world.fake.requests().is_empty(),
         "no prompt was sent: {:?}",
@@ -6730,12 +6731,11 @@ fn a_non_owner_cannot_start_a_session() {
         status, 405,
         "a session is started by POST and listed by GET"
     );
-    let rows = Store::open(&world.store_path)
-        .expect("the store")
-        .list_sessions()
-        .expect("the rows")
-        .len();
-    assert_eq!(rows, 1, "nothing was started");
+    assert_eq!(
+        opened_ids(&world),
+        Vec::<String>::new(),
+        "nothing was started"
+    );
 }
 
 #[test]
@@ -6744,13 +6744,7 @@ fn a_start_the_chain_refuses_is_502_with_its_own_sentence() {
     let world = World::start("startfail", vec![Script::Text("never sent".into())]);
     expose(&world);
     let addr = start_server(&world);
-    let rows = || {
-        Store::open(&world.store_path)
-            .expect("the store")
-            .list_sessions()
-            .expect("the rows")
-            .len()
-    };
+    let rows = || opened_ids(&world).len();
 
     // A point this build does not have: refused by the start chain before anything exists, and
     // said in its own words under one code.
@@ -6766,7 +6760,7 @@ fn a_start_the_chain_refuses_is_502_with_its_own_sentence() {
         "sessions-start-502.json",
         &normalise(&reply(status, &v.to_string()), &volatile(&world)),
     );
-    assert_eq!(rows(), 1, "nothing was opened");
+    assert_eq!(rows(), 0, "nothing was opened");
 
     // A host another machine is: the folder's daemon runs here and says so itself - where its
     // tools run, that nothing was joined, and what was asked for.
@@ -6784,7 +6778,7 @@ fn a_start_the_chain_refuses_is_502_with_its_own_sentence() {
             && said.contains("Nothing was started"),
         "{said}"
     );
-    assert_eq!(rows(), 1, "nothing was joined");
+    assert_eq!(rows(), 0, "nothing was joined");
 
     // A model this box cannot answer to.
     let (status, v) = start_session(
@@ -6801,7 +6795,7 @@ fn a_start_the_chain_refuses_is_502_with_its_own_sentence() {
             .contains("no-such-door"),
         "{v}"
     );
-    assert_eq!(rows(), 1, "nothing was opened");
+    assert_eq!(rows(), 0, "nothing was opened");
     assert!(
         world.fake.requests().is_empty(),
         "no prompt was sent: {:?}",
