@@ -922,13 +922,15 @@ struct Child<'a> {
 }
 
 impl State {
-    /// The last assistant message, as a person would read it.
+    /// The last assistant message, as a person would read it: without tool-call markup a
+    /// server echoed as text, whole or an opener still arriving.
     pub fn last_message(&self) -> &str {
-        if self.turn == Turn::Running && !self.streaming.is_empty() {
+        let text = if self.turn == Turn::Running && !self.streaming.is_empty() {
             &self.streaming
         } else {
             &self.last_row
-        }
+        };
+        letibot_transcript::call_markup::strip(text)
     }
 
     /// Whether the work is waiting on a job or a child of its own - the daemon's own

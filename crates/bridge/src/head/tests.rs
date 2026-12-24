@@ -1693,3 +1693,36 @@ fn a_stop_ignores_an_earlier_refusal_and_withdraws_a_pending_mode_ask() {
         "the take-back went before the close: {seen:?}"
     );
 }
+
+/// DeepSeek's DSML echo never reaches the preview: not as a streamed opener split across
+/// deltas, and not from a committed row that carried it.
+#[test]
+fn dsml_markup_is_not_the_last_message() {
+    let mut state = State::default();
+    state.fold(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+    state.fold(ServerFrame::Event(env(
+        2,
+        testing::delta("t1", "Checking.\n<｜DS"),
+    )));
+    assert_eq!(state.last_message(), "Checking.");
+    state.fold(ServerFrame::Event(env(
+        3,
+        testing::delta("t1", "ML｜ calls>\n"),
+    )));
+    assert_eq!(state.last_message(), "Checking.");
+
+    let mut state = State::default();
+    state.fold(ServerFrame::Event(env(1, testing::turn_started("t1"))));
+    state.fold(ServerFrame::Event(env(
+        2,
+        testing::delta("t1", "<｜DSML｜ calls>"),
+    )));
+    assert_eq!(state.last_message(), "");
+
+    let mut state = State::default();
+    state.fold(ServerFrame::Event(env(
+        1,
+        assistant("<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"bash\">"),
+    )));
+    assert_eq!(state.last_message(), "");
+}

@@ -6,7 +6,7 @@ use letibot_backend::{
     BackendCaps, BackendError, Completion, Delta, Finish, MessagesBackend, Meter, StreamFlow,
     TurnCost, TurnRequest,
 };
-use letibot_transcript::ToolCall;
+use letibot_transcript::{ToolCall, call_markup};
 use serde_json::{Value, json};
 
 use crate::beat::{BEAT, lines_off_thread, off_thread, silent_body};
@@ -1354,6 +1354,11 @@ impl OpenAiProvider {
                 None,
             ));
         }
+        if let Some(d) = acc.flush()
+            && on_delta(&d) == StreamFlow::Stop
+        {
+            return Err(BackendError::Aborted);
+        }
         let wall_ms = started.elapsed().as_millis() as u64;
         Ok(acc.finish(
             &self.model,
@@ -1424,6 +1429,9 @@ fn in_band_refusal(chunk: &Value, status: u16, retry_after: Option<u64>) -> Opti
 #[derive(Default)]
 struct Accumulator {
     text: String,
+    /// Bytes of `text` already sent as `Delta::Text`. The rest may be call markup, held until
+    /// the stream says whether calls came with it.
+    shown: usize,
     reasoning: String,
     calls: Vec<(String, String, String)>, // (id, name, arguments) by index
     finish: Option<Finish>,
@@ -1492,7 +1500,12 @@ impl Accumulator {
                 && !t.is_empty()
             {
                 self.text.push_str(t);
-                out.push(Delta::Text(t.to_string()));
+                let held = call_markup::start(&self.text[self.shown..])
+                    .map_or(self.text.len(), |at| self.shown + at);
+                if held > self.shown {
+                    out.push(Delta::Text(self.text[self.shown..held].to_string()));
+                    self.shown = held;
+                }
             }
             if let Some(calls) = delta.get("tool_calls").and_then(|v| v.as_array()) {
                 for c in calls {
@@ -1531,6 +1544,20 @@ impl Accumulator {
             }
         }
         out
+    }
+
+    fn has_calls(&self) -> bool {
+        self.calls.iter().any(|(_, name, _)| !name.is_empty())
+    }
+
+    /// The held tail as one last delta when no call came: then it was prose after all.
+    fn flush(&mut self) -> Option<Delta> {
+        if self.has_calls() || self.shown == self.text.len() {
+            return None;
+        }
+        let rest = self.text[self.shown..].to_string();
+        self.shown = self.text.len();
+        Some(Delta::Text(rest))
     }
 
     fn finish(
@@ -1573,7 +1600,7 @@ impl Accumulator {
                     .and_then(|m| m.prices)
             })
             .map(|p| p.micros(prompt_tokens, cached_tokens, generated_tokens));
-        let tool_calls = self
+        let tool_calls: Vec<ToolCall> = self
             .calls
             .into_iter()
             .filter(|(_, name, _)| !name.is_empty())
@@ -1589,8 +1616,15 @@ impl Accumulator {
                 arguments,
             })
             .collect();
+        // The server's echo of the calls it parsed is not words the model said: kept, it is
+        // re-sent as content beside the same calls.
+        let text = if tool_calls.is_empty() {
+            self.text
+        } else {
+            call_markup::strip(&self.text).to_string()
+        };
         Completion {
-            text: self.text,
+            text,
             reasoning: self.reasoning,
             tool_calls,
             finish: self.finish.unwrap_or(Finish::Stop),
@@ -1755,6 +1789,56 @@ mod tests {
                 "the dump quoted content ({secret}): {dump}"
             );
         }
+    }
+
+    /// A server that echoes the DSML block as `content` beside the `tool_calls` it parsed: the
+    /// stream never shows the markup, the opener split across chunks included, and the row keeps
+    /// only the words before it.
+    #[test]
+    fn dsml_echoed_beside_calls_is_held_and_dropped() {
+        let creds = Credentials {
+            key: "k".into(),
+            from: "test".into(),
+            prices: Default::default(),
+            url: None,
+        };
+        let mut a = Accumulator::default();
+        let mut shown = String::new();
+        for piece in [
+            "Checking.\n\n<",
+            "｜DS",
+            "ML｜ calls>\n<｜DSML｜ invoke name=\"bash\">",
+            "</｜DSML｜ invoke>\n</｜DSML｜ calls>",
+        ] {
+            for d in a.absorb(&json!({"choices": [{"delta": {"content": piece}}]})) {
+                if let Delta::Text(t) = d {
+                    shown.push_str(&t);
+                }
+            }
+        }
+        let call = json!({"index": 0, "id": "c1", "function": {"name": "bash", "arguments": "{}"}});
+        a.absorb(&json!({"choices": [{"delta": {"tool_calls": [call]}}]}));
+        assert!(a.flush().is_none(), "the held markup was sent");
+        assert_eq!(shown, "Checking.\n\n");
+        let c = a.finish(
+            "m",
+            &creds,
+            1,
+            &crate::presets::DEEPSEEK,
+            &crate::catalogue::Catalogue::default(),
+        );
+        assert_eq!(c.text, "Checking.");
+        assert_eq!(c.tool_calls.len(), 1);
+    }
+
+    /// A held `<` with no call after it was prose, and reaches the stream at the end.
+    #[test]
+    fn a_held_tail_without_calls_is_flushed() {
+        let mut a = Accumulator::default();
+        let shown: Vec<_> = a.absorb(&json!({"choices": [{"delta": {"content": "a <"}}]}));
+        assert!(matches!(shown.as_slice(), [Delta::Text(t)] if t == "a "));
+        assert!(matches!(a.flush(), Some(Delta::Text(t)) if t == "<"));
+        assert!(a.flush().is_none());
     }
 
     /// A reply that names no call gets an id no other turn holds. The positional `call_{i}` named

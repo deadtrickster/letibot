@@ -28,6 +28,10 @@ pub mod search;
 /// and a second copy of the arithmetic is a second place a character can be split.
 pub mod text;
 
+/// Tool-call markup a server echoes as text beside the calls it parsed: the provider drops it from
+/// the record and a head drops it from a preview, by one rule.
+pub mod call_markup;
+
 /// What a waiting session is owed, typed: the seat, the session list and the bridge all read one
 /// shape, and the room and the session log cannot see each other.
 pub mod pending;
