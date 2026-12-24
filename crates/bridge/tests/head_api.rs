@@ -5856,6 +5856,14 @@ fn the_status_route_answers_what_the_chips_draw() {
         &normalise(&reply(status, &body), &volatile(&world)),
     );
 
+    // A chat percent-encodes the `@` of `name@box`; the route answers the same session.
+    let encoded = status_path(&model.replace('@', "%40"));
+    let (status, body) = call(addr, "GET", &encoded, Some(TOKEN_A), None);
+    assert_eq!(
+        status, 200,
+        "an encoded model id is the same session: {body}"
+    );
+
     // The numbers follow the last measurement: after a turn the window it planned against and the
     // prompt it measured are the ones the chip is shown.
     let (status, said) = chat(addr, &model, "one turn");

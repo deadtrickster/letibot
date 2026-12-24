@@ -2676,8 +2676,11 @@ fn names(model: &str, row: &Exposed, host: &str) -> bool {
 }
 
 fn resolve_exposed(server: &Server, model: &str) -> Result<Option<Exposed>, String> {
+    // A client may percent-encode the `@` of `name@box` in the path; every route resolves the
+    // decoded word, so no route depends on its caller having decoded it first.
+    let model = decode_segment(model);
     let rows = exposed(&server.store, &server.rundir, &server.host)?;
-    Ok(rows.into_iter().find(|r| names(model, r, &server.host)))
+    Ok(rows.into_iter().find(|r| names(&model, r, &server.host)))
 }
 
 // ---------------------------------------------------------------------------
@@ -4937,6 +4940,7 @@ struct Target {
 /// `names` addresses a live one. A session with `/remote-control` off is not here at all: the
 /// route must not answer for a session no chat may read.
 fn exposed_row_in_store(server: &Server, model: &str) -> Option<StoredSession> {
+    let model = &decode_segment(model);
     if !crate::store::exists(&server.store) {
         return None;
     }
