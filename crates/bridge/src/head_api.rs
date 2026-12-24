@@ -189,7 +189,8 @@ use letibot_transcript::{
     Speaker, ToolCall, ToolEditExcerpt, ToolOutcome, TranscriptItem, UserPart,
 };
 use notices::{
-    Notice, no_reply_notice, notice_block, notice_of, turn_continues_notice, woken_notice,
+    Notice, no_reply_notice, notice_block, notice_id, notice_of, turn_continues_notice,
+    woken_notice,
 };
 use serde_json::{Value, json};
 
@@ -5274,6 +5275,7 @@ fn latest_notice(
     (newest.0.effect() != notices::Effect::Lift).then(|| {
         newest.0.body(
             notices::age_ms(newest.1, letibot_sessionlog::registry::now_ms()),
+            &notices::notice_id(&newest.0.code, newest.1),
             session,
         )
     })
@@ -7074,9 +7076,11 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool,
     // prompt joined a turn that was already running.
     let mut opening: Vec<String> = Vec::new();
     if let Some(waited) = woken {
+        let notice = woken_notice();
         opening.push(notice_block(
-            &woken_notice(),
+            &notice,
             waited.as_millis() as u64,
+            &notice_id(&notice.code, letibot_sessionlog::registry::now_ms()),
             &row.session_id,
         ));
     }
@@ -7139,6 +7143,7 @@ fn run_completion(
                     &notice_block(
                         &notice,
                         server.turn_patience.as_millis() as u64,
+                        &notice_id(&notice.code, letibot_sessionlog::registry::now_ms()),
                         &row.session_id,
                     ),
                 );
@@ -7154,7 +7159,12 @@ fn run_completion(
                 let notice = no_reply_notice(patience, taken, &activity);
                 let _ = emit_notice(
                     &mut emitter,
-                    &notice_block(&notice, patience.as_millis() as u64, &row.session_id),
+                    &notice_block(
+                        &notice,
+                        patience.as_millis() as u64,
+                        &notice_id(&notice.code, letibot_sessionlog::registry::now_ms()),
+                        &row.session_id,
+                    ),
                 );
                 Ok(emitter.conclude("stop"))
             }
@@ -9222,7 +9232,8 @@ fn follow_turn(
                 if let Some(notice) = notice_of(&event) {
                     server.remember_notice(session_id, &event, ts);
                     let since = notices::age_ms(ts, letibot_sessionlog::registry::now_ms());
-                    if !emit_notice(emitter, &notice_block(&notice, since, session_id)) {
+                    let id = notice_id(&notice.code, ts);
+                    if !emit_notice(emitter, &notice_block(&notice, since, &id, session_id)) {
                         return FollowEnd::ClientGone;
                     }
                 }

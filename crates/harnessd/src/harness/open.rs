@@ -2833,6 +2833,7 @@ impl Harness {
                 // Nothing read yet: the first spawn of this session reads the two levels and fills it.
                 spawn_files: Default::default(),
                 hubs: parts.hubs.clone(),
+                provider_troubles: parts.provider_troubles.clone(),
             });
         // Cloned before `with_session_tools` takes it: `digest` folds its findings through the same
         // subagent runner `task` uses, or a digest would be a subagent tree `task_result` cannot show.
@@ -4980,6 +4981,7 @@ impl Harness {
             connect_ending: None,
             retry_request: None,
             provider_down: None,
+            provider_troubles: parts.provider_troubles.clone(),
             retry_round: None,
             retry_quiet: false,
             picture_marks,

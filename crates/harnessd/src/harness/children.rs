@@ -2770,6 +2770,9 @@ pub(crate) struct HarnessTaskRunner {
     /// `tree_watch`'s shape, one level over.
     pub(crate) hubs:
         std::sync::Arc<std::sync::Mutex<Vec<std::sync::Weak<letibot_sessionlog::Hub>>>>,
+    /// The daemon's standing provider troubles, so a child's harness shares the door map with
+    /// its parent's and every other session of this daemon.
+    pub(crate) provider_troubles: std::sync::Arc<super::comeback::ProviderTroubles>,
 }
 
 /// The last `leticode.toml` reading that parsed, and the fault this session has already said about
@@ -6417,6 +6420,7 @@ impl HarnessTaskRunner {
             spawn_files: Default::default(),
             // And the daemon's hub list: a test that starts no child needs no other session's.
             hubs: parts.hubs.clone(),
+            provider_troubles: parts.provider_troubles.clone(),
             // No spawn runs through this constructor, so no child's estate is ever settled
             // here: `None` is `settle_estate`'s *there is nobody to hand it to*.
             heir: Arc::new(std::sync::Mutex::new(None)),
@@ -7207,6 +7211,9 @@ impl HarnessTaskRunner {
             // And so are the hubs: a card a child raises reaches a head attached to any session of
             // this daemon, not just its own tree's.
             hubs: self.hubs.clone(),
+            // And the standing provider troubles: a door that answers for the parent lifts the
+            // child's notice too, and the other way round.
+            provider_troubles: self.provider_troubles.clone(),
             // And the tree's shadow: a child has none of its own (`shadow::watches` refuses a
             // session with a parent), so its cards are offered to the ROOT's. `None` on every box
             // with `[shadow]` off, and for a tree whose root is not an oracle.

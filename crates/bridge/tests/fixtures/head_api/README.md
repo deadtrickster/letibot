@@ -138,7 +138,12 @@ Rules the set pins:
 - A provider trouble published mid-turn rides the completion as one `letibot-notice` fence, on its
   own paragraph, and never ends the stream; it never reaches the model's next read. A limit park is
   what `status` answers as `notice` until its lift takes it down, and a name the ladder skipped is
-  said once and leaves the standing trouble standing. A completion that gets no reply before its
+  said once and leaves the standing trouble standing. The notice carries an additive `id`
+  (`code@ts`): the same event keeps it across polls, so a chat dismisses the notice by `id` and
+  keeps it dismissed until a different `id` arrives (a new trouble, or a recovery offer) - the
+  server keeps no dismissal state. A provider that answers again - a request here, or a probe or
+  request in another session on the same door - lifts the standing notice with `info`, code
+  `provider_answered`. A completion that gets no reply before its
   first-token deadline ends with one `letibot-notice` fence of its own (`code: completion_no_reply`)
   instead of a 502: the text says whether the turn started and what `status` says holds the
   session. A completion whose turn outlives the stream's deadline ends the same way, with an

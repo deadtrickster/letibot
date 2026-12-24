@@ -93,7 +93,11 @@ pub fn normalise(text: &str, v: &Volatile) -> String {
     // A queue row answers to `h<head>-<n>`; nothing else in the set does, so the mask cannot
     // touch a `chatcmpl-…` id, a session id or a tool call id. Row ids also appear inside a
     // refusal's sentence, where the word shape carries them instead of a key.
-    s = map_json_string(&s, "id", |v| is_row_id(v).then(|| QUEUE_ID.to_string()));
+    s = map_json_string(&s, "id", |v| {
+        notice_id_placeholder(v).or_else(|| is_row_id(v).then(|| QUEUE_ID.to_string()))
+    });
+    // And the same notice id inside a message's text, where the fence is JSON-escaped.
+    s = map_escaped_json_string(&s, "id", notice_id_placeholder);
     s = map_json_string(&s, "withdrawn", |v| {
         is_row_id(v).then(|| QUEUE_ID.to_string())
     });
@@ -140,6 +144,13 @@ pub fn normalise(text: &str, v: &Volatile) -> String {
         s = mask_runs(&s, needle, |c| c.is_ascii_hexdigit(), MEDIA_ID);
     }
     s.replace(": keepalive\n\n", "")
+}
+
+/// A notice's own id is `code@ts`: the clock is masked so a golden pins the shape and not the wall.
+fn notice_id_placeholder(value: &str) -> Option<String> {
+    let (code, ts) = value.split_once('@')?;
+    (!code.is_empty() && !ts.is_empty() && ts.chars().all(|c| c.is_ascii_digit()))
+        .then(|| format!("{code}@{TS}"))
 }
 
 /// The fixture of one HTTP reply: the status line, then the body as sent.

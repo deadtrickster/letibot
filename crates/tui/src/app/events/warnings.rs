@@ -127,7 +127,7 @@ impl App {
                         .unwrap_or_else(|| "the model server".to_string());
                     self.waiting_provider = Some((model, self.now_ms));
                 }
-                "self_door_back" | "self_door_down" | "turn_failed" => {
+                "self_door_back" | "provider_answered" | "self_door_down" | "turn_failed" => {
                     self.waiting_provider = None;
                 }
                 _ => {}
@@ -159,7 +159,7 @@ impl App {
                     self.waiting_provider = Some((model, ts));
                     return Disposition::Filtered;
                 }
-                if code == "self_door_back" {
+                if code == "self_door_back" || code == "provider_answered" {
                     self.waiting_provider = None;
                 }
                 // The daemon's boot, as a state and not as rows - the line on the

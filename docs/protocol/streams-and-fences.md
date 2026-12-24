@@ -144,7 +144,7 @@ IS (`docs/remote-control.md:214-231`, `head_api/notices.rs`):
 
 ```json
 {"version":1,"level":"warn","code":"provider_stall","text":"glm/glm-5.4 has gone quiet - nothing \
-came back for 90 seconds","model":"glm/glm-5.4","since_ms":12}
+came back for 90 seconds","model":"glm/glm-5.4","since_ms":12,"id":"provider_stall@1797947424000"}
 ```
 
 * It rides the stream on a line of its own and **never ends the stream** (`docs/remote-control.md:214-216`).
@@ -155,9 +155,12 @@ came back for 90 seconds","model":"glm/glm-5.4","since_ms":12}
   (`head_api/notices.rs:34`, `:200`). The codes a chat is told about are `model_fallback`,
   `limit_park`, `provider_rate_limit`, `provider_timeout`, `provider_stall`, `model_fallback_skip`,
   `limit_resumed`, `limit_returned`, `provider_quota`, `model_endpoint_retry`, `endpoint_refused`,
-  `self_door_waiting`, `self_door_back`, `self_door_down` and `provider_back`
+  `self_door_waiting`, `self_door_back`, `self_door_down`, `provider_answered` and `provider_back`
   (`notices.rs:136-143`); anything else is not a notice at all (`:143`).
 * `model` is the model it is about, empty when the event names none (`docs/remote-control.md:226-227`).
+* `id` (additive, `code@ts`) is the notice's own identity: the same event keeps it across polls and
+  a new event gets a new one, so a client dismisses a notice by `id` and keeps it dismissed until a
+  different `id` arrives. An older daemon sends none.
 * `follow` (additive, `turn_continues` only) and `action` (additive, `provider_back` and
   `self_door_down` only: `{id, label, method, path, body}`) are optional objects; every other
   notice omits both. The action is one tap on a head - the verb route's `/retry` - and the daemon

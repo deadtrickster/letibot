@@ -1922,6 +1922,13 @@ impl Hub {
             .cloned()
     }
 
+    /// The warnings this hub's view holds, oldest first - the durable ones a dead daemon kept and
+    /// the ones said since. What a head's snapshot carries, for the daemon that has to know whether
+    /// a provider-trouble notice is still standing before it lifts it.
+    pub fn warnings(&self) -> Vec<crate::view::Warned> {
+        self.lock().view.warnings().to_vec()
+    }
+
     /// A snapshot of the current state, for a head that is not attached (a test, a
     /// `harnessctl status`).
     pub fn snapshot(&self) -> Snapshot {

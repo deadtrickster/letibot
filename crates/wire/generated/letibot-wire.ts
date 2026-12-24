@@ -163,6 +163,7 @@ export type NoticeFence = {
   text: string;
   model: string;
   since_ms: number;
+  id?: string;
   follow?: NoticeFollow;
   action?: NoticeAction;
 };

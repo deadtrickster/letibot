@@ -544,6 +544,10 @@ pub struct Notice {
     /// `provider/model`, empty when the event names none.
     pub model: String,
     pub since_ms: u64,
+    /// The notice's own identity, `code@ts`: a client dismisses the notice by it and keeps it
+    /// dismissed until a new event gives a new one. Additive: an older daemon sends none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     /// Only on `turn_continues`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follow: Option<NoticeFollow>,
@@ -562,6 +566,7 @@ impl Described for Notice {
         f("text", Ty::Str),
         f("model", Ty::Str),
         f("since_ms", Ty::Int),
+        opt("id", Ty::Str),
         opt("follow", Ty::Obj("NoticeFollow")),
         opt("action", Ty::Obj("NoticeAction")),
     ];
@@ -887,6 +892,7 @@ pub(crate) mod samples {
                     text: "t".into(),
                     model: String::new(),
                     since_ms: 1,
+                    id: Some("turn_continues@1".into()),
                     follow: Some(follow),
                     action: Some(action),
                 }

@@ -518,6 +518,11 @@ impl SessionView {
         }
     }
 
+    /// The warnings this view holds, oldest first.
+    pub fn warnings(&self) -> &[Warned] {
+        &self.warnings
+    }
+
     /// Put back warnings a dead daemon kept, oldest first, ahead of any said since this view
     /// began, under the same bound.
     pub fn restore_warnings(&mut self, older: Vec<Warned>) {

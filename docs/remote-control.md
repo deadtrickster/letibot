@@ -271,18 +271,24 @@ and never ends the stream:
 
 ````markdown
 ```letibot-notice
-{"version":1,"level":"warn","code":"provider_stall","text":"glm/glm-5.4 has gone quiet - nothing came back for 90 seconds","model":"glm/glm-5.4","since_ms":12}
+{"version":1,"level":"warn","code":"provider_stall","text":"glm/glm-5.4 has gone quiet - nothing came back for 90 seconds","model":"glm/glm-5.4","since_ms":12,"id":"provider_stall@1797947424000"}
 ```
 ````
 
 `level` is `warn` for a trouble the session is working through, `info` for the end of one (a lift,
 an endpoint that answers again) or for a name the ladder skipped, and `error` for the one no wait
 lifts: a spent account. `code` is the warning's own code, or `provider_<kind>` for the provider's
-four troubles; `model` is the model it is about, empty when the event names none. A client that does
+four troubles; `model` is the model it is about, empty when the event names none; `id` (additive,
+`code@ts`) is the notice's own identity - the same event keeps it across polls, a new event gets a
+new one, and a client dismisses the notice by it (see the status route below). A client that does
 not know the fence still sees a json code block. The notice is said to the person reading the chat:
 it is never sent to the model, and the turn carries on underneath it. Only a lift takes the standing
 notice down; a skipped name is said once and forgotten, because the session is no less in trouble
 for it.
+
+A provider trouble is lifted as soon as the provider answers a request or a health probe again -
+in this session or in another session on the same door - with `info`, code `provider_answered`: the
+standing notice names a trouble that is over, and a chip must not keep saying it.
 
 A self-hosted provider (`hosting = "self"`) that is down - a refused connection, a reset before
 the first byte, or a `503` while the server loads - is waited out by the turn for up to
@@ -297,7 +303,7 @@ turn it stopped - never a replay the daemon makes on its own:
 
 ````markdown
 ```letibot-notice
-{"version":1,"level":"warn","code":"provider_back","text":"the model server for local/qwen at 127.0.0.1:8080 answers again - `/retry` resumes the turn it stopped","model":"","since_ms":4000,"action":{"id":"retry","label":"Resume the turn","method":"POST","path":"/v1/sessions/s-1/verb","body":{"line":"/retry"}}}
+{"version":1,"level":"warn","code":"provider_back","text":"the model server for local/qwen at 127.0.0.1:8080 answers again - `/retry` resumes the turn it stopped","model":"","since_ms":4000,"id":"provider_back@1797947424000","action":{"id":"retry","label":"Resume the turn","method":"POST","path":"/v1/sessions/s-1/verb","body":{"line":"/retry"}}}
 ```
 ````
 
@@ -494,7 +500,11 @@ provider trouble still unresolved - the same object a stream carries - and `null
 of what this server saw live and what the daemon filed beside the conversation is a lift;
 `since_ms` in it is how long it has been standing, and `0` when the event carried no time. A
 name the ladder skipped is in neither: it is said in the stream and leaves the standing trouble
-standing. A session with `/remote-control` off is `404`, as every other route.
+standing. `id` in it (`code@ts`) is the notice's own identity: it is the same on every poll while
+the event stands, so a client that dismissed the notice remembers that `id` and hides the notice
+until a different `id` arrives - a new trouble event, or a recovery offer - and forgets it when
+`notice` answers `null`. The server keeps no dismissal state of its own: a dismissal is the
+client's, keyed on `id`. A session with `/remote-control` off is `404`, as every other route.
 `priority` is the session's `/priority` word (R723): `set` is what the
 operator set - `interactive`, `background`, or `auto` when they set nothing - and `effective` is the
 word its next model request carries, `interactive` or `batch`, which this route can only state when

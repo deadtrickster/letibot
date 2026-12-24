@@ -582,6 +582,9 @@ pub struct Harness {
     /// The self-hosted door that is out: while the turn waits it out, and after the window ran
     /// out the after-turn watch that offers `/retry` when the door answers again.
     provider_down: Option<comeback::Down>,
+    /// The daemon's provider-trouble notices that still stand, by door: shared, so a request or a
+    /// probe that answers in one session lifts the notice in every session on that door.
+    provider_troubles: std::sync::Arc<comeback::ProviderTroubles>,
     /// The failed request the round about to run asks again: taken by `rounds` for its first round.
     retry_round: Option<RetryRequest>,
     /// R568: `/retry` re-asks the failed request as it stood, so no steering text may join it.

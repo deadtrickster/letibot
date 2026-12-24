@@ -607,6 +607,9 @@
         "follow": {
           "$ref": "#/$defs/NoticeFollow"
         },
+        "id": {
+          "type": "string"
+        },
         "level": {
           "enum": [
             "warn",

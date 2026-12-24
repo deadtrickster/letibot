@@ -60,6 +60,9 @@ pub struct Parts {
     /// leticode session IS its project's head - and their own report of a card refused "no head
     /// attached" while their head was looking at a sibling session.
     pub hubs: std::sync::Arc<std::sync::Mutex<Vec<std::sync::Weak<letibot_sessionlog::Hub>>>>,
+    /// The provider-trouble notices still standing, by the door they are about: shared so a door
+    /// that answers in one session lifts the notice in every session on it.
+    pub provider_troubles: std::sync::Arc<super::comeback::ProviderTroubles>,
 }
 
 impl Parts {
@@ -140,6 +143,7 @@ impl Parts {
             // Empty: every harness puts its own entry in as it opens.
             trees: super::trees::Trees::default(),
             hubs: Default::default(),
+            provider_troubles: Default::default(),
         })
     }
 }

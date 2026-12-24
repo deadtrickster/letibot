@@ -132,8 +132,10 @@ impl Notice {
 
     /// The notice as the wire's object. `since_ms` is how long ago the event happened: for a
     /// stream delta the transport lag, for the status route how long it has been unresolved.
-    /// `model_id` is the session the notice is about, for the action's route.
-    pub fn body(&self, since_ms: u64, model_id: &str) -> Value {
+    /// `id` is the notice's own identity ([`notice_id`]): a client dismisses it by that and keeps
+    /// it dismissed until a new event gives a new one. `model_id` is the session the notice is
+    /// about, for the action's route.
+    pub fn body(&self, since_ms: u64, id: &str, model_id: &str) -> Value {
         letibot_wire::contract::Notice {
             version: super::NOTICE_FENCE_VERSION,
             level: self.level,
@@ -141,6 +143,7 @@ impl Notice {
             text: self.text.clone(),
             model: self.model.clone(),
             since_ms,
+            id: Some(id.to_string()),
             follow: self.follow.as_ref().map(|f| NoticeFollow {
                 method: f.method,
                 path: f.path,
@@ -164,9 +167,18 @@ pub fn age_ms(ts: u64, now: u64) -> u64 {
     if ts == 0 { 0 } else { now.saturating_sub(ts) }
 }
 
+/// A notice's identity, `code@ts`: the same event keeps it across polls and a new event gets a
+/// new one, which is what a client's dismissal is keyed on.
+pub fn notice_id(code: &str, ts: u64) -> String {
+    format!("{code}@{ts}")
+}
+
 /// The block one notice is: the fence, the object, the fence, and nothing beside it.
-pub fn notice_block(notice: &Notice, since_ms: u64, model_id: &str) -> String {
-    letibot_wire::fence::bare(NOTICE_FENCE, &notice.body(since_ms, model_id).to_string())
+pub fn notice_block(notice: &Notice, since_ms: u64, id: &str, model_id: &str) -> String {
+    letibot_wire::fence::bare(
+        NOTICE_FENCE,
+        &notice.body(since_ms, id, model_id).to_string(),
+    )
 }
 
 /// R719: the completion's own ending when the turn it asked for has not answered by the
@@ -312,14 +324,18 @@ fn warning_notice(code: &str, detail: &str) -> Option<Notice> {
         | "provider_stall"
         | "self_door_waiting"
         | "provider_back" => WARN,
-        "model_fallback_skip" | "limit_resumed" | "limit_returned" | "self_door_back" => INFO,
+        "model_fallback_skip"
+        | "limit_resumed"
+        | "limit_returned"
+        | "self_door_back"
+        | "provider_answered" => INFO,
         "provider_quota" | "model_endpoint_retry" | "endpoint_refused" | "self_door_down" => ERROR,
         _ => return None,
     };
     // R737: the self-hosted door's own notices. The wait and the lift are the log's sentence; the
     // ending and the recovery offer carry the one tap that resumes the turn, never a replay.
     match code {
-        "self_door_waiting" | "self_door_back" => {
+        "self_door_waiting" | "self_door_back" | "provider_answered" => {
             return Some(Notice {
                 level,
                 code: code.to_string(),
@@ -747,7 +763,7 @@ mod tests {
             follow: None,
             action: None,
         };
-        let block = notice_block(&n, 250, "s-1");
+        let block = notice_block(&n, 250, &notice_id(&n.code, 1_700_000_000_000), "s-1");
         let body = block
             .strip_prefix("```letibot-notice\n")
             .and_then(|b| b.strip_suffix("\n```"))
@@ -758,6 +774,10 @@ mod tests {
         assert_eq!(v["text"], "glm/glm-5.4 has gone quiet");
         assert_eq!(v["model"], "glm/glm-5.4");
         assert_eq!(v["since_ms"], 250);
+        assert_eq!(
+            v["id"], "provider_stall@1700000000000",
+            "a client dismisses the notice by its id, which does not move while the event stands"
+        );
         assert!(v.get("follow").is_none(), "a trouble names no follow route");
         assert!(v.get("action").is_none(), "a trouble offers no tap");
     }
@@ -770,7 +790,7 @@ mod tests {
         assert_eq!(n.level, INFO);
         assert_eq!(n.code, "turn_continues");
         assert_eq!(n.effect(), Effect::Remark);
-        let v = n.body(1800, "s-1");
+        let v = n.body(1800, "turn_continues@1", "s-1");
         assert_eq!(v["follow"]["method"], "POST");
         assert_eq!(v["follow"]["path"], "/v1/chat/completions");
         assert_eq!(v["follow"]["body"]["stream"], true);
@@ -803,7 +823,7 @@ mod tests {
             "the offer stands until answered"
         );
         assert_eq!(back.action, Some(Action::RETRY));
-        let v = back.body(500, "s-42");
+        let v = back.body(500, "provider_back@1", "s-42");
         assert_eq!(v["action"]["id"], "retry");
         assert_eq!(v["action"]["label"], "Resume the turn");
         assert_eq!(v["action"]["method"], "POST");

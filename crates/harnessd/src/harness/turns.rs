@@ -1336,6 +1336,9 @@ impl Harness {
         // said it is there, and a session reopened inside one daemon (a parked session, a
         // `/resume`) drew no row for a child that was working the whole time (R531).
         self.subagents.announce_children();
+        // A provider-trouble notice a dead daemon left standing is in this hub's view already, and
+        // is this session's to lift when its door next answers.
+        self.seed_provider_trouble();
         notice
     }
 
@@ -4393,6 +4396,7 @@ impl Harness {
                         nothing_listens_sentence(&self.model_name(), &attempt_host, &e)
                     ),
                 );
+                self.note_provider_trouble();
             }
             // R451: the door said NOTHING at all, and this is not the ladder's failure to run. The
             // ladder counts CALLS, and every endpoint wait below starts a fresh one, so one
@@ -4441,6 +4445,7 @@ impl Harness {
                             crate::restart::span(self.cfg.self_door_restart_budget)
                         ),
                     );
+                    self.note_provider_trouble();
                 }
                 let left = self
                     .cfg
@@ -5346,6 +5351,7 @@ impl Harness {
         }
         self.hub
             .warn("model_endpoint_retry", outage.did_not_answer());
+        self.note_provider_trouble();
     }
 
     /// The outage is over and something else is the news: the count goes to `metrics.db` and the
@@ -5436,6 +5442,7 @@ impl Harness {
             1
         };
         self.trouble_kind = kind.clone();
+        let quota = kind == "quota";
         self.hub.publish(SessionEvent::ProviderTrouble {
             kind,
             // The model the round was on, named before any switch is applied: the fact is about the
@@ -5446,6 +5453,11 @@ impl Harness {
             count: self.trouble_count,
             switched_to,
         });
+        // A spent account is the one trouble filed as a warning a head holds standing; the other
+        // kinds are the live line's and are lifted by its own ending.
+        if quota {
+            self.note_provider_trouble();
+        }
     }
 
     /// Is the model itself the likely fault? A refusal, a spent account, a server that is down, or a run
@@ -6459,6 +6471,9 @@ impl Harness {
                 other => return DoorWait::Ended(other),
             }
             if self.provider.as_deref().is_some_and(|p| p.answers_now()) {
+                // The probe that answered is proof for every session on this door: the ones that
+                // are not waiting it out here get their standing notice lifted now.
+                self.lift_provider_trouble(false);
                 return DoorWait::Back;
             }
             let left = self.cfg.self_door_restart_budget.saturating_sub(*waited);

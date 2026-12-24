@@ -368,6 +368,8 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     ("self_door_waiting", Class::Routine, Action::Nothing),
     // The door answered again and the turn goes on; the wait's notice comes down with it.
     ("self_door_back", Class::Routine, Action::Nothing),
+    // A provider that had a trouble notice standing answered a request or a probe: it comes down.
+    ("provider_answered", Class::Routine, Action::Nothing),
     // The door stayed down for the whole restart window: the turn ended, the session keeps watching.
     ("self_door_down", Class::Failure, Action::Nothing),
     // The door answered after the turn ended: the offer to resume it, one tap on a head.
@@ -1593,6 +1595,8 @@ pub const STATUS: &[&str] = &[
     // A self-hosted door the turn is waiting for, and the lift when it answers again.
     "self_door_waiting",
     "self_door_back",
+    // A provider that had a trouble notice standing answered again: the notice comes down.
+    "provider_answered",
     // The session's own switches, and the wall it is standing at.
     "auto_compact_no_progress",
     "nags_paused",
@@ -2271,13 +2275,14 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_143_routine_18_refused_and_136_failures() {
+    fn the_table_is_144_routine_18_refused_and_136_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 297, "the table's size");
-        // 143: housekeeping, a command's own answer, and a hiccup already being handled. The newest
-        // are `self_door_waiting`, `self_door_back` and `provider_back` (a self-hosted door that is
-        // down, the lift when it answers, and the offer to `/retry` after the window ran out); before
+        assert_eq!(TABLE.len(), 298, "the table's size");
+        // 144: housekeeping, a command's own answer, and a hiccup already being handled. The newest
+        // are `self_door_waiting`, `self_door_back`, `provider_answered` and `provider_back` (a
+        // self-hosted door that is down, the lift when it answers, the lift of any provider trouble
+        // that answered, and the offer to `/retry` after the window ran out); before
         // them `daemon_updated` (the daemon re-executed onto a new build) and R738's
         // `operator_ask_expired` (an unanswered ask stopped holding a settled session); before them
         // R742's `todo_check_quiet` (a plan-check that named no act: parked on a person's answer,
@@ -2301,9 +2306,9 @@ mod the_register_census {
         // a longer deadline),
         // `reseat_prompts_kept` (R442: the prompt came back), `endpoint_wait`, `mode_restored` and
         // `breaker_reopened`.
-        assert_eq!(count(Class::Routine), 143, "the limits are routine");
+        assert_eq!(count(Class::Routine), 144, "the limits are routine");
         assert_eq!(count(Class::Refused), 18, "the eighteen in READER_INPUT");
-        // 136, and 143 + 18 + 136 is the 297 above: every row sits in exactly one register.
+        // 136, and 144 + 18 + 136 is the 298 above: every row sits in exactly one register.
         // The newest failure is `self_door_down` - a self-hosted door that stayed down for the
         // whole restart window, so the turn ended and the session keeps watching; before it R708's
         // `config_fallback` - a `leticode.toml` that will not parse,
