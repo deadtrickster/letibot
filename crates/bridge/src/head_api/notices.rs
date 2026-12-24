@@ -100,6 +100,12 @@ impl Notice {
     }
 }
 
+/// A notice's `since_ms` for an event stamped `ts`. An event with no stamp (`0`) has no age: it is
+/// said as `0`, which a chat reads as "not known", never as the time since the epoch.
+pub fn age_ms(ts: u64, now: u64) -> u64 {
+    if ts == 0 { 0 } else { now.saturating_sub(ts) }
+}
+
 /// The block one notice is: the fence, the object, the fence, and nothing beside it.
 pub fn notice_block(notice: &Notice, since_ms: u64) -> String {
     letibot_wire::fence::bare(NOTICE_FENCE, &notice.body(since_ms).to_string())
@@ -662,5 +668,15 @@ mod tests {
         assert_eq!(v["follow"]["path"], "/v1/chat/completions");
         assert_eq!(v["follow"]["body"]["stream"], true);
         assert_eq!(v["follow"]["body"]["letibot"]["follow"], true);
+    }
+
+    /// An event with no stamp says no age: `0`, not the milliseconds since the epoch that a chat
+    /// drew as "since 20811d". A stamp from the future is no age either.
+    #[test]
+    fn an_unstamped_event_has_no_age() {
+        let now = 1_798_000_000_000;
+        assert_eq!(age_ms(0, now), 0);
+        assert_eq!(age_ms(now - 90_000, now), 90_000);
+        assert_eq!(age_ms(now + 5, now), 0);
     }
 }

@@ -470,9 +470,10 @@ that prompt the provider served from cache; zeros are **not measured yet**, whic
 differently from a full window. `turn_id` is the running turn's, `null` while idle. `notice` is the
 provider trouble still unresolved - the same object a stream carries - and `null` when the newest
 of what this server saw live and what the daemon filed beside the conversation is a lift;
-`since_ms` in it is how long it has been standing. A name the ladder skipped is in neither: it is
-said in the stream and leaves the standing trouble standing. A session with `/remote-control` off is
-`404`, as every other route. `priority` is the session's `/priority` word (R723): `set` is what the
+`since_ms` in it is how long it has been standing, and `0` when the event carried no time. A
+name the ladder skipped is in neither: it is said in the stream and leaves the standing trouble
+standing. A session with `/remote-control` off is `404`, as every other route.
+`priority` is the session's `/priority` word (R723): `set` is what the
 operator set - `interactive`, `background`, or `auto` when they set nothing - and `effective` is the
 word its next model request carries, `interactive` or `batch`, which this route can only state when
 the setting is explicit (the `background` setting is what the wire calls `batch`). Under `auto` it is

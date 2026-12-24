@@ -5272,9 +5272,10 @@ fn latest_notice(
         .chain(notices::latest_filed(filed))
         .max_by_key(|(_, ts)| *ts)?;
     (newest.0.effect() != notices::Effect::Lift).then(|| {
-        newest
-            .0
-            .body(letibot_sessionlog::registry::now_ms().saturating_sub(newest.1))
+        newest.0.body(notices::age_ms(
+            newest.1,
+            letibot_sessionlog::registry::now_ms(),
+        ))
     })
 }
 
@@ -9212,7 +9213,7 @@ fn follow_turn(
                 // message, never into the model's context. The turn goes on underneath it.
                 if let Some(notice) = notice_of(&event) {
                     server.remember_notice(session_id, &event, ts);
-                    let since = letibot_sessionlog::registry::now_ms().saturating_sub(ts);
+                    let since = notices::age_ms(ts, letibot_sessionlog::registry::now_ms());
                     if !emit_notice(emitter, &notice_block(&notice, since)) {
                         return FollowEnd::ClientGone;
                     }
