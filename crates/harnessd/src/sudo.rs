@@ -54,8 +54,8 @@ pub fn install() -> Result<Plumbing, String> {
     };
     if !askpass.is_file() {
         return Err(format!(
-            "letibot-askpass is not beside {} — it is a symlink to `letibot-multi`, so make \
-             one: ln -s letibot-multi {}/letibot-askpass",
+            "letibot-askpass is not beside {} — install it (`letibot-secret`'s lean build), or \
+             link the multicall: ln -s letibot-multi {}/letibot-askpass",
             exe.display(),
             dir.display()
         ));

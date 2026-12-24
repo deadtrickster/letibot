@@ -152,6 +152,22 @@ st=$?
 [ "$st" -eq 0 ] && note "source: install.sh exits 0" || fail "source: install.sh exits 0" "$out"
 layout_ok source "$T/src/bin"
 
+# A source build that made the lean helpers installs them as themselves: `sudo -A` starts the
+# helper inside a 64 MiB cgroup, which the multicall does not fit in.
+checkout "$T/srclean"
+built_was=$BUILT
+BUILT="$BUILT letibot-askpass letibot-secret"
+out="$(install srclean "$T/srclean/install.sh")"
+st=$?
+BUILT=$built_was
+d="$T/srclean/bin"
+if [ "$st" -eq 0 ] && [ -f "$d/letibot-askpass" ] && ! [ "$d/letibot-askpass" -ef "$d/letibot-multi" ] &&
+  [ -f "$d/letibot-secret" ] && ! [ "$d/letibot-secret" -ef "$d/letibot-multi" ]; then
+  note "source: lean letibot-askpass and letibot-secret are installed as their own files"
+else
+  fail "source: lean letibot-askpass and letibot-secret are installed as their own files" "exit $st: $out $(ls -lai "$d" 2>&1)"
+fi
+
 # The checkout's launcher is an ELF: refused, and the installed script is left as it was.
 checkout "$T/srcelf"
 mkdir -p "$T/srcelf/bin"

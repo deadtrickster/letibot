@@ -45,6 +45,9 @@ members = [
     "crates/backend",
     "crates/turn",
     "crates/sessionlog",
+    # **The secret helpers** (`letibot-askpass`, `letibot-secret`): their own small binaries, because
+    # `sudo -A` runs them inside a tool call's 64 MiB cgroup and the multicall cannot start there.
+    "crates/secret",
     "crates/tui",
     "crates/ui",
     # **The second similarity tier**, one level below the tool runtime that scores
@@ -220,4 +223,5 @@ rano = { git = "https://github.com/deadtrickster/rano", rev = "ef5af824c5997f6b9
 letibot-bridge = { path = "crates/bridge" }
 letibot-activation = { path = "crates/activation" }
 letibot-paths = { path = "crates/paths" }
+letibot-secret = { path = "crates/secret" }
 letibot-testenv = { path = "crates/testenv" }

@@ -243,11 +243,16 @@ for name in $launchers; do
 done
 
 # The role names of `letibot-multi` (install.sh's ROLE_LINKS) are made here, as an install makes
-# them: `harnessd` looks for `letibot-askpass` beside itself.
+# them: `harnessd` looks for `letibot-askpass` beside itself. The lean build of a role wins: `sudo -A`
+# starts it inside a 64 MiB cgroup, and a local multicall's libraries alone are past that.
 roles=$(sed -n 's/^ROLE_LINKS="\(.*\)"$/\1/p' "$tree/install.sh" | head -1)
 for name in $roles; do
-  [ -x "$dest/letibot-multi" ] || break
-  ln -f "$dest/letibot-multi" "$dest/$name.new.$$" 2>/dev/null || cp -p "$dest/letibot-multi" "$dest/$name.new.$$"
+  if [ -x "$built/$name" ] && ! cmp -s "$built/$name" "$built/letibot-multi"; then
+    cp -p "$built/$name" "$dest/$name.new.$$"
+  else
+    [ -x "$dest/letibot-multi" ] || break
+    ln -f "$dest/letibot-multi" "$dest/$name.new.$$" 2>/dev/null || cp -p "$dest/letibot-multi" "$dest/$name.new.$$"
+  fi
   mv -f "$dest/$name.new.$$" "$dest/$name"
   installed="$installed $name"
 done

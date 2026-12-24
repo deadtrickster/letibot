@@ -13,8 +13,8 @@ pub fn run(role: Role, args: &[std::ffi::OsString]) -> ExitCode {
     match role {
         // `sudo`, `ssh` and `git` run this one by PATH with their prompt as argv[1]. It is a
         // thin wrapper over the generic helper, so there is one place a secret is asked for.
-        Role::Askpass => crate::secret::askpass(args),
-        Role::Secret => crate::secret::run(&args_to_strings(args)),
+        Role::Askpass => letibot_secret::askpass(args),
+        Role::Secret => letibot_secret::run(&args_to_strings(args)),
         // Wired, and it is the last one. `letibot_harnessd::cli::run` is that binary's body,
         // and this arm mirrors ITS `main` exactly, including the `harnessd: {e}` prefix a person
         // reading a failed start has always seen.

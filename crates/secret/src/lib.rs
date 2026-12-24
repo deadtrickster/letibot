@@ -16,6 +16,12 @@
 //! The binary is also what `SUDO_ASKPASS`, `SSH_ASKPASS` and `GIT_ASKPASS` point at, through
 //! `letibot-askpass`: those three run a helper with the program's prompt as argv[1] and read the
 //! value off its stdout. [`askpass`] turns exactly that into one of these asks.
+//!
+//! `letibot-secret probe` raises the same card and prints only a digest of the answer, so a person
+//! can check the door end to end with a dummy word that is never printed or stored.
+//!
+//! These are their own binaries rather than roles of `letibot-multi`: a tool call's cgroup is
+//! 64 MiB by default, and the multicall's libraries take more than that before `main`.
 
 use std::io::Write;
 use std::process::ExitCode;
@@ -59,7 +65,7 @@ impl Ask {
     }
 }
 
-/// The `letibot-secret` role: `ask`, or `--help`.
+/// The `letibot-secret` role: `ask`, `probe`, or `--help`.
 pub fn run(args: &[String]) -> ExitCode {
     match args.first().map(String::as_str) {
         Some("ask") => {
@@ -72,12 +78,22 @@ pub fn run(args: &[String]) -> ExitCode {
             };
             deliver(&ask)
         }
+        Some("probe") => {
+            let ask = match parse_probe(&args[1..]) {
+                Ok(a) => a,
+                Err(why) => {
+                    eprintln!("letibot-secret: {why}");
+                    return ExitCode::from(2);
+                }
+            };
+            probe_at(&ask, &Door::from_env())
+        }
         Some("--help" | "-h" | "help") | None => {
             print_usage();
             ExitCode::SUCCESS
         }
         Some(other) => {
-            eprintln!("letibot-secret: no such verb: {other} (there is one: `ask`)");
+            eprintln!("letibot-secret: no such verb: {other} (there are two: `ask`, `probe`)");
             ExitCode::from(2)
         }
     }
@@ -100,7 +116,7 @@ fn parse(args: &[String]) -> Result<Ask, String> {
             "--host" => ask.host = value("a host name or a list of them")?,
             "--keep" => {
                 let span = value("a span - `15m`, `90s`, `1h`")?;
-                let d = leticode_config::parse_span(&span)?;
+                let d = letibot_paths::parse_span(&span)?;
                 if d > KEEP_MOST {
                     return Err(format!(
                         "--keep {span} is longer than the {KEEP_MOST:?} a value may be kept: a \
@@ -135,9 +151,58 @@ fn parse(args: &[String]) -> Result<Ask, String> {
     Ok(ask)
 }
 
+/// What a probe's card says when the caller names nothing: a test word, never a real secret.
+const PROBE_FOR: &str = "letibot-secret probe: type a dummy test word, not a real secret";
+
+/// `probe [--for TEXT]`: an ask with no key, so nothing is kept and the card is always raised.
+fn parse_probe(args: &[String]) -> Result<Ask, String> {
+    let mut ask = Ask {
+        for_what: PROBE_FOR.to_string(),
+        ..Ask::default()
+    };
+    let mut it = args.iter();
+    while let Some(flag) = it.next() {
+        match flag.as_str() {
+            "--for" => {
+                ask.for_what = it
+                    .next()
+                    .cloned()
+                    .ok_or("--for needs the words a person reads on the card")?
+            }
+            other => return Err(format!("probe takes only --for, not {other}")),
+        }
+    }
+    ask.command = std::env::var("LETIBOT_COMMAND").unwrap_or_default();
+    Ok(ask)
+}
+
+/// The first 16 hex digits of the value's sha256, over the value's bytes with no newline, so
+/// `printf %s WORD | sha256sum | cut -c1-16` gives the same digits.
+pub fn probe_digest(value: &str) -> String {
+    use sha2::Digest;
+    let sum = sha2::Sha256::digest(value.as_bytes());
+    sum.iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+/// Raise the card and print only the digest of the answer.
+fn probe_at(ask: &Ask, door: &Door) -> ExitCode {
+    match fetch(ask, door) {
+        Ok(value) => {
+            println!("sha256:{}", probe_digest(&value));
+            ExitCode::SUCCESS
+        }
+        Err(code) => code,
+    }
+}
+
 /// What `letibot-askpass` is: a program's prompt on argv, the value on stdout. `sudo`, `ssh`
 /// and `git` all invoke a helper this way, so one function serves all three.
 pub fn askpass(args: &[std::ffi::OsString]) -> ExitCode {
+    // No program asks for a password with the prompt `--version`, so `letibot doctor` can.
+    if args.len() == 1 && args[0] == "--version" {
+        println!("letibot-askpass {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     let prompt = args
         .first()
         .map(|s| s.to_string_lossy().into_owned())
@@ -166,6 +231,8 @@ struct Door {
     forwarded: String,
     /// `LETIBOT_SESSION`.
     session: String,
+    /// `LETIBOT_NO_SECRET_DOOR`: set by a seat that carries no door on purpose, saying which.
+    withheld: String,
 }
 
 impl Door {
@@ -190,9 +257,14 @@ impl Door {
             seated: get("LETIBOT_SOCKET"),
             forwarded,
             session,
+            withheld: get(NO_DOOR),
         }
     }
 }
+
+/// The variable a seat with no secret door sets, so the helper can say why instead of claiming
+/// there is no session. Its value is the seat's level (`tight`).
+pub const NO_DOOR: &str = "LETIBOT_NO_SECRET_DOOR";
 
 /// Ask the daemon, print the value, and say what happened when there is none.
 pub fn deliver(ask: &Ask) -> ExitCode {
@@ -201,33 +273,8 @@ pub fn deliver(ask: &Ask) -> ExitCode {
 
 /// [`deliver`] at a door that was handed in rather than read.
 fn deliver_at(ask: &Ask, door: &Door) -> ExitCode {
-    let want = ask.want();
-    // Two doors, and which one is set IS the answer: a session's own commands are given the
-    // seated socket, and a program on another machine is given the askpass-only one, which it
-    // reaches through an `ssh -R` forward.
-    let answer = if !door.forwarded.is_empty() {
-        if door.session.is_empty() {
-            eprintln!(
-                "letibot-secret: LETIBOT_ASKPASS_SOCKET is set but LETIBOT_SESSION is not, so \
-                 there is no session to ask in"
-            );
-            return ExitCode::FAILURE;
-        }
-        askpass_unseated(&door.forwarded, &door.session, &want)
-    } else if door.seated.is_empty() || door.session.is_empty() {
-        eprintln!(
-            "letibot-secret: not inside a letibot session (LETIBOT_SOCKET / LETIBOT_SESSION \
-             unset), so there is nobody to ask. Nothing was shown and no value was printed."
-        );
-        return ExitCode::FAILURE;
-    } else {
-        ask_seated(&door.seated, &door.session, &want)
-    };
-    match answer {
-        Ok(SecretAnswer {
-            secret: Some(value),
-            ..
-        }) => {
+    match fetch(ask, door) {
+        Ok(value) => {
             let mut out = std::io::stdout().lock();
             // The value and a newline, nothing else: every caller of a helper - `sudo`, `ssh`,
             // `git`, a shell's `$(...)` - reads this stream as the secret and nothing but it.
@@ -236,6 +283,57 @@ fn deliver_at(ask: &Ask, door: &Door) -> ExitCode {
             let _ = out.flush();
             ExitCode::SUCCESS
         }
+        Err(code) => code,
+    }
+}
+
+/// Why no ask can be made from here, or `None` when a door is set.
+fn no_door(door: &Door) -> Option<String> {
+    if !door.forwarded.is_empty() {
+        return door.session.is_empty().then(|| {
+            "LETIBOT_ASKPASS_SOCKET is set but LETIBOT_SESSION is not, so there is no session \
+             to ask in"
+                .to_string()
+        });
+    }
+    if !door.seated.is_empty() && !door.session.is_empty() {
+        return None;
+    }
+    Some(if door.withheld.is_empty() {
+        "not inside a letibot session (LETIBOT_SOCKET / LETIBOT_SESSION unset), so there is \
+         nobody to ask. Nothing was shown and no value was printed."
+            .to_string()
+    } else {
+        format!(
+            "this command runs in a {} seat, which carries no secret door: a child session \
+             (one a parent or a bridge seat started) holds no secrets. Ask from a top-level \
+             session, or start this one at `allow-all`. Nothing was shown and no value was \
+             printed.",
+            door.withheld
+        )
+    })
+}
+
+/// Ask the daemon for the value. An `Err` has already been said on stderr.
+fn fetch(ask: &Ask, door: &Door) -> Result<String, ExitCode> {
+    if let Some(why) = no_door(door) {
+        eprintln!("letibot-secret: {why}");
+        return Err(ExitCode::FAILURE);
+    }
+    let want = ask.want();
+    // Two doors, and which one is set IS the answer: a session's own commands are given the
+    // seated socket, and a program on another machine is given the askpass-only one, which it
+    // reaches through an `ssh -R` forward.
+    let answer = if !door.forwarded.is_empty() {
+        askpass_unseated(&door.forwarded, &door.session, &want)
+    } else {
+        ask_seated(&door.seated, &door.session, &want)
+    };
+    match answer {
+        Ok(SecretAnswer {
+            secret: Some(value),
+            ..
+        }) => Ok(value),
         Ok(SecretAnswer { secret: None, why }) => {
             match why {
                 Some(why) => eprintln!("letibot-secret: no secret was given — {why}"),
@@ -244,11 +342,11 @@ fn deliver_at(ask: &Ask, door: &Door) -> ExitCode {
                      or the person refused"
                 ),
             }
-            ExitCode::FAILURE
+            Err(ExitCode::FAILURE)
         }
         Err(why) => {
             eprintln!("letibot-secret: {why}");
-            ExitCode::FAILURE
+            Err(ExitCode::FAILURE)
         }
     }
 }
@@ -290,6 +388,7 @@ letibot-secret — ask the person for a secret, and keep it out of the conversat
 
 USAGE
   letibot-secret ask --for TEXT [--key NAME] [--keep SPAN] [--prompt TEXT] [--host NAMES]
+  letibot-secret probe [--for TEXT]
 
   --for TEXT     what will use it, in your words: the card's first line (required)
   --key NAME     the name the value is filed under, so a second ask can be answered from
@@ -305,7 +404,13 @@ USAGE
   empty stdout. Set from a session's own environment: LETIBOT_SOCKET, LETIBOT_SESSION.
   `LETIBOT_ASKPASS_SOCKET` names the askpass-only socket an `ssh -R` forward reaches.
 
-  letibot-askpass PROMPT     what SUDO_ASKPASS/SSH_ASKPASS/GIT_ASKPASS run (same binary).
+  probe raises the same card, never keeps the answer, and prints only `sha256:` and the first
+  16 hex digits of the word typed (`printf %s WORD | sha256sum | cut -c1-16`). For checking the
+  door with a dummy word; the word itself is never printed.
+
+  A child session's commands (a tight seat) carry no door: there the helper says so and exits 1.
+
+  letibot-askpass PROMPT     what SUDO_ASKPASS/SSH_ASKPASS/GIT_ASKPASS run.
 
 EXAMPLES
   letibot-secret ask --for 'sudo on lubuntu1-3' --key fleet-sudo --keep 15m \\
@@ -395,5 +500,49 @@ mod tests {
             ..Door::default()
         };
         assert_eq!(deliver_at(&one_ask(), &door), ExitCode::FAILURE);
+    }
+
+    /// A seat that withholds the door says so, so a child's `sudo -A` is not reported as running
+    /// outside any session.
+    #[test]
+    fn a_seat_with_no_door_says_which_seat_and_what_to_do() {
+        let outside = no_door(&Door::default()).expect("no door");
+        assert!(
+            outside.contains("not inside a letibot session"),
+            "{outside}"
+        );
+        let tight = no_door(&Door {
+            withheld: "tight".into(),
+            ..Door::default()
+        })
+        .expect("no door");
+        assert!(tight.contains("tight seat"), "{tight}");
+        assert!(tight.contains("allow-all"), "{tight}");
+        assert!(!tight.contains("not inside"), "{tight}");
+        let seated = Door {
+            seated: "/s.sock".into(),
+            session: "s".into(),
+            withheld: "tight".into(),
+            ..Door::default()
+        };
+        assert_eq!(no_door(&seated), None, "a door that is set wins");
+    }
+
+    /// The digest is the one `printf %s WORD | sha256sum | cut -c1-16` prints.
+    #[test]
+    fn the_probe_digest_matches_sha256sum_without_a_newline() {
+        // sha256("") and sha256("abc"), the standard vectors.
+        assert_eq!(probe_digest(""), "e3b0c44298fc1c14");
+        assert_eq!(probe_digest("abc"), "ba7816bf8f01cfea");
+    }
+
+    #[test]
+    fn a_probe_takes_only_for_and_keeps_nothing() {
+        let ask = parse_probe(&argv(&[])).expect("a bare probe");
+        assert_eq!(ask.for_what, PROBE_FOR);
+        assert_eq!((ask.key, ask.keep), (None, None));
+        let ask = parse_probe(&argv(&["--for", "tunnel test"])).expect("--for");
+        assert_eq!(ask.for_what, "tunnel test");
+        assert!(parse_probe(&argv(&["--key", "k"])).is_err());
     }
 }

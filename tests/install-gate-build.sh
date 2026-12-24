@@ -67,6 +67,8 @@ printf '#!/bin/sh\necho "leticode from the built tree"\n' >"$gate/scripts/letico
 
 build=$T/build/target-gnj
 built_all "$build/release"
+# The lean helper the gate's `cargo build --bins` makes: installed as itself, not as the multicall.
+built_bin "$build/release" letibot-askpass
 # The old box layout: letibot and leticode in the install directory are symlinks into a working
 # checkout. The install replaces each with a regular copy from the built tree.
 dest=$main/target/release
@@ -88,6 +90,11 @@ if [ -x "$dest/letibot-askpass" ]; then
   note "the role names install.sh lists are made beside it"
 else
   fail "the role names install.sh lists are made beside it" "$(ls -l "$dest" 2>&1)"
+fi
+if cmp -s "$dest/letibot-askpass" "$build/release/letibot-askpass"; then
+  note "a role with its own lean build is installed as that build"
+else
+  fail "a role with its own lean build is installed as that build" "$(ls -li "$dest" 2>&1)"
 fi
 if [ "$st" = 0 ] && printf '%s' "$out" | grep -q 'letibot is a repository script'; then
   note "a launcher in BINARIES is said to be a script, not a missing build product"
@@ -122,6 +129,11 @@ if [ "$st" = 0 ] && answers "$dest/harnessd" "$hand/target/release"; then
   note "by hand in a worktree, the worktree's own target follows its HEAD's build"
 else
   fail "by hand in a worktree, the worktree's own target follows its HEAD's build" "$out"
+fi
+if [ "$dest/letibot-askpass" -ef "$dest/letibot-multi" ] || cmp -s "$dest/letibot-askpass" "$dest/letibot-multi"; then
+  note "a role with no lean build is the multicall under its name"
+else
+  fail "a role with no lean build is the multicall under its name" "$(ls -li "$dest" 2>&1)"
 fi
 
 # ---------------------------------------------------------------------------------------

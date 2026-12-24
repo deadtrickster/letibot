@@ -437,6 +437,15 @@ pub struct HostBackend {
     dotenv: bool,
 }
 
+/// A tight seat carries no secret door, by design. The marker lets `letibot-secret` say that instead
+/// of "not inside a letibot session"; the name is `letibot_secret::NO_DOOR`.
+fn seat_env_with_door_note(mut env: Vec<(String, String)>, tight: bool) -> Vec<(String, String)> {
+    if tight {
+        env.push(("LETIBOT_NO_SECRET_DOOR".to_string(), "tight".to_string()));
+    }
+    env
+}
+
 impl HostBackend {
     /// A read-only backend. `write` refuses.
     pub fn new(root: impl AsRef<Path>) -> Result<Self, BackendError> {
@@ -737,7 +746,7 @@ impl HostBackend {
         if spares {
             host = host.with_console_shell(crate::console_bash::shell());
         }
-        host.set_confined_env(seat.env);
+        host.set_confined_env(seat_env_with_door_note(seat.env, seat.home.is_none()));
         host.set_secret_env(seat.secret_env);
         Ok(HostBackend {
             processes: Some(std::sync::Arc::new(host)),
@@ -1919,6 +1928,14 @@ pub fn default_skip(e: &DirEntry) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    /// Only the tight seat names a withheld door: a wide seat carries the real one.
+    #[test]
+    fn only_a_tight_seat_says_it_has_no_secret_door() {
+        let note = ("LETIBOT_NO_SECRET_DOOR".to_string(), "tight".to_string());
+        assert!(super::seat_env_with_door_note(Vec::new(), true).contains(&note));
+        assert!(super::seat_env_with_door_note(Vec::new(), false).is_empty());
+    }
 
     /// The two accessors answer two different questions, and filling a fact named `workspace`
     /// from `root_path()` says `workspace: /` for a seat rooted at the host. The configuration

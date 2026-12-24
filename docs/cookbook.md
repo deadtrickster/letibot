@@ -335,6 +335,17 @@ alt-k is *keep it N min* - and two asks for the same key at once are ONE card th
 commands it settles. Nothing is ever written to disk or to the store, and the value joins the
 session's output masking the moment it is given, so a command that echoes it prints `****`.
 
+**Which sessions have the door.** A top-level session's commands carry it (`LETIBOT_SOCKET`,
+`LETIBOT_SESSION`, `SUDO_ASKPASS`, `SSH_ASKPASS`, `GIT_ASKPASS`), and so does a session at
+`allow-all`, which runs with no boundary. A child in the tight seat does not, and that includes a
+leticode package a Claude Code seat started: a child holds no secrets by design. There the helper
+exits 1 and says it is in a tight seat.
+
+**Checking the door with a dummy word.** `letibot-secret probe --for "door check"` raises the same
+card, keeps nothing, and prints only `sha256:` and the first 16 hex digits of what was typed. The
+person compares that against `printf %s WORD | sha256sum | cut -c1-16`, so no real password is
+used and the word is never printed or stored.
+
 **A local `sudo`** needs nothing: the shim on `PATH` adds `-A`. `sudo -n` is untouched, so a
 probe still answers *no*.
 

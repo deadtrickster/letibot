@@ -17,8 +17,8 @@
 #   $PREFIX/harnessd           the daemon — the session, the gate, the model connection
 #   $PREFIX/letibot-tui        the head — the terminal interface you look at
 #   $PREFIX/letibot-multi      every role of the Rust binary, picked by argv[0] or the first word
-#   $PREFIX/letibot-askpass    a hardlink to letibot-multi: what `sudo`, `ssh` and `git` run
-#                              to ask for a password
+#   $PREFIX/letibot-askpass    what `sudo`, `ssh` and `git` run to ask for a password: its own
+#                              small build, or a hardlink to letibot-multi from an archive
 #   $PREFIX/letibot-secret     the generic helper: `letibot-secret ask --for "what uses it"`
 #   $PREFIX/letibot            the command you type: starts the daemon if needed, attaches a head
 #   $PREFIX/leticode           the same, seated as leticode (shell and web_fetch on, automode-edits)
@@ -571,13 +571,18 @@ sign_keeping_identity() {
   fi
 }
 
-# `letibot-askpass` and the other ROLE_LINKS are `letibot-multi` under the role's name, a
-# hardlink where the filesystem allows one.
+# `letibot-askpass` and the other ROLE_LINKS are their own lean build when `$1` carries one, since
+# `sudo -A` starts the helper inside a 64 MiB cgroup. Otherwise `letibot-multi` under the role's
+# name, a hardlink where the filesystem allows one.
 role_copies() {
   multi="$INSTALL_DIR/letibot-multi"
-  [ -f "$multi" ] || return 0
   for role in $ROLE_LINKS; do
     is_launcher "$role" && die "$role is both a launcher and a role of letibot-multi"
+    if [ -n "${1:-}" ] && [ -f "$1/$role" ] && ! is_script "$1/$role"; then
+      put_file "$1/$role" "$role"
+      continue
+    fi
+    [ -f "$multi" ] || continue
     rm -f "$INSTALL_DIR/$role"
     ln "$multi" "$INSTALL_DIR/$role" 2>/dev/null || put_file "$multi" "$role"
   done
@@ -632,7 +637,7 @@ build_from_source() {
       -p letibot-harnessd --bin harnessd >&2
     cargo build --release --manifest-path "$src/Cargo.toml" --no-default-features \
       -p letibot-tui --bin letibot-tui -p letibot --bin letibot-multi -p letibot-bridge --bin letibot-mcp \
-      -p letibot-acp --bin letibot-acp >&2
+      -p letibot-acp --bin letibot-acp -p letibot-secret --bin letibot-askpass --bin letibot-secret >&2
     out="$src/target/release"
     for want in $BINARIES; do
       is_launcher "$want" && continue
@@ -652,7 +657,8 @@ build_from_source() {
   # accepted whatever else `-p` selects.
   cargo build --release --manifest-path "$src/Cargo.toml" \
     --features letibot-harnessd/local,letibot/local \
-    --bin harnessd --bin letibot-tui --bin letibot-multi --bin letibot-mcp --bin letibot-acp >&2
+    --bin harnessd --bin letibot-tui --bin letibot-multi --bin letibot-mcp --bin letibot-acp \
+    --bin letibot-askpass --bin letibot-secret >&2
   out="$src/target/release"
   for want in $BINARIES; do
     is_launcher "$want" && continue
@@ -686,7 +692,7 @@ letibot: the daemon, the head and the Claude Code bridge, into LETIBOT_INSTALL_D
   sh install.sh --help    this
 
 What it installs: harnessd letibot-tui letibot-multi letibot leticode letibot-mcp letibot-acp,
-letibot-askpass (letibot-multi under the name `sudo` calls). It installs no model: the head asks
+letibot-askpass (what `sudo` calls: its own small build, or letibot-multi under that name). It installs no model: the head asks
 for one on the first message.
 
 **The default install is CLOUD-ONLY**: the daemon links no llama.cpp and serves a provider. A
@@ -874,7 +880,7 @@ main() {
       have_bridge=1
     fi
   done
-  role_copies
+  role_copies "$from"
   # **What an install that carries no llama does with the four files an older one left.** They sit
   # beside the binaries, which is where the loader's `$ORIGIN` looks, so a stale `libllama.so.0`
   # beside a daemon that links none is a directory claiming this box runs a local model about a

@@ -243,6 +243,46 @@ fn lexical(path: &Path) -> PathBuf {
     out
 }
 
+/// A span as the file writes it - `45m`, `1h30m`, `90s`, `2d`, or a bare `0` - or a refusal
+/// naming the shape. A bare number other than `0` is refused: minutes and seconds both read it.
+pub fn parse_span(s: &str) -> Result<std::time::Duration, String> {
+    let t = s.trim();
+    if t == "0" {
+        return Ok(std::time::Duration::ZERO);
+    }
+    let refuse = || {
+        format!(
+            "\"{t}\" is not a span: write a number and a unit - `45m`, `1h30m`, `90s`, `2d` - \
+             or `0`"
+        )
+    };
+    let (mut secs, mut digits, mut any) = (0u64, String::new(), false);
+    for c in t.chars() {
+        if c.is_ascii_digit() {
+            digits.push(c);
+            continue;
+        }
+        let per = match c {
+            's' => 1,
+            'm' => 60,
+            'h' => 3600,
+            'd' => 86_400,
+            _ => return Err(refuse()),
+        };
+        let n: u64 = digits.parse().map_err(|_| refuse())?;
+        secs = n
+            .checked_mul(per)
+            .and_then(|x| secs.checked_add(x))
+            .ok_or_else(refuse)?;
+        digits.clear();
+        any = true;
+    }
+    if !any || !digits.is_empty() {
+        return Err(refuse());
+    }
+    Ok(std::time::Duration::from_secs(secs))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

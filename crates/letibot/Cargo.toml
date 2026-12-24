@@ -29,8 +29,9 @@ local = ["letibot-harnessd/local"]
 # `letibot stats` and `letibot fb` (TODO R81): the metrics file's reader, and the one row a
 # shell mark writes.
 letibot-metrics = { workspace = true, features = ["store"] }
-# The askpass role's whole surface: attach to the daemon and carry one question.
 letibot-sessionlog.workspace = true
+# The askpass and secret roles: the same code the lean `letibot-askpass` binary runs.
+letibot-secret.workspace = true
 # The render role: `cli::run` is the renderer, moved out of its bin so this
 # dispatcher and that binary are one implementation.
 letibot-dialect-glm.workspace = true

@@ -227,7 +227,7 @@ names the `local` feature; a box that does not can drop the flag and install the
 ```sh
 # Every binary a launcher, the plugin or `letibot-askpass` names. The bridge's PACKAGE is
 # `letibot-bridge` and its binary is `letibot-mcp`, which is the name the plugin runs from PATH.
-BINS="harnessd letibot-tui letibot-mcp letibot-multi letibot-acp"
+BINS="harnessd letibot-tui letibot-mcp letibot-multi letibot-acp letibot-askpass letibot-secret"
 
 git fetch -q && git merge --ff-only -q origin/main
 for o in target/release/build/letibot-builtins-*/output; do
@@ -237,8 +237,6 @@ nice -n 10 cargo build --release --bins --features local
 for b in $BINS; do
   install -m755 "target/release/$b" ~/.local/bin/$b.new && mv -f ~/.local/bin/$b.new ~/.local/bin/$b
 done
-install -m755 target/release/letibot-multi ~/.local/bin/letibot-askpass.new &&
-  mv -f ~/.local/bin/letibot-askpass.new ~/.local/bin/letibot-askpass
 for l in letibot leticode; do
   install -m755 "scripts/$l" ~/.local/bin/$l.new && mv -f ~/.local/bin/$l.new ~/.local/bin/$l
 done
@@ -250,9 +248,13 @@ file `install.sh` copies, and `scripts/check-dist-names.sh` holds the three list
 archive, launcher names) to each other. A binary missing from it is a plugin whose server is not
 on `PATH` - Claude Code answers `command not found: letibot-mcp` and the session has no rooms.
 
+`letibot-askpass` and `letibot-secret` are their own small binaries (`crates/secret`), not the
+multicall: `sudo -A` starts the helper inside the tool call's cgroup, 64 MiB by default, and a
+local multicall maps llama.cpp and CUDA before `main`.
+
 The builtins loop drops build output another worktree left in a shared target dir. `install` then `mv` replaces a binary that is running, which a plain `cp` refuses with `Text file busy`. A running daemon or bridge keeps the old binary until it restarts. A `target/release/letibot` left by an older build is not used: ignore it.
 
-Doctor rows: `letibot is the launcher script`, `letibot-askpass is the multicall`, `versions agree`, `daemons run the installed binary`, `bridges run an installed binary`.
+Doctor rows: `letibot is the launcher script`, `letibot-askpass is current`, `versions agree`, `daemons run the installed binary`, `bridges run an installed binary`.
 
 ## On macOS
 

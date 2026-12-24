@@ -171,19 +171,35 @@ fn an_elf_named_letibot_fails_and_a_script_passes() {
 }
 
 #[test]
-fn askpass_is_the_multicall_by_inode_or_bytes() {
+fn askpass_is_the_multicall_or_its_own_lean_build() {
     let fx = Fx::new("askpass");
     let multi = fx.exe("bin/letibot-multi", b"\x7fELF multicall");
     std::fs::hard_link(&multi, fx.at("bin/letibot-askpass")).unwrap();
-    let c = askpass_is_multicall(Some(&fx.at("bin/letibot-askpass")), Some(&multi));
+    let c = askpass_is_current(Some(&fx.at("bin/letibot-askpass")), Some(&multi), None);
     assert_eq!((c.status, c.value.as_str()), (Status::Ok, "same inode"));
     let copy = fx.exe("b2/letibot-askpass", b"\x7fELF multicall");
-    let c = askpass_is_multicall(Some(&copy), Some(&multi));
+    let c = askpass_is_current(Some(&copy), Some(&multi), None);
     assert_eq!((c.status, c.value.as_str()), (Status::Ok, "same bytes"));
     let other = fx.exe("b3/letibot-askpass", b"\x7fELF somethingelse");
-    let c = askpass_is_multicall(Some(&other), Some(&multi));
+    let c = askpass_is_current(Some(&other), Some(&multi), None);
     assert_eq!(c.status, Status::Fail);
-    assert!(c.fix[0].starts_with("ln -sf letibot-multi "), "{:?}", c.fix);
+    assert!(
+        c.fix.iter().any(|f| f.starts_with("ln -sf letibot-multi ")),
+        "{:?}",
+        c.fix
+    );
+    // The lean build of this version passes; an older one, or another program, does not.
+    let here = format!("letibot-askpass {}\n", env!("CARGO_PKG_VERSION"));
+    let c = askpass_is_current(Some(&other), Some(&multi), Some(&here));
+    assert_eq!(c.status, Status::Ok, "{}", c.value);
+    let c = askpass_is_current(Some(&other), Some(&multi), Some("letibot-askpass 0.0.1\n"));
+    assert_eq!(c.status, Status::Fail);
+    let c = askpass_is_current(
+        Some(&other),
+        Some(&multi),
+        Some(&format!("sudo {}\n", env!("CARGO_PKG_VERSION"))),
+    );
+    assert_eq!(c.status, Status::Fail);
 }
 
 #[test]

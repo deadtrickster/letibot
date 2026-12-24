@@ -65,7 +65,6 @@ pub mod migrate;
 mod notes;
 mod roles;
 mod rooms;
-mod secret;
 mod session;
 mod stats;
 mod store;

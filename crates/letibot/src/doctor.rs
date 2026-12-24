@@ -717,9 +717,20 @@ pub fn binaries(env: &Env) -> Vec<Check> {
         out.push(versions_agree(&seen));
     }
     out.push(launcher_is_script(env.which("letibot").as_deref()));
-    out.push(askpass_is_multicall(
-        env.which("letibot-askpass").as_deref(),
+    let askpass = env.which("letibot-askpass");
+    // `--version` is the one argument the helper answers itself: no program asks for a password
+    // with that prompt.
+    let lean = match (&askpass, env.run_programs) {
+        (Some(p), true) => match run_bounded(p, &["--version".to_string()], VERSION_BOUND) {
+            Ended::Answered(o) => Some(String::from_utf8_lossy(&o.stdout).into_owned()),
+            _ => None,
+        },
+        _ => None,
+    };
+    out.push(askpass_is_current(
+        askpass.as_deref(),
         env.which("letibot-multi").as_deref(),
+        lean.as_deref(),
     ));
     out
 }
@@ -810,8 +821,14 @@ fn same_bytes(a: &Path, b: &Path) -> bool {
     }
 }
 
-pub fn askpass_is_multicall(askpass: Option<&Path>, multi: Option<&Path>) -> Check {
-    let label = "letibot-askpass is the multicall";
+/// The helper is either the multicall under its name (an archive install) or its own lean build of
+/// this version (a source or gate install). `lean` is what `letibot-askpass --version` printed.
+pub fn askpass_is_current(
+    askpass: Option<&Path>,
+    multi: Option<&Path>,
+    lean: Option<&str>,
+) -> Check {
+    let label = "letibot-askpass is current";
     let (Some(a), Some(m)) = (askpass, multi) else {
         return row(
             Status::Fail,
@@ -838,8 +855,14 @@ pub fn askpass_is_multicall(askpass: Option<&Path>, multi: Option<&Path>) -> Che
         row(Status::Ok, label, "same inode")
     } else if same_bytes(a, m) {
         row(Status::Ok, label, "same bytes")
+    } else if let Some((v, _)) = lean
+        .filter(|o| o.starts_with("letibot-askpass "))
+        .and_then(parse_version)
+        && v == env!("CARGO_PKG_VERSION")
+    {
+        row(Status::Ok, label, format!("its own lean build, {v}"))
     } else {
-        row(Status::Fail, label, "a different binary").fix([link])
+        row(Status::Fail, label, "a different binary").fix([INSTALL.to_string(), link])
     }
 }
 
