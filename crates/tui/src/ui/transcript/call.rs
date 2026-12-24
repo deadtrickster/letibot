@@ -276,6 +276,51 @@ pub(crate) fn unchanged_write(
     name == "write" && edits.is_empty() && matches!(outcome, letibot_transcript::ToolOutcome::Ok)
 }
 
+/// The size of an edit's CHANGE, as its row's header counts it: a file the call created is its
+/// whole length, and an edit is `+added −removed`, the two sides the excerpt holds minus the
+/// context it carries on both. rano counts the row's PAYLOAD lines, and a write's payload is one
+/// line of prose however long the file - `Wrote test_calc.py · 1 line` for a 28-line file, the
+/// 12-24 sweep's tui-05 - so the clause is rewritten on the drawn row, where `/t unfolds it`
+/// already is.
+pub(crate) fn change_words(e: &letibot_transcript::ToolEditExcerpt) -> String {
+    use letibot_ui::text::without_control_lines;
+    if e.created || e.before.is_empty() {
+        return format!(
+            "{} line{}",
+            e.after_lines,
+            if e.after_lines == 1 { "" } else { "s" }
+        );
+    }
+    let before_text = without_control_lines(&e.before);
+    let after_text = without_control_lines(&e.after);
+    let before: Vec<&str> = before_text.lines().collect();
+    let after: Vec<&str> = after_text.lines().collect();
+    // The excerpt is the change with context on both sides: what the two hold in common at the
+    // front and at the back is that context, and the middle is the change.
+    let common_front = before
+        .iter()
+        .zip(after.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let common_back = before
+        .iter()
+        .rev()
+        .zip(after.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count()
+        .min(before.len().saturating_sub(common_front))
+        .min(after.len().saturating_sub(common_front));
+    let removed = before.len() - common_front - common_back;
+    let added = after.len() - common_front - common_back;
+    let one = |n: usize| if n == 1 { "line" } else { "lines" };
+    match (added, removed) {
+        (0, 0) => format!("{} {}", e.after_lines, one(e.after_lines)),
+        (a, 0) => format!("+{a} {}", one(a)),
+        (0, r) => format!("−{r} {}", one(r)),
+        (a, r) => format!("+{a} −{r} lines"),
+    }
+}
+
 /// What drawing a set of excerpts needs. A struct because the rules are seven facts and a signature
 /// nobody can read, and because the provenance differs between the two callers: a command's sweep and
 /// a job's.

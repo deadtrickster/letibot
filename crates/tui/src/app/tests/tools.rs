@@ -1008,6 +1008,135 @@ fn an_edit_card_names_its_file_once() {
     assert!(!header_names_the_file("", "a.rs"));
 }
 
+/// A settled edit row, its result carrying `edit` and the row's payload being the tool's prose -
+/// the shape the sweep's first turn left.
+fn settled_edit_row(name: &str, payload: &str, edit: letibot_transcript::ToolEditExcerpt) -> App {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![brief("s", "one", false)],
+        Hub::new("s").snapshot(),
+    ));
+    // The assistant row that proposed the call: the row's header names its target from here.
+    a.apply(ServerFrame::Event(env(
+        0,
+        testing::appended("r0", "assistant"),
+    )));
+    a.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::TranscriptContent {
+            item_id: "r0".into(),
+            item: Box::new(TranscriptItem::Assistant {
+                text: "here is the change:".into(),
+                tool_calls: vec![letibot_transcript::ToolCall {
+                    id: "c1".into(),
+                    name: name.into(),
+                    arguments: format!("{{\"path\": \"{}\"}}", edit.path),
+                }],
+                truncated: false,
+            }),
+        },
+    )));
+    a.apply(ServerFrame::Event(env(
+        2,
+        testing::appended("r1", "tool_result"),
+    )));
+    a.apply(ServerFrame::Event(env(
+        3,
+        SessionEvent::TranscriptContent {
+            item_id: "r1".into(),
+            item: Box::new(TranscriptItem::ToolResult {
+                call_id: "c1".into(),
+                name: name.into(),
+                outcome: letibot_transcript::ToolOutcome::Ok,
+                payload: payload.into(),
+                edits: vec![edit],
+                origin: None,
+                media: None,
+                ran_ms: Some(3),
+                decision: None,
+                blobs: Vec::new(),
+            }),
+        },
+    )));
+    a
+}
+
+/// The sweep's US-52: `Wrote test_calc.py · ok · 3ms · 1 line` for a 28-line file, and `Edited
+/// calc.py · 9 lines` for a two-line insertion. rano's count is the PAYLOAD's - one line of prose
+/// however long the file - and an edit's payload is not drawn at all, so the header now counts the
+/// change: a created file by its length, an edit by what it added and removed.
+#[test]
+fn an_edit_rows_header_counts_its_change_and_not_the_tools_prose() {
+    let file: String = (1..=28)
+        .map(|i| format!("line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut wrote = settled_edit_row(
+        "write",
+        "wrote test_calc.py",
+        letibot_transcript::ToolEditExcerpt {
+            path: "test_calc.py".into(),
+            created: true,
+            before_start: 1,
+            after_start: 1,
+            before_lines: 0,
+            after_lines: 28,
+            truncated: false,
+            before: String::new(),
+            after: file,
+            note: String::new(),
+        },
+    );
+    let screen = wrote.screen(120, 30);
+    let header = screen
+        .iter()
+        .find(|l| l.contains("Wrote test_calc.py"))
+        .unwrap_or_else(|| panic!("no write row:\n{}", screen.join("\n")))
+        .clone();
+    let plain = without_control_lines(&header);
+    assert!(
+        plain.contains("· 28 lines"),
+        "a 28-line file is not one line of prose: {plain}"
+    );
+
+    // The sweep's own edit: two lines inserted into `div` after its `if`, context either side.
+    let context = "def div(a, b):\n    if b == 0:\n    return a / b";
+    let inserted = "def div(a, b):\n    if b == 0:\n        raise ValueError('b must be non-zero')\n        return None\n    return a / b";
+    let mut edited = settled_edit_row(
+        "edit",
+        "edited calc.py: 9 lines of prose\nabout the edit\nthat nobody reads",
+        letibot_transcript::ToolEditExcerpt {
+            path: "calc.py".into(),
+            created: false,
+            before_start: 4,
+            after_start: 4,
+            before_lines: 7,
+            after_lines: 9,
+            truncated: false,
+            before: context.into(),
+            after: inserted.into(),
+            note: String::new(),
+        },
+    );
+    let screen = edited.screen(120, 30);
+    let header = screen
+        .iter()
+        .find(|l| l.contains("Edited calc.py"))
+        .unwrap_or_else(|| panic!("no edit row:\n{}", screen.join("\n")))
+        .clone();
+    let plain = without_control_lines(&header);
+    assert!(
+        plain.contains("· +2 lines"),
+        "the header counts the prose, not the two inserted lines: {plain}"
+    );
+    // And the row is still one row wide: a clause that grew took its columns from the subject.
+    assert!(
+        visible_width(&plain) <= 120,
+        "the rewritten header overflows: {plain}"
+    );
+}
+
 #[test]
 fn an_edit_call_renders_the_two_panel_diff_when_it_is_on() {
     let rows = call_card(

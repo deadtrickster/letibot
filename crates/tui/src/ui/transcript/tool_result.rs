@@ -2,13 +2,32 @@
 //! and the picture it returned - drawn by `rano::agent::tool_row` from the transcript row. The row's
 //! own rules live there; here is the head's half: the facts mapped on, and a foreign program's bytes.
 
-use crate::ui::render::row_strings;
+use crate::ui::render::{row_strings, visible_width};
 use crate::ui::*;
 use letibot_sessionlog::view::SnapshotItem;
 use letibot_transcript::TranscriptItem;
+use rano::agent::text::ellipsise_left;
 use rano::agent::tool_row::ToolRow;
 
 use super::payload_code;
+use letibot_ui::text::without_control_lines;
+
+/// The header's ` · N line(s)` clause as rano wrote it: the payload's line count, which an edit's
+/// header has replaced with its change's ([`super::call::change_words`]). Read off the PLAIN row and
+/// replaced in the painted one: rano puts the clause in one span, so its escapes sit outside it.
+fn count_clause(plain: &str) -> Option<String> {
+    let at = plain.rfind(" line")?;
+    let end = if plain[at..].starts_with(" lines") {
+        at + " lines".len()
+    } else {
+        at + " line".len()
+    };
+    let dot = plain[..at].rfind(" · ")?;
+    // ` · ` is four bytes, not three: the dot is U+00B7.
+    let digits = &plain[dot + " · ".len()..at];
+    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| plain[dot..end].to_string())
+}
 
 /// The line an edit refusal puts before the text it searched for (`builtins/edit.rs`).
 const LOOKED_FOR: &str = "looked for:";
@@ -361,13 +380,14 @@ pub(crate) fn tool_result_row_lines(
     let window = payload_view
         .filter(|(id, _)| *id == it.item_id.as_str())
         .map(|(_, page)| page);
-    let row = ToolRow {
+    let row_w = cfg.width.saturating_sub(ind);
+    let build = |target: String| ToolRow {
         target,
         elapsed_ms,
         operator,
-        diff,
+        diff: diff.clone(),
         decision: decision.map(crate::ui::settled_decision),
-        picture,
+        picture: picture.clone(),
         // The file, as a link (OSC 8) where the terminal speaks it: the full target the
         // shortened subject stands for, so a click opens the file and not `…/app.rs`.
         link_root: cfg.links.clone(),
@@ -384,14 +404,45 @@ pub(crate) fn tool_result_row_lines(
             &shown,
             call_id,
             crate::ui::display_outcome(outcome),
-            payload,
+            payload.clone(),
         )
     };
-    let layout = row.layout(cfg.width.saturating_sub(ind));
+    let count_the_change = edit.filter(|_| verb.is_an_edit() && !unchanged);
+    let row = build(target.clone());
+    let layout = row.layout(row_w);
     if let (Some(max), Some(cell)) = (layout.max_page, payload_max) {
         cell.set(max);
     }
     let mut rendered = row_strings(&layout.lines, p);
+    // An edit's header counts its CHANGE, not the tool's prose: rano's ` · N lines` is the payload's
+    // line count, and a write's payload is one line of prose however long the file (`Wrote
+    // test_calc.py · 1 line` for 28 lines, the 12-24 sweep's tui-05). The clause is rewritten on
+    // the drawn row, like `/t unfolds it` below; a clause that grew has its columns taken from the
+    // subject, which is what rano would have done with the count itself.
+    if let Some(e) = count_the_change {
+        let words = crate::ui::transcript::call::change_words(e);
+        if let Some(old) = count_clause(&without_control_lines(&rendered[0])) {
+            // The count and its noun, without the ` · ` that introduces them.
+            let clause = old.trim_start_matches([' ', '·']);
+            let grew = visible_width(&words).saturating_sub(visible_width(clause));
+            let spare = row_w.saturating_sub(visible_width(&without_control_lines(&rendered[0])));
+            // Only a row with no room for the longer clause gives up columns of its subject, and
+            // only as many as it lacks: a short row keeps `notes.txt` whole.
+            if grew > spare {
+                let shorter = ellipsise_left(
+                    &target,
+                    visible_width(&target).saturating_sub(grew - spare).max(8),
+                );
+                let layout = build(shorter).layout(row_w);
+                rendered = row_strings(&layout.lines, p);
+            }
+            if let Some(old) = count_clause(&without_control_lines(&rendered[0])) {
+                // The clause keeps its ` · `: the count and its noun are the row's to change.
+                let prefix = old.len() - clause.len();
+                rendered[0] = rendered[0].replacen(&old, &format!("{}{words}", &old[..prefix]), 1);
+            }
+        }
+    }
     // `… +N lines · /t unfolds it` is rano's, and it names the verb's word for the state the head
     // holds: with the fold already open `/t` takes the rest AWAY, so a row that still elides has to
     // say so. The clause is a word and not a count, so it is rewritten and nothing is re-measured.
