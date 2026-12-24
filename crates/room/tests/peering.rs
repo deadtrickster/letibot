@@ -1193,10 +1193,13 @@ fn an_away_boxs_queue_drops_the_oldest_past_its_bound() {
         (first.text.as_str(), second.text.as_str()),
         ("line 2", "line 3")
     );
-    assert!(
-        back.next_message(300).is_none(),
-        "an overflowed line was sent too"
-    );
+    // A relink may send an unacked line again; never one the bound dropped.
+    while let Some(again) = back.next_message(300) {
+        assert!(
+            again.text == "line 2" || again.text == "line 3",
+            "an overflowed line was sent too: {again:?}"
+        );
+    }
 }
 
 /// One box's coordinator in `dir`, with a chat store beside its socket and a peer on loopback: what

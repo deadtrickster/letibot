@@ -628,6 +628,57 @@ fn a_held_line_is_kept_until_acked_and_goes_again_on_the_next_link() {
     assert_eq!(seqs.len(), 1, "the line was filed once: {got:?}");
 }
 
+/// A line that crossed live is owed too: the far box may close the link before reading it. When
+/// the link drops unacked, the line is held and goes again on the next link, and is filed once.
+#[test]
+fn a_live_line_on_a_link_that_closes_unread_goes_again_on_the_next_link() {
+    let lan = Lan::new();
+    let a = open("live-a", "lab2x1", &lan, Wire::new("lan"));
+    let deaf_wire = Wire::new("lan");
+    let (deaf, unread) = Peer::open(config("mac1", &lan, &deaf_wire)).expect("a peer");
+    publish_seat(&deaf, "mac1", "s-b1");
+    wait_until("the link and the far seat", || {
+        a.peer.alive("mac1") && a.peer.holds("mac1/s-b1")
+    });
+    let sender = seat(&a.server, "s-a1");
+    match sender.dm(
+        "live-1",
+        "mac1/s-b1",
+        "written to a box that never reads it",
+    ) {
+        Response::Said { .. } => {}
+        other => panic!("a dm to a linked box was refused: {other:?}"),
+    }
+    let deadline = Instant::now() + support::PATIENCE;
+    loop {
+        let left = deadline
+            .checked_duration_since(Instant::now())
+            .expect("the live line never crossed");
+        if let Ok(PeerEvent::Message { .. }) = unread.recv_timeout(left) {
+            break;
+        }
+    }
+    deaf.stop();
+    drop(unread);
+    wait_until("the unacked line to be held when the link goes", || {
+        a.server.held_away() == vec![("mac1".to_string(), 1)]
+    });
+    let b = open("live-b", "mac1", &lan, Wire::failing("lan"));
+    let target = seat(&b.server, "s-b1");
+    b.wire.repair();
+    wait_until("the line to be acked by the next box", || {
+        a.server.held_away().is_empty()
+    });
+    let got = target.pushed(3_000);
+    let mut seqs: Vec<u64> = got
+        .iter()
+        .filter(|m| m.text.contains("written to a box that never reads it"))
+        .map(|m| m.seq)
+        .collect();
+    seqs.dedup();
+    assert_eq!(seqs.len(), 1, "the line was filed once: {got:?}");
+}
+
 /// A box that does not ack, as an older build: a held line is done once written, as before, and
 /// nothing is shipped again.
 #[test]
@@ -730,8 +781,9 @@ fn status_shows_a_box_away_with_its_error_and_then_linked() {
             .expect("mac1 is a box the mesh knows"),
         other => panic!("a mesh read: {other:?}"),
     };
+    // Both boxes may dial at once, and for a moment one can be on the socket the other dropped.
+    wait_until("the row to be up", || row(&probe).up);
     let linked = row(&probe);
-    assert!(linked.up, "{linked:?}");
     assert!(linked.last_heard_ms > 0, "{linked:?}");
     assert!(linked.last_error.is_empty(), "{linked:?}");
 
@@ -742,7 +794,9 @@ fn status_shows_a_box_away_with_its_error_and_then_linked() {
     });
     let away = row(&probe);
     assert!(
-        away.last_error.contains("stopping") || away.last_error.contains("closed"),
+        ["stopping", "closed", "writing to mac1 failed"]
+            .iter()
+            .any(|w| away.last_error.contains(w)),
         "{away:?}"
     );
 

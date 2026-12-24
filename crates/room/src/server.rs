@@ -43,6 +43,18 @@ use crate::wire::{Answer, ROOM_PROTOCOL_VERSION, Request, Response};
 
 /// How often the clock runs by default: five seconds, eighteen passes per lease, so a claim whose
 /// beat stopped is taken back promptly and a beat that is one pass late is not mistaken for death.
+/// Unacked live frames kept per box, at most: past it the oldest goes to the held store.
+const UNACKED_MAX: usize = 1_024;
+/// How long an unacked live frame waits on a link before it goes to the held store.
+const UNACKED_MS: u64 = 10 * 60_000;
+
+/// A frame shipped live and not acked yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Owed {
+    Line(chat::Message),
+    Mark(crate::peer::MarkRow),
+}
+
 /// Marks kept for lines that have not arrived yet, at most: past it the oldest is dropped.
 const PARKED_MARKS: usize = 256;
 /// How long a mark waits for its line before it is dropped.
@@ -245,6 +257,9 @@ struct Inner {
     /// Marks from a linked box on a line not filed here yet, with when they came and from whom:
     /// a mark can overtake its line across two links. Applied when the line is filed.
     parked_marks: Mutex<std::collections::VecDeque<(u64, String, crate::peer::MarkRow)>>,
+    /// What went out live over a link whose far box acks, by host, until it is acked: a link can
+    /// close with it unread. A dropped or replaced link moves it to the held store.
+    unacked: Mutex<BTreeMap<String, std::collections::VecDeque<(u64, Owed)>>>,
     /// Each session's last facts from its daemon and when they arrived: what the roster's
     /// presence is derived from. Never stored, a daemon says them again within a second.
     seats: Mutex<BTreeMap<String, (crate::seat::SeatFacts, u64)>>,
@@ -463,6 +478,7 @@ impl Server {
                 gone_since: Mutex::new(BTreeMap::new()),
                 link_down: Mutex::new(BTreeMap::new()),
                 parked_marks: Mutex::new(std::collections::VecDeque::new()),
+                unacked: Mutex::new(BTreeMap::new()),
                 seats: Mutex::new(BTreeMap::new()),
                 claims: Mutex::new(BTreeMap::new()),
                 asked_absent: Mutex::new(BTreeSet::new()),
@@ -711,6 +727,8 @@ impl Server {
                 // And what this box was told about consents while they were apart.
                 self.ship_consents(&host);
                 // And every line it kept for that box while it was away, then the marks on them.
+                // What went out live on a link this one replaced may not have been read.
+                self.owe_unacked(&host);
                 // One link for both, lines first: a mark that overtook its line would find nothing.
                 if let Some(link) = self.peer().and_then(|p| p.link_writer(&host))
                     && self.ship_held(&host, &link)
@@ -719,13 +737,14 @@ impl Server {
                 }
             }
             PeerEvent::Down { host, why } => {
+                eprintln!("room: {why}");
+                self.owe_unacked(&host);
                 self.inner
                     .link_down
                     .lock()
                     .expect("the link-down lock")
                     .entry(host)
                     .or_insert_with(now_ms);
-                eprintln!("room: {why}");
             }
             PeerEvent::BeaconCut { why } => self.say_beacon_cut(&why),
             PeerEvent::BeaconBack => self.say_beacon_back("the beacon is getting out again"),
@@ -748,6 +767,7 @@ impl Server {
                 }
             }
             PeerEvent::Acked { host, author, seq } => {
+                self.unacked_line_done(&host, &author, seq);
                 self.inner
                     .chat
                     .lock()
@@ -766,6 +786,7 @@ impl Server {
                 }
             }
             PeerEvent::MarkAcked { host, mark } => {
+                self.unacked_done(&host, &Owed::Mark(mark.clone()));
                 self.inner
                     .chat
                     .lock()
@@ -1090,7 +1111,8 @@ impl Server {
                     self.hold_remote(&dest, shipped);
                     return Vec::new();
                 };
-                if peer.ship(
+                if self.ship_tracked(
+                    &peer,
                     &dest,
                     PeerFrame::Message {
                         message: with.clone(),
@@ -1123,7 +1145,8 @@ impl Server {
                 self.hold_remote(&dest, shipped.clone());
                 continue;
             };
-            if peer.ship(
+            if self.ship_tracked(
+                &peer,
                 &dest,
                 PeerFrame::Message {
                     message: with.clone(),
@@ -1262,6 +1285,104 @@ impl Server {
     }
 
     /// Keep a line owed to an away box, in order, until its link comes back.
+    /// Ship one live frame, and keep a line or a mark owed until a box that acks says it has it.
+    fn ship_tracked(&self, peer: &Peer, host: &str, frame: PeerFrame) -> bool {
+        let owed = match &frame {
+            PeerFrame::Message { message } => Some(Owed::Line(message.clone())),
+            PeerFrame::Mark { mark } => Some(Owed::Mark(mark.clone())),
+            _ => None,
+        }
+        .filter(|_| peer.acks(host));
+        // Kept before the write: the ack can be handled before this thread runs again.
+        if let Some(owed) = &owed {
+            self.unacked_keep(host, owed.clone());
+        }
+        let sent = peer.ship(host, frame);
+        if !sent && let Some(owed) = &owed {
+            self.unacked_done(host, owed);
+        }
+        sent
+    }
+
+    fn unacked_keep(&self, host: &str, owed: Owed) {
+        let now = now_ms();
+        let late: Vec<Owed> = {
+            let mut outbox = self.inner.unacked.lock().expect("the unacked lock");
+            let queue = outbox.entry(host.to_string()).or_default();
+            queue.push_back((now, owed));
+            let mut late = Vec::new();
+            while queue.len() > UNACKED_MAX
+                || queue
+                    .front()
+                    .is_some_and(|(at, _)| now.saturating_sub(*at) > UNACKED_MS)
+            {
+                if let Some((_, o)) = queue.pop_front() {
+                    late.push(o);
+                }
+            }
+            late
+        };
+        if !late.is_empty() {
+            eprintln!(
+                "room: {} frame(s) to {host} were not acked in time; they are held and go again \
+                 on the next link",
+                late.len()
+            );
+            self.hold_owed(host, late);
+        }
+    }
+
+    fn unacked_done(&self, host: &str, owed: &Owed) {
+        let mut outbox = self.inner.unacked.lock().expect("the unacked lock");
+        if let Some(queue) = outbox.get_mut(host)
+            && let Some(at) = queue.iter().position(|(_, o)| o == owed)
+        {
+            queue.remove(at);
+        }
+    }
+
+    fn unacked_line_done(&self, host: &str, author: &str, seq: u64) {
+        let mut outbox = self.inner.unacked.lock().expect("the unacked lock");
+        if let Some(queue) = outbox.get_mut(host) {
+            queue
+                .retain(|(_, o)| !matches!(o, Owed::Line(m) if m.author == author && m.seq == seq));
+        }
+    }
+
+    /// A link to `host` dropped or was replaced: what went out on it unacked is held, and the next
+    /// link ships it again. The far side files a line once by its request id.
+    fn owe_unacked(&self, host: &str) {
+        let owed: Vec<Owed> = self
+            .inner
+            .unacked
+            .lock()
+            .expect("the unacked lock")
+            .remove(host)
+            .map(|q| q.into_iter().map(|(_, o)| o).collect())
+            .unwrap_or_default();
+        if !owed.is_empty() {
+            eprintln!(
+                "room: {} frame(s) sent to {host} were not acked before its link went; they are \
+                 held for the next link",
+                owed.len()
+            );
+            self.hold_owed(host, owed);
+        }
+    }
+
+    fn hold_owed(&self, host: &str, owed: Vec<Owed>) {
+        let bound = self.inner.held_bound.load(Ordering::SeqCst);
+        let mut chat = self.inner.chat.lock().expect("the chat lock");
+        for o in owed {
+            match o {
+                Owed::Line(m) => {
+                    chat.hold_for(host, m, bound);
+                }
+                Owed::Mark(m) => chat.hold_mark(host, m, chat::MAX_HELD),
+            }
+        }
+    }
+
     fn hold_remote(&self, host: &str, shipped: chat::Message) {
         let bound = self.inner.held_bound.load(Ordering::SeqCst);
         let dropped = self
@@ -5862,7 +5983,7 @@ impl Server {
             if skip == Some(host.as_str()) {
                 continue;
             }
-            let sent = peer.ship(&host, PeerFrame::Mark { mark: row.clone() });
+            let sent = self.ship_tracked(&peer, &host, PeerFrame::Mark { mark: row.clone() });
             if !sent && hold {
                 self.inner.chat.lock().expect("the chat lock").hold_mark(
                     &host,
@@ -5974,14 +6095,18 @@ impl Server {
             );
             return;
         };
-        let marked = {
+        let (before, marked) = {
             let mut chat = self.inner.chat.lock().expect("the chat lock");
-            match &mark.word {
+            let before = chat.marks_of(&line.room, line.seq);
+            let marked = match &mark.word {
                 Some(word) => chat.react(&line.room, line.seq, word, &mark.by, mark.on),
                 None => chat.pin(&line.room, line.seq, &mark.by, mark.on, mark.ms),
-            }
+            };
+            (before, marked)
         };
         match marked {
+            // A mark shipped again after a lost ack changes nothing, and nobody is told twice.
+            Ok(marks) if marks == before => {}
             Ok(marks) => {
                 self.push_mark(None, &line, &marks);
                 if mark.origin == me {
