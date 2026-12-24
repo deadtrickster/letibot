@@ -685,8 +685,11 @@ fn a_perimeters_secret_value_is_refused_inside_a_vm_and_never_reaches_an_argv() 
 }
 
 /// One `firecode`-booting test at a time: the guests this process booted are one list, so a test
-/// that inspects it must not run beside one that has a live guest.
+/// that inspects it must not run beside one that has a live guest. A turn starts with that list
+/// empty: a test that never closed its backend leaves its guest there, and its rig is already gone.
 fn turns() -> std::sync::MutexGuard<'static, ()> {
     static TURNS: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    TURNS.lock().unwrap_or_else(|e| e.into_inner())
+    let turn = TURNS.lock().unwrap_or_else(|e| e.into_inner());
+    letibot_tools::remote::guests_down();
+    turn
 }
