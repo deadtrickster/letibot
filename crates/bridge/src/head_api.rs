@@ -2025,6 +2025,8 @@ pub struct Server {
     /// a trouble still unresolved.
     notices: std::sync::Mutex<HashMap<String, (Notice, u64)>>,
     background: AtomicBool,
+    /// Set by [`Server::stop`]: the accept loop and the watch supervisor return at their next turn.
+    stopped: AtomicBool,
     /// The watch heads attached, by session id: their stop flag and the generation that owns it.
     watches: std::sync::Mutex<HashMap<String, (u64, Arc<AtomicBool>)>>,
     next_watch: AtomicU64,
@@ -2042,6 +2044,14 @@ pub struct Server {
 }
 
 impl Server {
+    /// End [`serve`] on `at`, its listener, and the notifier and watches it started, so every
+    /// descriptor the server holds is closed. The connect wakes the blocked accept.
+    pub fn stop(&self, at: SocketAddr) {
+        self.stopped.store(true, Ordering::SeqCst);
+        self.outbox.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let _ = TcpStream::connect_timeout(&at, Duration::from_secs(1));
+    }
+
     pub fn new(tokens: Vec<Token>, store: PathBuf, rundir: PathBuf, host: String) -> Server {
         Server {
             seat_names: SeatNames::new(host.clone()),
@@ -2063,6 +2073,7 @@ impl Server {
             outbox: std::sync::Mutex::new(None),
             notices: std::sync::Mutex::new(HashMap::new()),
             background: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
             watches: std::sync::Mutex::new(HashMap::new()),
             next_watch: AtomicU64::new(1),
             first_token: FIRST_TOKEN_PATIENCE,
@@ -2892,6 +2903,9 @@ impl<'a> Emitter<'a> {
 pub fn serve(listener: TcpListener, server: Arc<Server>) {
     start_background(&server);
     for stream in listener.incoming().flatten() {
+        if server.stopped.load(Ordering::SeqCst) {
+            return;
+        }
         let server = server.clone();
         let _ = std::thread::Builder::new()
             .name("head-api-conn".into())
@@ -2939,6 +2953,17 @@ fn notify_loop(notifier: Notifier, rx: Receiver<Value>) {
 /// Keeps one watch head on every exposed session, and takes it off when exposure ends.
 fn watch_supervisor(server: Arc<Server>) {
     loop {
+        if server.stopped.load(Ordering::SeqCst) {
+            for (_, (_, stop)) in server
+                .watches
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .drain()
+            {
+                stop.store(true, Ordering::SeqCst);
+            }
+            return;
+        }
         let rows = exposed(&server.store, &server.rundir, &server.host).unwrap_or_default();
         let live: HashSet<String> = rows.iter().map(|r| r.session_id.clone()).collect();
         {

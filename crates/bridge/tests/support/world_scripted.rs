@@ -96,8 +96,17 @@ impl Drop for TempDir {
 /// The scripted fake provider on loopback: one answer per request, every request body kept.
 pub struct Fake {
     pub url: String,
+    port: u16,
+    stop: Arc<std::sync::atomic::AtomicBool>,
     seen: Arc<Mutex<Vec<String>>>,
     script: Arc<Mutex<VecDeque<Script>>>,
+}
+
+impl Drop for Fake {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = TcpStream::connect(("127.0.0.1", self.port));
+    }
 }
 
 impl Fake {
@@ -107,8 +116,13 @@ impl Fake {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let script = Arc::new(Mutex::new(VecDeque::from(script)));
         let (rec, queue) = (seen.clone(), script.clone());
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopped = stop.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
+                if stopped.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
                 let body = read_request(stream.try_clone().expect("clone the socket"));
                 rec.lock().unwrap_or_else(|e| e.into_inner()).push(body);
                 let next = queue
@@ -121,6 +135,8 @@ impl Fake {
         });
         Fake {
             url: format!("http://127.0.0.1:{port}/v1/chat/completions"),
+            port,
+            stop,
             seen,
             script,
         }
@@ -284,6 +300,8 @@ pub struct World {
     /// The inline cap this world's daemon spills over, when the test asked for one.
     spill_inline: Option<usize>,
     worker: Option<std::thread::JoinHandle<()>>,
+    /// What a test started against this world and must end before the daemon does.
+    teardown: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
 }
 
 impl World {
@@ -459,6 +477,7 @@ impl World {
             rules,
             spill_inline,
             worker: Some(worker),
+            teardown: Mutex::new(Vec::new()),
         }
     }
 
@@ -471,6 +490,7 @@ impl World {
         if let Some(w) = self.worker.take() {
             let _ = w.join();
         }
+        self.registry.release();
         let _ = std::fs::remove_file(&self.socket);
         let registry = Registry::new();
         let cfg = world_cfg(
@@ -503,6 +523,14 @@ impl World {
         });
         self.registry = registry;
         self.worker = Some(worker);
+    }
+
+    /// Run `f` when this world is dropped, before its daemon stops.
+    pub fn on_drop(&self, f: impl FnOnce() + Send + 'static) {
+        self.teardown
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(Box::new(f));
     }
 
     pub fn worktree(&self) -> String {
@@ -550,9 +578,16 @@ fn world_cfg(
 
 impl Drop for World {
     fn drop(&mut self) {
+        let teardown =
+            std::mem::take(&mut *self.teardown.lock().unwrap_or_else(|e| e.into_inner()));
+        for f in teardown {
+            f();
+        }
         self.registry.close();
         if let Some(w) = self.worker.take() {
             let _ = w.join();
         }
+        // A daemon in this process never exits, so its sessions, store and threads go only here.
+        self.registry.release();
     }
 }

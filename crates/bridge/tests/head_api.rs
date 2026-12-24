@@ -168,6 +168,8 @@ fn start_server_patiences(
     let server = Arc::new(server);
     let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
     let addr = listener.local_addr().unwrap();
+    let stop = server.clone();
+    world.on_drop(move || stop.stop(addr));
     std::thread::spawn(move || head_api::serve(listener, server));
     addr
 }
@@ -3196,6 +3198,8 @@ fn start_server_notifying_with(
     let server = Arc::new(server);
     let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
     let addr = listener.local_addr().unwrap();
+    let stop = server.clone();
+    world.on_drop(move || stop.stop(addr));
     std::thread::spawn(move || head_api::serve(listener, server));
     addr
 }
