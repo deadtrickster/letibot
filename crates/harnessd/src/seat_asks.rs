@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use letibot_sessionlog::SessionEvent;
 use letibot_sessionlog::event::{Decider, DecisionOutcome, OnTimeout, SubagentAsk, todo_title};
-use letibot_sessionlog::hub::{AnswerSink, Hub, Reply};
+use letibot_sessionlog::hub::{AnswerSink, CommandKind, Hub, Reply};
 use letibot_sessionlog::question::QuestionAnswer;
 use letibot_sessionlog::registry::Registry;
 use letibot_tokencore::store::{Store, operator_asks};
@@ -31,14 +31,18 @@ pub const TICK: Duration = Duration::from_secs(15);
 
 const PREFIX: &str = "seat-ask:";
 
-/// One open question on a seat's board.
+/// One open question on a seat's board - or on the board of another session of this daemon.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ask {
-    /// The seat's id, which is what its board is keyed by (`cc@proj`, `lab2x1/cc-…`).
+    /// The seat's id, which is what its board is keyed by (`cc@proj`, `lab2x1/cc-…`), or the
+    /// session's id when `session` is set.
     pub seat: String,
     pub row: String,
     pub question: String,
     pub options: Vec<String>,
+    /// The asker is a session of this daemon and not a Claude Code seat: its board is the
+    /// session's own (`Store::todos`), and a live session takes the answer through its hub.
+    pub session: bool,
 }
 
 impl Ask {
@@ -70,6 +74,56 @@ pub fn open_asks(store: &Store) -> Vec<Ask> {
                 row: row.content.trim().to_string(),
                 question: question.to_string(),
                 options: options.to_vec(),
+                session: false,
+            });
+        }
+    }
+    out
+}
+
+/// Every open operator ask on the boards of this daemon's OTHER top-level sessions (US-47). The
+/// main session's own asks are its head's already, the queue's tree is [`crate::queue_asks`']
+/// (named by role), and a child's reach its parent's head; the rest are sessions the operator
+/// opened beside the one they sit in. On 2026-12-24 `/new asker` wrote a row waiting on the
+/// operator and the head back on session 1 showed nothing: no line, alt-h nothing, `/asks` "nothing
+/// is waiting on you" - only ctrl-s said `1 waiting`. A session is this daemon's when its row is in
+/// the main session's project file, or when the daemon holds it open; `open` names those.
+pub fn open_session_asks(
+    store: &Store,
+    main: &str,
+    gatekeeper: &str,
+    open: &dyn Fn(&str) -> bool,
+) -> Vec<Ask> {
+    let waiting = store.sessions_waiting_on_operator().unwrap_or_default();
+    if waiting.is_empty() {
+        return Vec::new();
+    }
+    let project = store.session_project(main).ok().flatten();
+    let mut out = Vec::new();
+    for id in waiting.keys() {
+        if id == main || crate::queue_asks::in_queue_tree(gatekeeper, id) {
+            continue;
+        }
+        let Some(row) = store.session(id).ok().flatten() else {
+            continue;
+        };
+        if row.parent_session_id.is_some() {
+            continue;
+        }
+        let mine = open(id)
+            || project
+                .as_ref()
+                .is_some_and(|p| store.session_project(id).ok().flatten().as_ref() == Some(p));
+        if !mine {
+            continue;
+        }
+        for (item, question, options) in operator_asks(&store.todos(id).unwrap_or_default()) {
+            out.push(Ask {
+                seat: id.clone(),
+                row: item.content.trim().to_string(),
+                question: question.to_string(),
+                options: options.to_vec(),
+                session: true,
             });
         }
     }
@@ -97,11 +151,19 @@ pub fn card(ask: &Ask, root: &str) -> SessionEvent {
         options: Vec::new(),
         options_note: String::new(),
         choices: ask.options.clone(),
-        because: format!(
-            "the Claude Code seat `{}` asks you on its board; a seat has no head of its own, so \
-             the ask is here and the answer goes to its row",
-            ask.seat
-        ),
+        because: if ask.session {
+            format!(
+                "another session of this daemon, `{}`, asks you on its board; you are in another \
+                 session, so the ask is here and the answer goes to its row",
+                ask.seat
+            )
+        } else {
+            format!(
+                "the Claude Code seat `{}` asks you on its board; a seat has no head of its own, so \
+                 the ask is here and the answer goes to its row",
+                ask.seat
+            )
+        },
         advice: None,
         shadow: None,
         deadline: None,
@@ -142,6 +204,7 @@ pub fn relay(
         }
         let sink = Arc::new(Relay {
             ask: (*ask).clone(),
+            registry: registry.clone(),
             root: Arc::downgrade(root),
             at: at.clone(),
             answered: answered.clone(),
@@ -166,9 +229,13 @@ pub fn relay(
 
 /// Where one relayed card's answer goes: the asking seat's row, in the store the bridge reads.
 /// The seat itself is another process, so the row is settled here and the bridge adopts it on its
-/// next pass - which is what wakes the session.
+/// next pass - which is what wakes the session. A sibling SESSION of this daemon (US-47) is open
+/// here: its hub takes the answer as the row's own `AnswerTodo`, the same door its own head uses,
+/// so its model is told at once; one that is not open has its stored board settled and reads the
+/// answer when it next opens - `queue_asks`'s rule.
 struct Relay {
     ask: Ask,
+    registry: Arc<Registry>,
     root: Weak<Hub>,
     at: Option<StoreAt>,
     answered: Answered,
@@ -178,16 +245,46 @@ impl Relay {
     fn settle_stored(&self, answer: &QuestionAnswer) -> Result<String, String> {
         let at = self.at.as_ref().ok_or("no store")?;
         let store = at.open().map_err(|e| e.to_string())?;
-        let board = TodoBoard::new(
-            store
-                .seat_todos(&self.ask.seat)
-                .map_err(|e| e.to_string())?,
-        );
+        let rows = if self.ask.session {
+            store.todos(&self.ask.seat)
+        } else {
+            store.seat_todos(&self.ask.seat)
+        }
+        .map_err(|e| e.to_string())?;
+        let board = TodoBoard::new(rows);
         crate::operator_ask::settle(&board, &self.ask.row, &self.ask.question, answer)?;
-        store
-            .put_seat_todos(&self.ask.seat, &board.snapshot())
-            .map_err(|e| e.to_string())?;
+        let settled = board.snapshot();
+        let written = if self.ask.session {
+            store.put_todos(&self.ask.seat, &settled)
+        } else {
+            store.put_seat_todos(&self.ask.seat, &settled)
+        };
+        written.map_err(|e| e.to_string())?;
         Ok(format!("written on `{}`'s board", self.ask.seat))
+    }
+
+    /// The answer, to a live sibling session's hub when there is one, else to its stored board.
+    fn settle(
+        &self,
+        req_id: &str,
+        identity: &str,
+        answer: &QuestionAnswer,
+    ) -> Result<String, String> {
+        if self.ask.session
+            && let Some(hub) = self.registry.get(&self.ask.seat)
+            && hub.submit_daemon(
+                identity,
+                req_id,
+                CommandKind::AnswerTodo {
+                    content: self.ask.row.clone(),
+                    question: self.ask.question.clone(),
+                    answer: answer.clone(),
+                },
+            )
+        {
+            return Ok(format!("sent to `{}`", self.ask.seat));
+        }
+        self.settle_stored(answer)
     }
 }
 
@@ -196,7 +293,7 @@ impl AnswerSink for Relay {
         let Reply::Question(answer) = reply else {
             return false;
         };
-        let said = self.settle_stored(answer);
+        let said = self.settle(req_id, identity, answer);
         self.answered
             .lock()
             .unwrap_or_else(|e| e.into_inner())

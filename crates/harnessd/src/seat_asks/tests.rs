@@ -482,3 +482,143 @@ fn an_answer_on_a_reopened_main_takes_the_seats_card_off_every_head() {
     );
     let _ = (old, two);
 }
+
+// ===== A sibling session's question (US-47) =====
+
+const ASKER: &str = "s-asker";
+const OTHER_PROJECT: &str = "s-other-project";
+
+fn a_session(
+    id: &str,
+    title: &str,
+    parent: Option<&str>,
+    root: &std::path::Path,
+) -> letibot_tokencore::store::SessionRecord {
+    letibot_tokencore::store::SessionRecord {
+        id: id.into(),
+        title: Some(title.into()),
+        model_id: "m".into(),
+        dialect_sha: "d".into(),
+        workspace_root: root.to_string_lossy().into(),
+        owner: "operator".into(),
+        approvers: Vec::new(),
+        role: None,
+        parent_session_id: parent.map(str::to_string),
+    }
+}
+
+/// The story of 2026-12-24: `/new asker` wrote a row waiting on the operator, and the head back on
+/// session 1 showed nothing - no line, alt-h nothing, `/asks` "nothing is waiting on you". The asker's
+/// question is a card on the main session, as a seat's is, and the answer settles the asker's own
+/// board where its head would have written it. The store is a real daemon's (a data directory), so a
+/// session's row carries the project key the relay reads a sibling by.
+#[test]
+fn a_sibling_sessions_question_is_a_card_on_the_main_session_and_the_answer_settles_its_row() {
+    let dir = TempDir::new("seat-asks-sibling");
+    let mut cfg = config(&dir, MAIN, None);
+    cfg.store = Some(dir.0.clone());
+    let parts = Parts::load(&cfg).expect("the byte vocabulary");
+    let at = cfg.store_at().expect("the store");
+    let (registry, mut mine) = {
+        let registry = Registry::new();
+        registry
+            .create(MAIN.to_string(), "", wiring())
+            .expect("the session registers");
+        let sessions = Sessions::open_first(&parts, cfg, registry.clone())
+            .expect("the daemon opens its first session");
+        (registry, sessions)
+    };
+    let store = at.open().expect("it opens");
+    store
+        .put_session(&a_session(ASKER, "asker", None, &dir.0))
+        .unwrap();
+    store
+        .put_todos(
+            ASKER,
+            &[asking(
+                "story-tui test: choose the default rounding for div",
+                "Round div results to 2 decimals, or leave them exact?",
+            )],
+        )
+        .unwrap();
+    // A child of the asker asking too: its question reaches its parent's head, not the main
+    // session's card.
+    store
+        .put_session(&a_session(CHILD, "a child", Some(ASKER), &dir.0))
+        .unwrap();
+    store
+        .put_todos(CHILD, &[asking("the child's row", "may I go on?")])
+        .unwrap();
+    // A session of ANOTHER project asking: not this daemon's to show. A project key is the hash of
+    // a folder's path, twelve hex characters.
+    let elsewhere = StoreAt::Set {
+        dir: dir.0.clone(),
+        key: "0123456789ab".into(),
+    };
+    let other = elsewhere.open().expect("the other project's file");
+    other
+        .put_session(&a_session(OTHER_PROJECT, "elsewhere", None, &dir.0))
+        .unwrap();
+    other
+        .put_todos(OTHER_PROJECT, &[asking("elsewhere's row", "not yours?")])
+        .unwrap();
+
+    assert_eq!(mine.relay_seat_asks(), 1, "one question, one card");
+    let root = registry.get(MAIN).unwrap();
+    let cards = root.snapshot().open_decisions;
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    let card = &cards[0];
+    assert!(card.req_id.starts_with(PREFIX), "{}", card.req_id);
+    assert_eq!(
+        card.subagent.as_ref().map(|s| s.handle.as_str()),
+        Some(ASKER),
+        "the card names the session that asked"
+    );
+    assert_eq!(
+        card.summary,
+        "Round div results to 2 decimals, or leave them exact?"
+    );
+    assert!(
+        card.because.contains("another session of this daemon"),
+        "{}",
+        card.because
+    );
+
+    // The operator answers from the main session's head, as alt-h's card does.
+    let head = root.attach(
+        "tui",
+        "operator",
+        Caps {
+            can_decide: true,
+            ..Caps::default()
+        },
+        0,
+    );
+    answer(&root, &head.head_id, &card.req_id, 0);
+    let rows = store.todos(ASKER).unwrap();
+    assert_eq!(
+        rows[0].needs,
+        vec![TodoNeed::Answered {
+            question: "Round div results to 2 decimals, or leave them exact?".into(),
+            reply: "the operator chose \"go ahead\"".into(),
+            ask: None,
+        }],
+        "the asker's row carries the answer its own head would have written: {rows:?}"
+    );
+    assert!(
+        root.snapshot().open_decisions.is_empty(),
+        "the card is off the main session"
+    );
+    // The child's and the other project's questions are untouched.
+    assert_eq!(
+        store.todos(CHILD).unwrap()[0].needs.len(),
+        1,
+        "the child's ask is its parent's"
+    );
+    assert_eq!(
+        other.todos(OTHER_PROJECT).unwrap()[0].needs.len(),
+        1,
+        "another project's ask is another daemon's"
+    );
+    assert_eq!(mine.relay_seat_asks(), 0, "nothing left to post");
+}

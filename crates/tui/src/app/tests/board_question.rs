@@ -205,6 +205,47 @@ fn a_seat_question_card_is_short() {
     assert!(all.contains("tonight") && all.contains("later"), "{all}");
 }
 
+/// US-47: a sibling SESSION of this daemon asks by id (`seat-ask:s-…:…`), as a seat asks by its
+/// handle. The card's header names it the way ctrl-s does - by its title - since `s-1798…` is not
+/// what a person calls it; a seat's handle, which is no session this head knows, is left as it is.
+#[test]
+fn a_sibling_sessions_question_is_headed_by_the_sessions_name() {
+    let mut a = app();
+    a.apply(hello(
+        "s",
+        vec![
+            brief("s", "read calc.py", false),
+            brief("s-asker", "asker", false),
+        ],
+        Hub::new("s").snapshot(),
+    ));
+    let mut e = testing::asked(
+        "seat-ask:s-asker:0000000000000001",
+        "Round div results to 2 decimals, or leave them exact?",
+        &["2 decimals", "leave them exact"],
+        "",
+    );
+    if let SessionEvent::DecisionRequested { subagent, .. } = &mut e {
+        *subagent = Some(SubagentAsk {
+            handle: "s-asker".into(),
+            task: "story-tui test: choose the default rounding for div".into(),
+            root: "s".into(),
+            role: String::new(),
+        });
+    }
+    a.apply(ServerFrame::Event(env(500, e)));
+    // It waits on the seat-questions line, and alt-h opens it as the card.
+    let closed = plain(&mut a, 160, 40).join("\n");
+    assert!(closed.contains("1 question from other seats"), "{closed}");
+    a.key(Key::AltH);
+    let all = plain(&mut a, 160, 40).join("\n");
+    assert!(
+        all.contains("board question from asker"),
+        "named as ctrl-s names it: {all}"
+    );
+    assert!(!all.contains("s-asker"), "not by its id: {all}");
+}
+
 /// Item 3: the card's hint row is not repeated by the bar under it, at any height.
 #[test]
 fn the_card_hint_is_drawn_once_at_every_height() {

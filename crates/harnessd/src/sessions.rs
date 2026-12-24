@@ -3678,6 +3678,20 @@ impl<'a> Sessions<'a> {
             return 0;
         };
         let asks = crate::seat_asks::open_asks(&store);
+        // And the same for a question on the board of another session of THIS daemon (US-47): the
+        // operator's head sits in one session, the model asked in another, and nothing carried it
+        // across but ctrl-s's `waiting` mark. The main session is where a seat's ask is posted too.
+        let open_ids: Vec<String> = self.open.keys().cloned().collect();
+        let asks = {
+            let mut all = asks;
+            all.extend(crate::seat_asks::open_session_asks(
+                &store,
+                &self.base.session_id,
+                &self.gatekeeper,
+                &|id| open_ids.iter().any(|o| o == id),
+            ));
+            all
+        };
         let posted = crate::seat_asks::relay(
             &root,
             &self.registry,

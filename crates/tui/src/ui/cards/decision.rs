@@ -705,7 +705,13 @@ impl App {
         // reader must not take a relayed ask for their own session's (R688). The seat is printed
         // as the room's roster prints it - its handle at its box - and never as the raw seat id.
         if let Some(seat) = board_asker(d) {
-            let seat = self.seat_handle(seat);
+            // A sibling SESSION of this daemon asks by id (`seat-ask:s-…`): the header names it as
+            // ctrl-s does, by its own title, since the id is not what a person calls it (US-47).
+            let seat = if self.sessions.iter().any(|s| s.session_id == seat) {
+                self.session_label(seat)
+            } else {
+                self.seat_handle(seat)
+            };
             let said = crate::i18n::tf("card.board_question", &[("seat", &seat)]);
             let header = rano::agent::text::wrap(&format!("! {said}"), w);
             let headed = header.len();
