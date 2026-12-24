@@ -37,7 +37,27 @@ use world::{Gate, Script, World};
 static ENV: Mutex<()> = Mutex::new(());
 
 fn lock_env() -> std::sync::MutexGuard<'static, ()> {
+    static ROOM: std::sync::Once = std::sync::Once::new();
+    ROOM.call_once(room_for_descriptors);
     ENV.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Each test's server thread serves until the process ends, holding its store and sockets, so a
+/// full run passes the usual soft limit of 1024 descriptors. Raise it towards the hard limit.
+fn room_for_descriptors() {
+    let mut lim = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: both calls only read and write this local `rlimit`.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) == 0 && lim.rlim_cur < 8192 {
+            lim.rlim_cur = lim.rlim_max.min(8192);
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &lim) != 0 {
+                eprintln!("head_api: the open-file limit stays at its soft value");
+            }
+        }
+    }
 }
 
 const HOST: &str = "testbox";
