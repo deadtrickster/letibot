@@ -131,8 +131,9 @@
 //! the line is unpinned. head-api opens the coordinator's operator seat itself - the same one the
 //! TUI's room pane speaks through - so a posted line is authored `operator`, the room's own
 //! refusals come back as the room's own code and sentence, and reading moves no cursor. [`rooms`]
-//! has the shapes. `POST /v1/rooms/blobs` puts one picture in the coordinator's blob store, a
-//! line names its id in `attachments`, and `GET /v1/rooms/blobs/{id}` reads the bytes back.
+//! has the shapes. `POST /v1/rooms/blobs` puts one picture or text file in the coordinator's blob
+//! store, a line names its id in `attachments`, and `GET /v1/rooms/blobs/{id}` reads the bytes
+//! back.
 //!
 //! What a call made that is not text reaches the chat as a PAIR of fences and one route. After the
 //! `letibot-tool` fence of the call that made it comes one `letibot-media` fence -
@@ -4604,9 +4605,9 @@ fn room_blob_path(path: &str) -> Option<&str> {
     letibot_transcript::blob::is_blob_id(id).then_some(id)
 }
 
-/// `POST /v1/rooms/blobs` (owner-only): the raw body, one picture, into the coordinator's blob
-/// store. The type is read from the bytes, never from the client; answers the attachment a line
-/// names, `{id, mime, name, bytes, w?, h?}`.
+/// `POST /v1/rooms/blobs` (owner-only): the raw body, one picture or one text file, into the
+/// coordinator's blob store. A picture's type is read from the bytes; text needs a `.txt` name and
+/// UTF-8 without NUL. Answers the attachment a line names, `{id, mime, name, bytes, w?, h?}`.
 fn rooms_blob_upload_route(
     stream: &mut TcpStream,
     server: &Server,
@@ -4634,12 +4635,13 @@ fn rooms_blob_upload_route(
         .unwrap_or_else(|| "picture".to_string());
     let mime = match letibot_transcript::media::sniff_mime("", &req.body) {
         Some(m) if m.starts_with("image/") => m,
+        _ if room_text_upload(&name, &req.body) => "text/plain",
         _ => {
             return api_error(
                 stream,
                 415,
                 "bad_mime",
-                "a room line carries pictures: png, jpeg, gif or webp",
+                "a room line carries pictures (png, jpeg, gif or webp) or text named .txt",
             );
         }
     };
@@ -4647,6 +4649,14 @@ fn rooms_blob_upload_route(
         Ok(a) => reply::json(stream, 201, None, &json!(a)),
         Err(why) => room_error(stream, &why),
     }
+}
+
+/// Text the room may carry: the name says text the way a seat's own upload does, and the bytes
+/// are UTF-8 with no NUL, so a binary file renamed `.txt` is still refused.
+fn room_text_upload(name: &str, body: &[u8]) -> bool {
+    letibot_tools::builtins::room::mime_of(name) == Some("text/plain")
+        && !body.contains(&0)
+        && std::str::from_utf8(body).is_ok()
 }
 
 /// `GET`/`HEAD /v1/rooms/blobs/{id}` (owner-only): one blob's bytes from the coordinator's store.
