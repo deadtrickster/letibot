@@ -5,6 +5,11 @@ use crate::exec::jobs::{Lifetime, Stdin};
 use crate::exec::scope::{Migration, Reaping, ScopeId, ScopeKind};
 use std::time::SystemTime;
 
+/// `makedev(4095, 1)`. The guard asks the host's sysfs whether a device sits under another
+/// (`is_lower`), so a fixture on a real number like 259:1 was skipped on boxes where that disk
+/// backs dm-crypt. Block majors stop at 511, so no host has this one.
+const FIXTURE_DEV: u64 = (4095 << 8) | 1;
+
 fn temp(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!(
         "letibot-diskio-{tag}-{}-{:?}",
@@ -159,16 +164,16 @@ struct FakeDisks {
 impl Disks for FakeDisks {
     fn space(&self, _path: &Path) -> Option<Space> {
         Some(Space {
-            // `makedev(259, 1)`: the device the jobs' `io.stat` writes to, so the floor's
-            // per-device blame has an id to match rather than falling back to the aggregate.
-            dev: 66305,
+            // The device the jobs' `io.stat` writes to, so the floor's per-device blame has an
+            // id to match rather than falling back to the aggregate.
+            dev: FIXTURE_DEV,
             mount: PathBuf::from("/build"),
             free: *self.free.lock().unwrap(),
             total: 100 << 30,
         })
     }
     fn devices(&self, _path: &Path) -> Vec<String> {
-        vec!["259:1".into()]
+        vec!["4095:1".into()]
     }
     fn pressure_full(&self) -> Option<f64> {
         *self.pressure.lock().unwrap()
@@ -203,7 +208,7 @@ fn job_in(root: &Path, name: &str) -> Arc<Job> {
 fn wrote(job: &Job, bytes: u64, ios: u64) {
     std::fs::write(
         job.lifetime().scope.path.join("io.stat"),
-        format!("259:1 rbytes=0 wbytes={bytes} rios=0 wios={ios} dbytes=0 dios=0\n"),
+        format!("4095:1 rbytes=0 wbytes={bytes} rios=0 wios={ios} dbytes=0 dios=0\n"),
     )
     .unwrap();
 }
@@ -238,7 +243,7 @@ impl Disks for TwoDisks {
         })
     }
     fn devices(&self, _path: &Path) -> Vec<String> {
-        vec!["259:1".into()]
+        vec!["4095:1".into()]
     }
     fn pressure_full(&self) -> Option<f64> {
         None
@@ -285,7 +290,7 @@ fn a_configured_cap_is_written_to_the_jobs_io_max() {
         .unwrap();
     assert!(said.contains("100 MiB/s write"), "{said}");
     let max = std::fs::read_to_string(job.lifetime().scope.path.join("io.max")).unwrap();
-    assert_eq!(max, format!("259:1 wbps={} wiops=max", 100u64 << 20));
+    assert_eq!(max, format!("4095:1 wbps={} wiops=max", 100u64 << 20));
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -341,8 +346,8 @@ fn a_filesystem_under_the_floor_blames_only_the_jobs_that_wrote_to_it() {
     let g = IoGuard::new(
         tree.clone(),
         Box::new(TwoDisks {
-            // makedev(259, 1), which is the device the full filesystem is on.
-            dev: 66305,
+            // The device the full filesystem is on.
+            dev: FIXTURE_DEV,
             free: 1 << 30,
         }),
         root.join("proc"),
@@ -356,13 +361,13 @@ fn a_filesystem_under_the_floor_blames_only_the_jobs_that_wrote_to_it() {
     let elsewhere = job_in(&root, "elsewhere");
     g.watch(here.clone());
     g.watch(elsewhere.clone());
-    wrote_on(&here, "259:1", 0);
-    wrote_on(&elsewhere, "259:2", 0);
+    wrote_on(&here, "4095:1", 0);
+    wrote_on(&elsewhere, "4095:2", 0);
     let t0 = Instant::now();
     g.scan(tree.as_ref(), t0);
     // Both jobs are busier than the blame floor; they differ only in WHERE they wrote.
-    wrote_on(&here, "259:1", 40 << 30);
-    wrote_on(&elsewhere, "259:2", 40 << 30);
+    wrote_on(&here, "4095:1", 40 << 30);
+    wrote_on(&elsewhere, "4095:2", 40 << 30);
     g.scan(tree.as_ref(), t0 + IO_TICK);
     let frozen = |j: &Job| j.io_marks().frozen.is_some();
     assert!(
@@ -417,7 +422,7 @@ fn sustained_io_pressure_throttles_the_top_writer() {
         g.scan(tree.as_ref(), t0 + IO_TICK * i);
     }
     let max = std::fs::read_to_string(hog.lifetime().scope.path.join("io.max")).unwrap();
-    assert!(max.starts_with("259:1 wbps="), "{max}");
+    assert!(max.starts_with("4095:1 wbps="), "{max}");
     let note = g.take_note(&hog.id).unwrap();
     assert!(note.contains("THROTTLED"), "{note}");
     assert!(hog.io_marks().throttled.is_some());

@@ -2174,7 +2174,9 @@ mod tests {
         std::fs::write(dir.join("cgroup.procs"), "").unwrap();
         std::fs::write(
             dir.join("io.stat"),
-            "259:1 rbytes=0 wbytes=67108864 rios=0 wios=512 dbytes=0 dios=0\n",
+            // Not a real device number: the reading asks the host's sysfs whether a device is
+            // under another, and 259:1 backs dm-crypt on some boxes.
+            "4095:1 rbytes=0 wbytes=67108864 rios=0 wios=512 dbytes=0 dios=0\n",
         )
         .unwrap();
         let mut v = view("j1", Some("dd"));
