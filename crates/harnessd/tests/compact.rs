@@ -1,6 +1,10 @@
 //! Compaction's fork: the daemon's half of turning a summary into the new base.
 //! `letibot-turn`'s `compaction.rs` asserts the summary turn itself - the cached prefix the
 //! instruction, the outcome's numbers.
+//!
+//! Every test here runs on this binary's own box ([`hermetic`]): the box's `providers.toml` and
+//! `leticode.toml` are read at open and at every settings publish, and through them a fixture's
+//! doors and its probes were the operator's.
 
 use letibot_harnessd::config::{Config, WallBasis};
 use letibot_harnessd::harness::ForkTail;
@@ -17,6 +21,13 @@ use support::canned;
 use support::qwen::{IM_END, THINK_CLOSE, a_plain_answer_turn, ids, spoken};
 
 const WANTED: Dialect = Dialect::Qwen;
+
+/// This binary's own box (`letibot_testenv::isolate`): the daemon's doors off the process and every
+/// XDG dir under a scratch, so no reader here reaches `~/.config/letibot` or `~/.local/share`; `HOME`
+/// stays for the vocabulary. First in a test, so a late thread waits on the move instead of reading it.
+fn hermetic() -> &'static std::path::Path {
+    letibot_testenv::isolate()
+}
 
 fn config(store: &std::path::Path, session_id: &str) -> Config {
     let mut cfg = Config::for_this_box("/tmp");
@@ -80,8 +91,96 @@ fn box_prompt_tokens(tag: &str) -> u64 {
     h.ledger_len() as u64
 }
 
+/// A window with `room` above THIS fixture's prompt, measured and never assumed: the prompt is the
+/// build's head and every tool schema it advertises, and the fixed windows this file carried were an
+/// order of magnitude under it (R520's rule).
+fn window_over_the_prompt(tag: &str, room: u64) -> u64 {
+    box_prompt_tokens(tag) + room
+}
+
+/// The prompt folded under is the build's head and the fixture's own late tier, never the box's:
+/// `for_this_box` seats no box dirs and the one config dir every box reader consults is the scratch's,
+/// so a leaked `~/.claude/CLAUDE.md` would be the one `### <file>` entry the skills index is not.
+#[test]
+fn the_prompt_a_compaction_test_folds_under_is_the_fixtures_and_not_the_boxs() {
+    let scratch = hermetic();
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    let dir = TempDir::new("harnessd-compact-prompt");
+    let cfg = config(&dir.path().join("sessions.db"), "compact-prompt-test");
+    let config_home = std::path::PathBuf::from(
+        std::env::var_os("XDG_CONFIG_HOME").expect("the fixture's config dir"),
+    );
+    for var in [
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+        "XDG_CACHE_HOME",
+    ] {
+        let at = std::path::PathBuf::from(std::env::var_os(var).expect(var));
+        assert!(
+            at.starts_with(scratch),
+            "{var} is the fixture's own, not the box's: {}",
+            at.display()
+        );
+    }
+
+    let parts = load_parts(&cfg);
+    let h = opened(&cfg, &parts);
+    let seated = h.config();
+    assert_eq!(
+        seated.system,
+        letibot_harnessd::config::head_system(),
+        "the head is the build's, with no box override"
+    );
+    assert_eq!(
+        seated.providers_file_path(),
+        config_home.join("letibot/providers.toml"),
+        "the one providers file any reader consults is the scratch's, which holds none"
+    );
+    assert!(
+        seated.box_dirs.config.as_os_str().is_empty()
+            && seated.box_dirs.home.as_os_str().is_empty(),
+        "no box instruction file is in reach: {:?}",
+        seated.box_dirs
+    );
+    assert!(
+        seated.global_notes().as_os_str().is_empty()
+            && seated.project_notes().as_os_str().is_empty(),
+        "and no box or project notes"
+    );
+    let skills = seated.skill_dirs();
+    assert!(
+        skills.operator.is_empty() && skills.installed.is_empty() && skills.model.is_empty(),
+        "no box skills either: {skills:?}"
+    );
+    let entries: Vec<&str> = seated
+        .system_late
+        .lines()
+        .filter(|l| l.starts_with("### "))
+        .collect();
+    assert!(
+        entries.len() == 1 && entries[0].starts_with("### skills —"),
+        "the standing notes carry the build's skills index and no instruction file: {entries:?}"
+    );
+    assert!(
+        !seated.system_late.contains(".config/letibot")
+            && !seated.system_late.contains(".claude/")
+            && !seated.system.contains(".config/letibot"),
+        "no path under the box's config or home is in the prompt"
+    );
+    // And the count every window here is derived from is this fixture's, not a box's.
+    assert_eq!(
+        h.ledger_len() as u64,
+        box_prompt_tokens("harnessd-compact-prompt-again"),
+        "two fixtures on one build render one prompt"
+    );
+}
+
 #[test]
 fn a_compaction_fork_is_a_store_row_and_a_resume_lands_on_it() {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -157,6 +256,7 @@ fn a_compaction_fork_is_a_store_row_and_a_resume_lands_on_it() {
 
 #[test]
 fn a_second_compaction_forks_off_the_first_fork() {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -197,6 +297,7 @@ fn a_second_compaction_forks_off_the_first_fork() {
 
 #[test]
 fn a_session_without_a_store_refuses_to_fork_by_name() {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -224,6 +325,7 @@ fn a_session_without_a_store_refuses_to_fork_by_name() {
 /// operator to type "continue" after every compaction.
 #[test]
 fn the_continuation_after_a_wall_is_the_harnesss_own_words() {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -343,6 +445,7 @@ fn an_unfinished_reasoning_turn(
 /// budget.
 #[test]
 fn a_compaction_that_exhausts_the_salvage_still_publishes_auto_compact_failed() {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -412,8 +515,8 @@ fn a_compaction_that_exhausts_the_salvage_still_publishes_auto_compact_failed() 
         detail.contains("the automatic compaction did not run"),
         "the failure says the compaction did not run: {detail}"
     );
-    // What it names has been both things, so read this before changing it. This fixture is a
-    // 2719-token PROMPT in a 512-token window - hopeless before any turn runs - so the failure
+    // What it names has been both things, so read this before changing it. This fixture's PROMPT is
+    // orders of magnitude over its 512-token window - hopeless before any turn runs - so the failure
     // names the cause rather than a spent budget. The test is not about either message
     assert!(
         detail.contains("PROMPT is") && detail.contains("token window"),
@@ -458,6 +561,7 @@ fn a_compaction_that_exhausts_the_salvage_still_publishes_auto_compact_failed() 
 /// summarise
 #[test]
 fn a_compaction_forks_onto_the_prompt_the_daemon_seats_now() {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -544,11 +648,13 @@ fn a_compaction_forks_onto_the_prompt_the_daemon_seats_now() {
     assert_eq!(r.transcript_id, second.transcript_id);
 }
 
-/// `/tools` names the gap between seated and announced. The registry is what this daemon
-/// seated; the prompt is what message zero announces, and it is fixed when a transcript
-/// starts.
+/// `/tools` names the gap between seated and announced. The head advertises every tool the build
+/// ships whatever the seat seats (R602: a role narrows what can be CALLED, not what message zero
+/// announces), so a fresh session's gap is the head's extras over this seat, and nothing seated is
+/// ever unannounced.
 #[test]
 fn the_tools_listing_marks_what_the_prompt_has_never_heard_of() {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -560,24 +666,66 @@ fn the_tools_listing_marks_what_the_prompt_has_never_heard_of() {
     let h = opened(&cfg, &parts);
 
     // A fresh session: the prompt was built from this registry a moment ago, so
-    // everything seated is announced and the listing says so plainly.
-    let said = h.tools_lines().join("\n");
+    // nothing seated is a tool the prompt has never heard of - no row is flagged,
+    // and no line says so.
+    let lines = h.tools_lines();
+    let said = lines.join("\n");
     assert!(said.contains("tool(s) seated in this session"), "{said}");
     assert!(
-        said.contains("everything seated is callable"),
-        "a fresh session has no gap: {said}"
+        !lines
+            .iter()
+            .any(|l| l.starts_with("! ") && !l.contains("announced but NO LONGER SEATED")),
+        "a seated tool the prompt never announced: {said}"
     );
     assert!(
         !said.contains("NOT ANNOUNCED"),
         "and nothing is flagged: {said}"
     );
     // Every seated tool is on its own line with its access class.
-    assert!(said.contains("(read)"), "{said}");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("  ") && l.contains("(read)")),
+        "{said}"
+    );
+
+    // What the prompt announces and this read-only seat does not hold is the head's own extras,
+    // and only those: the build's tools and the flowy door, each accounted for once.
+    let stale = said
+        .lines()
+        .find_map(|l| {
+            l.strip_prefix("! ")
+                .and_then(|l| l.split_once("announced but NO LONGER SEATED: "))
+                .map(|(_, names)| names.split(". The model").next().unwrap_or(names))
+        })
+        .unwrap_or_else(|| panic!("no announced-but-unseated line: {said}"));
+    let stale: Vec<&str> = stale.split(", ").collect();
+    assert!(
+        !stale.is_empty(),
+        "the head advertises more than a read-only seat seats: {said}"
+    );
+    assert!(
+        stale
+            .iter()
+            .all(|n| letibot_tools::head::is_head_tool(n) || *n == "flowy"),
+        "only the build's own tools are announced unseated: {stale:?}"
+    );
+    let seated = lines.iter().filter(|l| l.starts_with("  ")).count();
+    assert_eq!(
+        stale.len() + seated,
+        letibot_tools::head::names().len() + 1,
+        "the prompt announces the head and the flowy door, and the listing accounts for each: {said}"
+    );
+    assert!(
+        said.contains("will be told the tool is unknown"),
+        "and says what a call to one of them gets: {said}"
+    );
 }
 
 /// The note in the new base may not claim a region was replaced while showing it.
 #[test]
 fn the_fork_says_what_it_carried_verbatim_and_never_claims_it_was_replaced() {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -691,6 +839,7 @@ fn the_fork_says_what_it_carried_verbatim_and_never_claims_it_was_replaced() {
 /// sentence - the local path, and every re-seat and re-ingest.
 #[test]
 fn a_fork_with_no_tail_claims_nothing_about_a_tail() {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -730,6 +879,7 @@ fn a_fork_with_no_tail_claims_nothing_about_a_tail() {
 /// sentence, and no line of literal spaces for a broken continuation.
 #[test]
 fn a_cut_off_summary_is_admitted_in_one_sentence() {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -773,6 +923,7 @@ fn a_cut_off_summary_is_admitted_in_one_sentence() {
 /// next turn reads it and no turn was started to produce it; it carries `origin
 #[test]
 fn a_door_call_lands_as_a_deposit_with_its_origin_and_its_size() {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -844,6 +995,7 @@ fn a_door_call_lands_as_a_deposit_with_its_origin_and_its_size() {
 /// a restart the note in the new transcript is all a reader has.
 #[test]
 fn the_compaction_note_says_why_it_has_no_tail() {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -939,6 +1091,7 @@ fn the_compaction_note_says_why_it_has_no_tail() {
 /// carries no runs of literal spaces from line breaks without a `\`.
 #[test]
 fn a_cut_off_summary_says_so_without_whitespace_gaps() {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -970,6 +1123,7 @@ fn a_cut_off_summary_says_so_without_whitespace_gaps() {
 /// A switch clears the token ratio, in BOTH directions.
 #[test]
 fn a_switch_clears_the_token_ratio_and_a_local_round_can_set_it() {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -1060,6 +1214,7 @@ fn a_switch_clears_the_token_ratio_and_a_local_round_can_set_it() {
 /// A resumed session is checked for the wall BEFORE its first turn is sent.
 #[test]
 fn the_wall_is_checked_before_the_first_turn_after_a_resume() {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -1121,6 +1276,7 @@ const TOOL_CALL_CLOSE: u32 = 248059;
 /// A child's session compacts when its TOOL RESULT overruns, and finishes the task.
 #[test]
 fn a_child_session_compacts_on_a_tool_result_overrun_and_finishes() {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -1130,12 +1286,11 @@ fn a_child_session_compacts_on_a_tool_result_overrun_and_finishes() {
     let path = dir.path().join("sessions.db");
     let session_id = "child-wall-test";
     let mut cfg = config(&path, session_id);
-    // The window that makes the tool results an overrun, sized from THIS box's prompt: a two-half
-    // fold exists only while `prefix + WRITE_ROOM + CUT_MARGIN < window`, and the prefix is the
-    // system prompt plus the seated tool schemas - 8,291 tokens here, against the ~3,634 the fixed
-    // `32_768` was written for. On that window no plan is possible at all (`plan_cut` answers
-    // `Hopeless`) and the test measures the fixture, which is R520's finding on this file's sibling.
-    // The room above the prefix is `WRITE_ROOM` (16,384) + `CUT_MARGIN` (8,192) plus a tail's worth.
+    // The window that makes the tool results an overrun, sized from THIS fixture's prompt: a two-half
+    // fold exists only while `prefix + WRITE_ROOM + CUT_MARGIN < window`, and the prefix is the head
+    // plus every tool schema it advertises - an order of magnitude past the ~3,634 the fixed `32_768`
+    // was written for, so a fixed window measures the head and not the fold (R520). The room above
+    // the prefix is `WRITE_ROOM` (16,384) + `CUT_MARGIN` (8,192) plus a tail's worth.
     cfg.context_window = Some(box_prompt_tokens("harnessd-child-wall-prefix") + 24_576 + 16_000);
 
     // The file the child reads: 260 numbered lines, ~3950 tokens as `read` renders them, under
@@ -1301,6 +1456,7 @@ fn a_child_session_compacts_on_a_tool_result_overrun_and_finishes() {
 /// so is on the log.
 #[test]
 fn a_fork_replaces_the_rows_the_hub_holds_rather_than_adding_to_them() {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -1467,6 +1623,7 @@ fn a_turn_that_proposes_a_call(
 /// predecessor's instruction would spend the room it is there to find. The operator is told, in one row.
 #[test]
 fn a_refused_summary_is_taken_back_so_the_retry_starts_where_it_did() {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -1564,6 +1721,7 @@ fn a_refused_summary_is_taken_back_so_the_retry_starts_where_it_did() {
 /// small for all four carries the record alone and says so, in the operator's row and the model's note.
 #[test]
 fn a_local_fold_carries_a_tail_sized_to_its_window_and_a_small_window_says_why_it_carries_none() {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -1797,6 +1955,7 @@ fn a_local_fold_carries_a_tail_sized_to_its_window_and_a_small_window_says_why_i
 #[test]
 fn the_summary_request_carries_the_templates_own_non_thinking_lead_and_an_ordinary_turn_opens_the_block()
  {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
@@ -1804,7 +1963,12 @@ fn the_summary_request_carries_the_templates_own_non_thinking_lead_and_an_ordina
     let dir = TempDir::new("harnessd-compact-lead");
     let path = dir.path().join("sessions.db");
     let mut cfg = config(&path, "compact-lead-test");
-    cfg.context_window = Some(40_000);
+    // The fixed `40_000` was a fold's room above a ~3,634-token prompt; this build's head alone is
+    // an order of magnitude past it, so the room is measured above the prompt.
+    cfg.context_window = Some(window_over_the_prompt(
+        "harnessd-compact-lead-scale",
+        24_576 + 16_000,
+    ));
     let parts = load_parts(&cfg);
     let record = "## Objective\n- one prompt was answered";
     let scripts = vec![
@@ -1859,18 +2023,25 @@ fn the_summary_request_carries_the_templates_own_non_thinking_lead_and_an_ordina
 /// a large `read`, with no line saying the result was gone.
 #[test]
 fn a_fold_whose_newest_tool_result_exceeds_its_tail_budget_cuts_the_body_and_keeps_the_call() {
+    hermetic();
     let Some(_) = letibot_harnessd::vocab_gguf() else {
         return;
     };
-    const WINDOW: u64 = 40_000;
+    // The room the fixed `40_000` left the ~3,634-token prompt it was written for, above a prompt the
+    // head made an order of magnitude larger: WRITE_ROOM + CUT_MARGIN and a tail's 3_000. The read
+    // stays under the fold's clip ceiling (a quarter of the window, in bytes) and over that allowance
+    // - a couple of hundred lines, not the 600 this carried, which the fold clips and summarises off
+    // to one side with no tail at all.
+    let window = window_over_the_prompt("harnessd-fold-cuts-a-body-scale", 31_384);
     let dir = TempDir::new("harnessd-fold-cuts-a-body");
     let path = dir.path().join("sessions.db");
     let mut cfg = config(&path, "fold-cuts-a-body");
-    cfg.context_window = Some(WINDOW);
+    cfg.context_window = Some(window);
     // The file the call reads, from the session's own root: `read` is handed a path inside it
     // whatever `TMPDIR` says.
+    const LINES: usize = 200;
     let mut body = String::new();
-    for i in 0..600 {
+    for i in 0..LINES {
         body.push_str(&format!(
             "line {i}: the quick brown fox jumps over the lazy dog\n"
         ));
@@ -1880,11 +2051,13 @@ fn a_fold_whose_newest_tool_result_exceeds_its_tail_budget_cuts_the_body_and_kee
     let headroom = cfg.headroom();
     let parts = load_parts(&cfg);
     let vocab = &parts.vocab;
-    // One exchange: the operator asks, the model reads 600 lines, and it answers.
-    let call = "\n<function=read>\n<parameter=path>\nbig.txt\n</parameter>\n\
-                <parameter=limit>\n600\n</parameter>\n</function>\n";
+    // One exchange: the operator asks, the model reads the file, and it answers.
+    let call = format!(
+        "\n<function=read>\n<parameter=path>\nbig.txt\n</parameter>\n\
+         <parameter=limit>\n{LINES}\n</parameter>\n</function>\n"
+    );
     let scripts = vec![
-        support::qwen::a_call_turn(vocab, "thinking", "reading it", call, 30),
+        support::qwen::a_call_turn(vocab, "thinking", "reading it", &call, 30),
         a_plain_answer_turn(vocab, "thinking", "I have read the file", 60),
         a_plain_answer_turn(
             vocab,
@@ -1902,7 +2075,7 @@ fn a_fold_whose_newest_tool_result_exceeds_its_tail_budget_cuts_the_body_and_kee
     h.submit_operator("read big.txt")
         .expect("the round makes the call and answers");
     // What the fixture is: the result is BIGGER than the whole verbatim tail this door allows.
-    let allowance = letibot_turn::local_tail_budget(Some(WINDOW), prefix, headroom)
+    let allowance = letibot_turn::local_tail_budget(Some(window), prefix, headroom)
         .expect("this window allows a tail");
     let big = h
         .items()
@@ -1975,8 +2148,8 @@ fn a_fold_whose_newest_tool_result_exceeds_its_tail_budget_cuts_the_body_and_kee
     assert!(judged.cut.freed > 0, "and it freed room: {judged:?}");
     assert!(judged.fits(), "the base it made fits: {judged:?}");
     assert!(
-        (report.fork.base_tokens as u64) + headroom < WINDOW,
-        "and it leaves the next round its room: {} + {headroom} of {WINDOW}",
+        (report.fork.base_tokens as u64) + headroom < window,
+        "and it leaves the next round its room: {} + {headroom} of {window}",
         report.fork.base_tokens
     );
     // And the record carries the map that names where the body went.

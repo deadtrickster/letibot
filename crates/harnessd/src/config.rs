@@ -4766,7 +4766,12 @@ fn hosted_doors(
         .collect();
     let mut urls: Vec<String> = fleet.iter().map(|m| m.url.clone()).collect();
     urls.extend(ours.iter().map(|p| p.url.to_string()));
-    urls.push(format!("http://{local_at}"));
+    // The daemon's own server is asked only when this session is not on it: there its answer is
+    // never read (`local` is not called down), and a probe is a connection a loopback fixture
+    // counts as a request.
+    if !on_local {
+        urls.push(format!("http://{local_at}"));
+    }
     let answers = up(&urls);
     let answered = |i: usize| answers.get(i).copied().unwrap_or(true);
     let runs_on = |url: &str| {
@@ -4785,7 +4790,7 @@ fn hosted_doors(
         .filter(|(i, _)| !answered(n + i))
         .map(|(_, p)| p.name.to_string())
         .collect();
-    if !on_local && !answered(urls.len() - 1) {
+    if !on_local && !answers.last().copied().unwrap_or(true) {
         down.push("local".to_string());
     }
     Hosted {
