@@ -499,6 +499,12 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Routine,
         Action::Do("update letibot, or drop the key; the door loads without it"),
     ),
+    // `providers.toml` moved the door this session is on - its address, its protocol or its key -
+    // and the client was built again from the file, so the NEXT request goes to the new door.
+    // News, not a fault: this is the file being followed instead of frozen at daemon start, the
+    // same act R712 took on the `window` line. The re-prefill is in the sentence because the
+    // operator is reading it exactly when they wonder why the next answer was slow.
+    ("provider_door_moved", Class::Routine, Action::Nothing),
     // A `leticode.toml` level that will not parse: the read keeps the last clean copy, or the
     // built-in defaults when there is none, so the session runs on settings the file no longer
     // says. The copy standing in is a degradation the operator has to see and fix, not housekeeping.
@@ -974,6 +980,15 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         "provider_quota",
         Class::Failure,
         Action::Do("top the account up, or `/models` to another"),
+    ),
+    // The `[provider.<name>]` entry this session is on left the file. The session keeps answering
+    // from the endpoint it resolved - a section deleted by hand must not stop a conversation - but
+    // it is now pinned to a door nothing on this box describes, which is what the operator has to
+    // see and either put back or move off. Said once per edit by `Harness::follow_door`.
+    (
+        "provider_gone_from_file",
+        Class::Failure,
+        Action::Do("put the entry back, or `/models` to a door in the file"),
     ),
     // A written `[embeddings]` section produced no embedder (fetch failed, bad key): scores
     // are lexical until the operator fixes it.
@@ -2282,15 +2297,18 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_146_routine_18_refused_and_137_failures() {
+    fn the_table_is_147_routine_18_refused_and_138_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 301, "the table's size");
-        // 146: housekeeping, a command's own answer, and a hiccup already being handled. The newest
-        // are the claude engine's `claude_limit` and `claude_reaped`; before them `self_door_waiting`, `self_door_back`, `provider_answered` and `provider_back` (a
-        // self-hosted door that is down, the lift when it answers, the lift of any provider trouble
-        // that answered, and the offer to `/retry` after the window ran out); before
-        // them `daemon_updated` (the daemon re-executed onto a new build) and R738's
+        assert_eq!(TABLE.len(), 303, "the table's size");
+        // 147: housekeeping, a command's own answer, and a hiccup already being handled. The newest
+        // is `provider_door_moved` (the door this session is on moved in `providers.toml` and the
+        // client was built from the file, so the next request goes to the new address); before it
+        // the claude engine's `claude_limit` and `claude_reaped`; before them `self_door_waiting`,
+        // `self_door_back`, `provider_answered` and `provider_back` (a self-hosted door that is
+        // down, the lift when it answers, the lift of any provider trouble that answered, and the
+        // offer to `/retry` after the window ran out); before them `daemon_updated` (the daemon
+        // re-executed onto a new build) and R738's
         // `operator_ask_expired` (an unanswered ask stopped holding a settled session); before them
         // R742's `todo_check_quiet` (a plan-check that named no act: parked on a person's answer,
         // or every row on a wait that reports its own ending - the line is the record, and no turn
@@ -2313,12 +2331,14 @@ mod the_register_census {
         // a longer deadline),
         // `reseat_prompts_kept` (R442: the prompt came back), `endpoint_wait`, `mode_restored` and
         // `breaker_reopened`.
-        assert_eq!(count(Class::Routine), 146, "the limits are routine");
+        assert_eq!(count(Class::Routine), 147, "the limits are routine");
         assert_eq!(count(Class::Refused), 18, "the eighteen in READER_INPUT");
-        // 137, and 146 + 18 + 137 is the 301 above: every row sits in exactly one register.
-        // The newest failure is `claude_child_unstored`; before it `self_door_down` - a self-hosted door that stayed down for the
-        // whole restart window, so the turn ended and the session keeps watching; before it R708's
-        // `config_fallback` - a `leticode.toml` that will not parse,
+        // 138, and 147 + 18 + 138 is the 303 above: every row sits in exactly one register.
+        // The newest failure is `provider_gone_from_file` - the `[provider.<name>]` entry this
+        // session is on left the file, so it answers on an endpoint nothing describes anymore;
+        // before it `claude_child_unstored`; before it `self_door_down` - a self-hosted door that
+        // stayed down for the whole restart window, so the turn ended and the session keeps
+        // watching; before it R708's `config_fallback` - a `leticode.toml` that will not parse,
         // with the last clean copy standing in, so the settings in force are not the file's; before
         // it R560's `fold_refused_no_room` - a door whose whole window cannot
         // hold a fold at all, so nothing was compacted and another attempt is not the way out; a
@@ -2328,7 +2348,7 @@ mod the_register_census {
         // restart comes back on its parent's; before that R442's `reseat_prompts_nowhere` - a
         // prompt typed during a re-seat that failed, on a session whose log is closed, with
         // nowhere to go back to.
-        assert_eq!(count(Class::Failure), 137);
+        assert_eq!(count(Class::Failure), 138);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);

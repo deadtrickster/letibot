@@ -219,3 +219,79 @@ fn a_key_this_build_does_not_read_is_said_and_the_file_is_still_followed() {
     assert_eq!(warnings(&h, "provider_keys_ignored").len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The fact the door-follow cannot read off the door itself: a name the file stopped naming still
+/// answers `lookup` when it is a built-in's name, so a deleted `[provider.<name>]` would otherwise
+/// be read as "the door is the vendor's now". `from_file` is what says the FILE is what names it,
+/// and it is what keeps that conversation on the endpoint it resolved.
+#[test]
+fn the_read_says_whether_the_file_is_what_names_the_door() {
+    let dir = letibot_sessionlog::testing::scratch_root()
+        .join(format!("follow-door-named-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the scratch directory");
+    let file = dir.join("providers.toml");
+    let pc = crate::config::ProviderConfig {
+        name: "deepseek".into(),
+        model: Some("deepseek-chat".into()),
+        api_key: Some("k".into()),
+        thinking: false,
+    };
+
+    // A file that says nothing about this door: the built-in answers, and says it is the built-in.
+    std::fs::write(&file, ADDED).unwrap();
+    let crate::harness::DoorReading::Here(bare) =
+        crate::harness::read_door(&pc, Some(&file)).expect("a built-in's name always answers")
+    else {
+        panic!("the built-in answers for its own name");
+    };
+    assert!(
+        !bare.from_file,
+        "the file named another door, so nothing here names this one: {bare:?}"
+    );
+
+    // The same door with an entry of its own: the file names it now, and the entry's url is the
+    // address a rebuild would post to. This is the bare `[<name>] url` line, which overrides the
+    // address and leaves the preset's origin at `BuiltIn` - so the origin alone is not the tell.
+    std::fs::write(&file, GOOD).unwrap();
+    let crate::harness::DoorReading::Here(over) =
+        crate::harness::read_door(&pc, Some(&file)).expect("the entry answers")
+    else {
+        panic!("the entry answers for its own name");
+    };
+    assert!(over.from_file, "{over:?}");
+    assert_eq!(over.authority, "127.0.0.1:9");
+    assert_ne!(
+        over.authority, bare.authority,
+        "the entry's url is the address now, against the built-in's {bare:?}"
+    );
+
+    // The other line that puts an address on a door: the entry that defines it. Same address, and
+    // the same answer about where the address comes from.
+    std::fs::write(
+        &file,
+        "[provider.deepseek]\nprotocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nkey = \"k\"\nmodel = \"deepseek-chat\"\n",
+    )
+    .unwrap();
+    let crate::harness::DoorReading::Here(defined) =
+        crate::harness::read_door(&pc, Some(&file)).expect("the entry answers")
+    else {
+        panic!("the entry answers for its own name");
+    };
+    assert!(defined.from_file, "{defined:?}");
+    assert_eq!(
+        defined.authority, over.authority,
+        "the same address, said by another line"
+    );
+
+    // A name NOTHING answers is `Gone`, not a built-in reached by accident.
+    let nobody = crate::config::ProviderConfig {
+        name: "no-such-door".into(),
+        ..pc
+    };
+    assert_eq!(
+        crate::harness::read_door(&nobody, Some(&file)),
+        Ok(crate::harness::DoorReading::Gone)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

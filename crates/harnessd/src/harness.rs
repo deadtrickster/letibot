@@ -630,11 +630,17 @@ pub struct Harness {
     /// of [`Harness::follow_providers`], seeded at open beside the first publish. Per session, since
     /// each harness publishes its own rows from its own read of the file.
     providers_seen: Mutex<Option<crate::file_stamp::Stamp>>,
-    /// What `providers.toml` was the last time this session's WALL was computed from it: the gate
-    /// of [`Harness::follow_window`], seeded at open beside `providers_seen`. Its own cell, not the
+    /// What `providers.toml` was the last time this session's DOOR was read from it: the gate of
+    /// [`Harness::follow_door`], seeded at open beside `providers_seen`. Its own cell, not the
     /// rows' one: each follow consumes a move for its own act, and a shared gate would let the
     /// picker's open quietly eat the move the wall was waiting for.
-    window_seen: Mutex<Option<crate::file_stamp::Stamp>>,
+    door_seen: Mutex<Option<crate::file_stamp::Stamp>>,
+    /// What the running client was last seen to be built from, as the file describes the door: the
+    /// record behind [`Harness::follow_the_client`], since a client says nothing about its key or
+    /// its protocol. Seeded at open beside `door_seen`, and re-seeded by every follow that reads
+    /// the file; a `/models` switch moves the door NAME with it, which is how a record left behind
+    /// by one is re-seeded rather than acted on.
+    door_built: Mutex<Option<DoorFacts>>,
     /// The one "when to switch?" a turn in flight may have open, and the cell its answer and the
     /// pending line's shortcuts reach the running turn through - see `harness::switch_ask`.
     switch_ask: Arc<SwitchAsk>,
@@ -810,6 +816,131 @@ pub fn skill_message(skill: &letibot_tools::builtins::skill::Skill, then: &str) 
         text.push_str(then);
     }
     text
+}
+
+/// The door a session is on, as `providers.toml` describes it: what a rebuild of the client would
+/// be built from, and therefore what [`Harness::follow_the_client`] compares against the client
+/// that is running. It carries no key - [`DoorFacts::key`] is a digest, so a rotated key is a move
+/// without the key itself kept anywhere it could be printed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DoorFacts {
+    /// The door's name as the preset names it, so an alias is the entry it points at. The name is
+    /// also what says whether a record describes the door now running (see `follow_the_client`).
+    name: String,
+    /// Whether the FILE is what says where this door is: an entry over a built-in, an entry naming
+    /// no built-in, or a `[<name>] url` line that overrides the address (`keys::resolve` takes that
+    /// url from the file alone, and it leaves the preset's origin at `BuiltIn`). `lookup` answers a
+    /// name the file stopped naming with the BUILT-IN of that name, so this is what tells a deleted
+    /// entry from a door the session was always on - and what keeps a conversation off a vendor's
+    /// endpoint (see [`Harness::follow_the_client`]).
+    from_file: bool,
+    /// `HOST:PORT` a request would be posted to: the file's url override when it carries one, else
+    /// the preset's url. Compared against [`letibot_backend::MessagesBackend::authority`], which
+    /// every client derives from the very string it posts to.
+    authority: String,
+    /// Which client a build would pick for this door.
+    protocol: letibot_provider::Protocol,
+    /// The model id a build would send: this session's own when it carries one, else the door's
+    /// default from the file. A session's model is a per-session choice, so a moved default does
+    /// not move a live conversation - see [`Harness::follow_door`].
+    model: String,
+    /// A digest of the resolved key, `None` for a door that takes none.
+    key: Option<[u8; 32]>,
+    /// The window the file names for this door, when it names one.
+    window: Option<u64>,
+}
+
+/// What a follow's read of `providers.toml` found. A file that cannot be read as doors at all is
+/// the `Err` of [`read_door`], not one of these: it keeps everything, where these three are good
+/// files with different things to say about one door.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DoorReading {
+    /// The name answers a door: what a rebuild of the client would be built from, with
+    /// [`DoorFacts::from_file`] saying whether it is the FILE that names it.
+    Here(DoorFacts),
+    /// The file parses and NOTHING answers this name anymore: the entry was deleted, or renamed,
+    /// and the name is not a built-in's either.
+    Gone,
+    /// The door is named and no key resolves for it. The session is sitting on a key card, which
+    /// says that in its own place; this is not a fault of the file, and the window still follows
+    /// because the file still says it.
+    NoKey { window: Option<u64> },
+}
+
+impl DoorReading {
+    /// The number to move `Config::context_window` to, when the file names one. A door the file no
+    /// longer names leaves the number in force rather than inventing one.
+    fn window(&self) -> Option<u64> {
+        match self {
+            DoorReading::Here(facts) => facts.window,
+            DoorReading::NoKey { window } => *window,
+            DoorReading::Gone => None,
+        }
+    }
+}
+
+/// `providers.toml` as a rebuild of `pc` would be built from it NOW. `Err` is a file the daemon
+/// must not take a door from at all - it will not parse, or one of its entries is refused - which
+/// is a different answer from a good file that stopped naming this door, and is why it is not a
+/// `DoorReading`.
+///
+/// A door the file stopped naming is `Gone` only when NOTHING answers the name: `lookup` answers a
+/// built-in's own name with the built-in, and [`DoorFacts::from_file`] is what says the file has
+/// stopped describing it. Silently answering on a vendor's endpoint is the same failure this follow
+/// exists to end, so [`Harness::follow_the_client`] keeps the door when the entry goes.
+pub(crate) fn read_door(
+    pc: &crate::config::ProviderConfig,
+    file: Option<&std::path::Path>,
+) -> Result<DoorReading, String> {
+    // Asked first, and asked of the file rather than of the doors it gives: `Registry::read` folds
+    // a file that will not parse into the built-ins UNSAID, so without this a broken file reads as
+    // either "nothing changed" or "the door is gone" while the session quietly moves to a
+    // compiled-in url. Same question and same sentence `follow_providers` asks for the rows.
+    if let Some(why) = letibot_provider::registry::refused(file) {
+        return Err(why);
+    }
+    let Ok(preset) = letibot_provider::registry::lookup(&pc.name, file) else {
+        return Ok(DoorReading::Gone);
+    };
+    let cat = letibot_provider::catalogue::Catalogue::load();
+    let window = preset.window(pc.model.as_deref(), &cat);
+    let Ok(creds) = letibot_provider::keys::resolve(preset, pc.api_key.as_deref(), file) else {
+        return Ok(DoorReading::NoKey { window });
+    };
+    // Either of the two ways the file puts an address on a door: the entry that defines it, or the
+    // `[<name>] url` line that only overrides the built-in's address and leaves its origin alone.
+    let from_file = creds.url.is_some()
+        || matches!(
+            preset.origin,
+            letibot_provider::presets::Origin::Changed | letibot_provider::presets::Origin::Config
+        );
+    Ok(DoorReading::Here(DoorFacts {
+        name: preset.name.to_string(),
+        from_file,
+        authority: door_authority(creds.url.as_deref().unwrap_or(preset.url)),
+        protocol: preset.protocol,
+        model: pc
+            .model
+            .clone()
+            .unwrap_or_else(|| preset.default_model(&cat)),
+        key: creds
+            .has_key()
+            .then(|| Sha256::digest(creds.key.as_bytes()).into()),
+        window,
+    }))
+}
+
+/// `HOST:PORT` of a door url, derived the way every client derives it from the string it posts to:
+/// the scheme off, the path off, a port the url does not write left unwritten. So this answers
+/// exactly as [`letibot_backend::MessagesBackend::authority`] does and the two can be compared.
+pub(crate) fn door_authority(url: &str) -> String {
+    url.split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(url)
+        .split('/')
+        .next()
+        .unwrap_or(url)
+        .to_string()
 }
 
 impl Harness {
@@ -2148,51 +2279,225 @@ impl Harness {
         followed
     }
 
-    /// R712: the door's `window` line, followed between rounds. A window edited in
-    /// `providers.toml` under a running session reached the picker's rows but not the wall: the
-    /// session kept planning against the number its start read, hit the context wall at 113k of
-    /// a raised 262k door, and only a `/models` switch made it re-read. Every wall decision
-    /// reads `Config::context_window`, so moving that one field when the file moves is the act:
-    /// the next round plans against what the file says now, and a LOWERED window compacts as
-    /// the wall already would. One `stat` when nothing moved. A door the file no longer names,
-    /// or one that names no window, keeps the number in force - `retune_window`'s rule, an
-    /// invented number decides when a conversation is summarised - and a local session's window
-    /// is its server's `/props`, not this file's, so it is left alone.
-    pub(crate) fn follow_window(&mut self) {
+    /// R712, widened to the whole door: `providers.toml`'s door, followed between rounds.
+    ///
+    /// R712 was the `window` line alone: a window edited under a running session reached the
+    /// picker's rows but not the wall, and only a `/models` switch re-read the number. The same
+    /// bug was waiting in the field that actually carries the traffic: a door moved from
+    /// `192.168.1.82:18091` to the local router at `127.0.0.1:8084` on 12-24 and a daemon started
+    /// on 12-22 kept posting to the old box, so every reply re-prefilled on hardware the operator
+    /// had retired and nothing said so. The client is what holds the url, so the act is to build
+    /// the client again when the file's door is no longer the door the running client was built
+    /// from: url, protocol and key (the three a client holds) and the window (`Config` holds that
+    /// one). `max_concurrent` needs nothing: `harness::seats` reads it from the file per check.
+    ///
+    /// What does NOT move is the conversation's MODEL. The file's `model` line is a door's default
+    /// for a session that named none; a running session's model is its own choice, in its row and
+    /// in the head's header, and moving which model answers a live conversation is `/models`'s act
+    /// with its window and seat checks. A session that carried no model follows the door's.
+    ///
+    /// A door the file no longer names keeps the endpoint it resolved and says so ONCE per edit,
+    /// naming `/models`: a deleted section must not stop a conversation, and a silent pin to a box
+    /// nobody describes anymore is exactly what let the incident above run for two days. A file
+    /// that will not parse keeps everything - the door, the key, the window - and says that once.
+    /// One `stat` when nothing moved. A local session's door is its server's `/props`, not this
+    /// file's, so it is left alone; and a door the file no longer names leaves `context_window`
+    /// in force, which is `retune_window`'s rule: an invented number decides when a conversation
+    /// is summarised.
+    pub(crate) fn follow_door(&mut self) {
         let Some(pc) = self.cfg.provider.clone() else {
             return;
         };
         let file = self.cfg.providers_file_path();
-        let providers = self.cfg.providers_file.clone();
-        let session_id = self.cfg.session_id.clone();
-        let moved = std::cell::Cell::new(false);
+        let providers = self.cfg.providers_file.as_deref();
+        // The reading travels through a cell rather than `make`, so everything that needs `&mut
+        // self` happens after the gate's borrow of `door_seen` is gone.
+        let got: std::cell::Cell<Option<DoorReading>> = std::cell::Cell::new(None);
         let followed = follow_the_file(
-            &self.window_seen,
+            &self.door_seen,
             &file,
-            || {
-                let cat = letibot_provider::catalogue::Catalogue::load();
-                Ok(pc.catalogue_window(providers.as_deref(), &cat))
-            },
-            |w| {
-                let was = self.cfg.context_window;
-                if let Some(w) = w
-                    && Some(w) != was
-                {
-                    self.cfg.context_window = Some(w);
-                    eprintln!(
-                        "  {session_id}: providers.toml moved the door's window: {} -> {w}",
-                        was.map_or_else(|| "none".to_string(), |w| w.to_string()),
-                    );
-                    moved.set(true);
-                }
+            || read_door(&pc, providers),
+            |reading| {
+                got.set(Some(reading));
                 Ok(())
             },
         );
-        // The rows carry the window (`context`), so they follow the move; the quiet publish
-        // sends no door request from inside a turn. `make` cannot fail, so the `Err` is nothing.
-        if moved.get() && matches!(followed, Ok(Followed::Written)) {
+        match followed {
+            Ok(Followed::Unchanged) => return,
+            Ok(Followed::Refused(why)) => {
+                // The file, or an entry in it, cannot be read as doors. Everything the session
+                // runs on stays as the last whole file gave it, and the sentence is the parser's -
+                // said once per edit, because a broken file is the operator's to fix.
+                self.hub.warn(
+                    "providers_file_refused",
+                    format!("{why} — this session keeps the door and window it resolved"),
+                );
+                return;
+            }
+            Ok(Followed::Written) => {}
+            Err(never) => unreachable!("the follow's make cannot fail: {never}"),
+        };
+        let Some(reading) = got.take() else {
+            return;
+        };
+
+        // The window first: `Config` holds it, not the client, so it follows whether or not there
+        // is a client to rebuild - a session waiting on a key card still plans its wall against
+        // the file's number.
+        let was = self.cfg.context_window;
+        let window_moved = match reading.window() {
+            Some(w) if Some(w) != was => {
+                self.cfg.context_window = Some(w);
+                eprintln!(
+                    "  {}: providers.toml moved the door's window: {} -> {w}",
+                    self.cfg.session_id,
+                    was.map_or_else(|| "none".to_string(), |w| w.to_string()),
+                );
+                true
+            }
+            _ => false,
+        };
+        match reading {
+            // The door is named and no key resolves for it: the key card says that in its own
+            // place, and the client this session has (or has not) is the right one to keep.
+            DoorReading::NoKey { .. } => {}
+            DoorReading::Gone => {
+                if let Some(running) = self.provider.as_ref() {
+                    self.warn_door_gone(&pc.name, &running.authority());
+                }
+            }
+            DoorReading::Here(facts) => self.follow_the_client(&pc, facts),
+        }
+        // The rows carry the window (`context`) and the door, so they follow the move; the quiet
+        // publish sends no door request from inside a turn.
+        if window_moved {
             self.publish_settings_quietly();
         }
+    }
+
+    /// Move the running client to the door the file describes now, when it is not the door the
+    /// running client was built from. Two ways to find that out: the ADDRESS differs from the one
+    /// the client posts to (`authority`, read off the very url the client uses, so it cannot
+    /// drift), or the PROTOCOL or KEY differs from what this follow last saw applied - and a
+    /// client says nothing about either, so those are compared against `door_built`, this
+    /// session's own record of what is in force.
+    ///
+    /// That record speaks only for the door it was taken on, which is how a `/models` switch is
+    /// told from a file edit: a switch builds the client from this same file and moves the door
+    /// NAME with it, so a record naming another door is re-seeded rather than acted on. A switch
+    /// that kept the door and its address (`/effort`) leaves the door's facts alone, which is what
+    /// the record says and what the client got.
+    ///
+    /// The third case is a door the file STOPPED naming: `lookup` answers the built-in of that name,
+    /// so a rebuild would move a live conversation onto a vendor's endpoint. [`DoorFacts::from_file`]
+    /// says which side of that line the record and the file are on, and the door is kept.
+    fn follow_the_client(&mut self, pc: &crate::config::ProviderConfig, facts: DoorFacts) {
+        let Some(running) = self.provider.as_ref() else {
+            // No client: a session whose key was missing at open. The key card and `/models` build
+            // it from the file, so there is nothing here to follow.
+            return;
+        };
+        let from = running.authority();
+        let seen = self
+            .door_built
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        // The file stopped naming this door and the client was built FROM the file's entry: what a
+        // rebuild would build from now is the built-in of the same name - a vendor's endpoint, or a
+        // door this box has no key for. That is the same silent move this follow exists to end, so
+        // the door is kept and the sentence is the one a deleted entry gets. The record stands: the
+        // door stays undescribed however many other lines of the file get edited.
+        if seen
+            .as_ref()
+            .is_some_and(|s| s.name == facts.name && s.from_file && !facts.from_file)
+        {
+            self.warn_door_gone(&pc.name, &from);
+            return;
+        }
+        let address_moved = from != facts.authority;
+        // Everything the client holds that a file can say: the protocol picks the client, the key
+        // is the credential, and the model is the door's own only when this session named none.
+        let identity_moved = seen.as_ref().is_some_and(|s| {
+            s.name == facts.name
+                && (s.protocol != facts.protocol || s.key != facts.key || s.model != facts.model)
+        });
+        if !address_moved && !identity_moved {
+            // The file moved somewhere else, or a switch left this door's facts exactly here. Either
+            // way the record now describes the client, which is what the next edit is compared to.
+            *self.door_built.lock().unwrap_or_else(|e| e.into_inner()) = Some(facts);
+            return;
+        }
+        // What to say: the address is the operator's own fact and is named on both sides. A key is
+        // never said and its digest is no use to a reader, so a protocol, key or default-model move
+        // is named by what moved and not by the values.
+        let what = if address_moved {
+            format!("its address moved: {from} -> {}", facts.authority)
+        } else {
+            "its protocol, its key or its default model moved".to_string()
+        };
+        let to = facts.authority.clone();
+        let rebuilt = build_provider(
+            pc,
+            self.cfg.providers_file.as_deref(),
+            provider_notes(&self.hub),
+            self.cfg.deadlines_for(Some(pc)),
+            self.cfg.effort.as_deref(),
+            Some(crate::harness::open::provider_refusals(&self.cfg)),
+            self.cfg.image_budget_for(Some(pc)),
+            // The same conversation on the new door: a self-hosted door keys its cache on this
+            // session's id, which an address move does not change.
+            Some(self.cfg.session_id.as_str()),
+            Some("agent"),
+            self.waiting(),
+        );
+        let p = match rebuilt {
+            Ok(p) => p,
+            Err(why) => {
+                // The door as the file describes it cannot be built. Say so once and stay on the
+                // door that answers: a session is not taken down by an entry mid-edit.
+                self.hub.warn(
+                    "providers_file_refused",
+                    format!("{why} — this session keeps the door it was on ({from})"),
+                );
+                // The record no longer describes the client, and the new one is not known either:
+                // the next read of a moved file starts from nothing rather than from a lie.
+                *self.door_built.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                return;
+            }
+        };
+        // After everything that can fail: the client, then the record of what it was built from,
+        // then the word to the operator.
+        self.provider = Some(scoped_provider(
+            p,
+            self.picture_marks.clone(),
+            Some(persist_marks(
+                self.cfg.store_at(),
+                self.cfg.session_id.clone(),
+            )),
+        ));
+        *self.door_built.lock().unwrap_or_else(|e| e.into_inner()) = Some(facts);
+        self.hub.warn(
+            "provider_door_moved",
+            format!(
+                "providers.toml moved `{}`: {} — the next request goes to {to}. A door this session \
+                 has never been sent to holds no copy of its prefix, so that one re-prefills",
+                pc.name, what,
+            ),
+        );
+    }
+
+    /// The sentence for a door the file no longer describes: the conversation keeps the endpoint it
+    /// resolved and `/models` is the verb that moves it off. Said once per edit of the file.
+    fn warn_door_gone(&self, name: &str, authority: &str) {
+        self.hub.warn(
+            "provider_gone_from_file",
+            format!(
+                "`{name}` is no longer in {} — this session keeps answering from {authority} as it \
+                 resolved it. `/models` names a door that is in the file",
+                self.cfg.providers_file_path().display(),
+            ),
+        );
     }
 
     /// What a head needs to offer the door without holding a schema, derived from this session's
