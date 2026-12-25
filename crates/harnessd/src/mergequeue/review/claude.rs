@@ -418,21 +418,29 @@ impl Runs {
             SEQ.fetch_add(1, Ordering::Relaxed) + 1
         );
         let args = argv(settings, prompt, resume, fresh);
-        let mut child = Command::new(&settings.binary)
-            .args(&args)
+        let mut cmd = Command::new(&settings.binary);
+        cmd.args(&args)
             .current_dir(cwd)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .process_group(0)
-            .spawn()
-            .map_err(|e| {
-                format!(
-                    "the reviewer could not start: {} in {} ({e})",
-                    settings.binary.display(),
-                    cwd.display()
-                )
-            })?;
+            .process_group(0);
+        // The stop is a SIGINT, and an ignored signal survives exec: a daemon started from a
+        // script's `&` would hand the run a SIGINT it cannot trap, leaving only the SIGKILL.
+        // SAFETY: between fork and exec; `signal` is async-signal-safe and nothing else runs.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+                Ok(())
+            });
+        }
+        let mut child = cmd.spawn().map_err(|e| {
+            format!(
+                "the reviewer could not start: {} in {} ({e})",
+                settings.binary.display(),
+                cwd.display()
+            )
+        })?;
         let stdout = child.stdout.take().map(drain);
         let stderr = child.stderr.take().map(drain);
         self.inner
