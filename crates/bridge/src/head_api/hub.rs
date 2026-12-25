@@ -368,10 +368,10 @@ pub fn route(
     let Some(boxname) = box_of(server, hub, &word) else {
         return false;
     };
-    // The Stop button is any chat token's; everything else under a session is the owner's, as on
-    // the box itself.
-    let owner_only = path.starts_with("/v1/sessions/") && super::interrupt_target(path).is_none();
-    if owner_only && !require_owner(stream, owner) {
+    // The forward goes out with the hub's link token, an owner line on that box, and nothing in it
+    // says who asked yet (slice 2). So only an owner gets anything proxied. The Stop button is the
+    // one route the box itself answers to any token that may chat.
+    if super::interrupt_target(path).is_none() && !require_owner(stream, owner) {
         return true;
     }
     match hub.def(&boxname) {
