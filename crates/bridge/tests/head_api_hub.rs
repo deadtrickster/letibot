@@ -8,6 +8,7 @@ mod world;
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -231,6 +232,26 @@ fn the_hub_lists_drives_and_survives_a_remote_box() {
     assert!(body.contains("hub-stream-marker"), "{body}");
     assert!(body.trim_end().ends_with("data: [DONE]"), "{body}");
 
+    // The same completion from the non-owner line: refused here, and the box is never asked.
+    let n = world.fake.requests().len();
+    let ask = json!({
+        "model": model,
+        "stream": false,
+        "messages": [{"role": "user", "content": "from the phone"}],
+    })
+    .to_string();
+    let (status, body) = call(
+        hub_addr,
+        "POST",
+        "/v1/chat/completions",
+        TOKEN_B,
+        Some(&ask),
+    );
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(error_code(&body), "not_owner", "{body}");
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(world.fake.requests().len(), n, "the box never saw it");
+
     // History by model id and by bare session id (the index), the same answer as the box's own.
     let path = format!("/v1/sessions/{model}/history");
     let (status, via_hub) = call(hub_addr, "GET", &path, TOKEN_A, None);
@@ -341,6 +362,183 @@ fn the_hub_lists_drives_and_survives_a_remote_box() {
         n,
         "the prompt never reached the box"
     );
+}
+
+/// A stand-in box: records the request line of everything the hub sends it and answers every
+/// request with the same body, so a test can name exactly which requests reached it.
+struct StubBox {
+    addr: SocketAddr,
+    lines: Arc<Mutex<Vec<String>>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for StubBox {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let _ = TcpStream::connect(self.addr);
+    }
+}
+
+impl StubBox {
+    fn open(answer: &str) -> StubBox {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+        let addr = listener.local_addr().unwrap();
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (rec, stopped, payload) = (lines.clone(), stop.clone(), answer.to_string());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                if stopped.load(Ordering::SeqCst) {
+                    return;
+                }
+                let _ = stub_one_request(
+                    stream.try_clone().expect("clone the socket"),
+                    &rec,
+                    &payload,
+                );
+            }
+        });
+        StubBox { addr, lines, stop }
+    }
+
+    /// The request lines the box was sent, in order.
+    fn seen(&self) -> Vec<String> {
+        self.lines.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+/// Read one request, record its request line, then answer it with `payload`.
+fn stub_one_request(
+    mut s: TcpStream,
+    rec: &Mutex<Vec<String>>,
+    payload: &str,
+) -> std::io::Result<()> {
+    let mut head: Vec<u8> = Vec::new();
+    let mut one = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        if s.read(&mut one)? == 0 {
+            break;
+        }
+        head.push(one[0]);
+    }
+    let text = String::from_utf8_lossy(&head).to_string();
+    let line = text.lines().next().unwrap_or_default().to_string();
+    let mut left: usize = text
+        .lines()
+        .find(|l| l.to_ascii_lowercase().starts_with("content-length:"))
+        .and_then(|l| l.split_once(':'))
+        .and_then(|(_, v)| v.trim().parse().ok())
+        .unwrap_or(0);
+    let mut buf = [0u8; 4096];
+    while left > 0 {
+        let n = s.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        left -= n;
+    }
+    rec.lock().unwrap_or_else(|e| e.into_inner()).push(line);
+    let answer = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        payload.len()
+    );
+    s.write_all(answer.as_bytes())?;
+    s.write_all(payload.as_bytes())
+}
+
+/// Only an owner's request is proxied. The link token a forward carries is the owner's line on
+/// that box, so a non-owner's completion, card answer and secret card are refused here and must
+/// never reach it. The Stop button stays open, as on the box, to any token that may chat.
+#[test]
+fn a_non_owner_gets_nothing_proxied_but_the_stop_button() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = letibot_bridge::exe_stamp::refuse_if_replaced();
+    let dir = std::env::temp_dir().join(format!("hub-owner-gate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let users = dir.join("tokens");
+    private_file(
+        &users,
+        &format!("alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B}\n"),
+    );
+    let link = dir.join("testbox.token");
+    private_file(&link, &format!("{TOKEN_LINK}\n"));
+    let stub = StubBox::open(r#"{"stub":"from-the-box"}"#);
+    let hub = Hub::new(vec![BoxDef {
+        name: BOX.into(),
+        addr: stub.addr.to_string(),
+        token_file: link,
+    }]);
+    let (addr, _serving) = serve(
+        head_api::Server::new(
+            head_api::read_tokens(&users).unwrap(),
+            dir.join("no-store"),
+            dir.join("no-run"),
+            HUB.into(),
+        )
+        .with_hub(Some(hub)),
+    );
+    let model = format!("s-1@{BOX}");
+    let chat_body = json!({
+        "model": model,
+        "stream": false,
+        "messages": [{"role": "user", "content": "say hi"}],
+    })
+    .to_string();
+    let answer_body = json!({ "model": model, "req_id": "r1", "choice": 1 }).to_string();
+    let secret_body = json!({ "model": model, "req_id": "r1", "value": SENTINEL }).to_string();
+
+    // The owner's three reach the box and come back as the box answered them.
+    for (method, path, body) in [
+        ("POST", "/v1/chat/completions", chat_body.as_str()),
+        ("POST", "/v1/cards/answer", answer_body.as_str()),
+        ("POST", "/v1/cards/secret", secret_body.as_str()),
+    ] {
+        let (status, got) = call(addr, method, path, TOKEN_A, Some(body));
+        assert_eq!(status, 200, "{method} {path}: {got}");
+        assert!(got.contains("from-the-box"), "{method} {path}: {got}");
+    }
+
+    // The same three from the non-owner, and its reading of the card list: refused by the hub.
+    let refused = |method: &str, path: &str, body: Option<&str>| {
+        let (status, got) = call(addr, method, path, TOKEN_B, body);
+        assert_eq!(status, 403, "{method} {path}: {got}");
+        assert_eq!(error_code(&got), "not_owner", "{method} {path}: {got}");
+    };
+    refused("POST", "/v1/chat/completions", Some(&chat_body));
+    refused("POST", "/v1/cards/answer", Some(&answer_body));
+    refused("POST", "/v1/cards/secret", Some(&secret_body));
+    refused("GET", &format!("/v1/cards?model={model}"), None);
+
+    // The Stop button follows the box's rule: any token that may chat may press it.
+    let stop = format!("/v1/sessions/{model}/interrupt");
+    let (status, got) = call(addr, "POST", &stop, TOKEN_B, None);
+    assert_eq!(status, 200, "{got}");
+    assert!(got.contains("from-the-box"), "{got}");
+
+    assert_eq!(
+        stub.seen(),
+        vec![
+            "POST /v1/chat/completions HTTP/1.1".to_string(),
+            "POST /v1/cards/answer HTTP/1.1".to_string(),
+            "POST /v1/cards/secret HTTP/1.1".to_string(),
+            format!("POST {stop} HTTP/1.1"),
+        ],
+        "only the owner's three and the non-owner's stop reached the box"
+    );
+
+    // A word the hub answers itself is untouched by the gate: the non-owner still gets the
+    // route's own answer, not the hub's refusal.
+    let local = json!({
+        "model": format!("s-2@{HUB}"),
+        "stream": false,
+        "messages": [{"role": "user", "content": "hi"}],
+    })
+    .to_string();
+    let (status, got) = call(addr, "POST", "/v1/chat/completions", TOKEN_B, Some(&local));
+    assert_eq!(status, 404, "{got}");
+    assert_eq!(stub.seen().len(), 4, "{:?}", stub.seen());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A hub whose box was never reachable lists nothing for it and answers its own routes.
