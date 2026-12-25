@@ -1,10 +1,20 @@
 //! How many pictures one request may carry, and how many bytes of them: a cap for a door that
 //! refuses a request too rich in pictures, and the sentence that keeps what was dropped legible.
-//! Off by default everywhere, because no provider in this tree documents such a limit.
+//! Off by default for a door we pay, and on at the server's own number for a door we host.
+
+/// The most pictures one request to a `hosting = "self"` door carries, unless its entry says a
+/// different number with `max_images`.
+///
+/// This one is not a guess of ours: a door the operator hosts is a llama.cpp server, and one of
+/// those refuses the WHOLE request over its `--vision-max-images` (50, as every such server here is
+/// started) instead of dropping what does not fit. A session that reads many screenshots would
+/// otherwise end every turn on that refusal, so the cap is known before the door has to say it.
+pub const SELF_HOSTED_IMAGES: usize = 50;
 
 /// The most pictures, and the most decoded picture bytes, that one request may carry. `None` is no
-/// cap at all, and that is every preset's: a cap here is the operator's word (`[provider]
-/// max_images`), never a number this build guessed from one refusal.
+/// cap at all, which is a metered door's: a byte cap is the operator's word (`[provider]
+/// max_image_bytes`), a count cap that word or [`SELF_HOSTED_IMAGES`]. A number learned from a
+/// refusal narrows this at the call site and is never folded back in here.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Budget {
     pub images: Option<usize>,
@@ -76,12 +86,13 @@ impl Budget {
         }
     }
 
-    /// The reason a dropped picture's placeholder carries: what this request's budget is, and how
-    /// much of the conversation it kept. Deterministic, like every other reason a picture is not
-    /// sent, because these words are prompt prefix.
-    pub fn said(&self, kept: usize, total: usize) -> String {
+    /// The reason a dropped picture's placeholder carries: the cap and the policy, never THIS
+    /// request's counts. Every dropped picture says the same words turn after turn, so a new picture
+    /// moves the prompt prefix only where it flips from sent to stub, not across every stub already
+    /// in the transcript. Deterministic, like every other reason a picture is not sent.
+    pub fn said(&self) -> String {
         format!(
-            "only the newest {kept} of {total} pictures fit this request ({})",
+            "dropped from context ({} per request, newest first); re-read it if needed",
             self.why()
         )
     }
@@ -99,6 +110,21 @@ impl Budget {
             return "no cap".to_string();
         }
         parts.join(" and ")
+    }
+}
+
+/// The pictures one request to one door may carry, from the three places that can say it.
+///
+/// `stated` is the door's own `max_images` in providers.toml: a fact about that server, which the
+/// operator's `[provider] max_images` may only make more cautious - a request over the door's count
+/// is refused, not served. Where nothing is said and the door is one the operator hosts, the cap is
+/// [`SELF_HOSTED_IMAGES`], and a number the operator wrote stands over that guess: theirs is the
+/// word about their own hardware, and it is read per `preset/model`, finer than a door.
+pub fn picture_budget(operator: Budget, stated: Option<u32>, self_hosted: bool) -> Budget {
+    match (stated, operator.images) {
+        (Some(cap), _) => operator.tightened(Some(cap)),
+        (None, None) if self_hosted => operator.tightened(Some(SELF_HOSTED_IMAGES as u32)),
+        _ => operator,
     }
 }
 
@@ -146,6 +172,50 @@ mod tests {
         assert_eq!(Budget::NONE.tightened(None), Budget::NONE);
     }
 
+    /// The three places a cap comes from, in the order that decides: the door's own word, then the
+    /// operator's, then - only where neither spoke and the door is one we host - the server's
+    /// number.
+    #[test]
+    fn the_door_says_its_cap_and_the_operators_narrows_it() {
+        // Nothing said anywhere: the door we host carries the number it refuses above; a metered
+        // one carries every picture it is given.
+        assert_eq!(picture_budget(Budget::NONE, None, true).images, Some(50));
+        assert_eq!(picture_budget(Budget::NONE, None, false).images, None);
+        // The operator's number stands over that guess in both directions: wider, because theirs is
+        // the word about their own hardware, and narrower, because it is the more cautious one.
+        let wide = Budget {
+            images: Some(200),
+            bytes: None,
+        };
+        assert_eq!(picture_budget(wide, None, true).images, Some(200));
+        let tight = Budget {
+            images: Some(10),
+            bytes: None,
+        };
+        assert_eq!(picture_budget(tight, None, true).images, Some(10));
+        // A count the DOOR stated is a fact about it: the operator's bigger number cannot widen
+        // what the server refuses, and a smaller one still narrows it.
+        assert_eq!(picture_budget(wide, Some(30), true).images, Some(30));
+        assert_eq!(
+            picture_budget(Budget::NONE, Some(30), false).images,
+            Some(30)
+        );
+        assert_eq!(picture_budget(tight, Some(30), false).images, Some(10));
+        // A byte cap is nobody's guess and rides through all three.
+        assert_eq!(
+            picture_budget(
+                Budget {
+                    images: None,
+                    bytes: Some(8),
+                },
+                None,
+                true
+            )
+            .bytes,
+            Some(8)
+        );
+    }
+
     /// The cap keeps the NEWEST pictures: the conversation's tail is what the model is looking at.
     #[test]
     fn the_newest_pictures_are_the_ones_kept() {
@@ -183,20 +253,24 @@ mod tests {
         assert_eq!(Budget::NONE.half_of(60).images, Some(30));
     }
 
-    /// The sentence names the cap and what was kept, because a model told only "not sent" cannot
-    /// tell a picture that was dropped from one that never arrived.
+    /// The sentence names the cap and what to do about it, because a model told only "not sent"
+    /// cannot tell a picture that was dropped from one that never arrived - and says nothing that
+    /// changes as the conversation grows, so the stubs already in the prefix stay cached.
     #[test]
-    fn the_sentence_names_the_cap_and_what_was_kept() {
-        let said = budget(40, 8 * 1024 * 1024).said(40, 61);
+    fn the_sentence_names_the_cap_and_says_re_read_it() {
         assert_eq!(
-            said,
-            "only the newest 40 of 61 pictures fit this request (at most 40 pictures and at most \
-             8.0 MiB of picture data)"
+            budget(40, 8 * 1024 * 1024).said(),
+            "dropped from context (at most 40 pictures and at most 8.0 MiB of picture data per \
+             request, newest first); re-read it if needed"
         );
         assert_eq!(
-            budget(2, 0).said(2, 9),
-            "only the newest 2 of 9 pictures fit this request (at most 2 pictures and at most 0 \
-             bytes of picture data)"
+            Budget {
+                images: Some(50),
+                bytes: None,
+            }
+            .said(),
+            "dropped from context (at most 50 pictures per request, newest first); re-read it if \
+             needed"
         );
     }
 }

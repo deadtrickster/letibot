@@ -717,6 +717,50 @@ fn an_unknown_model_is_sent_the_picture() {
     );
 }
 
+/// A llama.cpp server over its `--vision-max-images` refuses the WHOLE request and says the number
+/// it stops at. That number is the door's own word and worth more than a guess, so it is read out of
+/// the body - but only from one that names both a count and what the count is of: a refusal about
+/// tokens, messages or tool calls is not a picture cap, and a wrong cap would drop pictures a door
+/// was happy to take.
+#[test]
+fn a_refusal_that_names_its_picture_cap_gives_up_the_number() {
+    for (said, cap) in [
+        // The incident's own words, and the same flag with another count.
+        (
+            "{\"error\":{\"code\":400,\"message\":\"a request may hold at most 50 images \
+             (--vision-max-images); it has 51\"}}",
+            50,
+        ),
+        (
+            "a request may hold at most 8 images (--vision-max-images); it has 9",
+            8,
+        ),
+        // The same rule in another server's words.
+        ("this server accepts at most 4 pictures per request", 4),
+        ("at most 12 vision inputs are allowed", 12),
+    ] {
+        assert_eq!(
+            super::picture_cap_refusal(said),
+            Some(cap),
+            "the cap was not read: {said}"
+        );
+    }
+    for said in [
+        // A count with no picture named next is not this.
+        "maximum context length is 1048576 tokens; this request has at most 1 message",
+        "a request may hold at most 3 tool calls",
+        "at most one system message is allowed",
+        "Invalid API parameter",
+        "",
+    ] {
+        assert_eq!(
+            super::picture_cap_refusal(said),
+            None,
+            "something that is not a picture cap was read as one: {said}"
+        );
+    }
+}
+
 /// The refusal that means "not this kind of content", and the request it applies to: the
 /// sentence is about a content type or names `image_url`, and the request carried a picture.
 /// Every vendor says the same fact in its own words, so the table covers both directions.

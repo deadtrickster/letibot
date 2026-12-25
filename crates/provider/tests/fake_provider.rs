@@ -464,7 +464,7 @@ fn a_request_sends_only_the_newest_pictures_and_names_the_rest() {
         // A message of words is a plain string, which is exactly what a turn of one named picture
         // becomes: the placeholder makes the whole turn text.
         if let Some(text) = m["content"].as_str() {
-            named += usize::from(text.contains("pictures fit this request"));
+            named += usize::from(text.contains("dropped from context"));
             continue;
         }
         let Some(parts) = m["content"].as_array() else {
@@ -477,7 +477,7 @@ fn a_request_sends_only_the_newest_pictures_and_names_the_rest() {
                     if part["text"]
                         .as_str()
                         .unwrap_or_default()
-                        .contains("pictures fit this request") =>
+                        .contains("dropped from context") =>
                 {
                     named += 1
                 }
@@ -490,8 +490,8 @@ fn a_request_sends_only_the_newest_pictures_and_names_the_rest() {
     // The NEWEST are kept: the first turn is a placeholder and the last still carries its bytes.
     let first = messages[0]["content"].as_str().unwrap_or_default();
     assert!(
-        first.contains("only the newest 40 of 60 pictures fit this request (at most 40 pictures)"),
-        "the oldest picture is named, with the cap and the count: {first}"
+        first.contains("dropped from context (at most 40 pictures per request, newest first)"),
+        "the oldest picture is named, with the cap and what to do about it: {first}"
     );
     let last = &messages[59]["content"];
     assert!(
@@ -638,6 +638,96 @@ fn a_learned_picture_ceiling_starts_the_next_turn_at_twenty_five_instead_of_fift
         said.iter()
             .any(|n| n.contains("answered the retry with 25 picture(s)")),
         "the operator is told the ceiling is now kept: {said:?}"
+    );
+}
+
+/// The incident, as a test: a llama.cpp server does not drop the pictures over its
+/// `--vision-max-images`, it refuses the WHOLE request, and its refusal names the number. A session
+/// that had read sixty screenshots died on that 400 on every turn. The door's own number becomes the
+/// cap - said once with the provider's words, retried once at it, and kept so the next turn never
+/// pays the refusal again.
+#[test]
+fn a_refusal_that_names_its_picture_cap_is_retried_at_that_number_and_kept() {
+    const REFUSAL: &str = "{\"error\":{\"code\":400,\"message\":\"a request may hold at most 50 \
+                           images (--vision-max-images); it has 51\"}}";
+    let f = fake_answering(
+        |body| match body.matches("\"type\":\"image_url\"").count() > 50 {
+            true => (400, REFUSAL.to_string()),
+            false => (200, SCRIPT.to_string()),
+        },
+    );
+    let notices: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = notices.clone();
+    // ONE session: the cap the door named is kept in its marks, as a daemon's `Scoped` wrapper keeps
+    // them for the life of the conversation.
+    let (_marks, _held) = a_session();
+    let p = provider(&f.url).with_notes(Arc::new(move |_, said: String| {
+        sink.lock().unwrap().push(said)
+    }));
+    let items: Vec<TranscriptItem> = (0..60u32)
+        .map(|i| TranscriptItem::User {
+            speaker: Default::default(),
+            parts: vec![UserPart::Image {
+                media_type: "image/png".into(),
+                data_ref: picture_ref(8, 8 + i),
+            }],
+        })
+        .collect();
+    let req = TurnRequest {
+        system: "",
+        tools_json: &[],
+        items: &items,
+        tail: &[],
+        max_output_tokens: None,
+        thinking: None,
+        json: false,
+    };
+    let pictures = |body: &str| body.matches("\"type\":\"image_url\"").count();
+    let done = p
+        .complete(&req, &mut |_| StreamFlow::Continue)
+        .expect("the retry at the door's own number is answered");
+    assert_eq!(done.text, "Hello");
+    {
+        let seen = f.seen.lock().unwrap();
+        assert_eq!(seen.len(), 2, "one retry, never a ladder");
+        assert_eq!(
+            pictures(&seen[0].1),
+            60,
+            "everything the transcript carried"
+        );
+        assert_eq!(pictures(&seen[1].1), 50, "the number the refusal named");
+    }
+    // And the session CONTINUES: the next turn starts under the cap, so it is answered by the first
+    // request and never meets the refusal that used to end it.
+    p.complete(&req, &mut |_| StreamFlow::Continue)
+        .expect("the next turn is answered at the door's cap");
+    {
+        let seen = f.seen.lock().unwrap();
+        assert_eq!(
+            seen.len(),
+            3,
+            "the next turn sent one request and met no refusal: {}",
+            seen.len()
+        );
+        assert_eq!(
+            pictures(&seen[2].1),
+            50,
+            "the cap the door named, kept for this session"
+        );
+    }
+    let said = notices.lock().unwrap();
+    assert!(
+        said.iter().any(|n| n.contains("at most 50")
+            && n.contains("--vision-max-images")
+            && n.contains("60 picture(s)")),
+        "the trouble row names the cap, what was carried, and the provider's own words: {said:?}"
+    );
+    // The older pictures are not silently gone: the retried request names them.
+    assert!(
+        f.seen.lock().unwrap()[1]
+            .1
+            .contains("dropped from context (at most 50 pictures per request"),
+        "the ten pictures the retry left out say so"
     );
 }
 

@@ -5744,6 +5744,14 @@ pub fn build_provider(
     waiting: letibot_provider::priority::Waiting,
 ) -> Result<Box<dyn letibot_backend::MessagesBackend>, String> {
     let preset = letibot_provider::registry::lookup(&pc.name, profiles)?;
+    // The pictures this door's requests carry: its own `max_images`, else the operator's
+    // `[provider] max_images`, else - for a door the operator hosts - the count its llama.cpp
+    // server refuses a request above. See `letibot_provider::budget::picture_budget`.
+    let budget = letibot_provider::budget::picture_budget(
+        budget,
+        preset.budget.images.map(|n| n as u32),
+        pc.self_hosted(profiles),
+    );
     let creds = letibot_provider::keys::resolve(preset, pc.api_key.as_deref(), profiles)
         .map_err(|e| format!("provider {}: {e}", pc.name))?;
     let sampling = cloud_sampling(preset, pc, profiles, &notes);
