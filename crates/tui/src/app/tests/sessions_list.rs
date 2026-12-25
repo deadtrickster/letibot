@@ -86,23 +86,6 @@ const HOME: &str = "/home/dead";
 fn drawn(a: &App, w: usize) -> String {
     a.picker_lines(w).join("\n")
 }
-/// What `data/<name>` holds, or - under `LETIBOT_BLESS` - whatever is drawn now, written down.
-fn golden(name: &str, now: String) -> String {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("src/app/tests/data")
-        .join(name);
-    if std::env::var("LETIBOT_BLESS").is_ok() {
-        std::fs::create_dir_all(path.parent().expect("a parent")).expect("the data dir");
-        std::fs::write(&path, &now).expect("write the picture");
-        return now;
-    }
-    std::fs::read_to_string(&path).unwrap_or_else(|e| {
-        panic!(
-            "{}: {e} — regenerate it with LETIBOT_BLESS=1",
-            path.display()
-        )
-    })
-}
 
 /// The picker as it opens: the project's line, its conversations, and the `system` branch as one
 /// closed line. The golden is the folded picture a person sees on `ctrl-s`, with the project holding

@@ -1,0 +1,24 @@
+  Rooms            │ host room  2 here                                                                │ asking...
+  ▸ host           │ 📌 #1 s-a: the gate is green
+    all dms        │
+                   │
+                   │
+                   │
+                   │
+                   │
+                   │
+                   │
+                   │
+                   │   scroll up for older messages
+                   │ ── today ───────────────────────────────────────────────────────────────────────
+                   │ ── unread ──────────────────────────────────────────────────────────────────────
+                   │ HH:MM  s-a                                                     #1 📌 +1×2 lgtm×1
+                   │        the gate is green
+                   │ HH:MM  s-b                                                                    #2
+                   │        ship it
+                   │ posting as operator · >N text replies to #N
+
+  ╭─ enter posts to host room as operator ───────────────────────────────────────────────────────────────────────────╮
+  │ ›                                                                                                                │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  ↑↓ switches room · z roster: lists the offline members · del dismisses the failed line · m on a session, opens its …

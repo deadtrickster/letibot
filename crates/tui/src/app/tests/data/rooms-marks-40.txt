@@ -1,0 +1,24 @@
+  Rooms          │ host room  2 here
+  ▸ host         │ 📌 #1 s-a: the gat…
+    all dms      │ asking who is here…
+                 │
+                 │
+                 │
+                 │
+                 │
+                 │
+                 │
+                 │   scroll up for ol…
+                 │ ── today ──────────
+                 │ ── unread ─────────
+                 │ HH:MM  s-a    #1 📌
+                 │        the gate is…
+                 │        +1×2 lgtm×1
+                 │ HH:MM  s-b       #2
+                 │        ship it
+                 │ posting as operato…
+
+  ╭──────────────────────────────────╮
+  │ ›                                │
+  ╰──────────────────────────────────╯
+  ↑↓ switches room · z roster: lists …
