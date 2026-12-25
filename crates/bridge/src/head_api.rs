@@ -295,6 +295,7 @@ mod attention;
 pub mod capability;
 pub mod claude_code;
 mod earlier_names;
+pub mod hub;
 pub mod known_issues;
 pub mod marks;
 pub mod notices;
@@ -542,13 +543,15 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
 
 /// The notify token from `path`: mode 0600, one non-empty line. No error here ever carries it.
 pub fn read_notify_token(path: &Path) -> Result<String, String> {
-    let meta = std::fs::metadata(path)
-        .map_err(|e| format!("--notify-token-file {}: {e}", path.display()))?;
+    read_secret_file(path, "--notify-token-file")
+}
+
+/// A one-line secret from `path`: mode 0600, not empty. No error here ever carries it; `what`
+/// names the file in them.
+pub fn read_secret_file(path: &Path, what: &str) -> Result<String, String> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("{what} {}: {e}", path.display()))?;
     if !meta.is_file() {
-        return Err(format!(
-            "--notify-token-file {}: not a regular file",
-            path.display()
-        ));
+        return Err(format!("{what} {}: not a regular file", path.display()));
     }
     #[cfg(unix)]
     {
@@ -556,7 +559,7 @@ pub fn read_notify_token(path: &Path) -> Result<String, String> {
         let mode = meta.permissions().mode() & 0o777;
         if mode & 0o077 != 0 {
             return Err(format!(
-                "--notify-token-file {}: mode {mode:04o}, and a file holding a shared secret must \
+                "{what} {}: mode {mode:04o}, and a file holding a shared secret must \
                  be 0600 so no other user can read it (`chmod 600 {}`)",
                 path.display(),
                 path.display()
@@ -564,12 +567,12 @@ pub fn read_notify_token(path: &Path) -> Result<String, String> {
         }
     }
     let token = std::fs::read_to_string(path)
-        .map_err(|e| format!("--notify-token-file {}: {e}", path.display()))?
+        .map_err(|e| format!("{what} {}: {e}", path.display()))?
         .trim()
         .to_string();
     if token.is_empty() {
         return Err(format!(
-            "--notify-token-file {}: the file is empty, so no notification could be authenticated",
+            "{what} {}: the file is empty, so nothing could be authenticated",
             path.display()
         ));
     }
@@ -2111,6 +2114,8 @@ pub struct Server {
     names: earlier_names::Names,
     /// The projects registry; `None` or a missing file is no named projects.
     pub projects_file: Option<PathBuf>,
+    /// P27: the other boxes this head-api merges and proxies; `None` serves this box alone.
+    hub: Option<hub::Hub>,
 }
 
 impl Server {
@@ -2154,6 +2159,7 @@ impl Server {
             term: false,
             names: earlier_names::Names::in_memory(),
             projects_file: None,
+            hub: None,
         }
     }
 
@@ -2166,6 +2172,12 @@ impl Server {
     /// The same server, keeping the names sessions were listed under in `path`.
     pub fn with_names_file(mut self, path: PathBuf) -> Server {
         self.names = earlier_names::Names::at(path);
+        self
+    }
+
+    /// The same server as the fleet's hub over `hub`'s boxes (P27).
+    pub fn with_hub(mut self, hub: Option<hub::Hub>) -> Server {
+        self.hub = hub;
         self
     }
 
@@ -3411,6 +3423,11 @@ fn handle(stream: &mut TcpStream, server: &Server) {
     if path == term::PATH_TERM {
         return term_route(stream, server, &req, &label, owner);
     }
+    if let Some(hub) = &server.hub
+        && hub::route(stream, server, hub, &req, path, owner)
+    {
+        return;
+    }
     // The Stop button is the one route under `/v1/sessions/` that is not an owner's alone: any
     // token that may chat may stop, so it is answered before the owner gate.
     if let Some(model) = interrupt_target(path) {
@@ -4174,39 +4191,38 @@ fn operator_revoke_route(stream: &mut TcpStream, server: &Server, body: &[u8]) {
 }
 
 fn models_route(stream: &mut TcpStream, server: &Server) {
-    match model_rows(&server.store, &server.rundir, &server.host) {
-        Ok(rows) => {
-            server.names.saw(
-                rows.iter()
-                    .map(|r| (r.model_id.as_str(), r.session_id.as_str())),
-                now_ms(),
-            );
-            let data: Vec<Value> = rows
-                .iter()
-                .map(|r| {
-                    let mut row = json!({
-                        "id": r.model_id,
-                        "object": "model",
-                        "created": r.created_ms / 1000,
-                        "owned_by": "letibot",
-                        "session_id": r.session_id,
-                        // Additive (R731): a chat that does not know the key lists the model as it
-                        // always did; one that does says "stopped" instead of hiding the model.
-                        "state": if r.running { "running" } else { "stopped" },
-                    });
-                    put_stale(&mut row, r.stale);
-                    row
-                })
-                .collect();
-            reply::json(
-                stream,
-                200,
-                None,
-                &json!({ "object": "list", "data": data }),
-            );
-        }
+    match box_models_json(server) {
+        Ok(body) => reply::json(stream, 200, None, &body),
         Err(why) => openai_error(stream, 500, &why),
     }
+}
+
+/// This box's `GET /v1/models` body.
+fn box_models_json(server: &Server) -> Result<Value, String> {
+    let rows = model_rows(&server.store, &server.rundir, &server.host)?;
+    server.names.saw(
+        rows.iter()
+            .map(|r| (r.model_id.as_str(), r.session_id.as_str())),
+        now_ms(),
+    );
+    let data: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            let mut row = json!({
+                "id": r.model_id,
+                "object": "model",
+                "created": r.created_ms / 1000,
+                "owned_by": "letibot",
+                "session_id": r.session_id,
+                // Additive (R731): a chat that does not know the key lists the model as it
+                // always did; one that does says "stopped" instead of hiding the model.
+                "state": if r.running { "running" } else { "stopped" },
+            });
+            put_stale(&mut row, r.stale);
+            row
+        })
+        .collect();
+    Ok(json!({ "object": "list", "data": data }))
 }
 
 /// `GET /v1/sessions` - the operator's sessions panel. The panel is remote control, so by default
@@ -4216,40 +4232,45 @@ fn models_route(stream: &mut TcpStream, server: &Server) {
 /// way back to a conversation. `?all=1` is the old answer, every row the head can see; `?archived=1`
 /// asks for the archived ones as well, which are still only the exposed top-level ones.
 fn sessions_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
+    match sessions_list_json(server, path_and_query) {
+        Ok(body) => reply::json(stream, 200, None, &body),
+        Err((status, code, why)) => api_error(stream, status, code, &why),
+    }
+}
+
+/// This box's `GET /v1/sessions` body for `path_and_query`.
+fn sessions_list_json(
+    server: &Server,
+    path_and_query: &str,
+) -> Result<Value, (u16, &'static str, String)> {
     let archived = query_param(path_and_query, "archived").is_some_and(|v| v == "1");
     let all = query_param(path_and_query, "all").is_some_and(|v| v == "1");
-    match crate::fleet::head_rows(
+    let rows = crate::fleet::head_rows(
         &server.store,
         &server.rundir,
         &server.host,
         archived,
         crate::fleet::ATTACH_TIMEOUT,
-    ) {
-        Ok(rows) => {
-            // The panel's own test is the store's row, not the head's: the same words `--continue`
-            // and the sidebar read, so a session cannot be in one list and not the other.
-            let picked = if all {
-                None
-            } else {
-                match panel_rows(&server.store, &rows) {
-                    Ok(ids) => Some(ids),
-                    Err(why) => return api_error(stream, 500, "store_unreadable", &why),
-                }
-            };
-            server.names.saw(
-                rows.iter().map(|r| (r.model_id.as_str(), r.id.as_str())),
-                now_ms(),
-            );
-            let projector = projects::Projector::of_server(server);
-            let sessions: Vec<Value> = rows
-                .iter()
-                .filter(|r| picked.as_ref().is_none_or(|ids| ids.contains(&r.id)))
-                .map(|r| session_json(r, &projector))
-                .collect();
-            reply::json(stream, 200, None, &json!({ "sessions": sessions }));
-        }
-        Err(why) => api_error(stream, 500, "store_unreadable", &why),
-    }
+    )
+    .map_err(|why| (500, "store_unreadable", why))?;
+    // The panel's own test is the store's row, not the head's: the same words `--continue`
+    // and the sidebar read, so a session cannot be in one list and not the other.
+    let picked = if all {
+        None
+    } else {
+        Some(panel_rows(&server.store, &rows).map_err(|why| (500, "store_unreadable", why))?)
+    };
+    server.names.saw(
+        rows.iter().map(|r| (r.model_id.as_str(), r.id.as_str())),
+        now_ms(),
+    );
+    let projector = projects::Projector::of_server(server);
+    let sessions: Vec<Value> = rows
+        .iter()
+        .filter(|r| picked.as_ref().is_none_or(|ids| ids.contains(&r.id)))
+        .map(|r| session_json(r, &projector))
+        .collect();
+    Ok(json!({ "sessions": sessions }))
 }
 
 /// A `GET /v1/sessions` row, with the additive `project` it is in.
@@ -10030,7 +10051,24 @@ pub fn run(options: Options) -> i32 {
             "off"
         }
     );
+    let hub = match hub::default_file() {
+        Some(p) => match hub::load(&p, &std::env::var("HOME").unwrap_or_default()) {
+            Ok(h) => h,
+            Err(why) => {
+                eprintln!("letibot-mcp head-api: {why}");
+                return 2;
+            }
+        },
+        None => None,
+    };
+    if let Some(h) = &hub {
+        eprintln!(
+            "letibot-mcp head-api: hub over box(es) {}",
+            h.names().join(", ")
+        );
+    }
     let base = Server::new(tokens, store, rundir, host)
+        .with_hub(hub)
         .with_marks_file(state_path.with_file_name("head-api-read-marks.json"))
         .with_names_file(state_path.with_file_name("head-api-names.json"))
         .with_projects_file(projects::default_registry())
