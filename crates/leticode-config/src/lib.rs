@@ -16,6 +16,8 @@
 //! fallback = ["deepseek", "glm-coding/glm-5.3"]  # where a session goes when its
 //!                                         # model is out, tried in this order
 //! fallback_after_timeouts = 3             # consecutive model timeouts that earn a move
+//! length_continuations = 2                # times a reply cut at the door's output cap is asked
+//!                                         # for the rest of ITSELF in the same turn; 0 never
 //! subagent_answer_inline_chars = 4000     # a child's answer inlines in its parent's notice up
 //!                                         # to this many characters; 0 is pointer-only
 //!
@@ -491,6 +493,11 @@ pub struct LeticodeConfig {
     /// How many consecutive model timeouts earn that move. `None` is the daemon's own
     /// number, and `0` never reaches here: it is refused at the parser by name.
     pub fallback_after_timeouts: Option<u32>,
+    /// How many times a turn asks a reply the door cut at its output cap for the rest of ITSELF
+    /// before it keeps what it has and says the answer is incomplete. `None` is the daemon's own
+    /// number; `0` is a real answer - never continue, end on the cut and say so. See
+    /// [`length_continuations`].
+    pub length_continuations: Option<u32>,
     /// The `[notes]` table: where the notes checkout is and the remote it pushes to.
     pub notes: NotesKeys,
     /// The `[browser]` table: the port and extension `letibot browser` serves.
@@ -4283,6 +4290,12 @@ impl LeticodeConfig {
                 }
                 None => None,
             },
+            length_continuations: match &file.length_continuations {
+                Some(v) => Some(
+                    length_continuations(v).map_err(|why| format!("{}: {why}", path.display()))?,
+                ),
+                None => None,
+            },
             notes: match &file.notes {
                 Some(v) => notes_keys(v).map_err(|why| format!("{}: {why}", path.display()))?,
                 None => NotesKeys::default(),
@@ -4532,6 +4545,7 @@ impl LeticodeConfig {
             fallback_after_timeouts: other
                 .fallback_after_timeouts
                 .or(self.fallback_after_timeouts),
+            length_continuations: other.length_continuations.or(self.length_continuations),
             // The user file's only: a project file starting processes would run whatever a
             // cloned repository names.
             mcp: self.mcp.clone(),
@@ -5201,6 +5215,9 @@ struct LeticodeConfigFile {
     provider: Option<toml::Value>,
     #[serde(default)]
     fallback_after_timeouts: Option<toml::Value>,
+    /// The continuation bound, read by [`length_continuations`]. Raw for the same reason.
+    #[serde(default)]
+    length_continuations: Option<toml::Value>,
     /// The `[embeddings]` table, read by `letibot_embeddings::Settings` from this same file.
     /// Accepted and not interpreted: it seats no tool and sets no model, so refusing the file for
     /// carrying it would refuse a key this reader has no opinion about, as `[queue]` is accepted.
@@ -5291,6 +5308,7 @@ const TOP_LEVEL_FIELDS: &[&str] = &[
     "fallback",
     "provider",
     "fallback_after_timeouts",
+    "length_continuations",
     "embeddings",
     "wordfreq",
     "bridge",
@@ -5475,6 +5493,27 @@ fn fallback_timeouts(value: &toml::Value) -> Result<u32, String> {
         None => Err(format!(
             "fallback_after_timeouts = {n}, and the budget is a whole number of timeouts, at \
              least one; a move on the first timeout is `1`"
+        )),
+    }
+}
+
+/// The continuation bound as the file wrote it: a whole number of askings, `0` included - it says
+/// "end on the cut and say so, never ask it for the rest". Sixteen is the ceiling: each asking is a
+/// round of its own against the door, so a bigger number is a typo for one of the two answers this
+/// key has, and a door that cuts every round would spend sixteen calls on one answer.
+fn length_continuations(value: &toml::Value) -> Result<u32, String> {
+    let toml::Value::Integer(i) = value else {
+        return Err(format!(
+            "length_continuations = {}, not a whole number of times to ask a cut reply for its \
+             rest",
+            kind_of(value)
+        ));
+    };
+    match u32::try_from(*i).ok().filter(|n| *n <= 16) {
+        Some(n) => Ok(n),
+        None => Err(format!(
+            "length_continuations = {i}, and the bound is a whole number of askings between 0 and \
+             16; `0` never continues, `2` is the built-in"
         )),
     }
 }

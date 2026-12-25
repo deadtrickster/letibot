@@ -20,6 +20,7 @@ Order: command line, project file, user file, providers.toml. A key a level does
 | `judge_model` | string | as gatekeeper_model | both, project wins | same seat as gatekeeper_model; two different values are refused |
 | `fallback` | list of models \| [fallback] table | providers.toml [fallback] models | the level that sets it replaces the other | models to move to when the session's model is out, in order |
 | `fallback_after_timeouts` | int >= 1 | 3 | both, project wins | consecutive model timeouts before a fallback move |
+| `length_continuations` | int 0..=16 | 2 | both, project wins | times a turn asks a reply the door cut at its output cap (finish_reason=length) for the rest of ITSELF before it keeps what it has and says the answer is incomplete; 0 never continues, and each asking is a round of its own |
 | `subagent_answer_inline_chars` | int >= 0 | 4000 | both, project wins | the most of a child's answer its parent's settlement notice carries inline, in characters; 0 keeps every notice pointer-only |
 
 ## `[fallback]`

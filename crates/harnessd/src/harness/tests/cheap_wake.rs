@@ -4,6 +4,7 @@
 use super::super::turns::CHEAP_WAKE_TOKENS;
 use super::*;
 use letibot_room::chat::Reach;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// What each request asked for: its `thinking` flag and its token cap.
@@ -96,6 +97,127 @@ fn a_harness_on(
         reshapes,
     }));
     Some((h, seen, dir))
+}
+
+/// A door that refuses until it is owed nothing, then answers - the shape `/retry` meets. Like
+/// [`Recorder`], it records what every request asked for.
+struct RefusesThenAnswers {
+    seen: Seen,
+    owed: Arc<AtomicUsize>,
+}
+
+impl letibot_backend::MessagesBackend for RefusesThenAnswers {
+    fn caps(&self) -> letibot_backend::BackendCaps {
+        letibot_backend::BackendCaps::METERED_API
+    }
+    fn name(&self) -> &str {
+        "glm"
+    }
+    fn model(&self) -> &str {
+        "glm-5.3"
+    }
+    fn authority(&self) -> String {
+        "a fake provider".into()
+    }
+    fn complete(
+        &self,
+        req: &letibot_backend::TurnRequest<'_>,
+        _on_delta: &mut dyn FnMut(&letibot_backend::Delta) -> letibot_backend::StreamFlow,
+    ) -> Result<letibot_backend::Completion, letibot_backend::BackendError> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push((req.thinking, req.max_output_tokens));
+        let owed = self.owed.load(Ordering::SeqCst);
+        if owed > 0 {
+            self.owed.store(owed - 1, Ordering::SeqCst);
+            return Err(letibot_backend::BackendError::Refused {
+                status: 503,
+                body: r#"{"error":{"message":"the door is having a bad minute"}}"#.into(),
+                retry_after: None,
+            });
+        }
+        Ok(letibot_backend::Completion {
+            text: "the answer, in full".into(),
+            reasoning: String::new(),
+            tool_calls: Vec::new(),
+            finish: letibot_backend::Finish::Stop,
+            cost: letibot_backend::TurnCost {
+                meter: letibot_backend::Meter::Metered,
+                prompt_tokens: 10,
+                cached_tokens: 0,
+                generated_tokens: 40,
+                wall_ms: 1,
+                micros_usd: None,
+            },
+            raw_usage: None,
+            thoughts: Vec::new(),
+        })
+    }
+}
+
+/// A session whose door refuses the first call and answers every one after.
+fn a_door_that_refuses_once(id: &str) -> Option<(Harness, Seen, std::path::PathBuf)> {
+    let gguf = crate::vocab_gguf()?;
+    let dir =
+        letibot_sessionlog::testing::scratch_root().join(format!("{id}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("the scratch directory");
+    let mut cfg = Config::for_this_box(&dir);
+    cfg.dialect = crate::Dialect::Qwen;
+    cfg.session_id = id.into();
+    cfg.vocab_gguf = Some(gguf);
+    let parts = Parts::load(&cfg).expect("the vocabulary loads");
+    let mut h = Harness::open(&parts, cfg, Hub::new(id)).expect("the session opens");
+    let seen: Seen = Arc::default();
+    h.provider = Some(Box::new(RefusesThenAnswers {
+        seen: seen.clone(),
+        owed: Arc::new(AtomicUsize::new(1)),
+    }));
+    Some((h, seen, dir))
+}
+
+/// The 512 belongs to the cheap wake and to nothing else. A kept request carries the SHAPE the
+/// round was sent in; the cap is the next round's own budget. A `/retry` of a dead cheap wake
+/// therefore answers a person's prompt with a main round's cap, not with 512.
+#[test]
+fn a_retry_of_a_failed_cheap_round_does_not_carry_the_cheap_cap() {
+    let Some((mut h, seen, dir)) = a_door_that_refuses_once("s-r169-retried") else {
+        return;
+    };
+    let me = h.cfg.session_id.clone();
+    crate::room::wake::push_chat(
+        &me,
+        0,
+        Reach::Passing,
+        "#7 [host] from s-b (session) to all, passing by\n> fyi".into(),
+    );
+    let _ = h.wake();
+    let cheap = {
+        let caps = seen.lock().unwrap();
+        caps.first()
+            .copied()
+            .expect("the cheap wake sent a request")
+    };
+    assert_eq!(
+        cheap.1,
+        Some(CHEAP_WAKE_TOKENS),
+        "the cheap wake did not run under its own cap: {cheap:?}"
+    );
+    assert!(
+        h.has_failed_turn(),
+        "the failed round kept nothing, so `/retry` had nothing to ask again"
+    );
+    assert!(!h.cheap_turn, "the flag does not outlive the failed turn");
+
+    h.retry_failed_turn().expect("the retry answers");
+    let caps = seen.lock().unwrap();
+    let last = caps.last().copied().expect("the retry sent a request");
+    assert_ne!(
+        last.1,
+        Some(CHEAP_WAKE_TOKENS),
+        "`/retry` ran a main turn under the cheap wake's cap: {caps:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn nudged(h: &Harness) -> bool {

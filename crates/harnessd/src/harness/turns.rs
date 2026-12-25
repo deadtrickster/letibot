@@ -2534,12 +2534,12 @@ impl Harness {
         out
     }
 
-    /// The failed request's snapshot, keeping the tail and settings that round used.
+    /// The failed request's snapshot, keeping the tail and the SHAPE that round used - and not its
+    /// output cap, which is the next round's own budget to choose. See [`RetryRequest`].
     fn retry_snapshot(
         &self,
         retry: Option<&RetryRequest>,
         tail: &[TranscriptItem],
-        max_output_tokens: Option<u32>,
     ) -> RetryRequest {
         RetryRequest {
             system: retry
@@ -2549,7 +2549,6 @@ impl Harness {
                 .map(|r| r.tools_json.clone())
                 .unwrap_or_else(|| self.prefix.tools_json.clone()),
             tail: tail.to_vec(),
-            max_output_tokens,
             thinking: retry.map(|r| r.thinking).unwrap_or(self.engine.thinking),
             turn_id: (!self.last_turn_id.is_empty()).then(|| self.last_turn_id.clone()),
         }
@@ -3016,13 +3015,6 @@ impl Harness {
                     tail
                 }
             };
-            let max_output_tokens = match &round_retry {
-                Some(r) => r.max_output_tokens,
-                None => match self.cheap_turn {
-                    true => Some(CHEAP_WAKE_TOKENS),
-                    false => self.cfg.round_output_cap(),
-                },
-            };
             // Take the round again when the endpoint is what failed: an inner loop, so a retry does not spend a
             // `max_tool_rounds`, since it produced nothing. And `/models` is ANSWERED here but not APPLIED, because a
             // re-issued round carries the rest of the old turn, which a thinking-mode provider refuses.
@@ -3054,11 +3046,7 @@ impl Harness {
                 }
                 Err(e) => {
                     if let HarnessError::Endpoint { said, .. } = &e {
-                        self.retry_request = Some(self.retry_snapshot(
-                            round_retry.as_ref(),
-                            &tail,
-                            max_output_tokens,
-                        ));
+                        self.retry_request = Some(self.retry_snapshot(round_retry.as_ref(), &tail));
                         // R737: the door's window ran out inside the turn - the ending is the one
                         // notice, and the watch that offers `/retry` is armed here, where the
                         // ending is final. No-op unless the wait was the door's own.
@@ -4283,6 +4271,10 @@ impl Harness {
                     // answer than a short one. A cheap wake's round is capped by design and its
                     // silence is the answer, so it is never asked twice.
                     self.engine.expect_an_answer = !self.cheap_turn;
+                    // And how many times it is owed: a session's own bound, so a door that answers at
+                    // its cap every round is not a turn that never ends, and a person who wants the
+                    // answer kept whole can raise it.
+                    self.engine.length_continuations = self.cfg.length_continuations;
                     let provider_system = self.provider_system();
                     let system = retry
                         .map(|r| r.system.as_str())
@@ -4290,12 +4282,9 @@ impl Harness {
                     let tools_json = retry
                         .map(|r| r.tools_json.as_slice())
                         .unwrap_or(self.prefix.tools_json.as_slice());
-                    let cap = match retry {
-                        Some(r) => r.max_output_tokens,
-                        None => match self.cheap_turn {
-                            true => Some(CHEAP_WAKE_TOKENS),
-                            false => self.cfg.round_output_cap(),
-                        },
+                    let cap = match self.cheap_turn {
+                        true => Some(CHEAP_WAKE_TOKENS),
+                        false => self.cfg.round_output_cap(),
                     };
                     let was_thinking = self.engine.thinking;
                     if let Some(r) = retry {
@@ -5668,7 +5657,7 @@ impl Harness {
     }
 
     /// Why `name` is no fallback: the key behind its door cannot pay. `None` when the account can.
-    fn account_out_of(&self, name: &str) -> Option<String> {
+    pub(super) fn account_out_of(&self, name: &str) -> Option<String> {
         if !super::door_limits::any_account_out() {
             return None;
         }
@@ -5767,6 +5756,13 @@ impl Harness {
         // `fallback_notice`'s, said by the caller with the provider's own refusal in it.
         let target = model_name_of(&Some(pc.clone()));
         self.pend_switch(Some(pc), target.clone());
+        // A move made for MONEY leaves the way home open: the door it left is out of the way the
+        // moment a call on its account succeeds, and the next turn is decided again
+        // (`reconsider_the_fallback_home`). Other refusals have no such fact to wait on, so their
+        // move stands until a person or another refusal moves it.
+        if letibot_http::retry::Policy::is_out_of_money(e) {
+            self.fallback_home = Some(here.clone());
+        }
         // Nobody chose this one, so a pick the limit's way back held no longer says what answers.
         self.a_forced_switch_leaves_the_pick();
         // The work goes on: `run_turn` opens this turn after the refused one ends, with the notice as

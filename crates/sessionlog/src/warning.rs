@@ -435,6 +435,10 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // A `[fallback]` name the session could not take, with the reason: the ladder is still trying,
     // so this is why it is not going *there* rather than a fault of its own.
     ("model_fallback_skip", Class::Routine, Action::Nothing),
+    // The account a `[fallback]` move moved off ANSWERED again, so the move is over and the session
+    // went back to the model its person chose. Said because a move nobody says ends reads as a
+    // permanent change of model - which is how a topped-up key left a session on its fallback door.
+    ("fallback_home", Class::Routine, Action::Nothing),
     // `max_concurrent` on this door and the server says every seat is working (R711): the round
     // waits for one, said once per wait with the numbers. The wait IS the handling.
     ("model_seat_wait", Class::Routine, Action::Nothing),
@@ -1077,6 +1081,11 @@ pub const TABLE: &[(&str, Class, Action)] = &[
         Class::Failure,
         Action::Do("send the turn again"),
     ),
+    // A reply the door cut at its cap, and the turn is asking it for the rest of ITSELF now. Handled,
+    // and said so the person watching knows the answer is still coming rather than stopped: the bug
+    // this line exists against is a continuation nobody could tell from a hang, and a turn that ended
+    // mid-sentence with no word that anything was missing (R431).
+    ("length_cut_continued", Class::Routine, Action::Nothing),
     // A reply the door cut at its cap, asked for the rest of, and the rest never came. What was
     // written is kept, so the answer is INCOMPLETE rather than absent - and this line is the part
     // that must never be silent: the turn that stopped mid-sentence at the door's 2000-token
@@ -2305,12 +2314,14 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_147_routine_18_refused_and_139_failures() {
+    fn the_table_is_149_routine_18_refused_and_139_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 304, "the table's size");
-        // 147: housekeeping, a command's own answer, and a hiccup already being handled. The newest
-        // is `provider_door_moved` (the door this session is on moved in `providers.toml` and the
+        assert_eq!(TABLE.len(), 306, "the table's size");
+        // 149: housekeeping, a command's own answer, and a hiccup already being handled. The newest
+        // are `length_cut_continued` (a reply the door cut at its cap, and the turn is asking for the
+        // rest of it) and `fallback_home` (the account a `[fallback]` move left answered again, so the
+        // move ended); before them `provider_door_moved` (the door this session is on moved in `providers.toml` and the
         // client was built from the file, so the next request goes to the new address); before it
         // the claude engine's `claude_limit` and `claude_reaped`; before them `self_door_waiting`,
         // `self_door_back`, `provider_answered` and `provider_back` (a self-hosted door that is
@@ -2339,9 +2350,9 @@ mod the_register_census {
         // a longer deadline),
         // `reseat_prompts_kept` (R442: the prompt came back), `endpoint_wait`, `mode_restored` and
         // `breaker_reopened`.
-        assert_eq!(count(Class::Routine), 147, "the limits are routine");
+        assert_eq!(count(Class::Routine), 149, "the limits are routine");
         assert_eq!(count(Class::Refused), 18, "the eighteen in READER_INPUT");
-        // 139, and 147 + 18 + 139 is the 304 above: every row sits in exactly one register.
+        // 139, and 149 + 18 + 139 is the 306 above: every row sits in exactly one register.
         // The newest failure is `model_call_markup` - a model wrote its tool call as DSML text that
         // this daemon could not read, so the call did not run; before it `provider_gone_from_file` - the `[provider.<name>]` entry this
         // session is on left the file, so it answers on an endpoint nothing describes anymore;

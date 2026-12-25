@@ -5072,6 +5072,8 @@ impl Harness {
             // And no turn owed: only a fallback ever arms one.
             fallback_continuation: None,
             continuation_of_fallback: false,
+            // No fallback move stands until a refusal makes one.
+            fallback_home: None,
             // No run of troubles until a round meets one.
             trouble_kind: String::new(),
             trouble_count: 0,

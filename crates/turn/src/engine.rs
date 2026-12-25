@@ -326,6 +326,11 @@ pub struct TurnEngine {
     /// a turn that stopped mid-sentence at the door's 2000-token default (R431), and a round of 24
     /// tokens carrying `reasoning_content` with `content` empty, right after a tool result (R432).
     pub expect_an_answer: bool,
+    /// How many times this turn asks a reply cut by `finish_reason=length` for the rest of ITSELF.
+    /// The bound is a door's and a session's, not the engine's: a small cap wants more askings, a
+    /// talkative door fewer, and `0` means never continue. Set beside [`Self::expect_an_answer`]
+    /// wherever a turn is opened; the default is [`Self::MAX_LENGTH_CONTINUATIONS`].
+    pub length_continuations: u32,
     /// The session these turns belong to, as its id - carried on every `/completion` request as
     /// `X-Session-Id` and as the body's `prompt_cache_key`, for a router balancing a fleet of the
     /// same weights. Empty for an engine no session owns (a fit probe), which sends neither. Set by
@@ -384,15 +389,15 @@ impl TurnEngine {
             .unwrap_or_else(|| format!("{}#{}", session.transcript_id, session.turn_seq))
     }
 
-    /// How many times a reply cut by `finish_reason=length` is asked for the rest of ITSELF, before
-    /// the turn keeps what it has and says the answer is incomplete.
+    /// The DEFAULT bound on how many times a reply cut by `finish_reason=length` is asked for the
+    /// rest of ITSELF, before the turn keeps what it has and says the answer is incomplete; a
+    /// session sets its own bound in [`TurnEngine::length_continuations`].
     ///
-    /// Three, which is the bound [`SalvageBudget`] puts on a length-retry streak: a model cut once
-    /// is usually cut again, and an unbounded continuation on a door that answers at its cap every
-    /// time is a turn that never ends. Each asking is a round of its own, so this is also the
-    /// multiplier on the round's cap - which is why the cap is an eighth of the window and not a
-    /// quarter (see `Config::round_output_cap`, the harness's side of the same number).
-    pub const MAX_LENGTH_CONTINUATIONS: u32 = 3;
+    /// Two. Each asking is a round of its own and a multiplier on the round's cap - which is why the
+    /// cap is an eighth of the window and not a quarter (see `Config::round_output_cap`, the
+    /// harness's side of the same number) - and a door that answers at its cap every time is a turn
+    /// that never ends, so the bound is low and the ending says so rather than asking again.
+    pub const MAX_LENGTH_CONTINUATIONS: u32 = 2;
 }
 
 /// Whether diagnostic-only verdicts are wanted this run: `LETIBOT_DEBUG=1`.
@@ -456,6 +461,7 @@ impl TurnEngine {
             // A talkative turn unless the door that opens it says otherwise; see the field.
             quiet_end: false,
             expect_an_answer: false,
+            length_continuations: Self::MAX_LENGTH_CONTINUATIONS,
             // Nobody's session yet: see `with_session`, which every opener calls.
             session: String::new(),
             reuse_turn_id: None,
@@ -1361,8 +1367,9 @@ impl TurnEngine {
     /// * `finish_reason=length` with real text in it is a CUT, not a completed answer. The partial
     ///   is kept as the assistant's own row (marked truncated, as it always was) and the round is
     ///   sent again, so the model picks up where it stopped instead of the turn ending mid-sentence.
-    ///   Bounded at [`TurnEngine::MAX_LENGTH_CONTINUATIONS`]; past that the turn keeps what it has
-    ///   and says it is incomplete, which is the part that must never happen silently.
+    ///   Bounded at [`TurnEngine::length_continuations`], which the caller sets; past that the turn
+    ///   keeps what it has and says it is incomplete, which is the part that must never happen
+    ///   silently. Each asking says so first, as one note line.
     /// * `finish_reason=stop` with empty `content` and no call is retried ONCE, with one line
     ///   appended first: the harness's own "your reply said nothing; continue". R432 re-sent the
     ///   request BYTE-IDENTICAL, and that is why it did not work - the same prompt answered the same
@@ -1430,16 +1437,37 @@ impl TurnEngine {
                 return Ok(ok);
             }
             if matches!(ok.verdict, LengthVerdict::TruncatedText) {
-                if cuts < Self::MAX_LENGTH_CONTINUATIONS {
+                if cuts < self.length_continuations {
                     cuts += 1;
+                    // Said on the way round, so a continuation is never silent: the answer keeps
+                    // going, and the person watching learns that the door cut it and that this
+                    // turn is being continued rather than restarted.
+                    sink.emit(TurnEvent::Warning {
+                        code: "length_cut_continued",
+                        detail: format!(
+                            "the door cut the reply at its cap; asking it for the rest of itself \
+                             ({cuts} of {}){}",
+                            self.length_continuations,
+                            match max_output_tokens {
+                                Some(n) => format!(", at {n} tokens a round"),
+                                None => String::new(),
+                            }
+                        ),
+                    });
                     continue;
                 }
+                // With the bound at zero the turn never asked at all, and a line that counts the
+                // askings as zero teaches the wrong thing: it names the key that did it.
+                let asked = if cuts == 0 {
+                    "never asked for its rest (length_continuations = 0)".to_string()
+                } else {
+                    format!("asked for its rest {cuts} time(s)")
+                };
                 sink.emit(TurnEvent::Warning {
                     code: "length_cut_unfinished",
                     detail: format!(
-                        "the reply was cut at the door's cap {} times and the rest never came; \
+                        "the reply was cut at the door's cap, {asked}, and the rest never came; \
                          what was written is kept and the answer is INCOMPLETE{}",
-                        cuts,
                         match max_output_tokens {
                             Some(n) => format!(" (the request asked for {n} tokens)"),
                             None => String::new(),

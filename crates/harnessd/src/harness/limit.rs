@@ -751,10 +751,75 @@ impl Harness {
         self.save_limit_state();
     }
 
+    /// The way home a `[fallback]` move left open, asked again at a turn boundary. The one fact that
+    /// ends the move is the one this box can know without spending a call: the door it moved off is
+    /// no longer marked as unable to pay, because a call on its account succeeded - the main door
+    /// ANSWERED again. A mark still standing means the move stands, and this is asked again at the
+    /// next boundary; nothing is probed, because R509's rule is that a marked account is never sent
+    /// a call it cannot pay. The switch goes through `/models`' own door, as the limit's way back does.
+    pub(crate) fn reconsider_the_fallback_home(&mut self) {
+        let Some(home) = self.fallback_home.clone() else {
+            return;
+        };
+        if self.model_name() == home {
+            // Already home - by a switch the operator made, or by another move. Nothing to undo.
+            self.fallback_home = None;
+            return;
+        }
+        if self.door_out_of_balance(&home).is_some() || self.account_out_of(&home).is_some() {
+            return;
+        }
+        self.fallback_home = None;
+        let (provider, model) = crate::slash::split_model_name(&home);
+        let Ok((choice, _notes)) = crate::slash::models_choice(
+            &provider,
+            model.as_deref(),
+            None,
+            self.cfg.providers_file.as_deref(),
+        ) else {
+            return;
+        };
+        // A door this build can no longer resolve, or one that is no longer metered, is not a way
+        // home: the session stays where the fallback put it, on a door that answers.
+        let crate::slash::ModelChoice::Metered(pc) = choice else {
+            return;
+        };
+        match self.set_provider(Some(pc)) {
+            Ok(line) => {
+                if let Err(why) = self.persist_provider_choice() {
+                    self.hub.warn("model_switch_applied", why);
+                }
+                self.hub.warn(
+                    "fallback_home",
+                    format!(
+                        "the account behind {home} answered again, so the `[fallback]` move off it \
+                         is over: {line}"
+                    ),
+                );
+            }
+            // Said once and given up on: a switch that cannot be made now would fail at every
+            // boundary, and a line repeated for the session's life is a line nobody reads. The
+            // session keeps the door that answers, and `/models` is the door back.
+            Err(e) => {
+                self.hub.warn(
+                    "fallback_home",
+                    format!(
+                        "the account behind {home} answered again, but the switch back did not \
+                         take: {e}. This session stays on {}; `/models {home}` takes it back.",
+                        self.model_name()
+                    ),
+                );
+            }
+        }
+    }
+
     /// A person or a seat chose this session's model while a limit's way back stands: the lift
     /// undoes only the switch the limit forced, so the choice is kept. The status row's "on X
     /// until then" goes now - the session is where it was put by choice, not until a reset.
     pub(crate) fn note_a_pick(&mut self, model: &str) {
+        // The same reason for a fallback's way home: the lift undoes only what a refusal forced,
+        // and a model chosen after it stands until another refusal moves it.
+        self.fallback_home = None;
         let at_ms = self.limit_now_ms();
         let Some(back) = self.limit_return.as_mut() else {
             return;

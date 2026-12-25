@@ -111,6 +111,13 @@ pub fn run_turn(
     // A prompt nobody has spoken to yet: whether a person is waiting on its requests is the hub's
     // head count, until a person's own line arrives and says otherwise.
     h.a_turn_begins();
+    // A `[fallback]` move is re-decided here, before the door's own act: when the door it moved off
+    // is answering again, this turn runs on the session's own model and not on the one a refusal put
+    // it on for good. Skipped on the fallback's own continuation, which is the refused turn's second
+    // half and must run where the move put it.
+    if !is_continuation {
+        h.reconsider_the_fallback_home();
+    }
     let out = one_turn(h, owner, door, turn);
     // The notice is taken whatever happens (so a fallback can never arm a turn nobody asked
     // for later), and only a turn that FAILED can have armed it.
