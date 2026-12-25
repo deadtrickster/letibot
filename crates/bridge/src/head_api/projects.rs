@@ -253,6 +253,20 @@ impl Projector {
         }
     }
 
+    /// This box's own name, as the registry's box keys spell it.
+    pub fn here(&self) -> &str {
+        &self.here
+    }
+
+    /// Whether a registry row names `folder` as a path of `box_`: the resolved `boxes[].path` a
+    /// start may name before any session has worked there.
+    pub fn names_folder(&self, box_: &str, folder: &str) -> bool {
+        let wanted = expand(folder, &self.home);
+        self.defs
+            .iter()
+            .any(|d| d.folders.iter().any(|f| f.box_ == box_ && f.abs == wanted))
+    }
+
     /// The registered folder holding `ws` on `box_`, the deepest one; a home folder holds only
     /// itself.
     fn deepest(&self, box_: &str, ws: &str) -> Option<(&Def, &Folder)> {
