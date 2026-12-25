@@ -2360,3 +2360,68 @@ fn a_pin_answer_puts_the_mark_on_the_line() {
     let rows = a.screen(120, 30);
     assert!(!rows.join("\n").contains("📌"), "{}", rows.join("\n"));
 }
+
+/// A pane's rows with the clock's digits frozen and the padding trimmed, so a golden does not
+/// depend on the runner's zone: the time column is the only `HH:MM` in a room row.
+fn frozen(rows: &[String]) -> Vec<String> {
+    rows.iter()
+        .map(|r| {
+            let r = r.trim_end();
+            let b = r.as_bytes();
+            let at = (0..b.len().saturating_sub(4)).find(|&i| {
+                b[i].is_ascii_digit()
+                    && b[i + 1].is_ascii_digit()
+                    && b[i + 2] == b':'
+                    && b[i + 3].is_ascii_digit()
+                    && b[i + 4].is_ascii_digit()
+            });
+            match at {
+                Some(i) => format!("{}HH:MM{}", &r[..i], &r[i + 5..]),
+                None => r.to_string(),
+            }
+        })
+        .collect()
+}
+
+/// One room line carrying a pin and two reactions, rendered at the three widths a room pane is
+/// asked about: the marks stay on the line and inside the pane at each.
+#[test]
+fn a_marked_line_renders_at_40_80_and_120_columns() {
+    for cols in [40, 80, 120] {
+        let mut a = opened(1_793_735_794_000 + 120_000);
+        reply(&mut a, rooms_reply(&[("host", 2, 2, 0)]));
+        reply(
+            &mut a,
+            history(
+                "host",
+                vec![
+                    msg(1, "host", "s-a", "session", "the gate is green"),
+                    msg(2, "host", "s-b", "session", "ship it"),
+                ],
+            ),
+        );
+        reply(
+            &mut a,
+            marks_reply(
+                "host",
+                json!([
+                    {"seq": 1,
+                     "pinned": {"by": "operator", "ms": 2_000, "author": "s-a",
+                                "ts": 1_793_735_794_000u64, "text": "the gate is green"},
+                     "reactions": {"+1": ["operator", "s-b"], "lgtm": ["s-a"]}},
+                ]),
+            ),
+        );
+        let rows = frozen(&a.screen(cols, 24));
+        fits(&rows, cols);
+        let all = rows.join("\n");
+        assert_eq!(golden(&format!("rooms-marks-{cols}.txt"), all.clone()), all);
+        assert!(all.contains("📌 #1 s-a:"), "{cols} cols: {all}");
+        assert!(all.contains("+1×2 lgtm×1"), "{cols} cols: {all}");
+        if cols == 40 {
+            assert!(all.contains("#1 📌"), "{cols} cols: {all}");
+        } else {
+            assert!(all.contains("#1 📌 +1×2 lgtm×1"), "{cols} cols: {all}");
+        }
+    }
+}
