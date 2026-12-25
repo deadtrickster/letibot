@@ -24,6 +24,7 @@ import os
 import signal
 import socket
 import sys
+import threading
 import time
 
 TICK = 0.2
@@ -84,23 +85,40 @@ def _wait_out():
 
 
 def bind(path):
-    """Listen on `path` as a daemon does, so the launcher's liveness poll sees one."""
+    """Listen on `path` as a daemon does, so the launcher's liveness poll sees one. The socket is
+    RETURNED and the caller has to keep it: one that goes out of scope is closed, and the file it
+    bound stays on disk refusing every connection, so the poll says down about a live fake."""
     try:
         os.unlink(path)
     except FileNotFoundError:
         pass
     s = socket.socket(socket.AF_UNIX)
     s.bind(path)
-    s.listen(4)
+    s.listen(8)
     return s
+
+
+def serve(s):
+    """A daemon ACCEPTS: liveness here is a connect (`bridge::daemon::is_up`), and a socket nobody
+    accepts fills its backlog and then refuses or blocks the next one - which reads as *down* about
+    a fake that is up."""
+    while True:
+        try:
+            conn, _ = s.accept()
+            conn.close()
+        except OSError:
+            time.sleep(TICK)  # the socket went; the owner poll and the TTL are still running
 
 
 def main(argv):
     own_group()  # first, so a worker forked below is already inside the group the guard kills
     if "--deaf" in argv:
         signal.signal(signal.SIGTERM, lambda *_a: None)
+    # Held here for the whole life of the fake: `wait` never returns, so this frame is what keeps
+    # the listener open.
+    listening = None
     if "--socket" in argv:
-        bind(argv[argv.index("--socket") + 1])
+        listening = bind(argv[argv.index("--socket") + 1])
     kids = []
     if "--children" in argv:
         for _ in range(int(argv[argv.index("--children") + 1])):
@@ -109,6 +127,10 @@ def main(argv):
                 kids.append(kid)
             else:
                 worker()  # a worker: nothing reaches it but the guard's signal to the group
+    # Started AFTER the forks: a worker forked with a thread running is a `fork` Python warns
+    # about, and that warning on stdout would be a line the cases read as a pid.
+    if listening is not None:
+        threading.Thread(target=serve, args=(listening,), daemon=True).start()
     for kid in kids:
         print(kid, flush=True)
     wait()
