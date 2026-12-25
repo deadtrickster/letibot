@@ -2,7 +2,7 @@
 //! `letibot-turn`'s `compaction.rs` asserts the summary turn itself - the cached prefix the
 //! instruction, the outcome's numbers.
 
-use letibot_harnessd::config::{Config, WallBasis};
+use letibot_harnessd::config::{Config, Seat, WallBasis};
 use letibot_harnessd::harness::ForkTail;
 use letibot_harnessd::{Dialect, Harness, Parts};
 use letibot_sessionlog::hub::Hub;
@@ -1991,4 +1991,139 @@ fn a_fold_whose_newest_tool_result_exceeds_its_tail_budget_cuts_the_body_and_kee
         text.contains("`read`") && text.contains("too large for the room"),
         "and the line says why the body is not there: {text}"
     );
+}
+
+/// A fold's base holds the record, then the facts the harness read off the tool results and the
+/// store, then the eviction map; a second fold carries the first fold's facts.
+#[test]
+fn the_base_holds_the_record_then_the_harness_facts_then_the_map() {
+    let Some(_) = letibot_harnessd::vocab_gguf() else {
+        return;
+    };
+    let dir = TempDir::new("harnessd-compact-facts");
+    let path = dir.path().join("sessions.db");
+    let session_id = "compact-facts-test";
+    let mut cfg = config(&path, session_id);
+    cfg.workspace = dir.path().to_path_buf();
+    cfg.seat = Seat::Leticode;
+    cfg.allow_bash = true;
+    let parts = load_parts(&cfg);
+    let vocab = &parts.vocab;
+    let bash = |command: &str| {
+        format!("\n<function=bash>\n<parameter=command>\n{command}\n</parameter>\n</function>\n")
+    };
+    let status = || {
+        support::qwen::a_call_turn(
+            vocab,
+            "where am I",
+            "looking",
+            &bash(
+                "printf '%s %s\\n' '##' 'ik/facts-test' '1a2b3c4' 'the base'; : git status git log",
+            ),
+            30,
+        )
+    };
+    // Twice: a leticode seat's warm request takes the first script, and a second status call
+    // where no warm runs changes no fact.
+    let scripts = vec![
+        status(),
+        status(),
+        support::qwen::a_call_turn(
+            vocab,
+            "commit",
+            "committing",
+            &bash(
+                "echo '[ik/facts-test 5d6e7f8] add the facts'; \
+                 echo ' 2 files changed, 9 insertions(+)'; : git commit",
+            ),
+            60,
+        ),
+        a_plain_answer_turn(vocab, "done", "committed", 90),
+    ];
+    let serv = canned::Canned::serve_each(scripts, 8);
+    cfg.endpoint = serv.endpoint.clone();
+    let mut h = opened(&cfg, &parts);
+    h.submit_operator("commit it")
+        .expect("the round makes both calls and answers");
+    Store::open(&path)
+        .expect("the store")
+        .put_job(
+            session_id,
+            &letibot_tokencore::store::JobRecord {
+                handle: "j7".into(),
+                command: "cargo test -p letibot-turn".into(),
+                how: String::new(),
+                state: "signalled 9".into(),
+                produced: 0,
+                elapsed_ms: 500,
+                redirect: None,
+            },
+        )
+        .expect("a job row");
+    h.note_evicted(&[letibot_turn::evict::Unit {
+        id: "k0".into(),
+        call_id: "c0".into(),
+        tool: "read".into(),
+        named: "big.txt".into(),
+        why: letibot_turn::evict::Why::TooLarge,
+        gone: 10,
+        bytes: 10,
+    }]);
+
+    let record = "## Objective\n- commit the facts";
+    let first = h
+        .fork_to_summary(&outcome(record), None, None, ForkTail::NONE)
+        .expect("the first fork");
+    let store = Store::open(&path).expect("reopening");
+    let base = store
+        .load_transcript(&first.transcript_id)
+        .expect("loading")
+        .items;
+    let letibot_transcript::TranscriptItem::System { text, .. } = &base[0].0 else {
+        panic!("the base's first item is the note");
+    };
+    let at = |needle: &str| {
+        text.find(needle)
+            .unwrap_or_else(|| panic!("{needle} is in the base: {text}"))
+    };
+    assert!(
+        at(record) < at(letibot_turn::FACTS_HEADER)
+            && at(letibot_turn::FACTS_HEADER) < at("What was evicted before this record"),
+        "record, facts, map: {text}"
+    );
+    for needle in [
+        "- branch: `ik/facts-test`",
+        "- base: `1a2b3c4` the base",
+        "- `5d6e7f8` add the facts - 2 files changed, 9 insertions(+)",
+        "- `j7`: signalled 9 (`cargo test -p letibot-turn`)",
+    ] {
+        assert!(text.contains(needle), "{needle}: {text}");
+    }
+
+    let second = h
+        .fork_to_summary(
+            &outcome("## Objective\n- carry on"),
+            None,
+            None,
+            ForkTail::NONE,
+        )
+        .expect("the second fork");
+    let base = store
+        .load_transcript(&second.transcript_id)
+        .expect("loading")
+        .items;
+    let letibot_transcript::TranscriptItem::System { text, .. } = &base[0].0 else {
+        panic!("the base's first item is the note");
+    };
+    assert!(!text.contains("commit the facts"), "{text}");
+    for needle in [
+        "- branch: `ik/facts-test`",
+        "- `5d6e7f8` add the facts",
+        "- `j7`: signalled 9",
+    ] {
+        assert!(
+            text.contains(needle),
+            "the second fold kept {needle}: {text}"
+        );
+    }
 }

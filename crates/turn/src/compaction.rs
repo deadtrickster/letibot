@@ -938,7 +938,19 @@ pub fn run_compaction(
 ) -> Result<CompactionOutcome, TurnFailure> {
     // The facts are read BEFORE the instruction lands: the instruction is not part of what the
     // conversation held, and a record measured against its own ask would always name the ask.
-    let facts = ask.map(|_| Facts::of(&session.items));
+    let facts = ask.map(|_| {
+        let mut facts = Facts::of(&session.items);
+        // What the model reads besides the items: an identifier it copied from there is not new.
+        for item in session.late_items() {
+            facts.hold_item(item);
+        }
+        match answerer {
+            Answerer::Provider { system, .. } => facts.hold(system),
+            Answerer::LocalWithLate { late } => late.iter().for_each(|i| facts.hold_item(i)),
+            Answerer::Local => {}
+        }
+        facts
+    });
     let mark = session.items.len();
     let out = compact_turn(engine, session, sink, answerer, ladder, ask, facts);
     if engine.cancel_requested() {

@@ -2840,6 +2840,7 @@ impl Harness {
                 //
                 // The judgement is in LEDGER tokens, which is what `per_item` and the ledger hold;
                 // `window` is `planning_window`, the same window converted the same way.
+                let facts_tokens = facts_tokens(self.engine.vocab(), &self.harness_facts());
                 let record: u64 = (mark..self.session.items.len())
                     .filter(|&i| matches!(self.session.items[i], TranscriptItem::Assistant { .. }))
                     .map(|i| {
@@ -2854,6 +2855,7 @@ impl Harness {
                 let mut base = prefix_tokens
                     .saturating_add(record)
                     .saturating_add(map_tokens(self.engine.vocab(), &self.recall_map))
+                    .saturating_add(facts_tokens)
                     .saturating_add(kept.iter().sum::<u64>());
                 if base > target {
                     // Rung one: a smaller share of the history verbatim, planned under what the
@@ -2868,6 +2870,7 @@ impl Harness {
                         base = prefix_tokens
                             .saturating_add(record)
                             .saturating_add(map_tokens(self.engine.vocab(), &self.recall_map))
+                            .saturating_add(facts_tokens)
                             .saturating_add(kept.iter().sum::<u64>());
                     }
                 }
@@ -2919,6 +2922,7 @@ impl Harness {
                     base = prefix_tokens
                         .saturating_add(record)
                         .saturating_add(map_tokens(self.engine.vocab(), &self.recall_map))
+                        .saturating_add(facts_tokens)
                         .saturating_add(kept.iter().sum::<u64>());
                 }
                 if base > target && !tail.is_empty() {
@@ -2931,7 +2935,8 @@ impl Harness {
                     no_tail = Some("window_too_small");
                     base = prefix_tokens
                         .saturating_add(record)
-                        .saturating_add(map_tokens(self.engine.vocab(), &self.recall_map));
+                        .saturating_add(map_tokens(self.engine.vocab(), &self.recall_map))
+                        .saturating_add(facts_tokens);
                 }
                 let judged = Judged { base, target, cut };
                 if self.engine.cancel_requested() {
@@ -3150,6 +3155,26 @@ impl Harness {
                 })
             }
         }
+    }
+
+    /// The section of exact identifiers the harness writes under a record: read from the items,
+    /// then the store's job rows and adjudication reasons for what the items lack.
+    pub(crate) fn harness_facts(&self) -> String {
+        let root = self.workspace().to_string_lossy();
+        let mut facts = letibot_turn::SessionFacts::of(&self.session.items, Some(&root));
+        if let Some(store) = self.store.as_ref() {
+            for job in store.jobs(&self.cfg.session_id).unwrap_or_default() {
+                facts.add_job(&job.handle, &job.state, &job.command);
+            }
+            for req in facts.unexplained_denials().to_vec() {
+                if let Ok(Some(row)) = store.adjudication(&req)
+                    && let Some(basis) = row.verdict_basis
+                {
+                    facts.explain_denial(&req, &basis);
+                }
+            }
+        }
+        facts.render(letibot_turn::FACTS_CAP_CHARS)
     }
 
     /// Take on a prompt the conversation now speaks: the bytes, the store's address for them, and the
@@ -3371,6 +3396,15 @@ impl Harness {
         } else {
             format!("\n\n{map}")
         };
+        // Exact identifiers under the record and above the map: the model copies them by hand
+        // and can get one wrong; the harness reads them off the tool results.
+        let facts = match (&lead, outcome.summary.is_empty()) {
+            (None, false) => match self.harness_facts() {
+                f if f.is_empty() => String::new(),
+                f => format!("\n\n{f}"),
+            },
+            _ => String::new(),
+        };
         // Said before the match below takes `lead`: a prune is the one fork that carries every
         // row AND opens with its own item, which is what picks its progress labels further down.
         let pruned = lead.is_some() && tail_items.len() == self.session.items.len();
@@ -3387,7 +3421,7 @@ impl Harness {
                 } else {
                     format!(
                         "Earlier conversation is replaced by this summary (full history: \
-                     `transcript` tool).{carried}{mid_exchange}{cut}\n\n{}{map}",
+                     `transcript` tool).{carried}{mid_exchange}{cut}\n\n{}{facts}{map}",
                         outcome.summary
                     )
                 },
@@ -4017,6 +4051,16 @@ pub(crate) fn map_tokens(
     } else {
         // The blank line the fork puts between the record and the map.
         counted(vocab, &map).saturating_add(2)
+    }
+}
+
+/// What the facts section under a record costs, in the ledger's count, with the blank line before
+/// it. Zero when there is no section.
+pub(crate) fn facts_tokens(vocab: &letibot_tokencore::Vocab, facts: &str) -> u64 {
+    if facts.is_empty() {
+        0
+    } else {
+        counted(vocab, facts).saturating_add(2)
     }
 }
 

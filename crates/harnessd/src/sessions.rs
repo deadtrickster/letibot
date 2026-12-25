@@ -6549,6 +6549,20 @@ pub(crate) fn compaction_said(
             line.push('.');
         }
         said.push_str(&line);
+        // Counted after the one re-ask, never refused: the facts section under it is exact.
+        if !f.introduced.is_empty() {
+            let named: Vec<String> = f
+                .introduced
+                .iter()
+                .take(letibot_turn::fidelity::SHOWN)
+                .map(|m| format!("`{m}`"))
+                .collect();
+            said.push_str(&format!(
+                " It names {} identifier(s) the conversation never held: {}.",
+                f.introduced.len(),
+                named.join(", ")
+            ));
+        }
     }
     if !r.summary_was_streamed {
         said.push_str(&format!(
@@ -7495,6 +7509,7 @@ mod the_wire_report {
                     missing: Vec::new(),
                 },
             ],
+            introduced: Vec::new(),
         });
         sized.summary_turn.budget = Some(letibot_turn::summary_budget(
             262_144, 6_880, 16_384, 250_000,
