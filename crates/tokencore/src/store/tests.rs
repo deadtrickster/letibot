@@ -2177,6 +2177,45 @@ fn a_v55_store_gains_the_limit_state_column() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// A session written before v77 reads as nothing owed to Claude Code, and the switch's mark then
+/// round-trips: the fact exists precisely so that a restart between the switch and the turn that
+/// pays for it does not lose it, and does not pay for it twice.
+#[test]
+fn a_v76_store_gains_the_claude_carry_column() {
+    let path = std::env::temp_dir().join(format!(
+        "letibot-migrate-v76-{}-{}.db",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_file(&path);
+    {
+        let s = Store::open(&path).unwrap();
+        let _ = seeded(&s);
+        s.connection()
+            .execute_batch(
+                "ALTER TABLE session DROP COLUMN claude_carry_at;
+                 UPDATE schema_version SET version = 76;",
+            )
+            .unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.claude_carry_at("sess-1").unwrap(), None);
+    s.set_claude_carry_at("sess-1", Some(1_798_000_000_000))
+        .unwrap();
+    assert_eq!(
+        s.claude_carry_at("sess-1").unwrap(),
+        Some(1_798_000_000_000)
+    );
+    s.set_claude_carry_at("sess-1", None).unwrap();
+    assert_eq!(s.claude_carry_at("sess-1").unwrap(), None);
+    assert!(s.set_claude_carry_at("no-such", Some(1)).is_err());
+    drop(s);
+    let _ = std::fs::remove_file(&path);
+}
+
 #[test]
 fn a_v44_store_gains_the_prompt_context_column() {
     let path = std::env::temp_dir().join(format!(
