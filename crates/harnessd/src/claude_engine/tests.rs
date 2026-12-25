@@ -411,3 +411,42 @@ fn a_room_message_is_a_prompt_that_names_the_room() {
     assert!(p.starts_with("[letibot room]"));
     assert!(p.contains("#12 [dm] operator -> you: status?"));
 }
+
+/// The stream names its model and its real context window, from `init` and again from a `result`'s
+/// `modelUsage`; the 1M Opus fixture reports 1,000,000 and the table answers when the CLI is older.
+#[test]
+fn the_stream_names_its_model_and_context_window() {
+    let out = run(READ_BASH);
+    let models: Vec<(&str, u64)> = out
+        .iter()
+        .filter_map(|o| match o {
+            Out::Model { model, window } => Some((model.as_str(), *window)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        models,
+        vec![
+            ("claude-opus-5-6", 1_000_000),
+            ("claude-opus-5-6", 1_000_000)
+        ]
+    );
+    assert_eq!(model_window("claude-opus-5-6"), 1_000_000);
+    assert_eq!(model_window("claude-sonnet-4-5[1m]"), 1_000_000);
+    assert_eq!(model_window("claude-sonnet-4-5"), 200_000);
+}
+
+/// A resumed or forked transcript starts from history: its first cumulative total is the baseline,
+/// so this daemon's delta is zero, and a fresh session counts its first total in full.
+#[test]
+fn spend_deltas_a_cumulative_total_from_its_first_baseline() {
+    let mut resumed = Spend::new(true);
+    assert_eq!(resumed.baseline(), None);
+    assert_eq!(resumed.observe(12.34), (0, 12_340_000));
+    assert_eq!(resumed.baseline(), Some(12.34));
+    assert_eq!(resumed.observe(12.50), (160_000, 12_500_000));
+
+    let mut fresh = Spend::new(false);
+    assert_eq!(fresh.observe(0.25), (250_000, 250_000));
+    assert_eq!(fresh.observe(0.30), (50_000, 300_000));
+}

@@ -255,3 +255,62 @@ fn the_git_field_keeps_its_gap_from_the_tail_and_a_long_path_gives_up_columns_fo
         "the path gave up no columns: {narrow}"
     );
 }
+
+/// Under the Claude engine the window is the engine's own (1M for a 1M model, 200k otherwise), so
+/// the header measures the count against it and does not colour a healthy session as near the wall.
+#[test]
+fn a_one_million_window_is_measured_against_itself_and_not_letibots() {
+    let hub = Hub::new("s");
+    let mut a = app();
+    a.apply(hello("s", vec![brief("s", "one", false)], hub.snapshot()));
+    // 1M window, mark a round's headroom below it: 1M - (1M / 16) = 937,500.
+    a.apply(the_windows_rows(1_000_000, 937_500));
+    a.apply(ServerFrame::Event(finished(&hub, 120_000)));
+    let header = a.header_line(200);
+    assert!(header.contains("120.0k/1.00M ctx"), "{header}");
+    assert_eq!(
+        a.at_the_context_mark(),
+        crate::ui::header::Mark::Under,
+        "120k of 1M is well under the mark, not near a 524k wall"
+    );
+}
+
+/// A resumed or forked Claude session's meter shows this daemon's delta from the first cumulative
+/// total, while the lifetime total stays available in `/status`.
+#[test]
+fn a_resumed_sessions_cost_is_the_daemons_delta_and_its_lifetime_is_in_details() {
+    let hub = Hub::new("s");
+    let mut a = app();
+    a.apply(hello("s", vec![brief("s", "one", false)], hub.snapshot()));
+    a.apply(ServerFrame::Event(env(
+        1,
+        SessionEvent::TurnFinished {
+            turn_id: "t1".into(),
+            finish_reason: letibot_sessionlog::event::FinishReason::Eos,
+            usage: Usage {
+                prompt_tokens: 100,
+                cached_tokens: 0,
+                predicted_tokens: 10,
+                cost_micros_usd: Some(160_000),
+                lifetime_cost_micros_usd: Some(12_500_000),
+                ..Default::default()
+            },
+            timings: Default::default(),
+            ends_turn: true,
+            prefix_check: None,
+            dialect_template_sha: String::new(),
+        },
+    )));
+    let header = a.header_line(200);
+    assert!(
+        header.contains("$0.1600"),
+        "the delta, not the lifetime: {header}"
+    );
+    assert!(
+        !header.contains("$12.5000"),
+        "lifetime is not the meter: {header}"
+    );
+    let status = a.status_lines(200).join("\n");
+    assert!(status.contains("$0.1600 this daemon"), "{status}");
+    assert!(status.contains("$12.5000 lifetime"), "{status}");
+}

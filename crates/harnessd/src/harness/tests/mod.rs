@@ -181,6 +181,7 @@ mod childcap;
 mod children;
 mod children_announced;
 mod citations;
+mod claude_view;
 mod clear;
 mod cloud_sampling;
 mod compaction_cancel;

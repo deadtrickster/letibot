@@ -363,6 +363,20 @@ impl App {
                  measured token count.",
             );
         }
+        if self.spent_seen {
+            let lifetime = self.usage.and_then(|u| u.lifetime_cost_micros_usd);
+            let mut value = format!("${:.4} this daemon", self.spent_micros as f64 / 1_000_000.0);
+            if let Some(l) = lifetime {
+                value.push_str(&format!(" · ${:.4} lifetime", l as f64 / 1_000_000.0));
+            }
+            row(
+                "cost",
+                value,
+                "What the turns this head saw finish cost, summed from each turn's own delta. The \
+                 lifetime figure is the engine's cumulative total (Claude Code's `total_cost_usd`), \
+                 which includes spend from before this daemon's first reading of it.",
+            );
+        }
         if let Some(r) = self.settings.iter().find(|r| r.key == "vocab") {
             row(
                 "vocab",

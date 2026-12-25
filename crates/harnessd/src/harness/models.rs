@@ -1412,6 +1412,10 @@ impl Harness {
             }
             if self.cfg.engine == crate::claude_engine::Engine::Claude {
                 self.cfg.engine = crate::claude_engine::Engine::Letibot;
+                self.claude_window = None;
+                if let Some(store) = &self.store {
+                    let _ = store.set_window(&self.cfg.session_id, self.cfg.context_window);
+                }
                 crate::harness::claude_turn::release(&self.cfg.session_id);
                 lines.push(
                     "turns leave Claude Code: its process is closed, and this conversation's \
@@ -2296,6 +2300,8 @@ impl Harness {
         if let Some(choice) = crate::claude_engine::Choice::parse(&stored) {
             self.cfg.engine = crate::claude_engine::Engine::Claude;
             self.cfg.claude = choice;
+            // The window is Claude Code's to report on the first turn; until then the header has none.
+            self.claude_window = None;
             self.publish_settings();
             return Some("restored on Claude Code".into());
         }

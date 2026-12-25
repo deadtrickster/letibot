@@ -133,6 +133,7 @@ pub fn from_turn_event(e: TurnEvent) -> SessionEvent {
                 predicted_tokens: metrics.predicted_tokens,
                 // Carried so a turn's spend reaches the daemon and not only the one-shot printer.
                 cost_micros_usd: metrics.cost.micros_usd,
+                lifetime_cost_micros_usd: metrics.lifetime_cost_micros_usd,
                 // Which slot served the turn and under what load. The engine's -1 means the server
                 // did not say, and a head is told nothing rather than a number that is an absence.
                 served: Served {
@@ -416,6 +417,7 @@ mod tests {
                 wall_ms: 950,
                 micros_usd: None,
             },
+            lifetime_cost_micros_usd: None,
             wall_ms: 950,
             first_byte_ms: Some(120),
         }

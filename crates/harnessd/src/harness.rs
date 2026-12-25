@@ -597,6 +597,9 @@ pub struct Harness {
     /// open, which would kill the daemon before a head could attach; the first turn asks for the key on
     /// the masked secret card, saves it to providers.toml (0600) and builds the provider.
     key_wanted: Option<crate::config::ProviderConfig>,
+    /// The context window Claude Code reported for the model it is running, which is the engine's
+    /// number and not `cfg.context_window`; `None` until its stream names one.
+    claude_window: Option<u64>,
     /// The local server's own context window, kept from before the first switch to a provider so
     /// `/models local` can put it back. `Option<Option<u64>>`: never switched against switched away from
     /// a server with no window, and only one of those should restore anything.
@@ -2000,16 +2003,27 @@ impl Harness {
             use letibot_sessionlog::protocol::{
                 CONTEXT_ESTIMATED_KEY, CONTEXT_MARK_KEY, CONTEXT_WINDOW_KEY,
             };
-            let (window, _) = self.cfg.shown_wall();
+            let claude = self.cfg.engine == crate::claude_engine::Engine::Claude;
+            let (window, reserve) = if claude {
+                let window = self.claude_window.unwrap_or(0);
+                (window, crate::config::headroom_of(window))
+            } else {
+                let (window, _) = self.cfg.shown_wall();
+                let reserve = if window > 0 {
+                    let reserve = self.cfg.round_reserve(0);
+                    if self.cfg.scale().is_none() && self.provider.is_some() {
+                        reserve
+                    } else {
+                        self.cfg
+                            .shown_ledger_tokens(reserve, self.engine.vocab().is_bytes())
+                    }
+                } else {
+                    0
+                };
+                (window, reserve)
+            };
             let mut keys = Vec::new();
             if window > 0 {
-                let reserve = self.cfg.round_reserve(0);
-                let reserve = if self.cfg.scale().is_none() && self.provider.is_some() {
-                    reserve
-                } else {
-                    self.cfg
-                        .shown_ledger_tokens(reserve, self.engine.vocab().is_bytes())
-                };
                 let mark = window.saturating_sub(reserve);
                 keys.push((CONTEXT_WINDOW_KEY, window.to_string()));
                 keys.push((CONTEXT_MARK_KEY, mark.to_string()));
@@ -2466,6 +2480,10 @@ impl Harness {
     /// Whether a count derived from this session's ledger is an estimate: a byte-vocabulary
     /// session counts bytes, and a provider nothing has measured yet is estimated until a round.
     pub fn counts_are_estimated(&self) -> bool {
+        // Claude Code reports its own provider token counts; no letibot ledger makes them estimates.
+        if self.cfg.engine == crate::claude_engine::Engine::Claude {
+            return false;
+        }
         match &self.provider {
             Some(_) => self.cfg.ledger_scale.is_none(),
             None => self.engine.vocab().is_bytes(),

@@ -137,6 +137,8 @@ pub enum Out {
     AgentDone { call: String, summary: String },
     /// A permission ask: Claude Code waits on stdin for the answer.
     Approval(Ask),
+    /// Claude Code named the model answering: its real context window, from the stream.
+    Model { model: String, window: u64 },
     /// A turn's end.
     Finished(Finish),
 }
@@ -176,6 +178,8 @@ pub struct Mapper {
     /// Background agents by task id, to their `Agent` call: the notification that ends one names
     /// the task, and only its start says it was an agent.
     agents: HashMap<String, String>,
+    /// The model Claude Code named at `init`, to match the `modelUsage` entry a `result` carries.
+    model: Option<String>,
 }
 
 impl Mapper {
@@ -185,6 +189,7 @@ impl Mapper {
             main: LineReader::new(),
             children: HashMap::new(),
             agents: HashMap::new(),
+            model: None,
         }
     }
 
@@ -196,10 +201,11 @@ impl Mapper {
             "stream_event" => stream_event(&v).into_iter().collect(),
             "assistant" | "user" => self.message(raw, &v),
             "control_request" => approval(&v).map(Out::Approval).into_iter().collect(),
-            "result" => vec![Out::Finished(finish(&v))],
+            "result" => self.result(&v),
             "system" => {
+                let model = self.init_model(&v);
                 let done = self.agent_done(&v);
-                task(&v).into_iter().chain(done).collect()
+                model.into_iter().chain(task(&v)).chain(done).collect()
             }
             _ => Vec::new(),
         }
@@ -225,6 +231,58 @@ impl Mapper {
             }
             _ => None,
         }
+    }
+
+    /// The model and context window a `system` `init` line names.
+    fn init_model(&mut self, v: &Value) -> Option<Out> {
+        if v["subtype"] != "init" {
+            return None;
+        }
+        let model = v["model"].as_str()?;
+        let window = v["contextWindow"]
+            .as_u64()
+            .filter(|w| *w > 0)
+            .unwrap_or_else(|| model_window(model));
+        self.model = Some(model.to_string());
+        Some(Out::Model {
+            model: model.to_string(),
+            window,
+        })
+    }
+
+    /// A `result` line: its model's window and the turn's ending.
+    fn result(&mut self, v: &Value) -> Vec<Out> {
+        let mut out = Vec::new();
+        if let Some((model, window)) = self.result_model(v) {
+            self.model = Some(model.clone());
+            out.push(Out::Model { model, window });
+        }
+        out.push(Out::Finished(finish(v)));
+        out
+    }
+
+    /// The model and window a `result` reports in `modelUsage`; the one named at `init` wins.
+    fn result_model(&self, v: &Value) -> Option<(String, u64)> {
+        let usage = v
+            .get("modelUsage")
+            .or_else(|| v.get("model_usage_since_last_result"))
+            .and_then(Value::as_object)?;
+        let entry = self
+            .model
+            .as_deref()
+            .and_then(|m| usage.get_key_value(m))
+            .or_else(|| {
+                usage
+                    .iter()
+                    .find(|(_, u)| u["contextWindow"].as_u64().is_some_and(|w| w > 0))
+            })
+            .or_else(|| usage.iter().next())?;
+        let (model, u) = entry;
+        let window = u["contextWindow"]
+            .as_u64()
+            .filter(|w| *w > 0)
+            .unwrap_or_else(|| model_window(model));
+        Some((model.clone(), window))
     }
 
     fn message(&mut self, raw: &str, v: &Value) -> Vec<Out> {
@@ -303,6 +361,59 @@ fn approval(v: &Value) -> Option<Ask> {
         description: r["description"].as_str().unwrap_or("").to_string(),
         suggestions: r["permission_suggestions"].clone(),
     })
+}
+
+/// Claude Code's context window for a model when its stream carried no `contextWindow` field.
+/// The result's own `modelUsage.<model>.contextWindow` wins; this table answers for an init line
+/// or an older CLI: the 1M-context Opus 5 models, and 200k for every other model it runs.
+pub fn model_window(model: &str) -> u64 {
+    let m = model.trim().to_ascii_lowercase();
+    if m.contains("[1m]") || m.starts_with("claude-opus-5") {
+        1_000_000
+    } else {
+        200_000
+    }
+}
+
+/// Claude Code reports `total_cost_usd` as a lifetime total over the whole Claude Code session,
+/// not one turn's bill. On a transcript this daemon resumed or forked, the first total it sees is
+/// the baseline; on a fresh session the first total is what this daemon spent.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spend {
+    fresh: bool,
+    baseline: Option<f64>,
+    latest: Option<f64>,
+}
+
+impl Spend {
+    pub fn new(carries_history: bool) -> Spend {
+        Spend {
+            fresh: !carries_history,
+            baseline: None,
+            latest: None,
+        }
+    }
+
+    /// One result's cumulative total: the micro-USD this daemon spent on it, and the lifetime total.
+    pub fn observe(&mut self, total_usd: f64) -> (u64, u64) {
+        let micros = |usd: f64| (usd.max(0.0) * 1_000_000.0).round() as u64;
+        let lifetime = micros(total_usd);
+        let delta = match self.latest {
+            Some(last) => total_usd - last,
+            None if self.fresh => total_usd,
+            None => {
+                self.baseline = Some(total_usd);
+                0.0
+            }
+        };
+        self.latest = Some(total_usd);
+        (micros(delta), lifetime)
+    }
+
+    /// The first cumulative total this daemon saw, once it has seen one.
+    pub fn baseline(&self) -> Option<f64> {
+        self.baseline
+    }
 }
 
 fn finish(v: &Value) -> Finish {
