@@ -2602,7 +2602,7 @@ pub fn tool_list() -> Vec<Value> {
                     "kind": {
                         "type": "string",
                         "enum": ["post", "fyi", "ask", "decision"],
-                        "description": "`post` when absent. Another project's queue seat (`gatekeeper@<project>`) takes only `decision`, `ask`, or a `thread` on the operator's message you act on."
+                        "description": "`post` when absent. `ask` is held in this dm until answered, wherever the addressee's project is. Another project's queue seat (`gatekeeper@<project>`) takes only `decision`, `ask`, or a `thread` on the operator's message you act on."
                     }
                 },
                 "required": ["to", "text"]
@@ -3167,15 +3167,17 @@ fn dispatch(link: &RoomLink, name: &str, args: &Value, workspace: &Path) -> Resu
             link.request(&f).map(|v| with_lines(link, v))
         }
         "room_dm" => {
-            // A dm frame has no kind; one that carries a kind is a `say` with `to`, which the
-            // room stores in the same dm channel. Files ride both the way a `say` carries them.
+            // A dm frame has no kind; one that carries a kind is a `say` with `to`, said in the dm
+            // room - the one room where the room holds an `ask` whatever project each seat is in.
             let files = upload(link, args, workspace)?;
             let text =
                 letibot_tools::builtins::room::referenced(arg_str(args, "text")?.trim(), &files);
             let kind = arg_opt_str(args, "kind")?.unwrap_or_default();
             let mut f = match kind.trim() {
                 "" | "post" => json!({ "type": "dm" }),
-                k @ ("fyi" | "ask" | "decision") => json!({ "type": "say", "room": "", "kind": k }),
+                k @ ("fyi" | "ask" | "decision") => {
+                    json!({ "type": "say", "room": "dm", "kind": k })
+                }
                 other => {
                     return Err(format!(
                         "`{other}` is not a dm `kind`: `post`, `fyi`, `ask` or `decision` - \

@@ -7409,17 +7409,21 @@ impl Server {
             "" => Self::default_chat_room(seat, project),
             r => r.to_string(),
         };
-        if room == chat::DM_ROOM || !self.may_see(name, seat, project, &room) {
-            return refuse(Self::room_refusal(project, &room));
-        }
         let remote = self.remote_host(&target);
-        let (tseat, tproject) = self.seat_and_project_of(&target);
-        // A seat on another box is asked in that box's own host room, which it always sees.
-        if remote.is_none() && !self.may_see(&target, tseat, &tproject, &room) {
-            return refuse(crate::Refused::AskCannotSee {
-                session: target,
-                room,
-            });
+        // The dm is the one room no project decides: the question is held between the two seats,
+        // who read it whatever project each is in. Anywhere else both must see the room.
+        if room != chat::DM_ROOM {
+            if !self.may_see(name, seat, project, &room) {
+                return refuse(Self::room_refusal(project, &room));
+            }
+            let (tseat, tproject) = self.seat_and_project_of(&target);
+            // A seat on another box is asked in that box's own host room, which it always sees.
+            if remote.is_none() && !self.may_see(&target, tseat, &tproject, &room) {
+                return refuse(crate::Refused::AskCannotSee {
+                    session: target,
+                    room,
+                });
+            }
         }
         // The same question already open is THAT ask: several rows carry one id and one settle
         // releases them all, so a second copy would be a second nag for one question.
