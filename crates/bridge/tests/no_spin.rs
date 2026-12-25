@@ -285,7 +285,9 @@ impl World {
         cfg.web_search = None;
         cfg.permission = Vec::new();
         cfg.http_retries = 0;
-        cfg.context_window = Some(32_768);
+        // Room for the review queue's own prompt (~31k tokens): at 32k every reopen of that
+        // session ran two folds that could not succeed, inside whichever window it landed in.
+        cfg.context_window = Some(131_072);
         cfg.store = Some(root.join("sessions.db"));
         cfg.socket = socket.clone();
         cfg.session_id = "nospin-daemon-session".into();
@@ -354,6 +356,22 @@ impl World {
                     .contains(ANSWER)
         });
         session
+    }
+
+    /// Wait for the daemon to reopen its review queue's session after a stop. The review pass
+    /// does that on its own 30 s clock, and an open is work: left to chance it landed inside
+    /// whichever window was being measured.
+    fn reopened(&self, session: &str) {
+        let deadline = Instant::now() + PATIENCE;
+        for (gone, what) in [(true, "closed"), (false, "reopened")] {
+            while self.registry.get(session).is_none() != gone {
+                assert!(
+                    Instant::now() < deadline,
+                    "waited {PATIENCE:?} for the review queue's session to be {what}"
+                );
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        }
     }
 
     /// Poll `status` until it says what we are waiting for, or the patience runs out.
@@ -465,6 +483,7 @@ fn a_daemon_with_nothing_to_do_does_not_burn_a_core() {
     bridge
         .stop(&idle_session)
         .expect("a session with nothing running is stopped like any other");
+    world.reopened(&idle_session);
     let idle = assert_idle("a stop of a session that never ran a turn");
 
     // And the daemon as a whole, one last window, after everything above. `assert_idle` returns
