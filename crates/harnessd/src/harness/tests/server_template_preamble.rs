@@ -618,3 +618,16 @@ fn body_of(provider: &letibot_provider::OpenAiProvider, asked: &Asked) -> serde_
     };
     provider.body(&req).expect("the body builds")
 }
+
+/// The template this box ships for DeepSeek V4.1 Flash is the DSML dialect, and the door built for
+/// it reads its replies as such: the block the model is told to write is a call this harness has to
+/// read back, not an answer to show a person. The name alone is not enough here — a door may call
+/// the same model `ds-v4.1` — which is why the template is the second signal.
+#[test]
+fn the_shipped_deepseek_template_is_the_dsml_dialect() {
+    use letibot_provider::dialect::{Markup, markup, template_is_dsml};
+    assert!(template_is_dsml(DEEPSEEK), "the fixture writes the marker");
+    assert_eq!(markup("ds-v4.1", Some(DEEPSEEK)), Markup::Dsml);
+    // And the same door's template says nothing about a model that writes no such block.
+    assert_eq!(markup("glm-5.3-flash", None), Markup::Plain);
+}

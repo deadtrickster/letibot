@@ -5912,6 +5912,9 @@ pub(crate) fn provider_notes(
                 letibot_provider::openai::Heard::Reasoning => {
                     hub.warn("model_refused_reasoning", said)
                 }
+                // A tool-call block the round could not read: the call did not run, and the block
+                // is left in the answer where the person can see what was asked for.
+                letibot_provider::openai::Heard::CallMarkup => hub.warn("model_call_markup", said),
             };
         },
     )
