@@ -509,8 +509,10 @@ fn the_facts_the_gate_counts_survive_eviction() {
     assert!(!out.units.is_empty(), "the span has units to evict");
     let before = crate::fidelity::Facts::of(&items);
     let after = crate::fidelity::Facts::of(&out.items);
+    // `held` is the text itself, which eviction exists to shrink.
     assert_eq!(
-        before, after,
+        (&before.files, &before.commands, &before.decisions),
+        (&after.files, &after.commands, &after.decisions),
         "every path and command the conversation held is still in the reduced span"
     );
     assert_eq!(before.files, vec!["src/a.rs".to_string()]);

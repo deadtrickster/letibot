@@ -19,6 +19,7 @@ pub mod prompt_cache;
 pub mod renderer;
 pub mod resume;
 pub mod serving;
+pub mod session_facts;
 pub mod steering;
 pub mod stream;
 
@@ -49,5 +50,6 @@ pub use metrics::TurnMetrics;
 pub use prefix::{PrefixCheck, PrefixWitness};
 pub use renderer::PromptRenderer;
 pub use resume::RestoreError;
+pub use session_facts::{FACTS_CAP_CHARS, FACTS_HEADER, SessionFacts};
 pub use steering::{ChannelSteering, NoSteering, SteeringMessage, SteeringSource};
 pub use stream::{AbortCause, IdAccumulator, StreamError, StreamOutcome};

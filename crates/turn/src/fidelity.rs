@@ -78,6 +78,9 @@ pub struct Facts {
     pub commands: Vec<String>,
     /// The plan rows it wrote: what it said it decided to do.
     pub decisions: Vec<String>,
+    /// Every word the conversation held, lower case: what an identifier in the record is checked
+    /// against, so a record that invents a branch or a sha is sent back.
+    pub held: String,
 }
 
 impl Facts {
@@ -87,6 +90,7 @@ impl Facts {
     pub fn of(items: &[TranscriptItem]) -> Facts {
         let mut facts = Facts::default();
         for item in items {
+            facts.hold_item(item);
             match item {
                 TranscriptItem::Assistant { tool_calls, .. } => {
                     for call in tool_calls {
@@ -147,6 +151,117 @@ impl Facts {
         facts
     }
 
+    /// Count `text` as something the conversation held: the prompt the summary turn is read under
+    /// is not an item, and an identifier the model read there was not invented.
+    pub fn hold(&mut self, text: &str) {
+        self.held.push_str(&text.to_lowercase());
+        self.held.push('\n');
+    }
+
+    pub(crate) fn hold_item(&mut self, item: &TranscriptItem) {
+        match item {
+            TranscriptItem::System { text, .. }
+            | TranscriptItem::Reasoning { text, .. }
+            | TranscriptItem::Notice { text, .. } => self.hold(text),
+            TranscriptItem::User { parts, .. } => {
+                for part in parts {
+                    match part {
+                        UserPart::Text { text } => self.hold(text),
+                        UserPart::FileRef { path, .. } => self.hold(path),
+                        UserPart::Document { filename, .. } => self.hold(filename),
+                        UserPart::Image { .. } => {}
+                    }
+                }
+            }
+            TranscriptItem::Assistant {
+                text, tool_calls, ..
+            } => {
+                self.hold(text);
+                for call in tool_calls {
+                    self.hold(&call.arguments);
+                    // JSON escapes a path's slashes nowhere, but quotes and newlines it does.
+                    if let Ok(serde_json::Value::Object(args)) =
+                        serde_json::from_str::<serde_json::Value>(&call.arguments)
+                    {
+                        for v in args.values().filter_map(|v| v.as_str()) {
+                            self.hold(v);
+                        }
+                    }
+                }
+            }
+            TranscriptItem::ToolResult { payload, edits, .. } => {
+                self.hold(payload);
+                for e in edits {
+                    self.hold(&e.path);
+                }
+            }
+            TranscriptItem::Offer { title, body, .. } => {
+                self.hold(title);
+                self.hold(body);
+            }
+            TranscriptItem::SegmentMark { .. } => {}
+        }
+    }
+
+    /// The identifiers `record` names that this conversation never held: branches, shas, job
+    /// handles, session ids and absolute paths. A model copies these by hand, and a wrong one is
+    /// repeated by every turn after the fold.
+    pub fn introduced(&self, record: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        // Built on the first path the text does not hold whole: most records never need it.
+        let mut words: Option<std::collections::HashSet<&str>> = None;
+        for token in record.split(separates) {
+            let token = token
+                .trim_end_matches(['.', '!', '?', '\u{2026}'])
+                .trim_end_matches(['.', '/']);
+            if !is_identifier(token) {
+                continue;
+            }
+            let lower = token.to_lowercase();
+            let held = self.held.contains(&lower)
+                || self.held_from_home(&lower)
+                || (lower.starts_with('/') && {
+                    let words = words.get_or_insert_with(|| self.held.split(separates).collect());
+                    self.joins_held(&lower, words)
+                });
+            if !held && !out.contains(&token.to_string()) {
+                out.push(token.to_string());
+            }
+            if out.len() >= MAX_FACTS {
+                break;
+            }
+        }
+        out
+    }
+
+    /// A path under a home directory that the conversation spelled from `~` or `$HOME`.
+    fn held_from_home(&self, path: &str) -> bool {
+        let rest = match path.strip_prefix("/root/") {
+            Some(rest) => rest,
+            None => match path
+                .strip_prefix("/home/")
+                .or_else(|| path.strip_prefix("/users/"))
+                .and_then(|p| p.split_once('/'))
+            {
+                Some((_, rest)) => rest,
+                None => return false,
+            },
+        };
+        ["~/", "$home/", "${home}/"]
+            .iter()
+            .any(|home| self.held.contains(&format!("{home}{rest}")))
+    }
+
+    /// An absolute path the conversation held in two halves: a root it named (a `pwd`, a `cd`)
+    /// and a relative path it named under that root, which a record may join.
+    fn joins_held(&self, path: &str, words: &std::collections::HashSet<&str>) -> bool {
+        path.match_indices('/').skip(1).any(|(at, _)| {
+            let rest = &path[at + 1..];
+            (words.contains(rest) || words.contains(format!("./{rest}").as_str()))
+                && self.held.contains(&path[..at])
+        })
+    }
+
     /// What a record names, measured against these facts. `record` is the summary AND whatever the
     /// compaction carries verbatim beside it: a fact in the tail is not lost, and counting it as
     /// lost would re-ask for something already in the base.
@@ -179,8 +294,34 @@ impl Facts {
                 missing,
             });
         }
-        Fidelity { levels }
+        Fidelity {
+            levels,
+            introduced: self.introduced(record),
+        }
     }
+}
+
+/// Where a record's text is cut into tokens: whitespace and the punctuation that wraps a name.
+fn separates(c: char) -> bool {
+    c.is_whitespace() || "`#\"'()[]<>,;:*|{}=".contains(c)
+}
+
+/// A token that names one exact thing: `pk/...` or `ik/...` branches, 7-40 hex digits with a
+/// letter and a digit, `j<n>` job handles, `s-<n>` session ids, and absolute paths.
+fn is_identifier(t: &str) -> bool {
+    let branch = (t.starts_with("pk/") || t.starts_with("ik/")) && t.len() > 3;
+    let sha = (7..=40).contains(&t.len())
+        && t.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        && t.bytes().any(|b| b.is_ascii_digit())
+        && t.bytes().any(|b| b.is_ascii_alphabetic());
+    let digits = |s: &str, min: usize| s.len() >= min && s.bytes().all(|b| b.is_ascii_digit());
+    let job = t
+        .strip_prefix('j')
+        .is_some_and(|n| digits(n, 1) && n.len() <= 6);
+    let session = t.strip_prefix("s-").is_some_and(|n| digits(n, 6));
+    let path = t.starts_with('/') && !t.starts_with("//") && t[1..].contains('/') && t.len() >= 4;
+    branch || sha || job || session || path
 }
 
 /// One distinct fact, appended in the order it was first seen: the count is of what the
@@ -243,6 +384,9 @@ fn row_covered(hay: &str, row: &str) -> bool {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Fidelity {
     pub levels: Vec<Level>,
+    /// Identifiers the record names that the conversation never held. Not a level: it is asked
+    /// about once and then counted, never floored.
+    pub introduced: Vec<String>,
 }
 
 impl Fidelity {
@@ -273,14 +417,18 @@ impl Fidelity {
     /// model asked to add what it already wrote learns nothing.
     pub fn ask_again(&self) -> Option<String> {
         let short: Vec<&Level> = self.levels.iter().filter(|l| !l.passes()).collect();
-        if short.is_empty() {
+        if short.is_empty() && self.introduced.is_empty() {
             return None;
         }
-        let mut said = format!(
-            "That record is not the record this needs: it carries {}. Write it again now, under \
-             the same headings, and name every one of these:",
-            self.line()
-        );
+        let mut said = if short.is_empty() {
+            String::from("That record is not the record this needs.")
+        } else {
+            format!(
+                "That record is not the record this needs: it carries {}. Write it again now, \
+                 under the same headings, and name every one of these:",
+                self.line()
+            )
+        };
         for level in short {
             let mut names: Vec<String> = level
                 .missing
@@ -292,6 +440,24 @@ impl Fidelity {
                 names.push(format!("and {} more", level.missing.len() - SHOWN));
             }
             said.push_str(&format!("\n- {}: {}", level.name, names.join(", ")));
+        }
+        if !self.introduced.is_empty() {
+            let names: Vec<String> = self
+                .introduced
+                .iter()
+                .take(SHOWN)
+                .map(|m| format!("`{m}`"))
+                .collect();
+            let more = match self.introduced.len().saturating_sub(SHOWN) {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            said.push_str(&format!(
+                "\nThis record names {}{more}, which the conversation never held. Write it again \
+                 now, under the same headings, with every branch, commit, job, session and path \
+                 spelled exactly as the conversation spelled it, or left out.",
+                names.join(", ")
+            ));
         }
         said.push_str(
             "\nOne line each. Do not merge entries, do not summarise across items, and do not \
@@ -546,6 +712,102 @@ mod tests {
         assert_eq!(
             Facts::of(&items).files,
             vec!["docs/compaction.md".to_string()]
+        );
+    }
+
+    fn fixture() -> Vec<TranscriptItem> {
+        serde_json::from_str(include_str!("../tests/fixtures/peer-seat-facts-t0.json"))
+            .expect("the fixture parses as transcript items")
+    }
+
+    /// A record that carries every file, plus the identifiers it was given.
+    fn record_naming(facts: &Facts, branch: &str) -> String {
+        let mut said = format!(
+            "## Objective\n- forward seat facts\n## Important Details\n- branch `{branch}`, base \
+             `f376fb35a`, commit `cc08f0983`, `j51` killed, `j53` passed\n## Relevant Files\n"
+        );
+        for f in &facts.files {
+            said.push_str(&format!("- {f}\n"));
+        }
+        said
+    }
+
+    /// The production record's mistake: a branch the conversation never held is sent back,
+    /// named exactly, and nothing else is.
+    #[test]
+    fn a_record_that_invents_a_branch_is_asked_again() {
+        let facts = Facts::of(&fixture());
+        let f = facts.measure(&record_naming(&facts, "pk/26061298/peer-seat-facts"));
+        assert!(f.passed(), "the levels are whole: {}", f.line());
+        assert_eq!(
+            f.introduced,
+            vec!["pk/26061298/peer-seat-facts".to_string()]
+        );
+        let ask = f.ask_again().expect("an invented identifier is re-asked");
+        assert!(
+            ask.contains("names `pk/26061298/peer-seat-facts`, which the conversation never held"),
+            "{ask}"
+        );
+    }
+
+    #[test]
+    fn a_record_naming_only_held_identifiers_is_not_asked_again() {
+        let facts = Facts::of(&fixture());
+        let record = record_naming(&facts, "pk/62715545/peer-seat-facts")
+            + "- `/home/u/.cache/letibot/gc/box/s-1798116904262715545/wt/peer-seat-facts/crates/room/src/peer/profile.rs:12`\n";
+        let f = facts.measure(&record);
+        assert!(f.introduced.is_empty(), "{:?}", f.introduced);
+        assert!(f.ask_again().is_none());
+    }
+
+    /// A root the conversation printed and a relative path it named under it are one path a
+    /// record may write whole. A root it never printed is still new.
+    #[test]
+    fn a_root_and_a_relative_path_the_conversation_held_join() {
+        let items = vec![
+            called("p", "bash", r#"{"command":"pwd"}"#),
+            TranscriptItem::ToolResult {
+                call_id: "p".into(),
+                name: "bash".into(),
+                outcome: letibot_transcript::ToolOutcome::Ok,
+                payload: "/work/wt/peer-seat-facts\n".into(),
+                edits: Vec::new(),
+                origin: None,
+                media: None,
+                ran_ms: None,
+                decision: None,
+                blobs: Vec::new(),
+            },
+            called(
+                "s",
+                "bash",
+                r#"{"command":"sed -n 1,20p crates/room/tests/shared_seat.rs"}"#,
+            ),
+        ];
+        let facts = Facts::of(&items);
+        assert!(
+            facts
+                .introduced("- `/work/wt/peer-seat-facts/crates/room/tests/shared_seat.rs`: read")
+                .is_empty()
+        );
+        let from_home = Facts::of(&[called("h", "bash", r#"{"command":"cat ~/notes/a.md"}"#)]);
+        assert!(from_home.introduced("read `/home/u/notes/a.md`").is_empty());
+        assert_eq!(
+            facts.introduced("- `/elsewhere/crates/room/tests/shared_seat.rs`: read"),
+            vec!["/elsewhere/crates/room/tests/shared_seat.rs".to_string()]
+        );
+    }
+
+    #[test]
+    fn identifiers_are_told_from_words() {
+        let facts = Facts::default();
+        let found = facts.introduced(
+            "see https://example.com/a/b and/or `deadbeef` 1234567 j7 s-123456 ik/x \
+             /etc/hosts: (cc08f09). /v1/x ~/notes/a.md",
+        );
+        assert_eq!(
+            found,
+            vec!["j7", "s-123456", "ik/x", "/etc/hosts", "cc08f09", "/v1/x"]
         );
     }
 }

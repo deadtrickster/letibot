@@ -295,7 +295,8 @@ fn a_job_ending_that_arrives_during_a_fold_lands_after_the_summary_once() {
     let _fold = h.compact().expect("the fold lands");
 
     let rows = stored_rows(&h);
-    let (at, times) = where_it_is(&rows, "j52");
+    // The summary's harness facts list the job too; the notice's own handle is what is said once.
+    let (at, times) = where_it_is(&rows, "fold-end · j52");
     assert_eq!(times, 1, "the ending is said once: {rows:#?}");
     let at = at.expect("the job ended during the fold and was never said after it");
     assert!(at > 0, "after the summary: {rows:#?}");
@@ -329,8 +330,8 @@ fn a_job_ending_that_arrives_during_a_fold_lands_after_the_summary_once() {
     // And a wake after it says nothing about either job again.
     let _ = h.wake().expect("the wake runs");
     let rows = stored_rows(&h);
-    for handle in ["j51", "j52"] {
-        assert_eq!(where_it_is(&rows, handle).1, 1, "said twice: {rows:#?}");
+    for (handle, notice) in [("j51", "turned-end · j51"), ("j52", "fold-end · j52")] {
+        assert_eq!(where_it_is(&rows, notice).1, 1, "said twice: {rows:#?}");
         let said = dir
             .records(sid)
             .into_iter()
