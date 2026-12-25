@@ -9,6 +9,15 @@
 /// two such builds cannot be told apart, and comparing an unknown is not what this is for.
 #[allow(dead_code)] // each includer uses a subset of this file
 fn commit() -> Option<String> {
+    // Worktrees sharing one target dir watch each other's HEAD files, so a release build names
+    // its commit outright; cargo reruns this script when the variable changes.
+    println!("cargo:rerun-if-env-changed=LETIBOT_BUILD_SHA");
+    if let Ok(sha) = std::env::var("LETIBOT_BUILD_SHA") {
+        let sha = sha.trim().to_string();
+        if sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Some(sha);
+        }
+    }
     let here = std::env::var("CARGO_MANIFEST_DIR").ok()?;
     watch_head(&here);
     let out = std::process::Command::new("git")
