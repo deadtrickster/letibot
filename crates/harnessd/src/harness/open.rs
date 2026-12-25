@@ -2668,6 +2668,17 @@ impl Harness {
                 Some(t) => curl.with_timeout(t),
                 None => curl,
             };
+            // A bad key refuses the session here: an unsigned fetch would pass as signed.
+            let curl = match wf
+                .signing()
+                .map_err(|why| HarnessError::Setup(format!("--web-fetch: {why}")))?
+            {
+                Some((key, agent)) => match letibot_webfetch::BotAuth::load(key, agent) {
+                    Ok(signer) => curl.with_signer(signer),
+                    Err(why) => return Err(HarnessError::Setup(format!("--web-fetch: {why}"))),
+                },
+                None => curl,
+            };
             // The DeepSeek fallback runs inside this tool under the same gate and call.
             external.fetch = letibot_webfetch::attach_with_solver(curl, policy, solver);
         }

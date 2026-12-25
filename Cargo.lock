@@ -2155,6 +2155,7 @@ version = "0.7.2"
 name = "letibot-webfetch"
 version = "0.7.2"
 dependencies = [
+ "base64 0.23.1",
  "dom_smoothie",
  "htmd",
  "html2text",
@@ -2162,6 +2163,7 @@ dependencies = [
  "letibot-provider",
  "letibot-tools",
  "letibot-transcript",
+ "ring",
  "serde_json",
  "ureq",
 ]

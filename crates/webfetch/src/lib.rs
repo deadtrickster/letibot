@@ -5,14 +5,17 @@
 use std::io::Read;
 use std::net::{IpAddr, ToSocketAddrs};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 use letibot_tools::builtins::external::web::{
     FetchError, FetchRequest, FetchedPage, Fetcher, PageFormat,
 };
 
+pub mod botauth;
 mod deepseek;
 mod solver;
+pub use botauth::BotAuth;
 pub use deepseek::{
     DEEPSEEK_ENDPOINT, DeepSeekFetcher, FallbackFetcher, WebFetchPolicy, attach, attach_with,
     attach_with_solver, compose, resolve_deepseek_key_from,
@@ -252,6 +255,8 @@ pub struct CurlFetcher {
     /// which paths are configured fills it. Empty means nothing is known, and the tool's own
     /// guidance - a person can open it in a browser - stands alone.
     bot_hint: Option<String>,
+    /// Web Bot Auth: when set, every curl request carries its RFC 9421 signature.
+    signer: Option<Arc<BotAuth>>,
 }
 
 impl CurlFetcher {
@@ -285,6 +290,7 @@ impl CurlFetcher {
             cap: MAX_BODY,
             timeout: TIMEOUT,
             bot_hint: None,
+            signer: None,
         })
     }
 
@@ -312,7 +318,14 @@ impl CurlFetcher {
             cap: MAX_BODY,
             timeout: TIMEOUT,
             bot_hint: None,
+            signer: None,
         }
+    }
+
+    /// Sign every request with `[web_fetch] signing_key_file` as `signature_agent`.
+    pub fn with_signer(mut self, signer: BotAuth) -> CurlFetcher {
+        self.signer = Some(Arc::new(signer));
+        self
     }
 }
 
@@ -387,10 +400,14 @@ impl Fetcher for CurlFetcher {
     }
 
     fn describe(&self) -> String {
+        let signed = match &self.signer {
+            Some(s) => format!(", requests signed with Web Bot Auth as {}", s.agent()),
+            None => String::new(),
+        };
         format!(
             "{}, reader-mode extraction to markdown, github.com files rewritten to their \
              raw form and issues/pulls/commits answered by gh when it is on the box, \
-             private addresses refused, same-origin redirects only, {} KiB cap",
+             private addresses refused, same-origin redirects only, {} KiB cap{signed}",
             self.version,
             self.cap / 1024
         )
@@ -472,7 +489,7 @@ impl CurlFetcher {
         } else {
             Vec::new()
         };
-        let mut hop = run_curl(url, &pins, self.cap, self.timeout)?;
+        let mut hop = run_curl(url, &pins, self.cap, self.timeout, self.signer.as_deref())?;
         // Which address the page came from is worth saying when it is not the one the name
         // answers with first. Not why: racing families means the other may have been slower
         // rather than dead, and the note is only good as far as what was measured.
@@ -535,7 +552,16 @@ fn run_curl(
     pins: &[IpAddr],
     cap: usize,
     timeout: Duration,
+    signer: Option<&BotAuth>,
 ) -> Result<Hop, FetchError> {
+    // Signed per hop: a redirect is a new request, with its own authority and nonce.
+    let signed = match signer {
+        Some(s) => Some(
+            s.sign_request(&authority_of(url))
+                .map_err(|why| transport(format!("signing the request failed: {why}")))?,
+        ),
+        None => None,
+    };
     let header_file = std::env::temp_dir().join(format!(
         "letibot-fetch-{}-{}.hdr",
         std::process::id(),
@@ -567,6 +593,10 @@ fn run_curl(
         ))
         .arg("--output")
         .arg("-");
+    if signed.is_some() {
+        // Through stdin, not argv: a signature is a short-lived credential and argv is public.
+        cmd.arg("--header").arg("@-");
+    }
     for ip in pins {
         // The connection is pinned to the addresses that were checked, so the name cannot
         // resolve somewhere else between the check and the connect. Every public address is
@@ -578,10 +608,25 @@ fn run_curl(
     cmd.arg("--").arg(url.to_string());
 
     let mut child = cmd
+        .stdin(if signed.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::inherit()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| transport(format!("curl could not start: {e}")))?;
+    if let Some(h) = &signed {
+        // A few hundred bytes into an empty pipe cannot block; dropping the handle closes it.
+        let mut stdin = child.stdin.take().expect("stdin was piped");
+        if let Err(e) = std::io::Write::write_all(&mut stdin, h.lines().as_bytes()) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(&header_file);
+            return Err(transport(format!("handing curl the signature failed: {e}")));
+        }
+    }
     let mut stdout = child.stdout.take().expect("stdout was piped");
     let mut buf: Vec<u8> = Vec::with_capacity(cap.min(1 << 20));
     let mut truncated = false;
@@ -1670,5 +1715,113 @@ mod tests {
         assert_eq!(page.status, 200);
         assert_eq!(page.content_type, "text/html; charset=utf-8");
         assert!(page.body.contains("hello"), "{}", page.body);
+    }
+
+    /// A stand-in that keeps each request's head, for the signature test to read back.
+    fn recording_standin(responses: Vec<String>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let mut heads = Vec::new();
+            for resp in responses {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut got = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = std::io::Read::read(&mut sock, &mut buf).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    got.extend_from_slice(&buf[..n]);
+                }
+                heads.push(String::from_utf8(got).unwrap());
+                let _ = sock.write_all(resp.as_bytes());
+                let _ = sock.flush();
+            }
+            heads
+        });
+        (format!("http://127.0.0.1:{port}"), handle)
+    }
+
+    /// RFC 9421 appendix B.1.4, test-key-ed25519, and its public `x`.
+    const TEST_KEY_PEM: &str = "-----BEGIN PRIVATE KEY-----\n\
+        MC4CAQAwBQYDK2VwBCIEIJ+DYvh6SEqVTm50DFtMDoQikTmiCqirVv9mWG9qfSnF\n\
+        -----END PRIVATE KEY-----\n";
+    const TEST_KEY_X: &str = "JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs";
+
+    /// Every hop is signed, and what reached the wire verifies against the public key alone:
+    /// the base is rebuilt from the received headers, not from the signer.
+    #[test]
+    fn every_hop_carries_a_signature_that_verifies_on_the_wire() {
+        use base64::Engine;
+        use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+        let (base, t) = recording_standin(vec![
+            "HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                .into(),
+            page_ok("<p>signed</p>"),
+        ]);
+        let signer = BotAuth::from_pem(TEST_KEY_PEM, "https://Bot.Example.test/").unwrap();
+        let f = CurlFetcher::for_test("curl test").with_signer(signer);
+        assert!(
+            f.describe()
+                .contains("Web Bot Auth as https://bot.example.test")
+        );
+        let page = fetch(&f, &format!("{base}/start")).unwrap();
+        assert!(page.body.contains("signed"), "{}", page.body);
+        let heads = t.join().unwrap();
+        assert_eq!(heads.len(), 2);
+        let mut nonces = Vec::new();
+        for head in &heads {
+            let field = |name: &str| -> String {
+                head.lines()
+                    .find_map(|l| {
+                        let (n, v) = l.split_once(':')?;
+                        n.eq_ignore_ascii_case(name).then(|| v.trim().to_string())
+                    })
+                    .unwrap_or_else(|| panic!("no {name} in {head}"))
+            };
+            let host = field("host");
+            let agent = field("signature-agent");
+            assert_eq!(agent, "\"https://bot.example.test\"");
+            let input = field("signature-input");
+            let params = input.strip_prefix("sig1=").unwrap();
+            assert!(params.starts_with("(\"@authority\" \"signature-agent\");created="));
+            assert!(
+                params.contains(";alg=\"ed25519\";") && params.ends_with(";tag=\"web-bot-auth\"")
+            );
+            nonces.push(params.split(";nonce=").nth(1).unwrap().to_string());
+            let sig = field("signature");
+            let raw = STANDARD
+                .decode(
+                    sig.strip_prefix("sig1=:")
+                        .unwrap()
+                        .strip_suffix(':')
+                        .unwrap(),
+                )
+                .unwrap();
+            let sig_base = format!(
+                "\"@authority\": {host}\n\"signature-agent\": {agent}\n\"@signature-params\": {params}"
+            );
+            let x = URL_SAFE_NO_PAD.decode(TEST_KEY_X).unwrap();
+            ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, x)
+                .verify(sig_base.as_bytes(), &raw)
+                .unwrap_or_else(|_| panic!("signature does not verify over\n{sig_base}"));
+        }
+        assert_ne!(
+            nonces[0], nonces[1],
+            "a redirect is a new request with a new nonce"
+        );
+    }
+
+    #[test]
+    fn an_unsigned_fetcher_sends_no_signature_headers() {
+        let (base, t) = recording_standin(vec![page_ok("<p>plain</p>")]);
+        fetch(&CurlFetcher::for_test("curl test"), &base).unwrap();
+        let heads = t.join().unwrap();
+        assert!(
+            !heads[0].to_ascii_lowercase().contains("signature"),
+            "{}",
+            heads[0]
+        );
     }
 }

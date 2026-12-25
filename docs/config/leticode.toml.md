@@ -218,7 +218,7 @@ A project's `.env` files: whether a command starts with them, and which machines
 
 ## `[web_fetch]`
 
-The fallback is a network call to DeepSeek's Fetch API under the same `web_fetch` gate. The DeepSeek key is the provider's own; without one only curl runs and the tool says so once. The solver is a service of the operator's own, asked only when a site answers a bot check.
+The fallback is a network call to DeepSeek's Fetch API under the same `web_fetch` gate. The DeepSeek key is the provider's own; without one only curl runs and the tool says so once. The solver is a service of the operator's own, asked only when a site answers a bot check. Signing (Web Bot Auth) identifies the agent to sites that allow signed agents, such as Cloudflare's; it gets past no check that does not, and the solver stays the fallback.
 
 | key | type | default | level | meaning |
 |---|---|---|---|---|
@@ -226,6 +226,8 @@ The fallback is a network call to DeepSeek's Fetch API under the same `web_fetch
 | `prefer` | "curl" \| "deepseek" | curl | both, project wins | which fetch path is tried first |
 | `timeout_s` | integer 1-600 | 60 | both, project wins | how long one fetch may take, connect and body together; a page the operator can read by hand should not fail here |
 | `solver` | http(s) address | none | both, project wins | a FlareSolverr endpoint (`POST` with `cmd: request.get`) asked when a site answers a bot check; it is the operator's own service, so a loopback address is the common case |
+| `signing_key_file` | path | none | user only | Web Bot Auth: an Ed25519 private key, PKCS#8 PEM (`openssl genpkey -algorithm ed25519`), mode 0600 or the session refuses to open; every curl request is signed with it (RFC 9421 over `@authority` and `signature-agent`, 60 s lifetime, fresh nonce). Never printed |
+| `signature_agent` | https origin | none | user only | the `Signature-Agent` origin, whose `/.well-known/http-message-signatures-directory` publishes the key; set with `signing_key_file`, both or neither |
 
 ## `[github]`
 

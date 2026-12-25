@@ -2132,6 +2132,12 @@ pub struct WebFetchKeys {
     /// The FlareSolverr endpoint a bot check is handed to, e.g. `http://127.0.0.1:8191/v1`.
     /// Unset means a blocked page stays blocked: nothing is asked of a solver that was not named.
     pub solver: Option<String>,
+    /// Web Bot Auth: the Ed25519 PKCS#8 PEM key every curl request is signed with. User only:
+    /// a project file must not choose which file the daemon reads as a key, or whose name it signs.
+    pub signing_key_file: Option<String>,
+    /// The `Signature-Agent` origin whose `/.well-known/http-message-signatures-directory`
+    /// publishes the key. User only, with `signing_key_file`.
+    pub signature_agent: Option<String>,
 }
 
 impl WebFetchKeys {
@@ -2148,6 +2154,56 @@ impl WebFetchKeys {
     pub fn timeout(&self) -> Option<Duration> {
         self.timeout_s.map(Duration::from_secs)
     }
+
+    /// The signing pair, both or neither: one without the other is a sentence naming the missing key.
+    pub fn signing(&self) -> Result<Option<(&str, &str)>, String> {
+        match (
+            self.signing_key_file.as_deref(),
+            self.signature_agent.as_deref(),
+        ) {
+            (Some(k), Some(a)) => Ok(Some((k, a))),
+            (None, None) => Ok(None),
+            (Some(_), None) => Err(
+                "[web_fetch] signing_key_file is set and signature_agent is not; Web Bot Auth \
+                 needs the https origin that publishes the key"
+                    .into(),
+            ),
+            (None, Some(_)) => Err(
+                "[web_fetch] signature_agent is set and signing_key_file is not; Web Bot Auth \
+                 needs the Ed25519 key to sign with"
+                    .into(),
+            ),
+        }
+    }
+}
+
+/// The level whose Web Bot Auth keys count: the user's, never a project's.
+fn user_web_fetch<'a>(a: &'a LeticodeConfig, b: &'a LeticodeConfig) -> &'a WebFetchKeys {
+    static NONE: std::sync::LazyLock<WebFetchKeys> =
+        std::sync::LazyLock::new(WebFetchKeys::default);
+    if b.level == Level::User {
+        &b.web_fetch
+    } else if a.level == Level::User {
+        &a.web_fetch
+    } else {
+        &NONE
+    }
+}
+
+/// `signature_agent`: an https origin, no path. Checked at read so a typo names the key.
+fn signature_agent_origin(word: &str) -> Result<String, String> {
+    let w = word.trim().trim_end_matches('/');
+    let rest = w.strip_prefix("https://").ok_or_else(|| {
+        format!(
+            "signature_agent is an https origin such as \"https://bot.example.com\", not \"{w}\""
+        )
+    })?;
+    if rest.is_empty() || !rest.is_ascii() || rest.contains(['/', '?', '#', '@', ' ', '"', '\\']) {
+        return Err(format!(
+            "signature_agent is an https origin with a host and no path, not \"{w}\""
+        ));
+    }
+    Ok(w.to_string())
 }
 
 /// A FlareSolverr endpoint: an http(s) address with a host. Checked at read, because the failure
@@ -2183,7 +2239,9 @@ fn web_fetch_keys(
     user: bool,
 ) -> Result<WebFetchKeys, String> {
     let keys = "the keys are `fallback` (\"deepseek\" or \"off\"), `prefer` (\"curl\" or \"deepseek\"), \
-                `timeout_s` (a whole number of seconds) and `solver` (a FlareSolverr address)";
+                `timeout_s` (a whole number of seconds), `solver` (a FlareSolverr address), \
+                `signing_key_file` (an Ed25519 PEM key, mode 0600) and `signature_agent` \
+                (the https origin publishing it)";
     let table = table_at(value, path, text, "web_fetch", keys)?;
     let mut out = WebFetchKeys::default();
     for (key, v) in table {
@@ -2234,6 +2292,36 @@ fn web_fetch_keys(
                 })?;
                 out.solver =
                     Some(solver_address(word).map_err(|why| format!("{from}: [web_fetch] {why}"))?);
+            }
+            "signing_key_file" | "signature_agent" if !user => {
+                return Err(format!(
+                    "{from}: [web_fetch] {key} is the user's own; set it in the user \
+                     leticode.toml, because a project file must not choose the key the daemon \
+                     signs with"
+                ));
+            }
+            "signing_key_file" => {
+                let word = v.as_str().map(str::trim).filter(|w| !w.is_empty()).ok_or_else(|| {
+                    format!(
+                        "{from}: [web_fetch] signing_key_file is the path of an Ed25519 PEM key, \
+                         not {}",
+                        kind_of(v)
+                    )
+                })?;
+                out.signing_key_file = Some(word.to_string());
+            }
+            "signature_agent" => {
+                let word = v.as_str().ok_or_else(|| {
+                    format!(
+                        "{from}: [web_fetch] signature_agent is an https origin such as \
+                         \"https://bot.example.com\", not {}",
+                        kind_of(v)
+                    )
+                })?;
+                out.signature_agent = Some(
+                    signature_agent_origin(word)
+                        .map_err(|why| format!("{from}: [web_fetch] {why}"))?,
+                );
             }
             other => {
                 return Err(format!(
@@ -4602,6 +4690,9 @@ impl LeticodeConfig {
                     .solver
                     .clone()
                     .or(self.web_fetch.solver.clone()),
+                // The user's only: see [`WebFetchKeys::signing_key_file`].
+                signing_key_file: user_web_fetch(self, other).signing_key_file.clone(),
+                signature_agent: user_web_fetch(self, other).signature_agent.clone(),
             },
             web_search: self.web_search.overridden_by(&other.web_search),
             // The user's over the project's, the reverse of the models: see [`NotesKeys`].

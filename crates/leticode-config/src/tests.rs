@@ -3315,6 +3315,52 @@ fn the_fetch_budget_and_the_solver_are_read_at_both_levels() {
     assert!(why.contains("http(s) address"), "{why}");
 }
 
+/// `[web_fetch] signing_key_file` and `signature_agent`: the user's alone, both or neither, and the
+/// agent an https origin.
+#[test]
+fn web_bot_auth_keys_are_the_users_alone() {
+    let dir = project_dir("web_bot_auth");
+    let both = write_file(
+        &dir,
+        "[web_fetch]\nsigning_key_file = \"~/k.pem\"\nsignature_agent = \"https://Bot.Example.com/\"\n",
+    );
+    let user = LeticodeConfig::load_as(&both, Level::User).unwrap();
+    assert_eq!(
+        user.web_fetch.signing().unwrap(),
+        Some(("~/k.pem", "https://Bot.Example.com"))
+    );
+    let why = LeticodeConfig::load_as(&both, Level::Project).unwrap_err();
+    assert!(why.contains("the user's own"), "{why}");
+
+    let project = LeticodeConfig::load(&write_file(&dir, "")).unwrap();
+    let merged = user.overridden_by(&project);
+    assert_eq!(
+        merged.web_fetch.signing().unwrap(),
+        Some(("~/k.pem", "https://Bot.Example.com"))
+    );
+
+    let half = WebFetchKeys {
+        signing_key_file: Some("~/k.pem".into()),
+        ..WebFetchKeys::default()
+    };
+    assert!(
+        half.signing()
+            .unwrap_err()
+            .contains("signature_agent is not")
+    );
+    assert_eq!(WebFetchKeys::default().signing().unwrap(), None);
+
+    for bad in [
+        "http://bot.example.com",
+        "https://bot.example.com/jwks",
+        "https://",
+    ] {
+        let f = write_file(&dir, &format!("[web_fetch]\nsignature_agent = \"{bad}\"\n"));
+        let why = LeticodeConfig::load_as(&f, Level::User).unwrap_err();
+        assert!(why.contains("https origin"), "{bad}: {why}");
+    }
+}
+
 /// A good-copy directory of this test's own, with the in-memory cache and the warned set clear so
 /// the test starts like a fresh process. Serialised, because the environment is one per process.
 struct GoodEnv {
