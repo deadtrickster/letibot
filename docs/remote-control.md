@@ -569,8 +569,9 @@ fork, a shadow and a queue review are not children here either. `title` is the s
 its short id while it has none. `state` is `running` while a turn generates, `done` when its stored
 conversation ends on an answer, `stopped mid-turn` when it was cut and no daemon holds it, `idle`
 when a daemon holds it and nothing runs, and `stopped` when the store holds it and nothing answers
-for it. `last_message_preview` is the first line of its last answer, bounded to 200 characters, and
-empty while it has said none. A session the store holds with no daemon standing is `502`
+for it. `last_message_preview` is the first line of its last answer, without the tool-call markup a
+server echoed as text - a whole DSML block or an opener still arriving - bounded to 200 characters,
+and empty while it has said none. A session the store holds with no daemon standing is `502`
 `no_daemon`: there is no list to read.
 
 `…/children/{child}/transcript` is read-only - a chat never prompts a subagent - and answers one
