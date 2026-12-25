@@ -154,8 +154,8 @@ fn open_processes_of(store: &Store, id: &str) -> Vec<ProcessRecord> {
     out
 }
 
-/// What the process table says about `real`: the first process with its cwd inside it, and the
-/// pids whose cwd cannot be read at all.
+/// What the process table says about `real`: the first process listed with its cwd inside it,
+/// and every pid whose cwd cannot be read at all.
 struct Cwds {
     inside: Option<String>,
     unknown: Vec<u32>,
@@ -197,14 +197,15 @@ fn cwd_report(real: &Path, proc_root: &Path, known: &[u32]) -> Cwds {
             }
             Err(_) => continue,
         };
-        if cwd.starts_with(real) {
+        // No early break: the unknown count is part of the sentence, and /proc order is the
+        // filesystem's, so stopping at the first inside hid every unknown listed after it.
+        if out.inside.is_none() && cwd.starts_with(real) {
             let comm = std::fs::read_to_string(entry.path().join("comm")).unwrap_or_default();
             out.inside = Some(format!(
                 "pid {pid} ({}) has its cwd in it ({})",
                 comm.trim(),
                 cwd.display()
             ));
-            break;
         }
     }
     out
