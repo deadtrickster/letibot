@@ -9590,6 +9590,73 @@ fn the_children_route_lists_the_sessions_subagents() {
     assert_eq!(v["error"]["code"], "no_session", "{v}");
 }
 
+/// A DeepSeek/Mia server echoes its call markup as text, and a stream splits the opener across
+/// chunks: the row's preview is the words before the markup, never `<｜DSML｜ calls>`.
+#[test]
+fn a_childs_preview_is_the_words_before_the_call_markup() {
+    let _env = lock_env();
+    let world = World::start("kids-dsml", vec![Script::Text("ok".into())]);
+    expose(&world);
+    stored_child(
+        &world,
+        &world.session,
+        "s-head-dsml",
+        "read the notes",
+        &[
+            child_user("read the notes"),
+            child_said(
+                "Checking.\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"bash\">\n</｜DSML｜ calls>",
+            ),
+        ],
+    );
+    stored_child(
+        &world,
+        &world.session,
+        "s-head-split",
+        "read it again",
+        &[
+            child_user("read it again"),
+            child_said("Reading the file. <｜DS"),
+        ],
+    );
+    stored_child(
+        &world,
+        &world.session,
+        "s-head-markup",
+        "call a tool",
+        &[
+            child_user("call a tool"),
+            child_said("<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"bash\">\n</｜DSML｜ calls>"),
+        ],
+    );
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let (status, v) = json_call(
+        addr,
+        "GET",
+        &format!("/v1/sessions/{model}/children"),
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{v}");
+    let kids = v["children"].as_array().expect("a children list");
+    let kid = |id: &str| {
+        kids.iter()
+            .find(|k| k["id"] == id)
+            .unwrap_or_else(|| panic!("no child {id}: {v}"))
+    };
+    let whole = kid("s-head-dsml");
+    assert_eq!(whole["state"], "done", "{v}");
+    assert_eq!(whole["last_message_preview"], "Checking.", "{v}");
+    let split = kid("s-head-split");
+    assert_eq!(split["state"], "done", "{v}");
+    assert_eq!(split["last_message_preview"], "Reading the file.", "{v}");
+    // Markup alone says nothing a person can read, so it is no finished answer either.
+    let markup = kid("s-head-markup");
+    assert_eq!(markup["state"], "stopped mid-turn", "{v}");
+    assert_eq!(markup["last_message_preview"], "", "{v}");
+}
+
 /// P18: one child's rows, rendered the way the completion stream renders them - the same
 /// `tool_block` fence for a call - newest page first, with the cursor that reads on.
 #[test]

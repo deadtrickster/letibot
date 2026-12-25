@@ -7086,7 +7086,7 @@ impl StoreSessions {
 
 /// How a stored conversation's last turn ended, from its last row. An answer with no calls
 /// is a finished turn, and its first non-empty line is what the subagents pane shows under
-/// the row.
+/// the row - without the call markup a server echoed as text, whole or an opener still arriving.
 fn stored_end(last: &letibot_transcript::TranscriptItem) -> letibot_sessionlog::StoredEnd {
     use letibot_sessionlog::StoredEnd;
     match last {
@@ -7094,12 +7094,15 @@ fn stored_end(last: &letibot_transcript::TranscriptItem) -> letibot_sessionlog::
             text,
             tool_calls,
             truncated: false,
-        } if tool_calls.is_empty() => match text.lines().map(str::trim).find(|l| !l.is_empty()) {
-            Some(line) => StoredEnd::Answered {
-                first_line: line.to_string(),
-            },
-            None => StoredEnd::MidTurn,
-        },
+        } if tool_calls.is_empty() => {
+            let text = letibot_transcript::call_markup::strip(text);
+            match text.lines().map(str::trim).find(|l| !l.is_empty()) {
+                Some(line) => StoredEnd::Answered {
+                    first_line: line.to_string(),
+                },
+                None => StoredEnd::MidTurn,
+            }
+        }
         _ => StoredEnd::MidTurn,
     }
 }
@@ -7247,6 +7250,30 @@ mod stored_end_rule {
         assert_eq!(stored_end(&answer("calling", 1, false)), StoredEnd::MidTurn);
         assert_eq!(stored_end(&answer("cut", 0, true)), StoredEnd::MidTurn);
         assert_eq!(stored_end(&answer("  \n", 0, false)), StoredEnd::MidTurn);
+    }
+
+    /// A DeepSeek/Mia server echoes its call markup as text: the pane's line is the words before
+    /// it, whole block or the opener a stream split, and markup alone is no answer to stand on.
+    #[test]
+    fn call_markup_is_not_the_first_line() {
+        let whole =
+            "Checking.\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"bash\">\n</｜DSML｜ calls>";
+        assert_eq!(
+            stored_end(&answer(whole, 0, false)),
+            StoredEnd::Answered {
+                first_line: "Checking.".into()
+            }
+        );
+        assert_eq!(
+            stored_end(&answer("Reading the file. <｜DS", 0, false)),
+            StoredEnd::Answered {
+                first_line: "Reading the file.".into()
+            }
+        );
+        assert_eq!(
+            stored_end(&answer("<｜DSML｜ calls>", 0, false)),
+            StoredEnd::MidTurn
+        );
     }
 }
 
