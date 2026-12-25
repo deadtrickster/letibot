@@ -1,2 +1,2 @@
 HTTP/1.1 200
-{"state":"stopped","llm":"<llm>","mode":"default","ctx":{"resident":0,"window":0,"cached_pct":0},"turn_id":null,"notice":null,"priority":{"set":"auto","effective":null}}
+{"state":"stopped","llm":"<llm>","mode":"default","ctx":{"resident":0,"window":0,"cached_pct":0},"turn_id":null,"notice":null,"priority":{"set":"auto","effective":null},"progress":null}

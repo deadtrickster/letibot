@@ -6054,6 +6054,10 @@ fn the_status_route_answers_what_the_chips_draw() {
     // R723: the word the operator set, which they set nothing here, and no claim to state.
     assert_eq!(v["priority"]["set"], "auto", "{body}");
     assert!(v["priority"]["effective"].is_null(), "{body}");
+    assert!(
+        v["progress"].is_null(),
+        "no turn is in flight, so nothing is in progress: {body}"
+    );
     assert_golden(
         "status-200.json",
         &normalise(&reply(status, &body), &volatile(&world)),
