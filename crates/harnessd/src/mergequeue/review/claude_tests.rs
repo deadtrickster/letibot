@@ -998,7 +998,13 @@ fn a_reviewer_that_ignores_the_ask_loses_its_whole_group() {
         "the run's own leftover is still running: the grace's kill reached the leader and not the \
          group it leads"
     );
-    // And the run itself goes with it: reaped, and out of the table.
-    runs.keep(&[], now_ms());
-    assert!(!runs.owns(&handle), "{}", handle);
+    // And the run itself goes with it: reaped, and out of the table. The group's SIGKILL lands
+    // on each member as it is scheduled, so the leftover's death does not order the leader's.
+    assert!(
+        crate::testing::wait_until(Duration::from_secs(10), || {
+            runs.keep(&[], now_ms());
+            !runs.owns(&handle)
+        }),
+        "{handle}"
+    );
 }
