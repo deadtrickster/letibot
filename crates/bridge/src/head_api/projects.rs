@@ -171,15 +171,27 @@ fn label_of(folder: &str, home: &str) -> String {
         .map_or_else(|| folder.to_string(), |n| n.to_string_lossy().to_string())
 }
 
-/// The repository label in a linked box's roster line: `nick (id, label, branch) - task`.
+/// The repository label in a linked box's roster line: the head's last group, `(repo, branch)`
+/// or the older `(id, repo, branch)`. A group of one part is a branch alone and names no repository.
 fn label_in_line(line: &str) -> Option<String> {
-    let open = line.find('(')?;
-    let close = line[open..].find(')')? + open;
-    let parts: Vec<&str> = line[open + 1..close].split(", ").collect();
-    parts
-        .get(1)
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    let head = line.split(" - ").next().unwrap_or(line);
+    let open = head.rfind('(')?;
+    let close = head[open..].find(')')? + open;
+    let parts: Vec<&str> = head[open + 1..close].split(", ").collect();
+    let repo = match parts.len() {
+        2 => parts[0],
+        3 => parts[1],
+        _ => return None,
+    };
+    Some(repo.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// Whether `inner` is `outer` or below it.
+fn within(inner: &str, outer: &str) -> bool {
+    inner == outer
+        || inner
+            .strip_prefix(outer)
+            .is_some_and(|r| r.starts_with('/'))
 }
 
 pub struct Projector {
@@ -273,12 +285,8 @@ impl Projector {
         let mut best: Option<(&Def, &Folder)> = None;
         for d in &self.defs {
             for f in d.folders.iter().filter(|f| f.box_ == box_) {
-                let inside = ws == f.abs
-                    || (f.abs != self.home
-                        && f.abs != "/"
-                        && ws
-                            .strip_prefix(f.abs.as_str())
-                            .is_some_and(|r| r.starts_with('/')));
+                let inside =
+                    ws == f.abs || (f.abs != self.home && f.abs != "/" && within(ws, &f.abs));
                 if inside && best.is_none_or(|(_, b)| f.abs.len() > b.abs.len()) {
                     best = Some((d, f));
                 }
@@ -287,24 +295,55 @@ impl Projector {
         best
     }
 
+    /// The one project with a folder on `box_` directly below `ws`: a seat in the parent of a
+    /// checkout works on that checkout. Home and `/` hold every project, so they hold none.
+    fn enclosing(&self, box_: &str, ws: &str) -> Option<(&Def, &Folder)> {
+        if ws == self.home || ws == "/" || ws.is_empty() {
+            return None;
+        }
+        let mut found: Option<(&Def, &Folder)> = None;
+        for d in &self.defs {
+            for f in d.folders.iter().filter(|f| f.box_ == box_ && f.abs != ws) {
+                if Path::new(&f.abs).parent() == Some(Path::new(ws)) {
+                    match found {
+                        Some((other, _)) if other.name != d.name => return None,
+                        _ => found = Some((d, f)),
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// The registered folder holding `ws`, else the one it encloses.
+    fn holder(&self, box_: &str, ws: &str) -> Option<(&Def, &Folder)> {
+        self.deepest(box_, ws).or_else(|| self.enclosing(box_, ws))
+    }
+
+    fn hit(d: &Def, f: &Folder, box_: &str) -> Hit {
+        Hit {
+            name: d.name.clone(),
+            registered: true,
+            box_: box_.to_string(),
+            folder: (f.box_ == box_).then(|| f.abs.clone()),
+            key: Some(f.key.clone()),
+        }
+    }
+
     /// The project of a folder on a box: the registered folder holding it (the deepest one; a
-    /// home folder holds only itself), else an auto-project. A package clone is its origin
-    /// repository's project on this box, whichever box its tools run on: a session placed
-    /// elsewhere keeps this box's workspace path in its row.
+    /// home folder holds only itself) or the one it encloses, else an auto-project named by its
+    /// folder. A package clone is its origin repository's project on this box, whichever box its
+    /// tools run on: a session placed elsewhere keeps this box's workspace path in its row.
     pub fn of_place(&self, box_: &str, workspace: &str) -> Hit {
         let ws = workspace.trim_end_matches('/');
         // A clone's `.git` file names the repository it was cut from: that path is this box's,
         // so the registry row to match it against is this box's too.
         if let Some(origin) = clone_origin(ws) {
             let here = self.here.as_str();
-            if let Some((d, f)) = self.deepest(here, &origin) {
-                return Hit {
-                    name: d.name.clone(),
-                    registered: true,
-                    box_: box_.to_string(),
-                    folder: Some(f.abs.clone()),
-                    key: Some(f.key.clone()),
-                };
+            if let Some((d, f)) = self.holder(here, &origin) {
+                let mut hit = Self::hit(d, f, box_);
+                hit.folder = Some(f.abs.clone());
+                return hit;
             }
             let root = project_root(&origin);
             return self.auto(
@@ -314,14 +353,10 @@ impl Projector {
                 Some(letibot_room::project_key(root)),
             );
         }
-        if let Some((d, f)) = self.deepest(box_, ws) {
-            return Hit {
-                name: d.name.clone(),
-                registered: true,
-                box_: box_.to_string(),
-                folder: Some(f.abs.clone()),
-                key: Some(f.key.clone()),
-            };
+        if let Some((d, f)) = self.holder(box_, ws) {
+            let mut hit = Self::hit(d, f, box_);
+            hit.folder = Some(f.abs.clone());
+            return hit;
         }
         let root = project_root(ws);
         self.auto(
@@ -348,7 +383,8 @@ impl Projector {
         )
     }
 
-    /// The registered folder holding `key`, the seat's own box first when several share it.
+    /// The registered folder whose key is `key`, the seat's own box first when several share it;
+    /// else the one project with a folder on `box_` directly below the folder keyed `key`.
     fn folder_of_key(&self, key: &str, box_: &str) -> Option<(&Def, &Folder)> {
         let mut found: Option<(&Def, &Folder)> = None;
         for d in &self.defs {
@@ -358,12 +394,50 @@ impl Projector {
                 }
             }
         }
-        found
+        if found.is_some() {
+            return found;
+        }
+        self.defs
+            .iter()
+            .flat_map(|d| d.folders.iter().filter(|f| f.box_ == box_))
+            .filter_map(|f| Path::new(&f.abs).parent())
+            .map(|p| p.to_string_lossy().to_string())
+            .find(|p| p != &self.home && p != "/" && letibot_room::project_key(p) == key)
+            .and_then(|p| self.enclosing(box_, &p))
+    }
+
+    /// The one registered project whose folder carries `label`, on the seat's box if any does.
+    fn by_label(&self, box_: &str, label: &str) -> Option<&Def> {
+        let named = |same_box: bool| -> Vec<&Def> {
+            self.defs
+                .iter()
+                .filter(|d| {
+                    d.folders.iter().any(|f| {
+                        (!same_box || f.box_ == box_) && label_of(&f.abs, &self.home) == label
+                    })
+                })
+                .collect()
+        };
+        let here = named(true);
+        let pick = if here.is_empty() { named(false) } else { here };
+        (pick.len() == 1).then(|| pick[0])
+    }
+
+    fn of_label(&self, d: &Def, box_: &str, key: Option<String>) -> Hit {
+        let f = d.folders.iter().find(|f| f.box_ == box_);
+        Hit {
+            name: d.name.clone(),
+            registered: true,
+            box_: box_.to_string(),
+            folder: f.map(|f| f.abs.clone()),
+            key: key.or_else(|| f.map(|f| f.key.clone())),
+        }
     }
 
     /// The project of a coordinator `who` row: a local session by its stored folder, else the
-    /// project key its own box sent, else - only for a box that sent none - the repository label its
-    /// roster line names. A label is ambiguous where two projects share it; the key is not.
+    /// project key its own box sent (a registered folder, a folder this store has seen, or one
+    /// enclosing a registered folder), else the repository its roster line names. A seat that
+    /// says neither a folder nor a repository is in no project: a digest is no name.
     pub fn of_who_row(&self, row: &Value, stored: &HashMap<String, StoredSession>) -> Option<Hit> {
         let box_ = seats::seat_box(row, &self.here);
         if let Some(s) = stored.get(&seats::session_of(row)) {
@@ -373,47 +447,32 @@ impl Projector {
         let label = label_in_line(row["label"].as_str().unwrap_or(""));
         if !key.is_empty() {
             if let Some((d, f)) = self.folder_of_key(key, &box_) {
-                return Some(Hit {
-                    name: d.name.clone(),
-                    registered: true,
-                    box_: box_.clone(),
-                    folder: (f.box_ == box_).then(|| f.abs.clone()),
-                    key: Some(key.to_string()),
-                });
+                let mut hit = Self::hit(d, f, &box_);
+                hit.key = Some(key.to_string());
+                return Some(hit);
             }
+            // An archived session can still hold a seat: the folder its key names is one this
+            // store has seen, and that folder is placed like any other.
             let from_store = stored
                 .values()
                 .map(|s| project_root(&s.workspace_root).to_string())
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .find(|root| letibot_room::project_key(root) == key);
-            let label = label.or_else(|| from_store.as_deref().map(|r| label_of(r, &self.home)));
-            let label = label.unwrap_or_else(|| key.chars().take(8).collect());
-            return Some(self.auto(label, &box_, from_store, Some(key.to_string())));
-        }
-        if let Some(label) = &label {
-            let by_label = |same_box: bool| {
-                self.defs.iter().find(|d| {
-                    d.folders.iter().any(|f| {
-                        (!same_box || f.box_ == box_) && label_of(&f.abs, &self.home) == *label
-                    })
-                })
-            };
-            if let Some(d) = by_label(true).or_else(|| by_label(false)) {
-                return Some(Hit {
-                    name: d.name.clone(),
-                    registered: true,
-                    box_: box_.clone(),
-                    folder: d
-                        .folders
-                        .iter()
-                        .find(|f| f.box_ == box_)
-                        .map(|f| f.abs.clone()),
-                    key: None,
-                });
+            if let Some(root) = from_store {
+                let mut hit = self.of_place(&box_, &root);
+                if !hit.registered {
+                    hit.key = Some(key.to_string());
+                }
+                return Some(hit);
             }
         }
-        label.map(|l| self.auto(l, &box_, None, None))
+        let label = label?;
+        let key = (!key.is_empty()).then(|| key.to_string());
+        Some(match self.by_label(&box_, &label) {
+            Some(d) => self.of_label(d, &box_, key),
+            None => self.auto(label, &box_, None, key),
+        })
     }
 }
 
@@ -636,13 +695,23 @@ fn with_rooms_error(mut body: Value, rooms_error: &Option<String>) -> Value {
     body
 }
 
-/// `GET /v1/projects` (owner-only): every registered project and every auto-project a session or
-/// seat is in, newest activity first.
-pub fn list_route(stream: &mut TcpStream, server: &Server) {
+/// Whether a list row is worth a line: registered, or with a folder to start in, or live.
+fn shown(row: &Value) -> bool {
+    row["registered"] == true
+        || row["folders"].as_object().is_some_and(|f| !f.is_empty())
+        || row["live"].as_u64().unwrap_or(0) > 0
+}
+
+/// `GET /v1/projects[?all=1]` (owner-only): every registered project and every auto-project a
+/// session or seat is in, newest activity first. An auto-project with no folder and nothing live
+/// is left out unless `all` is asked; `hidden` counts them.
+pub fn list_route(stream: &mut TcpStream, server: &Server, all: bool) {
     let Some(g) = gathered_or_refuse(stream, server) else {
         return;
     };
-    let mut rows: Vec<Value> = g.buckets.iter().map(|(n, b)| b.row(n)).collect();
+    let every: Vec<Value> = g.buckets.iter().map(|(n, b)| b.row(n)).collect();
+    let hidden = every.iter().filter(|r| !shown(r)).count();
+    let mut rows: Vec<Value> = every.into_iter().filter(|r| all || shown(r)).collect();
     rows.sort_by(|a, b| {
         let at = |v: &Value| v["last_activity_ms"].as_i64().unwrap_or(0);
         at(b)
@@ -653,7 +722,10 @@ pub fn list_route(stream: &mut TcpStream, server: &Server) {
         stream,
         200,
         None,
-        &with_rooms_error(json!({ "projects": rows }), &g.rooms_error),
+        &with_rooms_error(
+            json!({ "projects": rows, "hidden": hidden }),
+            &g.rooms_error,
+        ),
     );
 }
 
@@ -1274,17 +1346,16 @@ deadline = "1h"
             ("two", Some(two.as_str()))
         );
         assert_eq!(hit.folder.as_deref(), Some("/elsewhere/two/demo"));
-        // No key: the ambiguous label is all there is, and it cannot say which of the two.
+        // No key: the ambiguous label is all there is, and it cannot say which of the two, so
+        // it picks neither.
         let labelless = json!({
             "seat_id": "lab1x1/cc-2",
             "id": "lab1x1/cc-2",
             "project": "",
             "label": "cc (lab1x1/cc-2, demo, main) - tpcc",
         });
-        assert_eq!(
-            p.of_who_row(&labelless, &HashMap::new()).unwrap().name,
-            "one"
-        );
+        let hit = p.of_who_row(&labelless, &HashMap::new()).unwrap();
+        assert_eq!((hit.name.as_str(), hit.registered), ("demo", false));
         // A key no registry folder holds is trusted over the label: the seat is its own project.
         let unknown = json!({
             "seat_id": "lab1x1/cc-3",
@@ -1299,5 +1370,159 @@ deadline = "1h"
             "no label guess at a registered project: {hit:?}"
         );
         assert_eq!(hit.key.as_deref(), Some("0123456789ab"));
+    }
+
+    const SPLIT: &str = r#"
+[project.letibot]
+folders = { lab2x1 = "~/Projects/letibot/letibot", arangodb1 = "~/Projects/letibot/letibot" }
+
+[project.arangodb]
+folders = { arangodb1 = "~/Projects/arangodb" }
+
+[project.fleet]
+folders = { lab2x1 = "~", arangodb1 = "~" }
+"#;
+
+    fn who(seat: &str, key: &str, label: &str) -> Value {
+        json!({"seat_id": seat, "id": seat, "project": key, "label": label})
+    }
+
+    #[test]
+    fn the_roster_line_names_the_repository_not_the_branch() {
+        let cases = [
+            ("lab1x1/s-1 (arangodb, ik/misest-log)", Some("arangodb")),
+            ("nick (mac1/cc-1) (letibot, no branch)", Some("letibot")),
+            ("cc (lab1x1/cc-1, stroppy, main) - tpcc", Some("stroppy")),
+            ("x (a, b) - fix (c, d)", Some("a")),
+            ("arangodb1/s-gatekeeper-1 (ik/misest-log)", None),
+            ("arangodb1/s-1 (no branch)", None),
+            ("nick (mac1/cc-1)", None),
+            ("", None),
+        ];
+        for (line, want) in cases {
+            assert_eq!(label_in_line(line).as_deref(), want, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_seat_in_the_parent_of_a_checkout_is_that_checkouts_project() {
+        let p = projector(SPLIT);
+        let hit = p.of_place("lab2x1", "/home/u/Projects/letibot");
+        assert_eq!((hit.name.as_str(), hit.registered), ("letibot", true));
+        assert_eq!(
+            hit.folder.as_deref(),
+            Some("/home/u/Projects/letibot/letibot")
+        );
+        // A parent holding two projects' checkouts is neither's.
+        let two = projector(
+            "[project.a]\nfolders = { b = \"/p/a\" }\n[project.c]\nfolders = { b = \"/p/c\" }\n",
+        );
+        assert!(!two.of_place("b", "/p").registered);
+        // Only a direct parent: a grandparent says nothing about which checkout.
+        assert!(!p.of_place("lab2x1", "/home/u/Projects").registered);
+        // Home holds only itself.
+        assert_eq!(p.of_place("lab2x1", "/home/u").name, "fleet");
+    }
+
+    #[test]
+    fn a_seat_keyed_by_the_parent_of_a_checkout_is_that_checkouts_project() {
+        let p = projector(SPLIT);
+        let key = letibot_room::project_key("/home/u/Projects/letibot");
+        let row = who("lab2x1/cc-1", &key, "");
+        let hit = p.of_who_row(&row, &HashMap::new()).expect("placed");
+        assert_eq!((hit.name.as_str(), hit.registered), ("letibot", true));
+    }
+
+    /// An archived session can still hold a seat. Its key names a folder this store has seen, and
+    /// that folder is placed like any other: inside the registered checkout, not `letibot@box`.
+    #[test]
+    fn a_seat_whose_session_is_not_listed_is_placed_by_the_folder_its_key_names() {
+        let p = projector(REG);
+        let ws = "/home/u/Projects/letibot/letibot";
+        let mut stored = HashMap::new();
+        stored.insert(
+            "s-other".to_string(),
+            StoredSession {
+                id: "s-other".into(),
+                title: None,
+                model_id: "m".into(),
+                dialect_sha: String::new(),
+                workspace_root: ws.into(),
+                owner: String::new(),
+                role: None,
+                parent_session_id: None,
+                created_ms: 0,
+                origin: None,
+                transcript_id: None,
+                items: 0,
+                last_activity_ms: 0,
+                last_item: None,
+                context_tokens: None,
+                context_cached: None,
+                prefix_fingerprint: None,
+                context_ledger: None,
+                provider_choice: None,
+                context_window: None,
+                auto_compact_stood_down: None,
+                nags_paused_until: None,
+                lives_on: None,
+                moved_ms: None,
+                archived_ms: None,
+                archived_reason: None,
+                workspace_canon: None,
+            },
+        );
+        let row = who("lab2x1/s-archived", &letibot_room::project_key(ws), "");
+        let hit = p.of_who_row(&row, &stored).expect("placed");
+        assert_eq!((hit.name.as_str(), hit.registered), ("letibot", true));
+    }
+
+    #[test]
+    fn a_linked_seat_is_placed_by_its_repository_when_its_key_is_unknown() {
+        let p = projector(SPLIT);
+        // A worktree inside the arangodb checkout on arangodb1: its key is no registry folder's.
+        let row = who(
+            "arangodb1/s-1",
+            "484cc0868da4",
+            "arangodb1/s-1 (arangodb, ik/misest-log)",
+        );
+        let hit = p.of_who_row(&row, &HashMap::new()).expect("placed");
+        assert_eq!((hit.name.as_str(), hit.registered), ("arangodb", true));
+        // A box with no folder of the project still names it by the one project that repository is.
+        let mac = who(
+            "mac1/cc-1",
+            "192de86bae13",
+            "mac (mac1/cc-1) (letibot, no branch)",
+        );
+        let hit = p.of_who_row(&mac, &HashMap::new()).expect("placed");
+        assert_eq!((hit.name.as_str(), hit.box_.as_str()), ("letibot", "mac1"));
+    }
+
+    #[test]
+    fn a_seat_that_names_no_folder_and_no_repository_is_in_no_project() {
+        let p = projector(SPLIT);
+        for label in [
+            "arangodb1/s-gatekeeper-011c15b43a6b (no branch)",
+            "arangodb1/s-gatekeeper-8ac05ea39fac (ik/misest-log)",
+        ] {
+            let row = who("arangodb1/s-gatekeeper-x", "011c15b43a6b", label);
+            assert!(p.of_who_row(&row, &HashMap::new()).is_none(), "{label}");
+        }
+    }
+
+    #[test]
+    fn the_list_leaves_out_auto_projects_with_no_folder_and_nothing_live() {
+        assert!(shown(
+            &json!({"registered": true, "folders": {}, "live": 0})
+        ));
+        assert!(shown(
+            &json!({"registered": false, "folders": {"b": "/x"}, "live": 0})
+        ));
+        assert!(shown(
+            &json!({"registered": false, "folders": {}, "live": 1})
+        ));
+        assert!(!shown(
+            &json!({"registered": false, "folders": {}, "live": 0})
+        ));
     }
 }
