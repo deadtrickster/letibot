@@ -103,6 +103,11 @@ fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
 
 #[test]
 fn a_completion_request_names_the_session_it_belongs_to() {
+    // The box's vocabulary, through the apparatus: a GGUF this build cannot load is said and
+    // skipped, not a panic in the fixture's first tokenization.
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        return;
+    };
     let canned = Canned::serve(frames(), 4);
     // Two sessions of the same engine shape, and the same session again - what a restart of a
     // daemon and a compaction of one conversation each make of the request.
