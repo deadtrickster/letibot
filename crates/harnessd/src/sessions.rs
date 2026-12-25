@@ -710,23 +710,23 @@ fn court_main(
     // answer to *what is holding you up*, and a thread that has left holds nothing.
     *status.lock().unwrap_or_else(|e| e.into_inner()) = None;
     if closed {
-        // A session CLOSED out from under it is over, and a DAEMON going away is not. A close
-        // takes the registry entry away, while a stop closes every hub and leaves the tree standing
-        // only the second has children still running, so only the second waits.
-        if s.registry.get(&id).is_none() {
-            if let Some(h) = s.open.get(&id) {
-                h.stop_children(StopBy::DaemonClose);
-                h.close_backend();
-            }
-            return;
-        }
-        // The hub closed under it - the daemon is stopping. The harness is NOT dropped here
-        // its children may still be running, and telling them to stop is `drain_subagents`'s job
-        // which arrives on this thread as its last job.
+        // A close takes the registry entry and closes the hub BEFORE the daemon's worker asks
+        // this thread to close the harness: `Sessions::close` puts that ask in `jobs`, and a
+        // closed hub cannot wake this thread for it, so the job is served here.
+        let gone = s.registry.get(&id).is_none();
+        // The hub closed under it - the daemon is stopping, or the session was closed and the
+        // worker's ask is behind it. Serve what is queued until the daemon drops its sender or
+        // says `Finish`, the daemon stop's `drain_subagents` job.
         while let Ok(job) = jobs.recv() {
             if job(&mut s) == Follow::Finish {
                 break;
             }
+        }
+        // A session the registry no longer holds is over: close whatever a close job did not
+        // reach, for a hub closed with nothing queued behind it. A daemon stop keeps the tree.
+        if gone && let Some(h) = s.open.get(&id) {
+            h.stop_children(StopBy::DaemonClose);
+            h.close_backend();
         }
     }
 }
