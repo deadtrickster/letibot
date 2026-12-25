@@ -80,6 +80,25 @@ that label's line and the head API refuses its token on the next request. `POST 
 /v1/operator/revoke`) require `Authorization: Bearer <operator_secret from head-api.json>`; codes
 and tokens are never written to a log line.
 
+### One head-api for several boxes (the hub)
+
+With `~/.config/letibot/head-api-boxes.toml` present, head-api is the fleet's hub
+(`design/p27-fleet-head-api.md`):
+
+```toml
+[box.arangodb1]
+url = "http://127.0.0.1:18801"          # the box's loopback head-api, through an ssh -L
+token_file = "~/.config/letibot/hub-links/arangodb1.token"   # 0600, re-read per request
+```
+
+`GET /v1/models` and `GET /v1/sessions` fan out to every box within 1.5 s and merge, each row with
+an additive `box`. A request naming one session goes to its box unchanged, SSE included: the
+completion, `/v1/cards` and both card answers by `model`, everything under `/v1/sessions/{model}/`
+by path. The box is the `@box` suffix of the model id, else the box whose list held that id. A box
+that does not answer keeps its last list with `state: "stopped"` and `reachable: false`, and a
+request to it is `503 box_unreachable`, never retried. The link token is the box's own pairing
+(`/login chat` there) and needs the `owner` marker for the session routes.
+
 ### Waiting cards reach LibreChat
 
 A card raised while no LibreChat completion request is attached (an autonomous turn, or a phone
@@ -1176,6 +1195,9 @@ its buttons. The next message in the chat answers the card through the ordinary 
 - `crates/harnessd/src/harness/tests/login_chat.rs`: `/login chat [CODE|deny CODE]` and
   `/logout chat LABEL` against a stub head API: lookup then approve, deny, list, revoke, the
   operator-only refusal, the missing-server sentence and the busy-turn gate.
+- `crates/bridge/tests/head_api_hub.rs`: a hub over a second in-process head-api merges lists,
+  proxies a completion, history, stop, wake and a secret card, and serves a down box's last list
+  as stopped and unreachable with prompts `503 box_unreachable`.
 - `crates/tui/src/app/tests/link_chat.rs`: the `/login chat CODE` confirmation card (y/enter,
   n, esc) and the lines that travel to the daemon.
 - `crates/tui/src/app/tests/statusrow.rs`: `remote_control_on_draws_a_mark_on_the_status_row`.

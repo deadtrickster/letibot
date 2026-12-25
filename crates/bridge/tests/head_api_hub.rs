@@ -1,0 +1,385 @@
+//! P27 slice 1: a head-api as the fleet's hub. Two head-apis in this process: one over a real
+//! daemon stands in for a remote box behind a loopback port, the other is the hub with no
+//! sessions of its own. Lists merge with a `box`, session routes proxy, a down box keeps its last
+//! list as stopped and unreachable, and a prompt to it is `503 box_unreachable`.
+
+#[path = "support/world_scripted.rs"]
+mod world;
+
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use letibot_bridge::head_api;
+use letibot_bridge::head_api::hub::{BoxDef, Hub};
+use letibot_tokencore::store::Store;
+use serde_json::{Value, json};
+use world::{Script, World};
+
+static ENV: Mutex<()> = Mutex::new(());
+
+const BOX: &str = "testbox";
+const HUB: &str = "hubbox";
+const TOKEN_A: &str = "tok-alice-hub-not-a-real-one";
+const TOKEN_B: &str = "tok-phone-hub-not-a-real-one";
+const TOKEN_LINK: &str = "tok-hub-link-not-a-real-one";
+const SENTINEL: &str = "SENTINEL-hub-hunter2-4f3c";
+
+fn private_file(path: &std::path::Path, text: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, text).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+struct Serving(Arc<head_api::Server>, SocketAddr);
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        self.0.stop(self.1);
+    }
+}
+
+fn serve(server: head_api::Server) -> (SocketAddr, Serving) {
+    let server = Arc::new(server);
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let addr = listener.local_addr().unwrap();
+    let serving = Serving(server.clone(), addr);
+    std::thread::spawn(move || head_api::serve(listener, server));
+    (addr, serving)
+}
+
+/// The remote box's head-api over `world`, holding only the hub's link token as its owner.
+fn start_box(world: &World) -> (SocketAddr, Serving) {
+    let _ = letibot_bridge::exe_stamp::refuse_if_replaced();
+    let path = world.dir.path().join("box-tokens");
+    private_file(
+        &path,
+        &format!("librechat:hub-{HUB} {TOKEN_LINK} 2026-12-25 owner\n"),
+    );
+    serve(
+        head_api::Server::new(
+            head_api::read_tokens(&path).unwrap(),
+            world.store_path.clone(),
+            world.rundir.clone(),
+            BOX.into(),
+        )
+        .with_projects_file(Some(world.dir.path().join("projects.toml"))),
+    )
+}
+
+/// The hub: no store of its own, the box at `box_addr`, and the users' tokens.
+fn start_hub(world: &World, box_addr: SocketAddr) -> (SocketAddr, Serving) {
+    let dir = world.dir.path().join("hub");
+    std::fs::create_dir_all(&dir).unwrap();
+    let users = dir.join("tokens");
+    private_file(
+        &users,
+        &format!("alice {TOKEN_A} 2026-12-21 owner\nphone {TOKEN_B}\n"),
+    );
+    let link = dir.join("testbox.token");
+    private_file(&link, &format!("{TOKEN_LINK}\n"));
+    let hub = Hub::new(vec![BoxDef {
+        name: BOX.into(),
+        addr: box_addr.to_string(),
+        token_file: link,
+    }]);
+    serve(
+        head_api::Server::new(
+            head_api::read_tokens(&users).unwrap(),
+            dir.join("no-store"),
+            dir.join("no-run"),
+            HUB.into(),
+        )
+        .with_hub(Some(hub)),
+    )
+}
+
+fn expose(world: &World) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while Store::open(&world.store_path)
+        .ok()
+        .and_then(|s| s.session(&world.session).ok().flatten())
+        .is_none()
+    {
+        assert!(std::time::Instant::now() < deadline, "no session row");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    Store::open(&world.store_path)
+        .unwrap()
+        .set_remote_control(&world.session, true)
+        .unwrap();
+}
+
+fn model_id(world: &World) -> String {
+    format!(
+        "{}@{BOX}",
+        letibot_sessionlog::registry::short_id(&world.session)
+    )
+}
+
+fn call(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    token: &str,
+    body: Option<&str>,
+) -> (u16, String) {
+    let mut s = TcpStream::connect(addr).expect("connect");
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let mut head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nAuthorization: Bearer {token}\r\n"
+    );
+    if let Some(b) = body {
+        head.push_str(&format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            b.len()
+        ));
+    }
+    head.push_str("\r\n");
+    s.write_all(head.as_bytes()).unwrap();
+    if let Some(b) = body {
+        s.write_all(b.as_bytes()).unwrap();
+    }
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).expect("read answer");
+    let text = String::from_utf8(raw).expect("utf-8");
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or(("", &text));
+    let status = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
+    (status, body.to_string())
+}
+
+fn json_of(body: &str) -> Value {
+    serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {body}"))
+}
+
+fn chat(addr: SocketAddr, model: &str, text: &str, stream: bool) -> (u16, String) {
+    let body = json!({
+        "model": model,
+        "stream": stream,
+        "messages": [{"role": "user", "content": text}],
+    })
+    .to_string();
+    call(addr, "POST", "/v1/chat/completions", TOKEN_A, Some(&body))
+}
+
+fn error_code(body: &str) -> String {
+    json_of(body)["error"]["code"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[test]
+fn the_hub_lists_drives_and_survives_a_remote_box() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let world = World::start(
+        "hub",
+        vec![
+            Script::Text("hub-one-shot-marker".into()),
+            Script::Text("hub-stream-marker".into()),
+        ],
+    );
+    expose(&world);
+    let (box_addr, box_serving) = start_box(&world);
+    let (hub_addr, _hub_serving) = start_hub(&world, box_addr);
+    let model = model_id(&world);
+
+    // Lists merge: the box's row carries `box`, and nothing marks it down.
+    let (status, body) = call(hub_addr, "GET", "/v1/models", TOKEN_A, None);
+    assert_eq!(status, 200, "{body}");
+    let v = json_of(&body);
+    let row = v["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["session_id"] == world.session.as_str())
+        .cloned()
+        .unwrap_or_else(|| panic!("the box's session is listed: {body}"));
+    assert_eq!(row["id"], model.as_str(), "{body}");
+    assert_eq!(row["box"], BOX, "{body}");
+    assert_eq!(row["state"], "running", "{body}");
+    assert!(row.get("reachable").is_none(), "{body}");
+
+    let (status, body) = call(hub_addr, "GET", "/v1/sessions", TOKEN_A, None);
+    assert_eq!(status, 200, "{body}");
+    let sessions = json_of(&body)["sessions"].as_array().cloned().unwrap();
+    let row = sessions
+        .iter()
+        .find(|r| r["id"] == world.session.as_str())
+        .unwrap_or_else(|| panic!("the box's session is in the panel: {body}"));
+    assert_eq!(row["box"], BOX, "{body}");
+
+    // The panel is the owner's on the hub as on the box.
+    let (status, body) = call(hub_addr, "GET", "/v1/sessions", TOKEN_B, None);
+    assert_eq!(status, 403, "{body}");
+
+    // A completion goes to the box and comes back unchanged, one JSON and one SSE stream.
+    let (status, body) = chat(hub_addr, &model, "say hi", false);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        json_of(&body)["choices"][0]["message"]["content"],
+        "hub-one-shot-marker",
+        "{body}"
+    );
+    let (status, body) = chat(hub_addr, &model, "again", true);
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("hub-stream-marker"), "{body}");
+    assert!(body.trim_end().ends_with("data: [DONE]"), "{body}");
+
+    // History by model id and by bare session id (the index), the same answer as the box's own.
+    let path = format!("/v1/sessions/{model}/history");
+    let (status, via_hub) = call(hub_addr, "GET", &path, TOKEN_A, None);
+    assert_eq!(status, 200, "{via_hub}");
+    assert!(via_hub.contains("hub-one-shot-marker"), "{via_hub}");
+    let (_, direct) = call(box_addr, "GET", &path, TOKEN_LINK, None);
+    assert_eq!(json_of(&via_hub)["items"], json_of(&direct)["items"]);
+    let by_id = format!("/v1/sessions/{}/history", world.session);
+    let (status, body) = call(hub_addr, "GET", &by_id, TOKEN_A, None);
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("hub-one-shot-marker"), "{body}");
+    let (status, body) = call(hub_addr, "GET", &path, TOKEN_B, None);
+    assert_eq!(status, 403, "{body}");
+
+    // Stop and wake reach the box: nothing runs, the session is live.
+    let (status, body) = call(
+        hub_addr,
+        "POST",
+        &format!("/v1/sessions/{model}/interrupt"),
+        TOKEN_B,
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(json_of(&body)["interrupting"], false, "{body}");
+    let (status, body) = call(
+        hub_addr,
+        "POST",
+        &format!("/v1/sessions/{}/wake", world.session),
+        TOKEN_A,
+        Some("{}"),
+    );
+    let (direct_status, _) = call(
+        box_addr,
+        "POST",
+        &format!("/v1/sessions/{}/wake", world.session),
+        TOKEN_LINK,
+        Some("{}"),
+    );
+    assert_eq!(status, direct_status, "{body}");
+
+    // A secret card: the dock lists it through the hub and the answer reaches the asker.
+    let want = letibot_sessionlog::vault::SecretWant {
+        prompt: "[sudo] password for dead: ".into(),
+        command: "sudo true".into(),
+        ..Default::default()
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let (req_id, rx) = world
+        .registry
+        .get(&world.session)
+        .expect("the hub")
+        .request_secret(&want, now + 60_000);
+    let (status, body) = call(
+        hub_addr,
+        "GET",
+        &format!("/v1/cards?model={model}"),
+        TOKEN_A,
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(&req_id), "{body}");
+    let answer = json!({ "model": model, "req_id": req_id, "value": SENTINEL }).to_string();
+    let (status, body) = call(hub_addr, "POST", "/v1/cards/secret", TOKEN_A, Some(&answer));
+    assert_eq!(status, 200, "{body}");
+    assert!(!body.contains(SENTINEL), "{body}");
+    let got = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the asker hears")
+        .expect("a value, not a refusal");
+    assert_eq!(got.0, SENTINEL);
+
+    // The box goes away: its rows stay, stopped and unreachable, and a prompt is refused.
+    drop(box_serving);
+    let (status, body) = call(hub_addr, "GET", "/v1/models", TOKEN_A, None);
+    assert_eq!(status, 200, "{body}");
+    let v = json_of(&body);
+    let row = v["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["session_id"] == world.session.as_str())
+        .cloned()
+        .unwrap_or_else(|| panic!("the down box's session is still listed: {body}"));
+    assert_eq!(row["state"], "stopped", "{body}");
+    assert_eq!(row["reachable"], false, "{body}");
+    assert_eq!(row["box"], BOX, "{body}");
+    let (status, body) = call(hub_addr, "GET", "/v1/sessions", TOKEN_A, None);
+    assert_eq!(status, 200, "{body}");
+    let sessions = json_of(&body)["sessions"].as_array().cloned().unwrap();
+    let row = sessions
+        .iter()
+        .find(|r| r["id"] == world.session.as_str())
+        .unwrap_or_else(|| panic!("the down box's panel row stays: {body}"));
+    assert_eq!(row["reachable"], false, "{body}");
+    assert_eq!(row["state"], "stopped", "{body}");
+
+    let (status, body) = chat(hub_addr, &model, "are you there", true);
+    assert_eq!(status, 503, "{body}");
+    assert_eq!(error_code(&body), "box_unreachable", "{body}");
+    assert!(body.contains(BOX), "{body}");
+    let n = world.fake.requests().len();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        world.fake.requests().len(),
+        n,
+        "the prompt never reached the box"
+    );
+}
+
+/// A hub whose box was never reachable lists nothing for it and answers its own routes.
+#[test]
+fn a_box_that_never_answered_adds_nothing() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("hub-never-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let users = dir.join("tokens");
+    private_file(&users, &format!("alice {TOKEN_A} 2026-12-21 owner\n"));
+    let link = dir.join("link.token");
+    private_file(&link, &format!("{TOKEN_LINK}\n"));
+    // A port nothing listens on: bind one, read it, let it go.
+    let dead = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let hub = Hub::new(vec![BoxDef {
+        name: BOX.into(),
+        addr: dead.to_string(),
+        token_file: link,
+    }]);
+    let (addr, _serving) = serve(
+        head_api::Server::new(
+            head_api::read_tokens(&users).unwrap(),
+            dir.join("no-store"),
+            dir.join("no-run"),
+            HUB.into(),
+        )
+        .with_hub(Some(hub)),
+    );
+    let (status, body) = call(addr, "GET", "/v1/models", TOKEN_A, None);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(json_of(&body)["data"], json!([]), "{body}");
+    let (status, body) = chat(addr, &format!("x@{BOX}"), "hi", false);
+    assert_eq!(status, 503, "{body}");
+    assert_eq!(error_code(&body), "box_unreachable", "{body}");
+    let (status, body) = chat(addr, &format!("x@{HUB}"), "hi", false);
+    assert_eq!(status, 404, "{body}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
