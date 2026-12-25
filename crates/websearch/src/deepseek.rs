@@ -23,6 +23,10 @@ pub struct DeepSeek {
     from: String,
     endpoint: String,
     agent: ureq::Agent,
+    /// Whether the empty-balance notice has been given. One attached provider is one session, and
+    /// an empty balance does not refill between queries, so the sentence is said once rather than
+    /// on every search that fails for it.
+    said_balance: std::sync::atomic::AtomicBool,
 }
 
 impl DeepSeek {
@@ -60,7 +64,25 @@ impl DeepSeek {
             from,
             endpoint: endpoint.to_string(),
             agent,
+            said_balance: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// The refusal sentence for a status DeepSeek chose. Every one is said each time it happens
+    /// except the empty balance, which is said once per session: a balance is a fact about the
+    /// account and not about the query, and repeating it turns the query's own failure into noise.
+    fn status_error(&self, code: u16, detail: Option<&str>) -> SearchError {
+        if code == 402
+            && self
+                .said_balance
+                .swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            return SearchError::Refused(
+                "DeepSeek answered 402 again; the balance notice was given earlier this session"
+                    .to_string(),
+            );
+        }
+        status_error(code, &self.from, detail)
     }
 
     fn query_text(&self, query: &SearchQuery, range: &SearchRange) -> String {
@@ -134,7 +156,7 @@ impl DeepSeek {
                     })
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty());
-                let err = status_error(status, &self.from, detail.as_deref());
+                let err = self.status_error(status, detail.as_deref());
                 if attempt == 0 && retryable_status(status) {
                     let now = Instant::now();
                     if now < deadline {

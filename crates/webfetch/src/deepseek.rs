@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use letibot_tools::builtins::external::web::{FetchError, FetchRequest, FetchedPage, Fetcher};
 
 use super::CurlFetcher;
+use super::solver::SolverFetcher;
 
 /// DeepSeek's Fetch API endpoint.
 pub const DEEPSEEK_ENDPOINT: &str = "https://api.deepseek.com/v1/tools/fetch";
@@ -82,6 +83,9 @@ pub struct DeepSeekFetcher {
     from: String,
     endpoint: String,
     agent: ureq::Agent,
+    /// Whether this session has already told the operator the balance is empty. An empty balance
+    /// does not fix itself between calls, so the first one says it and the rest are short.
+    said_balance: AtomicBool,
 }
 
 impl DeepSeekFetcher {
@@ -130,6 +134,7 @@ impl DeepSeekFetcher {
             from: from.into(),
             endpoint: endpoint.to_string(),
             agent,
+            said_balance: AtomicBool::new(false),
         }
     }
 
@@ -180,9 +185,21 @@ impl DeepSeekFetcher {
             _ => "error",
         };
         let message = from_body.unwrap_or_else(|| fallback.to_string());
+        if status == 402 {
+            // The notice is said once per session: an empty balance is not a per-page fact, and
+            // a fetch loop that repeats it buries the page it is failing on.
+            return if self.said_balance.swap(true, Ordering::Relaxed) {
+                "DeepSeek answered 402 again; the balance notice was given earlier this session"
+                    .to_string()
+            } else {
+                format!(
+                    "DeepSeek balance is empty (402): {message}. Top up before retrying; this \
+                     notice is given once per session."
+                )
+            };
+        }
         match status {
             401 => format!("invalid key from {}: {message}", self.from),
-            402 => format!("insufficient balance: {message}"),
             403 => format!("policy refused: {message}"),
             404 => {
                 if message.to_lowercase().contains("no usable content") {
@@ -314,17 +331,22 @@ impl FallbackFetcher {
 fn should_fallback(result: &Result<FetchedPage, FetchError>) -> bool {
     match result {
         Err(FetchError::Transport(_)) => true,
+        // A bot check is the reader being refused, not the page: the other path fetches from a
+        // different box, which is exactly what a check on this one cannot see.
+        Err(FetchError::BotCheck { .. }) => true,
         Err(FetchError::Status { code, .. }) => {
             matches!(*code, 403 | 408 | 429) || (500..=599).contains(code)
         }
         // For `prefer = "deepseek"`: an API outage earns curl, but a permanent 404 does not.
         Err(FetchError::Api { code, .. }) => RETRYABLE.contains(code) || *code == 403,
-        Ok(page) => page.body.trim().is_empty() || looks_like_bot_wall(page),
+        Ok(page) => page.body.trim().is_empty() || bot_wall(page),
         _ => false,
     }
 }
 
-fn looks_like_bot_wall(page: &FetchedPage) -> bool {
+/// A 200 whose body is the challenge page rather than the content. Also the solver's trigger: a
+/// site that answers 200 to a bot and shows it a challenge is refused just as surely as a 403.
+pub(crate) fn bot_wall(page: &FetchedPage) -> bool {
     if !page.content_type.to_lowercase().contains("html") {
         return false;
     }
@@ -361,6 +383,19 @@ fn failure_reason(name: &str, result: &Result<FetchedPage, FetchError>) -> Strin
             code,
             message,
         }) => format!("{service} answered {code}: {message}"),
+        Err(FetchError::BotCheck {
+            code,
+            url,
+            provider,
+            hint,
+        }) => match hint {
+            Some(hint) => format!(
+                "{name}: {url} blocked automated reads with a bot check ({provider}, {code}) - {hint}"
+            ),
+            None => format!(
+                "{name}: {url} blocked automated reads with a bot check ({provider}, {code})"
+            ),
+        },
         Err(FetchError::Refused(why)) => format!("{name} refused: {why}"),
         Err(FetchError::Both { first, second }) => format!("{name}: {first}; {second}"),
         Err(FetchError::NotAttached(na)) => format!("{name}: {}", na.why()),
@@ -476,8 +511,15 @@ fn compose_attached(
     curl: CurlFetcher,
     policy: WebFetchPolicy,
     resolved: Result<DeepSeekFetcher, String>,
+    solver: Option<SolverFetcher>,
 ) -> Arc<dyn Fetcher> {
-    let curl: Arc<dyn Fetcher> = Arc::new(curl);
+    // The solver goes between curl and the fallback: a bot check earns the operator's own
+    // headless browser before it earns a paid API call, and with no solver this is the same
+    // `Arc` it was.
+    let curl: Arc<dyn Fetcher> = match solver {
+        Some(solver) => solver.wrap(Arc::new(curl)),
+        None => Arc::new(curl),
+    };
     if !policy.prefer_deepseek && !policy.fallback {
         return curl;
     }
@@ -508,16 +550,26 @@ pub fn attach_with(
     } else {
         Err("fallback is off".into())
     };
-    compose_attached(curl, policy, resolved)
+    compose_attached(curl, policy, resolved, None)
 }
 
 /// Attach the curl fetcher with the DeepSeek fallback `policy` asks for. A missing key leaves
 /// curl alone and says so once; the fallback call rides inside the same `web_fetch` gate.
 pub fn attach(curl: CurlFetcher, policy: WebFetchPolicy) -> Arc<dyn Fetcher> {
+    attach_with_solver(curl, policy, None)
+}
+
+/// [`attach`] with the challenge solver behind curl, tried only when a site answers a bot check.
+/// `solver = None` is [`attach`] in every respect.
+pub fn attach_with_solver(
+    curl: CurlFetcher,
+    policy: WebFetchPolicy,
+    solver: Option<SolverFetcher>,
+) -> Arc<dyn Fetcher> {
     let resolved = if policy.prefer_deepseek || policy.fallback {
         DeepSeekFetcher::attach_from_provider()
     } else {
         Err("fallback is off".into())
     };
-    compose_attached(curl, policy, resolved)
+    compose_attached(curl, policy, resolved, solver)
 }

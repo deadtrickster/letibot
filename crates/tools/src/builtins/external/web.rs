@@ -555,6 +555,20 @@ pub enum FetchError {
         code: u16,
         url: String,
     },
+    /// The server answered with a bot check instead of a page: a browser challenge from
+    /// Cloudflare, Akamai, DataDome or an unnamed WAF. It is not the status the page would
+    /// have carried, so it is not reported as one: what the site blocked is the automated
+    /// read, and a person's browser is a reader it will answer.
+    BotCheck {
+        code: u16,
+        url: String,
+        /// Who is running the check, as named by the marker that matched: "Cloudflare",
+        /// "Akamai", "DataDome", or "a WAF" when only a generic marker matched.
+        provider: String,
+        /// What else could read it, as named by the fetcher that knows which paths exist.
+        /// A solver or a fallback that was tried and failed, or that nothing is configured.
+        hint: Option<String>,
+    },
     /// A third-party fetch service answered with its own error body.
     Api {
         service: String,
@@ -703,6 +717,29 @@ impl Tool for WebFetch {
                      looking into."
                 ),
             ),
+            Err(FetchError::BotCheck {
+                code,
+                url,
+                provider,
+                hint,
+            }) => {
+                // Plainly: the site blocks automated reads, and a browser is a reader it will
+                // answer. The hint is the fetcher's sentence about the paths it knows exist.
+                let mut guidance = format!(
+                    "{url} answers automated clients with a browser challenge instead of the \
+                     page, so this read was blocked before any page was sent and nothing here \
+                     is a finding. A person can open the address in a browser, which answers \
+                     the challenge."
+                );
+                if let Some(hint) = hint.filter(|h| !h.trim().is_empty()) {
+                    guidance.push(' ');
+                    guidance.push_str(&hint);
+                }
+                Invocation::failed(
+                    format!("{url} blocked automated reads with a bot check ({provider}, {code})"),
+                    guidance,
+                )
+            }
             Err(FetchError::Api {
                 service,
                 code,

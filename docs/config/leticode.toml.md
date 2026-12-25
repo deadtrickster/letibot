@@ -214,12 +214,14 @@ A project's `.env` files: whether a command starts with them, and which machines
 
 ## `[web_fetch]`
 
-The fallback is a network call to DeepSeek's Fetch API under the same `web_fetch` gate. The DeepSeek key is the provider's own; without one only curl runs and the tool says so once.
+The fallback is a network call to DeepSeek's Fetch API under the same `web_fetch` gate. The DeepSeek key is the provider's own; without one only curl runs and the tool says so once. The solver is a service of the operator's own, asked only when a site answers a bot check.
 
 | key | type | default | level | meaning |
 |---|---|---|---|---|
 | `fallback` | "deepseek" \| "off" | deepseek when a DeepSeek key exists, else off | both, project wins | what `web_fetch` tries after curl fails: DeepSeek's Fetch API, or nothing |
 | `prefer` | "curl" \| "deepseek" | curl | both, project wins | which fetch path is tried first |
+| `timeout_s` | integer 1-600 | 60 | both, project wins | how long one fetch may take, connect and body together; a page the operator can read by hand should not fail here |
+| `solver` | http(s) address | none | both, project wins | a FlareSolverr endpoint (`POST` with `cmd: request.get`) asked when a site answers a bot check; it is the operator's own service, so a loopback address is the common case |
 
 ## `[github]`
 

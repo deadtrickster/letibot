@@ -58,6 +58,16 @@ pub const ENDPOINT: &str = "https://api.search.brave.com/res/v1/web/search";
 /// model is waiting on is a turn nobody can interrupt, so this is short.
 pub const TIMEOUT: Duration = Duration::from_secs(15);
 
+/// Brave's own budget, and it is longer than the general one on purpose: Brave's answer time has
+/// a long tail, and a search that gives up at 15s fails on queries a shell `curl` of the same
+/// endpoint answers. The failure the operator sees is worse than the wait.
+pub const BRAVE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How many times one query is asked of Brave. A timeout is a spike in Brave's answer time, not
+/// an outage, and the second ask usually lands; a status Brave chose is not retried, because it
+/// said what it meant the first time.
+pub const BRAVE_ATTEMPTS: usize = 2;
+
 /// Where a key was found, for the disclosure. Never the key itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeySource {
@@ -168,6 +178,8 @@ pub struct Brave {
     from: KeySource,
     endpoint: String,
     agent: ureq::Agent,
+    /// The budget for one ask, which is what the timeout sentence prints.
+    timeout: Duration,
 }
 
 impl Brave {
@@ -179,8 +191,19 @@ impl Brave {
 
     /// The pieces given outright - for a test against a local stand-in.
     pub fn with_key(key: String, from: KeySource, endpoint: &str) -> Brave {
+        Brave::with_key_and_timeout(key, from, endpoint, BRAVE_TIMEOUT)
+    }
+
+    /// [`Brave::with_key`] with the budget given too. A stand-in that never answers cannot be
+    /// made to hold a test for thirty seconds, and the retry is the behaviour under test.
+    pub fn with_key_and_timeout(
+        key: String,
+        from: KeySource,
+        endpoint: &str,
+        timeout: Duration,
+    ) -> Brave {
         let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(TIMEOUT))
+            .timeout_global(Some(timeout))
             .build()
             .into();
         Brave {
@@ -188,6 +211,7 @@ impl Brave {
             from,
             endpoint: endpoint.to_string(),
             agent,
+            timeout,
         }
     }
 }
@@ -255,21 +279,34 @@ impl Brave {
                     .to_string(),
             );
         }
-        let mut req = self
-            .agent
-            .get(&self.endpoint)
-            .query("q", &q)
-            .query("count", &count);
-        if let Some(freshness) = &freshness {
-            req = req.query("freshness", freshness);
-        }
-        if let Some(level) = query.safesearch {
-            req = req.query("safesearch", level.as_str());
-        }
-        let resp = req
-            .header("Accept", "application/json")
-            .header("X-Subscription-Token", &self.key)
-            .call();
+        // The request is built per attempt rather than once: `.call()` consumes it, and the
+        // retry has to ask again with the same query, not with a used builder.
+        let send = || {
+            let mut req = self
+                .agent
+                .get(&self.endpoint)
+                .query("q", &q)
+                .query("count", &count);
+            if let Some(freshness) = &freshness {
+                req = req.query("freshness", freshness);
+            }
+            if let Some(level) = query.safesearch {
+                req = req.query("safesearch", level.as_str());
+            }
+            req.header("Accept", "application/json")
+                .header("X-Subscription-Token", &self.key)
+                .call()
+        };
+        let mut attempts = 0usize;
+        let resp = loop {
+            attempts += 1;
+            match send() {
+                // A timeout is the one failure worth asking again about: it says Brave did not
+                // answer in time, which says nothing about whether the second ask is in time.
+                Err(ureq::Error::Timeout(_)) if attempts < BRAVE_ATTEMPTS => continue,
+                other => break other,
+            }
+        };
 
         let mut resp = match resp {
             Ok(r) => r,
@@ -288,6 +325,15 @@ impl Brave {
                         .to_string(),
                     other => format!("Brave answered {other}"),
                 }));
+            }
+            Err(ureq::Error::Timeout(_)) => {
+                // The retry is in the sentence: "timed out" alone reads as one slow call, and
+                // the reader cannot tell whether anything was tried about it.
+                return Err(SearchError::Transport(format!(
+                    "Brave timed out after {}s ({attempts} attempt{}), no answer",
+                    self.timeout.as_secs(),
+                    if attempts == 1 { "" } else { "s" }
+                )));
             }
             Err(e) => return Err(SearchError::Transport(e.to_string())),
         };

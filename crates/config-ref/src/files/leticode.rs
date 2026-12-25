@@ -237,11 +237,13 @@ pub const LETICODE: File = File {
         },
         Table {
             path: "web_fetch",
-            note: "The fallback is a network call to DeepSeek's Fetch API under the same `web_fetch` gate. The DeepSeek key is the provider's own; without one only curl runs and the tool says so once.",
+            note: "The fallback is a network call to DeepSeek's Fetch API under the same `web_fetch` gate. The DeepSeek key is the provider's own; without one only curl runs and the tool says so once. The solver is a service of the operator's own, asked only when a site answers a bot check.",
             needs: "",
             keys: &[
                 k("fallback", "\"deepseek\" | \"off\"", "deepseek when a DeepSeek key exists, else off", PW, "what `web_fetch` tries after curl fails: DeepSeek's Fetch API, or nothing", "\"off\""),
                 k("prefer", "\"curl\" | \"deepseek\"", "curl", PW, "which fetch path is tried first", "\"deepseek\""),
+                k("timeout_s", "integer 1-600", "60", PW, "how long one fetch may take, connect and body together; a page the operator can read by hand should not fail here", "90"),
+                k("solver", "http(s) address", "none", PW, "a FlareSolverr endpoint (`POST` with `cmd: request.get`) asked when a site answers a bot check; it is the operator's own service, so a loopback address is the common case", "\"http://127.0.0.1:8191/v1\""),
             ],
         },
         Table {

@@ -12,10 +12,12 @@ use letibot_tools::builtins::external::web::{
 };
 
 mod deepseek;
+mod solver;
 pub use deepseek::{
     DEEPSEEK_ENDPOINT, DeepSeekFetcher, FallbackFetcher, WebFetchPolicy, attach, attach_with,
-    compose, resolve_deepseek_key_from,
+    attach_with_solver, compose, resolve_deepseek_key_from,
 };
+pub use solver::SolverFetcher;
 
 // ---------------------------------------------------------------------------
 // github.com: the page is chrome, the file is the page
@@ -104,7 +106,7 @@ fn gh_present() -> bool {
 /// Run `gh`, capped and timed out the way curl is. A hang is a dead child and a refusal, not
 /// a dead turn. `Err` carries gh's own stderr, which is where "not authenticated" says
 /// itself.
-fn run_gh(argv: &[String], cap: usize) -> Result<(Vec<u8>, bool), String> {
+fn run_gh(argv: &[String], cap: usize, timeout: Duration) -> Result<(Vec<u8>, bool), String> {
     let mut child = Command::new("gh")
         .args(argv)
         .stdout(Stdio::piped())
@@ -120,7 +122,7 @@ fn run_gh(argv: &[String], cap: usize) -> Result<(Vec<u8>, bool), String> {
         let _ = limited.read_to_end(&mut out);
         out
     });
-    let deadline = std::time::Instant::now() + TIMEOUT;
+    let deadline = std::time::Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -129,7 +131,7 @@ fn run_gh(argv: &[String], cap: usize) -> Result<(Vec<u8>, bool), String> {
             }
             _ => {
                 let _ = child.kill();
-                return Err(format!("gh did not answer in {}s", TIMEOUT.as_secs()));
+                return Err(format!("gh did not answer in {}s", timeout.as_secs()));
             }
         }
     };
@@ -202,10 +204,16 @@ fn rewrite_note(asked: &UrlParts, first: &str) -> String {
     )
 }
 
-/// How long one hop may take before it is a transport failure. A page the
-/// model is waiting on is a turn nobody can interrupt, so this is short; a
-/// slow print view is still a page, and 30s covers one.
-pub const TIMEOUT: Duration = Duration::from_secs(30);
+/// How long one hop may take before it is a transport failure. A page the model is waiting on
+/// is a turn nobody can interrupt, so this is not unlimited; it is the total budget, connect and
+/// body together, and `[web_fetch] timeout_s` overrides it. Sixty seconds is what a patient
+/// `curl --max-time` on a shell gives a slow page, and a fetch that is not at least as patient as
+/// the shell is a fetch that fails on pages the operator can read by hand.
+pub const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long the connect alone may take inside that budget. Without it one address that blackholes
+/// SYNs eats the whole total and the fetch has no time left to try the family that answers.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The body cap, in bytes read from curl. 256 KiB of HTML is a book chapter; what survives
 /// extraction is a fraction of that, and a page that will not fit is reported (`truncated`)
@@ -238,6 +246,12 @@ pub struct CurlFetcher {
     /// The body cap. `MAX_BODY` in production; small in tests, so truncation
     /// can be reached without shipping a large page through the stand-in.
     cap: usize,
+    /// The whole budget for one hop, from `[web_fetch] timeout_s`.
+    timeout: Duration,
+    /// The sentence naming what else could read a bot-walled page, as the daemon that knows
+    /// which paths are configured fills it. Empty means nothing is known, and the tool's own
+    /// guidance - a person can open it in a browser - stands alone.
+    bot_hint: Option<String>,
 }
 
 impl CurlFetcher {
@@ -269,7 +283,23 @@ impl CurlFetcher {
             version: first,
             check_hosts: true,
             cap: MAX_BODY,
+            timeout: TIMEOUT,
+            bot_hint: None,
         })
+    }
+
+    /// The whole budget for one hop. `[web_fetch] timeout_s` at attach; a fetcher built any
+    /// other way has [`TIMEOUT`].
+    pub fn with_timeout(mut self, timeout: Duration) -> CurlFetcher {
+        self.timeout = timeout;
+        self
+    }
+
+    /// The sentence the bot-check error carries about the paths this box has. Set by whoever
+    /// composes the fetcher and therefore knows whether a solver or a fallback is behind curl.
+    pub fn with_bot_hint(mut self, hint: impl Into<String>) -> CurlFetcher {
+        self.bot_hint = Some(hint.into());
+        self
     }
 
     /// The pieces given outright, for a test against a local stand-in. `version` is whatever
@@ -280,6 +310,8 @@ impl CurlFetcher {
             version: version.into(),
             check_hosts: false,
             cap: MAX_BODY,
+            timeout: TIMEOUT,
+            bot_hint: None,
         }
     }
 }
@@ -306,7 +338,7 @@ impl Fetcher for CurlFetcher {
         if let Some((argv, kind)) = gh_args(&url)
             && gh_present()
         {
-            match run_gh(&argv, self.cap) {
+            match run_gh(&argv, self.cap, self.timeout) {
                 Ok((body, truncated)) => {
                     let body = String::from_utf8_lossy(&body).to_string();
                     return Ok(FetchedPage {
@@ -373,12 +405,7 @@ impl CurlFetcher {
         let mut url = url.clone();
         let mut hops = 0usize;
         loop {
-            let pin = if self.check_hosts {
-                Some(first_public_addr(&url.host, url.port).map_err(FetchError::Refused)?)
-            } else {
-                None
-            };
-            let hop = run_curl(&url, pin, self.cap)?;
+            let hop = self.hop(&url)?;
 
             if (300..400).contains(&hop.status) {
                 let loc = hop.location.ok_or(FetchError::Status {
@@ -398,13 +425,28 @@ impl CurlFetcher {
                 continue;
             }
             if !(200..300).contains(&hop.status) {
+                // A 403 or 503 carrying a challenge page is not the refusal of this page: it is
+                // the site refusing the automated read, and the difference is worth naming - one
+                // is a fact about the address, the other is a fact about the reader, and only the
+                // second has a way past it.
+                if matches!(hop.status, 403 | 503)
+                    && let Some(provider) = bot_check(&hop.headers, &hop.body)
+                {
+                    return Err(FetchError::BotCheck {
+                        code: hop.status,
+                        url: hop.url,
+                        provider: provider.to_string(),
+                        hint: self.bot_hint.clone(),
+                    });
+                }
                 return Err(FetchError::Status {
                     code: hop.status,
                     url: hop.url,
                 });
             }
 
-            let (body, notes) = render_body(&hop.body, &hop.content_type, &hop.url, format);
+            let (body, mut notes) = render_body(&hop.body, &hop.content_type, &hop.url, format);
+            notes.extend(hop.notes);
             return Ok(FetchedPage {
                 final_url: hop.url,
                 status: hop.status,
@@ -415,6 +457,38 @@ impl CurlFetcher {
                 notes,
             });
         }
+    }
+
+    /// One address through curl.
+    ///
+    /// Every public address the name resolves to is pinned, not the first one. A shell curl
+    /// given the name holds them all and races them; a pin that keeps one address keeps one
+    /// family, and a blackholed IPv6 was then a dead fetch on a host the operator could reach by
+    /// hand in 0.2s. Measured on curl 8.18: two `--resolve` entries for one host answer in 1 ms
+    /// with the blackhole listed first, and `%{remote_ip}` says which one served the page.
+    fn hop(&self, url: &UrlParts) -> Result<Hop, FetchError> {
+        let pins = if self.check_hosts {
+            public_addrs(&url.host, url.port).map_err(FetchError::Refused)?
+        } else {
+            Vec::new()
+        };
+        let mut hop = run_curl(url, &pins, self.cap, self.timeout)?;
+        // Which address the page came from is worth saying when it is not the one the name
+        // answers with first. Not why: racing families means the other may have been slower
+        // rather than dead, and the note is only good as far as what was measured.
+        if pins.len() > 1
+            && let Some(remote) = hop
+                .remote_ip
+                .as_deref()
+                .and_then(|r| r.parse::<IpAddr>().ok())
+            && Some(remote) != pins.first().copied()
+        {
+            hop.notes.push(format!(
+                "the page was read from {remote}; {} resolves to {} first",
+                url.host, pins[0]
+            ));
+        }
+        Ok(hop)
     }
 }
 
@@ -430,12 +504,38 @@ struct Hop {
     /// single unfollowed hop is the address that was asked for.
     url: String,
     location: Option<String>,
+    /// The response headers. The bot-check markers live here, and a header is the only place
+    /// `cf-mitigated` says itself.
+    headers: Headers,
+    /// The peer curl actually spoke to, from `%{remote_ip}`. Empty when nothing connected.
+    remote_ip: Option<String>,
     body: Vec<u8>,
     body_len: usize,
     truncated: bool,
+    /// What this hop did beyond asking: which of the pinned addresses served the page.
+    notes: Vec<String>,
 }
 
-fn run_curl(url: &UrlParts, pin: Option<IpAddr>, cap: usize) -> Result<Hop, FetchError> {
+fn transport(why: impl Into<String>) -> FetchError {
+    FetchError::Transport(why.into())
+}
+
+/// The connect budget inside the total. A total shorter than the connect constant is the
+/// operator's own `timeout_s`, and the connect cannot be allowed to eat all of it.
+fn connect_timeout(total: Duration) -> Duration {
+    CONNECT_TIMEOUT.min(total)
+}
+
+/// One curl run: the argv, the capped body, and the metadata curl writes after it.
+/// `pins` is every address the name resolved to that the policy allowed; each becomes its own
+/// `--resolve`, which is what leaves curl free to race them. `timeout` is the whole budget, of
+/// which the connect gets [`connect_timeout`].
+fn run_curl(
+    url: &UrlParts,
+    pins: &[IpAddr],
+    cap: usize,
+    timeout: Duration,
+) -> Result<Hop, FetchError> {
     let header_file = std::env::temp_dir().join(format!(
         "letibot-fetch-{}-{}.hdr",
         std::process::id(),
@@ -448,7 +548,11 @@ fn run_curl(url: &UrlParts, pin: Option<IpAddr>, cap: usize) -> Result<Hop, Fetc
         .arg("--proto")
         .arg("=http,https")
         .arg("--max-time")
-        .arg(TIMEOUT.as_secs().to_string())
+        .arg(timeout.as_secs().max(1).to_string())
+        // The connect gets its own budget: without one one address that never answers eats the
+        // whole total and there is no time left to try the family that does.
+        .arg("--connect-timeout")
+        .arg(connect_timeout(timeout).as_secs().max(1).to_string())
         .arg("--compressed")
         .arg("--user-agent")
         .arg(USER_AGENT)
@@ -459,14 +563,15 @@ fn run_curl(url: &UrlParts, pin: Option<IpAddr>, cap: usize) -> Result<Hop, Fetc
         .arg(&header_file)
         .arg("--write-out")
         .arg(format!(
-            "{SENTINEL}%{{http_code}}\t%{{content_type}}\t%{{url_effective}}\n"
+            "{SENTINEL}%{{http_code}}\t%{{content_type}}\t%{{url_effective}}\t%{{remote_ip}}\n"
         ))
         .arg("--output")
         .arg("-");
-    if let Some(ip) = pin {
-        // The connection is pinned to the address that was checked, so the
-        // name cannot resolve somewhere else between the check and the
-        // connect. With a pin, curl does no resolving of its own.
+    for ip in pins {
+        // The connection is pinned to the addresses that were checked, so the name cannot
+        // resolve somewhere else between the check and the connect. Every public address is
+        // given, not one: with the whole list curl still does the racing it does by itself, and
+        // with none of it asked for by name at all.
         cmd.arg("--resolve")
             .arg(format!("{}:{}:{}", url.host, url.port, ip));
     }
@@ -476,7 +581,7 @@ fn run_curl(url: &UrlParts, pin: Option<IpAddr>, cap: usize) -> Result<Hop, Fetc
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| FetchError::Transport(format!("curl could not start: {e}")))?;
+        .map_err(|e| transport(format!("curl could not start: {e}")))?;
     let mut stdout = child.stdout.take().expect("stdout was piped");
     let mut buf: Vec<u8> = Vec::with_capacity(cap.min(1 << 20));
     let mut truncated = false;
@@ -500,9 +605,7 @@ fn run_curl(url: &UrlParts, pin: Option<IpAddr>, cap: usize) -> Result<Hop, Fetc
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = std::fs::remove_file(&header_file);
-                return Err(FetchError::Transport(format!(
-                    "reading the body failed: {e}"
-                )));
+                return Err(transport(format!("reading the body failed: {e}")));
             }
         }
     }
@@ -518,52 +621,61 @@ fn run_curl(url: &UrlParts, pin: Option<IpAddr>, cap: usize) -> Result<Hop, Fetc
         let _ = std::fs::remove_file(&header_file);
         t
     };
-    let (header_status, header_ct, header_loc) = parse_headers(&headers_text);
+    let headers = parse_headers(&headers_text);
 
     if truncated {
         let _ = child.wait();
-        let status = header_status.ok_or_else(|| {
-            FetchError::Transport("the fetch was cut off before any header arrived".into())
-        })?;
+        let status = headers
+            .status
+            .ok_or_else(|| transport("the fetch was cut off before any header arrived"))?;
+        // The header dump keeps everything the bot check reads, so the values the `Hop` carries
+        // are read out of it rather than moved out of it.
+        let content_type = headers.content_type.clone().unwrap_or_default();
+        let location = headers.location.clone();
         return Ok(Hop {
             status,
-            content_type: header_ct.unwrap_or_default(),
+            content_type,
             url: url.to_string(),
-            location: header_loc,
+            location,
+            headers,
+            remote_ip: None,
             body_len: buf.len(),
             body: buf,
             truncated: true,
+            notes: Vec::new(),
         });
     }
     let exit = child
         .wait()
-        .map_err(|e| FetchError::Transport(format!("curl did not finish: {e}")))?;
+        .map_err(|e| transport(format!("curl did not finish: {e}")))?;
     if !exit.success() {
         let why = stderr_text.trim();
-        return Err(FetchError::Transport(if why.is_empty() {
+        let text = if why.is_empty() {
             format!("curl exited with {exit}")
         } else {
             format!("curl: {why}")
-        }));
+        };
+        return Err(transport(text));
     }
 
     let sent = SENTINEL.as_bytes();
     let meta_at = buf
         .windows(sent.len())
         .rposition(|w| w == sent)
-        .ok_or_else(|| FetchError::Transport("curl produced no fetch metadata".into()))?;
+        .ok_or_else(|| transport("curl produced no fetch metadata"))?;
     let body = buf[..meta_at].to_vec();
     let meta = std::str::from_utf8(&buf[meta_at + sent.len()..])
-        .map_err(|_| FetchError::Transport("curl's metadata was not utf-8".into()))?;
+        .map_err(|_| transport("curl's metadata was not utf-8"))?;
     let mut parts = meta.trim().split('\t');
     let status: u16 = parts
         .next()
         .unwrap_or("")
         .trim()
         .parse()
-        .map_err(|_| FetchError::Transport("curl's status code did not parse".into()))?;
+        .map_err(|_| transport("curl's status code did not parse"))?;
     let content_type = parts.next().unwrap_or("").trim().to_string();
     let effective = parts.next().unwrap_or("").trim().to_string();
+    let remote_ip = parts.next().unwrap_or("").trim().to_string();
     Ok(Hop {
         status,
         content_type,
@@ -572,33 +684,62 @@ fn run_curl(url: &UrlParts, pin: Option<IpAddr>, cap: usize) -> Result<Hop, Fetc
         } else {
             effective
         },
-        location: header_loc,
+        location: headers.location.clone(),
+        headers,
+        remote_ip: (!remote_ip.is_empty()).then_some(remote_ip),
         body_len: body.len(),
         body,
         truncated: false,
+        notes: Vec::new(),
     })
 }
 
-/// The parts of a header dump this crate acts on. The last status line
-/// wins, because a proxy's `100 Continue` arrives before the real one.
-fn parse_headers(text: &str) -> (Option<u16>, Option<String>, Option<String>) {
-    let mut status = None;
-    let mut content_type = None;
-    let mut location = None;
+/// What a header dump holds. The last status line wins, because a proxy's `100 Continue`
+/// arrives before the real one. Every header is kept, name lowercased, because a bot check
+/// announces itself in headers no fetch decision otherwise reads.
+struct Headers {
+    status: Option<u16>,
+    content_type: Option<String>,
+    location: Option<String>,
+    all: Vec<(String, String)>,
+}
+
+impl Headers {
+    /// A header value by lowercase name. The last one wins, which is how a duplicated
+    /// `server:` line has to be read anyway.
+    fn get(&self, name: &str) -> Option<&str> {
+        self.all
+            .iter()
+            .rev()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+fn parse_headers(text: &str) -> Headers {
+    let mut out = Headers {
+        status: None,
+        content_type: None,
+        location: None,
+        all: Vec::new(),
+    };
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("HTTP/") {
             if let Some(code) = rest.split_whitespace().nth(1).and_then(|c| c.parse().ok()) {
-                status = Some(code);
+                out.status = Some(code);
             }
         } else if let Some((name, value)) = line.split_once(':') {
-            match name.trim().to_lowercase().as_str() {
-                "content-type" => content_type = Some(value.trim().to_string()),
-                "location" => location = Some(value.trim().to_string()),
+            let name = name.trim().to_lowercase();
+            let value = value.trim().to_string();
+            match name.as_str() {
+                "content-type" => out.content_type = Some(value.clone()),
+                "location" => out.location = Some(value.clone()),
                 _ => {}
             }
+            out.all.push((name, value));
         }
     }
-    (status, content_type, location)
+    out
 }
 
 /// A name for the header dump that cannot collide with a concurrent fetch in
@@ -611,13 +752,87 @@ fn unique() -> u128 {
 }
 
 // ---------------------------------------------------------------------------
+// the bot check
+// ---------------------------------------------------------------------------
+
+/// What each checker writes into the page it serves instead of the content. Lowercase, matched
+/// against the raw bytes: the rendering step turns a challenge page into a page about nothing,
+/// and the name of whoever is blocking is exactly what the reader is missing.
+const CLOUDFLARE_MARKERS: &[&str] = &[
+    "just a moment...",
+    "performing security verification",
+    "challenge-platform",
+    "checking your browser before accessing",
+    "enable javascript and cookies to continue",
+    "cf-chl-",
+    "__cf_chl",
+    "attention required! | cloudflare",
+    "cloudflare ray id",
+];
+
+const DATADOME_MARKERS: &[&str] = &[
+    "datadome",
+    "captcha-delivery.com",
+    "unusual activity from your network",
+    "your access to this page has been limited",
+];
+
+const AKAMAI_MARKERS: &[&str] = &[
+    "errors.edgesuite.net",
+    "reference #1.",
+    "akamai reference",
+    "your request appears to be coming from an automated script",
+];
+
+/// A challenge nobody claimed. Still a bot check, and still not a fact about the page.
+const GENERIC_MARKERS: &[&str] = &[
+    "verify you are human",
+    "are you a robot",
+    "ddos protection by",
+    "bot detection",
+];
+
+/// Who is running the bot check on this answer, or `None` when it is a plain refusal of the
+/// page. Deliberately narrow: `server: cloudflare` is how a thousand honest sites answer, so on
+/// its own it proves nothing. It counts together with `cf-ray` and an answer that carries no
+/// page at all, which is what a stop before the page looks like from here.
+fn bot_check(headers: &Headers, body: &[u8]) -> Option<&'static str> {
+    let text = String::from_utf8_lossy(body).to_lowercase();
+    let has = |markers: &[&str]| markers.iter().any(|m| text.contains(m));
+    if has(CLOUDFLARE_MARKERS)
+        || headers.get("cf-mitigated").is_some()
+        || headers.get("challenge-platform").is_some()
+    {
+        return Some("Cloudflare");
+    }
+    if has(DATADOME_MARKERS) || headers.get("x-datadome").is_some() {
+        return Some("DataDome");
+    }
+    if has(AKAMAI_MARKERS) {
+        return Some("Akamai");
+    }
+    if has(GENERIC_MARKERS) {
+        return Some("a WAF");
+    }
+    if text.trim().is_empty()
+        && headers.get("cf-ray").is_some()
+        && headers
+            .get("server")
+            .is_some_and(|server| server.contains("cloudflare"))
+    {
+        return Some("Cloudflare");
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------
 // rendering
 // ---------------------------------------------------------------------------
 
 /// The body, rendered for the model, plus the notes that say what was done
 /// to it. A non-textual content type renders to nothing: the tool abstains
 /// on an empty body, and the content type it prints is the reason.
-fn render_body(
+pub(crate) fn render_body(
     raw: &[u8],
     content_type: &str,
     final_url: &str,
@@ -842,9 +1057,11 @@ fn addr_is_public(ip: IpAddr) -> bool {
     }
 }
 
-/// Resolve, then refuse anything private. The returned address is the one
-/// curl is pinned to, so this is also the only resolving that happens.
-fn first_public_addr(host: &str, port: u16) -> Result<IpAddr, String> {
+/// Resolve, then keep every public address, deduped, in the order the resolver answered. All of
+/// them go to curl as pins, so this is also the only resolving that happens: the policy check and
+/// the connection agree because they are the same list. Refusing a name whose every address is
+/// private is the whole of the rule; which of the remaining ones answers is curl's to decide.
+pub(crate) fn public_addrs(host: &str, port: u16) -> Result<Vec<IpAddr>, String> {
     let addrs: Vec<IpAddr> = (host, port)
         .to_socket_addrs()
         .map_err(|e| format!("the host did not resolve: {e}"))?
@@ -853,17 +1070,23 @@ fn first_public_addr(host: &str, port: u16) -> Result<IpAddr, String> {
     if addrs.is_empty() {
         return Err("the host did not resolve to any address".into());
     }
-    if let Some(public) = addrs.iter().copied().find(|ip| addr_is_public(*ip)) {
-        return Ok(public);
+    let mut public: Vec<IpAddr> = Vec::new();
+    for ip in addrs.iter().copied() {
+        if addr_is_public(ip) && !public.contains(&ip) {
+            public.push(ip);
+        }
     }
-    Err(format!(
-        "every address {host} resolves to is private ({})",
-        addrs
-            .iter()
-            .map(|a| a.to_string())
-            .collect::<Vec<_>>()
-            .join(", ")
-    ))
+    if public.is_empty() {
+        return Err(format!(
+            "every address {host} resolves to is private ({})",
+            addrs
+                .iter()
+                .map(|a| a.to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    Ok(public)
 }
 
 /// Same-origin redirects only, and never a scheme downgrade. A redirect that leaves the
@@ -1139,9 +1362,8 @@ mod tests {
         // The model server lives on 127.0.0.1; this is the check that keeps
         // a fetched page from pointing the fetcher at it.
         let f = CurlFetcher {
-            version: "test".into(),
             check_hosts: true,
-            cap: MAX_BODY,
+            ..CurlFetcher::for_test("test")
         };
         let req = FetchRequest {
             url: "http://127.0.0.1:8080/".into(),
@@ -1206,12 +1428,15 @@ mod tests {
 
     #[test]
     fn the_last_status_line_wins_and_headers_are_case_blind() {
-        let (status, ct, loc) = parse_headers(
+        let h = parse_headers(
             "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nLOCATION: /next\r\n",
         );
-        assert_eq!(status, Some(200));
-        assert_eq!(ct.as_deref(), Some("text/html; charset=utf-8"));
-        assert_eq!(loc.as_deref(), Some("/next"));
+        assert_eq!(h.status, Some(200));
+        assert_eq!(h.content_type.as_deref(), Some("text/html; charset=utf-8"));
+        assert_eq!(h.location.as_deref(), Some("/next"));
+        // The bot-check headers are kept for the same reason the status is: they are the only
+        // place a checker says its own name.
+        assert_eq!(h.all.len(), 2, "{:?}", h.all);
     }
 
     // -- rendering ----------------------------------------------------------
@@ -1424,9 +1649,8 @@ mod tests {
         let big = "x".repeat(10_000);
         let (base, t) = standin(vec![page_ok(&big)]);
         let f = CurlFetcher {
-            version: "test".into(),
-            check_hosts: false,
             cap: 1024,
+            ..CurlFetcher::for_test("test")
         };
         let page = fetch(&f, &base).unwrap();
         t.join().unwrap();
