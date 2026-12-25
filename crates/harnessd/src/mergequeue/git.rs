@@ -143,22 +143,38 @@ pub fn repo_root(path: &Path) -> Result<PathBuf, String> {
 /// `~/Projects/letibot/letibot`), or its only repository child. `None` when it names none or
 /// several.
 pub fn repo_of_workspace(workspace: &Path) -> Option<PathBuf> {
+    repo_of_workspace_in(workspace, leticode_config::workspace::home_dir().as_deref())
+}
+
+/// [`repo_of_workspace`] with the home NAMED. A test that asks what a folder of dotfiles means
+/// states its own home rather than writing `HOME`, which the whole process shares and another
+/// test's session reads `providers.toml` through (#8055).
+pub fn repo_of_workspace_in(workspace: &Path, home: Option<&Path>) -> Option<PathBuf> {
     if let Ok(top) = repo_root(workspace) {
         return Some(top);
     }
     // The half that is not a checkout is `leticode_config::workspace`'s rule, so a folder of a
     // repository and its worktrees answers what peering's identity and a seat's branch answer.
-    leticode_config::workspace::repository_of(workspace)
+    leticode_config::workspace::repository_of_in(workspace, home, &leticode_config::user_path())
 }
 
 /// The repositories a workspace is a session of: the one [`repo_of_workspace`] reads it as
 /// or every child of a folder that is ONE PROJECT - two or more children whose `origin`
 /// remotes share one host and owner.
 pub fn repos_of_workspace(workspace: &Path) -> Vec<PathBuf> {
-    if let Some(one) = repo_of_workspace(workspace) {
+    repos_of_workspace_in(workspace, leticode_config::workspace::home_dir().as_deref())
+}
+
+/// [`repos_of_workspace`] with the home NAMED - see [`repo_of_workspace_in`].
+pub fn repos_of_workspace_in(workspace: &Path, home: Option<&Path>) -> Vec<PathBuf> {
+    if let Some(one) = repo_of_workspace_in(workspace, home) {
         return vec![one];
     }
-    if !leticode_config::workspace::adopts_children(workspace) {
+    if !leticode_config::workspace::adopts_children_in(
+        workspace,
+        home,
+        &leticode_config::user_path(),
+    ) {
         return Vec::new();
     }
     let mut children: Vec<PathBuf> = workspace

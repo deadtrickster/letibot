@@ -662,7 +662,6 @@ fn tool_project(tag: &str, first: &str, second: &str, caps: &str) -> (PathBuf, V
 /// A base derived from the empty string was `letibot/` relative to the daemon's cwd.
 #[test]
 fn an_empty_xdg_config_home_is_where_the_daemon_reads_the_user_scope() {
-    let _held = letibot_testenv::EnvGuard::lock();
     let home = tempdir("user-scope-xdg");
     let workspace = tempdir("user-scope-xdg-work");
     let layer = home.join(".config/letibot/plugins/user-probe");
@@ -675,27 +674,15 @@ fn an_empty_xdg_config_home_is_where_the_daemon_reads_the_user_scope() {
          schema = { type = \"object\", properties = {} }\n",
     )
     .expect("a manifest");
-    let before: Vec<(&str, Option<std::ffi::OsString>)> =
-        ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "HOME"]
-            .into_iter()
-            .map(|k| (k, std::env::var_os(k)))
-            .collect();
-    // SAFETY: this module's only test that touches the environment, under the lock above.
-    unsafe {
-        std::env::set_var("XDG_CONFIG_HOME", "");
-        std::env::set_var("XDG_DATA_HOME", "");
-        std::env::set_var("HOME", &home);
-    }
-    let declared = declared_tools("s-user-scope", &workspace);
-    for (key, value) in before {
-        // SAFETY: as above, restored before anything is asserted about the answer.
-        unsafe {
-            match value {
-                Some(value) => std::env::set_var(key, value),
-                None => std::env::remove_var(key),
-            }
-        }
-    }
+    // The environment is STATED to the reader, not written to the process: this binary runs its
+    // tests in parallel, and a `HOME` one test wrote is the whole process's - which is how a
+    // session opened by another test came to read a different `providers.toml` (#8055).
+    let env = letibot_plugins::paths::Env {
+        xdg_config_home: Some(std::ffi::OsString::new()),
+        xdg_data_home: Some(std::ffi::OsString::new()),
+        home: Some(home.clone().into_os_string()),
+    };
+    let declared = declared_tools_in(&env, "s-user-scope", &workspace);
     assert!(
         declared.iter().any(|d| d.tool.name == "user_probe"),
         "the user scope's tool is the prompt's, from the directory the head reads: {declared:?}"

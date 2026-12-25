@@ -2406,6 +2406,12 @@ impl Harness {
     /// The third case is a door the file STOPPED naming: `lookup` answers the built-in of that name,
     /// so a rebuild would move a live conversation onto a vendor's endpoint. [`DoorFacts::from_file`]
     /// says which side of that line the record and the file are on, and the door is kept.
+    ///
+    /// And a fourth, which is what the first comparison is really for: the client in hand may not
+    /// have been built from this file at all. Its `authority` is the one thing it says about itself,
+    /// and a client that posts somewhere the record does not name - a fixture's fake, a client
+    /// another host installed - is followed by nothing: the file has no word on where it should go,
+    /// and rebuilding it would put a conversation on a door nobody aimed it at (#8055).
     fn follow_the_client(&mut self, pc: &crate::config::ProviderConfig, facts: DoorFacts) {
         let Some(running) = self.provider.as_ref() else {
             // No client: a session whose key was missing at open. The key card and `/models` build
@@ -2428,6 +2434,24 @@ impl Harness {
             .is_some_and(|s| s.name == facts.name && s.from_file && !facts.from_file)
         {
             self.warn_door_gone(&pc.name, &from);
+            return;
+        }
+        // The record has to describe the client in hand, whose address `from` is. A record naming
+        // another door is the `/models` switch's and is re-seeded; a record naming THIS door and a
+        // different address means the client was never built from this file, and nothing here can
+        // say where it belongs. (#8055: a test wrote `HOME` for the whole process, this file moved
+        // under a running session, and the fake it was handed became a real kimi posting for a 401.)
+        if seen.as_ref().is_some_and(|s| s.authority != from) {
+            if seen.as_ref().is_some_and(|s| s.name != facts.name) {
+                *self.door_built.lock().unwrap_or_else(|e| e.into_inner()) = Some(facts);
+            }
+            return;
+        }
+        // No record at all: the file never read as this door, so the only address a rebuild can
+        // be justified by is one the FILE names - a built-in's address is no edit's doing. Say
+        // what the file says and let the next edit be compared against it.
+        if seen.is_none() && !facts.from_file {
+            *self.door_built.lock().unwrap_or_else(|e| e.into_inner()) = Some(facts);
             return;
         }
         let address_moved = from != facts.authority;

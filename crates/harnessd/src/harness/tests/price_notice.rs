@@ -38,6 +38,9 @@ fn on_deepseek(
         api_key: Some("k".into()),
         thinking: false,
     });
+    // The fixture's own file: with none named this session would follow the operator's, whose
+    // path another test's `HOME` moves under it (#8055).
+    cfg.providers_file = Some(fixture_providers(dir));
     let (clock, handle) = crate::config::LimitClock::fixed(at);
     cfg.limit_clock = clock;
     let parts = Parts::load(&cfg).expect("the byte vocabulary needs no file");

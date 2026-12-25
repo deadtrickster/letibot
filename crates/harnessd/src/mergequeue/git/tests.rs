@@ -1035,21 +1035,14 @@ fn folder(name: &str, repos: &[&str]) -> PathBuf {
 /// does, and the `[project] repository = false` key turns that off.
 #[test]
 fn home_adopts_no_child_repository() {
-    let _g = letibot_testenv::EnvGuard::lock();
     let one = folder("home-one", &[".emacs.d"]);
     let many = folder("home-many", &[".emacs.d", "dots"]);
-    let was = std::env::var_os("HOME");
     for home in [&one, &many] {
-        // SAFETY: serialised by the env guard above; restored below.
-        unsafe { std::env::set_var("HOME", home) };
-        assert_eq!(repo_of_workspace(home), None);
-        assert!(repos_of_workspace(home).is_empty());
-    }
-    unsafe {
-        match was {
-            Some(h) => std::env::set_var("HOME", h),
-            None => std::env::remove_var("HOME"),
-        }
+        // The home is NAMED to the reader, not written to the process: `HOME` belongs to every
+        // test in this binary, and a session another test opened resolves `providers.toml`
+        // through it and follows whatever it finds there (#8055).
+        assert_eq!(repo_of_workspace_in(home, Some(home)), None);
+        assert!(repos_of_workspace_in(home, Some(home)).is_empty());
     }
     let other = folder("other-one", &["proj"]);
     // The adopted child is answered in its canonical form, as a checkout is named everywhere else;

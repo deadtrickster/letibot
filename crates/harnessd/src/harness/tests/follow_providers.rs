@@ -295,3 +295,130 @@ fn the_read_says_whether_the_file_is_what_names_the_door() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A session on the door `file` names, holding the client `Harness::open` built from it.
+fn on_the_file(dir: &std::path::Path, file: &std::path::Path) -> Harness {
+    let mut cfg = Config::for_this_box(dir);
+    cfg.session_id = "s-follow-door".into();
+    at_always_ask(&mut cfg);
+    cfg.vocab_gguf = None;
+    cfg.store = Some(dir.join("sessions.db"));
+    cfg.providers_file = Some(file.to_path_buf());
+    cfg.provider = Some(crate::config::ProviderConfig {
+        name: "deepseek".into(),
+        model: None,
+        api_key: Some("k".into()),
+        thinking: false,
+    });
+    let parts = Parts::load(&cfg).expect("the byte vocabulary needs no file");
+    Harness::open(&parts, cfg, Hub::new("s-follow-door")).expect("the session opens")
+}
+
+/// A door a caller installed by hand, not one this session built from a file. Every lib test that
+/// scripts its answers holds one of these, and its `authority` says plainly that it is not the
+/// file's address.
+struct NotTheFiles;
+
+impl letibot_backend::MessagesBackend for NotTheFiles {
+    fn caps(&self) -> letibot_backend::BackendCaps {
+        letibot_backend::BackendCaps::METERED_API
+    }
+    fn name(&self) -> &str {
+        "deepseek"
+    }
+    fn model(&self) -> &str {
+        "not-called"
+    }
+    fn authority(&self) -> String {
+        "a fake provider".into()
+    }
+    fn complete(
+        &self,
+        _req: &letibot_backend::TurnRequest<'_>,
+        _on_delta: &mut dyn FnMut(&letibot_backend::Delta) -> letibot_backend::StreamFlow,
+    ) -> Result<letibot_backend::Completion, letibot_backend::BackendError> {
+        unreachable!("the round ran on the door the test installed, which is its point")
+    }
+}
+
+/// The door moved, and the client that moves with it is the one the file built. That is R712, and
+/// it has to stay true for the guard below to mean anything.
+#[test]
+fn the_client_the_file_built_follows_the_address_the_file_moves_to() {
+    let dir = letibot_sessionlog::testing::scratch_root()
+        .join(format!("follow-door-moved-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the scratch directory");
+    let file = dir.join("providers.toml");
+    std::fs::write(&file, GOOD).unwrap();
+    let mut h = on_the_file(&dir, &file);
+    assert_eq!(
+        h.provider
+            .as_ref()
+            .expect("the file built a client")
+            .authority(),
+        "127.0.0.1:9",
+        "the premise: the session posts where the file said"
+    );
+
+    std::fs::write(&file, GOOD.replace("127.0.0.1:9", "127.0.0.1:10")).unwrap();
+    touch_later(&file);
+    h.follow_door();
+    assert_eq!(
+        h.provider.as_ref().expect("a client").authority(),
+        "127.0.0.1:10",
+        "the next round goes to the new address"
+    );
+    let said = warnings(&h, "provider_door_moved");
+    assert_eq!(said.len(), 1, "said once: {said:?}");
+    assert!(
+        said[0].contains("127.0.0.1:9 -> 127.0.0.1:10"),
+        "both addresses named: {}",
+        said[0]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// #8055: the follow moves the client the file built, and NO other. A client a caller installed
+/// posts where no file ever said, so the record of what the file built cannot say where it
+/// belongs. Rebuilding it is how a scripted door in a test became a real kimi posting for a 401:
+/// another test wrote `HOME` for the whole process, and this file moved under a running session.
+#[test]
+fn a_client_the_follow_did_not_build_is_left_exactly_where_it_is() {
+    let dir = letibot_sessionlog::testing::scratch_root()
+        .join(format!("follow-door-foreign-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("the scratch directory");
+    let file = dir.join("providers.toml");
+    std::fs::write(&file, GOOD).unwrap();
+    let mut h = on_the_file(&dir, &file);
+    h.provider = Some(Box::new(NotTheFiles));
+
+    std::fs::write(&file, GOOD.replace("127.0.0.1:9", "127.0.0.1:10")).unwrap();
+    touch_later(&file);
+    h.follow_door();
+    assert_eq!(
+        h.provider
+            .as_ref()
+            .expect("the fake is still the client")
+            .authority(),
+        "a fake provider",
+        "the follow replaced a door it never built"
+    );
+    assert!(
+        warnings(&h, "provider_door_moved").is_empty(),
+        "nothing moved for a client the file has no word on: {:?}",
+        warnings(&h, "provider_door_moved")
+    );
+
+    // And the same edit again: the answer does not wear off, because nothing was recorded as the
+    // client's door in the first place.
+    std::fs::write(&file, GOOD.replace("127.0.0.1:9", "127.0.0.1:11")).unwrap();
+    touch_later(&file);
+    h.follow_door();
+    assert_eq!(
+        h.provider.as_ref().expect("still the fake").authority(),
+        "a fake provider"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

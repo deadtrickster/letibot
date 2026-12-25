@@ -40,6 +40,20 @@ fn at_always_ask(cfg: &mut Config) {
     cfg.mode = letibot_tools::mode::Mode::ALWAYS_ASK;
 }
 
+/// The fixture's own `providers.toml`: an empty file in its scratch directory, named on the
+/// config. A session with no file named resolves the OPERATOR's through `$HOME`, and a test that
+/// owns a box of its own writes `HOME` for the whole process - which moves that path under a
+/// session opened elsewhere, and its door follow then reads a file this fixture never wrote
+/// (#8055).
+fn fixture_providers(dir: &std::path::Path) -> std::path::PathBuf {
+    std::fs::create_dir_all(dir).expect("the fixture's directory");
+    let file = dir.join("providers.toml");
+    if !file.exists() {
+        std::fs::write(&file, "").expect("the fixture's own providers.toml");
+    }
+    file
+}
+
 /// A test's own box: its own HOME, XDG dirs, providers file and notes root, with the environment
 /// held under the one lock so a parallel test cannot move them. Every path the daemon resolves
 /// through `$HOME`, the XDG dirs or a live daemon's doors (providers, leticode, modes, roles, the
