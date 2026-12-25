@@ -5103,7 +5103,21 @@ impl SshBackend {
         // close of the same session (two doors, one `settle`) reports what the first did.
         forget_placement(&self.ssh);
         said.retain(|s| !s.is_empty());
-        said.join("; ")
+        let said = said.join("; ");
+        self.record_settle(&said);
+        said
+    }
+
+    /// Leave what this close did where a stop that waits on the same session reads it: the branch
+    /// home or not, and the settle's own sentence with the pids its sweep read at its own end.
+    fn record_settle(&self, said: &str) {
+        let rec = SettleRecord {
+            session: self.owner.clone(),
+            host: self.host.clone(),
+            branch_home: self.brought_home().unwrap_or(false),
+            said: said.to_string(),
+        };
+        let _ = write_settle_record(&self.local_repo, &rec);
     }
 
     /// The session's end when there is NOTHING to bring home: a child stopped before its first turn
@@ -5168,7 +5182,9 @@ impl SshBackend {
             self.host
         ));
         said.retain(|s| !s.is_empty());
-        said.join("; ")
+        let said = said.join("; ");
+        self.record_settle(&said);
+        said
     }
 
     /// The guest's commits, taken onto the host's checkout. `firecode down` leaves the guest's tree
@@ -5821,6 +5837,114 @@ pub fn back_branch_for(host: &str, session: &str) -> String {
 pub fn branch_home(repo: &Path, host: &str, session: &str) -> bool {
     let branch = format!("refs/heads/{}", back_branch_for(host, session));
     git(repo, &["rev-parse", "--verify", "--quiet", &branch]).is_ok()
+}
+
+/// How long a stop waits for the daemon's settle of a placement before fetching the branch itself.
+/// The settle is the daemon's own close and its ssh steps carry the session's mark on the host; a
+/// stop that swept while they still ran read the daemon's own processes as the work still running.
+pub const SETTLE_PATIENCE: Duration = Duration::from_secs(60);
+
+/// What one close of a placement did, where a stop that waits on the same session reads it: the
+/// branch is home or it is not, and the sentence is the settle's own - what it freed on the host,
+/// and any process of the session that still ran when it swept, read at the settle's own end.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SettleRecord {
+    pub session: String,
+    pub host: String,
+    /// The branch `remote/<host>/<short>` is in the local repository after the settle.
+    pub branch_home: bool,
+    pub said: String,
+}
+
+/// Where a settle leaves what it did: one file per session under the local repository's own git dir,
+/// so the daemon that settles and the stop that waits on it name the same file without a store.
+/// `None` for a folder that is not in a repository - a start's fallback is the collect it always ran.
+pub fn settle_record_path(repo: &Path, session: &str) -> Option<PathBuf> {
+    let common = git(
+        repo,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )
+    .ok()?;
+    let common = common.trim();
+    if common.is_empty() {
+        return None;
+    }
+    Some(
+        PathBuf::from(common)
+            .join("letibot-settle")
+            .join(format!("{}.json", short_branch_id(session))),
+    )
+}
+
+/// Leave what a settle did for the stop waiting on the same session. Written aside and renamed, so a
+/// poller never reads half a record; a failure is `false` and never fails the close it describes.
+pub fn write_settle_record(repo: &Path, rec: &SettleRecord) -> bool {
+    let Some(path) = settle_record_path(repo, &rec.session) else {
+        return false;
+    };
+    if let Some(dir) = path.parent()
+        && std::fs::create_dir_all(dir).is_err()
+    {
+        return false;
+    }
+    let Ok(text) = serde_json::to_string(rec) else {
+        return false;
+    };
+    let mut tmp = path.clone();
+    tmp.set_extension(format!(
+        "json.{}.{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, &path).is_ok()
+}
+
+/// What the daemon's settle left for this session, when it is this session's and this host's: `None`
+/// while it has not finished, and for a placement nothing settled.
+pub fn settle_record(repo: &Path, session: &str, host: &str) -> Option<SettleRecord> {
+    let path = settle_record_path(repo, session)?;
+    settle_record_at(&path, session, host)
+}
+
+fn settle_record_at(path: &Path, session: &str, host: &str) -> Option<SettleRecord> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let rec: SettleRecord = serde_json::from_str(&text).ok()?;
+    (rec.session == session && rec.host == host).then_some(rec)
+}
+
+/// Drop the record an earlier close left: a stop forgets it before it closes the session, so the
+/// one it reads is that close's own settle and never the one before it.
+pub fn forget_settle_record(repo: &Path, session: &str) {
+    if let Some(path) = settle_record_path(repo, session) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Wait, bounded, for the daemon's settle of this placement to finish: the record it leaves is the
+/// one proof that the close's ssh steps on the host have ended, which is what makes a sweep safe.
+pub fn wait_for_settle(
+    repo: &Path,
+    session: &str,
+    host: &str,
+    within: Duration,
+) -> Option<SettleRecord> {
+    // Asked once: a folder that is no repository has no record to wait for, and a loop that polled
+    // it would spend the whole bound on an answer already known.
+    let path = settle_record_path(repo, session)?;
+    let began = Instant::now();
+    loop {
+        if let Some(rec) = settle_record_at(&path, session, host) {
+            return Some(rec);
+        }
+        let left = within.saturating_sub(began.elapsed());
+        if left.is_zero() {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(100).min(left));
+    }
 }
 
 /// What a collect needs, and nothing a daemon holds: the host, the local repository the branch comes
