@@ -4018,6 +4018,36 @@ impl HarnessTaskRunner {
         })
     }
 
+    /// The Claude Code choice this spawn names, checked against the seat the child would get:
+    /// `None` when the word is no `claude[/model]`. The provider resolver reads `claude` as the
+    /// metered API, so this is asked first, at the check and at the spawn alike.
+    fn claude_child(
+        &self,
+        spec: &letibot_tools::builtins::task::TaskSpec,
+        profile: &letibot_tools::profiles::Profile,
+    ) -> Option<Result<crate::claude_engine::Choice, String>> {
+        use letibot_tools::builtins::task::Placement;
+        let want = self.the_word_this_spawn_names(spec, profile)?;
+        let choice = crate::claude_engine::Choice::parse(want.trim())?;
+        let downgrade = match &profile.access {
+            Some(access) => self.base.downgrade.and(&spec.downgrade).and(access),
+            None => self.base.downgrade.and(&spec.downgrade),
+        };
+        let point = self.point();
+        let seat = crate::claude_engine::Seat {
+            depth: self.base.depth + 1,
+            narrowed: !downgrade.deny.is_empty() || spec.perimeter.is_some(),
+            here: matches!(spec.placement, Placement::Host)
+                && matches!(self.base.placement, Placement::Host)
+                && self.base.vm_attach.is_none(),
+            point: point.name,
+        };
+        Some(match crate::claude_engine::seat_refusal(seat) {
+            Some(why) => Err(format!("nothing was spawned on `{}`: {why}", choice.name())),
+            None => Ok(choice),
+        })
+    }
+
     /// R511: the model word this spawn names, RESOLVED and checked before the child exists.
     ///
     /// A word no door answers is refused HERE and not on the child's thread: three spawns were spent
@@ -4032,6 +4062,9 @@ impl HarnessTaskRunner {
         spec: &letibot_tools::builtins::task::TaskSpec,
         profile: &letibot_tools::profiles::Profile,
     ) -> Result<Option<(String, String)>, String> {
+        if let Some(claude) = self.claude_child(spec, profile) {
+            return claude.map(|_| None);
+        }
         let Some(want) = self.the_word_this_spawn_names(spec, profile) else {
             // Nobody named one: the child inherits the model its parent is answering on, and a door
             // this session is already using is one the turn's own check covers.
@@ -5686,21 +5719,48 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         // files here would be two doors: the parent's refusal would name a door the child cannot
         // see, or take a name the child's own `/models` would have refused. A refusal here is
         // `/models`'s refusal, fix line included.
-        let (target, notes) = match crate::slash::models_request(
-            &provider,
-            want.as_deref(),
-            key.as_deref(),
-            false,
-            self.base.providers_file.as_deref(),
-        ) {
-            Ok(crate::slash::ModelsRequest::Conversation(choice, notes)) => {
-                (choice.target(), notes)
+        // Claude Code first, since the resolver reads `claude` as the metered API. The child's own
+        // `/models` checks the seat it has; this checks what the parent can see of it.
+        let claude = match want.as_deref() {
+            Some(m) => crate::claude_engine::Choice::parse(&format!("{provider}/{m}")),
+            None => crate::claude_engine::Choice::parse(&provider),
+        };
+        if let Some(choice) = &claude {
+            let point = self.point();
+            let seat = crate::claude_engine::Seat {
+                depth: self.base.depth + 1,
+                narrowed: false,
+                here: matches!(
+                    self.base.placement,
+                    letibot_tools::builtins::task::Placement::Host
+                ) && self.base.vm_attach.is_none(),
+                point: point.name,
+            };
+            if let Some(why) = crate::claude_engine::seat_refusal(seat) {
+                return Err(format!(
+                    "`{handle}` was not moved to `{}`: {why}. Nothing was queued.",
+                    choice.name()
+                ));
             }
-            Ok(crate::slash::ModelsRequest::Subagents { .. }) => unreachable!(
-                "`models_request` answers the subagents scope only when it is asked for, and the \
-                 arm above refuses that word before this call"
-            ),
-            Err(why) => return Err(why.join("\n")),
+        }
+        let (target, notes) = match &claude {
+            Some(choice) => (choice.name(), Vec::new()),
+            None => match crate::slash::models_request(
+                &provider,
+                want.as_deref(),
+                key.as_deref(),
+                false,
+                self.base.providers_file.as_deref(),
+            ) {
+                Ok(crate::slash::ModelsRequest::Conversation(choice, notes)) => {
+                    (choice.target(), notes)
+                }
+                Ok(crate::slash::ModelsRequest::Subagents { .. }) => unreachable!(
+                    "`models_request` answers the subagents scope only when it is asked for, and \
+                     the arm above refuses that word before this call"
+                ),
+                Err(why) => return Err(why.join("\n")),
+            },
         };
         // The moment the parent named rides into the line AS ITS WORD, the turn's end included. A
         // bare line is not a quieter way of saying the same thing: a line with no moment is what a
@@ -6829,7 +6889,12 @@ impl HarnessTaskRunner {
             Some(access) => self.base.downgrade.and(&spec.downgrade).and(access),
             None => self.base.downgrade.and(&spec.downgrade),
         };
-        let (placement, vm_copy) = self.child_placement(spec)?;
+        // A Claude Code child runs its tools on this box, so no default VM is chosen for it.
+        let claude = self.claude_child(spec, &profile).transpose()?;
+        let (placement, vm_copy) = match claude {
+            Some(_) => (Placement::Host, None),
+            None => self.child_placement(spec)?,
+        };
         // A subagent is a real session: its id was minted by `start` and is unique because `mint_sub_id` made
         // it so, with a nanosecond so a restart cannot collide with a persisted child and an ordinal so two
         // children of one nanosecond do not share a handle. The title is the subtask's first line.
@@ -6864,9 +6929,16 @@ impl HarnessTaskRunner {
         // answered by the pair.
         let providers_file = self.base.providers_file.as_deref();
         let parents = self.the_parents_model();
-        let chosen = match &named {
-            Some(want) => subagent_model_in(providers_file, want, local_window),
-            None => inherited_spawn_model_in(providers_file, &parents, local_window),
+        let chosen = match (&claude, &named) {
+            // Claude Code reports its own window on the first turn.
+            (Some(c), _) => Ok(SubagentModel {
+                label: c.name(),
+                provider: None,
+                window: None,
+                local: None,
+            }),
+            (None, Some(want)) => subagent_model_in(providers_file, want, local_window),
+            (None, None) => inherited_spawn_model_in(providers_file, &parents, local_window),
         };
         let (sub_model, sub_provider, sub_window, sub_local) = match chosen {
             Ok(m) => (m.label, m.provider, Some(m.window), m.local),
@@ -6910,16 +6982,18 @@ impl HarnessTaskRunner {
             }
             _ => sub_window,
         };
-        if let Some(why) = child_window_refusal(
-            want,
-            sub_window,
-            nearest_named(
+        if claude.is_none()
+            && let Some(why) = child_window_refusal(
                 want,
-                self.base.providers_file.as_deref(),
-                &letibot_provider::catalogue::Catalogue::load(),
+                sub_window,
+                nearest_named(
+                    want,
+                    self.base.providers_file.as_deref(),
+                    &letibot_provider::catalogue::Catalogue::load(),
+                )
+                .as_deref(),
             )
-            .as_deref(),
-        ) {
+        {
             return Err(why);
         }
         let task = prompt.to_string();
@@ -7051,6 +7125,13 @@ impl HarnessTaskRunner {
             Some(shape) => downgrade.and(&shape.downgrade),
             None => downgrade,
         };
+        if claude.is_some() && !downgrade.deny.is_empty() {
+            return Err(fail(
+                "not on Claude Code: this child's brief narrows its access, and Claude Code runs \
+                 every tool it has"
+                    .into(),
+            ));
+        }
 
         let point = self.point();
         // A reviewer's point is the session that put its branch up, when that one is open here at
@@ -7126,6 +7207,10 @@ impl HarnessTaskRunner {
         // an operator edits under a running daemon is the one the next child samples on. They touch
         // `sampling` and not the window, which belongs to the box answering.
         apply_spawn_parameters(&mut sub_cfg, &self.spawn_leticode_now(), seat.as_str());
+        if let Some(choice) = &claude {
+            sub_cfg.engine = crate::claude_engine::Engine::Claude;
+            sub_cfg.claude = choice.clone();
+        }
         // A review has a deadline, so a reviewer cannot wait out a usage limit: the gatekeeper
         // seat a reviewer is spawned as follows the fallback, never waiting while it is free.
         if role == "gatekeeper" {

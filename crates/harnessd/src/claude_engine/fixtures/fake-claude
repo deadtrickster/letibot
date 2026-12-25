@@ -1,0 +1,23 @@
+#!/bin/sh
+# A stand-in `claude -p` for tests: logs its argv and every stdin line beside itself, and answers
+# each line with one stream-json turn whose text is FAKE-CLAUDE-ANSWER. Never the real Claude Code.
+dir=$(dirname "$0")
+printf '%s\n' "$*" >>"$dir/argv"
+sid=00000000-0000-0000-0000-000000000000
+while [ $# -gt 0 ]; do
+	case $1 in
+	--session-id | --resume)
+		sid=$2
+		shift
+		;;
+	esac
+	shift
+done
+n=0
+while IFS= read -r line; do
+	n=$((n + 1))
+	printf '%s\n' "$line" >>"$dir/stdin"
+	printf '{"type":"system","subtype":"init","session_id":"%s","model":"claude-fake","permissionMode":"auto","cwd":"%s"}\n' "$sid" "$PWD"
+	printf '{"type":"assistant","message":{"model":"claude-fake","id":"msg_fake%s","type":"message","role":"assistant","content":[{"type":"text","text":"FAKE-CLAUDE-ANSWER"}],"usage":{"input_tokens":3,"output_tokens":2}},"parent_tool_use_id":null,"session_id":"%s","uuid":"6b16bd96-0bac-44cc-b3da-00000000a%03d"}\n' "$n" "$sid" "$n"
+	printf '{"type":"result","subtype":"success","is_error":false,"result":"FAKE-CLAUDE-ANSWER","session_id":"%s","total_cost_usd":0.0125,"usage":{"input_tokens":3,"output_tokens":2},"modelUsage":{"claude-fake":{"contextWindow":200000,"costUSD":0.0125}},"uuid":"6b16bd96-0bac-44cc-b3da-00000000b%03d"}\n' "$sid" "$n"
+done

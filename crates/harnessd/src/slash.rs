@@ -1559,6 +1559,10 @@ pub fn resolved_model_name(spec: &str, file: Option<&std::path::Path>) -> Result
         Some((head, _)) => (head.trim_end(), Some(spec.to_string())),
         None => (spec.trim(), None),
     };
+    // Claude Code is an engine `/models` moves to, not the metered door `claude` names here.
+    if let Some(choice) = crate::claude_engine::Choice::parse(word) {
+        return Ok(choice.name());
+    }
     let cat = letibot_provider::catalogue::Catalogue::load();
     let name = match resolve_named(word, file, &cat) {
         Named::Door { name, model, .. } => format!("{name}/{model}"),
@@ -2112,6 +2116,11 @@ mod tests {
             "the key travels to the door that stores it"
         );
         // A word nothing answers to is refused HERE, and the sentence is the daemon's own.
+        // Claude Code is an engine, never the metered `anthropic` door `claude` aliases.
+        assert_eq!(
+            resolved_model_name("claude/opus", Some(&f)).as_deref(),
+            Ok("claude/opus")
+        );
         let why = resolved_model_name("nonesuch", Some(&f)).unwrap_err();
         assert!(
             why.contains("`nonesuch` is not a provider this box knows")

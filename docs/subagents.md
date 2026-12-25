@@ -60,6 +60,21 @@ the repository is not wanted.
 A VM placement refuses `worktree`: a VM works on a copy of one tree, so a worktree arranged here would
 be a tree nothing runs in.
 
+### A child on Claude Code
+
+`model: "claude[/MODEL]"` on `task` (or `/models claude --subagents`, a role's `model:`, the tree's
+`[subagents] model`) starts the child on the Claude Code engine: one `claude -p` of its own, in its
+own permission mode (`auto` by default), with the deny rules and the rm guard every Claude Code
+session gets. The child is a letibot session under its parent like any other, its answer comes back
+through `task_result`, and its turns report Claude Code's own cost. `task_model` and `/models claude`
+at a child move it the same way.
+
+Claude Code runs its own tools on this box, with the network and the operator's login, so the spawn
+is refused unless the child would be a root's child, at no narrowed `access` (its own, its role's or
+its brief's), with its tools on this box (no `where: firecode` or `host:NAME`, and a parent that is
+not in a VM), under a parent at `automode` or `allow-all`. A tight seat - any child - never starts
+one. An unplaced Claude Code child is not given the seat default's VM.
+
 ### A role is a profile, in a file
 
 `role` names a **profile**: a markdown file whose frontmatter is the policy and whose body is the

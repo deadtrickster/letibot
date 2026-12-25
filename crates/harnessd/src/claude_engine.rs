@@ -103,18 +103,62 @@ impl Choice {
     }
 }
 
-/// Whether this box can run the engine: a `claude` on `PATH`. Read once per process.
+/// Whether this box can run the engine: a `claude` on `PATH`. Read at each ask, so the answer is
+/// the `PATH` the process would be started with.
 pub fn available() -> bool {
-    static ON_PATH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON_PATH.get_or_init(|| {
-        std::env::var_os("PATH").is_some_and(|p| {
-            std::env::split_paths(&p).any(|d| {
-                use std::os::unix::fs::PermissionsExt;
-                std::fs::metadata(d.join("claude"))
-                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-            })
+    std::env::var_os("PATH").is_some_and(|p| {
+        std::env::split_paths(&p).any(|d| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::metadata(d.join("claude"))
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         })
     })
+}
+
+/// The points a Claude Code child may be held at: the ones where a model or nobody answers, since
+/// Claude Code answers its own calls in its auto mode.
+const CHILD_POINTS: &[&str] = &["automode", "automode-edits", "allow-all"];
+
+/// What a session on this engine would be seated as, for [`seat_refusal`].
+#[derive(Debug, Clone, Copy)]
+pub struct Seat<'a> {
+    /// 0 for a root, 1 for a root's child.
+    pub depth: u32,
+    /// Its access was narrowed (`access`, a role's, or an inherited downgrade).
+    pub narrowed: bool,
+    /// Its tools run on this box, outside any VM.
+    pub here: bool,
+    /// The approval point it is held at.
+    pub point: &'a str,
+}
+
+/// Why a session cannot run on Claude Code, or `None`. Claude Code runs its own tools on this box
+/// with the network and the operator's login, so a seat that has neither must not reach it: a
+/// child of a child, a narrowed one, one in a VM or elsewhere, a child held where a person answers.
+pub fn seat_refusal(seat: Seat<'_>) -> Option<String> {
+    let why = if seat.depth > 1 {
+        "its parent is itself a subagent, a tight seat with no network and no secrets, and Claude \
+         Code would run with both"
+            .to_string()
+    } else if seat.narrowed {
+        "its access is narrowed, and Claude Code runs every tool it has".to_string()
+    } else if !seat.here {
+        "its tools are placed in a VM or on another machine, and Claude Code runs its tools on \
+         this box"
+            .to_string()
+    } else if seat.depth == 1 && !CHILD_POINTS.contains(&seat.point.split(' ').next().unwrap_or(""))
+    {
+        format!(
+            "it is held at `{}`, where a person answers, and Claude Code answers its own calls in \
+             auto mode; a Claude Code child needs a parent at automode or allow-all",
+            seat.point
+        )
+    } else if !available() {
+        "this box has no `claude` on PATH".to_string()
+    } else {
+        return None;
+    };
+    Some(format!("not on Claude Code: {why}"))
 }
 
 /// What one stream-json line means for the session.

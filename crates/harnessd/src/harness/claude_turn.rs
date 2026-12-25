@@ -132,10 +132,8 @@ impl Harness {
         choice: crate::claude_engine::Choice,
         mut lines: Vec<String>,
     ) -> crate::slash::SlashReply {
-        if !crate::claude_engine::available() {
-            lines.push(
-                "this box has no `claude` on PATH, so turns cannot run on Claude Code here".into(),
-            );
+        if let Some(why) = crate::claude_engine::seat_refusal(self.claude_seat()) {
+            lines.push(format!("{why}; this session stays where it is"));
             return crate::slash::SlashReply { lines, ok: false };
         }
         release(&self.cfg.session_id);
@@ -157,6 +155,19 @@ impl Harness {
             self.cfg.claude_mode
         ));
         crate::slash::SlashReply { lines, ok: true }
+    }
+
+    /// This session as the engine's refusal reads it.
+    pub(crate) fn claude_seat(&self) -> crate::claude_engine::Seat<'_> {
+        crate::claude_engine::Seat {
+            depth: self.cfg.depth,
+            narrowed: !self.cfg.downgrade.deny.is_empty(),
+            here: matches!(
+                self.cfg.placement,
+                letibot_tools::builtins::task::Placement::Host
+            ) && self.cfg.vm_attach.is_none(),
+            point: self.cfg.mode.name,
+        }
     }
 
     /// A turn opened by somebody's words.
