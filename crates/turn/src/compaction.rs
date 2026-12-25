@@ -2788,6 +2788,7 @@ pub fn fold_rolling(
     }
     let seams = fold_seams(items);
     let cap = rolling_output_tokens();
+    let bytes_a_unit = bytes_a_ledger_unit(engine.vocab().is_bytes());
     let mut carried = String::new();
     let mut at = 0usize;
     // Passes that answered, and the asks spent on the one in hand - refusals and retries alike.
@@ -2797,8 +2798,17 @@ pub fn fold_rolling(
             return Err(RollingFailure::Other(TurnFailure::Cancelled));
         }
         let carried_ledger = carried_ledger(engine, &carried);
-        let planned =
-            |door: &RollingDoor| a_pass(door, &seams, per_item, at, carried_ledger, ceiling);
+        let planned = |door: &RollingDoor| {
+            a_pass(
+                door,
+                &seams,
+                per_item,
+                at,
+                carried_ledger,
+                ceiling,
+                bytes_a_unit,
+            )
+        };
         let ask = planned(&door)?;
         let PassAsk {
             pass,
@@ -2921,8 +2931,8 @@ struct PassAsk {
 }
 
 /// The pass from `at` as the door stands: the room it leaves and the groups that fit it, and for
-/// one exchange larger than the room a ceiling of a share of the room each - this pass's own, so a
-/// group of ten parallel reads cannot make a prompt the door is known to refuse.
+/// one exchange larger than the room a ceiling of a share of the room each ([`pass_ceiling`]).
+#[allow(clippy::too_many_arguments)] // the door's numbers, the history and the clip's unit are each its own fact
 fn a_pass(
     door: &RollingDoor,
     seams: &[usize],
@@ -2930,6 +2940,7 @@ fn a_pass(
     at: usize,
     carried_ledger: u64,
     ceiling: usize,
+    bytes_a_unit: u64,
 ) -> Result<PassAsk, RollingFailure> {
     let Some(room) = door.slice_room(carried_ledger) else {
         return Err(RollingFailure::NoRoom {
@@ -2941,20 +2952,49 @@ fn a_pass(
     let (pass, next) = plan_from(seams, per_item, at, room);
     let single = next == at + 1;
     let slice: u64 = per_item[pass.from..pass.to].iter().sum();
-    let ceiling = if single && slice > room {
-        (room / (pass.to - pass.from) as u64)
-            .max(crate::evict::BODY_FLOOR as u64)
-            .min(usize::MAX as u64) as usize
-    } else {
-        ceiling
-    };
     Ok(PassAsk {
         pass,
         next,
         single,
         ledger: door.prefix_tokens + carried_ledger + slice,
-        ceiling,
+        ceiling: pass_ceiling(
+            single,
+            slice,
+            room,
+            pass.to - pass.from,
+            ceiling,
+            bytes_a_unit,
+        ),
     })
+}
+
+/// The most bytes one item of a pass may carry: the fold's own `ceiling`, unless the pass is one
+/// exchange larger than its `room` - then a share of the room each, so a group of ten parallel reads
+/// cannot make a prompt the door is known to refuse. The room is in ledger units and the ceiling in
+/// bytes ([`bytes_a_ledger_unit`]), and never under a body's floor.
+fn pass_ceiling(
+    single: bool,
+    slice: u64,
+    room: u64,
+    items: usize,
+    ceiling: usize,
+    bytes_a_unit: u64,
+) -> usize {
+    if single && slice > room {
+        ((room / items as u64)
+            .saturating_mul(bytes_a_unit.max(1))
+            .max(crate::evict::BODY_FLOOR as u64))
+        .min(usize::MAX as u64) as usize
+    } else {
+        ceiling
+    }
+}
+
+/// How many bytes one ledger unit of a body is, where a ceiling is compared against a payload's
+/// bytes: one on a byte vocabulary, else the rule of thumb - a real tokenizer's token is about four
+/// characters, and a ceiling read as tokens stands four times the bodies as stubs.
+pub fn bytes_a_ledger_unit(ledger_is_bytes: bool) -> u64 {
+    if ledger_is_bytes { 1 } else { CHARS_PER_TOKEN }
 }
 
 /// Whether `again` is a smaller request than `was`: a shorter slice, or the same slice with more of
@@ -4164,6 +4204,27 @@ mod fold_room {
         let (alone, next) = plan_from(&seams, &per_item, 0, 150);
         assert_eq!(alone, FoldPass { from: 0, to: 2 });
         assert_eq!(next, 1);
+    }
+
+    /// A pass's room is in ledger units and its ceiling in bytes, and `evict::clip_oversized`
+    /// compares a body's bytes: one byte a unit on the byte vocabulary, the rule of thumb on a real
+    /// tokenizer's. A room read as bytes on the latter stands four times the bodies as stubs.
+    #[test]
+    fn a_pass_ceiling_is_its_room_in_bytes_whatever_the_ledger_counts() {
+        assert_eq!(bytes_a_ledger_unit(true), 1);
+        assert_eq!(bytes_a_ledger_unit(false), CHARS_PER_TOKEN);
+        // Two items over a room of 8,000 ledger units: 4,000 each on the byte vocabulary, 16,000
+        // bytes each on a tokenizer that counts four characters a token.
+        assert_eq!(pass_ceiling(true, 10_000, 8_000, 2, usize::MAX, 1), 4_000);
+        assert_eq!(pass_ceiling(true, 10_000, 8_000, 2, usize::MAX, 4), 16_000);
+        // Under the fold's own ceiling the pass clips nothing, and a room of nothing still leaves a
+        // body its floor.
+        assert_eq!(pass_ceiling(false, 10_000, 8_000, 2, 250_000, 4), 250_000);
+        assert_eq!(pass_ceiling(true, 10_000, 8_000, 2, 250_000, 4), 16_000);
+        assert_eq!(
+            pass_ceiling(true, 10_000, 100, 2, usize::MAX, 1),
+            crate::evict::BODY_FLOOR
+        );
     }
 }
 

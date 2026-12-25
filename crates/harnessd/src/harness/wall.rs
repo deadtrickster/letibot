@@ -653,6 +653,13 @@ impl Harness {
         }
     }
 
+    /// The shortest record worth writing, in ledger units: [`letibot_turn::MIN_SUMMARY_TOKENS`] are
+    /// the model's tokens, and the ledger pays the pair for them - four times as many on a byte
+    /// ledger. Judged in the model's tokens alone, a base over the wall read as under it.
+    pub(crate) fn shortest_record(&self) -> u64 {
+        self.fold_ledger_for_door(letibot_turn::MIN_SUMMARY_TOKENS)
+    }
+
     /// The turn after a re-seat: the model is told it happened and answers. The same seam as
     /// `continue_after_wall` and the nag: a user item in the harness's voice, never readable as the operator's.
     /// A re-seat is a worker command, so it never runs inside a turn, and this is the next boundary.
@@ -2826,7 +2833,7 @@ impl Harness {
                 let facts_tokens = facts_tokens(self.engine.vocab(), &self.harness_facts());
                 let map = map_tokens(self.engine.vocab(), &self.recall_map);
                 let beside = prefix_tokens
-                    .saturating_add(letibot_turn::MIN_SUMMARY_TOKENS)
+                    .saturating_add(self.shortest_record())
                     .saturating_add(map)
                     .saturating_add(facts_tokens);
                 let mut kept_tail = KeptTail {
@@ -2847,7 +2854,7 @@ impl Harness {
                         no_tail = Some("window_too_small");
                     }
                     let floor = prefix_tokens
-                        .saturating_add(letibot_turn::MIN_SUMMARY_TOKENS)
+                        .saturating_add(self.shortest_record())
                         .saturating_add(map_tokens(self.engine.vocab(), &self.recall_map))
                         .saturating_add(facts_tokens)
                         .saturating_add(kept_tail.sizes.iter().sum::<u64>());

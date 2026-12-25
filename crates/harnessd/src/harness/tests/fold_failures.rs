@@ -716,6 +716,41 @@ fn a_cold_wake_fold_is_metered_on_the_sent_prompt_on_both_sides() {
     );
 }
 
+/// The shortest record worth writing is the model's tokens, and the ledger pays the measured pair
+/// for them: on a byte ledger against a door counting four bytes a token, 2,000 tokens are about
+/// 8,000 ledger units. Held back in the model's tokens alone, the base a fold aimed at sat up to
+/// 6,000 under the wall it was judged against.
+#[test]
+fn the_shortest_record_is_held_back_at_its_ledger_cost() {
+    let door = Door::start();
+    let bx = OwnBox::new("fold-failures-shortest", &providers(&door));
+    let h = switched(&bx, &door, "s-fold-failures-shortest", 6, 262_144, 1_000);
+    let (ledger, provider) = h
+        .cfg
+        .scale()
+        .expect("the wide door measured its count of this ledger");
+    assert_eq!(
+        h.shortest_record(),
+        letibot_turn::MIN_SUMMARY_TOKENS * ledger / provider,
+        "the record's tokens through the pair the session measured"
+    );
+    assert!(
+        h.shortest_record() > letibot_turn::MIN_SUMMARY_TOKENS * 3,
+        "four ledger bytes to the door's token: {}",
+        h.shortest_record()
+    );
+    // A door counting the ledger one for one pays the record its own tokens, and no more.
+    door.switch_to(50_000_000, 4_000);
+    let mut one = opened(&bx, "s-fold-failures-shortest-1", 2_000_000);
+    history(&mut one, 2);
+    let shortest = one.shortest_record();
+    assert!(
+        (letibot_turn::MIN_SUMMARY_TOKENS..letibot_turn::MIN_SUMMARY_TOKENS * 3 / 2)
+            .contains(&shortest),
+        "a one-for-one door: {shortest}"
+    );
+}
+
 /// The in-place gate holds back the request the in-place turn is SENT - the cap of the record's own
 /// budget plus the ask - and not the largest record any window buys. On a door counting one token a
 /// byte, a conversation the window's arithmetic admits in place (`resident + 8192 + thinking`) sits
