@@ -128,6 +128,39 @@ def items2(rng):
     return out
 
 
+MONTHS = {"en": ["January", "February", "March", "April", "May", "June", "July", "August", "September",
+                  "October", "November", "December"],
+          "de": ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
+                 "November", "Dezember"],
+          "ru": ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября",
+                 "октября", "ноября", "декабря"]}
+
+
+def items3(rng):
+    """Weekday of and days until a plain date within the next year, from the request's now line."""
+    out = []
+
+    def add(lang, text, ans, cat):
+        out.append({"lang": lang, "text": text, "need": [], "query_any": [], "answer_any": ans, "cat": cat,
+                    "src": "tmpl"})
+
+    for _ in range(14):
+        d = NOW.date() + dt.timedelta(days=rng.randint(9, 330))
+        w, days = d.weekday(), (d - NOW.date()).days
+        en, de, ru = f"{MONTHS['en'][d.month - 1]} {d.day}", f"{d.day}. {MONTHS['de'][d.month - 1]}", \
+            f"{d.day} {MONTHS['ru'][d.month - 1]}"
+        add("en", rng.choice([f"the parents' evening is on {en}, which weekday is that?",
+                              f"which day of the week is {en} next year?"]), [WD["en"][w]], "T3-weekday")
+        add("de", rng.choice([f"der Elternabend ist am {de}, welcher Wochentag ist das?",
+                              f"was für ein Wochentag ist der {de}?"]), [WD["de"][w]], "T3-weekday")
+        add("ru", rng.choice([f"родительское собрание {ru}, это какой день недели?",
+                              f"какой день недели будет {ru}?"]), [WD["ru"][w]], "T3-weekday")
+        add("en", f"how many days until {en}?", [str(days), str(days - 1)], "T3-days")
+        add("de", f"wie viele Tage noch bis zum {de}?", [str(days), str(days - 1)], "T3-days")
+        add("ru", f"сколько дней осталось до {ru}?", [str(days), str(days - 1)], "T3-days")
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
@@ -138,7 +171,7 @@ def main():
     rng = random.Random(a.seed)
     seen, n = set(), 0
     with open(a.out, "a") as f:
-        for it in (items if a.set == 1 else items2)(rng):
+        for it in {1: items, 2: items2, 3: items3}[a.set](rng):
             if it["text"] in seen:
                 continue
             seen.add(it["text"])

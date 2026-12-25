@@ -28,6 +28,7 @@ def main():
     ap.add_argument("--set-out", required=True)
     ap.add_argument("--keep-out", required=True)
     ap.add_argument("--n", type=int, default=8)
+    ap.add_argument("--drop-cats", default="T-clock", help="categories with ambiguous labels")
     a = ap.parse_args()
     items, got = {}, collections.defaultdict(dict)
     for d in a.rounds:
@@ -49,8 +50,10 @@ def main():
         hist[s] += 1
         if not 0 < s < a.n:
             continue
-        if it["need"] == ["web_search"] and prep.FAMILY.search(it["text"]):
+        if it["cat"] in a.drop_cats.split(",") or it["need"] == ["web_search"] and prep.FAMILY.search(it["text"]):
             continue
+        if it["cat"] == "S" and not any(ch.isdigit() for v in it["answer_any"] for ch in v):
+            continue  # a named answer has spelling and transliteration variants the label misses
         chosen.append((tid, s, it))
     with open(a.set_out, "w") as f:
         for _, s, it in chosen:

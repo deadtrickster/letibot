@@ -108,21 +108,30 @@ def verify_set(task, reply):
     if exp["tools"]:
         checks["grounded"] = name in exp["tools"]
         arg = norm(json.dumps(args or {}, ensure_ascii=False))
-        if exp.get("query_any"):
+        # Search queries cross languages (a Russian request, a German query), so only a fetch's URL is
+        # held to the key; a search query must just be non-empty.
+        if exp.get("query_any") and name == "web_fetch":
             checks["query"] = any(norm(k) in arg for k in exp["query_any"])
+        elif name in exp["tools"]:
+            checks["query"] = len(norm(json.dumps(list((args or {}).values()), ensure_ascii=False))) > 6
         if not checks["grounded"]:
             why.append(f"called {name}, want {exp['tools']}")
         elif not checks.get("query", True):
             why.append(f"query {arg[:80]} lacks {exp['query_any'][:4]}")
     else:
         checks["direct"] = name is None
-        if name is None:
+        # A translation's answer is a foreign word: its language says nothing about the reply's.
+        foreign = any(not lang_ok(v, task["lang"]) for v in exp.get("answer_any") or [])
+        if name is None and not foreign:
             checks["language"] = lang_ok(text, task["lang"])
+        if name is None:
             if exp.get("answer_any"):
                 checks["value"] = any(norm(v) in norm(text) for v in exp["answer_any"])
         if not checks["direct"]:
             why.append(f"called {name}, want no tool")
         elif not checks.get("value", True):
             why.append(f"answer lacks {exp['answer_any']}")
+        elif not checks.get("language", True):
+            why.append("language")
     return {"pass": all(checks.values()), "checks": checks, "why": "; ".join(why), "tool": name,
             "reasoning_chars": len(reply.get("reasoning_content") or reply.get("reasoning") or "")}
