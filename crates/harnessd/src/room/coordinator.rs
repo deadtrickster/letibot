@@ -110,6 +110,27 @@ pub fn configure(cfg: &mut Config) -> Result<(), String> {
     Ok(())
 }
 
+/// The placement service's lines, said in the host room: a requester's as an fyi to its seat,
+/// the operator's as a blocker.
+struct RoomTell {
+    server: Server,
+}
+
+impl crate::placement_service::Tell for RoomTell {
+    fn tell(&self, to: &str, line: &str) {
+        eprintln!("harnessd: placement -> {to}: {line}");
+        if to == crate::placement_service::watch::OPERATOR {
+            let _ = self
+                .server
+                .say_system_blocker("placement", "placement", line);
+        } else {
+            let _ = self
+                .server
+                .say_system_to("placement", "placement", to, line);
+        }
+    }
+}
+
 /// The default model of the tie-breaker - deepseek, as the operator asked, and what a box with no
 /// `[room] tie_breaker` in `~/.config/letibot/leticode.toml` gets.
 pub const DEEPSEEK: &str = "deepseek/deepseek-flash";
@@ -223,7 +244,9 @@ impl Coordinator {
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let tie_breaker = spawn_tie_breaker(&server, session, &bell, &stop);
         spawn_state_note(&server, session, &stop);
-        let placement = match crate::placement_service::Service::start_for_box() {
+        let placement = match crate::placement_service::Service::start_for_box(Box::new(RoomTell {
+            server: server.clone(),
+        })) {
             Ok(p) => {
                 eprintln!("harnessd: placement service on {}", p.path().display());
                 Some(p)

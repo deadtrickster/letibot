@@ -1870,6 +1870,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "toml",
+ "ureq",
  "zstd",
 ]
 

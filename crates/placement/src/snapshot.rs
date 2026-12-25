@@ -49,6 +49,9 @@ pub struct Door {
     pub quota_out: bool,
     /// Learned share of failed starts on this door, 0..1.
     pub fail_rate: Option<f64>,
+    /// Learned fail share per need class, where enough turns of that class were seen.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub fail_by_need: BTreeMap<String, f64>,
     /// Learned decode rate, tokens per second.
     pub tps: Option<f64>,
     /// Output price per million tokens; 0 for a self-hosted door.

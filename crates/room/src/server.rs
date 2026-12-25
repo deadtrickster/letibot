@@ -854,6 +854,23 @@ impl Server {
         )
     }
 
+    /// A box service's line for one seat, in the host room: an fyi that wakes only that seat.
+    pub fn say_system_to(&self, key: &str, author: &str, to: &str, text: &str) -> Response {
+        let now = now_ms();
+        self.append_and_push(
+            &format!("{key}:{now}"),
+            chat::HOST_ROOM,
+            author,
+            Seat::System,
+            Some(to.to_string()),
+            None,
+            chat::with_say_ref(crate::SayKind::Fyi, &[]).unwrap_or_default(),
+            Vec::new(),
+            text,
+            now,
+        )
+    }
+
     /// The other half of [`Server::say_beacon_cut`]: a beacon got out, or a box linked, so the box is
     /// not cut off any more. Said once, and never without the notice it answers.
     fn say_beacon_back(&self, why: &str) {
