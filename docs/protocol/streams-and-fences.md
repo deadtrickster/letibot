@@ -42,6 +42,11 @@ IS. Each chunk (`fixtures/completion-*.sse`):
 * An interrupted turn's following completion ends on one `_Stopped._` content delta
   (`fixtures/completion-interrupted.sse`, `head_api.rs:10-12`).
 * A stream the client aborts is a detach, never an interrupt (`head_api.rs:6-13`).
+* Beside the default `message` chunks, the completion stream carries the record's `notice` and `user`
+  rows as `event: row` frames, each `data` one item of the history shape (`{seq,role,text,ts,
+  turn_id}`, a notice adding `of` and `messages`). `row` is an additive event kind: a client that
+  knows none ignores it, and no fence version or `PROTOCOL_VERSION` moves (`docs/remote-control.md`,
+  Rows beside the chunks).
 
 ## Fences
 
@@ -206,6 +211,8 @@ own: `Attach`, `Prompt`, `Answer`/`AnswerQuestion`, `Interrupt`, `Ack`, `Detach`
 History replays through the same builder: a tool row in `GET …/history` is the byte-identical
 `letibot-tool` fence the live stream sent for that call, because both call one function on one row
 (`docs/remote-control.md:506-547`, `fixtures/history-turn.json`, `fixtures/head_api/README.md`).
+A `row` event is that same item built one way too: the live frame and the history row of one
+`TranscriptAppended` are the same `{seq,role,text,ts,turn_id}` (`head_api.rs`, `live_row`).
 
 ## PROPOSED
 

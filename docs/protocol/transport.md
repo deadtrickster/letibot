@@ -74,7 +74,7 @@ routes.
 | longest request body | 16 MiB (`MAX_BODY`) | `head_api.rs:178-181` |
 | auth | `Authorization: Bearer <token>`, checked before the route is looked at | `head_api.rs:2969-2980` |
 | JSON responses | `{"error": …}` on a failure, otherwise the route's own body | `head_api.rs:3148-3156` |
-| SSE (completion) | `Content-Type: text/event-stream`, `data: {…}\n\n`, `data: [DONE]` last | goldens `completion-*.sse`, `fixtures/head_api/README.md` |
+| SSE (completion) | `Content-Type: text/event-stream`, `data: {…}\n\n`, `data: [DONE]` last; additive `event: row` frames carry the record's `user`/`notice` rows | goldens `completion-*.sse`, `fixtures/head_api/README.md`, `docs/remote-control.md` |
 | SSE (room events) | same content type, `Cache-Control: no-store`, `Connection: close`, event name `message` | `head_api/reply.rs:87-94`, `head_api.rs:3787` |
 | heartbeat | a comment every 15 s (`HEARTBEAT`) so a vanished client is noticed before the turn ends | `head_api.rs:299-300`, `:3790-3794` |
 | the only non-JSON answer | `GET /v1/sessions/{model}/media/{id}` | `head_api.rs:3108-3120`, `media.md` |
