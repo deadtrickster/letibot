@@ -39,7 +39,7 @@ use crate::item::Speaker;
 use crate::lease::{CoordinatorLease, LEASE_BEAT_EVERY_MS};
 use crate::peer::{Introductions, Peer, PeerEvent, PeerFrame, SeatProfile};
 use crate::room::{Event, Room};
-use crate::wire::{Answer, ROOM_PROTOCOL_VERSION, Request, Response};
+use crate::wire::{Answer, PromptBasis, ROOM_PROTOCOL_VERSION, Request, Response};
 
 /// How often the clock runs by default: five seconds, eighteen passes per lease, so a claim whose
 /// beat stopped is taken back promptly and a beat that is one pass late is not mistaken for death.
@@ -197,6 +197,16 @@ impl Tracked {
     }
 }
 
+/// The door a prompt that stands on a SCHEDULE is checked through. The room does not read the
+/// operator's schedule config - that is another process's file - so whatever runs the schedules
+/// answers for them, and it answers on the pid the kernel named for the connection: a row's
+/// consent belongs to the run that row started and to no other process.
+pub trait Schedules: Send + Sync {
+    /// Ok(()) when `pid` is a live run of the schedule `schedule` names (`<project>/<name>`) and
+    /// that row may prompt `session`. The `Err` is the sentence the asker reads.
+    fn consents(&self, pid: Option<u32>, schedule: &str, session: &str) -> Result<(), String>;
+}
+
 /// The server's own state, shared by the accept loop, the read loops and the clock.
 struct Inner {
     /// One room per PROJECT, keyed by [`crate::project_key`]'s answer: the box's coordinator holds
@@ -326,6 +336,10 @@ struct Inner {
     /// nothing - said once when the watch is added rather than silently. Memory only, and never
     /// held across a chat lock: a model call under it would stop every room on the box.
     meaning: Mutex<Option<std::sync::Arc<dyn crate::watch::Meaning>>>,
+    /// The door a `because: schedule:…` prompt is checked through, handed in by the process that
+    /// runs the schedules. `None` is a box where no scheduler runs - and a box that cannot tell a
+    /// schedule's own run from a process that only claims to be one refuses the prompt.
+    schedules: Mutex<Option<std::sync::Arc<dyn Schedules>>>,
     /// The open burst of each `(seat, watch)`: one wake per watch per [`crate::watch::FOLD_MS`],
     /// and every match inside the window folded into that one wake with its count. Memory only - a
     /// restart begins no burst.
@@ -523,6 +537,7 @@ impl Server {
                     path.parent().unwrap_or(std::path::Path::new(".")),
                 )),
                 meaning: Mutex::new(None),
+                schedules: Mutex::new(None),
                 bursts: Mutex::new(BTreeMap::new()),
                 join_seam: Mutex::new(None),
             }),
@@ -1727,6 +1742,23 @@ impl Server {
         self.inner.meaning.lock().expect("the meaning lock").clone()
     }
 
+    /// Hand this room the door a schedule's prompt consent is checked through. Call it before the
+    /// first connection, like the other doors; a room without one refuses every `schedule:` basis.
+    pub fn with_schedules(&self, door: std::sync::Arc<dyn Schedules>) -> &Self {
+        *self.inner.schedules.lock().expect("the schedules lock") = Some(door);
+        self
+    }
+
+    /// The door, cloned out of its lock: the check is another process's answer and is never made
+    /// with a lock held.
+    fn schedules(&self) -> Option<std::sync::Arc<dyn Schedules>> {
+        self.inner
+            .schedules
+            .lock()
+            .expect("the schedules lock")
+            .clone()
+    }
+
     /// Keep chat in `path`: load what it holds and append from now on. Call before the first
     /// connection, so no message is made against the empty chat it replaces.
     pub fn with_chat_store(&self, path: &Path) -> &Self {
@@ -2063,9 +2095,11 @@ impl Server {
         )
     }
 
-    /// One frame, answered: the room's dispatch with this server's own facts filled in, plus the two
-    /// refusals that need a fact the state machine has not got - the version, and which room this is.
-    /// `project` is the connection's room, resolved once at the `Hello`.
+    /// [`Server::answer_frame_from`] for a frame with no peer process: a test's frame, or one of this
+    /// server's own threads. A connection's frames go through the one with the pid, or a `schedule:`
+    /// basis it presents has no process to be consented for. Hence `cfg(test)`: production has no
+    /// frame of this kind.
+    #[cfg(test)]
     fn answer_frame(
         &self,
         project: &str,
@@ -2073,6 +2107,23 @@ impl Server {
         who: &Speaker,
         frame: &Request,
         now: u64,
+    ) -> Answer {
+        self.answer_frame_from(project, seat, who, frame, now, None)
+    }
+
+    /// One frame from one connection, answered: the room's dispatch with this server's own facts
+    /// filled in, plus the two refusals that need a fact the state machine has not got - the version,
+    /// and which room this is. `project` is the connection's room, resolved once at the `Hello`.
+    /// `pid` is the peer pid the kernel gave the socket, and it is what a `schedule:` basis is
+    /// checked against: without it the prompt has no process to consent for it, and it is refused.
+    fn answer_frame_from(
+        &self,
+        project: &str,
+        seat: Seat,
+        who: &Speaker,
+        frame: &Request,
+        now: u64,
+        pid: Option<u32>,
     ) -> Answer {
         // The door, and it is answered before the room sees the frame. A skew or a wrong room
         // must not be half-obeyed: the room would vouch for a session that is not going to be
@@ -2205,7 +2256,7 @@ impl Server {
         }
         if is_chat_frame(frame) {
             return Answer {
-                response: self.chat_frame(project, seat, who, frame, now),
+                response: self.chat_frame(project, seat, who, frame, now, pid),
                 events: Vec::new(),
             };
         }
@@ -3836,7 +3887,9 @@ impl Server {
     }
 
     /// The consent a prompt into a session this seat does not hold needs: none within its own
-    /// project, the operator's word across projects - theirs, or their message cited by seq.
+    /// project; across projects the operator's word - theirs, or their message cited by seq - or the
+    /// name of the schedule whose RUN is asking, which the scheduler answers for `pid`.
+    #[allow(clippy::too_many_arguments)]
     fn may_prompt(
         &self,
         project: &str,
@@ -3844,7 +3897,8 @@ impl Server {
         name: &str,
         to: &str,
         hint: &str,
-        because: Option<u64>,
+        because: Option<PromptBasis>,
+        pid: Option<u32>,
     ) -> Result<String, crate::Refused> {
         let to = to.trim().trim_start_matches('@');
         let session = match self.resolve_name(project, to, Labels::Refuse) {
@@ -3868,11 +3922,42 @@ impl Server {
         }
         match because {
             None => Err(crate::Refused::PromptNeedsOperator { session }),
-            Some(b) if self.operator_said(name, seat, project, b) => Ok(session),
-            Some(b) => Err(crate::Refused::PromptCitesNotOperator {
+            Some(PromptBasis::Operator(b)) if self.operator_said(name, seat, project, b) => {
+                Ok(session)
+            }
+            Some(PromptBasis::Operator(b)) => Err(crate::Refused::PromptCitesNotOperator {
                 session,
                 because: b,
             }),
+            Some(PromptBasis::Schedule(said)) => {
+                // Copied out before the temporary dies: the id is the door's, the word is the
+                // refusal's.
+                let id = PromptBasis::Schedule(said.clone())
+                    .schedule()
+                    .map(str::to_string);
+                let Some(id) = id else {
+                    return Err(crate::Refused::PromptCitesUnknown {
+                        session,
+                        basis: said,
+                    });
+                };
+                let Some(door) = self.schedules() else {
+                    return Err(crate::Refused::PromptCitesNotSchedule {
+                        session,
+                        basis: said,
+                        said: "no scheduler runs here, so nothing can say this is that row's run"
+                            .to_string(),
+                    });
+                };
+                match door.consents(pid, &id, &session) {
+                    Ok(()) => Ok(session),
+                    Err(why) => Err(crate::Refused::PromptCitesNotSchedule {
+                        session,
+                        basis: said,
+                        said: why,
+                    }),
+                }
+            }
         }
     }
 
@@ -5013,6 +5098,7 @@ impl Server {
         who: &Speaker,
         frame: &Request,
         now: u64,
+        pid: Option<u32>,
     ) -> Response {
         let name = who.session.as_str();
         let refuse = |id: Option<&String>, why: crate::Refused| Response::Refused {
@@ -5474,7 +5560,7 @@ impl Server {
                 to,
                 project: hint,
                 because,
-            } => match self.may_prompt(project, seat, name, to, hint, *because) {
+            } => match self.may_prompt(project, seat, name, to, hint, because.clone(), pid) {
                 Ok(session) => Response::MayPrompt {
                     id: id.clone(),
                     session,
@@ -7957,7 +8043,7 @@ impl Server {
                 // checked anyway. It costs one syscall and it refuses a descriptor inherited from
                 // another uid, which a file's mode cannot see.
                 let mine = unsafe { libc::geteuid() };
-                let theirs = peer_uid(&stream);
+                let (theirs, peer_pid) = peer_creds(&stream);
                 if theirs != Some(mine) {
                     let said = theirs
                         .map(|u| u.to_string())
@@ -8088,14 +8174,21 @@ impl Server {
                 };
                 let Some(project) = project else {
                     // The `Hello` below answers the refusal, with both names in it.
-                    let answer =
-                        me.answer_frame(crate::DEFAULT_PROJECT, seat, &speaker, &hello, now_ms());
+                    let answer = me.answer_frame_from(
+                        crate::DEFAULT_PROJECT,
+                        seat,
+                        &speaker,
+                        &hello,
+                        now_ms(),
+                        peer_pid,
+                    );
                     let mut w = writer;
                     let _ = write_frame(&mut w, &answer.response);
                     let _ = w.shutdown(std::net::Shutdown::Both);
                     return;
                 };
-                let answer = me.answer_frame(&project, seat, &speaker, &hello, now_ms());
+                let answer =
+                    me.answer_frame_from(&project, seat, &speaker, &hello, now_ms(), peer_pid);
                 let mut w = writer;
                 // A `Bye` or a refusal is the end of the connection: there is no session here.
                 if !matches!(&answer.response, Response::Welcome { .. }) {
@@ -8232,7 +8325,7 @@ impl Server {
                         }
                     };
                     let answer: Answer =
-                        me.answer_frame(&project, seat, &speaker, &frame, now_ms());
+                        me.answer_frame_from(&project, seat, &speaker, &frame, now_ms(), peer_pid);
                     let parting = matches!(answer.response, Response::Bye { .. });
                     // A ruling lands in the room it names, so its events go there too.
                     let landed_in = match &frame {
@@ -9088,20 +9181,23 @@ fn same_secret(given: &str, mine: &str) -> bool {
     diff == 0
 }
 
-/// The user on the other end of `stream`, when the kernel will say. A mode is a fact about a file
-/// and a descriptor can be inherited, so the socket is not trusted on its mode alone.
+/// The user and the process on the other end of `stream`, when the kernel will say them. A mode is
+/// a fact about a file and a descriptor can be inherited, so the socket is not trusted on its mode
+/// alone. The pid is what a `schedule:` prompt's consent is checked against: the row's word belongs
+/// to the run the scheduler started, and only the kernel can say who is connected.
 #[cfg(target_os = "macos")]
-fn peer_uid(stream: &UnixStream) -> Option<u32> {
+fn peer_creds(stream: &UnixStream) -> (Option<u32>, Option<u32>) {
     use std::os::unix::io::AsRawFd;
     let (mut uid, mut gid): (libc::uid_t, libc::gid_t) = (0, 0);
     // SAFETY: both out-parameters outlive the call.
     let rc = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) };
-    (rc == 0).then_some(uid)
+    // `getpeereid` names no process, so the pid is asked for on its own.
+    (rc == 0).then_some(uid).zip(peer_pid(stream))
 }
 
-/// [`peer_uid`], from `SO_PEERCRED` - the same answer, and the only spelling Linux has.
+/// [`peer_creds`], from `SO_PEERCRED` - the same answer, and the only spelling Linux has.
 #[cfg(not(target_os = "macos"))]
-fn peer_uid(stream: &UnixStream) -> Option<u32> {
+fn peer_creds(stream: &UnixStream) -> (Option<u32>, Option<u32>) {
     use std::os::unix::io::AsRawFd;
     // SAFETY: `cred` is plain data, and zero is a valid value for it.
     let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
@@ -9116,7 +9212,29 @@ fn peer_uid(stream: &UnixStream) -> Option<u32> {
             &mut len,
         )
     };
-    (rc == 0).then_some(cred.uid)
+    if rc != 0 {
+        return (None, None);
+    }
+    (Some(cred.uid), (cred.pid > 0).then_some(cred.pid as u32))
+}
+
+/// The process on the other end, from `LOCAL_PEERPID`: `getpeereid` answers the user only.
+#[cfg(target_os = "macos")]
+fn peer_pid(stream: &UnixStream) -> Option<u32> {
+    use std::os::unix::io::AsRawFd;
+    let mut pid: libc::pid_t = 0;
+    let mut len = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
+    // SAFETY: `pid` and `len` outlive the call, and `len` is the size of `pid`.
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_LOCAL,
+            libc::LOCAL_PEERPID,
+            &mut pid as *mut _ as *mut libc::c_void,
+            &mut len,
+        )
+    };
+    (rc == 0 && pid > 0).then_some(pid as u32)
 }
 
 /// The ref kind of an ask frame bound for the TARGET's box: `open:<seq>` or `withdrawn:<seq>`,
@@ -9491,8 +9609,8 @@ mod tests {
     /// spells the number rather than the constant, so a wire change that misses a pin is a quiet lie
     /// about what two binaries share.
     #[test]
-    fn the_room_speaks_protocol_eighteen() {
-        assert_eq!(ROOM_PROTOCOL_VERSION, 18);
+    fn the_room_speaks_protocol_nineteen() {
+        assert_eq!(ROOM_PROTOCOL_VERSION, 19);
         // And the refusal names which side is older, in both directions.
         assert_eq!(
             crate::wire::protocol_refusal(11),
@@ -9501,7 +9619,7 @@ mod tests {
         );
         let old = crate::wire::protocol_refusal(10).expect("10 is too old");
         assert!(old.contains("the client is the older"), "{old}");
-        let new = crate::wire::protocol_refusal(19).expect("19 is not 18");
+        let new = crate::wire::protocol_refusal(20).expect("20 is not 19");
         assert!(new.contains("this room is the older"), "{new}");
         assert_eq!(crate::wire::protocol_refusal(12), None, "12 is served too");
         assert!(
@@ -9665,17 +9783,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The peer's user is what the socket's mode cannot see: the kernel is asked, and it answers
-    /// the uid on the other end. A test can prove the positive on this machine only - a second uid
-    /// is another user's process, and asking for one would be a test that needs root.
+    /// The peer's user AND process are what the socket's mode cannot see: the kernel is asked, and
+    /// it answers both for the far end. A test can prove the positive on this machine only - a
+    /// second uid is another user's process, and asking for one would be a test that needs root.
     #[test]
     fn the_peer_is_named_by_the_kernel() {
         let (a, _b) = UnixStream::pair().expect("a socket pair");
         let mine = unsafe { libc::geteuid() };
+        let (uid, pid) = peer_creds(&a);
+        assert_eq!(uid, Some(mine), "a socket of this process is this user's");
+        // The pid is what a schedule's consent is checked against, so it is the half that a prompt
+        // is decided on - and a pair this process made has this process on both ends.
         assert_eq!(
-            peer_uid(&a),
-            Some(mine),
-            "a socket of this process is this user's"
+            pid,
+            Some(std::process::id()),
+            "the kernel names the process, not only the user"
         );
         drop(_b);
         // And the token is not guessable from itself: two mints differ, and neither is empty.

@@ -436,6 +436,19 @@ pub enum Refused {
         session: String,
         because: u64,
     },
+    /// A prompt that stands on a schedule was refused: `said` is why - nothing here checks that the
+    /// process asking is that row's run, or the check says it is not.
+    PromptCitesNotSchedule {
+        session: String,
+        basis: String,
+        said: String,
+    },
+    /// `because` is neither an operator's seq nor a `schedule:<project>/<name>`, so it consents to
+    /// nothing.
+    PromptCitesUnknown {
+        session: String,
+        basis: String,
+    },
     /// Nobody on this host answers to the name, and these are the top-level sessions that do.
     AskUnknown {
         name: String,
@@ -819,6 +832,21 @@ impl fmt::Display for Refused {
                 f,
                 "#{because} is not an operator's message you can see, so it is no consent to \
                  prompt `{session}`: cite the operator's own line"
+            ),
+            Refused::PromptCitesNotSchedule {
+                session,
+                basis,
+                said,
+            } => write!(
+                f,
+                "`{basis}` is no consent to prompt `{session}`: {said}. Only the process a \
+                 schedule started prompts with its name; otherwise cite an operator's message seq, \
+                 or ask the operator"
+            ),
+            Refused::PromptCitesUnknown { session, basis } => write!(
+                f,
+                "`{basis}` is nothing a prompt can stand on, so `{session}` was not prompted: \
+                 `because` is an operator's message seq or `schedule:<project>/<name>`"
             ),
             Refused::AskUnknown { name, known } => write!(
                 f,

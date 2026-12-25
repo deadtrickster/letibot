@@ -9,7 +9,7 @@ use super::config::{Loaded, Missed, Schedule};
 use super::cron::{Zone, stamp};
 use super::parts::{Board, Handle, Notify, Row, Runner};
 use super::state::{self, Entry, Outcome, Running, State, Verb};
-use super::{RunResult, RunSpec};
+use super::{Live, RunResult, RunSpec};
 
 /// How late a slot may be seen and still count as on time, not missed.
 pub const GRACE_MS: u64 = 120_000;
@@ -36,6 +36,8 @@ pub struct Engine {
     loaded: Loaded,
     loaded_mtime: Option<SystemTime>,
     started: bool,
+    /// Which pid belongs to which row, for the room's consent door.
+    live: Live,
 }
 
 impl Engine {
@@ -66,6 +68,7 @@ impl Engine {
             loaded: Loaded::default(),
             loaded_mtime: None,
             started: false,
+            live: Live::default(),
         }
     }
 
@@ -76,6 +79,12 @@ impl Engine {
 
     pub fn state(&self) -> &State {
         &self.state
+    }
+
+    /// The runs going, shared with the room's consent door: it answers "is this process that row's
+    /// run?" from here, and only the engine ever writes it.
+    pub fn live(&self) -> &Live {
+        &self.live
     }
 
     fn state_path(&self) -> PathBuf {
@@ -194,6 +203,7 @@ impl Engine {
             if let Some(r) = &e.running {
                 self.handles
                     .insert(id.clone(), self.runner.adopt(r.pid, r.start));
+                self.live.started(r.pid, r.start, id);
                 said.push(format!("{id}: watching run {} again", r.run));
             }
         }
@@ -249,6 +259,8 @@ impl Engine {
                     why: why.clone(),
                 };
                 self.handles.insert(s.id.clone(), h);
+                // The handle is moved into `handles` above, so the pid and start are read first.
+                self.live.started(r.pid, r.start, &s.id);
                 let e = self.entry(&s.id);
                 e.running = Some(r);
                 e.last_fire_ms = Some(now);
@@ -290,6 +302,8 @@ impl Engine {
                 .or_insert_with(|| self.runner.adopt(r.pid, r.start));
             if let Some(exit) = h.poll() {
                 self.handles.remove(&id);
+                // The pid is nobody's run from here: a recycled number must not answer for the row.
+                self.live.ended(r.pid);
                 let dir = self.dir.join("runs").join(&r.run);
                 let result: Option<RunResult> = std::fs::read(dir.join("result.json"))
                     .ok()

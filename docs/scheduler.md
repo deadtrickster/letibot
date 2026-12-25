@@ -15,7 +15,7 @@ hub = "lab2x1"                    # only this box's coordinator fires; unset fir
 when = "cron 0 2 * * *"           # or "every 6h"; five-field cron in the hub's local time
 run = { command = ["letibot", "gc", "--targets"], box = ["lab1x2", "lab1x3"] }
 # or  { prompt = "...", box = "lab1x2", package = "deslop-{date}", model = "...", mode = "automode" }
-# or  { prompt = "...", session = "nightly-notes" }
+# or  { prompt = "...", session = "s-1a2b3c" }   # into a session that exists: same project, or another
 verify = ["same-code", "{worktree}", "{base}"]   # optional; exit 0 passes
 missed = "once"                   # once (default) | skip
 overlap = "skip"                  # skip is the only value built
@@ -30,6 +30,17 @@ owner = "cc@letibot"              # who gets the failure fyi; default operator
   into the named `session`. The run waits until the session needs attention. An ask is a failure
   (the fyi says what it asks), as is a failed turn or a stuck provider. `model` and `mode` default
   to the project row's.
+- A `session` is named by title inside the project, or by its id (`s-…`) when it is another
+  project's. The row is then the operator's word for that prompt: it is delivered as the schedule's
+  own line, `schedule:<project>/<name>`, both the author the session reads and what the room decides
+  the prompt on - no message seq is cited, because the row is the message. The room takes that basis
+  only from the process this row's run started (the kernel's peer pid of the connection, checked
+  against the runs the clock has going), so a seat that writes the word for itself is refused. A row
+  that names a different session than the one being prompted, a row that prompts no session, and a
+  row the operator has since taken away all consent to nothing.
+- A prompt into a session of another project is waited for and verified in that session's folder:
+  its daemon answers for it, and `wait` and `verify` are asked there, not in the hub folder the
+  schedule belongs to.
 - `verify` runs after a successful action: on the same box for a command, in the session's worktree
   on the hub for a prompt. Placeholders in `verify`, `command` and `prompt`: `{worktree}`, `{base}`
   (the commit the work started from), `{run}`, `{date}`.
@@ -37,7 +48,9 @@ owner = "cc@letibot"              # who gets the failure fyi; default operator
   waits for the next slot. A schedule seen for the first time starts from now.
 - `overlap = "skip"`: a slot that comes while the last run is going is recorded skipped.
 - `deadline`: the run stops its own work 20 s before, then the coordinator SIGTERMs its process
-  group and SIGKILLs it 10 s later. A prompt run stops its session.
+  group and SIGKILLs it 10 s later. A prompt run stops the session it started; a session it only
+  prompted keeps working - the run says so and leaves it, because a prompt does not own the session
+  it prompted.
 - A row with an unknown key or a value not built yet (`flow`, `on ...` triggers, `queue-one`) is
   refused alone and said by `letibot schedule ls`; the other rows still fire.
 

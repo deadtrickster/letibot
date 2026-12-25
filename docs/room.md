@@ -989,9 +989,16 @@ reactions (`Request::Marks`); the one that names none is the seat's reading curs
 
 ### Versions
 
-`ROOM_PROTOCOL_VERSION` is 17, the room's own number, and the coordinator serves clients from
-`OLDEST_CLIENT` (11) up to it; anything else gets `Bye` with `protocol_refusal`'s sentence. 17 added
-the `who` discovery frame (`Request::Who` / `Response::Who`) and the `handle` on a `nicked`
+`ROOM_PROTOCOL_VERSION` is 19, the room's own number, and the coordinator serves clients from
+`OLDEST_CLIENT` (11) up to it; anything else gets `Bye` with `protocol_refusal`'s sentence. 19 gave
+`may_prompt`'s `because` a second shape: it is the operator's message seq (a number, as before) or
+the word `schedule:<project>/<name>`, which the room takes only from the process that row started -
+the kernel's peer pid of the connection, asked of the scheduler running on this box. It is the one
+field whose SHAPE changed under a frame an older coordinator already knows, so a client that
+presents one asks `wire::schedule_basis_refusal` as well as `frame_refusal`: an 18 coordinator
+parses `because` as a number and would fail the line and lose the socket. 18 added the `mesh`
+peering read (`Request::Mesh` / `Response::Mesh`), 17 the
+`who` discovery frame (`Request::Who` / `Response::Who`) and the `handle` on a `nicked`
 answer, 16 the nick display, 15 added
 `seen` and the `seen` an `inbox` answer carries (a bridge resumes at the seat's mark), 14 `nick`, 13 is
 12 with the frames that rode 12 mid-series counted, so a coordinator at 13 is known to read them. 12
