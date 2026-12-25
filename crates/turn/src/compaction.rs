@@ -3268,10 +3268,11 @@ fn summarise_one(
     // prompt whose head differs from the conversation's, and its prefix cache would reuse none
     // of it: the fold keeps the conversation's own switch, as `compact_turn` does.
     let reshapes = matches!(answerer, Answerer::Provider { backend, .. } if backend.thinking_off_reshapes_the_prompt());
-    // One salvage per pass, as the in-place record's: an empty answer is asked for once more, and
-    // a door that thinks through its cap twice is not asked a third full prompt.
+    // The session's salvage cap, fresh per pass: a pass's streak is its own, and the session's is
+    // neither grown nor spent by the fold. A door that thinks through its cap twice is asked a third
+    // time, as the session's own turns are.
     let was_salvage = engine.salvage;
-    engine.salvage = SalvageBudget::new(1);
+    engine.salvage = SalvageBudget::new(was_salvage.cap);
     // The prompt as the ledger last counted it before the door answered, for the pair a rolling
     // fold plans by: the scratch grows with every salvage, so it is read per attempt.
     *asked = prompt_tokens;

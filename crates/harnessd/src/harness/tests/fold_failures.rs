@@ -29,6 +29,8 @@ const ROW_BYTES: usize = 96 * 1024;
 enum Reply {
     Record,
     ToolCall,
+    /// A `length` finish with no text and no call: the cap went into thinking nobody wrote down.
+    Empty,
 }
 
 /// One request the door took, as it counted it.
@@ -42,6 +44,8 @@ struct Ask {
     refused: bool,
     /// Whether it was a summary turn (the record's instruction was in it).
     summary: bool,
+    /// Whether the door answered it empty.
+    empty: bool,
     /// Which history rows (`ROW-<n>`) the prompt carried.
     rows: Vec<usize>,
 }
@@ -185,6 +189,16 @@ fn answer(mut stream: std::net::TcpStream, door: &Door) -> std::io::Result<()> {
         limit
     };
     let refused = stubborn || counted + cap > limit;
+    // A refusal answers nothing, so it spends none of the script.
+    let reply = if refused {
+        Reply::Record
+    } else {
+        door.script
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
+            .unwrap_or(Reply::Record)
+    };
     door.asks
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -193,6 +207,7 @@ fn answer(mut stream: std::net::TcpStream, door: &Door) -> std::io::Result<()> {
             cap,
             refused,
             summary,
+            empty: summary && reply == Reply::Empty,
             rows,
         });
     if refused {
@@ -213,12 +228,6 @@ fn answer(mut stream: std::net::TcpStream, door: &Door) -> std::io::Result<()> {
         )
         .and_then(|()| stream.flush());
     }
-    let reply = door
-        .script
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .pop_front()
-        .unwrap_or(Reply::Record);
     let mut sse = String::new();
     if summary && reply == Reply::ToolCall {
         let call = serde_json::json!({"choices":[{"delta":{"tool_calls":[{
@@ -228,6 +237,8 @@ fn answer(mut stream: std::net::TcpStream, door: &Door) -> std::io::Result<()> {
         }]}}]});
         sse.push_str(&format!("data: {call}\n\n"));
         sse.push_str("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n");
+    } else if summary && reply == Reply::Empty {
+        sse.push_str("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n");
     } else {
         for line in SUMMARY.lines() {
             let delta = serde_json::json!({"choices":[{"delta":{"content":format!("{line}\n")}}]});
@@ -603,6 +614,57 @@ fn a_summary_that_proposes_a_tool_call_is_asked_once_more_and_the_fold_lands() {
         "two refused attempts leave the prompt as it was"
     );
     assert_eq!(h.ledger_len(), ledger);
+}
+
+/// A pass that answers with nothing is asked again on the session's salvage cap, three, as the
+/// session's own turns are - and the two-half fold's first half lands on its third ask. One salvage
+/// per pass failed the fold on the second empty answer, the whole first half read for nothing.
+#[test]
+fn a_pass_that_answers_empty_twice_is_asked_a_third_time_and_the_fold_lands() {
+    let door = Door::start();
+    let bx = OwnBox::new("fold-failures-salvage", &providers(&door));
+    door.switch_to(50_000_000, 1_000);
+    // Six rows are two halves of three on this window, and no fold in place.
+    let mut h = opened(&bx, "s-fold-failures-salvage", 160_000);
+    history(&mut h, 6);
+    let transcript = h.transcript_id().to_string();
+    door.script(&[Reply::Empty, Reply::Empty, Reply::Record]);
+
+    h.compact()
+        .unwrap_or_else(|e| panic!("the third ask writes the first half's record: {e}"));
+    let summary: Vec<Ask> = door.asks().into_iter().filter(|a| a.summary).collect();
+    let rows: Vec<&[usize]> = summary.iter().map(|a| a.rows.as_slice()).collect();
+    assert_eq!(
+        summary.iter().map(|a| a.empty).collect::<Vec<bool>>(),
+        vec![true, true, false],
+        "the first half: empty, empty, record; the second half is carried verbatim: {rows:?}"
+    );
+    assert!(
+        summary.iter().all(|a| a.rows == vec![0, 1, 2]),
+        "every ask read the same three rows, from where it stood"
+    );
+    let base: Vec<String> = h
+        .items()
+        .iter()
+        .map(|i| serde_json::to_string(i).expect("a row"))
+        .collect();
+    assert!(
+        base.iter().any(|r| r.contains("ROW-3")) && base.iter().any(|r| r.contains("ROW-5")),
+        "the second half is the new base's tail, verbatim"
+    );
+    assert!(
+        !base.iter().any(|r| r.contains("ROW-0:")) && !base.iter().any(|r| r.contains("ROW-2:")),
+        "and the first half stands as its record"
+    );
+    assert_ne!(
+        h.transcript_id(),
+        transcript,
+        "the fold is a fork onto a transcript of its own: the record, then rows 3 to 5"
+    );
+    assert!(
+        said(&warnings_of(&h), "summary_refused").is_none(),
+        "nothing was refused"
+    );
 }
 
 /// The in-place gate holds back the request the in-place turn is SENT - the cap of the record's own
