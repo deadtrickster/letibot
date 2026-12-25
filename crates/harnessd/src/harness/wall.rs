@@ -2542,16 +2542,28 @@ impl Harness {
             };
             letibot_turn::plan_overrun_beside(&per_item, prefix_tokens, window, thinking)
         };
+        // What the in-place summary turn is asked for, should the plan keep it in place: the record's
+        // budget, sized by the window's own arithmetic. Decided before the plan is judged, because
+        // the gate below holds back the cap this budget is sent with.
+        let budget = letibot_turn::summary_budget(
+            window,
+            prefix_tokens,
+            headroom,
+            prefix_tokens + per_item.iter().sum::<u64>(),
+        );
         // The door's own count decides whether the whole conversation is sent in place: a summary
         // turn asks for its record on top of the conversation, and a door whose window the plan only
         // believes it knows refuses it. Known not to fit, the fold is cut from the start - the
-        // two-half plan or the rolling one build their prompts to the door's numbers.
+        // two-half plan or the rolling one build their prompts to the door's numbers. Held back is
+        // what the turn is SENT, this budget's cap: a fold the window's arithmetic admitted in place
+        // stays there.
         let plan = if plan == OverrunPlan::NotOverrun
             && !self.door_holds(
                 prefix_tokens,
                 door_window,
                 self.sent_len(),
-                self.in_place_cap() + letibot_turn::compaction::ASK_ROOM,
+                u64::from(letibot_turn::summary_output_tokens(Some(&budget)))
+                    + letibot_turn::compaction::ASK_ROOM,
             ) {
             plan_cut(&per_item, prefix_tokens, window)
         } else {
@@ -2862,14 +2874,8 @@ impl Harness {
                     mut cut,
                 } = kept_tail;
                 // What this record is asked for: a size, and the facts the tail already carries, so a
-                // record is not sent back for something the new base holds verbatim. `resident` is the same
-                // `prefix + items` the overrun arithmetic compared against the window a few lines up.
-                let budget = letibot_turn::summary_budget(
-                    window,
-                    prefix_tokens,
-                    headroom,
-                    prefix_tokens + per_item.iter().sum::<u64>(),
-                );
+                // record is not sent back for something the new base holds verbatim. The budget was
+                // sized above, off the same `prefix + items` the overrun arithmetic compared.
                 let carried = letibot_turn::carried_text(&tail);
                 // A layer chooses what the record carries, before the summary turn is asked. A
                 // `wait` takes back the mark the fork would otherwise leave - the session does not go
@@ -3248,16 +3254,6 @@ impl Harness {
             return (tail, true);
         }
         (tail, false)
-    }
-
-    /// The cap an in-place summary turn is sent, in the door's tokens: the largest record plus the
-    /// thinking every summary turn is allowed, on a provider; nothing on the daemon's own
-    /// completion door, which is sent no cap and cuts the record at `n_ctx` instead.
-    fn in_place_cap(&self) -> u64 {
-        match self.cfg.provider {
-            Some(_) => letibot_turn::MAX_SUMMARY_TOKENS + letibot_turn::SUMMARY_REASONING_TOKENS,
-            None => 0,
-        }
     }
 
     /// The door a rolling fold reads, in the door's own tokens: its window as a refusal named it,

@@ -605,6 +605,72 @@ fn a_summary_that_proposes_a_tool_call_is_asked_once_more_and_the_fold_lands() {
     assert_eq!(h.ledger_len(), ledger);
 }
 
+/// The in-place gate holds back the request the in-place turn is SENT - the cap of the record's own
+/// budget plus the ask - and not the largest record any window buys. On a door counting one token a
+/// byte, a conversation the window's arithmetic admits in place (`resident + 8192 + thinking`) sits
+/// with 19,000 to spare: under the 22,000 the gate held back, over the cap the turn is sent. It
+/// stays in place, one request carrying the whole conversation.
+#[test]
+fn a_fold_the_window_admits_in_place_stays_in_place_when_the_door_holds_the_request() {
+    let door = Door::start();
+    let bx = OwnBox::new("fold-failures-in-place", &providers(&door));
+    // One token a byte: the ledger's count and the door's are one, so the reserves are arithmetic.
+    door.switch_to(50_000_000, 4_000);
+    let mut h = opened(&bx, "s-fold-failures-in-place", 50_000_000);
+    let mut text = String::from("ROW-0: ");
+    text.push_str(&"h".repeat(20_000 - text.len()));
+    h.system_update(&text)
+        .expect("the history turn must answer");
+    // The window in the door's own count of the conversation as it stands, with the old path's
+    // room to spare: the request the turn is sent is the conversation, its instruction and the cap.
+    let counted = door
+        .asks()
+        .last()
+        .expect("the door counted the history turn")
+        .counted;
+    let window = counted + 19_000;
+    h.cfg.context_window = Some(window);
+    let transcript = h.transcript_id().to_string();
+
+    let report = h
+        .compact()
+        .unwrap_or_else(|e| panic!("the fold lands in place: {e}"));
+    let budget = report
+        .summary_turn
+        .budget
+        .expect("an in-place record is sized by a budget");
+    let asks = door.asks();
+    let summary: Vec<&Ask> = asks.iter().filter(|a| a.summary).collect();
+    assert_eq!(summary.len(), 1, "one request, in place: {:?}", asks);
+    let ask = summary[0];
+    assert_eq!(ask.rows, vec![0], "carrying the whole conversation");
+    assert!(
+        !ask.refused && ask.counted + ask.cap <= window,
+        "and the door held it: {ask:?} against {window}"
+    );
+    assert_eq!(
+        ask.cap,
+        u64::from(letibot_turn::summary_output_tokens(Some(&budget))),
+        "the cap is the one the gate held back"
+    );
+    let spare = window - counted;
+    assert!(
+        letibot_turn::MAX_SUMMARY_TOKENS
+            + letibot_turn::SUMMARY_REASONING_TOKENS
+            + letibot_turn::compaction::ASK_ROOM
+            > spare
+            && ask.cap + letibot_turn::compaction::ASK_ROOM < spare,
+        "the fixture sits in the band the largest-record reserve cut and the sent cap does not: \
+         {spare} to spare, cap {}",
+        ask.cap
+    );
+    assert_ne!(
+        h.transcript_id(),
+        transcript,
+        "the fold is a fork onto a transcript of its own, record and all"
+    );
+}
+
 /// Why a fold failed, as the compaction event's `why`: every ending the fold has, one word each,
 /// so the next week of rows is counted by cause instead of read out of the code.
 #[test]
