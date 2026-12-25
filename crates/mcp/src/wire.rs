@@ -1,6 +1,8 @@
 //! The two transports: a child's stdio, and streamable HTTP over ureq with rustls.
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio as Piped};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel, sync_channel};
 use std::sync::{Arc, Mutex};
@@ -15,14 +17,22 @@ pub(crate) enum WireError {
     /// The server is gone for good: exited, or its pipe closed.
     Gone(String),
     Timeout(Duration),
+    /// The socket never opened, or the handshake never finished, within the connect deadline. The
+    /// request reached nothing, so this is not a timeout on a call that may have run.
+    Unreachable,
     Other(String),
 }
+
+/// The words for a host that did not answer at all. Kept short because the daemon wraps them in
+/// `MCP server \`name\` did not start: ...`.
+pub(crate) const UNREACHABLE: &str = "unreachable (connect timeout)";
 
 impl std::fmt::Display for WireError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             WireError::Gone(s) | WireError::Other(s) => f.write_str(s),
             WireError::Timeout(d) => write!(f, "no answer within {}s", d.as_secs()),
+            WireError::Unreachable => f.write_str(UNREACHABLE),
         }
     }
 }
@@ -61,9 +71,18 @@ pub(crate) fn open(
             },
             spawn,
         )?)),
-        Transport::Http { url, headers } => {
-            Ok(Box::new(HttpWire::new(url, headers, spec.timeout)?))
-        }
+        Transport::Http {
+            url,
+            headers,
+            ca_file,
+            connect_timeout,
+        } => Ok(Box::new(HttpWire::new(
+            url,
+            headers,
+            spec.timeout,
+            *connect_timeout,
+            ca_file.as_deref(),
+        )?)),
     }
 }
 
@@ -405,16 +424,20 @@ struct HttpWire {
 impl HttpWire {
     fn new(
         url: &str,
-        headers: &std::collections::BTreeMap<String, String>,
+        headers: &BTreeMap<String, String>,
         timeout: Duration,
+        connect_timeout: Duration,
+        ca_file: Option<&Path>,
     ) -> Result<Self, String> {
         if !(url.starts_with("http://") || url.starts_with("https://")) {
             return Err(format!("`{url}` is not an http:// or https:// URL"));
         }
+        // Read at every open, so a certificate replaced on disk is picked up by the next start.
+        let roots = ca_file.map(root_pem).transpose()?;
         Ok(HttpWire {
             url: url.to_string(),
-            agent: wire_agent(timeout),
-            stream_agent: wire_agent(STREAM_LIFETIME),
+            agent: wire_agent(timeout, connect_timeout, roots.as_deref()),
+            stream_agent: wire_agent(STREAM_LIFETIME, connect_timeout, roots.as_deref()),
             headers: headers
                 .iter()
                 .map(|(k, v)| (k.clone(), v.clone()))
@@ -458,6 +481,9 @@ impl HttpWire {
             req = req.header(k, v);
         }
         let res = req.send(msg.to_string()).map_err(|e| match e {
+            // The connect deadline is the one failure that says the host is not there rather than
+            // that it was slow, and it is the one the operator can act on: is the machine up?
+            ureq::Error::Timeout(ureq::Timeout::Connect) => WireError::Unreachable,
             ureq::Error::Timeout(_) => WireError::Timeout(Duration::ZERO),
             other => WireError::Other(other.to_string()),
         })?;
@@ -472,7 +498,8 @@ impl HttpWire {
         if !(200..300).contains(&status) {
             let text = res.into_body().read_to_string().unwrap_or_default();
             let hint = if status == 401 {
-                "; OAuth is not supported, set an `Authorization` header in `headers`"
+                "; OAuth is not supported: an `Authorization` header in `headers`, or a `token_file`, \
+                 carries the token"
             } else {
                 ""
             };
@@ -497,12 +524,59 @@ impl HttpWire {
 }
 
 /// The agent both halves of the wire use. `http_status_as_error(false)` so a 4xx is read and named.
-fn wire_agent(timeout: Duration) -> ureq::Agent {
-    ureq::Agent::config_builder()
+/// `roots` replaces the system roots for this server alone; `None` is the system's own, and no
+/// other connection the daemon makes is affected by it.
+fn wire_agent(
+    timeout: Duration,
+    connect_timeout: Duration,
+    roots: Option<&[ureq::tls::Certificate<'static>]>,
+) -> ureq::Agent {
+    let mut config = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_global(Some(timeout))
-        .build()
-        .into()
+        // An unreachable host is failed on this deadline, not on the call's minute: a laptop that
+        // took the server off the LAN is not a server that is thinking.
+        .timeout_connect(Some(connect_timeout));
+    if let Some(certs) = roots {
+        config = config.tls_config(
+            ureq::tls::TlsConfig::builder()
+                .root_certs(ureq::tls::RootCerts::new_with_certs(certs))
+                .build(),
+        );
+    }
+    config.build().into()
+}
+
+/// The certificates of a PEM file or bundle, as the trust roots for one server. Hostname checking
+/// is untouched: this changes which certificate is believed, never whether it is checked.
+fn root_pem(path: &Path) -> Result<Vec<ureq::tls::Certificate<'static>>, String> {
+    let bytes = std::fs::read(path)
+        .map_err(|e| format!("`ca_file` {} could not be read: {e}", path.display()))?;
+    let mut certs = Vec::new();
+    for item in ureq::tls::parse_pem(&bytes) {
+        match item.map_err(|e| format!("`ca_file` {}: {e}", path.display()))? {
+            ureq::tls::PemItem::Certificate(c) => certs.push(c),
+            // A private key has no business in a trust file, and reading one quietly is how a
+            // mistake with a key file goes unnoticed.
+            other => {
+                return Err(format!(
+                    "`ca_file` {} holds {} and not a certificate",
+                    path.display(),
+                    match other {
+                        ureq::tls::PemItem::PrivateKey(_) => "a private key",
+                        _ => "something that is not a certificate",
+                    }
+                ));
+            }
+        }
+    }
+    if certs.is_empty() {
+        return Err(format!(
+            "`ca_file` {} holds no PEM certificate",
+            path.display()
+        ));
+    }
+    Ok(certs)
 }
 
 /// The GET stream's own thread: a notice reaches `take_notices`, and a server's request is answered

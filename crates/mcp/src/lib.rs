@@ -20,7 +20,7 @@ use letibot_tools::builtins::external::mcp::{
 };
 use serde_json::{Value, json};
 
-use wire::{TOOLS_CHANGED, Wire, WireError};
+use wire::{TOOLS_CHANGED, UNREACHABLE, Wire, WireError};
 
 /// The protocol revision this client speaks first; a server answering an older one is accepted.
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -29,7 +29,7 @@ pub const PROTOCOL_VERSION: &str = "2025-06-18";
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How one server is reached.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub enum Transport {
     /// A child process speaking newline-delimited JSON-RPC on stdin and stdout.
     Stdio {
@@ -43,8 +43,67 @@ pub enum Transport {
     Http {
         url: String,
         headers: BTreeMap<String, String>,
+        /// A PEM certificate or bundle to verify this server's TLS against instead of the system
+        /// roots. One server's own pin: every other connection keeps the system roots, and
+        /// verification is never turned off.
+        ca_file: Option<PathBuf>,
+        /// Deadline for opening the connection, which `timeout` does not cover, so a host that is
+        /// simply not there is failed in seconds.
+        connect_timeout: Duration,
     },
 }
+
+/// A spec is printed in test failures and in `/mcp` words, and an HTTP server's headers can carry
+/// a bearer token: the token says it is set, never what it is.
+impl std::fmt::Debug for Transport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Transport::Stdio {
+                command,
+                args,
+                env,
+                cwd,
+            } => f
+                .debug_struct("Stdio")
+                .field("command", command)
+                .field("args", args)
+                .field("env", env)
+                .field("cwd", cwd)
+                .finish(),
+            Transport::Http {
+                url,
+                headers,
+                ca_file,
+                connect_timeout,
+            } => f
+                .debug_struct("Http")
+                .field("url", url)
+                .field("headers", &redact_auth(headers))
+                .field("ca_file", ca_file)
+                .field("connect_timeout", connect_timeout)
+                .finish(),
+        }
+    }
+}
+
+/// The headers with every `Authorization` value replaced by its length.
+fn redact_auth(headers: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    headers
+        .iter()
+        .map(|(k, v)| {
+            let v = if k.eq_ignore_ascii_case("authorization") {
+                format!("<{} bytes>", v.len())
+            } else {
+                v.clone()
+            };
+            (k.clone(), v)
+        })
+        .collect()
+}
+
+/// How long opening a connection may take when the table says nothing. A laptop that left the LAN
+/// is failed in seconds rather than at the call's minute.
+pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// One `[mcp.NAME]` table, resolved.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -98,7 +157,16 @@ impl Client {
                     "clientInfo": {"name": "letibot", "version": env!("CARGO_PKG_VERSION")},
                 }),
             )
-            .map_err(|e| format!("initialize: {}", err_text(&e)))?;
+            .map_err(|e| {
+                let why = err_text(&e);
+                // A host that never answered is not a handshake that went wrong: `initialize:` in
+                // front of it names a step nobody can act on, when the point is the machine.
+                if why == UNREACHABLE {
+                    why
+                } else {
+                    format!("initialize: {why}")
+                }
+            })?;
         if init.get("protocolVersion").is_none() {
             return Err(format!(
                 "initialize: the answer names no protocolVersion: {init}"

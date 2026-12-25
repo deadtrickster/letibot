@@ -243,6 +243,8 @@ fn boot(stream_ok: bool) -> (Catalog, Arc<Mutex<State>>) {
         transport: Transport::Http {
             url: format!("http://127.0.0.1:{port}/mcp"),
             headers: BTreeMap::new(),
+            ca_file: None,
+            connect_timeout: Duration::from_secs(3),
         },
         timeout: Duration::from_secs(10),
     }]);
@@ -438,6 +440,8 @@ fn an_https_url_is_spoken_to_in_tls() {
         transport: Transport::Http {
             url: format!("https://127.0.0.1:{port}/mcp"),
             headers: BTreeMap::new(),
+            ca_file: None,
+            connect_timeout: Duration::from_secs(3),
         },
         timeout: Duration::from_secs(3),
     }]);
@@ -466,6 +470,8 @@ fn a_401_names_the_header_to_set() {
         transport: Transport::Http {
             url: format!("http://127.0.0.1:{port}/mcp"),
             headers: BTreeMap::new(),
+            ca_file: None,
+            connect_timeout: Duration::from_secs(3),
         },
         timeout: Duration::from_secs(3),
     }]);

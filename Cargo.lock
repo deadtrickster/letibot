@@ -1897,6 +1897,7 @@ dependencies = [
  "letibot-tools",
  "letibot-transcript",
  "libc",
+ "rustls",
  "serde_json",
  "ureq",
 ]

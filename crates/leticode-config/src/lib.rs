@@ -1433,6 +1433,12 @@ pub fn io_policy(
 /// url = "http://127.0.0.1:8931/mcp"
 /// headers = { Authorization = "Bearer ..." }
 /// timeout_seconds = 30
+///
+/// [mcp.resolve]
+/// url = "https://192.168.1.157:18190/mcp"
+/// ca_file = "~/mcp/resolve-ca.pem"
+/// token_file = "~/mcp/resolve-token"
+/// connect_timeout_seconds = 3
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct McpServerKeys {
@@ -1443,6 +1449,15 @@ pub struct McpServerKeys {
     pub headers: BTreeMap<String, String>,
     /// Per request. `None` is the client's 60 s.
     pub timeout_seconds: Option<u64>,
+    /// A PEM certificate or bundle this server's TLS is verified against instead of the system
+    /// roots, and only for this server. Verification is never turned off.
+    pub ca_file: Option<PathBuf>,
+    /// A file holding a bearer token, read at start and at each reload. Its contents are never
+    /// printed, and an explicit `headers.Authorization` alongside it is a config error.
+    pub token_file: Option<PathBuf>,
+    /// Deadline for opening the connection, which `timeout_seconds` does not cover: a host that is
+    /// away from the LAN is failed in seconds rather than in a minute. `None` is the client's 5 s.
+    pub connect_timeout_seconds: Option<u64>,
     /// `false` keeps the table and starts nothing.
     pub enabled: bool,
     /// Where a stdio server runs: set for a project file's servers, which run in the checkout.
@@ -1672,6 +1687,11 @@ fn mcp_json_server(
         url: string("url")?.map(|s| expand(&s)).transpose()?,
         headers: values(strings("headers")?)?,
         timeout_seconds: None,
+        // A `.mcp.json` is a file other clients read: its shape has no pin, no token file and no
+        // connect deadline, and a shared checkout is not where a machine's certificate goes.
+        ca_file: None,
+        token_file: None,
+        connect_timeout_seconds: None,
         enabled: !o.get("disabled").and_then(|d| d.as_bool()).unwrap_or(false),
         cwd: Some(workspace.to_path_buf()),
     })
@@ -1693,6 +1713,14 @@ type McpProjects = (Vec<PathBuf>, BTreeMap<PathBuf, String>);
 
 /// An absolute path from the user file, `~/` allowed.
 fn mcp_user_path(from: &impl std::fmt::Display, key: &str, raw: &str) -> Result<PathBuf, String> {
+    absolute_from_home(raw).ok_or_else(|| {
+        format!("{from}: [mcp_projects] `{key}` entry `{raw}` is not an absolute path")
+    })
+}
+
+/// `~/` is the home directory. `None` for a relative path, which would be read against whatever
+/// directory the daemon was started in: nobody's intent.
+fn absolute_from_home(raw: &str) -> Option<PathBuf> {
     let p = match raw.strip_prefix("~/") {
         Some(rest) => std::env::var_os("HOME")
             .map(PathBuf::from)
@@ -1700,12 +1728,7 @@ fn mcp_user_path(from: &impl std::fmt::Display, key: &str, raw: &str) -> Result<
             .join(rest),
         None => PathBuf::from(raw),
     };
-    if !p.is_absolute() {
-        return Err(format!(
-            "{from}: [mcp_projects] `{key}` entry `{raw}` is not an absolute path"
-        ));
-    }
-    Ok(p)
+    p.is_absolute().then_some(p)
 }
 
 /// `[mcp_projects]`: the `.mcp.json` files, by path and bytes, the user lets start processes.
@@ -1763,8 +1786,13 @@ fn mcp_projects(
     Ok((trusted, pinned))
 }
 
-const MCP_KEYS: &str = "the keys are `command`, `args`, `env` (stdio), `url`, `headers` (http), \
+const MCP_KEYS: &str = "the keys are `command`, `args`, `env` (stdio), `url`, `headers`, \
+                        `ca_file`, `token_file` and `connect_timeout_seconds` (http), \
                         `timeout_seconds` and `enabled`";
+
+/// The `[mcp.NAME]` keys an HTTP table owns: a stdio server has no connection to pin a
+/// certificate to, no bearer to read and no socket to open on a deadline of its own.
+const MCP_HTTP_ONLY: &[&str] = &["ca_file", "token_file", "connect_timeout_seconds"];
 
 fn mcp_tables(
     value: &toml::Value,
@@ -1836,6 +1864,16 @@ fn mcp_tables(
                             format!("{from}: [mcp.{name}] `timeout_seconds` is an int >= 1")
                         })? as u64)
                 }
+                "connect_timeout_seconds" => {
+                    k.connect_timeout_seconds =
+                        Some(v.as_integer().filter(|n| *n >= 1).ok_or_else(|| {
+                            format!("{from}: [mcp.{name}] `connect_timeout_seconds` is an int >= 1")
+                        })? as u64)
+                }
+                "ca_file" => k.ca_file = Some(mcp_server_path(&from, name, key, &string(key, v)?)?),
+                "token_file" => {
+                    k.token_file = Some(mcp_server_path(&from, name, key, &string(key, v)?)?)
+                }
                 "enabled" => {
                     k.enabled = v
                         .as_bool()
@@ -1848,9 +1886,46 @@ fn mcp_tables(
                 }
             }
         }
+        // An HTTP-only key on a stdio table is a table written against the wrong server: the
+        // operator meant an `url`, and silently ignoring the key would leave the pin unread.
+        if k.command.is_some()
+            && k.url.is_none()
+            && let Some(key) = MCP_HTTP_ONLY
+                .iter()
+                .copied()
+                .find(|key| t.contains_key(*key))
+        {
+            return Err(format!(
+                "{from}: [mcp.{name}] `{key}` is an http key, and this table names a stdio \
+                 `command`; set `url` instead"
+            ));
+        }
+        // Two sources for one header: the table says which is wrong, and picking either is a guess.
+        if k.token_file.is_some()
+            && k.headers
+                .keys()
+                .any(|h| h.eq_ignore_ascii_case("authorization"))
+        {
+            return Err(format!(
+                "{from}: [mcp.{name}] sets both `token_file` and `headers.Authorization`; one of \
+                 them, not both"
+            ));
+        }
         out.insert(name.clone(), k);
     }
     Ok(out)
+}
+
+/// A file a `[mcp.NAME]` table names: absolute, `~/` allowed.
+fn mcp_server_path(
+    from: &impl std::fmt::Display,
+    name: &str,
+    key: &str,
+    raw: &str,
+) -> Result<PathBuf, String> {
+    absolute_from_home(raw).ok_or_else(|| {
+        format!("{from}: [mcp.{name}] `{key}` is an absolute path (`~/` allowed), not `{raw}`")
+    })
 }
 
 /// `[output]` in a `leticode.toml`: the cap a tool result is spilled at, the head and tail kept
