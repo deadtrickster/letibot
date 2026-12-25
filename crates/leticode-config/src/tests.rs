@@ -3154,6 +3154,80 @@ fn the_web_fetch_fallback_and_prefer_are_read_at_both_levels() {
     assert!(why.contains("is not a key"), "{why}");
 }
 
+/// `[web_fetch] timeout_s` and `solver`: the budget a patient shell would get, and the solver a
+/// bot check is handed to. Both unset by default, the project's winning over the user's, and each
+/// bad word refused with the shape it wanted.
+#[test]
+fn the_fetch_budget_and_the_solver_are_read_at_both_levels() {
+    let dir = project_dir("web_fetch_budget");
+    let none = LeticodeConfig::load(&write_file(&dir, "")).unwrap();
+    assert_eq!(
+        none.web_fetch.timeout_s, None,
+        "unset is the fetcher's own default"
+    );
+    assert_eq!(
+        none.web_fetch.solver, None,
+        "no solver means a blocked page stays blocked"
+    );
+
+    let set = write_file(
+        &dir,
+        "[web_fetch]\ntimeout_s = 90\nsolver = \"http://127.0.0.1:8191/v1\"\n",
+    );
+    let project = LeticodeConfig::load(&set).unwrap();
+    assert_eq!(project.web_fetch.timeout_s, Some(90));
+    assert_eq!(project.web_fetch.timeout(), Some(Duration::from_secs(90)));
+    assert_eq!(
+        project.web_fetch.solver.as_deref(),
+        Some("http://127.0.0.1:8191/v1")
+    );
+
+    let mut user = LeticodeConfig::default();
+    user.web_fetch.timeout_s = Some(30);
+    user.web_fetch.solver = Some("http://user.test:8191/v1".into());
+    assert_eq!(
+        user.overridden_by(&project).web_fetch.timeout_s,
+        Some(90),
+        "the project's budget wins"
+    );
+    assert_eq!(
+        user.overridden_by(&project).web_fetch.solver.as_deref(),
+        Some("http://127.0.0.1:8191/v1"),
+        "the project's solver wins"
+    );
+    assert_eq!(
+        user.overridden_by(&none).web_fetch.solver.as_deref(),
+        Some("http://user.test:8191/v1"),
+        "a project that said nothing leaves the user's solver"
+    );
+    assert_eq!(
+        user.overridden_by(&none).web_fetch.timeout(),
+        Some(Duration::from_secs(30))
+    );
+
+    let bad = write_file(&dir, "[web_fetch]\ntimeout_s = 0\n");
+    let why = LeticodeConfig::load(&bad).unwrap_err();
+    assert!(
+        why.contains("timeout_s") && why.contains("between 1 and 600"),
+        "{why}"
+    );
+    let bad = write_file(&dir, "[web_fetch]\ntimeout_s = 601\n");
+    let why = LeticodeConfig::load(&bad).unwrap_err();
+    assert!(why.contains("between 1 and 600"), "{why}");
+    let bad = write_file(&dir, "[web_fetch]\ntimeout_s = \"90\"\n");
+    let why = LeticodeConfig::load(&bad).unwrap_err();
+    assert!(why.contains("whole number of seconds"), "{why}");
+    let bad = write_file(&dir, "[web_fetch]\nsolver = \"ftp://solver.test\"\n");
+    let why = LeticodeConfig::load(&bad).unwrap_err();
+    assert!(why.contains("http(s) address"), "{why}");
+    let bad = write_file(&dir, "[web_fetch]\nsolver = \"\"\n");
+    let why = LeticodeConfig::load(&bad).unwrap_err();
+    assert!(why.contains("empty address"), "{why}");
+    let bad = write_file(&dir, "[web_fetch]\nsolver = 8191\n");
+    let why = LeticodeConfig::load(&bad).unwrap_err();
+    assert!(why.contains("http(s) address"), "{why}");
+}
+
 /// A good-copy directory of this test's own, with the in-memory cache and the warned set clear so
 /// the test starts like a fresh process. Serialised, because the environment is one per process.
 struct GoodEnv {

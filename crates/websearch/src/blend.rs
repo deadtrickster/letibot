@@ -9,7 +9,7 @@ use letibot_tools::builtins::external::web::{
     SafeSearch, SearchError, SearchHit, SearchProvider, SearchQuery, SearchRange, SearchResults,
 };
 
-use crate::{Brave, DeepSeek, SOURCE_BOTH, TIMEOUT};
+use crate::{BRAVE_ATTEMPTS, BRAVE_TIMEOUT, Brave, DeepSeek, SOURCE_BOTH, TIMEOUT};
 
 /// A search source `web_search` can attach.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -87,6 +87,18 @@ struct ActiveSources {
     dropped: Vec<Source>,
 }
 
+/// The blend deadline. Brave's own budget is longer than the general one and a timeout is asked
+/// twice, so a router holding Brave waits out both asks: cutting Brave off at the old 15s turned
+/// a source that answers on its second attempt into a source that "timed out", which is a
+/// failure this box caused and reported as Brave's.
+fn budget_for(sources: &[(Source, Arc<dyn SearchProvider>)]) -> Duration {
+    if sources.iter().any(|(s, _)| *s == Source::Brave) {
+        BRAVE_TIMEOUT * BRAVE_ATTEMPTS as u32
+    } else {
+        TIMEOUT
+    }
+}
+
 /// Brave and/or DeepSeek behind one `SearchProvider`.
 pub struct Router {
     sources: Vec<(Source, Arc<dyn SearchProvider>)>,
@@ -97,9 +109,9 @@ pub struct Router {
 impl Router {
     pub fn new(sources: Vec<(Source, Arc<dyn SearchProvider>)>, mode: Mode) -> Router {
         Router {
+            timeout: budget_for(&sources),
             sources,
             mode,
-            timeout: TIMEOUT,
         }
     }
 
@@ -584,4 +596,44 @@ fn normalise_url(raw: &str) -> String {
         key.push_str(&kept.join("&"));
     }
     key
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::KeySource;
+
+    // Neither constructor opens a socket; the endpoint is only remembered.
+    fn brave() -> (Source, Arc<dyn SearchProvider>) {
+        (
+            Source::Brave,
+            Arc::new(Brave::with_key(
+                "BSA-test".into(),
+                KeySource::Flag,
+                "http://127.0.0.1:1/res/v1/web/search",
+            )),
+        )
+    }
+
+    fn deepseek() -> (Source, Arc<dyn SearchProvider>) {
+        (
+            Source::DeepSeek,
+            Arc::new(DeepSeek::with_key(
+                "sk-test".into(),
+                "test key".to_string(),
+                "http://127.0.0.1:1/v1/tools/search",
+            )),
+        )
+    }
+
+    /// A router holding Brave waits out both of its asks. Cutting it at the general deadline
+    /// turned a source that answers on the second attempt into one reported as timed out.
+    #[test]
+    fn a_router_holding_brave_waits_out_both_asks() {
+        let two_asks = BRAVE_TIMEOUT * BRAVE_ATTEMPTS as u32;
+        assert_eq!(budget_for(&[brave()]), two_asks);
+        assert_eq!(budget_for(&[deepseek(), brave()]), two_asks);
+        assert_eq!(budget_for(&[deepseek()]), TIMEOUT);
+        assert_eq!(budget_for(&[]), TIMEOUT);
+    }
 }

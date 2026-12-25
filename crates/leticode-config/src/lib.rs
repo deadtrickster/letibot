@@ -2035,11 +2035,21 @@ impl WebFetchPrefer {
     }
 }
 
-/// `[web_fetch]` in a `leticode.toml`: the fallback switch and the preferred path.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// The longest `[web_fetch] timeout_s` means anything for. A fetch is a tool call inside a turn,
+/// and past ten minutes the operator is waiting on a page nobody should wait that long for.
+pub const MAX_FETCH_TIMEOUT_S: u64 = 600;
+
+/// `[web_fetch]` in a `leticode.toml`: the fallback switch, the preferred path, how long one
+/// fetch may take, and the challenge solver a bot check is handed to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WebFetchKeys {
     pub fallback: Option<WebFetchFallback>,
     pub prefer: Option<WebFetchPrefer>,
+    /// The whole budget for one hop, in seconds. Unset is `letibot_webfetch::TIMEOUT`.
+    pub timeout_s: Option<u64>,
+    /// The FlareSolverr endpoint a bot check is handed to, e.g. `http://127.0.0.1:8191/v1`.
+    /// Unset means a blocked page stays blocked: nothing is asked of a solver that was not named.
+    pub solver: Option<String>,
 }
 
 impl WebFetchKeys {
@@ -2051,6 +2061,37 @@ impl WebFetchKeys {
     pub fn prefers_deepseek(&self) -> bool {
         matches!(self.prefer, Some(WebFetchPrefer::DeepSeek))
     }
+
+    /// The fetch budget, or `None` when the fetcher's own default stands.
+    pub fn timeout(&self) -> Option<Duration> {
+        self.timeout_s.map(Duration::from_secs)
+    }
+}
+
+/// A FlareSolverr endpoint: an http(s) address with a host. Checked at read, because the failure
+/// this prevents is a typo that only shows up on the first blocked page. The address is the
+/// operator's own service, so loopback is expected here, not refused.
+fn solver_address(word: &str) -> Result<String, String> {
+    let w = word.trim();
+    if w.is_empty() {
+        return Err(
+            "solver names an empty address; give the solver's endpoint, e.g. \
+                    \"http://127.0.0.1:8191/v1\""
+                .into(),
+        );
+    }
+    let rest = w
+        .strip_prefix("http://")
+        .or_else(|| w.strip_prefix("https://"))
+        .ok_or_else(|| {
+            format!(
+                "solver is an http(s) address such as \"http://127.0.0.1:8191/v1\", not \"{w}\""
+            )
+        })?;
+    if rest.split(['/', '?', '#']).next().unwrap_or("").is_empty() {
+        return Err(format!("solver names no host: \"{w}\""));
+    }
+    Ok(w.to_string())
 }
 
 fn web_fetch_keys(
@@ -2059,8 +2100,8 @@ fn web_fetch_keys(
     text: &str,
     user: bool,
 ) -> Result<WebFetchKeys, String> {
-    let keys = "the keys are `fallback` (\"deepseek\" or \"off\") and `prefer` (\"curl\" or \
-                \"deepseek\")";
+    let keys = "the keys are `fallback` (\"deepseek\" or \"off\"), `prefer` (\"curl\" or \"deepseek\"), \
+                `timeout_s` (a whole number of seconds) and `solver` (a FlareSolverr address)";
     let table = table_at(value, path, text, "web_fetch", keys)?;
     let mut out = WebFetchKeys::default();
     for (key, v) in table {
@@ -2085,6 +2126,32 @@ fn web_fetch_keys(
                 })?;
                 out.prefer =
                     Some(WebFetchPrefer::parse(word).map_err(|why| format!("{from}: {why}"))?);
+            }
+            "timeout_s" => {
+                let n = v.as_integer().ok_or_else(|| {
+                    format!(
+                        "{from}: [web_fetch] timeout_s is a whole number of seconds, not {}",
+                        kind_of(v)
+                    )
+                })?;
+                if !(1..=MAX_FETCH_TIMEOUT_S as i64).contains(&n) {
+                    return Err(format!(
+                        "{from}: [web_fetch] timeout_s is between 1 and {MAX_FETCH_TIMEOUT_S} \
+                         seconds, not {n}"
+                    ));
+                }
+                out.timeout_s = Some(n as u64);
+            }
+            "solver" => {
+                let word = v.as_str().ok_or_else(|| {
+                    format!(
+                        "{from}: [web_fetch] solver is an http(s) address such as \
+                         \"http://127.0.0.1:8191/v1\", not {}",
+                        kind_of(v)
+                    )
+                })?;
+                out.solver =
+                    Some(solver_address(word).map_err(|why| format!("{from}: [web_fetch] {why}"))?);
             }
             other => {
                 return Err(format!(
@@ -4440,6 +4507,12 @@ impl LeticodeConfig {
             web_fetch: WebFetchKeys {
                 fallback: other.web_fetch.fallback.or(self.web_fetch.fallback),
                 prefer: other.web_fetch.prefer.or(self.web_fetch.prefer),
+                timeout_s: other.web_fetch.timeout_s.or(self.web_fetch.timeout_s),
+                solver: other
+                    .web_fetch
+                    .solver
+                    .clone()
+                    .or(self.web_fetch.solver.clone()),
             },
             web_search: self.web_search.overridden_by(&other.web_search),
             // The user's over the project's, the reverse of the models: see [`NotesKeys`].

@@ -2634,8 +2634,42 @@ impl Harness {
                 fallback: wf.fallback_enabled(),
                 prefer_deepseek: wf.prefers_deepseek(),
             };
+            // The solver is the operator's own service and opt-in. A bad address is refused here,
+            // where the sentence names the key, rather than on the first page a bot check blocks.
+            let solver = match wf.solver.as_deref() {
+                Some(addr) => {
+                    let budget = wf.timeout().unwrap_or(letibot_webfetch::TIMEOUT);
+                    match letibot_webfetch::SolverFetcher::new(addr, budget) {
+                        Ok(s) => Some(s),
+                        Err(why) => return Err(HarnessError::Setup(format!("--web-fetch: {why}"))),
+                    }
+                }
+                None => None,
+            };
+            // A blocked page is worth saying what this box does about it, in the order it does it:
+            // the solver first when one is set, the paid fallback after it.
+            let mut tries: Vec<String> = Vec::new();
+            if solver.is_some() {
+                tries.push(format!(
+                    "the challenge solver at {}",
+                    wf.solver.as_deref().unwrap_or("")
+                ));
+            }
+            if policy.fallback {
+                tries.push("DeepSeek's Fetch API".to_string());
+            }
+            let curl = match tries.is_empty() {
+                true => curl,
+                false => {
+                    curl.with_bot_hint(format!("this box then tries {}", tries.join(", and then ")))
+                }
+            };
+            let curl = match wf.timeout() {
+                Some(t) => curl.with_timeout(t),
+                None => curl,
+            };
             // The DeepSeek fallback runs inside this tool under the same gate and call.
-            external.fetch = letibot_webfetch::attach(curl, policy);
+            external.fetch = letibot_webfetch::attach_with_solver(curl, policy, solver);
         }
         // MCP servers from the user file, and a checkout's `.mcp.json` only where the user file
         // trusts it; a project leticode.toml's `[mcp]` is named and not started.

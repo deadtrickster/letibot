@@ -240,6 +240,52 @@ fn a_deepseek_404_after_a_curl_failure_reports_both_reasons() {
     assert_eq!(ds_stub.requests().len(), 1, "404 is permanent, no retry");
 }
 
+/// An empty balance is a fact about the account, not about the page: the fetch that finds it says
+/// so in full, and the fetches after that say only that it was already said.
+#[test]
+fn an_empty_deepseek_balance_is_said_once_per_session() {
+    let curl_stub = Stub::new(vec![
+        http(403, "text/html", "forbidden"),
+        http(403, "text/html", "forbidden"),
+    ]);
+    let ds_stub = Stub::new(vec![
+        (
+            402,
+            "application/json",
+            r#"{"error":{"message":"Insufficient Balance","type":"billing_error"}}"#.to_string(),
+        ),
+        (
+            402,
+            "application/json",
+            r#"{"error":{"message":"Insufficient Balance","type":"billing_error"}}"#.to_string(),
+        ),
+    ]);
+    let curl = CurlFetcher::for_test("curl test");
+    let ds = stub_deepseek(&ds_stub);
+    let fetcher = compose(Arc::new(curl), Some(Arc::new(ds)), None, fallback_policy());
+    let mut h = writable_external_harness(ExternalBackends {
+        fetch: fetcher,
+        ..scripted::attached()
+    });
+    let url = format!("{}/page", curl_stub.base);
+
+    let first = call(&mut h, &url).render();
+    assert!(first.contains("balance is empty (402)"), "{first}");
+    assert!(
+        first.contains("Insufficient Balance"),
+        "the API's own words: {first}"
+    );
+    assert!(first.contains("Top up"), "{first}");
+
+    let second = call(&mut h, &url).render();
+    assert!(second.contains("402 again"), "{second}");
+    assert!(
+        !second.contains("Top up"),
+        "the advice is not repeated on every fetch: {second}"
+    );
+    assert_eq!(ds_stub.requests().len(), 2, "one ask per fetch");
+}
+
 #[test]
 fn no_key_means_no_fallback_and_the_missing_key_is_said_once() {
     let dir = std::env::temp_dir().join(format!(
