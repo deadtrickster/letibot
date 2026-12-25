@@ -146,10 +146,35 @@ pub fn specs(
                 env: k.env.clone(),
                 cwd: k.cwd.clone(),
             },
-            (None, Some(url)) => letibot_mcp_client::Transport::Http {
-                url: url.clone(),
-                headers: k.headers.clone(),
-            },
+            (None, Some(url)) => {
+                let mut headers = k.headers.clone();
+                // Read here, once per resolution: at open and again at every `/mcp reload`, so a
+                // rotated token is picked up without a daemon restart, and a changed header value
+                // is a changed spec, which is what makes the pool reconnect.
+                if let Some(file) = &k.token_file {
+                    match bearer_token(file) {
+                        Ok(token) => {
+                            headers.insert("Authorization".into(), format!("Bearer {token}"));
+                        }
+                        Err(why) => {
+                            bad.push(letibot_mcp_client::Failure {
+                                server: name.clone(),
+                                why,
+                            });
+                            continue;
+                        }
+                    }
+                }
+                letibot_mcp_client::Transport::Http {
+                    url: url.clone(),
+                    headers,
+                    ca_file: k.ca_file.clone(),
+                    connect_timeout: k.connect_timeout_seconds.map_or(
+                        letibot_mcp_client::DEFAULT_CONNECT_TIMEOUT,
+                        Duration::from_secs,
+                    ),
+                }
+            }
             (c, _) => {
                 bad.push(letibot_mcp_client::Failure {
                     server: name.clone(),
@@ -171,6 +196,51 @@ pub fn specs(
         });
     }
     (specs, bad)
+}
+
+/// The bearer token a `token_file` holds, trimmed. A file group- or world-readable is refused by
+/// name: a token anybody on the box can read is not a secret, and reading it anyway would make the
+/// daemon the one that spread it. The value itself is in none of these sentences.
+fn bearer_token(file: &Path) -> Result<String, String> {
+    let unreadable =
+        |e: std::io::Error| format!("its `token_file` {} could not be read: {e}", file.display());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(file)
+            .map_err(unreadable)?
+            .permissions()
+            .mode();
+        if mode & 0o044 != 0 {
+            return Err(format!(
+                "its `token_file` {} is readable by {} (mode {:04o}); make it 600",
+                file.display(),
+                if mode & 0o004 != 0 {
+                    "everyone"
+                } else {
+                    "the group"
+                },
+                mode & 0o777,
+            ));
+        }
+    }
+    let text = std::fs::read_to_string(file).map_err(unreadable)?;
+    let token = text.trim();
+    if token.is_empty() {
+        return Err(format!(
+            "its `token_file` {} holds no token",
+            file.display()
+        ));
+    }
+    // One header value, so a file of prose, or of two tokens, cannot become a split header.
+    if token.lines().count() > 1 {
+        return Err(format!(
+            "its `token_file` {} holds {} lines; it holds one token",
+            file.display(),
+            token.lines().count()
+        ));
+    }
+    Ok(token.to_string())
 }
 
 /// The daemon's servers: one process per distinct spec, shared by every session naming it.
@@ -674,6 +744,156 @@ mod tests {
         };
         assert_eq!(command, &ws.join("./bin/srv").display().to_string());
         assert_eq!(cwd.as_deref(), Some(ws.as_path()));
+    }
+
+    #[cfg(unix)]
+    fn token_dir(test: &str) -> PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("letibot-mcp-token-{}-{test}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A token file with the mode it is to be read at, since the mode is part of what is tested.
+    #[cfg(unix)]
+    fn token_at(dir: &Path, name: &str, text: &str, mode: u32) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join(name);
+        std::fs::write(&p, text).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(mode)).unwrap();
+        p
+    }
+
+    #[cfg(unix)]
+    fn token_tables(file: &Path) -> Tables {
+        let mut tables = Tables::new();
+        tables.insert(
+            "resolve".into(),
+            Ok(McpServerKeys {
+                url: Some("https://192.168.1.157:18190/mcp".into()),
+                token_file: Some(file.to_path_buf()),
+                // The table reader sets this; the derived default is a disabled table.
+                enabled: true,
+                ..Default::default()
+            }),
+        );
+        tables
+    }
+
+    /// The token is read where a table becomes a spec - at open and at every `/mcp reload` - so a
+    /// rotated token is a changed spec, which is what makes the pool reconnect.
+    #[cfg(unix)]
+    #[test]
+    fn a_token_file_becomes_the_bearer_header_of_its_server() {
+        let dir = token_dir("bearer");
+        let file = token_at(&dir, "token", "  s3cr3t-not-for-logs  \n", 0o600);
+        let (specs, bad) = specs(&token_tables(&file));
+        assert!(bad.is_empty(), "{bad:?}");
+        let letibot_mcp_client::Transport::Http {
+            headers,
+            ca_file,
+            connect_timeout,
+            ..
+        } = &specs[0].transport
+        else {
+            panic!("{:?}", specs[0]);
+        };
+        assert_eq!(headers["Authorization"], "Bearer s3cr3t-not-for-logs");
+        assert_eq!(*ca_file, None);
+        assert_eq!(
+            *connect_timeout,
+            letibot_mcp_client::DEFAULT_CONNECT_TIMEOUT,
+            "a table that says nothing gets the short deadline"
+        );
+        // And a printed spec says a token is set without saying which one.
+        let printed = format!("{:?}", specs[0]);
+        assert!(!printed.contains("s3cr3t"), "{printed}");
+    }
+
+    /// The pin and the deadline reach the spec as the table wrote them, so a change to either is a
+    /// changed spec on `/mcp reload`.
+    #[test]
+    fn an_http_tables_ca_file_and_connect_deadline_are_its_specs() {
+        let mut tables = Tables::new();
+        tables.insert(
+            "resolve".into(),
+            Ok(McpServerKeys {
+                url: Some("https://192.168.1.157:18190/mcp".into()),
+                ca_file: Some(PathBuf::from("/mcp/resolve-ca.pem")),
+                connect_timeout_seconds: Some(3),
+                enabled: true,
+                ..Default::default()
+            }),
+        );
+        let (specs, bad) = specs(&tables);
+        assert!(bad.is_empty(), "{bad:?}");
+        let letibot_mcp_client::Transport::Http {
+            ca_file,
+            connect_timeout,
+            ..
+        } = &specs[0].transport
+        else {
+            panic!("{:?}", specs[0]);
+        };
+        assert_eq!(ca_file.as_deref(), Some(Path::new("/mcp/resolve-ca.pem")));
+        assert_eq!(*connect_timeout, Duration::from_secs(3));
+    }
+
+    /// A rotated token is a changed spec, which is what makes `/mcp reload` reconnect the server
+    /// without a daemon restart.
+    #[cfg(unix)]
+    #[test]
+    fn a_rotated_token_is_a_changed_spec() {
+        let dir = token_dir("rotated");
+        let file = token_at(&dir, "token", "one\n", 0o600);
+        let (before, bad) = specs(&token_tables(&file));
+        assert!(bad.is_empty(), "{bad:?}");
+        token_at(&dir, "token", "two\n", 0o600);
+        let (after, bad) = specs(&token_tables(&file));
+        assert!(bad.is_empty(), "{bad:?}");
+        assert_ne!(before, after);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_token_file_the_group_or_the_world_can_read_is_refused_by_name() {
+        let dir = token_dir("perms");
+        for (mode, who) in [(0o644, "everyone"), (0o640, "the group")] {
+            let file = token_at(&dir, &format!("token-{mode:o}"), "s3cr3t\n", mode);
+            let (specs, bad) = specs(&token_tables(&file));
+            assert!(specs.is_empty(), "a token anybody can read starts nothing");
+            let why = &bad[0].why;
+            assert!(why.contains(&file.display().to_string()), "{why}");
+            assert!(why.contains(who), "{why}");
+            assert!(why.contains("600"), "{why}");
+            // The refusal is a line an operator reads, so it names the file and never the secret.
+            assert!(!why.contains("s3cr3t"), "{why}");
+            assert!(
+                refused_lines(&bad)[0].contains("`resolve`"),
+                "the open's line names the server too: {}",
+                refused_lines(&bad)[0]
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_token_file_that_is_missing_empty_or_two_lines_is_refused_by_name() {
+        let dir = token_dir("unreadable");
+        let missing = dir.join("no-token");
+        let (started, bad) = specs(&token_tables(&missing));
+        assert!(started.is_empty());
+        assert!(bad[0].why.contains("could not be read"), "{}", bad[0].why);
+        assert!(bad[0].why.contains("no-token"), "{}", bad[0].why);
+
+        let empty = token_at(&dir, "empty", "   \n", 0o600);
+        let (_, bad) = specs(&token_tables(&empty));
+        assert!(bad[0].why.contains("holds no token"), "{}", bad[0].why);
+
+        // One header value: a file of two tokens is not one token with a newline in it.
+        let two = token_at(&dir, "two", "one\ntwo\n", 0o600);
+        let (_, bad) = specs(&token_tables(&two));
+        assert!(bad[0].why.contains("2 lines"), "{}", bad[0].why);
     }
 
     /// A `.mcp.json` server whose command names a variable nobody set is refused by name, and the

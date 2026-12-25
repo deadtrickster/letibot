@@ -30,3 +30,6 @@ letibot-tools = { workspace = true, features = ["testing"] }
 letibot-transcript.workspace = true
 # The one door a test skips through, so `LETIBOT_REQUIRE_APPARATUS=1` can refuse the skip.
 letibot-tokencore.workspace = true
+# The TLS server the pin tests speak. Already in the tree through ureq and only its `ring`
+# provider is compiled, so the fixtures hand it DER rather than PEM.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

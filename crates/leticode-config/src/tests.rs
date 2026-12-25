@@ -2764,6 +2764,93 @@ fn an_mcp_name_that_cannot_be_split_or_an_unknown_key_is_refused() {
     assert!(e.contains("`comand` is not a key"), "{e}");
 }
 
+/// The three keys a LAN server with a self-signed certificate and a bearer token needs.
+#[test]
+fn an_mcp_http_table_loads_a_pinned_root_a_token_file_and_a_connect_deadline() {
+    let dir = project_dir("mcp_tls_keys");
+    let path = write_file(
+        &dir,
+        "[mcp.resolve]\nurl = \"https://192.168.1.157:18190/mcp\"\n\
+         ca_file = \"~/mcp/resolve-ca.pem\"\ntoken_file = \"/run/resolve/token\"\n\
+         connect_timeout_seconds = 3\n",
+    );
+    let user = LeticodeConfig::load_as(&path, Level::User).unwrap();
+    let k = &user.mcp["resolve"];
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    assert_eq!(
+        k.ca_file.as_deref(),
+        Some(home.join("mcp/resolve-ca.pem").as_path()),
+        "`~/` is the home directory"
+    );
+    assert_eq!(
+        k.token_file.as_deref(),
+        Some(Path::new("/run/resolve/token"))
+    );
+    assert_eq!(k.connect_timeout_seconds, Some(3));
+    assert_eq!(
+        k.timeout_seconds, None,
+        "the connect deadline does not stand in for the call's"
+    );
+}
+
+#[test]
+fn an_mcp_token_file_and_an_explicit_authorization_header_are_refused_together() {
+    let dir = project_dir("mcp_token_conflict");
+    let bad = write_file(
+        &dir,
+        "[mcp.a]\nurl = \"https://h/mcp\"\ntoken_file = \"/run/t\"\n\
+         headers = { Authorization = \"Bearer x\" }\n",
+    );
+    let e = LeticodeConfig::load(&bad).unwrap_err();
+    assert!(
+        e.contains("`token_file`") && e.contains("`headers.Authorization`"),
+        "{e}"
+    );
+    // The same header in its lower-case spelling is the same contradiction.
+    let bad = write_file(
+        &dir,
+        "[mcp.a]\nurl = \"https://h/mcp\"\ntoken_file = \"/run/t\"\n\
+         headers = { authorization = \"Bearer x\" }\n",
+    );
+    assert!(
+        LeticodeConfig::load(&bad)
+            .unwrap_err()
+            .contains("token_file")
+    );
+    // Either one alone is what a table means.
+    let ok = write_file(
+        &dir,
+        "[mcp.a]\nurl = \"https://h/mcp\"\ntoken_file = \"/run/t\"\n",
+    );
+    assert!(LeticodeConfig::load(&ok).is_ok());
+}
+
+#[test]
+fn an_mcp_http_key_on_a_stdio_table_or_a_relative_path_is_refused() {
+    let dir = project_dir("mcp_tls_refused");
+    let bad = write_file(
+        &dir,
+        "[mcp.a]\ncommand = \"srv\"\nca_file = \"/x/ca.pem\"\n",
+    );
+    let e = LeticodeConfig::load(&bad).unwrap_err();
+    assert!(e.contains("`ca_file` is an http key"), "{e}");
+    let bad = write_file(
+        &dir,
+        "[mcp.a]\nurl = \"https://h/mcp\"\nca_file = \"ca.pem\"\n",
+    );
+    let e = LeticodeConfig::load(&bad).unwrap_err();
+    assert!(e.contains("absolute path") && e.contains("`ca.pem`"), "{e}");
+    let bad = write_file(
+        &dir,
+        "[mcp.a]\nurl = \"https://h/mcp\"\nconnect_timeout_seconds = 0\n",
+    );
+    let e = LeticodeConfig::load(&bad).unwrap_err();
+    assert!(
+        e.contains("`connect_timeout_seconds` is an int >= 1"),
+        "{e}"
+    );
+}
+
 #[test]
 fn a_projects_mcp_json_is_read_in_the_shared_shape() {
     let dir = project_dir("mcp_json");
