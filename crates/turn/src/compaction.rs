@@ -2734,10 +2734,11 @@ pub enum RollingFailure {
         pass: u64,
         requested: Option<u64>,
         limit: Option<u64>,
-        /// The pass's prompt as the ledger counts it.
+        /// The pass's prompt as the ledger counted what it sent, clip included.
         ledger: u64,
         cap: u32,
-        /// The pass was one exchange, so no smaller plan of it exists.
+        /// The pass was one exchange, and planned again under the door's own numbers it is the same
+        /// request: no smaller ask of it exists.
         single: bool,
         /// How many plans of this pass the door refused, this one included.
         replans: u32,
@@ -2796,27 +2797,20 @@ pub fn fold_rolling(
             return Err(RollingFailure::Other(TurnFailure::Cancelled));
         }
         let carried_ledger = carried_ledger(engine, &carried);
-        let Some(room) = door.slice_room(carried_ledger) else {
-            return Err(RollingFailure::NoRoom {
-                window: door.window,
-                prefix: door.prefix_tokens,
-                carried: carried_ledger,
-            });
-        };
-        let (pass, next) = plan_from(&seams, per_item, at, room);
-        // One exchange larger than the room goes alone, its bodies clipped to a share of the room
-        // each: the ceiling is this pass's, so a group of ten parallel reads cannot make a prompt
-        // the door is known to refuse.
-        let single = next == at + 1;
-        let slice: u64 = per_item[pass.from..pass.to].iter().sum();
-        let ceiling_here = if single && slice > room {
-            (room / (pass.to - pass.from) as u64).max(crate::evict::BODY_FLOOR as u64) as usize
-        } else {
-            ceiling
-        };
-        let ledger = door.prefix_tokens + carried_ledger + slice;
+        let planned =
+            |door: &RollingDoor| a_pass(door, &seams, per_item, at, carried_ledger, ceiling);
+        let ask = planned(&door)?;
+        let PassAsk {
+            pass,
+            next,
+            single,
+            ceiling: ceiling_here,
+            ..
+        } = ask;
         let scratch = format!("{scratch_id}-{}-{}", done + 1, asks + 1);
         asks += 1;
+        // What the scratch held when the door last answered, until it does.
+        let mut asked = ask.ledger;
         let one = summarise_one(
             engine,
             prefix,
@@ -2832,6 +2826,7 @@ pub fn fold_rolling(
             measured,
             cap,
             ceiling_here,
+            &mut asked,
         );
         match one {
             Ok(one) => {
@@ -2878,7 +2873,10 @@ pub fn fold_rolling(
                     door.window = (door.window / 2).max(1);
                 }
                 if let Some(prompt) = refusal.prompt_tokens().filter(|p| *p > 0) {
-                    door.ledger_per_door = (ledger, prompt);
+                    // Paired with what the ledger counted the scratch at, clip included: the pass's
+                    // estimate is the slice before the clip, and a door read against that is a door
+                    // believed to count fewer tokens than it does.
+                    door.ledger_per_door = (asked, prompt);
                 }
                 say(RollingSay::Refused {
                     pass: done + 1,
@@ -2886,12 +2884,16 @@ pub fn fold_rolling(
                     limit: refusal.limit,
                     replans,
                 });
-                if single || replans > MAX_PASS_REPLANS {
+                // A pass of one exchange has no smaller plan, so it is asked again only where the
+                // door's numbers made it a smaller request; the same request is the one just refused.
+                let same =
+                    single && planned(&door).is_ok_and(|again| !smaller_request(ask, again, items));
+                if replans > MAX_PASS_REPLANS || same {
                     return Err(RollingFailure::Refused {
                         pass: done + 1,
                         requested: refusal.requested,
                         limit: refusal.limit,
-                        ledger,
+                        ledger: asked,
                         cap,
                         single,
                         replans,
@@ -2904,6 +2906,82 @@ pub fn fold_rolling(
     all.evicted = all.units.len();
     all.gone = all.units.iter().map(|u| u.gone).sum();
     Ok(all)
+}
+
+/// One pass as it is about to be asked: its slice and the seam it leaves the fold at, whether it is
+/// one exchange, the slice's cost as the ledger estimates it before the pass clips anything, and
+/// the ceiling its bodies are clipped to. Two asks over one slice with one ceiling are one request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PassAsk {
+    pass: FoldPass,
+    next: usize,
+    single: bool,
+    ledger: u64,
+    ceiling: usize,
+}
+
+/// The pass from `at` as the door stands: the room it leaves and the groups that fit it, and for
+/// one exchange larger than the room a ceiling of a share of the room each - this pass's own, so a
+/// group of ten parallel reads cannot make a prompt the door is known to refuse.
+fn a_pass(
+    door: &RollingDoor,
+    seams: &[usize],
+    per_item: &[u64],
+    at: usize,
+    carried_ledger: u64,
+    ceiling: usize,
+) -> Result<PassAsk, RollingFailure> {
+    let Some(room) = door.slice_room(carried_ledger) else {
+        return Err(RollingFailure::NoRoom {
+            window: door.window,
+            prefix: door.prefix_tokens,
+            carried: carried_ledger,
+        });
+    };
+    let (pass, next) = plan_from(seams, per_item, at, room);
+    let single = next == at + 1;
+    let slice: u64 = per_item[pass.from..pass.to].iter().sum();
+    let ceiling = if single && slice > room {
+        (room / (pass.to - pass.from) as u64)
+            .max(crate::evict::BODY_FLOOR as u64)
+            .min(usize::MAX as u64) as usize
+    } else {
+        ceiling
+    };
+    Ok(PassAsk {
+        pass,
+        next,
+        single,
+        ledger: door.prefix_tokens + carried_ledger + slice,
+        ceiling,
+    })
+}
+
+/// Whether `again` is a smaller request than `was`: a shorter slice, or the same slice with more of
+/// its bodies stood as stubs. `evict::clip_oversized` replaces a body over the ceiling whole, so
+/// which bodies go is the only difference two ceilings make.
+fn smaller_request(was: PassAsk, again: PassAsk, items: &[TranscriptItem]) -> bool {
+    if again.pass != was.pass {
+        return again.pass.to < was.pass.to;
+    }
+    let slice = &items[was.pass.from..was.pass.to];
+    again.ceiling < was.ceiling
+        && stubs_under(slice, again.ceiling) > stubs_under(slice, was.ceiling)
+}
+
+/// How many of `slice`'s bodies a ceiling stands as stubs, by `evict::clip_oversized`'s own rule
+/// but for the store's word, which is the same for both of two ceilings.
+fn stubs_under(slice: &[TranscriptItem], ceiling: usize) -> usize {
+    slice
+        .iter()
+        .filter(|item| {
+            matches!(
+                item,
+                TranscriptItem::ToolResult { payload, .. }
+                    if payload.len() > ceiling && payload.len() >= crate::evict::BODY_FLOOR
+            )
+        })
+        .count()
 }
 
 /// What the record carried into a pass costs, in ledger units: the lead and the record, counted
@@ -3131,6 +3209,9 @@ fn summarise_one(
     // stands as a stub naming where its body is, so an old store's giant row can never make a fold
     // prompt that no door will hold.
     ceiling: usize,
+    // Set to the prompt as the ledger counted it on the attempt the door last answered or refused,
+    // clip included: the pair a rolling fold plans by is made from what was sent.
+    asked: &mut u64,
 ) -> Result<Harvest, TurnFailure> {
     if engine.cancel_requested() {
         return Err(TurnFailure::Cancelled);
@@ -3193,7 +3274,7 @@ fn summarise_one(
     engine.salvage = SalvageBudget::new(1);
     // The prompt as the ledger last counted it before the door answered, for the pair a rolling
     // fold plans by: the scratch grows with every salvage, so it is read per attempt.
-    let mut prompt_ledger = prompt_tokens;
+    *asked = prompt_tokens;
     // Progress, not warnings: warnings per half would be four rows per compaction.
     let ok = run_half(sink, half, halves, prompt_tokens, measured, |progress| {
         engine.without_reasoning_if(!reshapes, |engine| -> Result<TurnOk, TurnFailure> {
@@ -3201,7 +3282,7 @@ fn summarise_one(
                 // A half is a scratch transcript, not this session's record: it gets the room
                 // the caller held back for it plus the thinking's allowance, and its own salvage
                 // loop below.
-                prompt_ledger = scratch.ledger.len() as u64;
+                *asked = scratch.ledger.len() as u64;
                 let run = answerer.run(engine, &mut scratch, progress, Some(cap));
                 if engine.cancel_requested() {
                     return Err(TurnFailure::Cancelled);
@@ -3235,8 +3316,7 @@ fn summarise_one(
     let reduced_gone = reduced.gone();
     let mut units = clipped.units;
     units.extend(reduced.units);
-    let door_count =
-        (ok.metrics.prompt_tokens > 0).then_some((prompt_ledger, ok.metrics.prompt_tokens));
+    let door_count = (ok.metrics.prompt_tokens > 0).then_some((*asked, ok.metrics.prompt_tokens));
     Ok(Harvest {
         evicted: units.len(),
         gone: gone + reduced_gone,
@@ -3344,6 +3424,8 @@ pub fn summarise_first_half(
     measured: Option<(u64, u64)>,
     ceiling: usize,
 ) -> Result<Harvest, TurnFailure> {
+    // This fold has one pass, so the count it was sent at is nobody's to plan by.
+    let mut asked = 0u64;
     summarise_one(
         engine,
         prefix,
@@ -3359,6 +3441,7 @@ pub fn summarise_first_half(
         measured,
         summary_output_tokens(None),
         ceiling,
+        &mut asked,
     )
 }
 
