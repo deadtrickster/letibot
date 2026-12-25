@@ -100,12 +100,14 @@ impl SeatCell {
         self.owns.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// The board changed: the in-progress row is what it works on, and a status set on a row that
-    /// has closed is cleared.
+    /// The board changed: the newest in-progress row is what it works on, and a status set on a row
+    /// that has closed is cleared. New rows are appended, so the newest in-progress row is the last
+    /// one in board order, not the first.
     pub fn todos(&self, todos: &[TodoEntry]) {
         let title = |t: &TodoEntry| todo_title(&t.content).to_string();
         let doing = todos
             .iter()
+            .rev()
             .find(|t| t.status == TodoStatus::InProgress)
             .map(title)
             .unwrap_or_default();
@@ -362,6 +364,16 @@ mod tests {
         c.todos(&[row("wire the port", TodoStatus::Completed)]);
         assert!(c.facts(100_002).working.status.is_none(), "its row closed");
         assert_eq!(c.declare("", None, 0), "status cleared");
+    }
+
+    #[test]
+    fn the_newest_in_progress_row_is_what_the_seat_is_on() {
+        let c = SeatCell::new("/nowhere", None);
+        c.todos(&[
+            row("the old row", TodoStatus::InProgress),
+            row("the new row", TodoStatus::InProgress),
+        ]);
+        assert_eq!(c.working().row, "the new row");
     }
 
     #[test]
