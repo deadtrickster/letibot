@@ -65,6 +65,7 @@ pub mod migrate;
 mod notes;
 mod roles;
 mod rooms;
+mod schedule;
 mod session;
 mod stats;
 mod store;
@@ -286,6 +287,7 @@ pub const VERB_WORDS: &[&str] = &[
     "notes",
     "release",
     "rooms",
+    "schedule",
     "session",
     "shadow",
     "stats",
@@ -559,6 +561,8 @@ fn main() -> ExitCode {
                     letibot_dash::cli::run(&tail())
                 } else if word == "rooms" {
                     rooms::run(&tail())
+                } else if word == "schedule" {
+                    schedule::run(&tail())
                 } else if word == "log-level" {
                     // A running daemon's log level, moved live over its socket: the daemon's own
                     // `/log-level`, so no restart and no second spelling of what a level is.
@@ -657,6 +661,8 @@ VERBS
                               `refresh` fetches models.dev now and says which models moved
   rooms [VERB]                the box's room coordinator (docs/room.md): bare runs it in the
                               foreground; the same verbs as browser
+  schedule VERB [ARGS]        the fleet scheduler (docs/scheduler.md): ls, run, pause,
+                              resume; `pause --all` or ~/.config/letibot/scheduler.off stop it
   log-level session|room      a running daemon's log level, moved live over its socket: `warn`,
    [LEVEL] [--persist]         `info`, `debug`; omit LEVEL to read it, `--persist` to keep it
                               across restarts
