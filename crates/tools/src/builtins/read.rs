@@ -467,14 +467,18 @@ fn clip(line: &str, max: usize) -> (String, bool) {
 fn missing(ctx: &mut InvokeCtx<'_>, path: &str) -> Invocation {
     let (dir, entries) = nearest_listing(ctx.backend, path);
     let near = near_names(path, &entries, 5);
-    let mut body = render_listing(&dir, &entries, 40);
+    // The miss is said in the payload: with no error class to carry it, this is the only place
+    // a reader learns the file is not there.
+    let mut body = format!("no file at `{path}`\n\n");
+    body.push_str(&render_listing(&dir, &entries, 40));
     if !near.is_empty() {
         body.push_str(&format!("\nclosest names here: {}\n", near.join(", ")));
     }
-    // Failed, not Abstained: the tool was asked for a specific file and there is no
-    // file. The body is what makes the miss answer itself, not the class.
-    // The miss is the outcome's and the listing names its own directory; the note is the step.
-    Invocation::failed(format!("no file at `{path}`"), body)
+    // `Ok`, because that is what the description promises: "a missing path returns the nearest
+    // directory listing instead of an error". The listing IS the answer - what directory the
+    // guess was close to, and the names in it - so the wrong guess needs no second call. As
+    // `Failed` it read as a tool that broke, and every one of the 959 such rows counted as one.
+    Invocation::ok(body)
         .with_note("Call read again with one of these paths — do not guess a second one.")
 }
 
@@ -782,9 +786,14 @@ mod tests {
         let r = h.call("read", r#"{"path":"src/libb.rs"}"#);
         assert!(r.payload.contains("lib.rs"), "{}", r.payload);
         assert!(r.payload.contains("closest names"), "{}", r.payload);
-        // The miss once: the outcome says it, the note says only what to do.
+        // The miss once: the payload says it, the note says only what to do.
         let card = r.render();
         assert_eq!(card.matches("src/libb.rs").count(), 1, "{card}");
+        // And it is not an error: the description promises a listing instead of one, and the
+        // listing IS the answer. As `failed` it read as a tool that broke, 959 times.
+        assert!(r.is_grounded(), "the miss answers itself: {card}");
+        assert!(!card.contains("TOOL_ERROR"), "{card}");
+        assert!(card.contains("no file at `src/libb.rs`"), "{card}");
     }
 
     #[test]
