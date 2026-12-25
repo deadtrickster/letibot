@@ -915,7 +915,13 @@ mod tests {
             r#"{"path":"big.md","old_string":"aMIDDLEb","new_string":"aCENTREb"}"#,
         );
         assert!(!r.is_grounded(), "{}", r.render());
-        assert!(r.render().contains("column_offset=39999"), "{}", r.render());
+        // The piece to read again is given as the call, column and all.
+        assert!(
+            r.render()
+                .contains(r#"{"path": "big.md", "offset": 2, "limit": 1, "column_offset": 39999}"#),
+            "{}",
+            r.render()
+        );
 
         let r = h.call(
             "read",

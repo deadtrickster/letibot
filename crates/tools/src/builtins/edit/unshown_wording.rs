@@ -101,9 +101,15 @@ fn a_batch_refusal_lists_every_unshown_step_in_one_message() {
     assert!(out.contains("step 3"), "{out}");
     assert!(out.contains("lines 1-1"), "{out}");
     assert!(out.contains("lines 9-9"), "{out}");
-    // Each with the read that fixes it, aimed at the file on disk.
-    assert!(out.contains("offset=1 and limit=1"), "{out}");
-    assert!(out.contains("offset=9 and limit=1"), "{out}");
+    // Each with the read that fixes it, given as the call, aimed at the file on disk.
+    assert!(
+        out.contains(r#"{"path": "many.rs", "offset": 1, "limit": 1}"#),
+        "{out}"
+    );
+    assert!(
+        out.contains(r#"{"path": "many.rs", "offset": 9, "limit": 1}"#),
+        "{out}"
+    );
     // The step that was shown is not refused.
     assert!(!out.contains("step 2"), "{out}");
     assert!(out.contains("Nothing was written"), "{out}");
