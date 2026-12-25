@@ -2138,6 +2138,7 @@ fn a_long_post_becomes_a_record_one_read_answers_whole() {
     let dir = Scratch::new();
     let server = coordinator(&dir);
     let peer = seat(&server, "s-peer", A, Seat::Session);
+    let reader = seat(&server, "s-reader", A, Seat::Session);
     let op = seat(&server, OPERATOR, "", Seat::Operator);
     let whole = format!("the build is red at step three\n{}", "detail. ".repeat(400))
         .trim_end()
@@ -2153,8 +2154,8 @@ fn a_long_post_becomes_a_record_one_read_answers_whole() {
             m.seq
         )
     );
-    // The push carries the first line and the ref, never the whole: that is the point.
-    let (heard, _) = op.next();
+    // A model's push carries the first line and the ref, never the whole: that is the point.
+    let (heard, _) = reader.next();
     assert_eq!(heard.text, m.text);
     // The read of that seq is the door the ref names, and it answers the whole text.
     match op.call(Request::Read {
@@ -2178,6 +2179,47 @@ fn a_long_post_becomes_a_record_one_read_answers_whole() {
         "one read opened one record: {card:?}"
     );
     assert_eq!(card.counts.get("record_made"), Some(&1), "{card:?}");
+}
+
+/// #8125: a person's seat is PUSHED a record whole. The pointer is for a model's wake, where a long
+/// body costs tokens; the operator's - a chat's live stream, the TUI's room pane - drew it until the
+/// view reloaded from history. The operator is an end of this dm, so it reads back the same text.
+#[test]
+fn a_record_is_pushed_whole_to_the_operator() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let peer = seat(&server, "s-peer", A, Seat::Session);
+    let op = seat(&server, OPERATOR, "", Seat::Operator);
+    let first = "It is. The stills come from the run's own frames.";
+    let whole = format!("{first} {}", "x".repeat(618 - first.len() - 1));
+    assert_eq!(whole.len(), 618, "the operator's own byte count");
+    let filed = said(peer.call(Request::Dm {
+        id: "d1".into(),
+        to: OPERATOR.into(),
+        text: whole.clone(),
+        thread: None,
+        attachments: Vec::new(),
+    }));
+    assert_eq!(
+        filed.text,
+        letibot_room::chat::record_line(filed.seq, &whole),
+        "what the room keeps in its ring is still the pointer"
+    );
+    let (pushed, named) = op.next_seq(filed.seq);
+    assert_eq!(pushed.seq, filed.seq);
+    assert!(named, "a dm names its reader");
+    assert_eq!(pushed.text, whole, "the person's push is the message");
+    // And it is what a reload reads: the same text, with no pointer anywhere.
+    match op.call(Request::Read {
+        room: "dm".into(),
+        since: filed.seq - 1,
+        last: Some(1),
+        thread: None,
+        before: None,
+    }) {
+        Response::History(h) => assert_eq!(h.rows[0].text, pushed.text),
+        other => panic!("{other:?}"),
+    }
 }
 
 /// A post that repeats one of the last twenty messages of its room or thread is refused, naming the

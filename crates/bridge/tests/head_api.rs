@@ -9011,6 +9011,80 @@ fn the_seats_events_stream_carries_a_dm_and_a_board_change() {
     assert!(seen.contains("event: message"), "{seen}");
 }
 
+/// #8125: a dm the room files as a record reaches a head's live streams WHOLE. The pointer
+/// (`It is. The stills come from … [record #8125, 618 bytes: room read #8125]`) is for a model's
+/// wake; the operator's letichat drew it until the view reloaded from history.
+#[test]
+fn a_618_byte_dm_reaches_the_live_streams_whole() {
+    let _env = lock_env();
+    let world = World::start("seatrec", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let room = Coordinator::start("seatrec");
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    const SEAT: &str = "lab2x1/cc-2e4a9c1b-8f3d-4a11-9b2c-0123456789ab";
+    let peer = seated(
+        &room.socket(),
+        "cc",
+        letibot_room::Seat::External,
+        SEAT,
+        "cc-seat",
+    );
+
+    // Both live doors of a head: the operator's DMs, and every room's lines.
+    let mut seats = request(addr, "GET", "/v1/seats/events", Some(TOKEN_A), None);
+    let head = read_until(&mut seats, "\r\n\r\n");
+    assert!(head.contains("text/event-stream"), "{head}");
+    let mut rooms = request(addr, "GET", "/v1/rooms/events", Some(TOKEN_A), None);
+    let head = read_until(&mut rooms, "\r\n\r\n");
+    assert!(head.contains("text/event-stream"), "{head}");
+
+    const FIRST: &str = "It is. The stills come from the run's own frames.";
+    let whole = format!("{FIRST} {}", "x".repeat(618 - FIRST.len() - 1));
+    assert_eq!(whole.len(), 618, "the operator's own byte count");
+    let sent = peer
+        .request(&letibot_room::Request::Dm {
+            id: "seat-dm-record".into(),
+            to: "operator".into(),
+            text: whole.clone(),
+            thread: None,
+            attachments: Vec::new(),
+        })
+        .expect("a dm to the operator");
+    let letibot_room::Response::Said { message, .. } = sent else {
+        panic!("{sent:?}")
+    };
+    assert_eq!(
+        message.text,
+        letibot_room::chat::record_line(message.seq, &whole),
+        "the room filed the dm as a record"
+    );
+
+    for (stream, door) in [(&mut seats, "seats"), (&mut rooms, "rooms")] {
+        let seen = read_until_event(stream, |e| e["seq"] == json!(message.seq));
+        let row = sse_events(&seen)
+            .into_iter()
+            .find(|e| e["seq"] == json!(message.seq))
+            .unwrap_or_else(|| panic!("the dm rides the {door} stream: {seen}"));
+        assert_eq!(row["text"], json!(whole), "the {door} stream: {seen}");
+        assert!(
+            !seen.contains("[record #"),
+            "a person is never shown the pointer ({door}): {seen}"
+        );
+    }
+
+    // And a reload reads the same text: the live row and history are one message.
+    let (status, body) = call(
+        addr,
+        "GET",
+        "/v1/rooms/dm/messages?last=1",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["messages"][0]["text"], json!(whole), "{body}");
+}
+
 /// R734: the seats routes are the owner's alone, a dark coordinator is `503 room_unreachable`, a
 /// seat nobody knows is `404 no_seat`, and a seat on another box has no board in this store.
 #[test]
