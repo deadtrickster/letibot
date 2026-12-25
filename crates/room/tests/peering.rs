@@ -150,6 +150,7 @@ impl Box {
                 SeatProfile::new(row.id, &identity, &row.branch, &row.task)
                     .with_nick(&row.nick)
                     .with_handle(&row.handle)
+                    .with_project(&row.project)
                     .with_facts(PeerFacts {
                         doing: row.doing,
                         task: row.task.clone(),
@@ -1907,6 +1908,64 @@ fn who_lists_a_remote_session_and_hides_its_bridge_until_all() {
     };
     let all_names: Vec<&str> = all.iter().map(|r| r.name.as_str()).collect();
     assert!(all_names.contains(&"dead@lab2"), "{all_names:?}");
+}
+
+/// A linked box's roster row carries the project key its own box sent, not the key of the room
+/// here that the repository match puts it in: the two differ whenever the boxes check the
+/// repository out at different paths.
+#[test]
+fn a_linked_seats_roster_row_carries_the_project_its_own_box_sent() {
+    let identity = an_identity("7c7c6b6b5a5a");
+    let (a, b) = two_boxes("who-project", &identity, &identity, (true, true));
+    let sender = a.seat("s-a1");
+    let _target = b.seat("s-b1");
+    b.publishes(
+        SeatProfile::new(
+            "lab2/s-b1",
+            &RepoIdentity::named(&identity),
+            "main",
+            "provider fixes",
+        )
+        .with_project(B),
+    );
+    wait_until("the far seat's project key to be announced", || {
+        a.peer.seat("lab2/s-b1").is_some_and(|s| s.project == B)
+    });
+    let who = match sender.call(Request::Who { all: true }) {
+        Response::Who { rows, .. } => rows,
+        other => panic!("who: {other:?}"),
+    };
+    let row = who
+        .iter()
+        .find(|r| r.id == "lab2/s-b1")
+        .unwrap_or_else(|| panic!("the far seat is in who: {who:?}"));
+    assert_eq!(
+        row.project, B,
+        "its own box's key, not the room here's: {row:?}"
+    );
+    // The repository match still holds it in this box's project room for that repository.
+    let roster = a.server.roster_rows(&letibot_room::chat::project_room(A));
+    assert!(roster.iter().any(|r| r.id == "lab2/s-b1"), "{roster:?}");
+}
+
+/// A box older than the project field sends none: the repository match is what places its seat,
+/// as it did before the field existed.
+#[test]
+fn a_linked_seat_whose_box_sent_no_project_falls_back_to_the_repository_match() {
+    let identity = an_identity("6d6d5c5c4b4b");
+    let (a, b) = two_boxes("who-project-old", &identity, &identity, (true, true));
+    let sender = a.seat("s-a1");
+    let _target = b.seat("s-b1");
+    wait_until("the far seat to be announced", || a.peer.holds("lab2/s-b1"));
+    let who = match sender.call(Request::Who { all: true }) {
+        Response::Who { rows, .. } => rows,
+        other => panic!("who: {other:?}"),
+    };
+    let row = who
+        .iter()
+        .find(|r| r.id == "lab2/s-b1")
+        .unwrap_or_else(|| panic!("the far seat is in who: {who:?}"));
+    assert_eq!(row.project, A, "the repository match stands in: {row:?}");
 }
 
 /// A seat's facts cross the peer link with its profile: the far box's roster draws the doing line

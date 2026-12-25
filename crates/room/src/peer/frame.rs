@@ -359,4 +359,27 @@ mod tests {
         assert!(line.contains("\"facts\""), "{line}");
         assert_eq!(PeerFrame::of(&line), Some(frame));
     }
+
+    /// The project key crosses on the seat, additively: a profile an older peer wrote without it
+    /// reads as no key, and the protocol number stays 1.
+    #[test]
+    fn a_profiles_frame_carries_the_project_key_additively() {
+        use crate::peer::{RepoIdentity, SeatProfile};
+        let seat = SeatProfile::new(
+            "lab2/s-b1",
+            &RepoIdentity::named("github.com/o/r@1a2b3c4d"),
+            "main",
+            "provider fixes",
+        )
+        .with_project("aaaaaaaaaaaa");
+        let frame = PeerFrame::Profiles { seats: vec![seat] };
+        let line = frame.line();
+        assert!(line.contains("\"project\":\"aaaaaaaaaaaa\""), "{line}");
+        assert_eq!(PeerFrame::of(&line), Some(frame));
+        let old = line.replace(",\"project\":\"aaaaaaaaaaaa\"", "");
+        let Some(PeerFrame::Profiles { seats }) = PeerFrame::of(&old) else {
+            panic!("an older profile reads: {old}");
+        };
+        assert_eq!(seats[0].project, "");
+    }
 }

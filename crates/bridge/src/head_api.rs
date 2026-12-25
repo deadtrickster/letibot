@@ -2709,6 +2709,9 @@ pub struct ModelRow {
     pub running: bool,
     /// The daemon's protocol when it is older than this build's.
     pub stale: Option<u32>,
+    /// The folder the session works in, and the box its tools run on: what places it in a project.
+    pub workspace: String,
+    pub host: String,
 }
 
 /// Everything `/v1/models` lists: the live exposed sessions, and the ones the store holds with
@@ -2719,12 +2722,17 @@ pub struct ModelRow {
 pub fn model_rows(store_path: &Path, rundir: &Path, host: &str) -> Result<Vec<ModelRow>, String> {
     let mut out: Vec<ModelRow> = exposed(store_path, rundir, host)?
         .into_iter()
-        .map(|r| ModelRow {
-            stale: r.stale(),
-            session_id: r.session_id,
-            model_id: r.model_id,
-            created_ms: r.created_ms,
-            running: true,
+        .map(|r| {
+            let placed = crate::fleet::placed_host(&r.socket);
+            ModelRow {
+                stale: r.stale(),
+                session_id: r.session_id,
+                model_id: r.model_id,
+                created_ms: r.created_ms,
+                running: true,
+                workspace: r.workspace,
+                host: placed,
+            }
         })
         .collect();
     let live: HashSet<String> = out.iter().map(|r| r.session_id.clone()).collect();
@@ -2741,12 +2749,17 @@ pub fn model_rows(store_path: &Path, rundir: &Path, host: &str) -> Result<Vec<Mo
             } else {
                 title.trim().to_string()
             };
+            let socket =
+                crate::daemon::socket_in(rundir, &crate::daemon::key(Path::new(&s.workspace_root)));
+            let placed = crate::fleet::placed_host(&socket);
             ModelRow {
                 model_id: format!("{name}@{host}"),
                 session_id: s.id,
                 created_ms: s.created_ms,
                 running: false,
                 stale: None,
+                workspace: s.workspace_root,
+                host: placed,
             }
         }));
     }
@@ -4181,6 +4194,7 @@ fn models_route(stream: &mut TcpStream, server: &Server) {
                     .map(|r| (r.model_id.as_str(), r.session_id.as_str())),
                 now_ms(),
             );
+            let projector = projects::Projector::of_server(server);
             let data: Vec<Value> = rows
                 .iter()
                 .map(|r| {
@@ -4194,6 +4208,9 @@ fn models_route(stream: &mut TcpStream, server: &Server) {
                         // always did; one that does says "stopped" instead of hiding the model.
                         "state": if r.running { "running" } else { "stopped" },
                     });
+                    // Additive, as `GET /v1/sessions` spells it: the project the session is in.
+                    row["project"] =
+                        json!(projector.of_session(&r.host, &r.workspace).map(|h| h.name));
                     put_stale(&mut row, r.stale);
                     row
                 })

@@ -222,6 +222,7 @@ pub fn publish(server: &Server, peer: &Peer) {
             SeatProfile::new(row.id, &identity, &row.branch, &row.task)
                 .with_nick(&row.nick)
                 .with_handle(&row.handle)
+                .with_project(&row.project)
                 .with_facts(PeerFacts {
                     doing: row.doing,
                     task: row.task.clone(),
