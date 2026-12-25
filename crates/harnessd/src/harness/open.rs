@@ -4910,6 +4910,9 @@ impl Harness {
             swept_calls: Default::default(),
             wall_anchor,
             prefill_rate: None,
+            // No door has served this conversation yet as far as this daemon knows, so an estimated
+            // bar starts from a whole prompt to read - which is also what a switch leaves behind.
+            door_cache: None,
             // Nothing has reported yet. A restart recovers the pair instead - the stored row is the same
             // provider count - so the estimate starts from bytes a token only on a session nobody kept.
             reported: None,

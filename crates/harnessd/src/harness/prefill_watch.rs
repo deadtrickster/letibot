@@ -2,7 +2,9 @@
 //! which one a door uses is decided once for the door and remembered: the stream's own
 //! `return_progress` chunks (llama.cpp's chat-completions, the preferred one - nothing is polled),
 //! `GET /slots` (llama.cpp's per-slot counters), or sushi's `GET /metrics.json`. Each reading goes
-//! out as the `PromptProgress` the local llama path sends.
+//! out as the `PromptProgress` the local llama path sends. A door that answers none of them - a
+//! TensorFold route that ignores `return_progress` and serves no endpoint at all - still gets a bar:
+//! the one [`super::prefill_estimate`] guesses from the prompt size and the speed this door showed.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,6 +13,8 @@ use std::time::{Duration, Instant};
 
 use letibot_sessionlog::hub::Hub;
 use letibot_sessionlog::{PromptProgress, SessionEvent};
+
+use super::prefill_estimate::{self, Estimate};
 
 /// One reading of a server's prefill: how much of the prompt is processed, how long the prompt is,
 /// and how much of it came from the cache.
@@ -189,6 +193,9 @@ pub(crate) struct Round {
     /// does not: a door that said "three ahead of you" has not started answering, and a prompt that is
     /// re-sent while it waits is the very thing the first-byte ladder exists to stop.
     pub said: Arc<AtomicBool>,
+    /// What the session knows about the prompt this round is sending, for the bar a door that says
+    /// nothing gets anyway. `Some` only on a self-hosted door: [`super::prefill_estimate`].
+    pub estimate: Option<Estimate>,
 }
 
 pub(crate) struct PrefillWatch {
@@ -225,7 +232,12 @@ impl PrefillWatch {
             return watch;
         };
         let plan = plan_of(&door, on_the_stream);
-        if matches!(plan, Plan::Nothing) {
+        // The estimated bar needs this thread even where the polling plan has settled on `Nothing`,
+        // and a door that answers no progress endpoint at all is exactly the one that decides
+        // `Nothing` - which is how a 140 000-token round on such a door came to have no watch, and
+        // no bar, from its second round on.
+        let estimating = round.estimate.is_some_and(|e| e.to_read() > 0);
+        if matches!(plan, Plan::Nothing) && !estimating {
             return watch;
         }
         let Some(mut ep) = letibot_http::Endpoint::parse(&door).ok() else {
@@ -237,6 +249,24 @@ impl PrefillWatch {
         watch.handle = Some(std::thread::spawn(move || {
             let started = Instant::now();
             let stream_only = plan == Plan::Stream;
+            if stream_only {
+                // A door whose stream carries the bar is never polled while its stream is alive.
+                // What this thread is for is the two facts a SILENT stream can still be given: the
+                // depth of the line at the door, and the bar the session draws for itself.
+                silent_stream(
+                    Silent {
+                        hub,
+                        door,
+                        ep,
+                        stop: flag,
+                        every,
+                        queue: None,
+                    },
+                    round,
+                    started,
+                );
+                return;
+            }
             // The probe is this thread's first act and happens once for the door's life. Its answer
             // IS a reading of the endpoint it settles on, so the poll it just made is not thrown
             // away and a sushi door publishes exactly what it published before.
@@ -244,23 +274,29 @@ impl PrefillWatch {
                 let (decided, seed) = probe(&ep, on_the_stream);
                 remember(&door, decided);
                 (decided, seed)
-            } else if stream_only {
-                // A door whose stream carries the bar is never polled while its stream is alive:
-                // it gets six of its own poll intervals of total silence before the queue is asked.
-                // A door that answers on its stream has spoken long before that, and only a door
-                // holding the request for a free slot - the single-slot llama-server - sends no
-                // byte at all until one is free, so the depth still comes before the first token.
-                // The grace is in poll intervals, so a tighter cadence does not wait seconds for
-                // the first question.
-                let grace = (every * 6).min(Duration::from_secs(6));
-                if !silent_for(&flag, &round, grace) {
-                    return;
-                }
-                (queue_plan_of(&door, &ep), None)
             } else {
                 (plan, None)
             };
-            if matches!(plan, Plan::Stream | Plan::Probe | Plan::Nothing) {
+            if matches!(plan, Plan::Stream | Plan::Probe) {
+                return;
+            }
+            if plan == Plan::Nothing {
+                // The door answers none of them, so there is no depth to ask for and no counter to
+                // read. A session that knows the size of what it sent still gets a bar.
+                if estimating {
+                    silent_stream(
+                        Silent {
+                            hub,
+                            door,
+                            ep,
+                            stop: flag,
+                            every,
+                            queue: Some(Plan::Nothing),
+                        },
+                        round,
+                        started,
+                    );
+                }
                 return;
             }
             let (turn, spoke, streamed, said, progress) = (
@@ -284,6 +320,7 @@ impl PrefillWatch {
                         cache,
                         processed,
                         time_ms: started.elapsed().as_millis() as u64,
+                        estimated: false,
                     },
                 });
             };
@@ -392,22 +429,137 @@ impl PrefillWatch {
     }
 }
 
-/// Whether the stream stayed silent for `grace`: `false` the moment a delta, a progress frame or
-/// the round's end arrives first, so the wait ends as soon as the door speaks.
-fn silent_for(flag: &AtomicBool, round: &Round, grace: Duration) -> bool {
-    let until = Instant::now() + grace;
+/// One estimated frame a second: the bar moves at the door's speed and a head redraws the same
+/// number in between, so anything finer is a frame nobody sees.
+const ESTIMATE_TICK: Duration = Duration::from_secs(1);
+
+/// Whether the door has put a REAL prefill on the wire for this round: a frame of its own, a
+/// reading the watch took off an endpoint, or the first token. A queue depth is NOT one - a door
+/// holding a prompt has not begun to read it - and neither is silence.
+fn measured(round: &Round) -> bool {
+    round.progress.load(Ordering::SeqCst)
+        || round.spoke.load(Ordering::SeqCst)
+        || round.streamed.load(Ordering::SeqCst)
+}
+
+/// Publish one frame under the round's own id, if the round has one yet.
+fn publish(hub: &Hub, round: &Round, progress: PromptProgress) {
+    let Some(turn_id) = round.turn.lock().ok().and_then(|t| t.clone()) else {
+        return;
+    };
+    hub.publish(SessionEvent::PromptProgress { turn_id, progress });
+}
+
+/// What the silent-door thread needs that the round does not carry.
+struct Silent {
+    hub: Arc<Hub>,
+    door: String,
+    ep: letibot_http::Endpoint,
+    stop: Arc<AtomicBool>,
+    every: Duration,
+    /// Where the depth of the line is asked. `None` asks the door at the grace below; a door the
+    /// caller has just watched answer nothing is `Some(Plan::Nothing)`, and is not asked again.
+    queue: Option<Plan>,
+}
+
+/// A round whose stream has said nothing about its own prefill, which is the round the operator
+/// reads as a hang: a self-hosted door that ignores `return_progress` AND answers no progress
+/// endpoint gives neither a bar nor a queue depth, so a 140 000-token prompt is a minute and a half
+/// of `Responding` with no number on it.
+///
+/// Two things come out of that silence, in this order:
+///
+/// * the depth of the line at the door, at the grace this watch kept before - six of the door's own
+///   poll intervals, so a tighter cadence does not wait seconds for the first question. A door
+///   holding the request for a free slot (the single-slot llama-server) sends no byte at all until
+///   one is free, and "three ahead of you" is a fact about the wait that beats any guess at speed,
+///   so it is asked first and the bar stays down while the door says the line is in front of us;
+/// * the estimated bar, from [`prefill_estimate::ESTIMATE_AFTER`] of silence, once a second, while
+///   the door still says nothing of its own. It stops the moment the door speaks - a measured frame
+///   always takes over, and the head replaces what it drew.
+///
+/// The first token closes the bar at `processed == total` and ends the thread; the head takes the
+/// row down on the delta itself, whatever this last frame says.
+fn silent_stream(s: Silent, round: Round, started: Instant) {
+    let Silent {
+        hub,
+        door,
+        ep,
+        stop: flag,
+        every,
+        mut queue,
+    } = s;
+    let estimate = round.estimate.filter(|e| e.to_read() > 0);
+    if estimate.is_none() && queue == Some(Plan::Nothing) {
+        return;
+    }
+    let rate = prefill_estimate::rate_of(&door);
+    // The grace the watch kept before, unchanged: six of the door's own poll intervals. The estimate
+    // does NOT push it out - a door holding every slot must still be asked on the cadence this watch
+    // was tuned to, and the guess has its own, shorter, gate below.
+    let grace = (every * 6).min(Duration::from_secs(6));
+    let mut next = started + prefill_estimate::ESTIMATE_AFTER;
+    let mut seen: Option<u64> = None;
+    let mut queued = false;
+    // Whether a guessed frame reached the head. The frame that ends the bar is only for a bar that
+    // was drawn: a round whose door answered inside the gate must not have an estimated 100% frame
+    // land beside its own, and a door measured by this watch never saw one at all.
+    let mut published = false;
     loop {
-        if round.streamed.load(Ordering::SeqCst)
-            || round.progress.load(Ordering::SeqCst)
-            || flag.load(Ordering::SeqCst)
-        {
-            return false;
+        // The first token closes the bar, and it is checked BEFORE the round-over flag: a round that
+        // ends between two ticks must still leave `processed == total` as the last frame the head
+        // read, rather than a guess stranded at forty per cent while the answer streams.
+        if round.streamed.load(Ordering::SeqCst) {
+            if published && let Some(e) = estimate {
+                publish(&hub, &round, e.done(started.elapsed()));
+            }
+            return;
         }
-        let now = Instant::now();
-        if now >= until {
-            return true;
+        if round.progress.load(Ordering::SeqCst) || flag.load(Ordering::SeqCst) {
+            return;
         }
-        std::thread::sleep((until - now).min(Duration::from_millis(10)));
+        if queue.is_none() && started.elapsed() >= grace {
+            queue = Some(queue_plan_of(&door, &ep));
+            if estimate.is_none() && queue == Some(Plan::Nothing) {
+                return;
+            }
+        }
+        if let Some(p) = queue.filter(|p| *p != Plan::Nothing) {
+            match poll(&ep, p) {
+                // An endpoint that stopped answering is not asked again this round - the bar it
+                // would have read is gone, so the guess is what is left.
+                Err(()) => queue = Some(Plan::Nothing),
+                // A READING from an endpoint is not this round's: nothing ties a request to a slot
+                // on a stream door, and its own stream is the source of truth. Said here, the depth
+                // the door reports next tick is somebody else's.
+                Ok(Some(Pick::Reading(_))) => queued = false,
+                Ok(Some(Pick::Queued(n))) => {
+                    queued = true;
+                    if seen != Some(n) {
+                        seen = Some(n);
+                        round.said.store(true, Ordering::SeqCst);
+                        hub.publish(SessionEvent::DoorQueue {
+                            host: door.clone(),
+                            queued: n,
+                        });
+                    }
+                }
+                Ok(None) => queued = false,
+            }
+        }
+        if Instant::now() >= next {
+            next = Instant::now() + ESTIMATE_TICK;
+            if let Some(f) = prefill_estimate::frame(
+                estimate,
+                !measured(&round) && !queued,
+                started.elapsed(),
+                rate,
+            ) {
+                published = true;
+                publish(&hub, &round, f);
+            }
+        }
+        std::thread::sleep(every);
     }
 }
 
@@ -791,6 +943,58 @@ mod tests {
         );
     }
 
+    /// The operator's door: `return_progress` ignored, no `/slots`, no `/metrics.json`, and a round
+    /// that knows how big its prompt is. The watch publishes a bar anyway - on the row's cadence, not
+    /// the poll's - and closes it when the round's first token arrives.
+    #[test]
+    fn a_door_that_answers_nothing_still_gets_a_bar() {
+        let (at, asked) = serve_paths(|_| None::<String>);
+        let round = estimated(140_000, 0);
+        let streamed = round.streamed.clone();
+        let (hub, w) = watch(at, true, round);
+        let guesses = |hub: &Hub| -> Vec<(u64, u64, u64)> {
+            hub.retained()
+                .iter()
+                .filter_map(|e| match &e.event {
+                    SessionEvent::PromptProgress { progress, .. } if progress.estimated => {
+                        Some((progress.processed, progress.total, progress.time_ms))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(
+            crate::testing::wait_until(crate::testing::PATIENCE, || guesses(&hub).len() >= 2),
+            "the guess never reached the hub: {:?}",
+            guesses(&hub)
+        );
+        let seen = guesses(&hub);
+        assert!(
+            seen.iter().all(|(_, total, _)| *total == 140_000),
+            "the bar is the prompt the session is sending: {seen:?}"
+        );
+        assert!(
+            seen[1].2 + 100 >= seen[0].2 + 1_000,
+            "the guess moves once a second, not once a 10 ms tick: {seen:?}"
+        );
+        // The first token closes it: the last frame a head read is the prompt whole.
+        streamed.store(true, Ordering::SeqCst);
+        assert!(
+            crate::testing::wait_until(crate::testing::PATIENCE, || guesses(&hub)
+                .last()
+                .is_some_and(|(p, t, _)| p == t)),
+            "the bar did not close on the first token: {:?}",
+            guesses(&hub)
+        );
+        w.finish();
+        // The three endpoints were asked ONCE for the door's life, not once per tick.
+        let n = asked.lock().unwrap_or_else(|e| e.into_inner()).len();
+        assert!(
+            n <= 3,
+            "a door that answers nothing is learned, not hammered: {n} asks"
+        );
+    }
+
     fn progress(hub: &Hub) -> Vec<(u64, u64)> {
         hub.retained()
             .iter()
@@ -812,6 +1016,34 @@ mod tests {
             streamed: flag(streamed),
             progress: flag(progress),
             said: flag(false),
+            estimate: None,
+        }
+    }
+
+    /// The same round with what the session knows about its prompt: the shape a self-hosted door
+    /// is started with.
+    fn estimated(total: u64, cache: u64) -> Round {
+        Round {
+            estimate: Some(Estimate { total, cache }),
+            ..round(false, false)
+        }
+    }
+
+    /// The state the estimated bar is drawn in, and the one flag that ends it: a round that knows its
+    /// prompt's size but has nothing from the door. The door's own frame, a reading this watch took or
+    /// the first token each count as measured, and the guess stops on any of them.
+    #[test]
+    fn a_round_that_knows_its_prompt_has_measured_nothing_yet() {
+        let r = estimated(140_000, 102_000);
+        assert_eq!(r.estimate.map(|e| e.to_read()), Some(38_000));
+        assert!(
+            !measured(&r),
+            "the size is the session's own count, not the door's"
+        );
+        for flag in [&r.progress, &r.spoke, &r.streamed] {
+            flag.store(true, Ordering::SeqCst);
+            assert!(measured(&r), "a door that speaks ends the guess");
+            flag.store(false, Ordering::SeqCst);
         }
     }
 

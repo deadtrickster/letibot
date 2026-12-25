@@ -325,6 +325,10 @@ pub struct Harness {
     /// base costs to read again, said once per fold. `None` until a round reports a prefill, because
     /// a rate nobody measured is worse on that line than the token count alone.
     prefill_rate: Option<f64>,
+    /// What this conversation's door was last seen to hold of it: `(authority, cached_tokens)`, and
+    /// `None` for a door that has never served it - which is the state a model switch leaves, and the
+    /// one the estimated prefill bar is for. See the `prefill_estimate` module.
+    door_cache: Option<(String, u64)>,
     /// The last round's own report of this conversation - see [`ReportedUsage`]. What
     /// `measure_resident` estimates from while no round has measured the ledger's ratio. The
     /// transcript is checked where it is read, so a fork retires it rather than rolling it onto a
@@ -3063,6 +3067,10 @@ mod parts;
 // R735: the two placement-log rows only the harness can write - the round as it was decided, and
 // the turn as it closed. The log itself is `crate::placement`.
 mod placement;
+/// The bar a self-hosted door gets when it says nothing about its own prefill: the prompt size
+/// against the speed this door has already shown. Read by `prefill_watch` and learned from by the
+/// round loop.
+mod prefill_estimate;
 mod prefill_watch;
 mod prefix_repair;
 // A door's published price window: the `models.price` row a head draws and one warning per turn of

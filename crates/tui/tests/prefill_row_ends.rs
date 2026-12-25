@@ -32,6 +32,7 @@ fn prefill(turn_id: &str) -> SessionEvent {
             cache: 100_000,
             processed: 177_800,
             time_ms: 79_226,
+            estimated: false,
         },
     }
 }

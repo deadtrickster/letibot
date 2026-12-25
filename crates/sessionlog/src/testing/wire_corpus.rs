@@ -190,6 +190,7 @@ fn after_attach(hub: &Hub) {
             cache: 0,
             processed: 41_200,
             time_ms: 20_600,
+            estimated: false,
         }),
         // What the ledger's 19,412 is in the model's own tokens, through the pair the session's
         // last round measured: an estimate, and said to be one.

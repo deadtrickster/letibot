@@ -108,12 +108,16 @@ impl App {
                     Span::raw(" "),
                 ]);
                 l.spans.extend(
-                    crate::ui::prefill::line(
-                        &p,
-                        &t.prefill,
-                        w.saturating_sub(6),
-                        status.elapsed_ms,
-                    )
+                    if t.prefill_estimated {
+                        crate::ui::prefill::estimated(&p, w.saturating_sub(6), status.elapsed_ms)
+                    } else {
+                        crate::ui::prefill::line(
+                            &p,
+                            &t.prefill,
+                            w.saturating_sub(6),
+                            status.elapsed_ms,
+                        )
+                    }
                     .spans,
                 );
                 rano::render::text::truncate_owned(l, w)

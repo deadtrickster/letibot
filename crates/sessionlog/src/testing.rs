@@ -37,6 +37,23 @@ pub fn progress(turn_id: &str) -> SessionEvent {
             cache: 900,
             processed: 950,
             time_ms: 40,
+            estimated: false,
+        },
+    }
+}
+
+/// The same frame as the daemon's own guess, for a head's test of the estimated bar: the counters
+/// advance at the speed the door has shown, and `estimated` is what tells a head it may not call
+/// them a measurement.
+pub fn progress_estimated(turn_id: &str, processed: u64, time_ms: u64) -> SessionEvent {
+    SessionEvent::PromptProgress {
+        turn_id: turn_id.into(),
+        progress: PromptProgress {
+            total: 1000,
+            cache: 900,
+            processed,
+            time_ms,
+            estimated: true,
         },
     }
 }

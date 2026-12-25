@@ -204,8 +204,19 @@ impl App {
                     // how far the prompt got, the envelope when it arrived, and the wait before the
                     // first frame is the second of those against the ROUND's own start.
                     let round = t.round_ms;
-                    t.prefill.observe(progress, ts, round);
-                    t.progress = Some(progress);
+                    if progress.estimated {
+                        // The daemon's guess at a door that says nothing about its own prefill. It
+                        // draws the row and it ends the wait for a first byte, but it is not a
+                        // measurement: feeding it to the window would make this head's rate a copy of
+                        // the guess, which is itself derived from a rate.
+                        t.progress = Some(progress);
+                        t.prefill_estimated = true;
+                    } else {
+                        t.prefill.observe(progress, ts, round);
+                        t.progress = Some(progress);
+                        // A frame off the door takes over from the guess, whichever came first.
+                        t.prefill_estimated = false;
+                    }
                 }
                 // A prefill frame IS the door speaking: the wait for a first byte is over, and the
                 // row is the prefill's from here (R514). The bar it starts comes down on the

@@ -47,6 +47,15 @@ pub struct PromptProgress {
     pub cache: u64,
     pub processed: u64,
     pub time_ms: u64,
+    /// The daemon's own arithmetic, not the server's counters: a self-hosted door that answers
+    /// neither `return_progress` nor a progress endpoint leaves a round with nothing on screen, so
+    /// the daemon draws the bar it can - the prompt it is sending against the prefill speed this
+    /// door has already shown - and says so. `processed` advances at that speed, which is how a
+    /// head recovers the rate without another number on the wire. Absent is a measured frame; an
+    /// older head reads an estimated one as a measured bar it cannot tell apart. Additive, no
+    /// `PROTOCOL_VERSION` bump.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub estimated: bool,
 }
 
 /// A fold's prompt in the MODEL's own tokens, and how the daemon came by the number: the wire twin
@@ -2144,6 +2153,7 @@ mod tests {
             cache: 1_000,
             processed: 41_200,
             time_ms: 20_600,
+            estimated: false,
         };
         for size in [
             Some(PromptSize::Reported(19_800)),
@@ -2202,6 +2212,40 @@ mod tests {
             model_prompt, None,
             "and no size, rather than the ledger's count in the model's unit"
         );
+    }
+
+    /// The one flag on a prefill frame the DAEMON guessed, and the reason it is written only when set:
+    /// a head older than the flag must receive the bytes it received before, while a head that knows
+    /// it must not read a guess as the door's own counters.
+    #[test]
+    fn an_estimated_prefill_frame_says_so_and_a_measured_one_is_the_bytes_it_always_was() {
+        let measured = PromptProgress {
+            total: 140_000,
+            cache: 102_000,
+            processed: 112_000,
+            time_ms: 6_000,
+            estimated: false,
+        };
+        let json = serde_json::to_string(&measured).expect("serialisable");
+        assert!(
+            !json.contains("estimated"),
+            "a measured frame is byte-for-byte what it was before the flag existed: {json}"
+        );
+        let guess = PromptProgress {
+            estimated: true,
+            ..measured
+        };
+        let json = serde_json::to_string(&guess).expect("serialisable");
+        assert!(json.contains("\"estimated\":true"), "{json}");
+        assert_eq!(
+            serde_json::from_str::<PromptProgress>(&json).expect("and readable"),
+            guess
+        );
+        // The frame an older daemon sends has no such key, and reads as the door's own measurement.
+        let old = r#"{"total":140000,"cache":102000,"processed":112000,"time_ms":6000}"#;
+        let read: PromptProgress =
+            serde_json::from_str(old).expect("a frame written before the flag parses");
+        assert!(!read.estimated, "{read:?}");
     }
 
     /// A scheduling fact or a prefix divergence is answered by the check, not by the reuse number

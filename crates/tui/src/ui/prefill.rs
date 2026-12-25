@@ -56,6 +56,49 @@ pub(crate) fn line(p: &Prefill, seen: &PrefillWindow, cols: usize, clock: Option
     Line::raw(trim_to(&head, cols))
 }
 
+/// The estimated form of the segment, for a self-hosted door that says nothing about its own
+/// prefill: the daemon knows how big the prompt is and how fast this door has read one before, and
+/// that is a bar - but it has to say so. `est.` is the difference between a wait a person can plan
+/// around and a number the harness invented beside their own hardware.
+///
+/// The tokens are the ones that have to be READ, not the prompt: the cached prefix costs nothing and
+/// saying 140 000 for a 400-token tool round is the wrong fact. The estimate is the whole prefill's
+/// cost at the door's speed, not what is left of it - the elapsed seconds beside it say how far in
+/// the round is. With no speed measured for the door yet there is nothing to advance the bar by, so
+/// it sits on the cached prefix and the row says `est. ?` and keeps the clock.
+pub(crate) fn estimated(p: &Prefill, cols: usize, clock: Option<u64>) -> Line {
+    let head = format!(
+        "prefill ~{} tok",
+        thousands(p.total.saturating_sub(p.cache))
+    );
+    let to_read = p.total.saturating_sub(p.cache);
+    let est = Some(match p.rate() {
+        Some(rate) => format!("est. {}", duration((to_read as f64 * 1000.0 / rate) as u64)),
+        None => "est. ?".to_string(),
+    });
+    let clock = clock.map(duration);
+    let barw = 20usize.min(cols / 3);
+    let with = |extra: &[&Option<String>]| {
+        let mut l = Line::raw(format!("{head} "));
+        l.spans.extend(bar(p, barw));
+        for e in extra.iter().filter_map(|e| e.as_ref()) {
+            l.push(Span::raw(format!(" · {e}")));
+        }
+        l
+    };
+    for c in [
+        with(&[&est, &clock]),
+        with(&[&est]),
+        with(&[]),
+        Line::raw(head.clone()),
+    ] {
+        if c.width() <= cols {
+            return c;
+        }
+    }
+    Line::raw(trim_to(&head, cols))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,6 +117,7 @@ mod tests {
                     cache: 0,
                     processed,
                     time_ms: 1_000 * (i as u64 + 1),
+                    estimated: false,
                 },
                 112_000,
                 100_000,
@@ -118,5 +162,65 @@ mod tests {
         let narrow = drawn(30);
         assert!(!narrow.contains("waited"), "{narrow}");
         assert!(narrow.contains("prefill"), "the label never goes: {narrow}");
+    }
+
+    /// The operator's case, drawn: a 140 000-token prompt arriving on a door that holds 102 000 of
+    /// it and has been seen reading at 1 667 tokens a second. A guess, and the row says so - no
+    /// percentage, no `tok/s`, and the round's own clock beside the estimate.
+    #[test]
+    fn the_estimated_row_says_it_is_a_guess() {
+        let p = Prefill {
+            total: 140_000,
+            cache: 102_000,
+            processed: 112_000,
+            time_ms: 6_000,
+        };
+        let l = estimated(&p, 120, Some(6_200)).plain();
+        assert!(l.contains("prefill ~38.0k tok"), "the tokens to READ: {l}");
+        assert!(l.contains("est. 22.8s"), "38 000 at 1667 a second: {l}");
+        assert!(l.contains("6.2s"), "the round's clock, which moves: {l}");
+        assert!(!l.contains("tok/s"), "a guess claims no measured rate: {l}");
+        assert!(
+            !l.contains("prefill 8") && !l.contains("%"),
+            "no percentage, which is the measured row's claim: {l}"
+        );
+    }
+
+    /// No speed measured for this door yet - the first round on it - so the bar has nothing to
+    /// advance by and the row says the size and the wait, not a guess at either.
+    #[test]
+    fn an_estimate_with_no_rate_yet_says_so_and_keeps_the_clock() {
+        let p = Prefill {
+            total: 140_000,
+            cache: 0,
+            processed: 0,
+            time_ms: 31_000,
+        };
+        let l = estimated(&p, 120, Some(31_000)).plain();
+        assert!(l.contains("est. ?"), "{l}");
+        assert!(
+            l.contains("31.0s"),
+            "the elapsed seconds are still the fact: {l}"
+        );
+        assert!(l.contains("prefill ~140.0k tok"), "{l}");
+    }
+
+    /// A narrow screen keeps the label, the size and the `est.`: what a reader needs to know is that
+    /// the round is reading a prompt and that the number is a guess.
+    #[test]
+    fn a_narrow_estimated_row_still_fits() {
+        let p = Prefill {
+            total: 140_000,
+            cache: 102_000,
+            processed: 112_000,
+            time_ms: 6_000,
+        };
+        for w in [18usize, 24, 30, 40, 60] {
+            let l = estimated(&p, w, Some(6_200));
+            assert!(l.width() <= w, "w={w}: {}", l.plain());
+            assert!(l.plain().contains("prefill"), "the label never goes: {w}");
+        }
+        let tight = estimated(&p, 30, Some(6_200)).plain();
+        assert!(tight.contains("~38.0k tok"), "{tight}");
     }
 }

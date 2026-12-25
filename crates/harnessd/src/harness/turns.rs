@@ -269,14 +269,17 @@ impl EventSink for CapturingSink {
                     flag.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
                 if let Some(window) = &self.prefill {
-                    // The four counters, as `lift.rs` maps them onto the wire: this is the same frame
+                    // The counters, as `lift.rs` maps them onto the wire: this is the same frame
                     // on the other side of that conversion, and the window holds the session's type.
+                    // A chunk off the door's own stream is a measurement by definition, so the frame
+                    // the window holds is never the estimated kind.
                     window.lock().unwrap_or_else(|e| e.into_inner()).observe(
                         letibot_sessionlog::PromptProgress {
                             total: progress.total,
                             cache: progress.cache,
                             processed: progress.processed,
                             time_ms: progress.time_ms,
+                            estimated: false,
                         },
                         // The daemon's own clock is all this needs: it wants the speed, and the
                         // wait before the first frame is the head's to say.
@@ -3115,6 +3118,31 @@ impl Harness {
                     self.prefill_rate =
                         Some(ok.metrics.prompt_processed as f64 * 1000.0 / ok.metrics.prompt_ms);
                 }
+                // The same two facts kept PER DOOR, for the bar a later round on this door draws
+                // before the door has said anything: how much of this conversation it holds, and how
+                // fast it reads. Where it sends no frames and reports no `prompt_ms` - the door the
+                // estimate exists for - the only measurement left is its first byte's wait against
+                // the tokens it had to read to get there.
+                if let Some(door) = self.estimate_door() {
+                    self.door_cache = Some((door.clone(), ok.metrics.cached_tokens));
+                    let read = ok
+                        .metrics
+                        .prompt_tokens
+                        .saturating_sub(ok.metrics.cached_tokens);
+                    match windowed.or_else(|| {
+                        (ok.metrics.prompt_processed > 0 && ok.metrics.prompt_ms > 0.0).then(|| {
+                            ok.metrics.prompt_processed as f64 * 1000.0 / ok.metrics.prompt_ms
+                        })
+                    }) {
+                        Some(rate) => prefill_estimate::learn_rate(&door, rate),
+                        None if read > 0 => {
+                            if let Some(ms) = ok.metrics.first_byte_ms {
+                                prefill_estimate::learn(&door, read, ms);
+                            }
+                        }
+                        None => {}
+                    }
+                }
                 self.wall_anchor = Some(WallAnchor {
                     transcript: self.session.transcript_id.clone(),
                     ledger: rendered_at,
@@ -4172,9 +4200,12 @@ impl Harness {
             let said = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             sink.note_said_to(said.clone());
             // First: a reading it takes sets `spoke`, which the silence watch reads.
+            // The door this round is watched on is the door the estimated bar is drawn for: a
+            // self-hosted provider's authority, and nothing for a metered door or the local server.
+            let prefill_door = self.estimate_door();
             let prefill = super::prefill_watch::PrefillWatch::start(
                 self.hub.clone(),
-                (!self.cloud_cache()).then(|| cloud_host.clone()).flatten(),
+                prefill_door.clone(),
                 // A server we run was asked for `return_progress`, so its own stream carries the
                 // prefill and this must poll nothing. A door that says nothing there is
                 // remembered and probed on the next round, once.
@@ -4187,6 +4218,11 @@ impl Harness {
                     streamed,
                     progress,
                     said: said.clone(),
+                    // The prompt this round sends and what this door holds of it: the bar a door
+                    // that answers neither `return_progress` nor a progress endpoint still gets.
+                    estimate: prefill_door
+                        .as_deref()
+                        .and_then(|d| self.prefill_estimate(d)),
                 },
                 self.cfg
                     .deadlines_for(self.cfg.provider.as_ref())
@@ -6835,6 +6871,31 @@ impl Harness {
                 Some(rendered_at),
             )
             .map_err(|e| HarnessError::Store(format!("context: {e}")))
+    }
+
+    /// The door an estimated prefill bar is drawn for: a self-hosted provider's authority. `None` on
+    /// a metered door - another company's hardware is not this box's speed to guess - and `None` on
+    /// the daemon's own server, which reports its prefill itself.
+    pub(crate) fn estimate_door(&self) -> Option<String> {
+        (!self.cloud_cache())
+            .then(|| silence_host(self.provider.as_deref()))
+            .flatten()
+    }
+
+    /// What this session knows about the prompt the round is about to send, for the bar a door that
+    /// answers neither `return_progress` nor a progress endpoint still gets: the size from the
+    /// ledger as the next request will send it, and the cached prefix THIS door last reported - `0`
+    /// for a door a model switch just moved the session to, which is the whole of the operator's
+    /// complaint: a 140 000-token prompt arriving on a door that holds none of it, with nothing on
+    /// the screen to say so.
+    pub(crate) fn prefill_estimate(&self, door: &str) -> Option<prefill_estimate::Estimate> {
+        let total = self.shown_ledger_tokens();
+        let cache = self
+            .door_cache
+            .as_ref()
+            .filter(|(d, _)| d == door)
+            .map_or(0, |(_, c)| *c);
+        (total > 0).then_some(prefill_estimate::Estimate { total, cache })
     }
 }
 

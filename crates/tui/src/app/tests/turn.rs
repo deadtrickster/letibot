@@ -224,6 +224,7 @@ fn the_prefill_line_reads_as_nearly_done_when_the_prompt_was_mostly_cached() {
                 cache: 38_100,
                 processed: 39_900,
                 time_ms: 900,
+                estimated: false,
             },
         },
     )));
@@ -269,6 +270,7 @@ fn a_stream(a: &mut App, frames: &[(u64, u64, u64, u64)]) {
                     cache: *cache,
                     processed: *processed,
                     time_ms: *time_ms,
+                    estimated: false,
                 },
             },
         )));
@@ -399,6 +401,7 @@ fn a_later_rounds_wait_is_measured_from_its_own_start() {
                 cache: 0,
                 processed: 8_000,
                 time_ms: 3_000,
+                estimated: false,
             },
         },
     )));
@@ -1072,6 +1075,7 @@ fn the_decode_line_does_not_repeat_the_prompts_cache_numbers() {
                 cache: 38_100,
                 processed: 41_233,
                 time_ms: 900,
+                estimated: false,
             },
         },
     )));
@@ -1118,6 +1122,7 @@ fn no_counter_rides_the_status_line_and_a_dead_one_never_did() {
                 cache: 0,
                 processed: 100,
                 time_ms: 10,
+                estimated: false,
             },
         },
     )));

@@ -277,6 +277,22 @@ fn server_frame_of(total: u64, processed: u64) -> letibot_sessionlog::event::Pro
         cache: 0,
         processed,
         time_ms: 0,
+        estimated: false,
+    }
+}
+
+/// A frame the DAEMON guessed: a self-hosted door that answers neither `return_progress` nor a
+/// progress endpoint, advancing at the speed this door has shown.
+fn estimated_frame(total: u64, cache: u64, processed: u64, time_ms: u64) -> SessionEvent {
+    SessionEvent::PromptProgress {
+        turn_id: "t1".into(),
+        progress: letibot_sessionlog::event::PromptProgress {
+            total,
+            cache,
+            processed,
+            time_ms,
+            estimated: true,
+        },
     }
 }
 
@@ -631,6 +647,7 @@ fn the_folds_row_says_the_rate_of_its_own_frames() {
             cache: 0,
             processed,
             time_ms,
+            estimated: false,
         }),
         model_prompt: None,
     };
@@ -713,6 +730,7 @@ fn the_folds_row_says_the_plans_own_count_when_the_fold_has_more_passes() {
             cache: 0,
             processed: 120_000,
             time_ms: 1_000,
+            estimated: false,
         }),
         model_prompt: None,
     };
@@ -1418,6 +1436,67 @@ fn a_wait_for_the_first_byte_says_what_it_is_waiting_for() {
     assert!(!row.contains("waiting"), "{row}");
 }
 
+/// The bar for a door that answers neither `return_progress` nor a progress endpoint: the daemon's
+/// own guess at the prefill, drawn because a minute and a half of nothing reads as a hang - and
+/// labelled, because a number the harness invented beside someone's hardware must never read as the
+/// door's measurement. No percentage, no `tok/s`: both claim a measurement.
+#[test]
+fn a_prefill_the_daemon_guessed_is_drawn_as_a_guess_and_a_measured_frame_takes_it_back() {
+    let (mut a, _hub) = conversation(true);
+    let seq = a.seq;
+    a.clock(1_000);
+    // 140 000 tokens out, 102 000 of them this door already held, 10 000 read in 6 s: 38 000 to go
+    // at 1 667 a second.
+    a.apply(ServerFrame::Event(env_at(
+        seq + 1,
+        7_200,
+        estimated_frame(140_000, 102_000, 112_000, 6_000),
+    )));
+    a.clock(7_200);
+    let row = a.turn_status(W);
+    assert!(
+        row.contains("prefill ~38.0k tok"),
+        "the tokens to READ: {row}"
+    );
+    assert!(
+        row.contains("est. 22.8s"),
+        "the wait at this door's speed: {row}"
+    );
+    assert!(
+        !row.contains("tok/s"),
+        "a guess claims no measured rate: {row}"
+    );
+    assert!(
+        !row.contains("prefill 80%"),
+        "the percentage is the measured row's claim: {row}"
+    );
+    // One frame off the door and the row is the measurement again, percentage and rate and all.
+    a.apply(ServerFrame::Event(env_at(
+        seq + 2,
+        8_000,
+        SessionEvent::PromptProgress {
+            turn_id: "t1".into(),
+            progress: letibot_sessionlog::event::PromptProgress {
+                total: 140_000,
+                cache: 102_000,
+                processed: 114_000,
+                time_ms: 7_000,
+                estimated: false,
+            },
+        },
+    )));
+    let row = a.turn_status(W);
+    assert!(
+        row.contains("prefill 81%"),
+        "the measured row is back: {row}"
+    );
+    assert!(
+        !row.contains("est."),
+        "the guess is not left on the row: {row}"
+    );
+    assert!(!row.contains("~38.0k tok"), "{row}");
+}
+
 /// R542: an address with nothing behind it is not a slow door. The daemon says so on the attempt
 /// that found it, and the wait row - a claim that the prompt is out and being worked on - goes
 /// down with it, rather than counting silence up to `27s of 5m00s` for a port that is empty.
@@ -1601,6 +1680,7 @@ fn a_door_holding_our_prompt_says_what_stands_ahead_of_it() {
                 cache: 0,
                 processed: 1_024,
                 time_ms: 3_000,
+                estimated: false,
             },
         },
     )));

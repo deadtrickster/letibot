@@ -60,6 +60,10 @@ pub(crate) struct TurnPane {
     /// round's start. One per pane, and a pane is one round, so a new request never inherits the
     /// last one's window.
     pub(crate) prefill: letibot_sessionlog::prefill::PrefillWindow,
+    /// Whether `progress` is the DAEMON's guess rather than the door's counters: a self-hosted door
+    /// that answers neither `return_progress` nor a progress endpoint. The row says `est.`, and the
+    /// guess never enters [`Self::prefill`] - that window is a measurement of the door and stays one.
+    pub(crate) prefill_estimated: bool,
     pub(crate) state: Option<TurnState>,
     /// Transcript rows appended while this turn ran - per ROUND, since each round builds a fresh pane.
     /// Once the turn has ended and those rows carry their content the transcript is authoritative, so

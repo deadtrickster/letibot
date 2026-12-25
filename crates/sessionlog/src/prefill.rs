@@ -128,6 +128,7 @@ mod tests {
             cache,
             processed,
             time_ms,
+            estimated: false,
         }
     }
 

@@ -30,6 +30,8 @@ pub fn from_turn_event(e: TurnEvent) -> SessionEvent {
                 cache: progress.cache,
                 processed: progress.processed,
                 time_ms: progress.time_ms,
+                // A frame off the door's own stream: measured, whatever the daemon later guesses.
+                estimated: false,
             },
         },
         TurnEvent::TokensGenerated { turn_id, tokens } => {
@@ -60,6 +62,7 @@ pub fn from_turn_event(e: TurnEvent) -> SessionEvent {
                 cache: p.cache,
                 processed: p.processed,
                 time_ms: p.time_ms,
+                estimated: false,
             }),
             // The unit crosses with the daemon's own word on how it was got: a head never infers
             // a measurement from a number.

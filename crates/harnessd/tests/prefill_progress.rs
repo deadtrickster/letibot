@@ -1,8 +1,11 @@
 //! Where a self-hosted door's prefill progress comes from, through a real harness and a loopback
 //! door: the stream's own `prompt_progress` chunks when the door answers `return_progress` (and
 //! then nothing is polled at all), `GET /slots` when a chat-completions stream says nothing, and
-//! `GET /metrics.json` for a door that is sushi's shape. The stub records every path it was asked
-//! for, which is how "no 404 storm" and "the probe is made once" are measured rather than assumed.
+//! `GET /metrics.json` for a door that is sushi's shape. A door that answers NONE of them - a
+//! TensorFold route that ignores `return_progress` and serves no endpoint - still gets a bar, the one
+//! the daemon guesses from the prompt's size and the speed this door has shown, and it is marked as a
+//! guess. The stub records every path it was asked for, which is how "no 404 storm" and "the probe is
+//! made once" are measured rather than assumed.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -37,6 +40,9 @@ enum Kind {
     Metrics,
     /// The same gauges with every slot taken: nothing is prefilling and the door holds the request.
     Waiting,
+    /// The operator's door: the stream ignores `return_progress` AND the door answers no progress
+    /// endpoint at all, so nothing is measured and the bar can only be guessed.
+    Silent,
 }
 
 /// A door on loopback that records every request it was asked for, and answers the three endpoints
@@ -247,15 +253,30 @@ fn stream_answer(s: &mut TcpStream, progress: bool) {
     let _ = s.flush();
 }
 
-/// Every prefill reading the session published, as `(processed, total)` in order.
+/// Every prefill reading the session published FROM THE DOOR, as `(processed, total)` in order - the
+/// frames the door measured about itself, which is what the three measured kinds are judged on. The
+/// daemon's own guesses are `guesses`.
 fn readings(hub: &Hub, from: usize) -> Vec<(u64, u64)> {
     hub.retained()
         .into_iter()
         .skip(from)
         .filter_map(|e| match e.event {
-            SessionEvent::PromptProgress { progress, .. } => {
+            SessionEvent::PromptProgress { progress, .. } if !progress.estimated => {
                 Some((progress.processed, progress.total))
             }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every prefill frame the DAEMON guessed, in order: the bar a door that says nothing about its own
+/// prefill gets anyway, and the only frames a head may not call a measurement.
+fn guesses(hub: &Hub, from: usize) -> Vec<letibot_sessionlog::PromptProgress> {
+    hub.retained()
+        .into_iter()
+        .skip(from)
+        .filter_map(|e| match e.event {
+            SessionEvent::PromptProgress { progress, .. } if progress.estimated => Some(progress),
             _ => None,
         })
         .collect()
@@ -360,6 +381,7 @@ fn a_self_hosted_doors_prefill_comes_off_the_stream_or_its_own_endpoints() {
     let silent = Stub::serve(Kind::Slots);
     let metrics = Stub::serve(Kind::Metrics);
     let held = Stub::serve(Kind::Waiting);
+    let guessing = Stub::serve(Kind::Silent);
     let file = |door: &str, url: &str| {
         format!(
             "[provider.{door}]\nprotocol = \"chat-completions\"\nkey = \"sk-not-used\"\n\
@@ -370,11 +392,12 @@ fn a_self_hosted_doors_prefill_comes_off_the_stream_or_its_own_endpoints() {
         scratch.join("letibot/providers.toml"),
         format!(
             "# Written by prefill_progress.rs. Nothing here is the operator's file.\n\
-             {}{}{}{}",
+             {}{}{}{}{}",
             file("darwin", &on_the_stream.url()),
             file("silent", &silent.url()),
             file("sushi", &metrics.url()),
             file("held", &held.url()),
+            file("guess", &guessing.url()),
         ),
     )
     .expect("the config file");
@@ -385,7 +408,7 @@ fn a_self_hosted_doors_prefill_comes_off_the_stream_or_its_own_endpoints() {
 
     // ── A. The door answers `return_progress`: the stream carries the bar ─────────────────────
     let cfg = config(&scratch, "stream", "darwin");
-    let (_, seen) = run(&parts, &cfg, &on_the_stream.url(), 1);
+    let (hub, seen) = run(&parts, &cfg, &on_the_stream.url(), 1);
     assert!(
         seen.contains(&(TOTAL / 2, TOTAL)),
         "the stream's own prompt_progress became the bar: {seen:?}"
@@ -409,10 +432,17 @@ fn a_self_hosted_doors_prefill_comes_off_the_stream_or_its_own_endpoints() {
         "and nothing polls its slots either: {:?}",
         on_the_stream.paths()
     );
+    assert!(
+        guesses(&hub, 0).is_empty(),
+        "a door that reports its own prefill is never guessed about: {:?}",
+        guesses(&hub, 0)
+    );
 
     // ── B. A silent stream and a llama.cpp `/slots`: polled, once the door is learned ────────
     let cfg = config(&scratch, "slots", "silent");
     let (_, first) = run(&parts, &cfg, &silent.url(), 1);
+    // `readings` counts only what the DOOR said about itself, which is what these three sections are
+    // about; the daemon's own guessed bar for the same round is `guesses`, and section E is about it.
     assert!(
         first.is_empty(),
         "a stream-progress door is not polled on its first round: {first:?}"
@@ -483,4 +513,56 @@ fn a_self_hosted_doors_prefill_comes_off_the_stream_or_its_own_endpoints() {
         second.is_empty(),
         "a queue depth is not a prefill bar - it counts requests, not tokens: {second:?}"
     );
+
+    // ── E. The door that answers NOTHING: the bar the daemon guesses, and says it guesses ──────
+    // The operator's case, at the scale of a stub: a self-hosted route that ignores
+    // `return_progress` and serves no `/slots`, `/metrics` or `/metrics.json`. Before this, a round
+    // on it was a silent screen for the whole prefill.
+    let cfg = config(&scratch, "guess", "guess");
+    let (hub, seen) = run(&parts, &cfg, &guessing.url(), 1);
+    let first = guesses(&hub, 0);
+    assert!(
+        !first.is_empty(),
+        "a door that says nothing about its prefill gets a bar anyway: {seen:?}"
+    );
+    assert!(
+        first.iter().all(|f| f.total > 0 && f.processed <= f.total),
+        "the guess is the prompt the session is sending, and never past it: {first:?}"
+    );
+    // No speed is known for a door this box has never read, so the bar knows where the prompt STARTS
+    // and not where it is: `processed` stays on the cached prefix, which a head draws as `est. ?`.
+    assert!(
+        first
+            .iter()
+            .all(|f| f.processed == f.cache || f.processed == f.total),
+        "a door never measured has no speed to advance a bar by: it sits on the cached prefix until \
+         the first token says the prompt is whole: {first:?}"
+    );
+    // And the bar ENDS with the round's first token: the last frame a head read is the prompt whole,
+    // not a guess stranded at 40% while the answer streams.
+    assert!(
+        first.last().is_some_and(|f| f.processed == f.total),
+        "the first token closes the bar: {first:?}"
+    );
+
+    // The same door a round later, now that its own first byte has measured it: the bar MOVES. This
+    // is the operator's second round on mia, where 140 000 tokens arrive at a speed the box has
+    // already seen once.
+    let cfg = config(&scratch, "guess-2", "guess");
+    let (hub, _) = run(&parts, &cfg, &guessing.url(), 1);
+    let again = guesses(&hub, 0);
+    assert!(
+        again
+            .iter()
+            .any(|f| f.processed > f.cache && f.processed < f.total),
+        "the speed this door's own first byte taught moves the next round's bar: {again:?}"
+    );
+    // One probe for the door, not one per poll: the 404s are learned once and never asked again.
+    for path in ["/slots", "/metrics.json", "/metrics"] {
+        assert!(
+            guessing.asked(path) <= 1,
+            "{path} was asked {n} times over two rounds of a door that answers nothing",
+            n = guessing.asked(path)
+        );
+    }
 }

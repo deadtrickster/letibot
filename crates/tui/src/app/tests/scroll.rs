@@ -4242,6 +4242,7 @@ fn the_status_row_is_one_joined_row_under_a_fixed_margin() {
             cache: 0,
             processed: 370,
             time_ms: 900,
+            estimated: false,
         },
     };
     let compacting = SessionEvent::CompactionProgress {
@@ -4393,6 +4394,7 @@ fn the_first_tool_call_delta_takes_the_bars_place_and_moves_nothing() {
                 cache: 400,
                 processed: 370,
                 time_ms: 900,
+                estimated: false,
             },
         },
     )));
