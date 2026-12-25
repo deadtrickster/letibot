@@ -2536,7 +2536,7 @@ pub fn tool_list() -> Vec<Value> {
             json!({
                 "type": "object",
                 "properties": {
-                    "room": { "type": "string", "description": "Empty is your own project's room (see `rooms`); `host` is the whole box." },
+                    "room": { "type": "string", "description": "Empty is your own project's room (see `rooms`); `host` is the whole box. `dm` is not a room to say in: name the seat with `to`, or use `room_dm`." },
                     "text": { "type": "string" },
                     "to": { "type": "string", "description": "A seat's printed handle `name@box` - any form (nick, title, id, `box/name`, `cc@folder`) reaches it; PRIVATE (a dm, no room)." },
                     "thread": { "type": "integer", "description": "The seq this answers." },
@@ -3098,6 +3098,22 @@ fn dispatch(link: &RoomLink, name: &str, args: &Value, workspace: &Path) -> Resu
             link.request(&f).map(|v| with_lines(link, v))
         }
         "room_say" => {
+            // `dm` names no room to say a line in: it is the channel between two seats, and the
+            // other one is `to`. The coordinator answered `dm is not a room you can see`, which
+            // reads as a room name to fix rather than an addressee to name.
+            if arg_opt_str(args, "room")?
+                .as_deref()
+                .is_some_and(|r| r.trim() == "dm")
+                && !arg_opt_str(args, "to")?.is_some_and(|t| !t.trim().is_empty())
+            {
+                return Err(
+                    "a dm needs `to` - the seat it is for: `room: dm` is the channel between two \
+                     seats, not a room to say a line in. Put the addressee in `to` (`room_who` \
+                     lists the live seats), or drop `room` to say it in your own project's room - \
+                     nothing was sent to the room."
+                        .to_string(),
+                );
+            }
             let files = upload(link, args, workspace)?;
             let text =
                 letibot_tools::builtins::room::referenced(arg_str(args, "text")?.trim(), &files);
