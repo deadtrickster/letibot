@@ -42,6 +42,8 @@ struct Boards {
     sessions: HashMap<String, Vec<TodoItem>>,
     /// Every session row this store holds, for subagents and last activity.
     rows: HashMap<String, StoredSession>,
+    /// When each seat's board was last written, by handle.
+    seat_updated: HashMap<String, u64>,
 }
 
 fn boards(server: &Server) -> Boards {
@@ -49,6 +51,7 @@ fn boards(server: &Server) -> Boards {
         seats: BTreeMap::new(),
         sessions: HashMap::new(),
         rows: HashMap::new(),
+        seat_updated: HashMap::new(),
     };
     if !crate::store::exists(&server.store) {
         return out;
@@ -57,6 +60,11 @@ fn boards(server: &Server) -> Boards {
         && let Ok(rows) = store.seat_boards()
     {
         out.seats = rows.into_iter().collect();
+    }
+    if let Ok(store) = crate::store::open_read(&server.store, "seat_todo", None)
+        && let Ok(rows) = store.seat_boards_updated()
+    {
+        out.seat_updated = rows.into_iter().collect();
     }
     if let Ok(store) = crate::store::open_read(&server.store, "session", None)
         && let Ok(rows) = store.list_sessions_archived(Archived::No)
@@ -169,6 +177,19 @@ fn board_rows<'a>(
     Some(rows.map(Vec::as_slice).unwrap_or(&[]))
 }
 
+/// When a Claude Code seat's board was last written; `None` for a session or a board elsewhere.
+fn board_updated(kind: &str, row: &Value, boards: &Boards, local: bool) -> Option<u64> {
+    if !local || kind != "cc-seat" {
+        return None;
+    }
+    let raw = row["id"].as_str().unwrap_or("");
+    boards
+        .seat_updated
+        .get(&canonical_id(row))
+        .or_else(|| boards.seat_updated.get(raw))
+        .copied()
+}
+
 /// Whether a row is still work: finished and struck-off rows are the board's history.
 fn is_open(row: &TodoItem) -> bool {
     !matches!(row.status, TodoStatus::Completed | TodoStatus::Cancelled)
@@ -246,6 +267,9 @@ fn seat_row(row: &Value, server: &Server, boards: &Boards, host: &str) -> Option
         "open_rows": open.map(open_rows_json).unwrap_or(Value::Null),
         "last_activity_ms": last,
     });
+    if let Some(at) = board_updated(kind, row, boards, local) {
+        out["updated_ms"] = json!(at);
+    }
     super::capability::add_to(&mut out, &row["seat"]);
     if kind == "session" && local {
         super::capability::add_wall(&mut out, boards.rows.get(&session_of(row)));
@@ -424,7 +448,11 @@ pub fn todos_route(stream: &mut TcpStream, server: &Server, id: &str, path_and_q
         stream,
         200,
         None,
-        &json!({ "seat": canonical_id(&row), "rows": rows_json(&rows) }),
+        &json!({
+            "seat": canonical_id(&row),
+            "rows": rows_json(&rows),
+            "updated_ms": board_updated(kind, &row, &boards, true),
+        }),
     );
 }
 
@@ -1108,9 +1136,10 @@ fn wait_answered(
 
 /// `PATCH /v1/seats/{id}/todos {"content","status"}` (owner-only): the state of one of the
 /// operator's own rows - `completed` to mark it done, `pending` to open it again - the act the
-/// TUI's `x` toggle and `/todo done N` perform. A row the model wrote is the model's to move and is
-/// `403 not_yours`, a row the board lacks `404 no_row`; a row already in that state is accepted
-/// again with `changed: false` and nothing is written. A session seat's half is replaced through
+/// TUI's `x` toggle and `/todo done N` perform. On a Claude Code seat a model's row takes only
+/// `postponed` and back to `pending` (`/todo postpone`); any other move of it is `403 not_yours`.
+/// A row the board lacks is `404 no_row`; a row already in that state is accepted again with
+/// `changed: false` and nothing is written. A session seat's half is replaced through
 /// its daemon (`502 no_daemon` when none stands); a Claude Code seat's row is dropped in its
 /// bridge's filed folder and joins the board on its next sweep. `202`, because the write is
 /// accepted and `GET …/todos` is where it is read back.
@@ -1217,16 +1246,28 @@ fn move_a_seat(
         .iter()
         .find(|r| r.content.trim() == content)
         .ok_or_else(|| (404, "no_row".to_string(), no_row_said(content)))?;
-    if row.by != TodoBy::Operator {
+    let status: TodoStatus = serde_json::from_value(json!(status)).unwrap_or(TodoStatus::Pending);
+    if row.by != TodoBy::Operator && !aside_move(row, status) {
         return Err((403, "not_yours".to_string(), not_yours_said(&row.by)));
     }
-    let status: TodoStatus = serde_json::from_value(json!(status)).unwrap_or(TodoStatus::Pending);
     if row.status == status || move_already_filed(server, key, content, status) {
         return Ok(false);
     }
     crate::seat::file_move(&server.store, key, content, status)
         .map_err(|why| (502, "no_board".to_string(), why))?;
     Ok(true)
+}
+
+/// The operator's one door on a model's row: set it aside, or put a row set aside back. The TUI's
+/// `/todo postpone <words>`; the words and every other state stay the model's.
+fn aside_move(row: &TodoItem, status: TodoStatus) -> bool {
+    match status {
+        TodoStatus::Postponed => {
+            !matches!(row.status, TodoStatus::Completed | TodoStatus::Cancelled)
+        }
+        TodoStatus::Pending => row.status == TodoStatus::Postponed,
+        _ => false,
+    }
 }
 
 /// A move already filed for this row and state and not yet taken by the bridge's sweep: a second

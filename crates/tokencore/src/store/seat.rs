@@ -136,6 +136,19 @@ impl Store {
         Ok(out)
     }
 
+    /// When each seat's board was last written, by handle.
+    pub fn seat_boards_updated(&self) -> Result<Vec<(String, u64)>> {
+        let conn = self.conn();
+        let mut st = conn.prepare("SELECT seat, updated_ms FROM seat_todo ORDER BY seat")?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (seat, at) = row?;
+            out.push((seat, u64::try_from(at).unwrap_or(0)));
+        }
+        Ok(out)
+    }
+
     /// Every job this seat has recorded, oldest first. A `running` row of a bridge that died with
     /// the job still up is kept as it was written: the store says what happened, and the process
     /// table says whether it still runs.
