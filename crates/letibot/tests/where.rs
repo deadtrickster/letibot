@@ -21,31 +21,12 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// A `harnessd` that binds the socket it is given and then sleeps: the whole of what
-/// `daemon::ensure` asks of a daemon (*is anything accepting?*). A real one wants a GGUF, a
-/// store and a model, none of which this test is about.
+/// A `harnessd` that binds the socket it is given and then waits: the whole of what
+/// `daemon::ensure` asks of a daemon (*is anything accepting?*). The wait is
+/// [`letibot_tools::testing::write_fake_harnessd`]'s, so a case that panics or is killed leaves
+/// no daemon behind.
 fn fake_daemon(path: &Path) {
-    letibot_tools::testing::write_stub(
-        path,
-        r#"#!/bin/sh
-[ $# -eq 0 ] && exit 0
-sock=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --socket) sock="$2"; shift 2 ;;
-    *) shift ;;
-  esac
-done
-exec python3 -c '
-import socket, sys, time
-s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-s.bind(sys.argv[1])
-s.listen(8)
-while True:
-    time.sleep(0.5)
-' "$sock"
-"#,
-    );
+    letibot_tools::testing::write_fake_harnessd(path);
 }
 
 /// Is `program` on this box's `PATH`?
@@ -79,6 +60,9 @@ fn run(
         .env("XDG_RUNTIME_DIR", rundir)
         .env("LETIBOT_BIN", bin)
         .env("LETIBOT_ROOM_SUPERVISOR", bin.join("room"))
+        // The fixture's own way out: the launcher detaches the daemon, so the parent it is
+        // started under is gone by design and this test's pid is what says the run is over.
+        .env("LBT_OWNER", std::process::id().to_string())
         .output()
         .expect("the launcher runs");
     (
@@ -293,7 +277,8 @@ fn the_launcher_socket_equals_where_json() {
             .env("XDG_RUNTIME_DIR", &rundir)
             .env("LETIBOT_BIN", &bin)
             .env("LETIBOT_ROOM_SOCKET", &room)
-            .env("LETIBOT_ROOM_SUPERVISOR", bin.join("room"));
+            .env("LETIBOT_ROOM_SUPERVISOR", bin.join("room"))
+            .env("LBT_OWNER", std::process::id().to_string());
     };
     let mut asked = std::process::Command::new(&me);
     asked.args(["where"]).arg(&sub).arg("--json");

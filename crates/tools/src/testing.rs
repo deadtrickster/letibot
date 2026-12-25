@@ -1642,6 +1642,31 @@ pub fn write_stub(path: &std::path::Path, body: &str) {
     panic!("{} stayed busy for two seconds", path.display())
 }
 
+/// The fake `harnessd` a test starts in a daemon's place: it binds and accepts on its socket, and
+/// waits. Its wait is `tests/support/lbt_stub.py`, the tree's one fake-daemon loop, copied beside
+/// it: a case that panics or is killed leaves no `Drop` and no `kill` to reach a daemon otherwise.
+#[cfg(unix)]
+pub fn write_fake_harnessd(path: &std::path::Path) {
+    let support =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/support/lbt_stub.py");
+    std::fs::copy(&support, path.with_file_name("lbt_stub.py"))
+        .expect("the fake-daemon wait loop is copied beside the stub");
+    write_stub(
+        path,
+        r#"#!/bin/sh
+[ $# -eq 0 ] && exit 0
+sock=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --socket) sock="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+exec python3 "$(dirname "$0")/lbt_stub.py" --socket "$sock"
+"#,
+    );
+}
+
 /// The variable [`write_stub`]'s probe sets, for a stub whose real run takes no arguments either
 /// and therefore cannot recognise the probe by `$#`. See that function.
 #[cfg(unix)]

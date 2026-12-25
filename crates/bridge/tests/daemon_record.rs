@@ -21,31 +21,12 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// A `harnessd` that binds the socket it is given and then sleeps - the whole of what
-/// `daemon::ensure` asks of a daemon (*is anything accepting?*). `python3`, because a real daemon
-/// wants a GGUF, a store and a model; the first branch is the probe `write_stub` runs.
+/// A `harnessd` that binds the socket it is given and then waits - the whole of what
+/// `daemon::ensure` asks of a daemon (*is anything accepting?*). The wait is
+/// [`letibot_tools::testing::write_fake_harnessd`]'s, so a case that panics or is killed leaves
+/// no daemon behind.
 fn fake_daemon(path: &Path) {
-    letibot_tools::testing::write_stub(
-        path,
-        r#"#!/bin/sh
-[ $# -eq 0 ] && exit 0
-sock=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --socket) sock="$2"; shift 2 ;;
-    *) shift ;;
-  esac
-done
-exec python3 -c '
-import socket, sys, time
-s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-s.bind(sys.argv[1])
-s.listen(8)
-while True:
-    time.sleep(0.5)
-' "$sock"
-"#,
-    );
+    letibot_tools::testing::write_fake_harnessd(path);
 }
 
 /// Is `program` on this box's `PATH`?
@@ -91,6 +72,9 @@ fn a_daemon_the_bridge_started_is_listed_by_the_launcher() {
         std::env::set_var("XDG_RUNTIME_DIR", &rundir);
         std::env::set_var("LETIBOT_BIN", &bin);
         std::env::set_var("LETIBOT_ROOM_SUPERVISOR", &room);
+        // The fixture's own way out: `ensure` starts the daemon detached, so its parent is gone
+        // by design and the test's pid is the only thing that says the run is over.
+        std::env::set_var("LBT_OWNER", std::process::id().to_string());
         std::env::remove_var("LETIBOT_SOCKET");
         std::env::remove_var("LETIBOT_LOG");
         std::env::remove_var("LETIBOT_STORE");
