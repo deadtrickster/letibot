@@ -575,7 +575,8 @@ frames the TUI's keystrokes send, because the daemon has no slash reply for them
 
 Owner-only, like the lists and the verbs, and addressed by the same `{model}` a chat completes
 against - the `<title>@<box>` id, percent-encoded or not, or the session id - so one word names a
-session whether or not its daemon is standing. `…/status` answers the seven facts a chip bar draws:
+session whether or not its daemon is standing. `…/status` answers the facts a chip bar draws, and
+one more for a chat's wait line:
 
 ```json
 {
@@ -585,7 +586,9 @@ session whether or not its daemon is standing. `…/status` answers the seven fa
   "ctx": { "resident": 41210, "window": 200000, "cached_pct": 92 },
   "turn_id": "t-…",
   "notice": null,
-  "priority": { "set": "auto", "effective": null }
+  "priority": { "set": "auto", "effective": null },
+  "progress": { "phase": "prefill", "since_ms": 1767300000000,
+                 "prefill": { "total": 32768, "cache": 2048, "processed": 14336, "time_ms": 6200, "estimated": true } }
 }
 ```
 
@@ -611,6 +614,28 @@ word its next model request carries, `interactive` or `batch`, which this route 
 the setting is explicit (the `background` setting is what the wire calls `batch`). Under `auto` it is
 `null`: the daemon holds that reading, and it turns on who is looking at that moment (see
 `POST …/visibility`).
+
+`progress` is what the turn in flight is doing, for a chat that polls while its reply is quiet, and
+`null` while no turn runs. `phase` is one of six words; `since_ms` is when that phase began, Unix
+ms, and `0` when the event carried no time; and each phase carries the one fact that is its own,
+left out everywhere else, so a client reads `phase` first and nothing else twice:
+
+| `phase` | the turn is | the key it carries | where it comes from |
+|---|---|---|---|
+| `queued` | the chat's own prompt waiting in the session's queue | `ahead`: the prompts ahead of it, the running turn counted | the completion that sent it, reading the queue (`GET …/queue`); the row speaks for the latest prompt to join |
+| `seat` | waiting for a seat on a full model server | - | the daemon's `model_seat_wait` warning, and a door that says it holds the request for a slot (`DoorQueue`); the send ends the first, a frame that moves or an empty queue the second |
+| `prefill` | the prompt at the door, no byte of the answer yet | `prefill`: the door's latest frame as it came - `total`, `cache`, `processed`, `time_ms`, `estimated` - once it sent one | `PromptProgress`; the round's first streamed byte ends it (R523), whatever the last frame said |
+| `thinking` | reasoning streaming | - | the last delta's channel |
+| `tool` | a call the model proposed running | `tool`: `{name, label}`, the label the word the tool fence spells | `ToolStarted` to its `ToolFinished`; with several running, the newest, as the TUI's row picks it |
+| `writing` | the answer's text, or a call's markup, streaming | - | the last delta's channel |
+
+A running call owns the row over a generating round, and a frame that still moves over the door's
+queue - the TUI's own rules, read off the same events. Nothing is measured here: every number is
+the daemon's, and a phase the wire cannot prove is not answered. The row is folded from the events
+head-api's heads already receive (the watch and each completion), so with no head on the session it
+is read off the status read's own snapshot instead: the same phases, minus what only the events
+carry, with the turn's start standing in for the phase's. `progress` is additive: a client that
+does not read it loses nothing.
 
 `…/modes` answers `{"modes":[{"mode","about"}],"current"}`: the three points a chat has words for,
 narrowest first, each with what it lets through unasked. The harness names six points; these three

@@ -90,11 +90,12 @@
 //!
 //! The two status routes are owner-only too, and both answer for the model id a chat addresses:
 //!
-//! * `GET /v1/sessions/{model}/status` answers `{state, llm, mode, ctx, turn_id, notice}`: what a
-//!   chip bar draws. `state` is `running`, `asking`, `idle` or `stopped` (a session the store
-//!   holds and no daemon answers for), `ctx` is `{resident, window, cached_pct}` from the row's
-//!   own last measurement, and `notice` is the latest provider trouble still unresolved - the
-//!   same object the stream carries, or `null`.
+//! * `GET /v1/sessions/{model}/status` answers `{state, llm, mode, ctx, turn_id, notice,
+//!   progress}`: what a chip bar and a chat's wait line draw. `state` is `running`, `asking`, `idle`
+//!   or `stopped` (a session the store holds and no daemon answers for), `ctx` is `{resident,
+//!   window, cached_pct}` from the row's own last measurement, `notice` is the latest provider
+//!   trouble still unresolved - the same object the stream carries, or `null` - and `progress` is
+//!   what the running turn is doing, in one of six phases, or `null` while no turn runs ([`progress`]).
 //! * `GET /v1/sessions/{model}/modes` answers `{modes: [{mode, about}], current}`: the three
 //!   points a chat has words for, and where this session stands among them.
 //!
@@ -302,6 +303,7 @@ pub mod known_issues;
 pub mod marks;
 pub mod notices;
 pub mod pair;
+mod progress;
 pub mod projects;
 pub mod read_marks;
 pub mod reply;
@@ -1090,6 +1092,8 @@ struct Live {
     /// The turn a row this stream announces belongs to, as history names it: seeded from the
     /// snapshot's last operator prompt, so a follow-on's first row names the turn it joined.
     turn: Option<String>,
+    /// What the attach snapshot said the running turn was doing, for the server's `progress` row.
+    progress: progress::Fold,
     detached: bool,
 }
 
@@ -1309,6 +1313,10 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
         baseline,
         activity,
         turn,
+        progress: snapshot
+            .as_ref()
+            .map(|s| progress::Fold::from_snapshot(s))
+            .unwrap_or_default(),
         detached: false,
     })
 }
@@ -2039,6 +2047,21 @@ impl Drop for Active<'_> {
     }
 }
 
+/// A completion's claim on its session's `progress` row while its own prompt waits in the
+/// session's queue - the one wait no event says. Taken off on every exit from the follow, so a
+/// status read never answers a wait nobody is in any more.
+struct QueuedClaim<'a> {
+    server: &'a Server,
+    session: &'a str,
+    id: String,
+}
+
+impl Drop for QueuedClaim<'_> {
+    fn drop(&mut self) {
+        self.server.release_queued(self.session, &self.id);
+    }
+}
+
 /// R697: a mode confirmation this server asked the daemon for and nobody has answered. The daemon
 /// poses that card in front of a terminal's head only (R486/R535), never the asker's, so the dock's
 /// copy is this record; the ask's own watcher takes it down when the daemon settles it.
@@ -2091,6 +2114,10 @@ pub struct Server {
     /// from: what `GET /v1/sessions/{model}/status` answers with. The feed is created when a head
     /// attaches to the session, so an entry means this server has seen its events since then.
     notices: std::sync::Mutex<HashMap<String, letibot_sessionlog::notice::Feed>>,
+    /// What each session's running turn is doing, folded from the events this server's heads
+    /// see: what `GET /v1/sessions/{model}/status` answers as `progress`. An entry exists once a
+    /// watch or a completion attached to the session, or a status read seeded it from a snapshot.
+    progress: std::sync::Mutex<HashMap<String, progress::Held>>,
     background: AtomicBool,
     /// Set by [`Server::stop`]: the accept loop and the watch supervisor return at their next turn.
     stopped: AtomicBool,
@@ -2149,6 +2176,7 @@ impl Server {
             resolved: std::sync::Mutex::new(HashSet::new()),
             outbox: std::sync::Mutex::new(None),
             notices: std::sync::Mutex::new(HashMap::new()),
+            progress: std::sync::Mutex::new(HashMap::new()),
             background: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
             watches: std::sync::Mutex::new(HashMap::new()),
@@ -2366,6 +2394,117 @@ impl Server {
         let mut held = self.notices.lock().unwrap_or_else(|e| e.into_inner());
         held.entry(session.to_string())
             .or_insert_with(|| notices::feed_from_warnings(warnings));
+    }
+
+    /// Fold one event into the session's `progress` row. Every event of every head of this
+    /// server reaches this - the watch's and each completion's - and the fold keeps the seq of the
+    /// last one it took, so the second head to see an event changes nothing.
+    fn fold_progress(&self, session: &str, seq: u64, ts: u64, event: &SessionEvent) {
+        let mut held = self.progress.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = held.entry(session.to_string()).or_default();
+        entry.fold.apply(seq, ts, event);
+        entry.fed_ms = now_ms();
+    }
+
+    /// A head attached and read a snapshot: its reading of the turn is held against what was
+    /// held, by how the row is being fed ([`Server::fed`], [`progress::Fold::adopt`]). `spare` is
+    /// the completions not to count among the heads on the session - the one that is attaching
+    /// counts itself in `active` before it folds anything.
+    fn seed_progress(&self, session: &str, fold: &progress::Fold, spare: usize) {
+        // The feeding is weighed before the row is locked, so the locks are never nested.
+        let fed = self.fed(session, spare);
+        let mut held = self.progress.lock().unwrap_or_else(|e| e.into_inner());
+        held.entry(session.to_string())
+            .or_default()
+            .fold
+            .adopt(fold, fed);
+    }
+
+    /// How the session's `progress` fold is being fed: no head of this server is on the session,
+    /// one is and has folded nothing for [`progress::FED_STALE_MS`], or one is folding. A watch
+    /// counts as soon as the supervisor enters it, before its attach; a completion from the request
+    /// that holds `active`, less `spare`.
+    fn fed(&self, session: &str, spare: usize) -> progress::Fed {
+        let watched = self
+            .watches
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(session);
+        let completing = self
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+            .copied()
+            .unwrap_or(0)
+            .saturating_sub(spare)
+            > 0;
+        if !watched && !completing {
+            return progress::Fed::Nobody;
+        }
+        let fed_ms = self
+            .progress
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+            .map(|held| held.fed_ms)
+            .unwrap_or(0);
+        if now_ms().saturating_sub(fed_ms) > progress::FED_STALE_MS {
+            progress::Fed::Late
+        } else {
+            progress::Fed::Live
+        }
+    }
+
+    /// A completion of this server's saw its own prompt in the session's queue: while it waits
+    /// there, the status read answers its wait rather than the running turn's phase.
+    fn hold_queued(&self, session: &str, queued: progress::Queued) {
+        self.progress
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(session.to_string())
+            .or_default()
+            .queued = Some(queued);
+    }
+
+    /// Whether the fold holds a turn in flight for `session`: what counts as the one ahead of a
+    /// prompt that has just joined the queue.
+    fn a_turn_is_in_flight(&self, session: &str) -> bool {
+        self.progress
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+            .is_some_and(|held| held.fold.turn_id().is_some())
+    }
+
+    /// That completion is done waiting - its turn opened, or its stream ended: the claim comes
+    /// off, and only its own, since a later prompt may have claimed the row since.
+    fn release_queued(&self, session: &str, id: &str) {
+        let mut held = self.progress.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = held.get_mut(session)
+            && entry.queued.as_ref().is_some_and(|q| q.id == id)
+        {
+            entry.queued = None;
+        }
+    }
+
+    /// The `progress` of one session as a status read answers it. `snapshot` is the read's own,
+    /// from the head it attached as, and `live` whether a daemon holds the session: nothing is
+    /// answered for a session no daemon answers for, whatever an old fold remembers. The held
+    /// fold is read against the snapshot by how it is being fed ([`Server::fed`]): with no head of
+    /// this server on the session the snapshot is the whole reading, and a turn the daemon has
+    /// left is not answered. A queued completion's claim outranks both.
+    fn progress_json(&self, session: &str, snapshot: Option<&Snapshot>, live: bool) -> Value {
+        if !live {
+            return Value::Null;
+        }
+        let fed = self.fed(session, 0);
+        let mut held = self.progress.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = held.entry(session.to_string()).or_default();
+        if let Some(s) = snapshot {
+            entry.fold.seed(s, fed);
+        }
+        entry.current().map(|p| p.to_json()).unwrap_or(Value::Null)
     }
 
     /// The labels a session's cards go to: the account that last drove it, else every configured
@@ -3262,17 +3401,24 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
     else {
         return;
     };
-    let (open, asks, warnings) = match &hello {
+    let (open, asks, warnings, progress) = match &hello {
         ServerFrame::Hello {
             snapshot: Some(s), ..
         } => (
             s.open_decisions.clone(),
             s.open_secrets.clone(),
             s.warnings.clone(),
+            progress::Fold::from_snapshot(s),
         ),
-        _ => (Vec::new(), Vec::new(), Vec::new()),
+        _ => (
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            progress::Fold::default(),
+        ),
     };
     server.seed_notices(session, &warnings);
+    server.seed_progress(session, &progress, 0);
     let (tx, rx) = mpsc::channel();
     let spawned = std::thread::Builder::new()
         .name("head-api-watch-pump".into())
@@ -3303,8 +3449,10 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
                     filtered: 0,
                 });
                 // The watch is the only head attached to a session with no completion running, so
-                // it is what keeps a trouble standing for `GET /v1/sessions/{model}/status`.
+                // it is what keeps a trouble standing for `GET /v1/sessions/{model}/status` - and
+                // what folds the turn's phase while no chat is following it.
                 server.remember_notice(session, &event, ts);
+                server.fold_progress(session, seq, ts, &event);
                 match &event {
                     SessionEvent::DecisionRequested { .. } => {
                         if let Some(card) = card_from_event(&event, session, &server.seat_names) {
@@ -5004,7 +5152,8 @@ pub const CHAT_MODES: &[(&str, &str)] = &[
 ];
 
 /// `GET /v1/sessions/{model}/status`: one session as its chips read it - what is running, what
-/// answers it, where it stands, how full its window is, and the provider trouble still unresolved.
+/// answers it, where it stands, how full its window is, the provider trouble still unresolved, and
+/// what its turn is doing right now (`progress`).
 fn status_route(stream: &mut TcpStream, server: &Server, model: &str) {
     let row = match target(server, model) {
         Ok(row) => row,
@@ -5045,6 +5194,9 @@ fn status_route(stream: &mut TcpStream, server: &Server, model: &str) {
         "turn_id": turn_id.map(Value::from).unwrap_or(Value::Null),
         "notice": latest_notice(server, &row.session_id, filed).unwrap_or(Value::Null),
         "priority": priority_words(server, &row.session_id),
+        // Additive: what the running turn is doing, for a chat's wait line. A session no daemon
+        // holds has nothing running, whatever an old fold of it remembers.
+        "progress": server.progress_json(&row.session_id, snapshot.as_ref(), state != "stopped"),
     });
     put_stale(&mut body, row.stale);
     reply::json(stream, 200, None, &body);
@@ -9690,6 +9842,16 @@ fn follow_turn(
     let mut spoke = false;
     let mut taken = wait.is_none();
     let wait_text = wait.as_ref().map(|(text, _)| text.clone());
+    let wait_id = wait.as_ref().map(|(_, id)| id.clone());
+    // The attach's reading of the turn, for the status row a chat polls while this stream is
+    // quiet; the events below fold into it from here. This request is already counted among the
+    // completions on the session and has folded nothing yet, so it is spared.
+    server.seed_progress(session_id, &live.progress, 1);
+    // This prompt's claim on that row while it waits in the queue, taken off on every exit, and
+    // whether a prompt ahead of it was taken since: a turn is then opening for that prompt, and
+    // counts as the one ahead until its own round says so.
+    let mut claim: Option<QueuedClaim<'_>> = None;
+    let mut opening = false;
     let mut calls: HashMap<String, (String, String)> = HashMap::new();
     let mut finished: HashMap<String, ToolOutcome> = HashMap::new();
     // What each call's fence needs beyond the row: arguments from the assistant's row, the whole
@@ -9768,6 +9930,8 @@ fn follow_turn(
                 if let SessionEvent::ActivityChanged { activity } = &event {
                     live.activity = activity.clone();
                 }
+                // The turn's phase for the status row, from the same events the stream draws from.
+                server.fold_progress(session_id, seq, ts, &event);
                 // A provider trouble rides the stream as one `letibot-notice` line and never ends
                 // it: a chat has no status line, and the notice is said to the person reading the
                 // message, never into the model's context. The turn goes on underneath it.
@@ -9811,9 +9975,18 @@ fn follow_turn(
                         && prompt_row_matches(row, want)
                     {
                         taken = true;
+                        // Its turn is opening: the claim on the status row is over.
+                        claim = None;
                         // The prompt this completion sent is the chat's own message: it opens the
                         // turn, and is not sent back as a row.
                         turn = row_id.and_then(turn_of).or(turn);
+                    } else if claim.is_some()
+                        && row.is_some_and(|r| matches!(r, TranscriptItem::User { .. }))
+                    {
+                        // A prompt ahead of ours was taken, a steer landed: our place moved, and
+                        // the taken one's turn is opening.
+                        opening = true;
+                        let _ = live.client.list_queued_prompts();
                     }
                     continue;
                 }
@@ -10004,7 +10177,46 @@ fn follow_turn(
                     _ => {}
                 }
             }
-            ServerFrame::Accepted { .. } => {}
+            ServerFrame::Accepted {
+                client_request_id, ..
+            } => {
+                // The daemon took our prompt. Until its row opens the turn the status row says it
+                // is queued, so ask the queue where it stands; the answer is the next arm.
+                if !taken && wait_id.as_deref() == Some(client_request_id.as_str()) {
+                    let _ = live.client.list_queued_prompts();
+                }
+            }
+            ServerFrame::QueuedPrompts { queued, .. } => {
+                // Our row's place: the prompts ahead of it, and the running turn counted when one
+                // is in flight or opening. A row the daemon no longer holds is one it is starting,
+                // and one with nothing ahead of it on an idle session is the same: no wait to
+                // speak of.
+                if let Some(mine) = wait_id.as_deref().filter(|_| !taken)
+                    && let Some((rows, at)) = queued
+                        .iter()
+                        .enumerate()
+                        .find_map(|(i, q)| (q.id == mine).then_some((i as u64, q.enqueued_ms)))
+                {
+                    let ahead = rows + u64::from(opening || server.a_turn_is_in_flight(session_id));
+                    if ahead == 0 {
+                        claim = None;
+                    } else {
+                        server.hold_queued(
+                            session_id,
+                            progress::Queued {
+                                id: mine.to_string(),
+                                since_ms: at,
+                                ahead,
+                            },
+                        );
+                        claim.get_or_insert_with(|| QueuedClaim {
+                            server,
+                            session: session_id,
+                            id: mine.to_string(),
+                        });
+                    }
+                }
+            }
             ServerFrame::Rejected {
                 client_request_id,
                 reason,

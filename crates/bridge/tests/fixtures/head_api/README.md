@@ -333,8 +333,14 @@ Rules the set pins:
 | `verb-200-compact.json` | `POST /v1/sessions/{model}/verb` with `{"line":"/compact"}`: head-api's own verb, answered with what it asked the daemon for. |
 | `verb-200-effort.json` | `POST /v1/sessions/{model}/verb` with `{"line":"/effort"}`: a daemon verb, the daemon's own reply relayed as `text`. |
 | `verb-400-not-allowed.json` | the same route with `{"line":"/login chat"}`: a verb the daemon knows and a chat may not run. |
-| `status-200.json` | `GET /v1/sessions/{model}/status` for an owner on a live session with no turn running: `idle`, its model and point, and `ctx` zeros where nothing is measured yet. |
+| `status-200.json` | `GET /v1/sessions/{model}/status` for an owner on a live session with no turn running: `idle`, its model and point, `ctx` zeros where nothing is measured yet, and `progress: null` because no turn is in flight. |
 | `status-stopped.json` | the same for a session the store exposes and no daemon answers with: `stopped`, and `ctx` all zeros. |
+| `progress-tool.json` | the `progress` row of a status read while a `bash` call runs: `tool`, clocked from the call's start, with the call's name and the word the tool fence spells it by. |
+| `progress-seat.json` | the row while a round waits for a seat on a full model server (`model_seat_wait`, or the door holding the request for a slot). |
+| `progress-prefill.json` | the row while the door reads the prompt: `prefill` with the door's latest frame as it came, `estimated` included. |
+| `progress-thinking.json` | the row while reasoning streams. |
+| `progress-writing.json` | the row while the answer's text streams. |
+| `progress-queued.json` | the row for a chat's own prompt waiting in the session's queue: `queued`, `ahead` the prompts ahead of it with the running turn counted. |
 | `modes-200.json` | `GET /v1/sessions/{model}/modes`: the three points narrowest first, each with what it lets through unasked, and `current`. |
 | `children-200.json` | `GET /v1/sessions/{model}/children` for an owner whose session spawned one child the daemon no longer holds: the pane's row for it, `state: "done"` because its last row is an answer. |
 | `child-transcript-200.json` | `GET /v1/sessions/{model}/children/{child}/transcript`: the child's four rows - the ask, the assistant's call, the `letibot-tool` fence, the answer - each with its `i`, and `next_before: null` because nothing is older. |
