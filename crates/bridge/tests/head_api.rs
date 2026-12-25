@@ -12237,6 +12237,28 @@ fn projects_group_sessions_and_seats_by_the_registry() {
         })
         .unwrap();
     store.set_remote_control("s-head-proj-other", true).unwrap();
+    // A package clone: a worktree of the project's repository, under the cache.
+    let clone = world.dir.path().join("cache/gc/box/s-pk/wt/fix");
+    std::fs::create_dir_all(&clone).unwrap();
+    std::fs::write(
+        clone.join(".git"),
+        format!("gitdir: {}/.git/worktrees/fix\n", world.worktree()),
+    )
+    .unwrap();
+    store
+        .put_session(&SessionRecord {
+            id: "s-head-proj-clone".into(),
+            title: Some("a package".into()),
+            model_id: "glm".into(),
+            dialect_sha: String::new(),
+            workspace_root: clone.display().to_string(),
+            owner: "operator".into(),
+            approvers: Vec::new(),
+            role: None,
+            parent_session_id: None,
+        })
+        .unwrap();
+    store.set_remote_control("s-head-proj-clone", true).unwrap();
     put_board(
         &world,
         &[board_row(
@@ -12266,10 +12288,17 @@ fn projects_group_sessions_and_seats_by_the_registry() {
     assert_eq!(demo["boxes"][0]["box"], "lab1x2", "{body}");
     assert_eq!(demo["boxes"][1]["folder"], world.worktree(), "{body}");
     assert_eq!(demo["model"], "darwin", "{body}");
-    assert_eq!(demo["sessions"], 1, "{body}");
+    assert_eq!(
+        demo["sessions"], 2,
+        "the package clone is the project's: {body}"
+    );
     assert_eq!(demo["live"], 1, "{body}");
     assert_eq!(demo["seats"], 1, "{body}");
     assert_eq!(demo["open_rows"], 1, "{body}");
+    assert!(
+        rows.iter().all(|p| p["name"] != "fix"),
+        "a clone is no auto-project: {body}"
+    );
     let auto = rows
         .iter()
         .find(|p| p["name"] == "other-folder")
@@ -12281,8 +12310,13 @@ fn projects_group_sessions_and_seats_by_the_registry() {
     let (status, body) = call(addr, "GET", "/v1/projects/demo", Some(TOKEN_A), None);
     assert_eq!(status, 200, "{body}");
     let one: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(one["sessions"][0]["id"], world.session.as_str(), "{body}");
-    assert_eq!(one["sessions"][0]["project"], "demo", "{body}");
+    let live = one["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == world.session.as_str())
+        .expect("the live session");
+    assert_eq!(live["project"], "demo", "{body}");
     assert_eq!(one["seats"][0]["seat_id"], session_seat, "{body}");
     assert_eq!(one["seats"][0]["project_name"], "demo", "{body}");
     assert_eq!(
@@ -12303,10 +12337,10 @@ fn projects_group_sessions_and_seats_by_the_registry() {
     assert_eq!(status, 200, "{body}");
     let v: Value = serde_json::from_str(&body).unwrap();
     for row in v["sessions"].as_array().unwrap() {
-        let want = if row["id"] == world.session.as_str() {
-            "demo"
-        } else {
+        let want = if row["id"] == "s-head-proj-other" {
             "other-folder"
+        } else {
+            "demo"
         };
         assert_eq!(row["project"], want, "{body}");
     }
