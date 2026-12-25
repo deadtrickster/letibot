@@ -127,11 +127,14 @@ The remote works on a **checkout**, not a copy of the local folder:
    `remote/<short id>`. In a guest it is a **clone**: a copy of a linked worktree carries no repository.
 2. The session works and commits there.
 3. When it ends - or when asked - its branch comes back with `git fetch` as `remote/<host>/<short id>`. That
-   branch is the result: the parent reviews it and merges what it wants. Two doors fetch it, because a
-   close reaches only the sessions this process still holds: the session's own close, and the daemon's
-   last act, which is what a `--stop` reaches. A session stopped before either could run is collected by
-   name instead - `leticode_collect {session, host}` - since the placement's host, id and repository outlive
-   the daemon that made it.
+   branch is the result: the parent reviews it and merges what it wants. Three doors fetch it, because a
+   close reaches only the sessions this process still holds: the session's own close, the daemon's last
+   act, which is what a `--stop` reaches, and the fallback `leticode_stop` sends when the branch is not
+   there at first. They overlap, and can fetch one placement at once: the door that wins takes a clean
+   checkout with it and the mirror ref goes with the tree, so the other says the branch is here rather
+   than that a fetch found no ref. A session stopped before any could run is collected by name instead -
+   `leticode_collect {session, host}` - since the placement's host, id and repository outlive the daemon
+   that made it; asked once the branch is here, it says where it is.
 
 Uncommitted local changes are **not** carried: the placement says so, with the list. A folder that is not a
 git repository is refused. `.letibot-remote/` (the session's job directory) goes into the checkout's
