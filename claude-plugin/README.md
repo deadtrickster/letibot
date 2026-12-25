@@ -4,7 +4,7 @@ One installable plugin around the leticode bridge (`crates/bridge`, `docs/claude
 It replaces two things a seat used to need: `claude mcp add` for every project, and a shell alias
 around `claude` that registered the server by hand.
 
-It carries ten pieces:
+It carries eleven pieces:
 
 | piece | what it is |
 |---|---|
@@ -16,6 +16,7 @@ It carries ten pieces:
 | the todo nag | a plugin monitor: `letibot-mcp todo-wait` in a loop, so the seat's plan check reaches the session without the channel flag |
 | the `leticode` skill | brief a child, wait for it, read it, answer its asks, stop or collect it |
 | the `room-waiter` skill | what arrives, and the waiter that wakes the session; the rules are the guide's |
+| the `send-to-letibot` skill | get a page behind a bot check from the operator's browser: one card naming the URL, then the dm with the page attached |
 | the `/leticode:nick` command | `commands/nick.md`: take the label this seat is drawn by in the rooms (`room_nick`). The label is display; the seat's id, `<host>/cc-<Claude Code session id>`, is what a wait and an ask key on |
 | the panes | `hooks/register.tsx`, beside the chat: the packages this bridge holds (`/packages`; click a name to follow its transcript), remote runs from `rrun` (`/runs`), and this seat's todo board (`/leticode-todos`) |
 
