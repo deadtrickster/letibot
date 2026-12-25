@@ -667,6 +667,55 @@ fn a_pass_that_answers_empty_twice_is_asked_a_third_time_and_the_fold_lands() {
     );
 }
 
+/// The cold-wake fold is metered on the SENT prompt on both sides, late block included, as the
+/// pre-wall door's is. Its `before` was the raw ledger, which leaves the late block out, so next to
+/// an `after` read off the sent prompt a fold that failed read as a small one that landed.
+#[test]
+fn a_cold_wake_fold_is_metered_on_the_sent_prompt_on_both_sides() {
+    let door = Door::start();
+    let bx = OwnBox::new("fold-failures-cold-wake", &providers(&door));
+    door.switch_to(50_000_000, 1_000);
+    let mut h = opened(&bx, "s-fold-failures-cold-wake", 2_000_000);
+    history(&mut h, 6);
+    // The door the cold wake runs through: automatic compaction on, and a late block the ledger's
+    // rows do not carry.
+    h.set_late_system("Standing notes the wake would read cold.".into());
+    let late = h.session.late_tokens().len() as u64;
+    assert!(late > 0, "the fixture carries a late block");
+    h.cfg.auto_compact = true;
+    let before = h.sent_len();
+    assert!(
+        before > h.session.ledger.len() as u64,
+        "the sent prompt carries the late block: {before} against {} ledger rows",
+        h.session.ledger.len()
+    );
+
+    let (ran, got) = letibot_metrics::capture(|| {
+        h.cold_wake_fold(
+            1,
+            std::time::Duration::from_secs(300),
+            std::time::Duration::from_secs(55 * 60),
+        )
+    });
+    assert!(ran, "over the bound, the fold runs");
+    let event = got
+        .iter()
+        .find(|e| e.kind == letibot_metrics::kind::COMPACTION)
+        .expect("the fold is metered");
+    assert_eq!(event.name.as_deref(), Some("cold-wake"));
+    assert_eq!(
+        event.get("before_ledger"),
+        Some(&before.into()),
+        "the before is the sent prompt, late block included: {:?}",
+        event
+    );
+    assert_eq!(
+        event.get("after_ledger"),
+        Some(&(h.sent_len()).into()),
+        "and the after is read the same way, after the fold"
+    );
+}
+
 /// The in-place gate holds back the request the in-place turn is SENT - the cap of the record's own
 /// budget plus the ask - and not the largest record any window buys. On a door counting one token a
 /// byte, a conversation the window's arithmetic admits in place (`resident + 8192 + thinking`) sits

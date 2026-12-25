@@ -311,7 +311,9 @@ impl Harness {
         let (w, h) = self.cfg.shown_wall();
         let unit = self.token_unit();
         let basis = now.basis();
-        let ledger_before = self.session.ledger.len() as u64;
+        // The sent prompt, late block included: the count `meter_compaction` reads after the fold,
+        // so a fold that failed reads as the same ledger twice and not as a small one.
+        let ledger_before = self.sent_len();
         eprintln!(
             "  {}: cold wake: {} {} resident{basis}, this door holds a cached prefix for {} and the \
              next wake is in {} - folding now rather than reading it cold then",
