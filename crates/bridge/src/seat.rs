@@ -176,11 +176,13 @@ impl Seat {
         self.board.snapshot()
     }
 
-    /// The row this seat's board has in progress, in its own words: the one line a peer is told
-    /// the seat is on. Empty when nothing is in progress.
+    /// The newest row this seat's board has in progress, in its own words: the one line a peer is
+    /// told the seat is on. New rows are appended, so the newest is the last in board order.
+    /// Empty when nothing is in progress.
     pub fn in_progress_row(&self) -> String {
         self.rows()
             .into_iter()
+            .rev()
             .find(|r| matches!(r.status, TodoStatus::InProgress))
             .map(|r| r.content)
             .unwrap_or_default()
@@ -1311,6 +1313,32 @@ mod tests {
             when: None,
             needs: Vec::new(),
         }
+    }
+
+    #[test]
+    fn the_newest_in_progress_row_is_the_one_a_seat_reports() {
+        let dir = std::env::temp_dir().join(format!(
+            "letibot-seat-newest-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("sessions.db");
+        Store::open(&path)
+            .expect("the store")
+            .put_seat_todos(
+                "lab/cc-1",
+                &[
+                    row("the old row", TodoStatus::InProgress),
+                    row("the new row", TodoStatus::InProgress),
+                ],
+            )
+            .expect("the board");
+        let heads = Arc::new(Mutex::new(HashMap::new()));
+        let seat = Seat::new("cc@x", "lab/cc-1", path.clone(), heads);
+        assert_eq!(seat.in_progress_row(), "the new row");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// R453: a `todo_write` call in flight has written its rows and not yet attached the wait it
