@@ -2422,12 +2422,19 @@ impl Chat {
         let key = (author.to_string(), request.to_string());
         // A replay is the same line under the same id. A reused id with other words is a client
         // whose counter started again: answering the old line would drop the new one unsaid.
-        if let Some((_, seq)) = self.said.iter().find(|(k, _)| *k == key)
-            && let Some(m) = self.find(room, *seq)
-            && m.to == to
-            && (m.text == text.trim() || self.whole.get(seq).is_some_and(|w| w == text.trim()))
+        if let Some(m) = self
+            .said
+            .iter()
+            .filter(|(k, _)| *k == key)
+            .filter_map(|(_, seq)| self.find(room, *seq).map(|m| (seq, m)))
+            .find(|(seq, m)| {
+                m.to == to
+                    && (m.text == text.trim()
+                        || self.whole.get(*seq).is_some_and(|w| w == text.trim()))
+            })
+            .map(|(_, m)| m.clone())
         {
-            return Ok(m.clone());
+            return Ok(m);
         }
         let text = text.trim();
         if text.is_empty() {
@@ -4682,10 +4689,34 @@ mod tests {
     #[test]
     fn a_reused_request_with_other_words_is_a_new_message() {
         let mut c = Chat::new();
-        let a = say(&mut c, "head-api-1", DM_ROOM, OPERATOR, Seat::Operator, "first");
-        let b = say(&mut c, "head-api-1", DM_ROOM, OPERATOR, Seat::Operator, "second");
+        let a = say(
+            &mut c,
+            "head-api-1",
+            DM_ROOM,
+            OPERATOR,
+            Seat::Operator,
+            "first",
+        );
+        let b = say(
+            &mut c,
+            "head-api-1",
+            DM_ROOM,
+            OPERATOR,
+            Seat::Operator,
+            "second",
+        );
         assert_ne!(a.seq, b.seq);
         assert_eq!(b.text, "second");
+        assert_eq!(c.head(), 2);
+        let again = say(
+            &mut c,
+            "head-api-1",
+            DM_ROOM,
+            OPERATOR,
+            Seat::Operator,
+            "second",
+        );
+        assert_eq!(again.seq, b.seq);
         assert_eq!(c.head(), 2);
     }
 
