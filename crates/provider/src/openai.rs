@@ -987,11 +987,40 @@ impl MessagesBackend for OpenAiProvider {
                 Thoughts::Door,
             );
         }
+        // The pictures this request actually carried: the one number a picture refusal is about.
+        let sent = crate::messages::sent_pictures(req.items.iter().chain(req.tail.iter()), budget);
+        // A refusal that NAMES the count it stops at - a llama.cpp server over its
+        // `--vision-max-images`, which rejects the WHOLE request rather than dropping what does not
+        // fit - carries its own fix. The door has said the number, so this is not a guess: keep it
+        // for this session, say it once, and go again once at exactly that many.
+        if let Some(cap) = crate::messages::picture_cap_refusal(why)
+            && sent > cap as usize
+        {
+            let said = format!(
+                "{} refused a request carrying {sent} picture(s): it takes at most {cap}. The \
+                 provider said: {why}. This daemon sends this model at most {cap} pictures a request \
+                 from now on, naming the older ones instead of sending them; this request went again \
+                 once with the newest {cap}.",
+                self.model
+            );
+            eprintln!("  {said}");
+            if let Some(notes) = &self.notes {
+                notes(Heard::RefusedImages, said);
+            }
+            crate::messages::mark_picture_cap(self.preset.name, &self.model, cap);
+            return self.round(
+                req,
+                on_delta,
+                senses,
+                crate::messages::Withheld::nothing(),
+                budget.tightened(Some(cap)),
+                Thoughts::Door,
+            );
+        }
         // A code that names no field, on a request carrying pictures: the one guess left is that the
         // pictures are what it would not take. One retry at HALF of what went - the only number the
         // refusal could be about - and if that is answered, the number is KEPT for this session, so
         // the next turn starts there instead of sending the refused count again.
-        let sent = crate::messages::sent_pictures(req.items.iter().chain(req.tail.iter()), budget);
         if crate::messages::generic_parameter_refusal(why) && sent > 0 {
             let tighter = budget.half_of(sent);
             let kept = tighter.images.unwrap_or_default();

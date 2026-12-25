@@ -76,6 +76,7 @@ const KEYS: &[&str] = &[
     "cached_price_per_mille",
     "keep_warm",
     "vision",
+    "max_images",
     "priority",
 ];
 
@@ -697,6 +698,11 @@ struct Spec {
     thinking_locked: Vec<String>,
     /// [`ThinkingOff`] in the file's own words: `none`, `object`, or `chat_template_kwargs.<key>`.
     thinking_off: String,
+    /// The most pictures one request to this door carries, as its entry stated them with
+    /// `max_images`. `None` is the file saying nothing, which is not the same as no cap: a door the
+    /// operator hosts has a number of its own, applied where the request is built
+    /// ([`crate::budget::picture_budget`]). Owned, so an edited cap is a DIFFERENT interned door.
+    images: Option<usize>,
 }
 
 impl Spec {
@@ -727,6 +733,7 @@ impl Spec {
                 .map(|s| s.to_string())
                 .collect(),
             thinking_off: thinking_off_word(p.compat.thinking_off),
+            images: p.budget.images,
         }
     }
 }
@@ -865,6 +872,7 @@ fn build(
         max_tokens_field: Compat::PLAIN.max_tokens_field.into(),
         thinking_locked: Vec::new(),
         thinking_off: thinking_off_word(Compat::PLAIN.thinking_off),
+        images: None,
     });
     // An env door stays marked by its variable, whatever the file adds.
     if !matches!(s.origin, Origin::Env(_)) {
@@ -952,6 +960,20 @@ fn build(
         && !matches!(v.trim(), "true" | "false")
     {
         return Err(at("vision", format!("`{v}` is not `true` or `false`")));
+    }
+    // `max_images` is the door's own word about the pictures one request to it carries. Zero is
+    // refused by name: a cap of none is a transcript of nothing but stubs, and the key that takes a
+    // door's sight away is `vision = "false"`.
+    if let Some(v) = kv.get("max_images") {
+        match v.trim().parse::<usize>() {
+            Ok(n) if n > 0 => s.images = Some(n),
+            _ => {
+                return Err(at(
+                    "max_images",
+                    format!("`{v}` is not a positive picture count"),
+                ));
+            }
+        }
     }
     if let Some(v) = kv.get("priority")
         && crate::priority::Priority::parse(v).is_none()
@@ -1270,6 +1292,9 @@ fn env_doors(env: &dyn Fn(&str) -> Option<String>) -> Vec<(String, Result<Spec, 
                 max_tokens_field: Compat::PLAIN.max_tokens_field.into(),
                 thinking_locked: Vec::new(),
                 thinking_off: thinking_off_word(Compat::PLAIN.thinking_off),
+                // A base-URL door says nothing about its pictures; `hosting` is a file's key, so
+                // there is no self-hosted default to apply here.
+                images: None,
             }),
         ));
     }
@@ -1304,6 +1329,9 @@ fn env_doors(env: &dyn Fn(&str) -> Option<String>) -> Vec<(String, Result<Spec, 
             max_tokens_field: Compat::PLAIN.max_tokens_field.into(),
             thinking_locked: Vec::new(),
             thinking_off: thinking_off_word(Compat::PLAIN.thinking_off),
+            // A base-URL door says nothing about its pictures; `hosting` is a file's key, so
+            // there is no self-hosted default to apply here.
+            images: None,
         });
         out.push(("env-openai".to_string(), spec));
     }
@@ -1358,9 +1386,13 @@ fn intern(spec: Spec) -> &'static Preset {
         origin: spec.origin,
         window: spec.window,
         usage_url: spec.usage_url.as_deref().map(leak),
-        // A `[provider.NAME]` entry in providers.toml defines a door and never a picture cap: the
-        // cap is leticode.toml's `[provider] max_images`, handed to the client per session.
-        budget: crate::budget::Budget::NONE,
+        // The picture cap this entry stated with `max_images`. Bytes stay leticode.toml's
+        // `[provider] max_image_bytes`, and a self-hosted door's default count is applied where the
+        // request is built: both are the operator's reading, not this door table's.
+        budget: crate::budget::Budget {
+            images: spec.images,
+            bytes: None,
+        },
         compat: Compat {
             max_tokens_field: leak(&spec.max_tokens_field),
             thinking_locked: list(&spec.thinking_locked),

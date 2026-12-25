@@ -58,8 +58,10 @@ pub struct Preset {
     /// How many pictures one request may carry, when a door has a limit of its own. `NONE` - no
     /// cap - on every preset here, because no vendor documents one: the Mac seat's `glm-5.4`
     /// session was refused `1210 "Invalid API parameter"` at 51 pictures and ~5.8 MB after ~50
-    /// were accepted, which is an observation and not a limit anybody published. A number comes
-    /// from the operator's `[provider] max_images`; this field is where a measured one would live.
+    /// were accepted, which is an observation and not a limit anybody published. A count here comes
+    /// from a `[provider.NAME] max_images` in the door file; the operator's `[provider] max_images`
+    /// and the count a self-hosted server refuses above are applied where the request is built, by
+    /// [`crate::budget::picture_budget`].
     pub budget: crate::budget::Budget,
 }
 
@@ -898,8 +900,10 @@ impl Prices {
 mod tests {
     use super::*;
 
-    /// A picture cap is the OPERATOR's to set: no door in this tree caps one, because no vendor
-    /// documents a limit. A preset that started capping would silently drop a session's pictures.
+    /// A picture cap is the OPERATOR's to set: no built-in door in this tree caps one, because no
+    /// vendor documents a limit. A preset that started capping would silently drop a session's
+    /// pictures. The one default that exists - the count a `hosting = "self"` server refuses above -
+    /// is applied to a request by `budget::picture_budget`, never baked into a preset.
     #[test]
     fn no_door_caps_pictures_by_default() {
         for preset in ALL {

@@ -664,3 +664,64 @@ fn max_concurrent_is_stated_or_refused_naming_the_key() {
     // A built-in door a file says nothing about is uncapped.
     assert_eq!(r.max_concurrent("deepseek"), None);
 }
+
+/// `max_images` is the door's own word about the pictures one request to it carries, and it belongs
+/// to the door: an edited file is a DIFFERENT interned preset, not the stale one. A door that says
+/// nothing carries no count here - the number a self-hosted server refuses above is applied where
+/// the request is built (`budget::picture_budget`), because it is a default and not this file's word.
+#[test]
+fn a_doors_max_images_lands_on_the_door_and_an_edit_is_a_different_door() {
+    let f = file(
+        "max-images",
+        "[provider.mia]\nprotocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nmodel = \"m\"\nhosting = \"self\"\n\n\
+         [provider.roomy]\nprotocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nmodel = \"m\"\nmax_images = 200\n\n\
+         [provider.paid]\nprotocol = \"chat-completions\"\nurl = \"https://api.example.com/v1/chat/completions\"\nmodel = \"m\"\n",
+    );
+    let r = Registry::read_with(Some(&f), &no_env);
+    assert_eq!(r.find("roomy").unwrap().budget.images, Some(200));
+    assert_eq!(r.find("paid").unwrap().budget.images, None);
+    assert_eq!(r.find("mia").unwrap().budget.images, None);
+    // The door's `hosting` is still answered, which is what the request builder needs to apply its
+    // default count.
+    assert!(r.self_hosted("mia"));
+    assert!(!r.self_hosted("paid"));
+    // The count only: the byte cap stays `[provider] max_image_bytes`, resolved per session.
+    assert!(r.find("roomy").unwrap().budget.bytes.is_none());
+    assert!(r.faults().is_empty(), "{:?}", r.faults());
+    // The same entry with another number is not the door interned from the first file.
+    let edited = file(
+        "max-images-edited",
+        "[provider.roomy]\nprotocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nmodel = \"m\"\nmax_images = 4\n",
+    );
+    assert_eq!(
+        Registry::read_with(Some(&edited), &no_env)
+            .find("roomy")
+            .unwrap()
+            .budget
+            .images,
+        Some(4)
+    );
+}
+
+/// A `max_images` that is not a picture count is refused naming the key, and only that door goes.
+/// Zero is refused with it: a cap of none is a transcript of nothing but stubs, and the key that
+/// takes a door's sight away is `vision = "false"`.
+#[test]
+fn a_max_images_that_is_not_a_picture_count_is_refused_naming_the_key() {
+    let f = file(
+        "bad-max-images",
+        "[provider.vague]\nprotocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nmodel = \"m\"\nmax_images = \"lots\"\n\n\
+         [provider.none]\nprotocol = \"chat-completions\"\nurl = \"http://127.0.0.1:9/v1/chat/completions\"\nmodel = \"m\"\nmax_images = 0\n",
+    );
+    let r = Registry::read_with(Some(&f), &no_env);
+    for (name, value) in [("vague", "lots"), ("none", "0")] {
+        let why = r.find(name).unwrap_err();
+        assert!(
+            why.contains(&format!("[provider.{name}] max_images")) && why.contains(value),
+            "{why}"
+        );
+    }
+    assert_eq!(r.faults().len(), 2, "{:?}", r.faults());
+    // The rest of the file still answers.
+    assert_eq!(r.find("deepseek").unwrap(), &DEEPSEEK);
+}

@@ -295,17 +295,19 @@ pub fn known_text_only(provider: &str, model: &str) -> bool {
     crate::marks::read(|m| m.has_model(&key)).unwrap_or(false)
 }
 
-/// Record that `provider/model` ANSWERED a request carrying this many pictures, so this session sends
-/// it no more than that from now on. Only a count that came out of a halved retry is worth keeping:
-/// an ordinary turn that happens to carry two pictures is no evidence about the third. `true` when
-/// the number is new, which is what makes the notice once.
+/// Record that `provider/model` takes at most this many pictures, so this session sends it no more
+/// than that from now on. Two kinds of evidence: a halved retry the door ANSWERED (an ordinary turn
+/// that happens to carry two pictures is no evidence about the third), or a refusal that NAMED its
+/// cap - [`picture_cap_refusal`], where the door's own words are the number. `true` when the number
+/// is new, which is what makes the notice once.
 pub fn mark_picture_cap(provider: &str, model: &str, pictures: u32) -> bool {
     let key = text_only_key(provider, model);
     crate::marks::update(|m| m.mark_cap(&key, pictures)).unwrap_or(false)
 }
 
 /// The most pictures this session has learned `provider/model` will take, from a refusal that named
-/// no field. `None` before such a retry has been answered, and on a thread with no session.
+/// no field or one that named its cap. `None` before either has happened, and on a thread with no
+/// session.
 pub fn learned_picture_cap(provider: &str, model: &str) -> Option<u32> {
     let key = text_only_key(provider, model);
     crate::marks::read(|m| m.cap_of(&key)).unwrap_or(None)
@@ -533,6 +535,31 @@ fn size_said(bytes: usize) -> String {
     }
 }
 
+/// A refusal that NAMES the number of pictures one request may hold: llama-server's
+/// `--vision-max-images` answer, `a request may hold at most 50 images (--vision-max-images); it has
+/// 51`. That number is the door's own word, worth more than the generic refusal's halving, so it is
+/// read out here - but only from a body that names both a count and what the count is of, so a
+/// refusal about tokens, messages or tool calls is not mistaken for one.
+pub fn picture_cap_refusal(body: &str) -> Option<u32> {
+    let low = body.to_lowercase();
+    let at = low.find("at most")?;
+    let rest = low[at + "at most".len()..].trim_start();
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        return None;
+    }
+    // The word that says WHAT is capped has to be the next thing the refusal names: a body that
+    // caps two different things must not have the wrong one read as this.
+    let after = rest[digits.len()..].trim_start();
+    if !["image", "picture", "media", "vision"]
+        .iter()
+        .any(|w| after.starts_with(w))
+    {
+        return None;
+    }
+    digits.parse().ok().filter(|n| *n > 0)
+}
+
 /// Does this refusal name no FIELD at all? GLM's `1210` is "Invalid API parameter" for a body it
 /// would not read, and says nothing about which one - so anything built on it is a guess, which is
 /// why the one caller says so. `1213` and `1214` name the field; they are not this.
@@ -692,7 +719,7 @@ pub fn convert_with_tail(
         .collect();
     let kept = budget.keeps(&sizes);
     let kept_count = kept.iter().filter(|k| **k).count();
-    let budget_said = (kept_count < kept.len()).then(|| budget.said(kept_count, kept.len()));
+    let budget_said = (kept_count < kept.len()).then(|| budget.said());
     let mut at_picture = 0usize;
     let mut out = Vec::with_capacity(items.len() + tail.len() + 1);
     // The head of the request is the prefix's own bytes, and they are there on EVERY turn. A

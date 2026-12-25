@@ -777,10 +777,14 @@ pub const DEFAULT_ANSWER_SECS: u64 = 600;
 /// OPEN stream and is not the first byte's number: a door we host is given longer for its first
 /// byte by the prompt's size, not by this key.
 ///
-/// `max_images` and `max_image_bytes` resolve the same three ways and have NO default: a request
-/// carries every picture it is given until the operator caps it, because no provider documents a
-/// limit - see [`LeticodeConfig::image_budget`] and [`PictureKeys`]. Over the cap, a request sends
-/// the NEWEST pictures and names the rest in place, so the model is told what it did not get.
+/// `max_images` and `max_image_bytes` resolve the same three ways and have NO default of ours: a
+/// request carries every picture it is given until somebody caps it, because no vendor documents a
+/// limit - see [`LeticodeConfig::image_budget`] and [`PictureKeys`]. Two things say it besides these
+/// keys: a `[provider.NAME] max_images` in providers.toml, which is that door's own fact and
+/// narrows what is written here (a request over the door's count is refused, not served), and,
+/// where neither speaks, the count a `hosting = "self"` server refuses a request above. Over the
+/// cap, a request sends the NEWEST pictures and names the rest in place, so the model is told what
+/// it did not get.
 ///
 /// `usage_warn` resolves per key: the preset's table, then `[provider.usage_warn]`, then the
 /// built-in lists - see [`LeticodeConfig::usage_warn`].
