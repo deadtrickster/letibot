@@ -110,7 +110,24 @@ per run rather than every ten seconds.
 It is the USER file's key, like the port: a repository must not be able to make the box dial a
 stranger. If both boxes name each other both dial, and the mesh keeps one link per host.
 
-## Introductions
+## Links through ssh forwards
+
+The cookie proves membership and nothing more: a link is plaintext. To keep it off the LAN, each
+box binds its listener to loopback, stops beaconing, and reaches every other box through an ssh
+forward to the same port number on its own loopback:
+
+```toml
+[peering]
+port = 47101
+bind = "127.0.0.1"
+announce = false
+peers = ["127.0.0.1:47100", "127.0.0.1:47102"]
+```
+
+Every box keeps a distinct `port`, and every forward uses that box's number on both ends. The
+answering side files a link under the dialler's own port at the address it came from, which is
+then `127.0.0.1:<that port>` - the forward this box already has to the dialler.
+
 
 When a link comes up and the other box says what its seats are on, a seat whose repository identity
 matches one of this box's projects is introduced **once**, into that project's room, in one line:
@@ -214,6 +231,8 @@ Eight things the first link between lab2x1 and a Mac found, and what each is now
 | `group` | user | `239.255.41.7` | the multicast group the beacons go to |
 | `group_port` | user | `47311` | the UDP port every box on one LAN shares |
 | `peers` | user | `[]` | boxes this box dials by `address:port`, without waiting for a beacon |
+| `bind` | user | `0.0.0.0` | the address the link listener binds; `127.0.0.1` keeps it off the LAN |
+| `announce` | user | `true` | `false` neither sends nor heeds beacons: only `peers` are dialled |
 | `introduce` | project | `true` | `false` opts a project out of introductions |
 
 A key in the wrong file is refused by name: a project file may not choose a port, because a

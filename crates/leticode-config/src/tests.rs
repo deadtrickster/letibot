@@ -2471,6 +2471,22 @@ fn a_peering_table_is_the_boxs_and_an_introduction_is_the_projects() {
     assert_eq!(merged.peering.port, Some(47100));
     assert_eq!(merged.peering.group.as_deref(), Some("239.255.41.7"));
     assert_eq!(merged.peering.group_port, Some(47311));
+    assert_eq!(
+        merged.peering.bind, None,
+        "every interface unless the box says"
+    );
+    assert!(merged.peering.announces(), "beacons on unless the box says");
+
+    // A box behind ssh forwards: loopback only, no beacons, and the project cannot undo either.
+    let user = write_file(
+        &sub(&dir, "tunnel"),
+        "[peering]\nport = 47101\nbind = \"127.0.0.1\"\nannounce = false\npeers = [\"127.0.0.1:47100\"]\n",
+    );
+    let merged = LeticodeConfig::load_as(&user, Level::User)
+        .unwrap()
+        .overridden_by(&LeticodeConfig::load(&project).unwrap());
+    assert_eq!(merged.peering.bind, Some("127.0.0.1".parse().unwrap()));
+    assert!(!merged.peering.announces());
 
     // A box the operator turned off stays off whatever a project says, and a project that says
     // nothing is introduced: the two levels own different keys.
@@ -2520,6 +2536,30 @@ fn a_peering_key_in_the_wrong_file_is_refused_by_name() {
             "[peering]\ngroup_port = \"soon\"\n",
             true,
             "whole number between 1 and 65535",
+        ),
+        (
+            "bind_in_a_project",
+            "[peering]\nbind = \"127.0.0.1\"\n",
+            false,
+            "is the box's, not this project's",
+        ),
+        (
+            "announce_in_a_project",
+            "[peering]\nannounce = false\n",
+            false,
+            "is the box's, not this project's",
+        ),
+        (
+            "bind_not_an_address",
+            "[peering]\nbind = \"localhost\"\n",
+            true,
+            "bind is an IP address",
+        ),
+        (
+            "announce_not_a_bool",
+            "[peering]\nannounce = \"no\"\n",
+            true,
+            "announce is true or false",
         ),
         (
             "peers_in_a_project",
