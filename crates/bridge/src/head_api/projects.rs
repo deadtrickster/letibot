@@ -657,6 +657,11 @@ pub fn one_route(stream: &mut TcpStream, server: &Server, name: &str) {
             &format!("no project `{name}`; `GET /v1/projects` lists them"),
         );
     };
+    reply::json(stream, 200, None, &one_body(b, name, &g.rooms_error));
+}
+
+/// One project's row with its sessions, seats, rooms and board rows.
+fn one_body(b: &Bucket, name: &str, rooms_error: &Option<String>) -> Value {
     let mut row = b.row(name);
     let rooms: Vec<Value> = row["boxes"]
         .as_array()
@@ -672,7 +677,253 @@ pub fn one_route(stream: &mut TcpStream, server: &Server, name: &str) {
     row["seats"] = Value::Array(b.seats.clone());
     row["rooms"] = Value::Array(rooms);
     row["board"] = Value::Array(b.board.clone());
-    reply::json(stream, 200, None, &with_rooms_error(row, &g.rooms_error));
+    with_rooms_error(row, rooms_error)
+}
+
+/// A registry row "save as project" writes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewRow {
+    pub folders: BTreeMap<String, String>,
+    pub prefer: Vec<String>,
+    pub model: Option<String>,
+    pub mode: Option<String>,
+    pub engine: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AddError {
+    Invalid(String),
+    Exists(String),
+    Unreadable(String),
+    Unwritable(String),
+}
+
+/// A name a registry row may carry: a bare TOML key, so the header reads as typed.
+pub fn valid_name(name: &str) -> Result<(), String> {
+    let bare = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    if name.is_empty() || name.len() > 64 || !name.chars().all(bare) {
+        return Err(format!(
+            "project name `{name}`: 1-64 of letters, digits, `-` and `_`"
+        ));
+    }
+    Ok(())
+}
+
+/// `text` with `[project.NAME]` appended. Everything already in the file - comments, `[scheduler]`,
+/// schedule rows - is kept as written.
+pub fn with_row(text: &str, name: &str, row: &NewRow, home: &str) -> Result<String, AddError> {
+    use toml_edit::{Array, DocumentMut, InlineTable, Item, Table, value};
+    valid_name(name).map_err(AddError::Invalid)?;
+    if row.folders.is_empty() {
+        return Err(AddError::Invalid(format!(
+            "project `{name}` names no folder"
+        )));
+    }
+    let mut doc: DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| AddError::Unreadable(e.to_string()))?;
+    let projects = doc
+        .entry("project")
+        .or_insert_with(|| {
+            let mut t = Table::new();
+            t.set_implicit(true);
+            Item::Table(t)
+        })
+        .as_table_mut()
+        .ok_or_else(|| AddError::Unreadable("`project` is not a table".into()))?;
+    if projects.contains_key(name) {
+        return Err(AddError::Exists(format!(
+            "project `{name}` is already registered"
+        )));
+    }
+    let mut t = Table::new();
+    let mut folders = InlineTable::new();
+    for (b, p) in &row.folders {
+        folders.insert(b, p.as_str().into());
+    }
+    t["folders"] = value(folders);
+    if !row.prefer.is_empty() {
+        t["prefer"] = value(row.prefer.iter().map(String::as_str).collect::<Array>());
+    }
+    for (key, v) in [
+        ("model", &row.model),
+        ("mode", &row.mode),
+        ("engine", &row.engine),
+    ] {
+        if let Some(v) = v.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            t[key] = value(v);
+        }
+    }
+    t["members"] = value(Array::from_iter(["operator"]));
+    t.decor_mut().set_prefix("\n");
+    projects.insert(name, Item::Table(t));
+    let mut out = doc.to_string();
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    // The file must still be one the reader takes, or nothing is written.
+    parse(&out, home).map_err(AddError::Invalid)?;
+    Ok(out)
+}
+
+/// One writer at a time in this process; the rename makes each write whole for every reader.
+static REGISTRY_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Add a row to the registry at `path`, atomically: a temporary file beside it, synced, renamed.
+pub fn add_row(path: &Path, name: &str, row: &NewRow, home: &str) -> Result<(), AddError> {
+    use std::io::Write;
+    let _guard = REGISTRY_WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let (text, perms) = match std::fs::read_to_string(path) {
+        Ok(t) => (t, std::fs::metadata(path).ok().map(|m| m.permissions())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (String::new(), None),
+        Err(e) => return Err(AddError::Unreadable(format!("{}: {e}", path.display()))),
+    };
+    let out = with_row(&text, name, row, home)?;
+    let dir = path
+        .parent()
+        .ok_or_else(|| AddError::Unwritable(format!("{} has no folder", path.display())))?;
+    let fail = |e: std::io::Error| AddError::Unwritable(format!("{}: {e}", path.display()));
+    std::fs::create_dir_all(dir).map_err(fail)?;
+    let tmp = dir.join(format!(".{REGISTRY_FILE}.{}.tmp", std::process::id()));
+    let written = (|| {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(out.as_bytes())?;
+        if let Some(p) = perms {
+            f.set_permissions(p)?;
+        }
+        f.sync_all()?;
+        std::fs::rename(&tmp, path)?;
+        std::fs::File::open(dir)?.sync_all()
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written.map_err(fail)
+}
+
+/// The body of `PUT /v1/projects/{name}`.
+fn new_row(body: &[u8]) -> Result<NewRow, String> {
+    let v: Value =
+        serde_json::from_slice(body).map_err(|e| format!("the body is not JSON: {e}"))?;
+    let folders = v["folders"]
+        .as_object()
+        .ok_or("`folders` is required: {\"box\": \"path\"}")?
+        .iter()
+        .map(|(b, p)| match p.as_str().map(str::trim) {
+            Some(p) if !p.is_empty() && !b.trim().is_empty() => {
+                Ok((b.trim().to_string(), p.to_string()))
+            }
+            _ => Err(format!("`folders.{b}` must be a path")),
+        })
+        .collect::<Result<BTreeMap<_, _>, _>>()?;
+    let prefer = match &v["prefer"] {
+        Value::Null => Vec::new(),
+        Value::Array(a) => a
+            .iter()
+            .map(|b| {
+                b.as_str()
+                    .map(str::to_string)
+                    .ok_or("`prefer` is a list of box names")
+            })
+            .collect::<Result<_, _>>()?,
+        _ => return Err("`prefer` is a list of box names".into()),
+    };
+    let text = |k: &str| match &v[k] {
+        Value::Null => Ok(None),
+        Value::String(s) => Ok(Some(s.clone())),
+        _ => Err(format!("`{k}` must be a string")),
+    };
+    Ok(NewRow {
+        folders,
+        prefer,
+        model: text("model")?,
+        mode: text("mode")?,
+        engine: text("engine")?,
+    })
+}
+
+/// `PUT /v1/projects/{name}` (owner-only): a new registry row. Each folder must be a directory on
+/// its box, asked there; the row is written as the box spelled it back.
+pub fn put_route(stream: &mut TcpStream, server: &Server, name: &str, body: &[u8]) {
+    let Some(path) = server.projects_file.clone() else {
+        return api_error(
+            stream,
+            500,
+            "registry_unwritable",
+            "this server reads no registry",
+        );
+    };
+    let mut row = match new_row(body) {
+        Ok(r) => r,
+        Err(why) => return api_error(stream, 400, "invalid_project", &why),
+    };
+    if let Err(why) = valid_name(name) {
+        return api_error(stream, 400, "invalid_project", &why);
+    }
+    let projector = Projector::of_server(server);
+    if let Some(why) = &projector.error {
+        return api_error(stream, 500, "registry_unreadable", why);
+    }
+    if projector.registered(name) {
+        return api_error(
+            stream,
+            409,
+            "project_exists",
+            &format!("project `{name}` is already registered"),
+        );
+    }
+    let here = projector.here().to_string();
+    let mut folders = BTreeMap::new();
+    for (box_, folder) in &row.folders {
+        let c = match super::folder_check::check(server, &here, box_, folder) {
+            Ok(c) => c,
+            Err(e) => return e.refuse(stream),
+        };
+        if !c.dir {
+            return api_error(
+                stream,
+                400,
+                "unknown_folder",
+                &super::folder_check::missing(folder, &c),
+            );
+        }
+        folders.insert(c.box_.clone(), folder.clone());
+    }
+    row.folders = folders;
+    row.prefer = row
+        .prefer
+        .iter()
+        .map(
+            |b| match super::folder_check::is_here(b, &server.host, &here) {
+                true => here.clone(),
+                false => b.clone(),
+            },
+        )
+        .collect();
+    let home = std::env::var("HOME").unwrap_or_default();
+    match add_row(&path, name, &row, &home) {
+        Ok(()) => {}
+        Err(AddError::Invalid(why)) => return api_error(stream, 400, "invalid_project", &why),
+        Err(AddError::Exists(why)) => return api_error(stream, 409, "project_exists", &why),
+        Err(AddError::Unreadable(why)) => {
+            return api_error(stream, 500, "registry_unreadable", &why);
+        }
+        Err(AddError::Unwritable(why)) => {
+            return api_error(stream, 500, "registry_unwritable", &why);
+        }
+    }
+    let Some(g) = gathered_or_refuse(stream, server) else {
+        return;
+    };
+    match g.buckets.get(name) {
+        Some(b) => reply::json(stream, 201, None, &one_body(b, name, &g.rooms_error)),
+        None => api_error(
+            stream,
+            500,
+            "registry_unreadable",
+            "the row written is not read back",
+        ),
+    }
 }
 
 /// The registry this box's head-api reads: `~/.config/letibot/projects.toml`.
@@ -851,5 +1102,141 @@ folders = { lab2x1 = "~/Projects/letibot" }
             ("stroppy", "lab1x1")
         );
         assert_eq!(label_in_line("x (id, , b) - t"), None);
+    }
+
+    const LIVE_SHAPE: &str = r#"[scheduler]
+hub = "lab2x1"
+
+# Projects registry. One [project.NAME] per project.
+# Reserved, not read yet: `lake = true`.
+
+[project.letibot]
+folders = { lab2x1 = "~/Projects/letibot" }  # the source of truth
+prefer = ["lab2x1"]
+mode = "automode"
+
+# Nightly cleanup.
+[project.letibot.schedule.gc-targets]
+when = "cron 30 4 * * *"
+run = { command = ["letibot", "gc", "--targets"], box = ["lab1x1", "lab2x1"] }
+deadline = "1h"
+"#;
+
+    fn row(folders: &[(&str, &str)]) -> NewRow {
+        NewRow {
+            folders: folders
+                .iter()
+                .map(|(b, p)| (b.to_string(), p.to_string()))
+                .collect(),
+            prefer: vec![folders[0].0.to_string()],
+            model: Some("darwin".into()),
+            mode: None,
+            engine: Some("letibot".into()),
+        }
+    }
+
+    /// Save as project appends one table; every byte already in the file stays where it was.
+    #[test]
+    fn a_new_row_keeps_comments_the_scheduler_and_schedule_rows() {
+        let out = with_row(
+            LIVE_SHAPE,
+            "demo",
+            &row(&[("lab1x2", "~/Projects/demo")]),
+            HOME,
+        )
+        .expect("written");
+        assert!(
+            out.starts_with(LIVE_SHAPE),
+            "the file as it was comes first:\n{out}"
+        );
+        let added = &out[LIVE_SHAPE.len()..];
+        assert_eq!(
+            added,
+            "\n[project.demo]\nfolders = { lab1x2 = \"~/Projects/demo\" }\nprefer = [\"lab1x2\"]\n\
+             model = \"darwin\"\nengine = \"letibot\"\nmembers = [\"operator\"]\n"
+        );
+        let defs = parse(&out, HOME).unwrap();
+        assert_eq!(defs.len(), 2);
+        let demo = defs.iter().find(|d| d.name == "demo").unwrap();
+        assert_eq!(demo.folders[0].abs, "/home/u/Projects/demo");
+        // The scheduler still reads its table and its row.
+        let v: toml::Value = toml::from_str(&out).unwrap();
+        assert_eq!(v["scheduler"]["hub"].as_str(), Some("lab2x1"));
+        assert_eq!(
+            v["project"]["letibot"]["schedule"]["gc-targets"]["deadline"].as_str(),
+            Some("1h")
+        );
+    }
+
+    #[test]
+    fn a_new_row_is_refused_when_taken_or_malformed() {
+        let r = row(&[("a", "/x")]);
+        assert!(matches!(
+            with_row(LIVE_SHAPE, "letibot", &r, HOME),
+            Err(AddError::Exists(_))
+        ));
+        for bad in ["", "a/b", "a.b", "a b", "x@box"] {
+            assert!(
+                matches!(with_row("", bad, &r, HOME), Err(AddError::Invalid(_))),
+                "{bad:?}"
+            );
+        }
+        let mut stray = r.clone();
+        stray.prefer = vec!["b".into()];
+        assert!(matches!(
+            with_row("", "x", &stray, HOME),
+            Err(AddError::Invalid(_))
+        ));
+        assert!(matches!(
+            with_row("", "x", &NewRow::default(), HOME),
+            Err(AddError::Invalid(_))
+        ));
+        assert!(matches!(
+            with_row("[x\n", "x", &r, HOME),
+            Err(AddError::Unreadable(_))
+        ));
+        // An empty or missing file takes the first row.
+        let first = with_row("", "x", &r, HOME).unwrap();
+        assert_eq!(parse(&first, HOME).unwrap()[0].name, "x");
+    }
+
+    #[test]
+    fn the_registry_is_replaced_whole_and_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("projects-write-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(REGISTRY_FILE);
+        std::fs::write(&path, LIVE_SHAPE).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        add_row(&path, "demo", &row(&[("a", "/x")]), HOME).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.starts_with(LIVE_SHAPE) && text.contains("[project.demo]"),
+            "{text}"
+        );
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert!(matches!(
+            add_row(&path, "demo", &row(&[("a", "/x")]), HOME),
+            Err(AddError::Exists(_))
+        ));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            text,
+            "a refusal writes nothing"
+        );
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
+        assert_eq!(left.len(), 1, "no temporary file is left behind");
+        // A registry that does not exist yet is created.
+        let fresh = dir.join("sub").join(REGISTRY_FILE);
+        add_row(&fresh, "x", &row(&[("a", "/x")]), HOME).unwrap();
+        assert_eq!(
+            parse(&std::fs::read_to_string(&fresh).unwrap(), HOME)
+                .unwrap()
+                .len(),
+            1
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

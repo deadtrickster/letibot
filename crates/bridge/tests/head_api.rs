@@ -7146,8 +7146,9 @@ fn a_start_refuses_a_folder_or_host_not_on_the_lists() {
         "sessions-start-400-folder.json",
         &normalise(&reply(status, &v.to_string()), &volatile(&world)),
     );
+    // A path the box has that is no directory.
     let elsewhere = world.dir.path().join("elsewhere");
-    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(&elsewhere, "a file").unwrap();
     let (status, v) = start_session(
         addr,
         TOKEN_A,
@@ -12894,9 +12895,8 @@ fn a_start_accepts_a_folder_a_registered_project_names() {
         .find(|r| r["id"] == id.as_str())
         .expect("the started session");
     assert_eq!(started["project"], "demo", "{body}");
-    // A folder neither the store remembers nor the registry names is still refused.
+    // A folder neither the store remembers nor the registry names is asked of the box.
     let stray = world.dir.path().join("stray");
-    std::fs::create_dir_all(&stray).unwrap();
     let (status, v) = start_session(
         addr,
         TOKEN_A,
@@ -12904,4 +12904,237 @@ fn a_start_accepts_a_folder_a_registered_project_names() {
     );
     assert_eq!(status, 400, "{v}");
     assert_eq!(v["error"]["code"], "unknown_folder", "{v}");
+    let (status, v) = start_session(addr, TOKEN_A, json!({ "folder": "rel/x", "host": "local" }));
+    assert_eq!(status, 400, "{v}");
+    assert_eq!(v["error"]["code"], "invalid_request", "{v}");
+}
+
+fn registry(world: &World, text: &str) -> std::path::PathBuf {
+    let reg = world.dir.path().join("projects.toml");
+    std::fs::write(&reg, text).unwrap();
+    reg
+}
+
+/// `{"project"}` in place of `folder`: the project's folder on the named box, its first candidate
+/// when none is named.
+#[test]
+fn a_start_names_a_project_in_place_of_a_folder() {
+    let _env = lock_env();
+    let world = World::start("start-project", vec![Script::Text("started ok".into())]);
+    expose(&world);
+    let room = Coordinator::start("start-project");
+    registry(
+        &world,
+        &format!(
+            "[project.demo]\nfolders = {{ lab2x1 = \"{}\", boxb = \"/elsewhere/demo\" }}\n\
+             prefer = [\"lab2x1\"]\nmode = \"read-only\"\n",
+            world.worktree()
+        ),
+    );
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    for (body, code) in [
+        (json!({ "project": "nope" }), "unknown_project"),
+        (
+            json!({ "project": "demo", "host": "boxc" }),
+            "no_folder_on_host",
+        ),
+        (json!({ "project": "demo", "host": "boxb" }), "unknown_host"),
+        (
+            json!({ "project": "demo", "folder": world.worktree() }),
+            "invalid_request",
+        ),
+    ] {
+        let (status, v) = start_session(addr, TOKEN_A, body.clone());
+        assert_eq!(
+            (status, v["error"]["code"].as_str()),
+            (400, Some(code)),
+            "{body}: {v}"
+        );
+    }
+    let (status, row) = start_session(addr, TOKEN_A, json!({ "project": "demo" }));
+    assert_eq!(status, 201, "{row}");
+    assert_eq!(row["workspace"], world.worktree(), "{row}");
+    assert_eq!(row["host"], "local", "{row}");
+    assert_eq!(row["project"], "demo", "{row}");
+}
+
+/// An "other folder": any directory the box has, started in as the box resolves it.
+#[test]
+fn a_start_accepts_another_folder_the_box_has() {
+    let _env = lock_env();
+    let world = World::start("start-other", vec![Script::Text("started ok".into())]);
+    expose(&world);
+    let room = Coordinator::start("start-other");
+    let other = world.dir.path().join("Other/repo");
+    std::fs::create_dir_all(&other).unwrap();
+    let real = other.canonicalize().unwrap();
+    let socket = world
+        .rundir
+        .join(format!("{}.sock", letibot_bridge::daemon::key(&real)));
+    std::os::unix::fs::symlink(&world.socket, &socket).unwrap();
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let (status, row) = start_session(
+        addr,
+        TOKEN_A,
+        json!({ "folder": format!("{}/", other.display()), "host": "local" }),
+    );
+    assert_eq!(status, 201, "{row}");
+    assert_eq!(row["workspace"], real.display().to_string(), "{row}");
+}
+
+/// `POST /v1/folders/check`: what a folder is on its box, and the project it is in.
+#[test]
+fn a_folder_is_checked_on_its_box() {
+    let _env = lock_env();
+    let world = World::start("folder-check", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("folder-check");
+    let repo = world.dir.path().join("Projects/demo");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    registry(
+        &world,
+        &format!(
+            "[project.demo]\nfolders = {{ lab2x1 = \"{}\" }}\n",
+            repo.display()
+        ),
+    );
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let check = |body: Value| {
+        let (status, text) = call(
+            addr,
+            "POST",
+            "/v1/folders/check",
+            Some(TOKEN_A),
+            Some(&body.to_string()),
+        );
+        (
+            status,
+            serde_json::from_str::<Value>(&text).unwrap_or(Value::Null),
+        )
+    };
+    let (status, v) = check(json!({ "host": "local", "folder": repo.display().to_string() }));
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        (v["ok"].as_bool(), v["git"].as_bool()),
+        (Some(true), Some(true)),
+        "{v}"
+    );
+    assert_eq!(v["box"], "lab2x1", "{v}");
+    assert_eq!(
+        (v["project"].as_str(), v["registered"].as_bool()),
+        (Some("demo"), Some(true))
+    );
+    let (status, v) = check(json!({ "host": "local", "folder": "/nonexistent/x" }));
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["ok"], false, "{v}");
+    assert!(
+        v["why"].as_str().unwrap_or("").contains("not a folder"),
+        "{v}"
+    );
+    let (status, v) = check(json!({ "host": "local", "folder": "x" }));
+    assert_eq!(
+        (status, v["error"]["code"].as_str()),
+        (400, Some("invalid_request")),
+        "{v}"
+    );
+    let (status, v) = check(json!({ "host": "boxz", "folder": "/x" }));
+    assert_eq!(
+        (status, v["error"]["code"].as_str()),
+        (400, Some("unknown_host")),
+        "{v}"
+    );
+    let (status, _) = call(
+        addr,
+        "POST",
+        "/v1/folders/check",
+        Some(TOKEN_B),
+        Some(&json!({ "host": "local", "folder": "/x" }).to_string()),
+    );
+    assert_eq!(status, 403, "the owner's alone");
+}
+
+/// Save as project: `PUT /v1/projects/{name}` appends a registry row, and the file's comments,
+/// `[scheduler]` and schedule rows stay as written.
+#[test]
+fn save_as_project_appends_a_row_and_keeps_the_file() {
+    let _env = lock_env();
+    let world = World::start("save-project", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("save-project");
+    let folder = world.dir.path().join("Projects/fresh");
+    std::fs::create_dir_all(&folder).unwrap();
+    let before = format!(
+        "[scheduler]\nhub = \"lab2x1\"\n\n# The operator's notes.\n[project.demo]\n\
+         folders = {{ lab2x1 = \"{}\" }}  # kept\n\n[project.demo.schedule.nightly]\n\
+         when = \"cron 0 2 * * *\"\nrun = {{ command = [\"true\"], box = \"lab2x1\" }}\n",
+        world.worktree()
+    );
+    let reg = registry(&world, &before);
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let put = |name: &str, body: Value, token: &str| {
+        let (status, text) = call(
+            addr,
+            "PUT",
+            &format!("/v1/projects/{name}"),
+            Some(token),
+            Some(&body.to_string()),
+        );
+        (
+            status,
+            serde_json::from_str::<Value>(&text).unwrap_or(Value::Null),
+        )
+    };
+    let body = json!({
+        "folders": { "local": folder.display().to_string() },
+        "prefer": ["local"],
+        "model": "darwin",
+    });
+    let (status, _) = put("fresh", body.clone(), TOKEN_B);
+    assert_eq!(status, 403, "the owner's alone");
+    assert_eq!(std::fs::read_to_string(&reg).unwrap(), before);
+    let (status, v) = put("fresh", body.clone(), TOKEN_A);
+    assert_eq!(status, 201, "{v}");
+    assert_eq!(
+        (v["name"].as_str(), v["registered"].as_bool()),
+        (Some("fresh"), Some(true))
+    );
+    assert_eq!(
+        v["default_box"], "lab2x1",
+        "`local` is written as this box's name: {v}"
+    );
+    assert!(v["sessions"].is_array(), "the one-project body: {v}");
+    let after = std::fs::read_to_string(&reg).unwrap();
+    assert!(after.starts_with(&before), "{after}");
+    assert!(after.contains("[project.fresh]"), "{after}");
+    let (status, v) = call(addr, "GET", "/v1/projects", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{v}");
+    assert!(v.contains("\"fresh\""), "{v}");
+    for (name, body, status, code) in [
+        ("fresh", body.clone(), 409, "project_exists"),
+        ("demo", body.clone(), 409, "project_exists"),
+        ("bad.name", body.clone(), 400, "invalid_project"),
+        (
+            "gone",
+            json!({ "folders": { "local": "/nonexistent/gone" } }),
+            400,
+            "unknown_folder",
+        ),
+        ("empty", json!({ "folders": {} }), 400, "invalid_project"),
+        (
+            "far",
+            json!({ "folders": { "boxz": "/x" } }),
+            400,
+            "unknown_host",
+        ),
+    ] {
+        let (got, v) = put(name, body, TOKEN_A);
+        assert_eq!(
+            (got, v["error"]["code"].as_str()),
+            (status, Some(code)),
+            "{name}: {v}"
+        );
+    }
+    assert_eq!(
+        std::fs::read_to_string(&reg).unwrap(),
+        after,
+        "a refusal writes nothing"
+    );
 }

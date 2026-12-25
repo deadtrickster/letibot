@@ -176,6 +176,8 @@ serde_json = "1"
 # defect this avoids, and the parser's own message is what a malformed file is
 # reported with.
 toml = "0.8"
+# Edits `projects.toml` in place: a new row lands with the file's comments and tables intact.
+toml_edit = "0.22"
 letibot-vt = { path = "crates/vt" }
 letibot-config-ref = { path = "crates/config-ref" }
 letibot-llama = { path = "crates/llama" }
