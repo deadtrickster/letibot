@@ -432,6 +432,62 @@ mod tests {
         server.stop();
     }
 
+    /// #8125: a record the room filed is pushed to every head WHOLE. The pointer is for a model's
+    /// wake; the operator's seat is a person's - every head's room pane - and drew the pointer until
+    /// the view reloaded from history.
+    #[test]
+    fn a_pushed_record_reaches_every_chatting_head_whole() {
+        let (server, sock, _seat, heard) = seated("fanout-record", &["h1", "h2"]);
+        let bell: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(|_: &str| {});
+        let other = crate::room::link::SessionRoom::connect(
+            "s-op-record",
+            &sock,
+            "aaaaaaaaaaaa",
+            None,
+            bell,
+            None,
+        )
+        .expect("a session link");
+        const FIRST: &str = "pushed whole, not polled:";
+        let long = format!("{FIRST} {}", "x".repeat(700 - FIRST.len() - 1));
+        assert!(long.len() > letibot_room::chat::RECORD_INLINE);
+        let said = other
+            .call(
+                "say",
+                &json!({"room": "host", "text": long, "kind": "announce"}),
+            )
+            .expect("the session's word lands");
+        let seq: u64 = said
+            .split('#')
+            .nth(1)
+            .and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next())
+            .and_then(|n| n.parse().ok())
+            .expect("the answer names the seq");
+        let reached = |head: &str| -> Option<Value> {
+            heard
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|(h, m)| h == head && m["seq"] == json!(seq))
+                .map(|(_, m)| m.clone())
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while reached("h1").is_none() || reached("h2").is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the push never reached both heads: {:?}",
+                heard.lock().unwrap()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        for head in ["h1", "h2"] {
+            let m = reached(head).expect("just seen");
+            assert_eq!(m["text"], json!(long), "{head} is pushed the record: {m}");
+        }
+        drop(other);
+        server.stop();
+    }
+
     /// A session's daemon reports how a wake ended and the room's scorecard shows it: the tokens
     /// of a silent wake are charged to the message that rang it.
     #[test]

@@ -7105,7 +7105,7 @@ impl Server {
                 .expect("the chat lock")
                 .learn_driver(&message.author, &parent);
         }
-        let (answered, mut caught, driven, scored) = {
+        let (answered, mut caught, driven, scored, whole) = {
             let chat = self.inner.chat.lock().expect("the chat lock");
             let answered = message
                 .thread
@@ -7129,7 +7129,9 @@ impl Server {
                 }
             }
             let driven = self.driven_seats(&chat, message);
-            (answered, caught, driven, scored)
+            // A record's whole text for the operator's push below, read under the lock the rest is.
+            let whole = chat.whole_text(message.seq).map(str::to_string);
+            (answered, caught, driven, scored, whole)
         };
         if !scored.is_empty()
             && let Some(door) = self.meaning()
@@ -7191,6 +7193,14 @@ impl Server {
             let (via, rings) = planned.get(&seat).cloned().unwrap_or_default();
             let mut pushed = message.clone();
             pushed.via = via;
+            // The pointer (`chat::record_line`) is for a model's wake, where a long body costs
+            // tokens. The operator's seat is a person's, so it is pushed the record whole, as `read`
+            // answers it: a live row is the message, not a line to reload for (#8125).
+            if c.seat == Seat::Operator
+                && let Some(whole) = whole.as_deref()
+            {
+                pushed.text = whole.to_string();
+            }
             let named = names_you || rings;
             let woke_here = message.wakes(name, named, |room| {
                 self.may_see(name, c.seat, &c.project, room)

@@ -117,11 +117,12 @@ all of them.
 - **A long post is filed as a record.** A non-operator post over 20 lines or 600 bytes
   (`RECORD_LINES`, `RECORD_INLINE`, `crates/room/src/chat.rs`) is stored whole, and the room carries
   its first line and a ref: `the build is red at step three … [record #12, 1834 bytes: room read
-  #12]`. `read` of that seq answers the whole text, before and after a restart. The bound is the
-  smallest bound on the walk to a reader - what the room carries, every wake carries too
-  (`CHAT_TEXT_MAX`, also 600 bytes) - so a row the room keeps is never cut into a `[+N bytes]` that
-  names no door. A 353-byte dm of five lines is a message and reaches its reader as one (#1109 was
-  filed under the three lines this replaced).
+  #12]`. `read` of that seq answers the whole text, before and after a restart. The pointer is for a
+  model's wake: the operator's seat is PUSHED the whole text, so a head's live row is the message
+  its `read` answers (#8125). The bound is the smallest bound on the walk to a reader - what the
+  room carries, every wake carries too (`CHAT_TEXT_MAX`, also 600 bytes) - so a row the room keeps
+  is never cut into a `[+N bytes]` that names no door. A 353-byte dm of five lines is a message and
+  reaches its reader as one (#1109 was filed under the three lines this replaced).
 - **`host` is announcements, blockers and mentions** (`host_room_unaddressed`). In the box-wide room
   a session's `say` that names nobody is refused: name who it is for with `@name`, dm them, send it as
   `kind: announce`, or say it as a `kind: blocker` - the one other line that names a state of the box
@@ -648,7 +649,8 @@ is the user's own process trust, and the peer check on the daemon is the other g
 - A post over 20 lines or 600 bytes is FILED: the ring's `text` is its first line and
   ` … [record #<seq>, <n> bytes: room read #<seq>]`, and the whole text is kept beside the ring under
   record `whole`, so `read` answers it whole. Nothing else about the message changes: it has its seq,
-  its room and its author, and the ref in the text is the number `read` takes.
+  its room and its author, and the ref in the text is the number `read` takes. A `chat` push carries
+  the ring's `text` to every seat but the operator's, which is pushed the whole text.
 - A name nobody on the host answers to (`to`, or the target of a `dm`) is refused (`unknown_addressee`),
   and the refusal lists the closest names that answer now and points at `roster` (see **Names**).
   The operator is always known, an external once it has connected.

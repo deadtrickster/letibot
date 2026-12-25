@@ -2534,6 +2534,11 @@ impl Chat {
         self.whole.contains_key(&seq)
     }
 
+    /// The whole text of the record `seq` was filed as, or `None` for a line the ring carries whole.
+    pub fn whole_text(&self, seq: u64) -> Option<&str> {
+        self.whole.get(&seq).map(String::as_str)
+    }
+
     /// Append a question and record it as an ask, whose id is the `seq` the message got. One act in
     /// one place, because an ask whose id names no message is a thread nobody can read.
     #[allow(clippy::too_many_arguments)]
@@ -3155,8 +3160,8 @@ impl Chat {
         // A record is answered whole here: the ring carries its first line and a ref, and the read
         // is the door the ref names.
         for row in &mut rows {
-            if let Some(whole) = self.whole.get(&row.seq) {
-                row.text = whole.clone();
+            if let Some(whole) = self.whole_text(row.seq) {
+                row.text = whole.to_string();
             }
         }
         History {
@@ -3242,7 +3247,7 @@ impl Chat {
         }
         let keep = last.clamp(1, MAX_READ);
         let hits = |m: &Message| {
-            let whole = self.whole.get(&m.seq).map_or("", String::as_str);
+            let whole = self.whole_text(m.seq).unwrap_or_default();
             m.text.to_lowercase().contains(&needle) || whole.to_lowercase().contains(&needle)
         };
         let mut rows: Vec<Message> = Vec::new();
@@ -3288,8 +3293,8 @@ impl Chat {
             }
         }
         for row in &mut rows {
-            if let Some(whole) = self.whole.get(&row.seq) {
-                row.text = whole.clone();
+            if let Some(whole) = self.whole_text(row.seq) {
+                row.text = whole.to_string();
             }
         }
         rows
