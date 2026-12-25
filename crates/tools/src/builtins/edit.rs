@@ -611,6 +611,20 @@ fn class_explains(class: &SpanClass, shown_read: bool) -> String {
     out
 }
 
+/// The one `read` that shows a range, spelled as the call: path and all. A hint that named only
+/// `offset` and `limit` made the model rebuild the call, and the 4,022 refusals of this kind show
+/// that it often rebuilt it wrong - a range aimed at the file it had in mind, not the one named.
+fn read_call(path: &str, offset: usize, limit: usize, column: Option<usize>) -> String {
+    let col = match column {
+        Some(c) => format!(", \"column_offset\": {c}"),
+        None => String::new(),
+    };
+    format!(
+        "call `read` with {{\"path\": \"{path}\", \"offset\": {offset}, \"limit\": {limit}{col}}} \
+         and edit again"
+    )
+}
+
 /// The shown-lines gate's refusal for one span: every uncovered line named under its own
 /// sentence, then the `read` that shows all of them at once.
 fn unshown_refusal(
@@ -633,13 +647,8 @@ fn unshown_refusal(
         .iter()
         .fold((usize::MAX, 0usize), |(a, b), &n| (a.min(n), b.max(n)));
     let read = || match long {
-        Some(col) => format!(
-            "call `read` with offset={hint_first}, limit=1 and column_offset={col} and edit again"
-        ),
-        None => format!(
-            "call `read` with offset={hint_first} and limit={} and edit again",
-            hint_last + 1 - hint_first
-        ),
+        Some(col) => read_call(path, hint_first, 1, Some(col)),
+        None => read_call(path, hint_first, hint_last + 1 - hint_first, None),
     };
     // What was read, unless nothing was: the reason already says these lines were not.
     let shown = files.describe(path, total);
@@ -676,15 +685,8 @@ fn batch_gate_refusal(
     );
     for r in refused {
         let read = match r.long {
-            Some(col) => format!(
-                "call `read` with offset={}, limit=1 and column_offset={col} and edit again",
-                r.named.0
-            ),
-            None => format!(
-                "call `read` with offset={} and limit={} and edit again",
-                r.named.0,
-                r.named.1 + 1 - r.named.0
-            ),
+            Some(col) => read_call(path, r.named.0, 1, Some(col)),
+            None => read_call(path, r.named.0, r.named.1 + 1 - r.named.0, None),
         };
         payload.push_str(&format!(
             "\n\nstep {} of {} is refused: {}. {}",
@@ -1166,7 +1168,11 @@ mod tests {
         assert!(!r.is_grounded());
         let out = r.render();
         assert!(out.contains("not been shown lines 2-2"), "{out}");
-        assert!(out.contains("offset=2 and limit=1"), "{out}");
+        // The hint is the call, path and all: a range with no file is a call to rebuild it.
+        assert!(
+            out.contains(r#"{"path": "src/lib.rs", "offset": 2, "limit": 1}"#),
+            "{out}"
+        );
         assert!(out.contains("Nothing was written"), "{out}");
         // The read is asked for once, and nothing shown is the reason's, not a second sentence.
         assert_eq!(out.matches("`read`").count(), 2, "{out}");
@@ -1206,7 +1212,10 @@ mod tests {
             out.contains("changed since this session was shown them"),
             "{out}"
         );
-        assert!(out.contains("offset=1 and limit=1"), "{out}");
+        assert!(
+            out.contains(r#"{"path": "README.md", "offset": 1, "limit": 1}"#),
+            "{out}"
+        );
         assert_eq!(h.read_file("README.md"), "somebody else was here\n");
 
         h.call("read", r#"{"path":"README.md"}"#);
@@ -1281,7 +1290,13 @@ mod tests {
             "{}",
             stale.render()
         );
-        assert!(stale.render().contains("offset=900"), "{}", stale.render());
+        assert!(
+            stale
+                .render()
+                .contains(r#"{"path": "big.rs", "offset": 900"#),
+            "{}",
+            stale.render()
+        );
     }
 
     /// A search hit with its context licenses an edit on the lines it displayed,
@@ -1318,7 +1333,10 @@ mod tests {
         assert!(!beyond.is_grounded());
         let out = beyond.render();
         assert!(out.contains("not been shown lines 20-20"), "{out}");
-        assert!(out.contains("offset=20 and limit=1"), "{out}");
+        assert!(
+            out.contains(r#"{"path": "hay.rs", "offset": 20, "limit": 1}"#),
+            "{out}"
+        );
     }
 
     /// A line whose only showing was a search hit has never been read, so "changed since this
@@ -1355,7 +1373,10 @@ mod tests {
             !out.contains("changed since this session was shown them"),
             "{out}"
         );
-        assert!(out.contains("offset=41 and limit=1"), "{out}");
+        assert!(
+            out.contains(r#"{"path": "hay.rs", "offset": 41, "limit": 1}"#),
+            "{out}"
+        );
 
         // The read it asks for is what makes the edit land.
         h.call("read", r#"{"path":"hay.rs","offset":41,"limit":1}"#);
@@ -1764,9 +1785,12 @@ mod batch_tests {
         let out = r.render();
         // On disk it is line 9; step 1 grew the file by one, so inside the batch it is line 10.
         assert!(out.contains("not been shown lines 9-9"), "{out}");
-        assert!(out.contains("offset=9 and limit=1"), "{out}");
         assert!(
-            !out.contains("offset=10"),
+            out.contains(r#"{"path": "many.rs", "offset": 9, "limit": 1}"#),
+            "{out}"
+        );
+        assert!(
+            !out.contains(r#""offset": 10"#),
             "the hint must not point past the line: {out}"
         );
         assert!(out.contains("step 2"), "{out}");
@@ -1823,8 +1847,11 @@ mod batch_tests {
             "{out}"
         );
         assert!(out.contains("lines 9-9"), "{out}");
-        assert!(out.contains("offset=9 and limit=1"), "{out}");
-        assert!(!out.contains("offset=10"), "{out}");
+        assert!(
+            out.contains(r#"{"path": "hits.rs", "offset": 9, "limit": 1}"#),
+            "{out}"
+        );
+        assert!(!out.contains(r#""offset": 10"#), "{out}");
         assert_eq!(
             h.read_file("hits.rs"),
             rewritten,
