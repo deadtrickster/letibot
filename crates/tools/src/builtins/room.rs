@@ -420,6 +420,17 @@ fn dispatch(
                 None
             }
         }
+        "say" if room_is_dm(args) && !nonempty(args, "to") => {
+            // `dm` is not a room to post in: it is the channel between two seats, and the other
+            // one is `to`. `UnknownChatRoom` from three layers down read as a bad room name.
+            return Err(Invocation::failed(
+                "a dm needs `to` - the seat it is for",
+                "`room: dm` is the private channel between two seats, so it names no room to say \
+                 a line in; put the addressee in `to` (`who` lists the live seats). To say it in \
+                 a room instead, drop `room` (your own project's) or name `host`. Nothing was \
+                 sent to the room.",
+            ));
+        }
         "say" if !nonempty(args, "text") => Some("text"),
         "ask" if !nonempty(args, "text") => Some("text"),
         "say"
@@ -528,6 +539,18 @@ fn nonempty(args: &Value, key: &str) -> bool {
     args.get(key)
         .and_then(|v| v.as_str())
         .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
+}
+
+/// The dm channel's room name, which is `letibot_room::chat::DM_ROOM`; the room crate is above
+/// this one, so the word is repeated rather than the dependency added.
+const DM: &str = "dm";
+
+/// Is the room this call names the dm channel?
+fn room_is_dm(args: &Value) -> bool {
+    args.get("room")
+        .and_then(|v| v.as_str())
+        .map(|r| r.trim() == DM)
         .unwrap_or(false)
 }
 
@@ -860,6 +883,33 @@ mod tests {
             link.seen.lock().unwrap().is_empty(),
             "the room was not asked"
         );
+    }
+
+    /// `room: dm` is the channel between two seats, not a room to post in. The refusal three
+    /// layers down said `dm is not a room you can see`, which reads as a room name to fix.
+    #[test]
+    fn a_dm_room_with_no_to_is_refused_as_a_missing_addressee() {
+        let link = Recorder::new(Err("`dm` is not a room you can see"));
+        let (ok, text) = invoke(
+            link.clone(),
+            json!({"verb": "say", "text": "which port?", "room": "dm"}),
+        );
+        assert!(!ok, "{text}");
+        assert!(text.contains("a dm needs `to`"), "{text}");
+        assert!(!text.contains("not a room you can see"), "{text}");
+        assert!(text.contains("`who` lists the live seats"), "{text}");
+        assert!(
+            link.seen.lock().unwrap().is_empty(),
+            "the room was not asked: {text}"
+        );
+        // With the addressee it is a dm, and it reaches the room as one.
+        let link = Recorder::new(Ok("said #1 in [dm]"));
+        let (ok, text) = invoke(
+            link.clone(),
+            json!({"verb": "say", "text": "which port?", "room": "dm", "to": "rano"}),
+        );
+        assert!(ok, "{text}");
+        assert_eq!(link.seen.lock().unwrap()[0].1["room"], "dm");
     }
 
     /// The beat paragraph is the link's, and the two links say opposite things: the sentence a
