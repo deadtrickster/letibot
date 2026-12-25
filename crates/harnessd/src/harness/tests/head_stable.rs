@@ -15,7 +15,8 @@ use super::*;
 /// R616: `ask_user_question`'s description says the person can always reply freely, so the model
 /// offers only real options (the head's card always carries the `Reply…` row).
 /// R733: `read_spill` is renamed `read_blob`, taking an `id`.
-const HEAD_SHA256_PIN: &str = "358253111764a557526cd1012cd9ba2faa4934ccda2936ed4792a69bcb656df6";
+/// The room tool's `text` and `body` name the 4000 byte cap.
+const HEAD_SHA256_PIN: &str = "9158913dcff9fc1a46b46e6b389078817b452c571ac647cd532f810cd3183855";
 
 struct Dir(std::path::PathBuf);
 
