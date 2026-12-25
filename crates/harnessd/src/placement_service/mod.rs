@@ -4,6 +4,7 @@
 pub mod brain;
 pub mod journal;
 pub mod readers;
+pub mod relay;
 pub mod service;
 pub mod watch;
 

@@ -103,6 +103,13 @@ pub enum PeerFrame {
     MarkAck { mark: MarkRow },
     /// An orderly goodbye, so the far side reads a down link as a decision rather than a fault.
     Bye { why: String },
+    /// The verbs this box answers for its peers, sent on link-up and when they change. A box that
+    /// does not know the word skips it and is offered nothing.
+    Offers { verbs: Vec<String> },
+    /// A request for a verb the far box offers; `body` is the verb's own JSON text, opaque here.
+    Call { id: u64, verb: String, body: String },
+    /// The answer to the `Call` with this `id`. An empty `body` is *not served here*.
+    Reply { id: u64, body: String },
 }
 
 /// One row of [`PeerFrame::Consents`]: the pair, and whether it holds for one message or for as
@@ -165,6 +172,9 @@ impl PeerFrame {
             PeerFrame::Ack { .. } => "ack",
             PeerFrame::MarkAck { .. } => "mark_ack",
             PeerFrame::Bye { .. } => "bye",
+            PeerFrame::Offers { .. } => "offers",
+            PeerFrame::Call { .. } => "call",
+            PeerFrame::Reply { .. } => "reply",
         }
     }
 
@@ -298,6 +308,18 @@ mod tests {
             },
             PeerFrame::Bye {
                 why: "stopping".to_string(),
+            },
+            PeerFrame::Offers {
+                verbs: vec!["placement".to_string()],
+            },
+            PeerFrame::Call {
+                id: 3,
+                verb: "placement".to_string(),
+                body: "{\"verb\":\"placement.status\"}\n".to_string(),
+            },
+            PeerFrame::Reply {
+                id: 3,
+                body: "{\"ok\":true}".to_string(),
             },
         ];
         for frame in frames {

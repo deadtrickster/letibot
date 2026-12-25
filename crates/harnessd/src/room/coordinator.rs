@@ -249,6 +249,9 @@ impl Coordinator {
         })) {
             Ok(p) => {
                 eprintln!("harnessd: placement service on {}", p.path().display());
+                if let Some(peer) = server.peer() {
+                    p.peered(peer);
+                }
                 Some(p)
             }
             Err(why) => {

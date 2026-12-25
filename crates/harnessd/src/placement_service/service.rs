@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use letibot_placement::wire::{Answer, Call};
@@ -780,6 +780,8 @@ pub struct Service {
     path: PathBuf,
     lease: Option<CoordinatorLease>,
     stop: Arc<AtomicBool>,
+    /// Set once the room's peering is up: calls then route through the relay (P8).
+    relay: Arc<OnceLock<Arc<super::relay::Relay>>>,
 }
 
 impl Service {
@@ -833,13 +835,20 @@ impl Service {
         let inner = Arc::new(inner);
         inner.restore();
         let stop = Arc::new(AtomicBool::new(false));
-        spawn_accept(listener, Arc::clone(&inner), Arc::clone(&stop));
+        let relay = Arc::new(OnceLock::new());
+        spawn_accept(
+            listener,
+            Arc::clone(&inner),
+            Arc::clone(&stop),
+            Arc::clone(&relay),
+        );
         spawn_beat(Arc::clone(&inner), lease.clone(), Arc::clone(&stop));
         Ok(Service {
             inner,
             path: path.to_path_buf(),
             lease,
             stop,
+            relay,
         })
     }
 
@@ -874,6 +883,11 @@ impl Service {
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    /// Join the room's mesh: offer placement when this box is the hub, relay to it otherwise.
+    pub fn peered(&self, peer: letibot_room::peer::Peer) {
+        let _ = self.relay.set(super::relay::attach(&self.inner, peer));
+    }
 }
 
 impl Drop for Service {
@@ -887,7 +901,12 @@ impl Drop for Service {
     }
 }
 
-fn spawn_accept(listener: UnixListener, inner: Arc<Inner>, stop: Arc<AtomicBool>) {
+fn spawn_accept(
+    listener: UnixListener,
+    inner: Arc<Inner>,
+    stop: Arc<AtomicBool>,
+    relay: Arc<OnceLock<Arc<super::relay::Relay>>>,
+) {
     let _ = std::thread::Builder::new()
         .name("placement-accept".into())
         .spawn(move || {
@@ -895,9 +914,10 @@ fn spawn_accept(listener: UnixListener, inner: Arc<Inner>, stop: Arc<AtomicBool>
                 match listener.accept() {
                     Ok((s, _)) => {
                         let inner = Arc::clone(&inner);
+                        let relay = relay.get().cloned();
                         let _ = std::thread::Builder::new()
                             .name("placement-conn".into())
-                            .spawn(move || serve(s, &inner));
+                            .spawn(move || serve(s, &inner, relay.as_deref()));
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(50));
@@ -908,7 +928,7 @@ fn spawn_accept(listener: UnixListener, inner: Arc<Inner>, stop: Arc<AtomicBool>
         });
 }
 
-fn serve(s: UnixStream, inner: &Inner) {
+fn serve(s: UnixStream, inner: &Inner, relay: Option<&super::relay::Relay>) {
     let _ = s.set_nonblocking(false);
     let Ok(mut w) = s.try_clone() else { return };
     let r = BufReader::new(s);
@@ -918,7 +938,10 @@ fn serve(s: UnixStream, inner: &Inner) {
             continue;
         }
         let answer = match serde_json::from_str::<Call>(&line) {
-            Ok(c) => inner.handle(c),
+            Ok(c) => match relay {
+                Some(r) => r.route(c, inner),
+                None => inner.handle(c),
+            },
             Err(e) => Answer::refused(format!("not a placement call: {e}")),
         };
         let mut out = serde_json::to_string(&answer).unwrap_or_else(|_| "{}".into());
