@@ -924,6 +924,7 @@ mod tests {
                     wall_ms: 0,
                     micros_usd: None,
                 },
+                lifetime_cost_micros_usd: None,
                 wall_ms: 0,
                 first_byte_ms: None,
             },

@@ -50,6 +50,9 @@ pub struct TurnMetrics {
     pub prefix_check: PrefixCheck,
 
     pub cost: TurnCost,
+    /// Claude Code's lifetime total for the session, in micro-USD, when the engine reports one.
+    /// `cost.micros_usd` is only what this turn added to it.
+    pub lifetime_cost_micros_usd: Option<u64>,
     pub wall_ms: u64,
     /// Time to the first generated token, ms from the request: the first frame that carried an
     /// id, or the first delta on a cloud turn. `None` when nothing was generated, which is not
@@ -156,6 +159,7 @@ mod tests {
             n_busy_slots: None,
             prefix_check: PrefixCheck::FirstTurn,
             cost: cost_from(Meter::WallClock, &Timings::default(), prompt, 150),
+            lifetime_cost_micros_usd: None,
             wall_ms: 150,
             first_byte_ms: None,
         }

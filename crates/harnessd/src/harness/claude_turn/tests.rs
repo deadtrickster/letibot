@@ -47,14 +47,22 @@ fn metrics_carry_claude_codes_counts_and_cost() {
         cost_usd: Some(0.25),
         ..Default::default()
     };
-    let m = metrics_of("t1", &f, false, Instant::now());
+    let m = metrics_of(
+        "t1",
+        &f,
+        false,
+        Instant::now(),
+        Some(250_000),
+        Some(900_000),
+    );
     assert_eq!(m.prompt_tokens, 124);
     assert_eq!(m.cached_tokens, 100);
     assert_eq!(m.predicted_tokens, 7);
     assert_eq!(m.cost.micros_usd, Some(250_000));
+    assert_eq!(m.lifetime_cost_micros_usd, Some(900_000));
     assert_eq!(m.finish_reason, FinishReason::Eos);
     assert_eq!(
-        metrics_of("t1", &f, true, Instant::now()).finish_reason,
+        metrics_of("t1", &f, true, Instant::now(), None, None).finish_reason,
         FinishReason::Aborted
     );
 }

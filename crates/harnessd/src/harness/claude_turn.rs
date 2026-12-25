@@ -15,7 +15,7 @@ use letibot_turn::{EventSink, FinishReason, SteeringSource, TurnEvent, TurnMetri
 
 use super::*;
 use crate::claude_engine::{
-    Ask, AskKind, Engine, Finish, Launch, Out, Proc, claude_id, has_transcript, user_message,
+    Ask, AskKind, Engine, Finish, Launch, Out, Proc, Spend, claude_id, has_transcript, user_message,
 };
 use crate::harness::turns::CapturingSink;
 
@@ -33,6 +33,35 @@ pub(crate) fn release(session: &str) {
         .unwrap_or_else(|e| e.into_inner())
         .remove(session);
     drop(gone);
+    spends()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(session);
+}
+
+/// Per-session Claude spend: the baseline `total_cost_usd` starts from, and the last total seen.
+fn spends() -> &'static Mutex<HashMap<String, Spend>> {
+    static S: OnceLock<Mutex<HashMap<String, Spend>>> = OnceLock::new();
+    S.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Seed a session's spend state: a resumed or forked transcript starts from history, not zero.
+pub(crate) fn seed_spend(session: &str, carries_history: bool) {
+    spends()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(session.to_string())
+        .or_insert_with(|| Spend::new(carries_history));
+}
+
+/// One result's cumulative cost: what this daemon spent on it and the lifetime total.
+fn observe_spend(session: &str, total_usd: f64) -> (u64, u64) {
+    spends()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(session.to_string())
+        .or_insert_with(|| Spend::new(false))
+        .observe(total_usd)
 }
 
 const POLL: Duration = Duration::from_millis(100);
@@ -112,6 +141,10 @@ impl Harness {
         release(&self.cfg.session_id);
         self.cfg.engine = Engine::Claude;
         self.cfg.claude = choice;
+        self.claude_window = None;
+        if let Some(store) = &self.store {
+            let _ = store.set_window(&self.cfg.session_id, None);
+        }
         // Claude Code judges its own calls: a shadow would watch a loop it cannot see.
         self.shadow = crate::shadow::Slot::Off;
         if let Err(why) = self.persist_provider_choice() {
@@ -202,6 +235,8 @@ impl Harness {
             return Ok(p);
         }
         let launch = self.claude_launch()?;
+        let carries_history = launch.resume || launch.extra.iter().any(|a| a == "--fork-session");
+        seed_spend(&session, carries_history);
         let bell = self.session_registry.bell().clone();
         let ring_id = session.clone();
         let ring: crate::claude_engine::Ring = Arc::new(move || bell.ring_wake(&ring_id));
@@ -278,6 +313,7 @@ impl Harness {
                         }
                         match out {
                             Out::TurnOpened | Out::Task { .. } => {}
+                            Out::Model { window, .. } => self.claude_window_reported(window),
                             Out::AgentDone { call, summary } => {
                                 self.hub.publish(subagent_event(
                                     &self.cfg.session_id,
@@ -371,7 +407,7 @@ impl Harness {
         self.reconcile(&mut events, &drawn.appended);
         self.persist()?;
         self.claude_limit(&finish);
-        let metrics = metrics_of(&turn_id, &finish, stopped, began);
+        let metrics = self.claude_finish_metrics(&turn_id, &finish, stopped, began);
         events.emit(TurnEvent::TurnFinished {
             turn_id,
             finish_reason: metrics.finish_reason,
@@ -389,6 +425,38 @@ impl Harness {
             tool_calls: drawn.calls,
             truncated: false,
         }))
+    }
+
+    /// The window Claude Code reports for its answering model: the header measures against it, not
+    /// letibot's own window, and the store keeps it for the head API.
+    pub(crate) fn claude_window_reported(&mut self, window: u64) {
+        if window == 0 || self.claude_window == Some(window) {
+            return;
+        }
+        self.claude_window = Some(window);
+        if let Some(store) = &self.store {
+            let _ = store.set_window(&self.cfg.session_id, Some(window));
+        }
+        self.publish_settings_quietly();
+    }
+
+    /// One result's metrics: Claude Code's lifetime total becomes this daemon's delta, and the
+    /// lifetime total rides along for the details `/status` shows.
+    pub(crate) fn claude_finish_metrics(
+        &mut self,
+        turn_id: &str,
+        f: &Finish,
+        stopped: bool,
+        began: Instant,
+    ) -> TurnMetrics {
+        let (cost_micros, lifetime_micros) = match f.cost_usd {
+            Some(total) => {
+                let (delta, lifetime) = observe_spend(&self.cfg.session_id, total);
+                (Some(delta), Some(lifetime))
+            }
+            None => (None, None),
+        };
+        metrics_of(turn_id, f, stopped, began, cost_micros, lifetime_micros)
     }
 
     /// A subagent's row, kept as a letibot child session of this one: `<session>-agent-<call>`,
@@ -794,7 +862,14 @@ fn trailing_rows(items: &[TranscriptItem]) -> (Vec<String>, String) {
 
 /// Claude Code's own counts and cost. No ledger and no prefix check: neither means anything for a
 /// prompt this daemon never builds.
-fn metrics_of(turn_id: &str, f: &Finish, stopped: bool, began: Instant) -> TurnMetrics {
+fn metrics_of(
+    turn_id: &str,
+    f: &Finish,
+    stopped: bool,
+    began: Instant,
+    cost_micros: Option<u64>,
+    lifetime_micros: Option<u64>,
+) -> TurnMetrics {
     let wall_ms = began.elapsed().as_millis() as u64;
     let prompt = f.input_tokens + f.cache_read + f.cache_write;
     TurnMetrics {
@@ -825,8 +900,9 @@ fn metrics_of(turn_id: &str, f: &Finish, stopped: bool, began: Instant) -> TurnM
             cached_tokens: f.cache_read,
             generated_tokens: f.output_tokens,
             wall_ms,
-            micros_usd: f.cost_usd.map(|c| (c * 1_000_000.0).round() as u64),
+            micros_usd: cost_micros,
         },
+        lifetime_cost_micros_usd: lifetime_micros,
         wall_ms,
         first_byte_ms: None,
     }

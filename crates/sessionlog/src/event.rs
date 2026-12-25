@@ -605,6 +605,10 @@ pub struct Usage {
     /// metered model nothing prices, because unpriced is not free.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_micros_usd: Option<u64>,
+    /// The engine's lifetime total for the session, in micro-USD, when it reports one (Claude
+    /// Code's `total_cost_usd`); the header's meter still sums `cost_micros_usd` (this turn).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifetime_cost_micros_usd: Option<u64>,
     /// The slot the turn ran on and the load it ran under. Defaulted and skipped when absent, so a
     /// frame written before the field still decodes, and absence says nothing was measured rather
     /// than slot 0.
@@ -2701,6 +2705,23 @@ mod tests {
         assert!(u.served.is_absent());
         let back = serde_json::to_string(&u).unwrap();
         assert!(!back.contains("served"), "{back}");
+    }
+
+    /// A lifetime total is defaulted and skipped when absent, so an older frame decodes and a
+    /// local turn writes no bytes for it.
+    #[test]
+    fn a_usage_without_a_lifetime_total_decodes_and_is_not_written_back() {
+        let old = r#"{"prompt_tokens":100,"cached_tokens":90,"predicted_tokens":5}"#;
+        let u: Usage = serde_json::from_str(old).expect("an older peer's frame must still decode");
+        assert_eq!(u.lifetime_cost_micros_usd, None);
+        let back = serde_json::to_string(&u).unwrap();
+        assert!(!back.contains("lifetime_cost_micros_usd"), "{back}");
+        let some = Usage {
+            lifetime_cost_micros_usd: Some(12_340_000),
+            ..Default::default()
+        };
+        let s = serde_json::to_string(&some).unwrap();
+        assert!(s.contains("\"lifetime_cost_micros_usd\":12340000"), "{s}");
     }
 
     /// What a head is told when the server did say: the slot, the load beside it, both across a

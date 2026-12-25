@@ -2093,6 +2093,7 @@ impl TurnEngine {
                 }),
             },
             cost,
+            lifetime_cost_micros_usd: None,
             wall_ms,
             first_byte_ms: None,
         }
@@ -2401,6 +2402,7 @@ impl TurnEngine {
             n_busy_slots: None,
             prefix_check,
             cost: cost_from(self.caps.meter, t, prompt_tokens, wall_ms),
+            lifetime_cost_micros_usd: None,
             wall_ms,
             first_byte_ms: outcome.first_byte_ms,
         }
@@ -2501,6 +2503,7 @@ mod tests {
             n_busy_slots: None,
             prefix_check: PrefixCheck::FirstTurn,
             cost: cost_from(letibot_backend::Meter::WallClock, &Default::default(), 1, 0),
+            lifetime_cost_micros_usd: None,
             wall_ms: 0,
             first_byte_ms: None,
         };

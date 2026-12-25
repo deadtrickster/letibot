@@ -207,6 +207,7 @@ fn a_capturing_sink_forwards_a_rounds_ending_unless_the_loop_holds_it() {
                     wall_ms: 2,
                     micros_usd: None,
                 },
+                lifetime_cost_micros_usd: None,
                 wall_ms: 2,
                 first_byte_ms: None,
             }),

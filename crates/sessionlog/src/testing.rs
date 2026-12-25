@@ -181,6 +181,7 @@ pub fn turn_finished(turn_id: &str) -> SessionEvent {
             cached_tokens: 900,
             predicted_tokens: 42,
             cost_micros_usd: None,
+            lifetime_cost_micros_usd: None,
             // Nothing measured: a fixture is not served by a slot, and the checked-in acceptance
             // fixture is this event byte for byte.
             served: Served::default(),

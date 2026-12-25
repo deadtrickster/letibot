@@ -3179,6 +3179,7 @@ mod compaction_sink {
                     prompt_tokens,
                     150,
                 ),
+                lifetime_cost_micros_usd: None,
                 wall_ms: 150,
                 first_byte_ms: None,
             }),
