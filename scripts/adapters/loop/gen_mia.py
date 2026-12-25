@@ -12,8 +12,11 @@ import json
 import re
 import urllib.request
 
-MIA = "http://192.168.1.168:8888/v1/chat/completions"
-MODEL = "DeepSeek-V4.1-Flash-1214"
+ENDPOINTS = {  # name: (url, model)
+    "mia": ("http://127.0.0.1:8888/v1/chat/completions", "DeepSeek-V4.1-Flash-1214"),
+    "deepseek41": ("http://127.0.0.1:8090/v1/chat/completions", "deepseek-v4.1-flash"),
+}
+MIA, MODEL = ENDPOINTS["mia"]
 
 CONTEXT = """We train a small home voice assistant (German family in Potsdam near Berlin, speaks en/de/ru).
 Its tools: web_search(query), web_fetch(url), kb_search(query) = the family knowledge base (appliance
@@ -83,7 +86,8 @@ LANG_NAMES = {"en": "English", "de": "German", "ru": "Russian"}
 
 def mia(prompt, seed, timeout=600):
     body = {"model": MODEL, "messages": [{"role": "user", "content": prompt}], "max_tokens": 8000,
-            "temperature": 1.0, "seed": seed, "chat_template_kwargs": {"thinking": False}}
+            "temperature": 1.0, "seed": seed,
+            "chat_template_kwargs": {"thinking": False, "enable_thinking": False}}
     req = urllib.request.Request(MIA, json.dumps(body).encode(), {"Content-Type": "application/json",
                                                                   "X-Llama-Priority": "batch"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -124,7 +128,10 @@ def main():
     ap.add_argument("--round", type=int, default=1)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--concurrency", type=int, default=4)
+    ap.add_argument("--endpoint", choices=sorted(ENDPOINTS), default="mia")
     a = ap.parse_args()
+    global MIA, MODEL
+    MIA, MODEL = ENDPOINTS[a.endpoint]
     jobs = [(c, l, a.per, a.seed + 101 * r + i, a.round)
             for r in range(a.reps) for i, (c, l) in enumerate((c, l) for c in a.cats.split(",")
                                                               for l in a.langs.split(","))]

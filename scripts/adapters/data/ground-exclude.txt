@@ -1,0 +1,15 @@
+# Items whose label is wrong or ambiguous on reading (one substring of the text per line).
+Wie viele Bundesländer grenzen direkt an Brandenburg
+Wie viele Einwohner hat die Weltbevölkerung
+Позвони в этот новый вегетарианский ресторан
+was der Doktor letztes Jahr zum Cholesterin gesagt hat
+когда у нас поезд в Лейпциг
+Is there a newer Windows version than the one we have
+Which Python release are we on
+Kann süß, sag die nächste Ausgabe
+Что нового процессорами у Bosch
+Сколько стоит билет в бассейн в Пotsdam
+Wann fährt die letzte Tram der Linie 91 nach Hause
+Какой номер у службы эвакуации Потсдама
+Когда в Потсдаме отключат ёлки
+Мне надо Енвнцерниг

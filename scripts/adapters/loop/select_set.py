@@ -28,7 +28,8 @@ def main():
     ap.add_argument("--set-out", required=True)
     ap.add_argument("--keep-out", required=True)
     ap.add_argument("--n", type=int, default=8)
-    ap.add_argument("--drop-cats", default="T-clock", help="categories with ambiguous labels")
+    ap.add_argument("--exclude", help="text substrings, one per line, of items dropped on review")
+    ap.add_argument("--drop-cats", default="T-clock,T2-midnight,T2-age,B2", help="categories with ambiguous labels")
     a = ap.parse_args()
     items, got = {}, collections.defaultdict(dict)
     for d in a.rounds:
@@ -41,6 +42,10 @@ def main():
                 for r in map(json.loads, f):
                     if "error" not in r:
                         got[r["task_id"]][r["k"]] = r["passed"]
+    excl = []
+    if a.exclude:
+        with open(a.exclude) as f:
+            excl = [x.strip() for x in f if x.strip() and not x.startswith("#")]
     hist, chosen = collections.Counter(), []
     for tid, it in items.items():
         ks = got.get(tid, {})
@@ -51,6 +56,8 @@ def main():
         if not 0 < s < a.n:
             continue
         if it["cat"] in a.drop_cats.split(",") or it["need"] == ["web_search"] and prep.FAMILY.search(it["text"]):
+            continue
+        if any(x in it["text"] for x in excl):
             continue
         if it["cat"] == "S" and not any(ch.isdigit() for v in it["answer_any"] for ch in v):
             continue  # a named answer has spelling and transliteration variants the label misses
