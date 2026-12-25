@@ -543,10 +543,28 @@ fn user_config_dir() -> Option<PathBuf> {
 /// `Harness::open` - a declared tool is prompt bytes - and only from `plugin.toml`s: the built-in
 /// scope is what the binary carries, not what this session asked for.
 pub fn declared_tools(session: &str, workspace: &Path) -> Vec<DeclaredTool> {
+    declared_tools_in(
+        &letibot_plugins::paths::Env::of_process(),
+        session,
+        workspace,
+    )
+}
+
+/// [`declared_tools`] against an environment a caller NAMES, so a test states the home it means
+/// instead of writing `HOME` into the process, where every other test's session reads it - and
+/// with it the path of `providers.toml` (#8055).
+pub fn declared_tools_in(
+    env: &letibot_plugins::paths::Env,
+    session: &str,
+    workspace: &Path,
+) -> Vec<DeclaredTool> {
+    let session_scope = letibot_plugins::paths::data_dir_in(env)
+        .map(|dir| letibot_plugins::paths::session_plugin_dir(&dir, session));
+    let user_scope = letibot_plugins::paths::config_dir_in(env);
     let mut all = Stack::declared_tools(
-        session_plugins_dir(session).as_deref(),
+        session_scope.as_deref(),
         Some(workspace),
-        user_config_dir().as_deref(),
+        user_scope.as_deref(),
     );
     let mut seen = BTreeSet::new();
     all.retain(|d| seen.insert(d.tool.name.clone()));

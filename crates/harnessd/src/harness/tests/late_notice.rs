@@ -21,6 +21,9 @@ fn a_harness(id: &str) -> (Harness, std::path::PathBuf) {
         api_key: Some("sk-not-used".into()),
         thinking: false,
     });
+    // The fixture's own file: with none named this session would follow the operator's, whose
+    // path another test's `HOME` moves under it (#8055).
+    cfg.providers_file = Some(fixture_providers(&dir));
     let parts = Parts::load(&cfg).expect("the byte vocabulary loads");
     let h = Harness::open(&parts, cfg, Hub::new(id)).expect("the session opens");
     (h, dir)
