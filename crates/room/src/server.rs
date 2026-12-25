@@ -2749,6 +2749,17 @@ impl Server {
             .any(|c| c.family.as_deref() == Some(name))
     }
 
+    /// The seats connected right now that read `label`'s mail as their family. A family label is
+    /// not a seat: `cc@letibot` is the mail the seat `cc@letibot-d5d` reads, and a question asked
+    /// of the label is answered by the seat it reached.
+    fn family_seats(&self, label: &str) -> Vec<String> {
+        self.conn_list()
+            .iter()
+            .filter(|c| c.family.as_deref() == Some(label))
+            .map(|c| c.who.session.clone())
+            .collect()
+    }
+
     /// Every local seat with the names its roster row prints and `to`/`@` take - one builder,
     /// [`seat_names`], for both, so the roster and resolution cannot drift.
     fn local_named_seats(&self) -> Vec<NamedSeat> {
@@ -7399,6 +7410,14 @@ impl Server {
             Err(Miss::Unknown) => asked.to_string(),
             Err(miss @ Miss::Ambiguous(_)) => return refuse(miss.refused(asked, self)),
         };
+        // A name that resolved to a family rather than a seat is carried by the seats behind it,
+        // and an ask is answered by one seat: record that seat, not the label the asker typed, or
+        // the seat the ask reached is refused as not the target. With several members connected the
+        // label stays, and `ask_settled` lets any of them settle it.
+        let target = match self.family_seats(&target).as_slice() {
+            [only] if !self.same_seat(only, &target) => only.clone(),
+            _ => target,
+        };
         if target == name {
             return refuse(crate::Refused::AskSelf);
         }
@@ -7690,7 +7709,15 @@ impl Server {
         let Some(found) = self.inner.chat.lock().expect("the chat lock").ask(ask) else {
             return refuse(crate::Refused::UnknownAsk { ask });
         };
-        if !self.same_seat(&found.target, name) {
+        if !self.same_seat(&found.target, name)
+            // The ask was kept against a family label - asked that way with several members
+            // connected, or stored before the ask recorded the seat behind the label. Whoever reads
+            // that mail is the target.
+            && !self
+                .family_seats(&found.target)
+                .iter()
+                .any(|member| self.same_seat(member, name))
+        {
             return refuse(crate::Refused::AskNotTheTarget {
                 ask,
                 target: self.handles().remove(&found.target).unwrap_or(found.target),

@@ -852,3 +852,126 @@ fn an_ask_of_a_session_that_is_not_connected_escalates_at_once() {
         "{by_me:?}"
     );
 }
+
+/// A bridge seat that says its family by hand on the `hello`: it lost the race for `cc@letibot`,
+/// took the suffixed name, and reads the family's mail. `Client` has no family knob, so the frame
+/// is written here.
+struct Raw {
+    w: std::os::unix::net::UnixStream,
+    replies: Receiver<serde_json::Value>,
+}
+
+fn raw_bridge(server: &Server, name: &str, family: &str) -> Raw {
+    use std::io::{BufRead, BufReader, Write};
+    let mut w = std::os::unix::net::UnixStream::connect(server.path()).expect("connect");
+    let hello = serde_json::json!({
+        "type": "hello", "protocol": letibot_room::ROOM_PROTOCOL_VERSION,
+        "speaker": { "session": name, "parent": null },
+        "room": room_name(&server.name(), ""), "seat": "external", "family": family,
+    });
+    writeln!(w, "{hello}").unwrap();
+    let mut r = BufReader::new(w.try_clone().unwrap());
+    let mut first = String::new();
+    r.read_line(&mut first).unwrap();
+    assert!(first.contains("\"welcome\""), "{first}");
+    let (tx, replies) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        while r.read_line(&mut line).unwrap_or(0) > 0 {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(line.trim())
+                && !matches!(v["type"].as_str(), Some("chat") | Some("event"))
+            {
+                drop(tx.send(v));
+            }
+            line.clear();
+        }
+    });
+    Raw { w, replies }
+}
+
+impl Raw {
+    /// One request line, and the frame that answers it.
+    fn call(&mut self, req: serde_json::Value) -> Response {
+        use std::io::Write;
+        writeln!(self.w, "{req}").expect("the request goes out");
+        loop {
+            let got = self
+                .replies
+                .recv_timeout(Duration::from_secs(5))
+                .expect("an answer");
+            if got["id"] == req["id"] {
+                return serde_json::from_value(got).expect("a response the client can read");
+            }
+        }
+    }
+
+    fn answer(&mut self, id: &str, ask: u64, text: &str) -> Response {
+        self.call(serde_json::json!({
+            "type": "reply", "id": id, "ask": ask, "text": text,
+        }))
+    }
+}
+
+/// A family label is the mail a suffixed bridge seat reads; it is not a seat. The ask records the
+/// seat it reaches, or the seat that was asked is refused as not the target: `cc@dead` asked
+/// `cc@letibot`, the ask reached `cc@letibot-d5d`, and its answer was turned away (ask #7878).
+#[test]
+fn an_ask_of_a_family_label_records_the_seat_behind_it() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let a = seat(&server, "s-a", A, Seat::Session);
+    let mut b = raw_bridge(&server, "cc@letibot-d5d", "cc@letibot");
+
+    let ask = asked(a.call(Request::Ask {
+        id: "q1".into(),
+        room: DM_ROOM.into(),
+        to: "cc@letibot".into(),
+        path: String::new(),
+        topic: String::new(),
+        question: "which rc is prod on?".into(),
+    }));
+    assert_eq!(
+        ask.target, "cc@letibot-d5d",
+        "the seat the ask reached, not the label the asker typed"
+    );
+
+    let Response::Asked { ask, .. } = b.answer("r1", ask.seq, "v0.8.9-34f") else {
+        panic!("the seat behind the label answers its own ask")
+    };
+    assert!(
+        matches!(ask.state, AskState::Answered { .. }),
+        "the answer settles it: {ask:?}"
+    );
+}
+
+/// With two seats reading one family's mail the label is all the room can hold, and either of them
+/// is the target: whoever reads that mail answers.
+#[test]
+fn any_seat_behind_a_stored_family_label_may_answer() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let a = seat(&server, "s-a", A, Seat::Session);
+    let _first = raw_bridge(&server, "cc@letibot-d5d", "cc@letibot");
+    let mut second = raw_bridge(&server, "cc@letibot-e77", "cc@letibot");
+
+    let ask = asked(a.call(Request::Ask {
+        id: "q1".into(),
+        room: DM_ROOM.into(),
+        to: "cc@letibot".into(),
+        path: String::new(),
+        topic: String::new(),
+        question: "which rc is prod on?".into(),
+    }));
+    assert_eq!(
+        ask.target, "cc@letibot",
+        "two seats behind it: the label stays"
+    );
+
+    let Response::Asked { ask, .. } = second.answer("r1", ask.seq, "v0.8.9-34f") else {
+        panic!("a seat reading the family's mail is the target")
+    };
+    assert!(
+        matches!(ask.state, AskState::Answered { .. }),
+        "the answer settles it: {ask:?}"
+    );
+}
