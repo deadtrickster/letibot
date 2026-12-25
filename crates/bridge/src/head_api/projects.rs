@@ -818,6 +818,17 @@ folders = { lab2x1 = "~/Projects/letibot" }
         assert!(parse("[project.\"a/b\"]\nfolders = { a = \"/x\" }\n", HOME).is_err());
     }
 
+    /// The scheduler's rows ride in the same file; this reader must not refuse them.
+    #[test]
+    fn schedule_rows_and_the_scheduler_table_are_ignored_here() {
+        let text = "[scheduler]\nhub = \"lab2x1\"\n\n[project.x]\nfolders = { a = \"/x\" }\n\n\
+                    [project.x.schedule.nightly]\nwhen = \"cron 0 2 * * *\"\n\
+                    run = { command = [\"true\"], box = \"a\" }\n";
+        let defs = parse(text, HOME).unwrap();
+        assert_eq!(defs.len(), 1);
+        assert_eq!(defs[0].name, "x");
+    }
+
     #[test]
     fn a_missing_registry_is_no_named_projects() {
         let p = Projector::load(Some(Path::new("/nonexistent/projects.toml")), HOME, "h");

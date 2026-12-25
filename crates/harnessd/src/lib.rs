@@ -136,6 +136,8 @@ pub mod placement_service;
 pub mod plugins;
 pub mod policy_skills;
 pub mod pr_watch;
+// The fleet's clock: schedules from `projects.toml`, fired by the hub's coordinator.
+pub mod scheduler;
 // R412: the seam that answers whether a server still holds this conversation's prompt. Only the
 // restart's re-seat asks it; the answer decides whether a cold prefill is spent or kept.
 pub mod prefix_cache;

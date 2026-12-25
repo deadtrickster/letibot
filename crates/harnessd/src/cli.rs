@@ -2131,6 +2131,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                 // The box's live dashboards (component-language.md section 10): the coordinator is
                 // the one process a box keeps up, so their refresh does not depend on any agent.
                 crate::room::dashboards::spawn(c.server().clone(), c.stop_flag());
+                crate::scheduler::spawn(c.server(), c.placement().is_some(), c.stop_flag());
                 Some(c)
             }
             Err(why) => {
