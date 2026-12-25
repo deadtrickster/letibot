@@ -446,10 +446,17 @@ daemon, the session, its model, its approval point and the first prompt.
 }
 ```
 
-`folder` is one `GET /v1/folders` lists, or a path a project in
-`~/.config/letibot/projects.toml` names for that host (`GET /v1/projects`'s `boxes[].path`).
-`host` is one `GET /v1/hosts` lists, or this box's own name, which is `local`. Anything else is
-`400 unknown_folder` or `400 unknown_host`, and nothing is started. `model`, `mode` and `prompt`
+`folder` is one `GET /v1/folders` lists, a path a project in `~/.config/letibot/projects.toml`
+names for that host (`GET /v1/projects`'s `boxes[].path`), or any other folder: absolute or `~/`,
+asked of that box as `POST /v1/folders/check` asks it, and started in as the box resolves it. One
+that is not a directory there is `400 unknown_folder`, a relative path `400 invalid_request`.
+`host` is one `GET /v1/hosts` lists, or this box's own name, which is `local`; anything else is
+`400 unknown_host`, and nothing is started.
+
+`"project": "<name>"` stands in for `folder` (both is `400 invalid_request`): the registered
+project's folder on `host`, and `host` may be left out for the project's first candidate box. The
+project's `model` and `mode` apply when the body names none. `400 unknown_project` for a name the
+registry does not hold, `400 no_folder_on_host` for a box the project has no folder on. `model`, `mode` and `prompt`
 are optional: `mode` defaults to `writes-allowed`, the point `leticode_start` opens at; `prompt`,
 when given, is sent as the session's first turn exactly as a completion sends one - the
 operator's own row, recorded under `librechat:<label>` - and without it the session opens idle.
@@ -465,7 +472,7 @@ without the engine, is `400 invalid_request`. Both keys are additive; a body wit
 session as before.
 
 `201` answers the row `GET /v1/sessions` spells for it, live: `{id, title, model_id, llm,
-workspace, host, state, live, remote_control, last_activity_ms, open_cards, held}` (`held` is
+workspace, host, state, live, remote_control, last_activity_ms, open_cards, held, project}` (`held` is
 `null`: its own daemon holds it), `model_id` being
 what a completion addresses it by. A start the chain refuses is `502 {"error":{"code":
 "start_failed","message":<the start's own sentence>}}`: a mode or model name this box cannot
@@ -992,6 +999,8 @@ box has no board here and its `open_rows` is `null` rather than an empty board i
 | `GET /v1/seats?all=1` | `{"seats":[…]}`: every seat the coordinator knows, each `{"id","name","kind","box","live","who","open_rows","last_activity_ms"}` - the stable seat id, the printed `name@box` handle, `cc-seat` or `session`, the box it is on, whether the coordinator holds its connection, its `who` line, its open board rows (`null` off this box) and when it was last active. A Claude Code seat whose board is here adds `updated_ms`, when the board was last written. `?all=1` adds the local store's subagent sessions (`"subagent": true`, the parent named in `who`), which the coordinator's `who` never lists. |
 | `GET /v1/projects` | `{"projects":[…]}`, newest activity first: every project in `~/.config/letibot/projects.toml` (read on each request; missing file = none) and an auto-project for every other folder a session or seat is in, named by its folder label (`label@box` when a registry row has the label). A package clone (a git worktree under the cache, firecode copies included) is its origin repository's, read from its `.git` file on this box - also when the session is placed on another box, since its row keeps this box's workspace path and the host is only where its tools run. Each row `{"name","registered","folders":{box:path},"boxes":[{"box","folder","path","key","rank"}],"prefer","keys","default_box","model","mode","engine","members","sessions","live","seats","open_cards","open_rows","last_activity_ms"}`. `boxes` are candidates best first (`prefer`, then `default_box`, then by name); `default_box` is the first of them, a preference and not a home. A registry that does not parse is `500 registry_unreadable`; a dark coordinator adds `rooms_error` and counts no seats. |
 | `GET /v1/projects/{name}` | The same row, with `sessions` (the `/v1/sessions` rows), `seats` (the `/v1/rooms/who` rows) and `board` (`[{"seat","name","rows"}]`, open rows of its seats and stopped sessions) as arrays, and `rooms` (`[{"room":"project/<key>","box"}]`, one room per box). `404 no_project` for a name neither the registry nor a folder has. |
+| `PUT /v1/projects/{name}` | Save as project: `{"folders":{box:path},"prefer"?,"model"?,"mode"?,"engine"?}` appends `[project.<name>]` to the registry (`members = ["operator"]`), comments, `[scheduler]` and schedule rows kept as written, through a temporary file and a rename. Each folder is checked on its box first (`local` is written as this box's name). `201` answers the `GET /v1/projects/{name}` body. `400 invalid_project` (name not 1-64 of `[A-Za-z0-9_-]`, no folders, `prefer` naming a box without one), `409 project_exists`, `400 unknown_folder`, `400 unknown_host`, `502 host_unreachable`, `500 registry_unwritable`. Rows are added, never replaced. |
+| `POST /v1/folders/check` | `{"host","folder"}` -> `{"host","box","folder","path","ok","dir","git","project","registered","why"}`: what the folder is on that box, asked over the start chain's ssh for another box (read only). `path` is resolved there (`~` is that box's home), `project` the registered or auto project it would be in. `400 invalid_request` for a relative path, `400 unknown_host`, `502 host_unreachable`. |
 | `GET /v1/seats/{id}/todos?all=1` | `{"seat","rows","updated_ms"}`: that seat's board as the MCP `todos` tool shows it - every row with its `status`, `by`, `when` and `needs`. Finished and struck-off rows are left out unless `?all=1`. `updated_ms` is when a Claude Code seat's board was last written, `null` for a session. |
 | `GET /v1/seats/{id}/messages?since=&last=` | `{"messages":[…],"last_seq"}`: the operator's DM thread with that seat, both directions, in the room's own message shape. Reading moves no cursor. |
 | `POST /v1/seats/{id}/messages` | `{"text"}` in, `201 {"seq"}` out: one DM said **as the operator** to that seat, over the same connection the rooms route uses. |

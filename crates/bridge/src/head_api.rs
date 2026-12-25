@@ -295,6 +295,7 @@ mod attention;
 pub mod capability;
 pub mod claude_code;
 mod earlier_names;
+pub mod folder_check;
 pub mod known_issues;
 pub mod marks;
 pub mod notices;
@@ -3420,6 +3421,7 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         return interrupt_route(stream, server, &label, &model);
     }
     let owner_path = matches!(path, PATH_SESSIONS | PATH_HOSTS | PATH_FOLDERS | PATH_SEATS)
+        || path == folder_check::PATH_FOLDERS_CHECK
         || path.starts_with(projects::PATH_PROJECTS)
         || path.starts_with("/v1/sessions/")
         || path.starts_with(PATH_ROOMS)
@@ -3436,6 +3438,13 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         return match (req.method.as_str(), one) {
             ("GET", None) => projects::list_route(stream, server),
             ("GET", Some(name)) => projects::one_route(stream, server, &name),
+            ("PUT", Some(name)) => projects::put_route(stream, server, &name, &req.body),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
+    }
+    if path == folder_check::PATH_FOLDERS_CHECK {
+        return match req.method.as_str() {
+            "POST" => folder_check::route(stream, server, &req.body),
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
@@ -5508,37 +5517,24 @@ fn probe_once(
 }
 
 /// R694: `POST /v1/sessions {"folder","host","model"?,"mode"?,"prompt"?}` - open a NEW session
-/// for the chat through the chain `leticode_start` runs, in a folder `GET /v1/folders` lists and on
-/// a host `GET /v1/hosts` lists. The answer is the row `GET /v1/sessions` spells for it, live.
+/// for the chat through the chain `leticode_start` runs, on a host `GET /v1/hosts` lists. The
+/// folder is one `GET /v1/folders` lists, a registered project's, or any other the box says is a
+/// directory. `{"project", "host"?}` in place of `folder` starts in the project's folder on that
+/// box, its first candidate when no host is named, with the project's model and mode unless the
+/// body names them. The answer is the row `GET /v1/sessions` spells for it, live.
 fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8]) {
-    let want = match start_want(body) {
+    let mut want = match start_want(body) {
         Ok(w) => w,
         Err((code, why)) => return api_error(stream, 400, code, &why),
     };
-    // Both lists are the route's own: what a chat may pick from is what it may name here.
-    let folders = match crate::fleet::recent_folders(&server.store) {
-        Ok(f) => f,
-        Err(why) => return api_error(stream, 500, "store_unreadable", &why),
-    };
-    // This box's own name is `local`: a chat names the machine it runs on, not a placement.
-    let own_box = want.host == "local" || want.host == server.host;
-    // A project's own folder is a folder the chat may name before any session was in it.
     let projector = projects::Projector::of_server(server);
-    let box_ = match own_box {
-        true => projector.here().to_string(),
-        false => want.host.clone(),
-    };
-    if !folders.contains(&want.folder) && !projector.names_folder(&box_, &want.folder) {
-        return api_error(
-            stream,
-            400,
-            "unknown_folder",
-            &format!(
-                "`{}` is not a folder `GET /v1/folders` lists: name one of that list",
-                want.folder
-            ),
-        );
+    if let Some(name) = want.project.clone()
+        && let Err((code, why)) = want.resolve_project(&projector, &server.host, &name)
+    {
+        return api_error(stream, 400, code, &why);
     }
+    // This box's own name is `local`: a chat names the machine it runs on, not a placement.
+    let own_box = folder_check::is_here(&want.host, &server.host, projector.here());
     if !own_box && !host_names().contains(&want.host) {
         return api_error(
             stream,
@@ -5551,6 +5547,36 @@ fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, bo
             ),
         );
     }
+    let box_ = match own_box {
+        true => projector.here().to_string(),
+        false => want.host.clone(),
+    };
+    // What a chat may pick from is what it may name here; anything else is asked of the box.
+    let folders = match crate::fleet::recent_folders(&server.store) {
+        Ok(f) => f,
+        Err(why) => return api_error(stream, 500, "store_unreadable", &why),
+    };
+    if want.project.is_none()
+        && !folders.contains(&want.folder)
+        && !projector.names_folder(&box_, &want.folder)
+    {
+        match folder_check::check(server, projector.here(), &want.host, &want.folder) {
+            Ok(c) if c.dir => want.folder = c.path.unwrap_or(want.folder),
+            Ok(c) => {
+                return api_error(
+                    stream,
+                    400,
+                    "unknown_folder",
+                    &folder_check::missing(&want.folder, &c),
+                );
+            }
+            Err(e) => return e.refuse(stream),
+        }
+    }
+    let mode = want
+        .mode
+        .clone()
+        .unwrap_or_else(|| crate::tools::DEFAULT_MODE.to_string());
     // `local` is this box, which is a start's `vm: false` and no host.
     let (host, vm) = match own_box {
         true => (None, Some(false)),
@@ -5560,7 +5586,7 @@ fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, bo
     let id = match crate::tools::start_from_chat(
         &want.folder,
         want.model.as_deref(),
-        &want.mode,
+        &mode,
         host,
         vm,
         want.prompt.as_deref(),
@@ -5575,18 +5601,68 @@ fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, bo
     }
 }
 
-/// What a start asks for: a folder and a host by the lists' own spellings, the point `leticode_start`
-/// opens at when none is named, and no prompt when the one given is blank.
+/// What a start asks for: a folder (or a project) and a host by the lists' own spellings, the
+/// point when one is named, and no prompt when the one given is blank.
 struct StartWant {
     folder: String,
     host: String,
+    project: Option<String>,
     model: Option<String>,
-    mode: String,
+    mode: Option<String>,
     prompt: Option<String>,
+}
+
+impl StartWant {
+    /// A project start's folder, host and defaults, from the registry row: the named box's folder,
+    /// or the first candidate's when no host was named.
+    fn resolve_project(
+        &mut self,
+        projector: &projects::Projector,
+        server_host: &str,
+        name: &str,
+    ) -> Result<(), (&'static str, String)> {
+        let Some(def) = projector.defs.iter().find(|d| d.name == name) else {
+            return Err((
+                "unknown_project",
+                format!("`{name}` is not a registered project: `GET /v1/projects` lists them"),
+            ));
+        };
+        let wanted = match self.host.as_str() {
+            "" => def
+                .folders
+                .first()
+                .map(|f| f.box_.clone())
+                .unwrap_or_default(),
+            h if folder_check::is_here(h, server_host, projector.here()) => {
+                projector.here().to_string()
+            }
+            h => h.to_string(),
+        };
+        let Some(f) = def.folders.iter().find(|f| f.box_ == wanted) else {
+            let boxes: Vec<&str> = def.folders.iter().map(|f| f.box_.as_str()).collect();
+            return Err((
+                "no_folder_on_host",
+                format!(
+                    "project `{name}` has no folder on `{wanted}`: it has one on {}",
+                    boxes.join(", ")
+                ),
+            ));
+        };
+        self.folder = f.abs.clone();
+        self.host = wanted;
+        if self.model.is_none() {
+            self.model = def.model.clone();
+        }
+        if self.mode.is_none() {
+            self.mode = def.mode.clone();
+        }
+        Ok(())
+    }
 }
 
 /// The body of a start, or the 400's code and sentence: a body that is not one JSON object, a
 /// folder or host that is missing or not a string, and an optional field that is not a string.
+/// A `project` stands in for `folder` and makes `host` optional.
 fn start_want(body: &[u8]) -> Result<StartWant, (&'static str, String)> {
     let v = json_body(body).map_err(|why| ("invalid_request", why))?;
     if !v.is_object() {
@@ -5603,25 +5679,43 @@ fn start_want(body: &[u8]) -> Result<StartWant, (&'static str, String)> {
             format!("`{key}` is required: one of the names `{list}` lists"),
         )),
     };
-    let folder = named("folder", "unknown_folder", "GET /v1/folders")?;
-    let host = named("host", "unknown_host", "GET /v1/hosts")?;
     let optional = |key: &str| match v.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.clone())),
         Some(_) => Err(("invalid_request", format!("`{key}` must be a string"))),
     };
+    let project = optional("project")?
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty());
+    let (folder, host) = match &project {
+        Some(_) if v.get("folder").is_some_and(|f| !f.is_null()) => {
+            return Err((
+                "invalid_request",
+                "name `project` or `folder`, not both".into(),
+            ));
+        }
+        Some(_) => (
+            String::new(),
+            optional("host")?
+                .map(|h| h.trim().to_string())
+                .unwrap_or_default(),
+        ),
+        None => (
+            named("folder", "unknown_folder", "GET /v1/folders")?,
+            named("host", "unknown_host", "GET /v1/hosts")?,
+        ),
+    };
     let model = claude_model(
-        optional("model")?,
+        optional("model")?.filter(|m| !m.trim().is_empty()),
         optional("engine")?,
         optional("claude_session")?,
     )?;
-    let mode = optional("mode")?
-        .filter(|m| !m.trim().is_empty())
-        .unwrap_or_else(|| crate::tools::DEFAULT_MODE.to_string());
+    let mode = optional("mode")?.filter(|m| !m.trim().is_empty());
     let prompt = optional("prompt")?.filter(|p| !p.trim().is_empty());
     Ok(StartWant {
         folder,
         host,
+        project,
         model,
         mode,
         prompt,
@@ -5765,7 +5859,7 @@ fn started_row(server: &Server, id: &str, identity: &str) -> Result<Value, Strin
         .find(|r| r.id == id)
         .filter(|r| r.live);
         if let Some(row) = live {
-            return Ok(row.to_json());
+            return Ok(session_json(&row, &projects::Projector::of_server(server)));
         }
         if Instant::now() >= deadline {
             return Err(format!(

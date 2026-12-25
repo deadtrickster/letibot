@@ -3450,6 +3450,67 @@ pub fn probe(
     Ok(facts)
 }
 
+/// What one folder is on a host: its absolute path there, and whether it is a directory and a git
+/// work tree. `path` is `None` when `~` could not be expanded.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FolderFacts {
+    pub path: Option<String>,
+    pub dir: bool,
+    pub git: bool,
+}
+
+/// The script behind [`folder_on`]: `~` is the host's home, and nothing is written.
+pub fn folder_script(folder: &str) -> String {
+    format!(
+        r#"p={folder}; case "$p" in '~') p="$HOME" ;; '~/'*) p="$HOME/${{p:2}}" ;; esac
+if [ -d "$p" ]; then p=$(cd "$p" 2>/dev/null && pwd -P); echo "dir=1"; else echo "dir=0"; fi
+echo "path=$p"
+if [ -d "$p" ] && git -C "$p" rev-parse --is-inside-work-tree >/dev/null 2>&1; then echo "git=1"; else echo "git=0"; fi
+"#,
+        folder = quote(folder)
+    )
+}
+
+/// Read [`folder_script`]'s answer.
+pub fn folder_facts_of(said: &str) -> FolderFacts {
+    let mut facts = FolderFacts::default();
+    for line in said.lines() {
+        match line.split_once('=') {
+            Some(("path", p)) if p.starts_with('/') => facts.path = Some(p.to_string()),
+            Some(("dir", v)) => facts.dir = v.trim() == "1",
+            Some(("git", v)) => facts.git = v.trim() == "1",
+            _ => {}
+        }
+    }
+    facts
+}
+
+/// Ask one host what `folder` is there, over [`Ssh::connect`]'s connection, and never write there.
+pub fn folder_on(
+    host: &Host,
+    program: Option<PathBuf>,
+    paths: Paths,
+    folder: &str,
+    within: Duration,
+) -> Result<FolderFacts, String> {
+    let ssh = Ssh::connect(host.clone(), program, paths)?.with_bound(within);
+    let (said, stderr, exit) = ssh
+        .sh_step_within(
+            &format!("a folder check on {}", host.name),
+            &folder_script(folder),
+            within,
+        )
+        .map_err(|e| e.to_string())?;
+    if exit != 0 {
+        return Err(format!(
+            "the folder check on {} exited {exit}: {}",
+            host.name,
+            String::from_utf8_lossy(&stderr).trim()
+        ));
+    }
+    Ok(folder_facts_of(&said))
+}
+
 /// The boundary a host was measured with, in this process: the cache, or `None`. `Some("confined
 /// (...)")` is a boundary that really runs; `Some("nothing was confined ...")` is a host that
 /// answered and cannot; `None` is *nobody has asked here yet*.
