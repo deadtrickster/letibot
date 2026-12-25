@@ -12612,3 +12612,18 @@ fn a_package_placed_on_another_box_is_its_origin_projects() {
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("s-head-proj-far"), "{body}");
 }
+
+/// This box's own name, as the chat spells the machine the session is on: a start names it and
+/// lands here, not in `unknown_host` and not on a host of `hosts.toml`.
+#[test]
+fn a_start_names_this_box_by_its_own_name() {
+    let _env = lock_env();
+    let world = World::start("start-own-box", vec![Script::Text("started ok".into())]);
+    expose(&world);
+    let addr = start_server(&world);
+    let (status, row) = start_session(addr, TOKEN_A, start_body(&world, json!({ "host": HOST })));
+    assert_eq!(status, 201, "{row}");
+    assert_eq!(row["host"], "local", "this box, not a placement: {row}");
+    assert_eq!(row["workspace"], world.worktree(), "{row}");
+    assert_eq!(row["live"], true, "{row}");
+}

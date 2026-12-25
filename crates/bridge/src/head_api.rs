@@ -5477,6 +5477,8 @@ fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, bo
         Ok(f) => f,
         Err(why) => return api_error(stream, 500, "store_unreadable", &why),
     };
+    // This box's own name is `local`: a chat names the machine it runs on, not a placement.
+    let own_box = want.host == "local" || want.host == server.host;
     if !folders.contains(&want.folder) {
         return api_error(
             stream,
@@ -5488,7 +5490,7 @@ fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, bo
             ),
         );
     }
-    if !host_names().contains(&want.host) {
+    if !own_box && !host_names().contains(&want.host) {
         return api_error(
             stream,
             400,
@@ -5501,10 +5503,9 @@ fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, bo
         );
     }
     // `local` is this box, which is a start's `vm: false` and no host.
-    let (host, vm) = if want.host == "local" {
-        (None, Some(false))
-    } else {
-        (Some(want.host.as_str()), None)
+    let (host, vm) = match own_box {
+        true => (None, Some(false)),
+        false => (Some(want.host.as_str()), None),
     };
     let identity = head_identity(label);
     let id = match crate::tools::start_from_chat(

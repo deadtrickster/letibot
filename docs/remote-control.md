@@ -415,14 +415,14 @@ daemon, the session, its model, its approval point and the first prompt.
 }
 ```
 
-`folder` and `host` are required and must be exactly what `GET /v1/folders` and `GET /v1/hosts`
-list (`local` is this box); anything else is `400 unknown_folder` or `400 unknown_host`, and
-nothing is started. `model`, `mode` and `prompt` are optional: `mode` defaults to
-`writes-allowed`, the point `leticode_start` opens at; `prompt`, when given, is sent as the
-session's first turn exactly as a completion sends one - the operator's own row, recorded under
-`librechat:<label>` - and without it the session opens idle. The session is the operator's own:
-a root of origin `operator`, never a seat's package, and no head is held once the request ends.
-`/remote-control` is turned on, so `/v1/models` lists it at once.
+`folder` must be exactly what `GET /v1/folders` lists, and `host` one `GET /v1/hosts` lists or
+this box's own name, which is `local`; anything else is `400 unknown_folder` or
+`400 unknown_host`, and nothing is started. `model`, `mode` and `prompt` are optional: `mode`
+defaults to `writes-allowed`, the point `leticode_start` opens at; `prompt`, when given, is sent
+as the session's first turn exactly as a completion sends one - the operator's own row, recorded
+under `librechat:<label>` - and without it the session opens idle. The session is the operator's
+own: a root of origin `operator`, never a seat's package, and no head is held once the request
+ends. `/remote-control` is turned on, so `/v1/models` lists it at once.
 
 `"engine": "claude"` starts the session on Claude Code (`claude -p`, owned by the session's
 daemon): `model` beside it is then Claude Code's own `--model`, and `"claude_session": "<uuid>"`
