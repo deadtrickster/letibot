@@ -9216,7 +9216,7 @@ fn peer_creds(stream: &UnixStream) -> (Option<u32>, Option<u32>) {
     // SAFETY: both out-parameters outlive the call.
     let rc = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) };
     // `getpeereid` names no process, so the pid is asked for on its own.
-    (rc == 0).then_some(uid).zip(peer_pid(stream))
+    ((rc == 0).then_some(uid), peer_pid(stream))
 }
 
 /// [`peer_creds`], from `SO_PEERCRED` - the same answer, and the only spelling Linux has.
