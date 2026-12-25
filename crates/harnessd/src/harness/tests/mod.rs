@@ -260,6 +260,8 @@ mod spawn_model_words;
 mod stable_prefix_order;
 mod status_model;
 mod steer_door;
+// A closed session lets go of its store: the descriptors, and the gate the hub's door held.
+mod store_release;
 mod store_writes;
 // `/subagents` at the session's door: the row, the refusal, the cap that comes back on a restart.
 mod subagent_cap;

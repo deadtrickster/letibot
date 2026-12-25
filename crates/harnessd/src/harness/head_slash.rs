@@ -403,7 +403,7 @@ impl Harness {
             perimeter: self.cfg.perimeter.clone(),
             backend: self.runtime.backend.clone(),
             mode_store: self.mode_store.clone(),
-            gate: self.runtime.gate.clone(),
+            gate: std::sync::Arc::downgrade(&self.runtime.gate),
             point_cell: self.point_cell.clone(),
             pending_modes: self.immediate_modes.clone(),
         }));
@@ -448,7 +448,9 @@ pub(crate) struct ImmediateHead {
     perimeter: Option<Arc<letibot_tools::exec::perimeter::Perimeter>>,
     backend: Arc<dyn letibot_tools::ExecBackend>,
     mode_store: Arc<RwLock<crate::modes::ModeStore>>,
-    gate: Arc<std::sync::Mutex<Box<dyn letibot_tools::Gate>>>,
+    /// Weak: the gate holds this same hub (its adjudicator, its asker, its denial sink), so a
+    /// strong handle here is a cycle that outlives the harness and keeps its store connection open.
+    gate: Weak<std::sync::Mutex<Box<dyn letibot_tools::Gate>>>,
     point_cell: Arc<std::sync::Mutex<Mode>>,
     pending_modes: Arc<std::sync::Mutex<Vec<Mode>>>,
 }
@@ -528,7 +530,12 @@ impl ImmediateHead {
         }
         // A pending adjudication holds the gate's lock: the point cannot move under it, so say
         // so at once and let the turn apply the queued line when the decision settles.
-        let mut gate = match self.gate.try_lock() {
+        let Some(gate) = self.gate.upgrade() else {
+            // The harness that installed this door is gone, and its gate with it: no point left
+            // to move, and the command stays queued for whoever holds the session.
+            return false;
+        };
+        let mut gate = match gate.try_lock() {
             Ok(g) => g,
             Err(std::sync::TryLockError::WouldBlock) => {
                 if hub.mark_queued_said(&cmd.client_request_id) {
