@@ -293,7 +293,10 @@ fn self_hosted_doors_are_ours_and_a_dead_fleet_block_is_dropped() {
     }
     let fleet = letibot_provider::keys::local_models(Some(&file));
     // 10.0.0.2 (ds41) and 10.0.0.4 (old.glm) refuse; the local server is down too.
-    let up = |urls: &[String]| -> Vec<bool> {
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let up = move |urls: &[String]| -> Vec<bool> {
+        seen.lock().unwrap().extend(urls.iter().cloned());
         urls.iter()
             .map(|u| !(u.contains("10.0.0.2") || u.contains("10.0.0.4") || u.contains(":8080")))
             .collect()
@@ -304,7 +307,7 @@ fn self_hosted_doors_are_ours_and_a_dead_fleet_block_is_dropped() {
         fleet.clone(),
         "127.0.0.1:8080".into(),
         false,
-        up,
+        &up,
     );
     let names: Vec<&str> = h.fleet.iter().map(|m| m.name.as_str()).collect();
     assert_eq!(names, ["live.qwe"], "the dead fleet block is not offered");
@@ -319,10 +322,23 @@ fn self_hosted_doors_are_ours_and_a_dead_fleet_block_is_dropped() {
         "down doors are named, not hidden"
     );
     // Running on the local server keeps the block at its address whatever it says.
-    let h = hosted_doors(&doors, &reg, fleet, "10.0.0.4:8080".into(), true, up);
+    asked.lock().unwrap().clear();
+    let h = hosted_doors(&doors, &reg, fleet, "10.0.0.4:8080".into(), true, &up);
     assert_eq!(h.down, ["ds41"], "the server it runs on is not called down");
     let names: Vec<&str> = h.fleet.iter().map(|m| m.name.as_str()).collect();
     assert_eq!(names, ["live.qwe", "old.glm"]);
+    // And the local address is not asked as `local`: only the fleet block at it is, once. The answer
+    // would not be read, and a probe of a loopback server is a connection its fixture counts as a
+    // request.
+    let asked = asked.lock().unwrap();
+    assert_eq!(
+        asked
+            .iter()
+            .filter(|u| u.as_str() == "http://10.0.0.4:8080")
+            .count(),
+        1,
+        "the server it runs on was probed again as `local`: {asked:?}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
