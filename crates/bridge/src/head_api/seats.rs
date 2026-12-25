@@ -35,16 +35,16 @@ type Refusal = (u16, String, String);
 pub const BOARD_POLL: Duration = Duration::from_secs(1);
 
 /// One seat's board as the store holds it.
-struct Boards {
+pub(super) struct Boards {
     /// Claude Code seats' boards, keyed by the id the bridge wrote under.
-    seats: BTreeMap<String, Vec<TodoItem>>,
+    pub(super) seats: BTreeMap<String, Vec<TodoItem>>,
     /// Sessions' boards, by session id.
-    sessions: HashMap<String, Vec<TodoItem>>,
+    pub(super) sessions: HashMap<String, Vec<TodoItem>>,
     /// Every session row this store holds, for subagents and last activity.
-    rows: HashMap<String, StoredSession>,
+    pub(super) rows: HashMap<String, StoredSession>,
 }
 
-fn boards(server: &Server) -> Boards {
+pub(super) fn boards(server: &Server) -> Boards {
     let mut out = Boards {
         seats: BTreeMap::new(),
         sessions: HashMap::new(),
@@ -73,18 +73,18 @@ fn boards(server: &Server) -> Boards {
 
 /// This box's own seat host: what a seat id minted here carries, and the same name the coordinator
 /// and the bridge use.
-fn seat_host() -> String {
+pub(super) fn seat_host() -> String {
     letibot_room::id::seat_host(&crate::channel::data_dir())
 }
 
 /// Whether a seat is on this box: its own box name is this one, or this store holds the seat.
-fn is_local(box_: &str, server: &Server, host: &str, held: bool) -> bool {
+pub(super) fn is_local(box_: &str, server: &Server, host: &str, held: bool) -> bool {
     box_ == host || box_ == server.host || held
 }
 
 /// The kind a seat row is: `cc-seat` for a Claude Code bridge, `session` for a letibot session or
 /// a queue seat, and `None` for the operator and anything that is no seat at all.
-fn seat_kind(row: &Value) -> Option<&'static str> {
+pub(super) fn seat_kind(row: &Value) -> Option<&'static str> {
     let id = row["id"].as_str().unwrap_or("");
     let seat_id = row["seat_id"].as_str().unwrap_or("");
     let local = SeatId::parse(seat_id)
@@ -105,7 +105,7 @@ fn seat_kind(row: &Value) -> Option<&'static str> {
 }
 
 /// The seat id a row answers to: its stable id when it has one, else its principal.
-fn canonical_id(row: &Value) -> String {
+pub(super) fn canonical_id(row: &Value) -> String {
     let seat_id = row["seat_id"].as_str().unwrap_or("").trim();
     if seat_id.is_empty() {
         row["id"].as_str().unwrap_or("").trim().to_string()
@@ -115,7 +115,7 @@ fn canonical_id(row: &Value) -> String {
 }
 
 /// The box a seat is on.
-fn seat_box(row: &Value, host: &str) -> String {
+pub(super) fn seat_box(row: &Value, host: &str) -> String {
     let id = canonical_id(row);
     SeatId::parse(&id)
         .map(|s| s.host().to_string())
@@ -142,7 +142,7 @@ fn printed(row: &Value, box_: &str) -> String {
 }
 
 /// The session id behind a session seat: the local half of its id.
-fn session_of(row: &Value) -> String {
+pub(super) fn session_of(row: &Value) -> String {
     let id = canonical_id(row);
     SeatId::parse(&id)
         .map(|s| s.local().to_string())
@@ -170,11 +170,11 @@ fn board_rows<'a>(
 }
 
 /// Whether a row is still work: finished and struck-off rows are the board's history.
-fn is_open(row: &TodoItem) -> bool {
+pub(super) fn is_open(row: &TodoItem) -> bool {
     !matches!(row.status, TodoStatus::Completed | TodoStatus::Cancelled)
 }
 
-fn rows_json(rows: &[TodoItem]) -> Value {
+pub(super) fn rows_json(rows: &[TodoItem]) -> Value {
     Value::Array(
         rows.iter()
             .map(|r| serde_json::to_value(r).unwrap_or(Value::Null))
@@ -324,22 +324,34 @@ fn live_sessions(server: &Server, boards: &Boards) -> HashSet<String> {
     out
 }
 
+/// Each seat the coordinator knows: its `who` row and its `GET /v1/seats` row, with `project` added.
+pub(super) fn seat_rows(
+    server: &Server,
+    boards: &Boards,
+) -> Result<Vec<(Value, Value)>, rooms::RoomError> {
+    let who = server.rooms.who_rows(true)?;
+    let host = seat_host();
+    let projector = super::projects::Projector::of_server(server);
+    let mut out = Vec::new();
+    for row in who["rows"].as_array().into_iter().flatten() {
+        if let Some(mut seat) = seat_row(row, server, boards, &host) {
+            seat["project"] = json!(projector.of_who_row(row, &boards.rows).map(|p| p.name));
+            out.push((row.clone(), seat));
+        }
+    }
+    Ok(out)
+}
+
 /// `GET /v1/seats?all=1` (owner-only): every seat the coordinator knows, with what it is doing,
 /// its open board rows and when it was last active. Subagents are added only with `?all=1`.
 pub fn list_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
     let all = query_flag(path_and_query, "all");
-    let who = match server.rooms.who_rows(true) {
-        Ok(v) => v,
+    let boards = boards(server);
+    let mut out: Vec<Value> = match seat_rows(server, &boards) {
+        Ok(rows) => rows.into_iter().map(|(_, seat)| seat).collect(),
         Err(why) => return room_error(stream, &why),
     };
     let host = seat_host();
-    let boards = boards(server);
-    let mut out = Vec::new();
-    for row in who["rows"].as_array().into_iter().flatten() {
-        if let Some(seat) = seat_row(row, server, &boards, &host) {
-            out.push(seat);
-        }
-    }
     if all {
         let live = live_sessions(server, &boards);
         for session in boards.rows.values() {

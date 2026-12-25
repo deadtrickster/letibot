@@ -637,6 +637,13 @@ fn room_row(room: &RoomInfo) -> Value {
 }
 
 /// One seat of `who`, with its box split out so a chat can group by it.
+/// A raw `who` row (a serialised `Presence`) as `GET /v1/rooms/who` spells it.
+pub fn who_json(row: &Value) -> Value {
+    serde_json::from_value::<Presence>(row.clone())
+        .map(|p| seat_row(&p))
+        .unwrap_or_else(|_| row.clone())
+}
+
 fn seat_row(seat: &Presence) -> Value {
     let host = SeatId::parse(&seat.seat_id)
         .map(|id| id.host().to_string())

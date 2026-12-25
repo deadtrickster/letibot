@@ -151,7 +151,8 @@ fn start_server_patiences(
         world.store_path.clone(),
         world.rundir.clone(),
         HOST.into(),
-    );
+    )
+    .with_projects_file(Some(world.dir.path().join("projects.toml")));
     let server = match first_token {
         Some(p) => server.with_first_token(p),
         None => server,
@@ -12201,4 +12202,196 @@ fn a_dm_carries_a_pasted_picture_to_a_seat_by_its_handle() {
         ),
         other => panic!("the seat's dm read: {other:?}"),
     }
+}
+
+/// A chat stores `title@box` once. After a rename the old name still reaches the session, live or
+/// stopped, while every list shows the new title.
+#[test]
+fn a_renamed_session_answers_to_the_name_a_chat_stored() {
+    let _env = lock_env();
+    let world = World::start("renamed", vec![Script::Text("ok".into())]);
+    expose(&world);
+    const SLEEPING: &str = "s-head-renamed-sleeping";
+    stored_and_exposed(&world, SLEEPING, "old sleeper");
+    let store = Store::open(&world.store_path).expect("the store");
+    store.set_title(&world.session, "alpha").expect("a title");
+    let addr = start_server(&world);
+    let (status, body) = call(addr, "GET", "/v1/models", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"alpha@testbox\""), "{body}");
+    assert!(body.contains("\"old sleeper@testbox\""), "{body}");
+
+    store.set_title(&world.session, "beta").expect("a rename");
+    store.set_title(SLEEPING, "new sleeper").expect("a rename");
+    let (status, body) = call(addr, "GET", "/v1/models", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.contains("\"beta@testbox\""),
+        "the current title: {body}"
+    );
+    assert!(!body.contains("alpha@testbox"), "{body}");
+
+    let (status, body) = call(
+        addr,
+        "GET",
+        "/v1/sessions/alpha@testbox/status",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "the name a chat stored still answers: {body}");
+    let (status, body) = call(
+        addr,
+        "GET",
+        "/v1/sessions/alpha/status",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "a bare earlier title too: {body}");
+    let (status, body) = call(
+        addr,
+        "GET",
+        "/v1/sessions/old%20sleeper@testbox/status",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 200, "a stopped session's earlier name: {body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["state"], "stopped", "{body}");
+    let (status, _) = call(
+        addr,
+        "GET",
+        "/v1/sessions/never@testbox/status",
+        Some(TOKEN_A),
+        None,
+    );
+    assert_eq!(status, 404, "a name no session ever held");
+}
+
+/// Projects slice 1: the registry names folders per box, sessions and seats are grouped under the
+/// project their folder is in, and an unnamed folder is an auto-project by its label.
+#[test]
+fn projects_group_sessions_and_seats_by_the_registry() {
+    let _env = lock_env();
+    let world = World::start("projects", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let room = Coordinator::start("projects");
+    let reg = world.dir.path().join("projects.toml");
+    std::fs::write(
+        &reg,
+        format!(
+            "[project.demo]\nfolders = {{ lab2x1 = \"{}\", lab1x2 = \"/elsewhere/demo\" }}\n\
+             prefer = [\"lab1x2\"]\nmodel = \"darwin\"\nlake = true\n",
+            world.worktree()
+        ),
+    )
+    .unwrap();
+    let other = world.dir.path().join("other-folder");
+    std::fs::create_dir_all(&other).unwrap();
+    let store = Store::open(&world.store_path).expect("the store");
+    store
+        .put_session(&SessionRecord {
+            id: "s-head-proj-other".into(),
+            title: Some("elsewhere".into()),
+            model_id: "glm".into(),
+            dialect_sha: String::new(),
+            workspace_root: other.display().to_string(),
+            owner: "operator".into(),
+            approvers: Vec::new(),
+            role: None,
+            parent_session_id: None,
+        })
+        .unwrap();
+    store.set_remote_control("s-head-proj-other", true).unwrap();
+    put_board(
+        &world,
+        &[board_row(
+            "ship projects",
+            TodoStatus::InProgress,
+            TodoBy::Model,
+        )],
+    );
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let session_seat = letibot_room::SeatId::of_session("lab2x1", &world.session).to_string();
+    let _seat = seated(
+        &room.socket(),
+        &world.session,
+        letibot_room::Seat::Session,
+        &session_seat,
+        "sess",
+    );
+
+    let (status, body) = call(addr, "GET", "/v1/projects", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let rows = v["projects"].as_array().expect("projects");
+    let demo = rows.iter().find(|p| p["name"] == "demo").expect("demo");
+    assert_eq!(demo["registered"], true, "{body}");
+    assert_eq!(demo["prefer"], json!(["lab1x2", "lab2x1"]), "{body}");
+    assert_eq!(demo["default_box"], "lab1x2", "{body}");
+    assert_eq!(demo["boxes"][0]["box"], "lab1x2", "{body}");
+    assert_eq!(demo["boxes"][1]["folder"], world.worktree(), "{body}");
+    assert_eq!(demo["model"], "darwin", "{body}");
+    assert_eq!(demo["sessions"], 1, "{body}");
+    assert_eq!(demo["live"], 1, "{body}");
+    assert_eq!(demo["seats"], 1, "{body}");
+    assert_eq!(demo["open_rows"], 1, "{body}");
+    let auto = rows
+        .iter()
+        .find(|p| p["name"] == "other-folder")
+        .expect("the auto-project");
+    assert_eq!(auto["registered"], false, "{body}");
+    assert_eq!(auto["sessions"], 1, "{body}");
+    assert_eq!(auto["live"], 0, "{body}");
+
+    let (status, body) = call(addr, "GET", "/v1/projects/demo", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let one: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(one["sessions"][0]["id"], world.session.as_str(), "{body}");
+    assert_eq!(one["sessions"][0]["project"], "demo", "{body}");
+    assert_eq!(one["seats"][0]["seat_id"], session_seat, "{body}");
+    assert_eq!(one["seats"][0]["project_name"], "demo", "{body}");
+    assert_eq!(
+        one["board"][0]["rows"][0]["content"], "ship projects",
+        "{body}"
+    );
+    let key = letibot_room::project_key(&world.worktree());
+    assert!(
+        one["rooms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["room"] == format!("project/{key}") && r["box"] == "lab2x1"),
+        "{body}"
+    );
+
+    let (status, body) = call(addr, "GET", "/v1/sessions", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    for row in v["sessions"].as_array().unwrap() {
+        let want = if row["id"] == world.session.as_str() {
+            "demo"
+        } else {
+            "other-folder"
+        };
+        assert_eq!(row["project"], want, "{body}");
+    }
+    let (status, body) = call(addr, "GET", "/v1/rooms/who", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"project_name\":\"demo\""), "{body}");
+    let (status, body) = call(addr, "GET", "/v1/seats", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("\"project\":\"demo\""), "{body}");
+
+    let (status, body) = call(addr, "GET", "/v1/projects/nope", Some(TOKEN_A), None);
+    assert_eq!(status, 404, "{body}");
+    assert!(body.contains("no_project"), "{body}");
+    let (status, _) = call(addr, "GET", "/v1/projects", Some(TOKEN_B), None);
+    assert_eq!(status, 403, "owner-only");
+    let (status, _) = call(addr, "POST", "/v1/projects", Some(TOKEN_A), Some("{}"));
+    assert_eq!(status, 405);
+
+    std::fs::write(&reg, "[project.bad]\nprefer = [\"x\"]\n").unwrap();
+    let (status, body) = call(addr, "GET", "/v1/projects", Some(TOKEN_A), None);
+    assert_eq!(status, 500, "{body}");
+    assert!(body.contains("registry_unreadable"), "{body}");
 }
