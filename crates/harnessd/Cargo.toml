@@ -45,6 +45,8 @@ letibot-flowy.workspace = true
 # The cloud providers (D10 mode 3): the one crate with a TLS stack in it.
 letibot-provider.workspace = true
 letibot-placement.workspace = true
+# qwen4, the placement service's brain: a chat-completions call with a 2 s budget.
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
 # The box's live dashboards, run on the room coordinator's process.
 letibot-dash.workspace = true
 letibot-websearch.workspace = true

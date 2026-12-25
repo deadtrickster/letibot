@@ -2,9 +2,10 @@
 
 `~/.local/share/letibot/placement/YYYY-MM-DD.jsonl` is a numbers-only log of where this box sends a
 model request and what came back, written so a placement policy can be learned from real traffic.
-One line per model request (every round, said at the moment the round was decided) and one line per
-turn outcome. It is OFF unless the operator puts a salt in a file, and it never holds a prompt, a
-session id in clear, or a host.
+One line per model request (every round, said at the moment the round was decided), one line per
+turn outcome, and, from the placement service (R743), one line per placed start and per move. It is
+OFF unless the operator puts a salt in a file, and it never holds a prompt, a session id in clear,
+or an address.
 
 The code is `crates/harnessd/src/placement.rs` (the salt, the key, the rows, the day file, the
 rotation), `crates/harnessd/src/harness/placement.rs` (the two rows only the harness can write) and
@@ -144,10 +145,42 @@ that does not exist yet:
 The rule is `placement::reason_of`, a pure function with its own tests, so it is measurable on a box
 with no model and no server.
 
-## 7. What is never in a row
+## 7. Start and move rows (the placement service)
+
+The placement service in the room coordinator writes a `start` row when a placed start binds to its
+session (`placement.started`), and a `move` row instead when that session already held a placement.
+Same salt, same key, same directory.
+
+```json
+{"kind":"start","ts_ms":1766000000000,"key":"1b5ab4337aa37b98","class":"batch","need":"build",
+ "door":"darwin","host":"lab1x2","vm":null,"rule":"default","decided_by":"qwen4",
+ "candidates":[{"door":"darwin","host":"lab1x1"},{"door":"darwin","host":"lab1x2"}],
+ "ladder":{"door":"darwin","host":"lab1x1"},"brain":"darwin lab1x2","cargo_jobs":24,"waited_ms":120}
+```
+
+| field | what it is |
+|---|---|
+| `need` | the start's need class: `build`, `staging`, `vision`, `window` or `plain`, the most specific. |
+| `host` | the host the tools run on, by its `hosts.toml` name; this box by its own name. Never an address. |
+| `rule`, `decided_by` | the ladder rule that placed it, and `ladder`, `qwen4` or `default`. |
+| `candidates` | the close call's pairs when rule 10 saw one, else the chosen pair. |
+| `ladder` | rule 9's own pick when qwen4 chose another candidate, else `null`. |
+| `brain` | qwen4's raw line (64 characters at most), or why it was not heeded: `qwen4_absent`, `qwen4_off`, `qwen4_unavailable`, `qwen4_none`, `qwen4_off_list: ...`. `null` when there was no close call. |
+| `waited_ms` | from the placement to the start. |
+| `from_door`, `from_host` | `move` rows only: where the session ran before. |
+
+The service reads the last two days back every 30 s. Per door: `tps` is the mean of the last 20
+decode rates, and the fail share (`wall`, `stalled`, `loop-bound`, `failed`, `length`; `aborted` is
+not counted) is read over the last 50 turns once 5 were seen, door-wide and per need class through
+the start row's `key`. A share at 0.5 or past it drops the door at the budget rule for that class.
+qwen4's choices that disagreed with rule 9 are scored by the session's next turn, and two that ended
+badly in a row turn qwen4 off for that need class until `placement.rearm`.
+
+## 8. What is never in a row
 
 No prompt text, no tool output, no message shape. No session id, transcript id or turn id in clear —
-only `key`. No hostname, port or URL: the door is a provider name. No salt, and no failure message
+only `key`. No port or URL: the door is a provider name. A host appears only in start and move rows,
+by its `hosts.toml` name, never its address. No salt, and no failure message
 that quotes the salt. No file path. `crates/harnessd/src/placement.rs`'s own tests scan a written row
 for the session id, a slash and an address, and assert the file and its directory are owner-only.
 

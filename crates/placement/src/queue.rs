@@ -98,6 +98,12 @@ pub enum Event {
         requester: String,
         why: String,
     },
+    /// A line for a placed session's requester: a wall, a stall, a door or host gone.
+    Told {
+        hold: String,
+        requester: String,
+        line: String,
+    },
 }
 
 #[derive(Debug, Default)]
@@ -134,10 +140,25 @@ impl Queue {
     }
 
     /// The snapshot with this queue's holds and waiters folded in, for one requester's decision.
-    pub fn fold(&self, mut snap: Snapshot) -> Snapshot {
+    pub fn fold(&self, snap: Snapshot) -> Snapshot {
+        self.fold_for(snap, None)
+    }
+
+    /// As [`Queue::fold`], leaving out the hold of the session `moving`, which a move gives back.
+    pub fn fold_for(&self, mut snap: Snapshot, moving: Option<&str>) -> Snapshot {
         snap.held.clear();
         snap.waiters.clear();
         for h in self.holds.values() {
+            if let (
+                Some(m),
+                HoldState::Placed {
+                    session: Some(s), ..
+                },
+            ) = (moving, &h.state)
+                && s == m
+            {
+                continue;
+            }
             match &h.state {
                 HoldState::Placed { placed, .. } => snap
                     .held
@@ -160,7 +181,7 @@ impl Queue {
     /// A new start. Queued starts are tried first, so a newcomer never takes a seat a waiter fits.
     pub fn offer(&mut self, snap: &Snapshot, req: Request, now: u64) -> (Offer, Vec<Event>) {
         let events = self.wake(snap, now);
-        let folded = self.fold(snap.clone());
+        let folded = self.fold_for(snap.clone(), req.moving.as_deref());
         let offer = match decide(&folded, &req) {
             Decision::Pinned => Offer::Pinned,
             Decision::Refused { why, .. } => Offer::Refused { why },
@@ -266,8 +287,8 @@ impl Queue {
                     .cloned()
                     .collect();
                 for id in mine {
-                    let folded = self.fold(snap.clone());
                     let req = self.holds[&id].request.clone();
+                    let folded = self.fold_for(snap.clone(), req.moving.as_deref());
                     match decide(&folded, &req) {
                         Decision::Placed(p) => {
                             self.order.retain(|x| *x != id);
@@ -307,8 +328,71 @@ impl Queue {
         events
     }
 
-    /// The start ran as `session`: the hold lives until that session closes.
+    /// The hold `session` is bound to, if any.
+    pub fn bound_to(&self, session: &str) -> Option<&Hold> {
+        self.holds.values().find(
+            |h| matches!(&h.state, HoldState::Placed { session: Some(s), .. } if s == session),
+        )
+    }
+
+    /// Swap an unbound placed hold onto another placement among its candidates.
+    pub fn repick(&mut self, id: &str, p: Placed) -> bool {
+        match self.holds.get_mut(id) {
+            Some(Hold {
+                state:
+                    HoldState::Placed {
+                        placed,
+                        session: None,
+                    },
+                why,
+                resource,
+                kind,
+                ..
+            }) => {
+                (*kind, *resource) = match (&p.cargo_jobs, &p.host) {
+                    (Some(_), Some(h)) => (HoldKind::Build, h.clone()),
+                    _ => (HoldKind::Seat, p.pool.clone()),
+                };
+                *why = p.why.clone();
+                **placed = p;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A session the service placed before it restarted, still open: hold its seat again.
+    pub fn adopt(&mut self, req: Request, p: Placed, session: &str, now: u64) -> String {
+        let id = self.mint();
+        self.insert_placed(&id, req, p, now);
+        self.bind(&id, session);
+        id
+    }
+
+    /// The start ran as `session`: the hold lives until that session closes. A session holds one
+    /// seat, so a hold it was bound to before (a move) is released.
     pub fn bind(&mut self, id: &str, session: &str) -> bool {
+        if !matches!(
+            self.holds.get(id),
+            Some(Hold {
+                state: HoldState::Placed { .. },
+                ..
+            })
+        ) {
+            return false;
+        }
+        let before: Vec<String> = self
+            .holds
+            .values()
+            .filter(|h| {
+                h.id != id
+                    && matches!(&h.state, HoldState::Placed { session: Some(s), .. } if s == session)
+            })
+            .map(|h| h.id.clone())
+            .collect();
+        for old in before {
+            self.end(&old, format!("its session moved to {id}"));
+        }
         match self.holds.get_mut(id) {
             Some(Hold {
                 state: HoldState::Placed { session: s, .. },

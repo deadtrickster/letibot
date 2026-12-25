@@ -651,3 +651,149 @@ fn a_cancelled_hold_says_so_to_a_late_reader() {
     assert_eq!(q.ended(&a), Some("cancelled by its requester"));
     assert!(!q.cancel(&a));
 }
+
+// --- learned rates, qwen4's pick and moves (P5-P7) ---
+
+fn close_call() -> (Snapshot, Request, Placed) {
+    let mut s = fleet();
+    s.doors = vec![
+        door(
+            "darwin-spark1",
+            "http://192.168.1.168:18091",
+            262_144,
+            Some(2),
+        ),
+        door(
+            "darwin-spark2",
+            "http://192.168.1.169:18091",
+            262_144,
+            Some(2),
+        ),
+    ];
+    let r = req(json!({}));
+    let p = placed(decide(&s, &r));
+    assert_eq!(p.decided_by, DecidedBy::Default);
+    (s, r, p)
+}
+
+#[test]
+fn the_need_class_is_the_most_specific_need() {
+    let class = |v| Needs::parse(&v).unwrap().need_class();
+    assert_eq!(class(json!({"builds": "rust", "vision": true})), "build");
+    assert_eq!(class(json!({"staging": "librechat"})), "staging");
+    assert_eq!(class(json!({"vision": true, "window": "512k"})), "vision");
+    assert_eq!(class(json!({"window": "512k"})), "window");
+    assert_eq!(class(json!({})), "plain");
+}
+
+#[test]
+fn a_door_failing_one_need_class_is_dropped_for_that_class_only() {
+    let mut s = fleet();
+    s.doors
+        .retain(|d| d.name == "mia" || d.name == "deepseek41");
+    s.doors
+        .iter_mut()
+        .find(|d| d.name == "deepseek41")
+        .unwrap()
+        .taken = Some(3);
+    let p = placed(decide(&s, &req(json!({"window": "480k"}))));
+    assert_eq!(p.door, "mia", "more free seats");
+    let mia = s.doors.iter_mut().find(|d| d.name == "mia").unwrap();
+    mia.fail_rate = Some(0.0);
+    mia.fail_by_need.insert("window".into(), 0.8);
+    let p = placed(decide(&s, &req(json!({"window": "480k"}))));
+    assert_eq!(p.door, "deepseek41", "mia fails window starts");
+    let mut only_mia = s.clone();
+    only_mia.doors.retain(|d| d.name == "mia");
+    match decide(&only_mia, &req(json!({"window": "480k"}))) {
+        Decision::Wait { why, .. } => assert!(why.contains("mia fails 80%"), "{why}"),
+        other => panic!("expected the budget rule to drop mia, got {other:?}"),
+    }
+    let p = placed(decide(&only_mia, &req(json!({"vision": false}))));
+    assert_eq!(p.door, "mia", "a plain start reads the door-wide rate");
+}
+
+#[test]
+fn a_pick_from_the_list_re_places_and_keeps_the_ladders_own() {
+    let (s, r, p) = close_call();
+    let other = Candidate {
+        door: "darwin-spark2".into(),
+        host: None,
+    };
+    let q = pick(&s, &r, &p, &other, DecidedBy::Qwen4).expect("on the list");
+    assert_eq!(q.door, "darwin-spark2");
+    assert_eq!(q.decided_by, DecidedBy::Qwen4);
+    assert_eq!(
+        q.ladder_pick,
+        Some(Candidate {
+            door: "darwin-spark1".into(),
+            host: None
+        })
+    );
+    assert_eq!(q.candidates, p.candidates);
+    let same = pick(&s, &r, &p, &p.candidates[0], DecidedBy::Qwen4).unwrap();
+    assert_eq!(
+        same.ladder_pick, None,
+        "an agreeing pick keeps no ladder pick"
+    );
+    let off = Candidate {
+        door: "mia".into(),
+        host: None,
+    };
+    assert_eq!(pick(&s, &r, &p, &off, DecidedBy::Qwen4), None);
+    let off_host = Candidate {
+        door: "darwin-spark2".into(),
+        host: Some("lab1x1".into()),
+    };
+    assert_eq!(pick(&s, &r, &p, &off_host, DecidedBy::Qwen4), None);
+}
+
+#[test]
+fn a_repick_swaps_an_unbound_hold_only() {
+    let (s, r, p) = close_call();
+    let mut q = Queue::new();
+    let id = placed_hold(q.offer(&s, r.clone(), 0).0);
+    let other = pick(&s, &r, &p, &p.candidates[1], DecidedBy::Qwen4).unwrap();
+    assert!(q.repick(&id, other.clone()));
+    assert_eq!(q.fold(s.clone()).held[&other.pool].len(), 1);
+    q.bind(&id, "s-1");
+    assert!(
+        !q.repick(&id, p),
+        "a running session is moved by placement.move"
+    );
+}
+
+#[test]
+fn binding_a_moved_session_releases_its_old_seat() {
+    let s = one_door(4);
+    let mut q = Queue::new();
+    let a = placed_hold(q.offer(&s, by("r", json!({})), 0).0);
+    q.bind(&a, "s-1");
+    let mut moving = by("r", json!({}));
+    moving.moving = Some("s-1".into());
+    let b = placed_hold(q.offer(&s, moving, 1).0);
+    let pool = s.doors[0].pool.clone();
+    assert_eq!(q.fold(s.clone()).held[&pool].len(), 2);
+    assert!(q.bind(&b, "s-1"));
+    assert_eq!(q.bound_to("s-1").unwrap().id, b);
+    assert_eq!(
+        q.ended(&a),
+        Some(format!("its session moved to {b}").as_str())
+    );
+    assert_eq!(q.fold(s).held[&pool].len(), 1);
+}
+
+#[test]
+fn a_move_does_not_count_its_own_seat() {
+    let s = one_door(1);
+    let mut q = Queue::new();
+    let a = placed_hold(q.offer(&s, by("r", json!({})), 0).0);
+    q.bind(&a, "s-1");
+    assert!(matches!(
+        q.offer(&s, by("r", json!({})), 1).0,
+        Offer::Queued { .. }
+    ));
+    let mut moving = by("r", json!({}));
+    moving.moving = Some("s-1".into());
+    assert!(matches!(q.offer(&s, moving, 2).0, Offer::Placed { .. }));
+}

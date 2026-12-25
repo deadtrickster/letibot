@@ -69,6 +69,10 @@ pub trait Fleet: Send + Sync {
     fn counts(&self) -> Option<Counts>;
     /// Of `sessions`, the ones still open somewhere on this box.
     fn live_sessions(&self, sessions: &[String]) -> BTreeSet<String>;
+    /// Whether `session` is stopped on a card. Unknown reads as not: the move is a proposal.
+    fn on_card(&self, _session: &str) -> bool {
+        false
+    }
 }
 
 /// Read the doors from `providers.toml`. A metered door with no key is left out: it cannot answer.
@@ -214,6 +218,7 @@ pub fn snapshot(
                 taken,
                 quota_out: false,
                 fail_rate: None,
+                fail_by_need: Default::default(),
                 tps: None,
                 price: d.price,
             }

@@ -8,7 +8,9 @@ pub mod snapshot;
 pub mod time;
 pub mod wire;
 
-pub use ladder::{Candidate, DecidedBy, Decision, Placed, Request, Rule, Seat, Sticky, decide};
+pub use ladder::{
+    Candidate, DecidedBy, Decision, Placed, Request, Rule, Seat, Sticky, decide, pick,
+};
 pub use needs::{Builds, HostNeeds, Needs, Priority};
 pub use queue::{Event, Hold, HoldKind, HoldState, Offer, Queue};
 pub use snapshot::{Door, Files, HostState, Probe, Seats, Snapshot};

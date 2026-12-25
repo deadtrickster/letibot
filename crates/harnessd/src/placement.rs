@@ -286,6 +286,11 @@ impl Log {
         &self.dir
     }
 
+    /// The row key this log would give `session`.
+    pub(crate) fn key_of(&self, session: &str) -> String {
+        key(&self.salt, session)
+    }
+
     fn path_for(&self, day: &str) -> PathBuf {
         self.dir.join(format!("{day}.jsonl"))
     }

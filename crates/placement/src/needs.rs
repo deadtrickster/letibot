@@ -222,6 +222,21 @@ impl Needs {
                 .any(|a| a.eq_ignore_ascii_case(local))
     }
 
+    /// The one word a start's outcomes are learned under: the most specific need it carries.
+    pub fn need_class(&self) -> &'static str {
+        if self.builds == Builds::Rust {
+            "build"
+        } else if self.staging.is_some() {
+            "staging"
+        } else if self.vision {
+            "vision"
+        } else if self.window.is_some() {
+            "window"
+        } else {
+            "plain"
+        }
+    }
+
     pub fn jobs(&self) -> u32 {
         self.jobs.unwrap_or(DEFAULT_JOBS)
     }

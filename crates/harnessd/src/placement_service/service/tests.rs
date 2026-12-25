@@ -216,3 +216,315 @@ fn a_line_that_is_not_a_call_is_answered_not_dropped() {
     let a: Answer = serde_json::from_str(&back).unwrap();
     assert!(!a.ok && a.why.contains("not a placement call"), "{a:?}");
 }
+
+// --- the log's rows, qwen4, moves and the restart report (P5-P7) ---
+
+use std::sync::{Arc, Mutex as StdMutex};
+
+use crate::placement_service::brain::{Asked, Brain};
+use crate::placement_service::journal::MemJournal;
+
+struct FakeBrain {
+    answers: StdMutex<Vec<Result<String, Asked>>>,
+    asked: StdMutex<Vec<String>>,
+}
+
+impl Brain for Arc<FakeBrain> {
+    fn ask(&self, _: &str, user: &str) -> Result<String, Asked> {
+        self.asked.lock().unwrap().push(user.to_string());
+        let mut a = self.answers.lock().unwrap();
+        if a.is_empty() {
+            Err(Asked::Failed("no more answers".into()))
+        } else {
+            a.remove(0)
+        }
+    }
+}
+
+#[derive(Default)]
+struct Heard(StdMutex<Vec<(String, String)>>);
+
+impl Tell for Arc<Heard> {
+    fn tell(&self, to: &str, line: &str) {
+        self.0.lock().unwrap().push((to.into(), line.into()));
+    }
+}
+
+/// lab1x1 and lab1x2 with the same spare cores: a rust start is a close call between them.
+fn even_fleet() -> FakeFleet {
+    let mut f = FakeFleet::new();
+    f.probes
+        .insert("lab1x1".into(), Ok((32, "4.0 4.0 4.0".into())));
+    f.probes
+        .insert("lab1x2".into(), Ok((32, "8.0 8.0 8.0".into())));
+    f
+}
+
+struct Rig {
+    path: PathBuf,
+    svc: Service,
+    journal: Arc<MemJournal>,
+    brain: Arc<FakeBrain>,
+    heard: Arc<Heard>,
+}
+
+fn rig(tag: &str, fleet: FakeFleet, answers: Vec<Result<String, Asked>>) -> Rig {
+    let path = temp_socket(tag);
+    let journal = Arc::new(MemJournal::default());
+    let brain = Arc::new(FakeBrain {
+        answers: StdMutex::new(answers),
+        asked: StdMutex::new(Vec::new()),
+    });
+    let heard = Arc::new(Heard::default());
+    let inner = Inner::new(Box::new(fleet))
+        .with_journal(Box::new(Arc::clone(&journal)))
+        .with_brain(Some(Box::new(Arc::clone(&brain))))
+        .with_tell(Box::new(Arc::clone(&heard)))
+        .with_holds_file(path.with_extension("holds.json"));
+    let svc = Service::start_with(&path, inner, None).unwrap();
+    Rig {
+        path,
+        svc,
+        journal,
+        brain,
+        heard,
+    }
+}
+
+fn rust_start() -> Call {
+    start_call("lab2x1/cc-a", json!({"builds": "rust", "jobs": 8}))
+}
+
+#[test]
+fn qwen4_picks_the_close_call_and_the_start_row_keeps_its_line_and_the_ladders_pick() {
+    let r = rig("qwen4", even_fleet(), vec![Ok("darwin lab1x2".into())]);
+    let a = ask(&r.path, &rust_start());
+    assert_eq!(a.outcome, "placed", "{a:?}");
+    assert_eq!(a.decided_by.as_deref(), Some("qwen4"), "{a:?}");
+    assert_eq!(a.host.as_deref(), Some("lab1x2"));
+    let prompt = r.brain.asked.lock().unwrap()[0].clone();
+    assert!(prompt.contains("Needs: builds rust (8 jobs)."), "{prompt}");
+    assert!(
+        prompt.contains("| lab1x1 |") && prompt.contains("| lab1x2 |"),
+        "{prompt}"
+    );
+    assert!(
+        !prompt.contains("cc-a") && !prompt.contains("192.168"),
+        "{prompt}"
+    );
+    let hold = a.hold.unwrap();
+    assert!(
+        ask(
+            &r.path,
+            &Call::Started {
+                hold,
+                session: "s-q".into()
+            }
+        )
+        .ok
+    );
+    let rows = r.journal.rows.lock().unwrap().clone();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["kind"], "start");
+    assert_eq!(rows[0]["key"], json!(MemJournal::key_of("s-q")));
+    assert_eq!(rows[0]["decided_by"], "qwen4");
+    assert_eq!(rows[0]["brain"], "darwin lab1x2");
+    assert_eq!(
+        rows[0]["ladder"],
+        json!({"door": "darwin", "host": "lab1x1"})
+    );
+    assert_eq!(rows[0]["host"], "lab1x2");
+    drop(r.svc);
+}
+
+#[test]
+fn an_off_list_or_absent_brain_leaves_rule_nines_winner_and_says_why() {
+    let r = rig(
+        "offlist",
+        even_fleet(),
+        vec![
+            Ok("mia lab1x2".into()),
+            Err(Asked::Timeout),
+            Err(Asked::Timeout),
+        ],
+    );
+    let a = ask(&r.path, &rust_start());
+    assert_eq!(a.decided_by.as_deref(), Some("default"), "{a:?}");
+    assert_eq!(a.host.as_deref(), Some("lab1x1"));
+    ask(
+        &r.path,
+        &Call::Started {
+            hold: a.hold.unwrap(),
+            session: "s-1".into(),
+        },
+    );
+    let b = ask(
+        &r.path,
+        &start_call("lab2x1/cc-b", json!({"builds": "rust", "jobs": 8})),
+    );
+    assert_eq!(b.decided_by.as_deref(), Some("default"), "{b:?}");
+    ask(
+        &r.path,
+        &Call::Started {
+            hold: b.hold.unwrap(),
+            session: "s-2".into(),
+        },
+    );
+    let rows = r.journal.rows.lock().unwrap().clone();
+    assert_eq!(rows[0]["brain"], "qwen4_off_list: mia lab1x2");
+    assert_eq!(rows[1]["brain"], "qwen4_unavailable");
+    assert_eq!(
+        r.brain.asked.lock().unwrap().len(),
+        3,
+        "one retry on a timeout"
+    );
+}
+
+#[test]
+fn qwen4_off_for_a_class_is_not_asked_and_rearm_turns_it_back() {
+    let r = rig("gateoff", even_fleet(), vec![]);
+    let seed = |key: &str, ts: u64, fail: &str| {
+        vec![
+            json!({"kind": "start", "ts_ms": ts, "key": key, "need": "build", "door": "darwin",
+                   "host": "lab1x2", "decided_by": "qwen4",
+                   "ladder": {"door": "darwin", "host": "lab1x1"}}),
+            json!({"kind": "outcome", "ts_ms": ts + 1, "key": key, "door": "darwin",
+                   "fail": fail}),
+        ]
+    };
+    let mut rows = seed("a", 1, "wall");
+    rows.extend(seed("b", 3, "failed"));
+    *r.journal.seeded.lock().unwrap() = rows;
+    r.svc.inner.relearn();
+    let a = ask(&r.path, &rust_start());
+    assert_eq!(a.decided_by.as_deref(), Some("default"));
+    assert!(
+        r.brain.asked.lock().unwrap().is_empty(),
+        "not asked while off"
+    );
+    let heard = r.heard.0.lock().unwrap().clone();
+    assert!(
+        heard
+            .iter()
+            .any(|(to, l)| to == "operator" && l.contains("qwen4 off for `build`")),
+        "{heard:?}"
+    );
+    let s = ask(&r.path, &Call::Status);
+    assert!(s.status.unwrap()["qwen4_off"]["build"].is_string());
+    assert!(
+        ask(
+            &r.path,
+            &Call::Rearm {
+                need: "build".into()
+            }
+        )
+        .ok
+    );
+    assert_eq!(
+        ask(
+            &r.path,
+            &Call::Rearm {
+                need: "build".into()
+            }
+        )
+        .outcome,
+        "refused"
+    );
+}
+
+#[test]
+fn a_move_is_a_proposal_whose_binding_releases_the_old_seat_and_writes_a_move_row() {
+    let r = rig("move", FakeFleet::new(), vec![]);
+    let a = ask(&r.path, &start_call("lab2x1/cc-a", json!({})));
+    assert_eq!(a.door.as_deref(), Some("darwin"), "{a:?}");
+    ask(
+        &r.path,
+        &Call::Started {
+            hold: a.hold.clone().unwrap(),
+            session: "s-m".into(),
+        },
+    );
+    let same = ask(
+        &r.path,
+        &Call::Move {
+            session: "s-m".into(),
+            needs: json!({}),
+            requester: "lab2x1/cc-a".into(),
+        },
+    );
+    assert_eq!(same.outcome, "stays", "{same:?}");
+    let m = ask(
+        &r.path,
+        &Call::Move {
+            session: "s-m".into(),
+            needs: json!({"window": "500k"}),
+            requester: "lab2x1/cc-a".into(),
+        },
+    );
+    assert_eq!(m.outcome, "placed", "{m:?}");
+    assert_eq!(m.door.as_deref(), Some("deepseek41"));
+    assert!(m.line.starts_with("move s-m to deepseek41"), "{}", m.line);
+    let moved = m.hold.unwrap();
+    assert!(
+        ask(
+            &r.path,
+            &Call::Started {
+                hold: moved.clone(),
+                session: "s-m".into()
+            }
+        )
+        .ok
+    );
+    let q = r.svc.inner.lock();
+    assert_eq!(q.bound_to("s-m").unwrap().id, moved);
+    assert!(
+        q.hold(a.hold.as_deref().unwrap()).is_none(),
+        "the old seat is free"
+    );
+    drop(q);
+    let rows = r.journal.rows.lock().unwrap().clone();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1]["kind"], "move");
+    assert_eq!(rows[1]["from_door"], "darwin");
+    assert_eq!(rows[1]["door"], "deepseek41");
+}
+
+#[test]
+fn a_restarted_service_holds_the_seats_that_came_back_and_says_which_did_not() {
+    let path = temp_socket("restart");
+    let holds = path.with_extension("holds.json");
+    let fleet = FakeFleet::new();
+    let live = Arc::clone(&fleet.live);
+    let inner = Inner::new(Box::new(fleet)).with_holds_file(holds.clone());
+    let svc = Service::start_with(&path, inner, None).unwrap();
+    for (who, s) in [("lab2x1/cc-a", "s-back"), ("lab2x1/cc-b", "s-gone")] {
+        let a = ask(&path, &start_call(who, json!({})));
+        ask(
+            &path,
+            &Call::Started {
+                hold: a.hold.unwrap(),
+                session: s.into(),
+            },
+        );
+    }
+    drop(svc);
+    live.lock().unwrap().insert("s-back".into());
+    let mut fleet = FakeFleet::new();
+    fleet.live = Arc::clone(&live);
+    let heard = Arc::new(Heard::default());
+    let inner = Inner::new(Box::new(fleet))
+        .with_holds_file(holds)
+        .with_tell(Box::new(Arc::clone(&heard)));
+    let svc = Service::start_with(&path, inner, None).unwrap();
+    assert_eq!(svc.inner.lock().sessions(), vec!["s-back".to_string()]);
+    let heard = heard.0.lock().unwrap().clone();
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert_eq!(heard[0].0, "operator");
+    assert!(
+        heard[0]
+            .1
+            .contains("1 came back, 1 did not: s-gone (darwin"),
+        "{}",
+        heard[0].1
+    );
+}

@@ -95,6 +95,9 @@ pub struct Request {
     /// The operator's own start: exempt from the contention cap.
     #[serde(default)]
     pub exempt: bool,
+    /// A move of this running session: its own seat is not counted against it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moving: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,6 +130,12 @@ pub struct Placed {
     pub candidates: Vec<Candidate>,
     /// `CARGO_BUILD_JOBS` for a rust build start.
     pub cargo_jobs: Option<u32>,
+    /// Rule 9's own pick, kept when qwen4 chose another candidate, so the outcome can score it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ladder_pick: Option<Candidate>,
+    /// qwen4's raw line, or the word for why it was not asked or not heeded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brain: Option<String>,
 }
 
 impl Placed {
@@ -558,7 +567,12 @@ fn budget_drop(snap: &Snapshot, d: &Door, req: &Request) -> Option<(String, bool
     if d.quota_out {
         return Some(("is past its quota".into(), false));
     }
-    if let Some(f) = d.fail_rate
+    let learned = d
+        .fail_by_need
+        .get(req.needs.need_class())
+        .copied()
+        .or(d.fail_rate);
+    if let Some(f) = learned
         && f >= FAIL_HIGH
     {
         return Some((format!("fails {:.0}% of starts", f * 100.0), false));
@@ -714,5 +728,50 @@ fn placed(
         why: format!("{}: {host_words}{door_words}", rule.name()),
         candidates,
         cargo_jobs,
+        ladder_pick: None,
+        brain: None,
     }
+}
+
+/// Re-place `base`, a close call, on one of its own candidates. `None` when `pick` is not one of
+/// them or no longer names a door and a host in `snap`: an off-list pick never moves a start.
+pub fn pick(
+    snap: &Snapshot,
+    req: &Request,
+    base: &Placed,
+    choice: &Candidate,
+    by: DecidedBy,
+) -> Option<Placed> {
+    let same = |a: &Option<String>, b: &Option<String>| match (a, b) {
+        (Some(x), Some(y)) => x.eq_ignore_ascii_case(y),
+        (None, None) => true,
+        _ => false,
+    };
+    let listed = base
+        .candidates
+        .iter()
+        .find(|c| c.door.eq_ignore_ascii_case(&choice.door) && same(&c.host, &choice.host))?;
+    let door = snap.door(&listed.door)?;
+    let spot = match &listed.host {
+        Some(h) => Spot::Host(snap.host(h)?),
+        None if req.needs.asks_for_a_host(&snap.local) => Spot::Host(snap.host(&snap.local)?),
+        None => Spot::Here,
+    };
+    let mut p = placed(
+        snap,
+        req,
+        door,
+        spot,
+        base.rule,
+        by,
+        base.candidates.clone(),
+        cargo_jobs_for(&req.needs, spot),
+    );
+    if p.door != base.door || !same(&p.host, &base.host) {
+        p.ladder_pick = Some(Candidate {
+            door: base.door.clone(),
+            host: base.host.clone(),
+        });
+    }
+    Some(p)
 }

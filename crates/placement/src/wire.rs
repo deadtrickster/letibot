@@ -39,6 +39,17 @@ pub enum Call {
     Cancel { hold: String },
     #[serde(rename = "placement.closed")]
     Closed { session: String },
+    /// Re-place a running session on new needs. Answered like a start; the move is the
+    /// requester's to run, and binding the new hold to the session releases the old one.
+    #[serde(rename = "placement.move")]
+    Move {
+        session: String,
+        needs: Value,
+        requester: String,
+    },
+    /// Turn qwen4 back on for a need class it was turned off for.
+    #[serde(rename = "placement.rearm")]
+    Rearm { need: String },
 }
 
 /// The one answer shape. `outcome` is `placed`, `queued`, `refused`, `pinned`, `gone` or `ok`.

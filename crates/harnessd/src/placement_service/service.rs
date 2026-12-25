@@ -10,11 +10,37 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use letibot_placement::wire::{Answer, Call};
-use letibot_placement::{Event, HoldState, Needs, Offer, Queue, Request, Snapshot};
+use letibot_placement::{
+    Candidate, DecidedBy, Event, HoldState, Needs, Offer, Placed, Queue, Request, Snapshot, Sticky,
+    pick,
+};
 use letibot_room::lease::{Acquired, CoordinatorLease};
 use serde_json::{Value, json};
 
+use super::brain::{self, Brain, Gate};
+use super::journal::{self, Journal, Learned, NoJournal};
 use super::readers::{Fleet, ProbeCache, snapshot};
+use super::watch::{self, Watch};
+
+/// How often the placement log is read back for what the doors learned.
+pub const LEARN_EVERY: Duration = Duration::from_secs(30);
+
+/// Lines kept for `placement.status`.
+pub const NOTES_KEPT: usize = 50;
+
+/// Where the service's lines go: a requester's seat, or `operator`.
+pub trait Tell: Send + Sync {
+    fn tell(&self, to: &str, line: &str);
+}
+
+/// The daemon's own log, when nothing better is wired.
+pub struct LogTell;
+
+impl Tell for LogTell {
+    fn tell(&self, to: &str, line: &str) {
+        eprintln!("harnessd: placement -> {to}: {line}");
+    }
+}
 
 /// The environment variable that puts the box socket somewhere else: a test's door.
 pub const SOCKET_ENV: &str = "LETIBOT_BOX_SOCKET";
@@ -45,6 +71,16 @@ pub fn lease_path(socket: &Path) -> Option<PathBuf> {
     letibot_paths::data_dir().map(|d| d.join("placement.lock"))
 }
 
+/// Where bound holds are kept across a restart: the data directory, which a reboot keeps.
+pub fn holds_path(socket: &Path) -> Option<PathBuf> {
+    let overridden = std::env::var_os(SOCKET_ENV).is_some_and(|v| !v.is_empty())
+        || std::env::var_os(crate::room::SOCKET_ENV).is_some_and(|v| !v.is_empty());
+    if overridden {
+        return Some(socket.with_extension("holds.json"));
+    }
+    letibot_paths::data_dir().map(|d| d.join("placement-holds.json"))
+}
+
 fn now_ms() -> u64 {
     letibot_room::server::now_ms()
 }
@@ -52,26 +88,227 @@ fn now_ms() -> u64 {
 /// How often the queue is woken while starts wait: the daemon's seat beat.
 pub const PROBE_BEAT: Duration = Duration::from_secs(3);
 
-pub(crate) struct Inner {
+pub struct Inner {
     pub(crate) fleet: Box<dyn Fleet>,
     cache: ProbeCache,
     pub(crate) queue: Mutex<Queue>,
     pub(crate) wake: Condvar,
+    journal: Box<dyn Journal>,
+    brain: Option<Box<dyn Brain>>,
+    learned: Mutex<Option<(Instant, Arc<Learned>)>>,
+    pub(crate) gate: Mutex<Gate>,
+    watch: Mutex<Watch>,
+    tell: Box<dyn Tell>,
+    notes: Mutex<Vec<String>>,
+    holds_file: Option<PathBuf>,
+}
+
+/// A bound hold as kept across a restart of the service.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Kept {
+    session: String,
+    request: Request,
+    placed: Placed,
 }
 
 impl Inner {
-    pub(crate) fn new(fleet: Box<dyn Fleet>) -> Inner {
+    pub fn new(fleet: Box<dyn Fleet>) -> Inner {
         Inner {
             fleet,
             cache: ProbeCache::default(),
             queue: Mutex::new(Queue::new()),
             wake: Condvar::new(),
+            journal: Box::new(NoJournal),
+            brain: None,
+            learned: Mutex::new(None),
+            gate: Mutex::new(Gate::default()),
+            watch: Mutex::new(Watch::default()),
+            tell: Box::new(LogTell),
+            notes: Mutex::new(Vec::new()),
+            holds_file: None,
         }
     }
 
+    pub fn with_journal(mut self, j: Box<dyn Journal>) -> Inner {
+        self.journal = j;
+        self
+    }
+
+    pub fn with_brain(mut self, b: Option<Box<dyn Brain>>) -> Inner {
+        self.brain = b;
+        self
+    }
+
+    pub fn with_tell(mut self, t: Box<dyn Tell>) -> Inner {
+        self.tell = t;
+        self
+    }
+
+    /// Bound holds are kept in `file`, so a restarted service says what came back.
+    pub fn with_holds_file(mut self, file: PathBuf) -> Inner {
+        self.holds_file = Some(file);
+        self
+    }
+
     /// A fresh reading, taken outside the queue's lock: seat and host reads are network calls.
+    /// The doors carry what the placement log learned about them.
     fn read(&self, probe_hosts: bool) -> Snapshot {
-        snapshot(&*self.fleet, probe_hosts, &self.cache, Instant::now())
+        let mut snap = snapshot(&*self.fleet, probe_hosts, &self.cache, Instant::now());
+        self.learned().apply(&mut snap);
+        snap
+    }
+
+    /// The log's aggregates, read again every [`LEARN_EVERY`]; a fresh read scores qwen4.
+    pub(crate) fn learned(&self) -> Arc<Learned> {
+        let mut g = self.learned.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, l)) = g.as_ref()
+            && at.elapsed() < LEARN_EVERY
+        {
+            return Arc::clone(l);
+        }
+        let l = Arc::new(journal::learn(&self.journal.rows()));
+        *g = Some((Instant::now(), Arc::clone(&l)));
+        drop(g);
+        let said = self
+            .gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .score(&l);
+        for line in said {
+            self.say(watch::OPERATOR, &line);
+        }
+        l
+    }
+
+    /// Forget the learned aggregates, so the next read takes the log again.
+    pub(crate) fn relearn(&self) {
+        *self.learned.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    fn say(&self, to: &str, line: &str) {
+        let mut n = self.notes.lock().unwrap_or_else(|e| e.into_inner());
+        n.push(format!("{to}: {line}"));
+        let len = n.len();
+        if len > NOTES_KEPT {
+            n.drain(..len - NOTES_KEPT);
+        }
+        drop(n);
+        self.tell.tell(to, line);
+    }
+
+    /// Ask qwen4 for a close call the ladder left, and swap the hold onto its pick. Anything but a
+    /// strict pick from the list leaves rule 9's winner, with the word why on the row.
+    fn refine(&self, hold: &str, snap: &Snapshot, req: &Request, base: &Placed) -> Placed {
+        if base.decided_by != DecidedBy::Default || base.candidates.len() < 2 {
+            return base.clone();
+        }
+        let mut p = base.clone();
+        let need = req.needs.need_class();
+        let off = self
+            .gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_off(need);
+        p.brain = Some(match &self.brain {
+            None => "qwen4_absent".into(),
+            Some(_) if off => "qwen4_off".into(),
+            Some(b) => {
+                let user = brain::prompt(snap, req, base, &self.learned());
+                match brain::ask(&**b, &user) {
+                    Err(word) => word,
+                    Ok(raw) => {
+                        let raw = raw.trim().chars().take(64).collect::<String>();
+                        match brain::parse(&raw, &base.candidates, &snap.local)
+                            .ok()
+                            .and_then(|c: Candidate| pick(snap, req, base, &c, DecidedBy::Qwen4))
+                        {
+                            Some(mut np) => {
+                                np.brain = Some(raw);
+                                p = np;
+                                p.brain.clone().unwrap_or_default()
+                            }
+                            None if raw == "NONE" => "qwen4_none".into(),
+                            None => format!("qwen4_off_list: {raw}"),
+                        }
+                    }
+                }
+            }
+        });
+        self.lock().repick(hold, p.clone());
+        p
+    }
+
+    /// Keep the bound holds on disk; a write failure only costs the restart report.
+    fn keep(&self) {
+        let Some(file) = &self.holds_file else { return };
+        let kept: Vec<Kept> = self
+            .lock()
+            .holds()
+            .filter_map(|h| match &h.state {
+                HoldState::Placed {
+                    placed,
+                    session: Some(s),
+                } => Some(Kept {
+                    session: s.clone(),
+                    request: h.request.clone(),
+                    placed: (**placed).clone(),
+                }),
+                _ => None,
+            })
+            .collect();
+        if let Ok(text) = serde_json::to_string(&kept) {
+            let tmp = file.with_extension("tmp");
+            if std::fs::write(&tmp, text).is_ok() {
+                let _ = std::fs::rename(&tmp, file);
+            }
+        }
+    }
+
+    /// After a restart: hold the seats of the sessions that came back, and say which did not.
+    pub(crate) fn restore(&self) {
+        let Some(file) = &self.holds_file else { return };
+        let Ok(text) = std::fs::read_to_string(file) else {
+            return;
+        };
+        let kept: Vec<Kept> = serde_json::from_str(&text).unwrap_or_default();
+        if kept.is_empty() {
+            return;
+        }
+        let sessions: Vec<String> = kept.iter().map(|k| k.session.clone()).collect();
+        let live = self.fleet.live_sessions(&sessions);
+        let (mut back, mut gone) = (Vec::new(), Vec::new());
+        {
+            let mut q = self.lock();
+            for k in kept {
+                if live.contains(&k.session) {
+                    q.adopt(k.request, k.placed, &k.session, now_ms());
+                    back.push(k.session);
+                } else {
+                    gone.push(format!(
+                        "{} ({}, {})",
+                        k.session,
+                        k.placed.door,
+                        k.placed.host.as_deref().unwrap_or("this box")
+                    ));
+                }
+            }
+        }
+        self.keep();
+        let line = if gone.is_empty() {
+            format!(
+                "placement restarted: all {} placed sessions came back",
+                back.len()
+            )
+        } else {
+            format!(
+                "placement restarted: {} came back, {} did not: {}. Resume them from committed \
+                 state (leticode_start with `needs`, or `letibot --session`)",
+                back.len(),
+                gone.len(),
+                gone.join(", ")
+            )
+        };
+        self.say(watch::OPERATOR, &line);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Queue> {
@@ -104,11 +341,24 @@ impl Inner {
                 };
                 self.start(req)
             }
-            Call::Started { hold, session } => {
-                if self.lock().bind(&hold, &session) {
-                    ok("ok")
+            Call::Started { hold, session } => self.started(&hold, &session),
+            Call::Move {
+                session,
+                needs,
+                requester,
+            } => self.move_session(&session, &needs, requester),
+            Call::Rearm { need } => {
+                if self
+                    .gate
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .rearm(&need)
+                {
+                    let line = format!("qwen4 re-armed for `{need}` starts");
+                    self.say(watch::OPERATOR, &line);
+                    Answer { line, ..ok("ok") }
                 } else {
-                    gone(&hold, self.lock().ended(&hold))
+                    Answer::refused(format!("qwen4 is not off for `{need}` starts"))
                 }
             }
             Call::Cancel { hold } => {
@@ -118,17 +368,25 @@ impl Inner {
             }
             Call::Closed { session } => {
                 self.lock().closed(&session);
+                self.keep();
                 self.tick(now_ms());
                 ok("ok")
             }
             Call::Wait { hold, timeout_ms } => self.wait(&hold, Duration::from_millis(timeout_ms)),
             Call::Status => {
                 let snap = self.read(false);
-                let q = self.lock();
+                let mut status = {
+                    let q = self.lock();
+                    status_json(&q.fold(snap), &q)
+                };
+                status["notes"] = json!(*self.notes.lock().unwrap_or_else(|e| e.into_inner()));
+                status["qwen4_off"] =
+                    json!(self.gate.lock().unwrap_or_else(|e| e.into_inner()).off);
+                status["brain"] = json!(self.brain.is_some());
                 Answer {
                     ok: true,
                     outcome: "ok".into(),
-                    status: Some(status_json(&q.fold(snap), &q)),
+                    status: Some(status),
                     ..Answer::default()
                 }
             }
@@ -140,12 +398,16 @@ impl Inner {
         if let Err(why) = req.needs.validate(&snap) {
             return Answer::refused(why);
         }
+        let q_req = req.clone();
         let (offer, events) = self.lock().offer(&snap, req, now_ms());
         if !events.is_empty() {
             self.wake.notify_all();
         }
         match offer {
-            Offer::Placed { hold, placed } => placed_answer(&placed, hold),
+            Offer::Placed { hold, placed } => {
+                let placed = self.refine(&hold, &snap, &q_req, &placed);
+                placed_answer(&placed, hold)
+            }
             Offer::Queued {
                 hold,
                 position,
@@ -197,6 +459,107 @@ impl Inner {
         }
     }
 
+    /// Bind a placed hold to its session, and write the log's `start` row, or its `move` row when
+    /// the session was placed before.
+    fn started(&self, hold: &str, session: &str) -> Answer {
+        let (before, now_held) = {
+            let mut q = self.lock();
+            let before =
+                q.bound_to(session)
+                    .filter(|h| h.id != hold)
+                    .and_then(|h| match &h.state {
+                        HoldState::Placed { placed, .. } => Some((**placed).clone()),
+                        _ => None,
+                    });
+            if !q.bind(hold, session) {
+                return gone(hold, q.ended(hold));
+            }
+            let now_held = q.hold(hold).and_then(|h| match &h.state {
+                HoldState::Placed { placed, .. } => {
+                    Some(((**placed).clone(), h.request.clone(), h.since_ms))
+                }
+                _ => None,
+            });
+            (before, now_held)
+        };
+        if let Some((placed, req, since)) = now_held {
+            let local = self.fleet.local();
+            let waited = now_ms().saturating_sub(since);
+            match before {
+                Some(from) => self.journal.write(
+                    "move",
+                    session,
+                    journal::move_fields(&from, &placed, &req, &local, waited),
+                ),
+                None => self.journal.write(
+                    "start",
+                    session,
+                    journal::start_fields(&placed, &req, &local, waited),
+                ),
+            }
+            self.relearn();
+        }
+        self.keep();
+        ok("ok")
+    }
+
+    /// `placement.move`: the ladder again for a running session, its current place sticky. The
+    /// answer is a proposal with a hold; the requester runs the move and binds the hold.
+    fn move_session(&self, session: &str, needs: &Value, requester: String) -> Answer {
+        let needs = match Needs::parse(needs) {
+            Ok(n) => n,
+            Err(why) => return Answer::refused(why),
+        };
+        if self.fleet.on_card(session) {
+            return Answer::refused(format!(
+                "{session} is stopped on a card, and a person is the only thing that clears it: \
+                 answer the card, then move"
+            ));
+        }
+        let current = self.lock().bound_to(session).and_then(|h| match &h.state {
+            HoldState::Placed { placed, .. } => Some(Sticky {
+                door: placed.door.clone(),
+                host: placed.host.clone(),
+            }),
+            _ => None,
+        });
+        let req = Request {
+            needs,
+            requester,
+            sticky: current.clone(),
+            moving: Some(session.to_string()),
+            ..Request::default()
+        };
+        let a = self.start(req);
+        if a.outcome != "placed" {
+            return a;
+        }
+        if let Some(cur) = &current
+            && a.door.as_deref() == Some(cur.door.as_str())
+            && a.host == cur.host
+        {
+            if let Some(h) = &a.hold {
+                self.lock().cancel(h);
+            }
+            return Answer {
+                ok: true,
+                outcome: "stays".into(),
+                door: a.door,
+                host: a.host,
+                line: format!("{session} stays: {} still fits these needs", cur.door),
+                ..Answer::default()
+            };
+        }
+        Answer {
+            line: format!(
+                "move {session} to {}: run `/models` (or `--migrate` for another host), then \
+                 `placement.started` with this hold",
+                a.line
+            ),
+            ..a
+        }
+    }
+
     /// The beat, and every event that may free a seat: lapse what nobody holds, release the holds
     /// of closed sessions, then try the queued starts.
     pub(crate) fn tick(&self, now: u64) -> Vec<Event> {
@@ -213,17 +576,61 @@ impl Inner {
         } else {
             self.fleet.live_sessions(&sessions)
         };
-        let mut events = {
+        let (mut events, closed) = {
             let mut q = self.lock();
-            q.close_sessions(&live);
-            q.sweep(now)
+            let closed = q.close_sessions(&live);
+            (q.sweep(now), closed)
         };
-        if self.lock().queued() > 0 {
-            let snap = self.read(probe);
-            events.extend(self.lock().wake(&snap, now));
+        if closed > 0 {
+            self.keep();
+        }
+        let (queued, bound_on_host) = {
+            let q = self.lock();
+            let on_host = q.holds().any(|h| {
+                matches!(&h.state, HoldState::Placed { placed, session: Some(_) } if placed.host.is_some())
+            });
+            (q.queued(), on_host)
+        };
+        let watching = !self.lock().sessions().is_empty();
+        if queued > 0 || watching {
+            let snap = self.read(probe || bound_on_host);
+            if queued > 0 {
+                let granted = self.lock().wake(&snap, now);
+                for e in &granted {
+                    if let Event::Granted { hold, .. } = e {
+                        let held = self.lock().hold(hold).and_then(|h| match &h.state {
+                            HoldState::Placed { placed, .. } => {
+                                Some(((**placed).clone(), h.request.clone()))
+                            }
+                            _ => None,
+                        });
+                        if let Some((p, req)) = held {
+                            self.refine(hold, &snap, &req, &p);
+                        }
+                    }
+                }
+                events.extend(granted);
+            }
+            let learned = self.learned();
+            let told = {
+                let q = self.lock();
+                let folded = q.fold(snap);
+                self.watch.lock().unwrap_or_else(|e| e.into_inner()).beat(
+                    &folded,
+                    &q,
+                    &learned,
+                    &|s| self.journal.key(s),
+                )
+            };
+            events.extend(told);
         }
         for e in &events {
-            eprintln!("harnessd: placement {}", event_line(e));
+            match e {
+                Event::Told {
+                    requester, line, ..
+                } => self.say(requester, line),
+                e => eprintln!("harnessd: placement {}", event_line(e)),
+            }
         }
         self.wake.notify_all();
         events
@@ -248,6 +655,11 @@ fn event_line(e: &Event) -> String {
             requester,
             why,
         } => format!("{hold} of {requester} lapsed: {why}"),
+        Event::Told {
+            hold,
+            requester,
+            line,
+        } => format!("{hold} told {requester}: {line}"),
     }
 }
 
@@ -377,6 +789,15 @@ impl Service {
         fleet: Box<dyn Fleet>,
         lease: Option<PathBuf>,
     ) -> Result<Service, String> {
+        Service::start_with(path, Inner::new(fleet), lease)
+    }
+
+    /// As [`Service::start`], with the journal, brain and teller already set on `inner`.
+    pub fn start_with(
+        path: &Path,
+        inner: Inner,
+        lease: Option<PathBuf>,
+    ) -> Result<Service, String> {
         let lease = match lease {
             Some(p) => {
                 let l = CoordinatorLease::new(p);
@@ -409,7 +830,8 @@ impl Service {
         listener
             .set_nonblocking(true)
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        let inner = Arc::new(Inner::new(fleet));
+        let inner = Arc::new(inner);
+        inner.restore();
         let stop = Arc::new(AtomicBool::new(false));
         spawn_accept(listener, Arc::clone(&inner), Arc::clone(&stop));
         spawn_beat(Arc::clone(&inner), lease.clone(), Arc::clone(&stop));
@@ -422,14 +844,31 @@ impl Service {
     }
 
     /// The box's own service, on its socket with the fleet lease and the live sources.
-    pub fn start_for_box() -> Result<Service, String> {
+    pub fn start_for_box(tell: Box<dyn Tell>) -> Result<Service, String> {
         let path = socket_path();
         let lease = lease_path(&path);
-        Service::start(
-            &path,
-            Box::new(super::readers::LiveFleet::of_this_box()),
-            lease,
-        )
+        let fleet = super::readers::LiveFleet::of_this_box();
+        let brain = brain::of_this_box(&fleet.declared());
+        if brain.is_none() {
+            eprintln!(
+                "harnessd: placement: no `{}` door (or {} = off), so close calls take rule 9's \
+                 winner",
+                brain::DOOR,
+                brain::BRAIN_ENV
+            );
+        }
+        let journal: Box<dyn Journal> = match journal::LogJournal::of_this_box() {
+            Some(j) => Box::new(j),
+            None => Box::new(NoJournal),
+        };
+        let mut inner = Inner::new(Box::new(fleet))
+            .with_journal(journal)
+            .with_brain(brain.map(|b| Box::new(b) as Box<dyn Brain>))
+            .with_tell(tell);
+        if let Some(f) = holds_path(&path) {
+            inner = inner.with_holds_file(f);
+        }
+        Service::start_with(&path, inner, lease)
     }
 
     pub fn path(&self) -> &Path {
