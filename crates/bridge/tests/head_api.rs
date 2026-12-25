@@ -300,6 +300,26 @@ fn streamed_reasoning(chunks: &[Value]) -> String {
         .collect()
 }
 
+/// The data of every `event: row` event in a completion stream, in order - the record rows the
+/// chunks do not draw.
+fn sse_rows(body: &str) -> Vec<Value> {
+    let mut rows = Vec::new();
+    let mut kind: Option<&str> = None;
+    for line in body.lines() {
+        if let Some(name) = line.strip_prefix("event: ") {
+            kind = Some(name.trim());
+        } else if let Some(data) = line.strip_prefix("data: ") {
+            if kind == Some("row") {
+                rows.push(serde_json::from_str(data).unwrap_or_else(|e| panic!("{e}: {data}")));
+            }
+            kind = None;
+        } else if line.trim().is_empty() {
+            kind = None;
+        }
+    }
+    rows
+}
+
 /// The JSON body of the first fenced `letibot-<tag>` block in a message.
 fn fence_json(body: &str, tag: &str) -> Option<Value> {
     let open = format!("```letibot-{tag}");
@@ -6484,6 +6504,209 @@ fn a_provider_trouble_rides_the_completion_and_never_ends_it() {
     wait_until("the retry line to come down", || {
         standing(addr, &model).is_none()
     });
+}
+
+/// One room line as the daemon's reader writes it: the wire type every notice reader parses.
+fn room_line(seq: u64, room: &str, author: &str, text: &str) -> String {
+    serde_json::from_value::<letibot_room::Message>(json!({
+        "seq": seq, "ts": 10, "room": room, "author": author, "kind": "session",
+        "text": text,
+    }))
+    .expect("a room message")
+    .delivered(false, 4000)
+}
+
+/// The record's other rows ride the completion stream as a `row` event, in the shape
+/// `GET …/history` spells them: a room message said while the turn ran arrives there with `of`
+/// and its `messages`, not only on a reload, and what history replays is the same item.
+#[test]
+fn a_notice_injected_while_a_client_follows_rides_the_stream_as_a_row() {
+    let _env = lock_env();
+    let gate = Gate::new();
+    let world = World::start(
+        "noticerow",
+        vec![
+            Script::HoldAfterFirst {
+                first: "before-the-notice".into(),
+                rest: vec![
+                    json!({"choices":[{"delta":{"tool_calls":[{
+                        "index": 0,
+                        "id": "call_read_1",
+                        "function": { "name": "read", "arguments": "{\"path\":\"notes.txt\"}" },
+                    }]}}]}),
+                    json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}),
+                    json!({"choices":[],"usage":{"prompt_tokens":50,"completion_tokens":9}}),
+                ],
+                gate: gate.clone(),
+            },
+            Script::Text("after-the-notice".into()),
+        ],
+    );
+    std::fs::write(world.worktree.join("notes.txt"), "the first line\n").expect("the file");
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let body = json!({
+        "model": model,
+        "stream": true,
+        "messages": [{ "role": "user", "content": "read the notes" }],
+    })
+    .to_string();
+    let mut stream = request(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&body));
+    let head = read_until(&mut stream, "before-the-notice");
+    assert!(head.contains("before-the-notice"), "{head}");
+
+    // The room's line arrives while the turn runs: the daemon appends it at the next step
+    // boundary as an agent's `user` row, which history replays as a `notice`.
+    let said = room_line(7, "host", "cc@rano", "gate is green");
+    letibot_harnessd::room::wake::push_chat(
+        &world.session,
+        7,
+        letibot_room::chat::Reach::Addressed,
+        said.clone(),
+    );
+    gate.release();
+    let mut rest = Vec::new();
+    stream
+        .read_to_end(&mut rest)
+        .expect("the rest of the stream");
+    let all = format!("{head}{}", String::from_utf8_lossy(&rest));
+    let (_, streamed) = all
+        .split_once("\r\n\r\n")
+        .expect("the headers, then the stream");
+
+    let rows = sse_rows(streamed);
+    assert_eq!(
+        rows.len(),
+        1,
+        "the prompt this stream sent is not echoed: {rows:#?}"
+    );
+    let row = &rows[0];
+    assert_eq!(row["role"], "notice", "{row}");
+    assert_eq!(row["of"], "room", "{row}");
+    assert_eq!(
+        row["messages"],
+        json!([{"room": "host", "from": "cc@rano", "seq": 7, "text": "gate is green"}]),
+        "{row}"
+    );
+    assert_eq!(row["text"], said, "{row}");
+    assert!(row["seq"].is_u64(), "{row}");
+    assert!(row["ts"].as_u64().is_some_and(|t| t > 0), "{row}");
+    assert!(
+        row["turn_id"]
+            .as_str()
+            .is_some_and(|t| t.starts_with(&format!("{}#t0#", world.session))),
+        "{row}"
+    );
+    assert!(
+        streamed_content(&sse_chunks(streamed)).contains("after-the-notice"),
+        "the turn's answer still streams beside the row: {streamed}"
+    );
+
+    // The row the chat saw live is the row history replays, key for key.
+    let page = wait_history(addr, &model, "after-the-notice");
+    let replayed = page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|i| i["role"] == "notice")
+        .expect("the notice in history");
+    assert_eq!(replayed, row, "the live row and the history row differ");
+}
+
+/// A prompt another head sent into the running turn is a row the model was sent, so it rides the
+/// stream as `role: "user"` - the same item history replays. The prompt this completion sent is
+/// the chat's own message and is not echoed.
+#[test]
+fn a_prompt_another_head_sends_rides_the_stream_as_a_user_row() {
+    let _env = lock_env();
+    let gate = Gate::new();
+    let world = World::start(
+        "userrow",
+        vec![
+            Script::HoldAfterFirst {
+                first: "before-the-steer".into(),
+                rest: vec![
+                    json!({"choices":[{"delta":{"tool_calls":[{
+                        "index": 0,
+                        "id": "call_read_1",
+                        "function": { "name": "read", "arguments": "{\"path\":\"notes.txt\"}" },
+                    }]}}]}),
+                    json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}),
+                    json!({"choices":[],"usage":{"prompt_tokens":50,"completion_tokens":9}}),
+                ],
+                gate: gate.clone(),
+            },
+            Script::Text("after-the-steer".into()),
+        ],
+    );
+    std::fs::write(world.worktree.join("notes.txt"), "the first line\n").expect("the file");
+    expose(&world);
+    let addr = start_server(&world);
+    let model = model_id(&world);
+    let body = json!({
+        "model": model,
+        "stream": true,
+        "messages": [{ "role": "user", "content": "open the turn" }],
+    })
+    .to_string();
+    let mut stream = request(addr, "POST", PATH_CHAT, Some(TOKEN_A), Some(&body));
+    let head = read_until(&mut stream, "before-the-steer");
+    assert!(head.contains("before-the-steer"), "{head}");
+
+    // Another head types into the running turn, as the TUI does: one steering prompt.
+    let (mut tui, _hello, _reader) = letibot_sessionlog::client::HeadClient::attach(
+        &world.socket,
+        &world.session,
+        0,
+        "tui",
+        "tui-user-row",
+        Caps::default(),
+    )
+    .expect("tui attach");
+    tui.prompt_delivered(
+        0,
+        "typed in the terminal",
+        Vec::new(),
+        None,
+        None,
+        letibot_sessionlog::protocol::PromptDelivery::Steer,
+    )
+    .expect("steer");
+    let hub = world.registry.get(&world.session).expect("the hub");
+    wait_until("the steer reaches the hub", || {
+        !hub.queued_prompts().is_empty()
+    });
+    gate.release();
+    let mut rest = Vec::new();
+    stream
+        .read_to_end(&mut rest)
+        .expect("the rest of the stream");
+    let all = format!("{head}{}", String::from_utf8_lossy(&rest));
+    let (_, streamed) = all
+        .split_once("\r\n\r\n")
+        .expect("the headers, then the stream");
+
+    let rows = sse_rows(streamed);
+    assert_eq!(
+        rows.len(),
+        1,
+        "the chat's own prompt is not echoed: {rows:#?}"
+    );
+    let row = &rows[0];
+    assert_eq!(row["role"], "user", "{row}");
+    assert_eq!(row["text"], "typed in the terminal", "{row}");
+    assert!(row.get("of").is_none(), "a user row is not a notice: {row}");
+    assert!(
+        row["turn_id"]
+            .as_str()
+            .is_some_and(|t| t.starts_with(&format!("{}#t0#", world.session))),
+        "{row}"
+    );
+    assert!(
+        streamed_content(&sse_chunks(streamed)).contains("after-the-steer"),
+        "the turn's answer still streams beside the row: {streamed}"
+    );
 }
 
 /// A limit park is the notice a chip shows until its lift takes it down. The sentences are the

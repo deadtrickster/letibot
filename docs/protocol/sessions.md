@@ -59,7 +59,7 @@ IS. The golden column names the pinned bytes under
 | `GET /v1/folders` | distinct workspace roots, newest first, at most 20 | `folders.json` |
 | `GET /v1/sessions/{model}/status` | the six facts a chip bar draws: `{"state","llm","mode","ctx":{"resident","window","cached_pct"},"turn_id","notice"}`; `stopped` with zeroed `ctx` for a session no daemon answers with | `status-200.json`, `status-stopped.json` (`head_api.rs:3051`) |
 | `GET /v1/sessions/{model}/modes` | the three points narrowest first with what each lets through unasked, plus `current` | `modes-200.json` (`:3052`) |
-| `GET /v1/sessions/{model}/history[?limit=&before=]` | `{"items":[{seq,role,text,ts,turn_id}],"before":<cursor|null>,"total":<rows>}`; a `notice` item adds `of` and, when it carries room messages, `messages:[{room,from,seq,text}]` (`docs/remote-control.md`) | `history-page.json`, `history-turn.json` (`:3055`, `history_page` `:4872`) |
+| `GET /v1/sessions/{model}/history[?limit=&before=]` | `{"items":[{seq,role,text,ts,turn_id}],"before":<cursor|null>,"total":<rows>}`; a `notice` item adds `of` and, when it carries room messages, `messages:[{room,from,seq,text}]`; the completion stream's `event: row` carries the same item shape live (`docs/remote-control.md`) | `history-page.json`, `history-turn.json` (`:3055`, `history_page` `:4872`) |
 | `GET /v1/sessions/{model}/queue` | `{"queued":[{"id","text_preview","ts"}]}`, in order | `queue-list-200.json` (`:3056`) |
 | `GET /v1/sessions/{model}/models` | the picker: `{current, models:[{id,label,window,hosting,current}]}`, exactly one `current: true`; `hosting` is `self` or `cloud` | `head_api.rs:3057`, `docs/remote-control.md:601-639` |
 | `GET /v1/sessions/{model}/children` | `{"children":[{id,title,state,model,started_ms,last_message_preview}]}`, `state` in `running`, `done`, `stopped mid-turn`, `idle`, `stopped` | `children-200.json` (`head_api.rs:3079`) |
@@ -105,6 +105,11 @@ IS, and it is the rule that keeps one record.
   a word outside the two is `400 unknown_delivery` and sends nothing (`docs/remote-control.md:233-247`).
   A follow completion, which sends no prompt, refuses it: `400 delivery_needs_prompt`
   (`head_api.rs:5981`).
+* The completion stream carries the record's `notice` and `user` rows the text does not draw as
+  additive `event: row` events, each `data` one item of the history shape above (`{seq,role,text,ts,
+  turn_id}`, a notice adding `of` and `messages`). A live row and the history row of the same
+  transcript row are the same item; the prompt the completion itself sent is not echoed, and no
+  fence version or `PROTOCOL_VERSION` moves (`docs/remote-control.md`, Rows beside the chunks).
 
 The completion itself, its chunks and its fences are `streams-and-fences.md`.
 

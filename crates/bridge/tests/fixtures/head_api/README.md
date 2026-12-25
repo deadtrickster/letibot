@@ -30,6 +30,11 @@ Rules the set pins:
 - `POST /v1/cards/answer` says `"follow": true` only for an own card whose turn is still running;
   a follow-on completion (`letibot.follow`) streams that turn from now on and ends at its next own
   card.
+- The completion stream carries the record's `notice` and `user` rows as additive `event: row` SSE
+  events beside the `data:` chunks, each `data` one item of the history shape (`{seq,role,text,ts,
+  turn_id}`, a notice adding `of` and `messages`). The prompt the completion itself sent is not
+  echoed; a prompt another head sends and a notice injected mid-turn are (`docs/remote-control.md`,
+  Rows beside the chunks).
 - An own permission card lists its `allow_always` rung as a normal choice with `"kind": "allow_always"`
   and `"rule"` (the glob its label backticks), and carries no `allow_always_hidden`. A board card
   keeps `allow_always_hidden: true` and never offers the rung.
@@ -376,7 +381,8 @@ Rules the set pins:
 ## Formats
 
 - `.sse`: the HTTP body of a streaming completion, exactly as sent (no headers): `data: {…}\n\n`
-  lines, `data: [DONE]` last. Keepalive comments (`: keepalive`) are dropped - they come on a timer.
+  lines, `data: [DONE]` last, plus an `event: row` line before the `data:` line of a row event.
+  Keepalive comments (`: keepalive`) are dropped - they come on a timer.
 - every other `.json`: line 1 is `HTTP/1.1 <status>`, then the body as sent.
 - `notify-*.json`: the POST body pretty-printed. The `Authorization: Bearer <notify secret>` header
   travels with every push and is not part of the files.

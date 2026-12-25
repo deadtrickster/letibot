@@ -1082,6 +1082,9 @@ struct Live {
     baseline: u64,
     /// What the daemon last said the session is waiting on, for the deadline notice (R719).
     activity: Activity,
+    /// The turn a row this stream announces belongs to, as history names it: seeded from the
+    /// snapshot's last operator prompt, so a follow-on's first row names the turn it joined.
+    turn: Option<String>,
     detached: bool,
 }
 
@@ -1269,6 +1272,7 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
         ));
     };
     let baseline = snapshot.as_ref().map(|s| s.seq).unwrap_or(0);
+    let turn = snapshot.as_ref().and_then(|s| snapshot_turn(s));
     let (open, secrets, turn_in_flight, running, activity) = match &snapshot {
         Some(s) => (
             s.open_decisions.clone(),
@@ -1299,8 +1303,29 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
         head_id,
         baseline,
         activity,
+        turn,
         detached: false,
     })
+}
+
+/// The turn a follow-on's rows belong to, from the attach snapshot: the last operator prompt it
+/// holds, named the way `history_items_of` names a turn from the same row.
+fn snapshot_turn(snapshot: &Snapshot) -> Option<String> {
+    snapshot.items.iter().rev().find_map(|i| match &i.item {
+        Some(TranscriptItem::User {
+            speaker: Speaker::Operator,
+            ..
+        }) => turn_of(&i.item_id),
+        _ => None,
+    })
+}
+
+/// The turn a row belongs to, as a history item names it: `<transcript>#<prompt row seq>`. Both
+/// the transcript and the ordinal sit in a row's `item_id`, `<transcript>.<seq>`.
+fn turn_of(item_id: &str) -> Option<String> {
+    let (transcript, seq) = item_id.rsplit_once('.')?;
+    seq.parse::<u64>().ok()?;
+    Some(format!("{transcript}#{seq}"))
 }
 
 /// Whether a turn is still in flight: a round generating, or a prompt that has not ended with
@@ -2976,6 +3001,24 @@ impl<'a> Emitter<'a> {
         }
         self.reasoning.push_str(text);
         self.chunk(json!({ "reasoning_content": text }), None)
+    }
+
+    /// One conversation row as its own SSE event, in the shape `GET …/history` spells it. A new
+    /// event kind beside the chunks: a client that knows no `row` ignores it, so nothing moves.
+    fn row(&mut self, row: &Value) -> bool {
+        if !self.streaming || self.gone {
+            return !self.gone;
+        }
+        if !self.open() {
+            return false;
+        }
+        let ok = write!(self.stream, "event: row\ndata: {row}\n\n")
+            .and_then(|_| self.stream.flush())
+            .is_ok();
+        if !ok {
+            self.gone = true;
+        }
+        ok
     }
 
     /// The one line an interrupted turn ends on, alone in its paragraph: the last content delta.
@@ -6165,6 +6208,24 @@ pub(crate) fn history_items_of(
         items.push(entry);
     }
     items
+}
+
+/// One live transcript row as the history item the stream's `row` event carries: the same keys
+/// `history_items_of` builds, with the same text, `of` and `messages`. Only `user` and `notice`
+/// rows ride here - assistant text, tools and cards are the stream's own content.
+fn live_row(item_id: &str, item: &TranscriptItem, ts: u64, turn: Option<&str>) -> Option<Value> {
+    let seq = item_id.rsplit_once('.')?.1.parse::<u64>().ok()?;
+    let row = serde_json::to_value(item).ok()?;
+    let role = history_role(letibot_tokencore::store::item_kind(item), &row)?;
+    if !matches!(role, "user" | "notice") {
+        return None;
+    }
+    let text = row_text(&row);
+    let mut entry = json!({"seq": seq, "role": role, "text": text, "ts": ts, "turn_id": turn});
+    if role == "notice" {
+        notice_facts(&mut entry, &text, Some(item));
+    }
+    Some(entry)
 }
 
 /// What a notice item is, as keys beside its `text`: `of` always, and `messages` when the row
@@ -9494,6 +9555,11 @@ fn follow_turn(
     // output's size and spill locator from the finish event.
     let mut tool_facts: HashMap<String, ToolFacts> = HashMap::new();
     let mut emitted: HashSet<String> = HashSet::new();
+    // Row ids already sent on the stream: a large row is announced empty and then bodied, so the
+    // pair must not draw twice.
+    let mut rows: HashSet<String> = HashSet::new();
+    // The history-style turn id each row carries, advanced by an operator prompt row.
+    let mut turn = live.turn.clone();
     // Every file this turn changed, so the stream can close with the summary the card draws.
     let mut files = diffs::TurnFiles::default();
     let mut round_text = 0usize;
@@ -9585,12 +9651,16 @@ fn follow_turn(
                     server.mark_delivered(session_id, &card.req_id);
                     return FollowEnd::Card;
                 }
-                let row: Option<&TranscriptItem> = match &event {
+                let (row_id, row): (Option<&str>, Option<&TranscriptItem>) = match &event {
                     SessionEvent::TranscriptAppended {
-                        item: Some(item), ..
-                    } => Some(item.as_ref()),
-                    SessionEvent::TranscriptContent { item, .. } => Some(item.as_ref()),
-                    _ => None,
+                        item_id,
+                        item: Some(item),
+                        ..
+                    } => (Some(item_id.as_str()), Some(item.as_ref())),
+                    SessionEvent::TranscriptContent { item_id, item } => {
+                        (Some(item_id.as_str()), Some(item.as_ref()))
+                    }
+                    _ => (None, None),
                 };
                 if !taken {
                     // R719: the row is matched by the words this stream sent, whatever speaker the
@@ -9600,6 +9670,9 @@ fn follow_turn(
                         && prompt_row_matches(row, want)
                     {
                         taken = true;
+                        // The prompt this completion sent is the chat's own message: it opens the
+                        // turn, and is not sent back as a row.
+                        turn = row_id.and_then(turn_of).or(turn);
                     }
                     continue;
                 }
@@ -9735,6 +9808,24 @@ fn follow_turn(
                                     }
                                 }
                                 _ => {}
+                            }
+                        }
+                        // The record's other rows ride the stream as their own event: a notice the
+                        // turn was handed (a room message, a monitor note) or a prompt another head
+                        // sent. `turn` moves with an operator row first, as history names it.
+                        if let (Some(id), Some(row)) = (row_id, row)
+                            && rows.insert(id.to_string())
+                        {
+                            let role = serde_json::to_value(row).ok().and_then(|r| {
+                                history_role(letibot_tokencore::store::item_kind(row), &r)
+                            });
+                            if role == Some("user") {
+                                turn = turn_of(id).or(turn);
+                            }
+                            if let Some(entry) = live_row(id, row, ts, turn.as_deref())
+                                && !emitter.row(&entry)
+                            {
+                                return FollowEnd::ClientGone;
                             }
                         }
                     }

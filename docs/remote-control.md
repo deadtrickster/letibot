@@ -187,6 +187,10 @@ Each chunk has one of:
 - `delta.reasoning_content` - the model's reasoning;
 - a final `delta: {}` with `finish_reason: "stop"`, then `data: [DONE]`.
 
+Beside the chunks, the record's other rows ride the stream as `event: row` SSE events in the item
+shape `GET …/history` returns (see **Rows beside the chunks** below). A client that knows no `row`
+event ignores it.
+
 #### The files a turn changed
 
 A tool call that changed a file carries the change on its `letibot-tool` fence, so a client draws a
@@ -386,6 +390,33 @@ one empty `delta.content` and `stop`. A follow-on with `stream` false is `400` w
 `follow_needs_stream`. `POST /v1/cards/answer` answers `{"answered": true, "follow": true}` when
 the answered card was this session's own and its turn is still running, telling the client to open
 a follow-on completion; `follow` is `false` otherwise.
+
+#### Rows beside the chunks
+
+The stream's text draws the assistant's words, the tool fences and the cards. The record's other
+rows - what the daemon handed the turn and what another head said into it - ride the same stream
+as their own SSE event, so a chat shows them live instead of only after a reload:
+
+```text
+event: row
+data: {"seq":12,"role":"notice","text":"#41 [host] from cc@rano (session) to all, passing by\n> gate is green","ts":1700000000000,"turn_id":"s-…#t0#3","of":"room","messages":[{"room":"host","from":"cc@rano","seq":41,"text":"gate is green"}]}
+
+```
+
+`row` is an additive event kind beside the default `message` chunks: a client that knows none
+ignores it, and no fence version or protocol number moves. Its `data` is one item exactly as
+`GET /v1/sessions/{model}/history` spells it - `seq`, `role`, `text`, `ts`, `turn_id`, plus a
+notice's `of` and `messages` - so a live row and the history row of the same transcript row are the
+same item. `role` is `user` or `notice`:
+
+- `notice` - a room message, a `[monitor]` note, a `[meanwhile]` digest, another session's words:
+  every row history replays with `of` and, when it carries room messages, `messages`;
+- `user` - a prompt another head sent into the running turn (a steering line from a terminal head,
+  say), the row the model was sent, with no `of`.
+
+The prompt this completion itself sent is the chat's own message and is not repeated as a row; a
+follow-on completion sends none, so every `user` row it carries is another head's. Assistant text,
+reasoning, tool rows and cards stay the stream's own content and are never repeated as rows.
 
 ### `POST /v1/sessions/{model}/interrupt`
 
@@ -734,6 +765,8 @@ oldest first:
    "ts": 1700000000000, "turn_id": "s-…#t0#3", "of": "room",
    "messages": [{"room": "host", "from": "cc@rano", "seq": 41, "text": "gate is green"}]}
   ```
+- The completion stream's `row` event carries the same item shape live (see **Rows beside the
+  chunks** above), so a chat that follows the session and one that reloads draw one record.
 - What is not a message is not replayed: reasoning, an assistant row that carries only calls, the
   `ask_user_question` tool row (the card is its rendering) and the operator's answer row (it is the
   card's `note`), plus any kind this build does not read. A permission decision is no message of its
@@ -1085,7 +1118,11 @@ its buttons. The next message in the chat answers the card through the ordinary 
   session and says `stopped` for a stored one, `GET …/modes` lists the three points and says where
   the session stands, both owner-only; a trouble published mid-turn rides the completion as one
   `letibot-notice` fence without ending it and never reaches the model's next read, and a limit
-  park stands in `status` until its lift takes it down; `"delivery": "steer"` joins the running
+  park stands in `status` until its lift takes it down; a room message injected while a chat follows
+  rides the stream as one `event: row` notice item with `of: "room"` and its `messages`, the same
+  item `GET …/history` replays, and a prompt another head sends into the running turn rides it as a
+  `role: "user"` row (`a_notice_injected_while_a_client_follows_rides_the_stream_as_a_row`,
+  `a_prompt_another_head_sends_rides_the_stream_as_a_user_row`); `"delivery": "steer"` joins the running
   turn (the marker rides its second round, no third turn opens) and opens the stream with one
   `letibot-delivery` fence naming that turn, the default `queue` waits and runs as its own turn,
   an idle steer writes no fence, `GET …/queue` lists a waiting row and `DELETE …/queue/{id}`
