@@ -2,6 +2,7 @@
 //! signalled through a handler installed without `SA_RESTART`, so each blocking read and write on
 //! both ends of the socket can fail with `EINTR`, as a socket with a timeout does under any signal.
 //! Its own binary: the handler is process-wide.
+#![cfg(target_os = "linux")]
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
