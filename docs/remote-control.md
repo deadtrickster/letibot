@@ -471,7 +471,8 @@ head is held once the request ends. `/remote-control` is turned on, so `/v1/mode
 once.
 
 `"engine": "claude"` starts the session on Claude Code (`claude -p`, owned by the session's
-daemon): `model` beside it is then Claude Code's own `--model`, and `"claude_session": "<uuid>"`
+daemon, its tools on that daemon's box, so a `host` other than `local` is refused): `model` beside
+it is then Claude Code's own `--model`, and `"claude_session": "<uuid>"`
 resumes that Claude Code session under its own id instead of a fresh one. An engine word other than
 `letibot` or `claude` is `400 unknown_engine`, and a `claude_session` that is not a uuid, or given
 without the engine, is `400 invalid_request`. Both keys are additive; a body without them starts the

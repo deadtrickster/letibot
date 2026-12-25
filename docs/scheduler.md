@@ -29,7 +29,7 @@ owner = "cc@letibot"              # who gets the failure fyi; default operator
   `box` when named, in its own worktree and branch when `package` is set; or the prompt is queued
   into the named `session`. The run waits until the session needs attention. An ask is a failure
   (the fyi says what it asks), as is a failed turn or a stuck provider. `model` and `mode` default
-  to the project row's.
+  to the project row's; `model = "claude[/model]"` runs the session on Claude Code, on the hub.
 - `verify` runs after a successful action: on the same box for a command, in the session's worktree
   on the hub for a prompt. Placeholders in `verify`, `command` and `prompt`: `{worktree}`, `{base}`
   (the commit the work started from), `{run}`, `{date}`.
