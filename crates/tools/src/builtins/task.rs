@@ -1934,7 +1934,7 @@ impl TaskTool {
                     "worktree": {"type": "string", "description": "For work in ANOTHER repository: an existing checkout (absolute or relative to the session root) or a path to create as a worktree of `repository` on `branch`. The child opens there as its own project, read-write with no card; the main checkout is readable. Refused with a VM placement."},
                     "repository": {"type": "string", "description": "With `worktree` to CREATE: repository to cut from (relative or absolute); refuses a path that already exists."},
                     "branch": {"type": "string", "description": "With `worktree` and `repository`: branch to cut on. Omit for `agent/<slug>`."},
-                    "model": {"type": "string", "description": "Run the child on another model: `local` or `PROVIDER/MODEL`; unknown names refuse at spawn."},
+                    "model": {"type": "string", "description": "Run the child on another model: `local`, `PROVIDER/MODEL`, or `claude[/MODEL]` (Claude Code runs the child and its own tools on this box; a root at automode or allow-all, no `access`, no VM). Unknown names refuse at spawn."},
                     "slug": {"type": "string", "description": "A short child name (letters, digits, `-`) accepted by `task_result`, `task_message` and `job_kill` in place of the handle; defaults to a unique derivation from the prompt."},
                     "wake": {"type": "string", "enum": ["now", "later"], "description": WAKE_ARG},
                     "skills": {"type": "array", "items": {"type": "string"}, "description": "Skills preloaded into this child's prompt in addition to the index; an unknown name refuses before the child starts."},
@@ -2533,7 +2533,7 @@ impl TaskStartTool {
                     "access": {"type": "string", "description": "Narrow below your own permissions: `read-only` (no write, exec or network), or comma-separated `no-write`, `no-exec`, `no-network`. Omit to inherit; never widens. **`read-only` removes `bash`, so a reviewer cannot run `git status` or `git diff`; pass `no-write` instead** to keep the shell."},
                     "where": {"type": "string", "description": "`host` (default: your own boundary), `firecode` (a VM copy of this workspace, permission checks off inside), or `host:NAME` (a declared machine: tools run over ssh, model stays here). Call `hosts` to list machines and `hosts {probe: true}` for load. Placement never changes permissions."},
                     "verify": {"type": "string", "description": "With `where: firecode`: a shell command run in the child's project AFTER it finishes and before the VM stops; its exit status is the verdict, reported with its log. Refused otherwise."},
-                    "model": {"type": "string", "description": "Run the child on another model: `local` or `PROVIDER/MODEL`; unknown names refuse at spawn."},
+                    "model": {"type": "string", "description": "Run the child on another model: `local`, `PROVIDER/MODEL`, or `claude[/MODEL]` (Claude Code runs the child and its own tools on this box; a root at automode or allow-all, no `access`, no VM). Unknown names refuse at spawn."},
                     "base": {"type": "string", "description": "Where the branch is cut from: `target` (default, the repository's queue target - `origin/<target>` after a fetch, else the local branch), `head` (the checkout's HEAD), or a ref."},
                     "slug": {"type": "string", "description": "Slug naming the worktree and branch; default derived from the prompt."},
                     "main_tree": {"type": "boolean", "description": "Work in the main checkout instead of a fresh worktree. The exception; off by default."},
@@ -3676,7 +3676,7 @@ impl TaskModelTool {
                 "type": "object",
                 "properties": {
                     "task": {"type": "string", "description": format!("The handle `task` returned (or the child's slug), {who} to move, or `parent` — the session that started this one.")},
-                    "model": {"type": "string", "description": "What the child should answer on, in the words `/models` takes: a provider door, `provider/model`, or a model this fleet declares."},
+                    "model": {"type": "string", "description": "What the child should answer on, in the words `/models` takes: a provider door, `provider/model`, a model this fleet declares, or `claude[/model]` for Claude Code."},
                     "when": {"type": "string", "enum": ["turn-end", "next-round", "now", "on-compaction"], "description": "The moment the child takes it, one of the four the `/models` card offers. Omitted means `turn-end`; an empty word is refused. `ask` is not one of them: a tool call has no person in front of it to answer a card."}
                 },
                 "required": ["task", "model"]

@@ -450,3 +450,42 @@ fn spend_deltas_a_cumulative_total_from_its_first_baseline() {
     assert_eq!(fresh.observe(0.25), (250_000, 250_000));
     assert_eq!(fresh.observe(0.30), (50_000, 300_000));
 }
+
+#[test]
+fn a_tight_narrowed_or_placed_seat_never_reaches_claude_code() {
+    let at = |depth, narrowed, here, point| {
+        seat_refusal(Seat {
+            depth,
+            narrowed,
+            here,
+            point,
+        })
+    };
+    let grandchild = at(2, false, true, "allow-all").expect("a child's child is tight");
+    assert!(grandchild.contains("tight seat"), "{grandchild}");
+    let narrowed = at(1, true, true, "allow-all").expect("narrowed access");
+    assert!(narrowed.contains("narrowed"), "{narrowed}");
+    let vm = at(0, false, false, "allow-all").expect("a VM's tools are not this box's");
+    assert!(vm.contains("VM"), "{vm}");
+    let asks = at(1, false, true, "writes allowed").expect("a person answers there");
+    assert!(asks.contains("`writes allowed`"), "{asks}");
+    // A root's own point is the operator's choice, and the engine's first slice took it as is.
+    for point in [
+        "automode",
+        "automode-edits",
+        "allow-all (this box, consented)",
+    ] {
+        let said = at(1, false, true, point);
+        assert!(
+            said.as_deref()
+                .is_none_or(|w| w.contains("no `claude` on PATH")),
+            "{point}: {said:?}"
+        );
+    }
+    let root = at(0, false, true, "always-ask");
+    assert!(
+        root.as_deref()
+            .is_none_or(|w| w.contains("no `claude` on PATH")),
+        "{root:?}"
+    );
+}

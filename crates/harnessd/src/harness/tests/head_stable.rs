@@ -15,7 +15,7 @@ use super::*;
 /// R616: `ask_user_question`'s description says the person can always reply freely, so the model
 /// offers only real options (the head's card always carries the `Reply…` row).
 /// R733: `read_spill` is renamed `read_blob`, taking an `id`.
-const HEAD_SHA256_PIN: &str = "b464e7a0e479262859c4cd736563565acbf734c5761718ae061eb4499ddcc707";
+const HEAD_SHA256_PIN: &str = "358253111764a557526cd1012cd9ba2faa4934ccda2936ed4792a69bcb656df6";
 
 struct Dir(std::path::PathBuf);
 

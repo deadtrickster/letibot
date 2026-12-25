@@ -1401,28 +1401,30 @@ impl Harness {
         when: Option<SwitchWhen>,
         mut lines: Vec<String>,
     ) -> crate::slash::SlashReply {
-        // Claude Code is an engine, not a door: the switch moves who runs the turns.
-        if !subagents {
-            let named = match model {
-                Some(m) => crate::claude_engine::Choice::parse(&format!("{provider}/{m}")),
-                None => crate::claude_engine::Choice::parse(provider),
-            };
-            if let Some(choice) = named {
-                return self.run_on_claude(choice, lines);
+        // Claude Code is an engine, not a door: the switch moves who runs the turns, and for
+        // subagents the word is kept as it is, since the provider resolver reads `claude` as the API.
+        let named = match model {
+            Some(m) => crate::claude_engine::Choice::parse(&format!("{provider}/{m}")),
+            None => crate::claude_engine::Choice::parse(provider),
+        };
+        if let Some(choice) = named {
+            if subagents {
+                return self.apply_subagents_model_choice(Some(choice.name()), when, lines);
             }
-            if self.cfg.engine == crate::claude_engine::Engine::Claude {
-                self.cfg.engine = crate::claude_engine::Engine::Letibot;
-                self.claude_window = None;
-                if let Some(store) = &self.store {
-                    let _ = store.set_window(&self.cfg.session_id, self.cfg.context_window);
-                }
-                crate::harness::claude_turn::release(&self.cfg.session_id);
-                lines.push(
-                    "turns leave Claude Code: its process is closed, and this conversation's \
-                     rows stay"
-                        .into(),
-                );
+            return self.run_on_claude(choice, lines);
+        }
+        if !subagents && self.cfg.engine == crate::claude_engine::Engine::Claude {
+            self.cfg.engine = crate::claude_engine::Engine::Letibot;
+            self.claude_window = None;
+            if let Some(store) = &self.store {
+                let _ = store.set_window(&self.cfg.session_id, self.cfg.context_window);
             }
+            crate::harness::claude_turn::release(&self.cfg.session_id);
+            lines.push(
+                "turns leave Claude Code: its process is closed, and this conversation's \
+                 rows stay"
+                    .into(),
+            );
         }
         // The session's OWN providers file, the one its provider is built from: a door resolved
         // out of the box default is one this session may not be able to run, and reading the box
