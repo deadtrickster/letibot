@@ -210,7 +210,8 @@ impl TodoBoard {
         let their_plan = resolve_plan(&next_operator, ch.theirs, "the operator's")?;
         let mine = apply_states(&mut next_model, my_plan);
         let theirs = apply_states(&mut next_operator, their_plan);
-        let list = ch.list.map_or(0, |rows| upsert_into(&mut next_model, rows));
+        let renamed = rename_in(&mut next_model, ch.renames);
+        let list = renamed + ch.list.map_or(0, |rows| upsert_into(&mut next_model, rows));
         // And the waits against the board this call has just written, so a row the same call adds
         // can carry its wait in the same breath - which is the call the operator reported.
         let (waits_mine, waits_theirs) =
@@ -1353,6 +1354,8 @@ pub struct Changes<'a> {
     pub theirs: &'a [(String, TodoStatus)],
     /// `wait_on`: edges to put on rows of either half, or to take off.
     pub waits: &'a [(String, Wait)],
+    /// Model rows a whole list reworded, `(old, new)`: renamed in place before the list lands.
+    pub renames: &'a [(String, String)],
 }
 
 /// What one [`TodoBoard::write`] moved, by part - so a reply can name each half of a call without
@@ -1443,6 +1446,19 @@ fn apply_states(half: &mut [TodoItem], plan: Vec<(usize, TodoStatus)>) -> usize 
     for (at, status) in plan {
         if half[at].status != status {
             half[at].status = status;
+            changed += 1;
+        }
+    }
+    changed
+}
+
+/// A reworded row keeps its place: each `(old, new)` changes the words of the one model row that
+/// says `old`. Answers how many rows were renamed.
+fn rename_in(half: &mut [TodoItem], renames: &[(String, String)]) -> usize {
+    let mut changed = 0usize;
+    for (old, new) in renames {
+        if let Some(hit) = half.iter_mut().find(|t| t.content.trim() == old.trim()) {
+            hit.content = new.clone();
             changed += 1;
         }
     }
@@ -4030,9 +4046,29 @@ impl TodoWriteTool {
         if let Err(why) = check_rows(&before, &rows) {
             return Invocation::failed(format!("nothing was written: {why}"), rows_why());
         }
+        // A whole list that rewords one of the model's open rows and leaves the old words out is an
+        // edit: the row is renamed in place, so the gate below does not refuse it as a copy.
+        let renames = if args.get("todos").is_some() {
+            list_renames(&before_all, &rows)
+        } else {
+            Vec::new()
+        };
+        // A reworded row that names no wait of its own keeps the waits it had.
+        for (old, new) in &renames {
+            let kept = before_all
+                .iter()
+                .find(|t| t.content.trim() == old.trim())
+                .map(|t| t.needs.clone())
+                .unwrap_or_default();
+            if let Some(row) = rows.iter_mut().find(|(c, _, _)| c == new)
+                && row.2.is_empty()
+            {
+                row.2 = kept;
+            }
+        }
         // The near-duplicate gate (R483) reads the WHOLE board, operator rows included: a new row
         // that repeats an open one is refused, naming it, before anything moves.
-        if let Some(inv) = near_dup_refusal(&before_all, &rows) {
+        if let Some(inv) = near_dup_refusal(&before_all, &rows, &renames) {
             return inv;
         }
         let updates = match parse_moves(args.get("update"), "update") {
@@ -4111,6 +4147,7 @@ impl TodoWriteTool {
             mine: &updates,
             theirs: &ops,
             waits: attached.as_ref().map_or(&[], |w| w.plan.as_slice()),
+            renames: &renames,
         }) {
             Ok(moved) => moved,
             Err(why) => {
@@ -5430,6 +5467,7 @@ const NEAR_DUP_FLOOR: f64 = 0.70;
 fn near_dup_refusal(
     before_all: &[TodoItem],
     rows: &[(String, TodoStatus, Vec<TodoNeed>)],
+    renames: &[(String, String)],
 ) -> Option<Invocation> {
     for (content, status, _) in rows {
         if !matches!(status, TodoStatus::Pending | TodoStatus::InProgress) {
@@ -5438,6 +5476,9 @@ fn near_dup_refusal(
         let new = content.trim();
         if before_all.iter().any(|t| t.content.trim() == new) {
             continue; // a restatement of a row already named: a move, not an add
+        }
+        if renames.iter().any(|(_, to)| to.trim() == new) {
+            continue; // the list's new words for a row it left out: an edit, not an add
         }
         let near = before_all
             .iter()
@@ -5460,6 +5501,40 @@ fn near_dup_refusal(
         ));
     }
     None
+}
+
+/// The rewordings in a whole list: a new open row that nearly copies exactly ONE open model row the
+/// same list leaves out takes that row's place. A copy of a row the list still names, of an
+/// operator row, or of two rows at once stays the gate's to refuse.
+fn list_renames(
+    before_all: &[TodoItem],
+    rows: &[(String, TodoStatus, Vec<TodoNeed>)],
+) -> Vec<(String, String)> {
+    let named = |text: &str| rows.iter().any(|(c, _, _)| c.trim() == text);
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (content, status, _) in rows {
+        let new = content.trim();
+        if !matches!(status, TodoStatus::Pending | TodoStatus::InProgress)
+            || before_all.iter().any(|t| t.content.trim() == new)
+        {
+            continue;
+        }
+        let near: Vec<&TodoItem> = before_all
+            .iter()
+            .filter(|t| matches!(t.status, TodoStatus::Pending | TodoStatus::InProgress))
+            .filter(|t| near_duplicate(t.content.trim(), new))
+            .collect();
+        let [old] = near.as_slice() else { continue };
+        let old_words = old.content.trim();
+        if old.by != TodoBy::Model
+            || named(old_words)
+            || out.iter().any(|(taken, _)| taken.trim() == old_words)
+        {
+            continue;
+        }
+        out.push((old.content.clone(), content.clone()));
+    }
+    out
 }
 
 /// Whether a new row `new` is nearly a copy of an open row `old`: one is the other's prefix at a
