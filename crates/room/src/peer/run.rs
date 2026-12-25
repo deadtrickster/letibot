@@ -224,6 +224,13 @@ struct Inner {
     keep_seats: Mutex<Option<SeatsSink>>,
     /// Where a peer's blob chunk goes as its frame arrives.
     on_blob: Mutex<Option<BlobSink>>,
+    /// The verbs this box answers for its peers, and what each peer said it answers.
+    offers: Mutex<Vec<String>>,
+    offered: Mutex<BTreeMap<String, Vec<String>>>,
+    on_call: Mutex<Option<CallSink>>,
+    /// Calls this box sent and waits on, by id.
+    pending: Mutex<BTreeMap<u64, SyncSender<String>>>,
+    next_call: AtomicU64,
     /// The addresses an operator named, and how often one whose link is down is dialled again.
     named: Vec<SocketAddr>,
     named_every_ms: u64,
@@ -241,6 +248,10 @@ struct Refused {
 /// Where a blob chunk a peer sent is handled, the moment it arrives: the coordinator stores it
 /// before the message frame after it is filed, so a redelivery of the line finds the bytes.
 pub type BlobSink = Arc<dyn Fn(BlobChunk) + Send + Sync>;
+
+/// What answers a peer's `Call`: `(far host, verb, body)` to the reply's body. It may block, so
+/// each call runs on its own thread and the link keeps reading.
+pub type CallSink = Arc<dyn Fn(&str, &str, &str) -> String + Send + Sync>;
 
 impl Refused {
     /// Would a dial at `proto` be the refusal that is already recorded for `key`? Yes while the box
@@ -338,6 +349,28 @@ impl Inner {
         if let Some(sink) = sink {
             sink(host, seats);
         }
+    }
+
+    /// Answer a peer's call on a thread of its own: a handler may block for minutes (a queued
+    /// start's wait), and the link's reader must keep reading pings meanwhile.
+    fn answer_call(self: &Arc<Self>, far: &str, id: u64, verb: String, body: String) {
+        let sink = self
+            .on_call
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let offered = self.offers.lock().expect("the offers lock").contains(&verb);
+        let inner = Arc::clone(self);
+        let far = far.to_string();
+        let _ = std::thread::Builder::new()
+            .name(format!("peer-call-{id}"))
+            .spawn(move || {
+                let body = match sink {
+                    Some(sink) if offered => sink(&far, &verb, &body),
+                    _ => String::new(),
+                };
+                inner.ship(&far, &PeerFrame::Reply { id, body });
+            });
     }
 
     /// Hand one chunk a peer sent to the sink that stores it, if this box has one.
@@ -518,6 +551,10 @@ impl Inner {
             .expect("the sent lock")
             .insert(host.to_string(), seats.clone());
         self.ship(host, &PeerFrame::Profiles { seats });
+        let verbs = self.offers.lock().expect("the offers lock").clone();
+        if !verbs.is_empty() {
+            self.ship(host, &PeerFrame::Offers { verbs });
+        }
         if let Some(event) = event {
             self.announce_event(event);
             // And what the FAR box holds, said again: after a `Down` the last list it sent is all
@@ -693,6 +730,11 @@ impl Peer {
                 refused: Mutex::new(Refused::default()),
                 keep_seats: Mutex::new(None),
                 on_blob: Mutex::new(None),
+                offers: Mutex::new(Vec::new()),
+                offered: Mutex::new(BTreeMap::new()),
+                on_call: Mutex::new(None),
+                pending: Mutex::new(BTreeMap::new()),
+                next_call: AtomicU64::new(1),
                 named: cfg.named,
                 named_every_ms: cfg.named_every_ms,
             }),
@@ -725,6 +767,96 @@ impl Peer {
     /// coordinator stores the bytes there, so the line it files can keep its attachment.
     pub fn on_blob(&self, sink: BlobSink) {
         *self.inner.on_blob.lock().unwrap_or_else(|e| e.into_inner()) = Some(sink);
+    }
+
+    /// Answer `verbs` for the peers, through `sink`, and tell every live link so. An empty list
+    /// stops offering.
+    pub fn offer(&self, verbs: Vec<String>, sink: CallSink) {
+        *self.inner.on_call.lock().unwrap_or_else(|e| e.into_inner()) = Some(sink);
+        *self.inner.offers.lock().expect("the offers lock") = verbs.clone();
+        let hosts: Vec<String> = self
+            .inner
+            .links
+            .lock()
+            .expect("the links lock")
+            .keys()
+            .cloned()
+            .collect();
+        for host in hosts {
+            self.inner.ship(
+                &host,
+                &PeerFrame::Offers {
+                    verbs: verbs.clone(),
+                },
+            );
+        }
+    }
+
+    /// The live peers that said they answer `verb`, by name.
+    pub fn offering(&self, verb: &str) -> Vec<String> {
+        let offered = self.inner.offered.lock().expect("the offered lock").clone();
+        offered
+            .into_iter()
+            .filter(|(h, verbs)| verbs.iter().any(|v| v == verb) && self.alive(h))
+            .map(|(h, _)| h)
+            .collect()
+    }
+
+    /// Send `verb` to `host` and wait for its reply. An error is the far box away, the link gone
+    /// before it answered, `within` passing, or the verb not served there (an empty reply).
+    pub fn call(
+        &self,
+        host: &str,
+        verb: &str,
+        body: &str,
+        within: Duration,
+    ) -> Result<String, String> {
+        let id = self.inner.next_call.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = sync_channel(1);
+        self.inner
+            .pending
+            .lock()
+            .expect("the pending lock")
+            .insert(id, tx);
+        let forget = || {
+            self.inner
+                .pending
+                .lock()
+                .expect("the pending lock")
+                .remove(&id);
+        };
+        let frame = PeerFrame::Call {
+            id,
+            verb: verb.to_string(),
+            body: body.to_string(),
+        };
+        if !self.ship(host, frame) {
+            forget();
+            return Err(format!("no link to {host}"));
+        }
+        let deadline = std::time::Instant::now() + within;
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                forget();
+                return Err(format!(
+                    "{host} did not answer `{verb}` within {}s",
+                    within.as_secs()
+                ));
+            }
+            // Short slices, so a link that drops mid-call is noticed rather than waited out.
+            match rx.recv_timeout(left.min(Duration::from_millis(250))) {
+                Ok(body) if body.is_empty() => {
+                    return Err(format!("{host} does not serve `{verb}`"));
+                }
+                Ok(body) => return Ok(body),
+                Err(_) if !self.alive(host) => {
+                    forget();
+                    return Err(format!("the link to {host} went down before it answered"));
+                }
+                Err(_) => {}
+            }
+        }
     }
 
     /// The TCP port links arrive at: what a beacon carries, and what a peer must be told.
@@ -1691,6 +1823,20 @@ fn read_loop(inner: &Arc<Inner>, reader: &mut BufReader<TcpStream>, far: &str) -
                     host: far.to_string(),
                     mark,
                 });
+            }
+            PeerFrame::Offers { verbs } => {
+                inner
+                    .offered
+                    .lock()
+                    .expect("the offered lock")
+                    .insert(far.to_string(), verbs);
+            }
+            PeerFrame::Call { id, verb, body } => inner.answer_call(far, id, verb, body),
+            PeerFrame::Reply { id, body } => {
+                let waiter = inner.pending.lock().expect("the pending lock").remove(&id);
+                if let Some(tx) = waiter {
+                    let _ = tx.try_send(body);
+                }
             }
             PeerFrame::Bye { why } => {
                 let replaced = why == REPLACED;
