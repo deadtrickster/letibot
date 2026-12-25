@@ -122,7 +122,7 @@ fn room_schema(beat: &str) -> ToolSchema {
                 },
                 "body": {
                     "type": "string",
-                    "description": "Need: `8 GB, 10 min`."
+                    "description": "Need: `8 GB, 10 min`. 4000 bytes."
                 },
                 "item": {
                     "type": "integer",
@@ -134,7 +134,7 @@ fn room_schema(beat: &str) -> ToolSchema {
                 },
                 "text": {
                     "type": "string",
-                    "description": "A message, your line or an answer."
+                    "description": "Your line or an answer. 4000 bytes."
                 },
                 "why": {
                     "type": "string"
@@ -158,7 +158,7 @@ fn room_schema(beat: &str) -> ToolSchema {
                 },
                 "all": {
                     "type": "boolean",
-                    "description": "`who`: include stopped, gatekeepers, bridges."
+                    "description": "`who`: add stopped, gatekeepers, bridges."
                 },
                 "path": {
                     "type": "string",
@@ -194,7 +194,7 @@ fn room_schema(beat: &str) -> ToolSchema {
                 },
                 "evidence": {
                     "type": "string",
-                    "description": "`say`: what backs a claim."
+                    "description": "`say`: what backs it."
                 },
                 "check": {
                     "type": "boolean",
@@ -1018,6 +1018,24 @@ mod tests {
             link.seen.lock().unwrap().is_empty(),
             "the room was not asked"
         );
+    }
+
+    /// The 4000-byte cap was learned by refusal, 43 of them: it is now in the schema, on both
+    /// fields that carry a message.
+    #[test]
+    fn the_schema_names_the_message_cap() {
+        let s = RoomTool::new(Arc::new(NoRoom)).schema();
+        let params = s.parameters.to_string();
+        assert!(params.contains("4000 bytes"), "{params}");
+        for field in ["text", "body"] {
+            assert!(
+                s.parameters["properties"][field]["description"]
+                    .as_str()
+                    .is_some_and(|d| d.contains("4000 bytes")),
+                "`{field}` does not say the cap: {}",
+                s.parameters["properties"][field]
+            );
+        }
     }
 
     /// The beat paragraph is the link's, and the two links say opposite things: the sentence a

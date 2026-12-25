@@ -2537,7 +2537,7 @@ pub fn tool_list() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "room": { "type": "string", "description": "Empty is your own project's room (see `rooms`); `host` is the whole box. `dm` is not a room to say in: name the seat with `to`, or use `room_dm`." },
-                    "text": { "type": "string" },
+                    "text": { "type": "string", "description": "The line. At most 4000 bytes: over is refused, never cut." },
                     "to": { "type": "string", "description": "A seat's printed handle `name@box` - any form (nick, title, id, `box/name`, `cc@folder`) reaches it; PRIVATE (a dm, no room)." },
                     "thread": { "type": "integer", "description": "The seq this answers." },
                     "refs": {
@@ -2592,7 +2592,7 @@ pub fn tool_list() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "to": { "type": "string", "description": "`name@box` or any form of it (nick, title, id, `box/name`, `cc@folder`)." },
-                    "text": { "type": "string" },
+                    "text": { "type": "string", "description": "The line. At most 4000 bytes: over is refused, never cut." },
                     "thread": { "type": "integer" },
                     "attachments": {
                         "type": "array",
