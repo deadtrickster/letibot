@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, sync_channel};
 use std::time::Duration;
 
+use crate::leticode_config::PeeringKeys;
 use letibot_room::Server;
 use letibot_room::peer::cookie;
 use letibot_room::peer::{
@@ -72,36 +73,8 @@ pub fn start(server: &Server, warn: Option<Warn>) -> Option<Peer> {
             return None;
         }
     };
-    let mut config = PeerConfig::new(server.seat_host(), cookie);
-    if let Some(port) = user.peering.port {
-        config = config.with_port(port);
-    }
-    if let Some(port) = user.peering.group_port {
-        let group = user
-            .peering
-            .group
-            .as_deref()
-            .and_then(|g| g.parse().ok())
-            .unwrap_or(config.group);
-        config = config.at_group(group, port);
-    }
-    if !user.peering.named.is_empty() {
-        // A box that names its peers does not wait to be found. `[peering] peers` is the
-        // operator's own answer to a LAN whose beacons do not get out - a Mac that has not granted
-        // Local Network is the case this exists for - and it is read here rather than in the room
-        // crate, which knows no config file.
-        eprintln!(
-            "harnessd: peering dials {} named peer(s): {}",
-            user.peering.named.len(),
-            user.peering
-                .named
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-        config = config.with_named(user.peering.named.clone());
-    }
+    let config = config_of(server.seat_host(), cookie, &user.peering);
+    let bind = config.bind;
     let (peer, events) = match Peer::open(config) {
         Ok(pair) => pair,
         Err(e) => {
@@ -115,8 +88,9 @@ pub fn start(server: &Server, warn: Option<Warn>) -> Option<Peer> {
     server.with_peer(peer.clone(), forwarded(events, warn));
     publish(server, &peer);
     eprintln!(
-        "harnessd: peering as {} on port {} - a box with this LAN's cookie may link to it",
+        "harnessd: peering as {} on {}:{} - a box with this LAN's cookie may link to it",
         peer.host(),
+        bind,
         peer.port()
     );
     let writing = peer.clone();
@@ -129,6 +103,47 @@ pub fn start(server: &Server, warn: Option<Warn>) -> Option<Peer> {
         }
     });
     Some(peer)
+}
+
+/// The link settings `[peering]` in the user file asks for. `bind` and `announce` are how a box
+/// whose links arrive through ssh forwards keeps its port and its beacons off the LAN.
+pub fn config_of(host: impl Into<String>, cookie: Cookie, keys: &PeeringKeys) -> PeerConfig {
+    let mut config = PeerConfig::new(host, cookie);
+    if let Some(port) = keys.port {
+        config = config.with_port(port);
+    }
+    if let Some(port) = keys.group_port {
+        let group = keys
+            .group
+            .as_deref()
+            .and_then(|g| g.parse().ok())
+            .unwrap_or(config.group);
+        config = config.at_group(group, port);
+    }
+    if !keys.named.is_empty() {
+        // A box that names its peers does not wait to be found. `[peering] peers` is the
+        // operator's own answer to a LAN whose beacons do not get out - a Mac that has not granted
+        // Local Network is the case this exists for - and it is read here rather than in the room
+        // crate, which knows no config file.
+        eprintln!(
+            "harnessd: peering dials {} named peer(s): {}",
+            keys.named.len(),
+            keys.named
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        config = config.with_named(keys.named.clone());
+    }
+    if let Some(bind) = keys.bind {
+        config = config.with_bind(bind);
+    }
+    if !keys.announces() {
+        eprintln!("harnessd: [peering] announce = false - no beacons, only the named peers");
+        config = config.without_announce();
+    }
+    config
 }
 
 /// What a session is told when this box cannot announce itself on the LAN. The room says the same
@@ -475,6 +490,58 @@ mod tests {
             "and a folder inside it is the checkout it is in"
         );
         let _ = std::fs::remove_dir_all(&parent);
+    }
+
+    /// A box whose links come through ssh forwards binds loopback and sends no beacons; a box
+    /// that says nothing listens everywhere and beacons, as before the keys existed.
+    #[test]
+    fn bind_and_announce_reach_the_link_settings() {
+        use std::net::{IpAddr, Ipv4Addr};
+        let keys = PeeringKeys {
+            port: Some(47100),
+            bind: Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+            announce: Some(false),
+            named: vec!["127.0.0.1:47101".parse().unwrap()],
+            ..PeeringKeys::default()
+        };
+        let config = config_of("lab2x1", Cookie::of("a cookie for the test"), &keys);
+        assert_eq!(config.bind, IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert!(!config.announce);
+        assert_eq!(config.port, 47100);
+        assert_eq!(config.named, keys.named);
+
+        let config = config_of(
+            "lab2x1",
+            Cookie::of("a cookie for the test"),
+            &PeeringKeys::default(),
+        );
+        assert_eq!(config.bind, IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        assert!(config.announce);
+    }
+
+    /// The listener a loopback bind opens answers on 127.0.0.1 and not on another address of the
+    /// box: 127.0.0.2 is loopback on Linux too, and a wildcard listener would take it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_loopback_bind_opens_a_loopback_listener() {
+        use std::net::{IpAddr, Ipv4Addr, TcpStream};
+        let keys = PeeringKeys {
+            bind: Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+            announce: Some(false),
+            ..PeeringKeys::default()
+        };
+        let (peer, _events) = Peer::open(config_of(
+            "lab2x1",
+            Cookie::of("a cookie for the test"),
+            &keys,
+        ))
+        .unwrap();
+        let port = peer.port();
+        let here = TcpStream::connect((Ipv4Addr::LOCALHOST, port));
+        let other = TcpStream::connect((Ipv4Addr::new(127, 0, 0, 2), port));
+        peer.stop();
+        assert!(here.is_ok(), "{here:?}");
+        assert!(other.is_err(), "a loopback bind answered on 127.0.0.2");
     }
 
     #[test]

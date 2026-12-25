@@ -3204,6 +3204,11 @@ pub struct PeeringKeys {
     /// `peers`, `"10.1.2.3:47100"` each, read into the addresses themselves. Empty is a box that
     /// finds its peers the way it always did.
     pub named: Vec<std::net::SocketAddr>,
+    /// The address the link listener binds. `None` is every interface; `127.0.0.1` keeps the
+    /// port off the LAN, for links that arrive through an ssh forward.
+    pub bind: Option<std::net::IpAddr>,
+    /// `false` neither sends nor heeds beacons: the box links only to its `peers`.
+    pub announce: Option<bool>,
 }
 
 impl PeeringKeys {
@@ -3215,6 +3220,11 @@ impl PeeringKeys {
     /// Is this project introduced to its repository elsewhere? On unless it said `false`.
     pub fn introduces(&self) -> bool {
         self.introduce.unwrap_or(true)
+    }
+
+    /// Does this box beacon and dial what it hears? On unless the user file said `false`.
+    pub fn announces(&self) -> bool {
+        self.announce.unwrap_or(true)
     }
 }
 
@@ -3481,8 +3491,9 @@ fn peering_keys(
 ) -> Result<PeeringKeys, String> {
     let keys = if user {
         "the keys are `enabled` (true or false), `port` (the TCP port links arrive at), `group` \
-         (an IPv4 multicast address), `group_port` (the UDP port the beacons go to) and `peers` (a \
-         list of `address:port` boxes to dial without waiting for a beacon)"
+         (an IPv4 multicast address), `group_port` (the UDP port the beacons go to), `peers` (a \
+         list of `address:port` boxes to dial without waiting for a beacon), `bind` (the IP \
+         address the link listener binds) and `announce` (true or false: send and heed beacons)"
     } else {
         "the key is `introduce` (true or false): whether this project is introduced to the same \
          repository on another box"
@@ -3526,6 +3537,18 @@ fn peering_keys(
                 out.group = Some(text.to_string());
             }
             ("introduce", false) => out.introduce = Some(bool_at(v, "introduce")?),
+            ("announce", true) => out.announce = Some(bool_at(v, "announce")?),
+            ("bind", true) => {
+                let text = v.as_str().map(str::trim).unwrap_or("");
+                let addr = text.parse::<std::net::IpAddr>().map_err(|_| {
+                    format!(
+                        "{from}: [peering] bind is an IP address as a string (\"127.0.0.1\"), \
+                         not {}",
+                        kind_of(v)
+                    )
+                })?;
+                out.bind = Some(addr);
+            }
             ("peers", true) => {
                 let Some(items) = v.as_array() else {
                     return Err(format!(
@@ -3556,7 +3579,11 @@ fn peering_keys(
                      project's own leticode.toml"
                 ));
             }
-            (other @ ("enabled" | "port" | "group" | "group_port" | "peers"), false) => {
+            (
+                other @ ("enabled" | "port" | "group" | "group_port" | "peers" | "bind"
+                | "announce"),
+                false,
+            ) => {
                 return Err(format!(
                     "{from}: [peering] `{other}` is the box's, not this project's: whether this box \
                      peers, on what port, and which boxes it dials are the user file's to say. The \
@@ -4535,6 +4562,8 @@ impl LeticodeConfig {
                 group_port: self.peering.group_port,
                 introduce: other.peering.introduce,
                 named: self.peering.named.clone(),
+                bind: self.peering.bind,
+                announce: self.peering.announce,
             },
             ui: UiKeys {
                 rooms_sidebar: other.ui.rooms_sidebar.or(self.ui.rooms_sidebar),

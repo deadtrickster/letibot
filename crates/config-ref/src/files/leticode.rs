@@ -363,6 +363,8 @@ pub const LETICODE: File = File {
                 k("group", "IPv4 address", "239.255.41.7", U, "multicast group the beacons go to", "\"239.255.41.7\""),
                 k("group_port", "int 1..65535", "47311", U, "UDP port the beacons go to, shared by every box on the LAN", "47311"),
                 k("peers", "list of `address:port`", "[]", U, "boxes this one dials by address, so a beacon that cannot get out (a Mac with no Local Network grant) costs it no link", "[\"10.1.2.3:47100\"]"),
+                k("bind", "IP address", "0.0.0.0", U, "address the link listener binds; 127.0.0.1 keeps the port off the LAN when links arrive through ssh forwards", "\"127.0.0.1\""),
+                k("announce", "bool", "true", U, "false neither sends nor heeds beacons: the box links only to its peers", "false"),
                 k("introduce", "bool", "true", P, "false keeps this project's seats from being introduced to the same repository on another box", "false"),
             ],
         },

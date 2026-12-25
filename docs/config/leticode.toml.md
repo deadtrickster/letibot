@@ -321,6 +321,8 @@ Two boxes' room coordinators link over one LAN on a shared cookie file (`~/.conf
 | `group` | IPv4 address | 239.255.41.7 | user only | multicast group the beacons go to |
 | `group_port` | int 1..65535 | 47311 | user only | UDP port the beacons go to, shared by every box on the LAN |
 | `peers` | list of `address:port` | [] | user only | boxes this one dials by address, so a beacon that cannot get out (a Mac with no Local Network grant) costs it no link |
+| `bind` | IP address | 0.0.0.0 | user only | address the link listener binds; 127.0.0.1 keeps the port off the LAN when links arrive through ssh forwards |
+| `announce` | bool | true | user only | false neither sends nor heeds beacons: the box links only to its peers |
 | `introduce` | bool | true | project only | false keeps this project's seats from being introduced to the same repository on another box |
 
 ## `[queue]`
