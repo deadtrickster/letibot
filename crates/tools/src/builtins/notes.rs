@@ -1387,11 +1387,13 @@ impl NotesTool {
                 return Invocation::failed(
                     format!("`{stem}` would be a near-copy of `{}`", other.display()),
                     format!(
-                        "Nothing was written. The corpus is curated: a note in it is one somebody \
-                         decided was worth keeping, so a near-copy makes the index worse for every \
-                         reader of it. Grow the note that exists instead (`action` = \"append\", \
-                         `name` = {other_stem:?}), or rewrite it deliberately (`action` = \
-                         \"replace\").\n\n\
+                        "Nothing was written. The note that exists is the one to grow, and this is \
+                         the call that does it: `action` = \"append\", `name` = {other_stem:?}, \
+                         `text` = what this one adds - \
+                         `{{\"action\": \"append\", \"name\": \"{other_stem}\", \"text\": \"...\"}}`. \
+                         Or rewrite it deliberately (`action` = \"replace\").\n\n\
+                         The corpus is curated: a note in it is one somebody decided was worth \
+                         keeping, so a near-copy makes the index worse for every reader of it. \
                          The score reads a note's shape — its name, its abstract, its headings — \
                          and not what its body says, so a log filed per run under the same \
                          template as the run before reads as a copy of it whatever the two runs \
