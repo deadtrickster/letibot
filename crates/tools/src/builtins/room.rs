@@ -374,6 +374,15 @@ fn dispatch(
         .unwrap_or("")
         .trim()
         .to_string();
+    // A `kind` with no `verb` is a say: the caller said what KIND of line it wanted and left the
+    // verb out. Only a say kind counts - any other word with no verb is still no verb.
+    let verb = match verb.is_empty() {
+        false => verb,
+        true => match args.get("kind").and_then(|v| v.as_str()).map(str::trim) {
+            Some(k) if SAY_KINDS.contains(&k) => "say".to_string(),
+            _ => String::new(),
+        },
+    };
     if verb.is_empty() {
         return Err(Invocation::failed(
             "no verb",
@@ -382,6 +391,14 @@ fn dispatch(
              `holding` for the queue (see the schema).",
         ));
     }
+    // `say` carries `text` and `post` carries `body`. A caller that writes the other word means
+    // the same line, so the door copies it into the field the room reads: the frame the daemon
+    // sees is the one it has always seen.
+    let aliased = text_alias(&verb, args);
+    let args = match aliased.as_ref() {
+        Some(a) => a,
+        None => args,
+    };
     // The required field of each verb, checked here so a model that forgot one is told
     // which, in the room's own words, rather than by a refusal from three layers down.
     let missing = match verb.as_str() {
@@ -552,6 +569,23 @@ fn room_is_dm(args: &Value) -> bool {
         .and_then(|v| v.as_str())
         .map(|r| r.trim() == DM)
         .unwrap_or(false)
+}
+
+/// `say` takes `text` and `post` takes `body`. When the caller filled the other one and left this
+/// one out, the call's `text`/`body` is moved to the field the room reads, so the wire keeps its
+/// shape; `None` when there is nothing to move.
+fn text_alias(verb: &str, args: &Value) -> Option<Value> {
+    let (want, alias) = match verb {
+        "say" => ("text", "body"),
+        "post" => ("body", "text"),
+        _ => return None,
+    };
+    if nonempty(args, want) || !nonempty(args, alias) {
+        return None;
+    }
+    let mut moved = args.clone();
+    moved[want] = args[alias].clone();
+    Some(moved)
 }
 
 fn item_of(args: &Value) -> Option<u64> {
@@ -910,6 +944,80 @@ mod tests {
         );
         assert!(ok, "{text}");
         assert_eq!(link.seen.lock().unwrap()[0].1["room"], "dm");
+    }
+
+    /// `say` carries `text` and `post` carries `body`. A caller that fills the other word means the
+    /// same line, so the door moves it and the frame the daemon reads keeps its shape.
+    #[test]
+    fn a_body_said_and_a_text_posted_reach_the_room_in_their_verbs_field() {
+        let link = Recorder::new(Ok("said #1"));
+        let (ok, text) = invoke(
+            link.clone(),
+            json!({"verb": "say", "body": "the port is 5433"}),
+        );
+        assert!(ok, "{text}");
+        {
+            let seen = link.seen.lock().unwrap();
+            assert_eq!(seen[0].0, "say");
+            assert_eq!(seen[0].1["text"], "the port is 5433", "said as `text`");
+        }
+        let link = Recorder::new(Ok("posted #1 under `ram`"));
+        let (ok, text) = invoke(
+            link.clone(),
+            json!({"verb": "post", "tag": "ram", "text": "8 GB"}),
+        );
+        assert!(ok, "{text}");
+        {
+            let seen = link.seen.lock().unwrap();
+            assert_eq!(seen[0].0, "post");
+            assert_eq!(seen[0].1["body"], "8 GB", "posted as `body`");
+        }
+        // Neither verb takes an empty one of either: the refusal still names the field.
+        for args in [
+            json!({"verb": "say"}),
+            json!({"verb": "say", "body": "  "}),
+            json!({"verb": "post", "tag": "ram"}),
+        ] {
+            let link = Recorder::new(Ok("never"));
+            let (ok, text) = invoke(link, args);
+            assert!(!ok, "{text}");
+        }
+    }
+
+    /// A `kind` with no `verb` is a say: the caller named what KIND of line it wanted. A word that
+    /// is not a say kind is still no verb, and an `ask` kind still asks for its `to`.
+    #[test]
+    fn a_kind_with_no_verb_is_a_say() {
+        for kind in SAY_KINDS {
+            let link = Recorder::new(Ok("said #1"));
+            let args = json!({"kind": kind, "text": "the port is 5433", "to": "rano"});
+            let (ok, text) = invoke(link.clone(), args);
+            assert!(ok, "{kind}: {text}");
+            let seen = link.seen.lock().unwrap();
+            assert_eq!(seen[0].0, "say", "{kind} was said");
+            assert_eq!(seen[0].1["kind"], kind);
+        }
+        // Not a say kind: the no-verb refusal, not a say with a kind the room cannot read.
+        let link = Recorder::new(Ok("never"));
+        let (ok, text) = invoke(link.clone(), json!({"kind": "chatter", "text": "hi"}));
+        assert!(!ok, "{text}");
+        assert!(text.contains("no verb"), "{text}");
+        assert!(
+            link.seen.lock().unwrap().is_empty(),
+            "the room was not asked"
+        );
+        // The ask kind keeps its own rule through the fallback.
+        let link = Recorder::new(Ok("never"));
+        let (ok, text) = invoke(
+            link.clone(),
+            json!({"kind": "ask", "text": "which port?", "room": "host"}),
+        );
+        assert!(!ok, "{text}");
+        assert!(text.contains("an ask (`kind: ask`) needs `to`"), "{text}");
+        assert!(
+            link.seen.lock().unwrap().is_empty(),
+            "the room was not asked"
+        );
     }
 
     /// The beat paragraph is the link's, and the two links say opposite things: the sentence a
