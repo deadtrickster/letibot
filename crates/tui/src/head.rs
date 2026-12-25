@@ -454,8 +454,27 @@ fn replay(args: &Args, cfg: RenderConfig) {
         Ok(term) => {
             set_features(&mut app, term.features());
             // Paced, so the demo shows the streaming behaviour rather than the
-            // finished document.
+            // finished document. `LETIBOT_REPLAY_REALTIME=1` keeps the log's own gaps
+            // instead, and the head paces text as a live one does.
+            let realtime = std::env::var("LETIBOT_REPLAY_REALTIME").is_ok_and(|v| v == "1");
+            app.stream_smoothing =
+                realtime && std::env::var("LETIBOT_TUI_SMOOTH").map_or(true, |v| v != "0");
+            let first_ts = envelopes.first().map_or(0, |e| e.ts);
+            let began = now_ms();
             for env in envelopes {
+                while realtime && now_ms().saturating_sub(began) < env.ts.saturating_sub(first_ts) {
+                    app.tick(now_ms());
+                    let (w, h) = term.size();
+                    term.draw_with_cursor(&app.screen(w, h), app.cursor());
+                    std::thread::sleep(Duration::from_millis(crate::stream_pace::PACE_MS));
+                }
+                if realtime {
+                    // The log's clock is the schedule: the wait above draws and reads nothing
+                    // per frame, so a fast stream does not fall behind it.
+                    app.tick(now_ms());
+                    app.apply(ServerFrame::Event(env));
+                    continue;
+                }
                 app.apply(ServerFrame::Event(env));
                 let (w, h) = term.size();
                 if app.take_repaint() {
@@ -483,7 +502,7 @@ fn replay(args: &Args, cfg: RenderConfig) {
                 // The composer's double-tap windows are measured against a clock
                 // the head is told about, so a replay that never tells it one has
                 // an Esc from ten minutes ago still armed.
-                app.clock(now_ms());
+                app.tick(now_ms());
                 let (w, h) = term.size();
                 if app.take_repaint() {
                     term.invalidate();
@@ -1067,6 +1086,8 @@ fn live(
             link.tick(&mut app, (100, 40), &[], &[], &mut sink);
         }
         Some(term) => {
+            // A person is reading: pace streamed text, unless told not to.
+            app.stream_smoothing = std::env::var("LETIBOT_TUI_SMOOTH").map_or(true, |v| v != "0");
             let mut term = Some(term);
             while !app.should_quit() {
                 // A failed handover puts the screen back before the next pass, so a pass that runs
@@ -1715,7 +1736,12 @@ fn read_routed(term: &Terminal, app: &mut App) -> (Vec<crate::app::Key>, Vec<u8>
         app.editor_tick(Instant::now());
         return (Vec::new(), Vec::new());
     }
-    let (events, raw) = match app.editor_wait() {
+    // Held stream text is released on the clock, so the read comes back at the pacer's beat.
+    let wait = match (app.editor_wait(), app.stream_wait()) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+    let (events, raw) = match wait {
         Some(wait) if wait < crate::app::READ_PACE && !term.poll(wait) => (Vec::new(), Vec::new()),
         // The same read as bytes: the pane's program reads what the person's terminal sent and not this head's
         // decoding of it, and `ctrl-\` is a byte `key_of` maps to nothing, so this head never sees it.

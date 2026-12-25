@@ -125,6 +125,8 @@ impl App {
                 // Asked *before* the pane is replaced. The rows that stop being
                 // drawn live are the previous turn's, and once its pane is gone
                 // there is nothing left to ask which they were.
+                // A new round's first piece of text is shown at once, as the turn's first was.
+                self.reset_stream();
                 let stale_from = self.turn_first_row();
                 let previous = self.turn.as_ref();
                 // A boundary the head has ALREADY HAD: a frame may arrive twice, and rebuilding the
@@ -266,6 +268,8 @@ impl App {
                 // if it is still holding requests, and a depth read for the previous attempt is a
                 // sentence about a prompt that is no longer out.
                 self.door_queue = None;
+                // The round is out, so it is no longer waiting for a seat.
+                self.seat_wait = None;
                 self.first_byte = Some(FirstByteWait {
                     model,
                     tokens,
@@ -320,7 +324,8 @@ impl App {
                         // or copies out of a file is an instruction to the operator's terminal. It is
                         // sanitised here because the frozen-prefix lexer cannot un-freeze a byte.
                         let text = without_control_lines(&text);
-                        t.text.push(&text);
+                        t.last_channel = Some(DeltaTarget::Text);
+                        self.stream_in(DeltaTarget::Text, &text);
                         Disposition::Rendered
                     }
                     DeltaTarget::Reasoning => {
@@ -335,7 +340,8 @@ impl App {
                         // reaches the glass through the markdown renderer. And it counts - on a
                         // `messages` backend this is the channel that streams from the first second.
                         let text = without_control_lines(&text);
-                        t.reasoning.push(&text);
+                        t.last_channel = Some(DeltaTarget::Reasoning);
+                        self.stream_in(DeltaTarget::Reasoning, &text);
                         // The `thinking` switch, not a rung comparison: a set that hides the reasoning
                         // rows cannot count them as rendered, which `>= Normal` got wrong at the bottom
                         // rung.
@@ -354,6 +360,7 @@ impl App {
                         // sat at a frozen number while thousands of tokens of this went by.
                         t.raw_call.push_str(&text);
                         t.writing_call = true;
+                        t.last_channel = Some(DeltaTarget::ToolCall);
                         Disposition::Rendered
                     }
                 }

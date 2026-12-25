@@ -1475,6 +1475,13 @@ pub struct App {
     /// R737: a self-hosted door the turn is waiting for, as `(model, since_ms)`: the status row
     /// says `waiting for <model> to come back` until the lift, the ending or a new round.
     pub(crate) waiting_provider: Option<(String, u64)>,
+    /// A seat wait on a self-hosted door the round has not been sent to yet, as `(words, since_ms)`:
+    /// the daemon's `model_seat_wait` sentence. Down at the round's first byte or its end.
+    pub(crate) seat_wait: Option<(String, u64)>,
+    /// Pace streamed text for a person (see [`crate::stream_pace`]). Off unless the live head
+    /// turns it on, so a replay, a pipe and every test draw text as it arrives.
+    pub stream_smoothing: bool,
+    pub(crate) pace: crate::stream_pace::Pacer,
     /// The provider-trouble model: which lines stand, and for how long. The same model head-api
     /// sends to a chat, so the two heads show one list with one lifetime.
     pub(crate) trouble: letibot_sessionlog::notice::Feed,
@@ -2067,6 +2074,9 @@ impl App {
             first_byte: None,
             door_queue: None,
             waiting_provider: None,
+            seat_wait: None,
+            stream_smoothing: false,
+            pace: crate::stream_pace::Pacer::new(),
             trouble: letibot_sessionlog::notice::Feed::new(),
             waiting_hit: (String::new(), None),
             auto_compact_off: None,
@@ -2115,6 +2125,7 @@ impl App {
     /// nothing is in flight, which is what keeps an idle head from composing a frame per pass.
     pub fn tick(&mut self, now_ms: u64) -> bool {
         self.clock(now_ms);
+        self.pump_stream();
         self.animating()
     }
 
@@ -2125,6 +2136,8 @@ impl App {
     pub fn animating(&self) -> bool {
         // A turn in flight: the status row's spinner and its clock, and the run's own marker.
         self.turn_busy()
+            // Streamed text held back for pacing is released on the clock.
+            || self.stream_held()
             // The operator's own run: its row counts the seconds since the daemon started it.
             || self.operator_run.is_some()
             // A fold: its bar, its clock, and the phase it names. Its summary turn sends nothing.
@@ -2365,6 +2378,7 @@ mod sessions_pane;
 pub(crate) mod shared_keys;
 pub(crate) mod sidebar;
 pub(crate) mod standing;
+mod stream;
 mod summary;
 mod surface;
 mod term_pane;

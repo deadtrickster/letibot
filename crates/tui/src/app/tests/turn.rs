@@ -2616,7 +2616,7 @@ fn a_reasoning_only_round_shows_live_tokens_and_rate() {
     )));
     a.clock(11_000);
     let row = a.turn_status(160);
-    assert!(row.contains("Responding"), "{row}");
+    assert!(row.contains("Thinking"), "a reasoning round says so: {row}");
     assert!(row.contains("500 tok"), "tokens so far: {row}");
     assert!(
         row.contains("50 tok/s"),
@@ -2686,7 +2686,7 @@ fn the_round_after_a_tool_result_streams_reasoning_and_progress() {
     )));
     a.clock(15_000);
     let row = a.turn_status(160);
-    assert!(row.contains("Responding"), "{row}");
+    assert!(row.contains("Thinking"), "{row}");
     assert!(row.contains("1000 tok"), "the new round's tokens: {row}");
     assert!(row.contains("100 tok/s"), "the new round's rate: {row}");
     assert!(

@@ -6206,9 +6206,15 @@ fn a_delta_changes_the_counts_and_nothing_else_in_the_rendered_history() {
         before.len(),
         after.len()
     );
+    // The status row is state, not history: it says `Thinking` once the round reasons.
     let differing: Vec<usize> = (0..before.len())
-        .filter(|i| before[*i] != after[*i])
+        .filter(|i| before[*i] != after[*i] && !after[*i].contains("Thinking"))
         .collect();
+    assert!(
+        after.iter().any(|l| l.contains("Thinking")),
+        "the status row says the round is thinking:\n{}",
+        after.join("\n")
+    );
     assert_eq!(
         differing.len(),
         1,

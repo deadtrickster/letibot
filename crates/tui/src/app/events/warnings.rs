@@ -174,6 +174,14 @@ impl App {
                 if code == "self_door_waiting" {
                     return Disposition::Filtered;
                 }
+                // R711's seat wait is state on the status row as well as the note it was.
+                if code == "model_seat_wait" {
+                    self.seat_wait =
+                        Some((detail.to_string(), if ts > 0 { ts } else { self.now_ms }));
+                }
+                if code == "model_seat_overrun" {
+                    self.seat_wait = None;
+                }
                 // The lift of the wait: the model has already taken the row down; the sentence
                 // falls through as the note it was.
                 // The daemon's boot, as a state and not as rows - the line on the
