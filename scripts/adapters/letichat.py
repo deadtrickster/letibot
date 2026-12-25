@@ -320,6 +320,10 @@ def all_calls(reply, tools):
 def verify_ground_first(task, reply):
     """The base-rate check: the first call reaches for an allowed source when one is needed, and does
     not when none is. The full family adds the mocked result and the cited answer."""
+    if "query_any" in task["expect"] or "answer_any" in task["expect"]:
+        import letichat_ground
+
+        return letichat_ground.verify_set(task, reply)
     name, _, bad = first_call(reply, task.get("tools"))
     want = task["expect"]["tools"]
     checks = {"tool_valid": bad is None}
