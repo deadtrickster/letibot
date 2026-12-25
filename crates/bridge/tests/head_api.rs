@@ -12459,3 +12459,58 @@ fn a_start_names_this_box_by_its_own_name() {
     assert_eq!(row["workspace"], world.worktree(), "{row}");
     assert_eq!(row["live"], true, "{row}");
 }
+
+/// A registered project's folder is a folder a start may name before any session has worked in
+/// it: `GET /v1/folders` lists what the store remembers, `projects.toml` names the projects.
+#[test]
+fn a_start_accepts_a_folder_a_registered_project_names() {
+    let _env = lock_env();
+    let world = World::start("start-regfolder", vec![Script::Text("started ok".into())]);
+    expose(&world);
+    let room = Coordinator::start("start-regfolder");
+    let named = world.dir.path().join("Projects/demo");
+    std::fs::create_dir_all(&named).unwrap();
+    let reg = world.dir.path().join("projects.toml");
+    std::fs::write(
+        &reg,
+        format!(
+            "[project.demo]\nfolders = {{ lab2x1 = \"{}\" }}\n",
+            named.display()
+        ),
+    )
+    .unwrap();
+    // The folder's daemon is the world's own: one socket reaches the session of that folder.
+    let socket = world
+        .rundir
+        .join(format!("{}.sock", letibot_bridge::daemon::key(&named)));
+    std::os::unix::fs::symlink(&world.socket, &socket).unwrap();
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+    let (status, row) = start_session(
+        addr,
+        TOKEN_A,
+        json!({ "folder": named.display().to_string(), "host": "local" }),
+    );
+    assert_eq!(status, 201, "a registered project's folder: {row}");
+    assert_eq!(row["workspace"], named.display().to_string(), "{row}");
+    let id = row["id"].as_str().expect("the id").to_string();
+    let (status, body) = call(addr, "GET", "/v1/sessions", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let started = v["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == id.as_str())
+        .expect("the started session");
+    assert_eq!(started["project"], "demo", "{body}");
+    // A folder neither the store remembers nor the registry names is still refused.
+    let stray = world.dir.path().join("stray");
+    std::fs::create_dir_all(&stray).unwrap();
+    let (status, v) = start_session(
+        addr,
+        TOKEN_A,
+        json!({ "folder": stray.display().to_string(), "host": "local" }),
+    );
+    assert_eq!(status, 400, "{v}");
+    assert_eq!(v["error"]["code"], "unknown_folder", "{v}");
+}

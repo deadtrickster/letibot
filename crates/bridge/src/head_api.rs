@@ -5461,7 +5461,13 @@ fn sessions_start_route(stream: &mut TcpStream, server: &Server, label: &str, bo
     };
     // This box's own name is `local`: a chat names the machine it runs on, not a placement.
     let own_box = want.host == "local" || want.host == server.host;
-    if !folders.contains(&want.folder) {
+    // A project's own folder is a folder the chat may name before any session was in it.
+    let projector = projects::Projector::of_server(server);
+    let box_ = match own_box {
+        true => projector.here().to_string(),
+        false => want.host.clone(),
+    };
+    if !folders.contains(&want.folder) && !projector.names_folder(&box_, &want.folder) {
         return api_error(
             stream,
             400,
