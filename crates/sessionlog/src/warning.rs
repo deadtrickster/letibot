@@ -131,6 +131,14 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // built on another door. Handled - the round went again once in this door's shape, and every
     // later request sends that shape - so the operator is told what changed and why.
     ("model_refused_reasoning", Class::Routine, Action::Nothing),
+    // A model wrote its tool call as DSML text and this daemon could not read it as a call, so the
+    // call did not run and the turn stopped with the intention left in the answer. The block is
+    // quoted there; what has to change is on the door — its parser, or the model's own markup.
+    (
+        "model_call_markup",
+        Class::Failure,
+        Action::Do("fix the door's tool-call parsing"),
+    ),
     // A lifecycle layer's `say` (`lifecycle_<event>`, read by its family): the sentence is also
     // sent to the model as a note, so it is that note restated.
     ("lifecycle", Class::Routine, Action::Nothing),
@@ -2282,10 +2290,10 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_146_routine_18_refused_and_137_failures() {
+    fn the_table_is_146_routine_18_refused_and_138_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 301, "the table's size");
+        assert_eq!(TABLE.len(), 302, "the table's size");
         // 146: housekeeping, a command's own answer, and a hiccup already being handled. The newest
         // are the claude engine's `claude_limit` and `claude_reaped`; before them `self_door_waiting`, `self_door_back`, `provider_answered` and `provider_back` (a
         // self-hosted door that is down, the lift when it answers, the lift of any provider trouble
@@ -2315,8 +2323,10 @@ mod the_register_census {
         // `breaker_reopened`.
         assert_eq!(count(Class::Routine), 146, "the limits are routine");
         assert_eq!(count(Class::Refused), 18, "the eighteen in READER_INPUT");
-        // 137, and 146 + 18 + 137 is the 301 above: every row sits in exactly one register.
-        // The newest failure is `claude_child_unstored`; before it `self_door_down` - a self-hosted door that stayed down for the
+        // 138, and 146 + 18 + 138 is the 302 above: every row sits in exactly one register.
+        // The newest failure is `model_call_markup` - a model wrote its tool call as DSML text that
+        // this daemon could not read, so the call did not run; before it `claude_child_unstored`;
+        // before it `self_door_down` - a self-hosted door that stayed down for the
         // whole restart window, so the turn ended and the session keeps watching; before it R708's
         // `config_fallback` - a `leticode.toml` that will not parse,
         // with the last clean copy standing in, so the settings in force are not the file's; before
@@ -2328,7 +2338,7 @@ mod the_register_census {
         // restart comes back on its parent's; before that R442's `reseat_prompts_nowhere` - a
         // prompt typed during a re-seat that failed, on a session whose log is closed, with
         // nowhere to go back to.
-        assert_eq!(count(Class::Failure), 137);
+        assert_eq!(count(Class::Failure), 138);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);

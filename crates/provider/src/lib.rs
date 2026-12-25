@@ -8,6 +8,7 @@ pub(crate) mod beat;
 pub mod budget;
 pub mod cache_rules;
 pub mod catalogue;
+pub mod dialect;
 pub mod doors;
 pub mod effort;
 pub mod gemini;

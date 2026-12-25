@@ -118,6 +118,9 @@ pub enum Heard {
     /// A history whose assistant messages carried no `reasoning_content`, which this door requires -
     /// filed as `model_refused_reasoning`: the re-rendered shape is sent from then on.
     Reasoning,
+    /// A tool-call block the model wrote as text and this round could not read as calls: filed as
+    /// `model_call_markup`, once per round, with the block left in the answer.
+    CallMarkup,
 }
 
 /// How much of the history is sent the empty `reasoning_content` field it has no thought for, for
@@ -458,8 +461,17 @@ impl OpenAiProvider {
     /// The chat template the server renders with, from its `/props`, or `None` when it does not
     /// answer one - a proxy, an older build, or a door that is not llama.cpp at all. A door that
     /// says nothing keeps its protocol's default rather than being guessed at.
+    ///
+    /// Read once per server for the daemon's life and shared: the mid-system rule and
+    /// [`Self::markup`] want the same bytes, and a door is not asked twice because two rules each
+    /// wanted an answer.
     fn props_chat_template(&self) -> Option<String> {
         let props = origin_of(&self.url).map(|o| format!("{o}/props"))?;
+        crate::dialect::served_template(&props, || Self::ask_props(&props))
+    }
+
+    /// The `/props` answer itself, for whoever asks first.
+    fn ask_props(props: &str) -> Option<String> {
         let resp = crate::agent::build(
             ureq::Agent::config_builder()
                 .http_status_as_error(false)
@@ -469,7 +481,7 @@ impl OpenAiProvider {
                 .timeout_global(Some(Duration::from_secs(10)))
                 .build(),
         )
-        .get(&props)
+        .get(props)
         .call()
         .ok()?;
         if !(200..300).contains(&resp.status().as_u16()) {
@@ -478,6 +490,28 @@ impl OpenAiProvider {
         let text = resp.into_body().read_to_string().ok()?;
         let v: Value = serde_json::from_str(&text).ok()?;
         v.get("chat_template")?.as_str().map(str::to_string)
+    }
+
+    /// What this door's model writes its tool calls in as TEXT: DeepSeek's DSML, or nothing.
+    ///
+    /// The name it is asked with says it, and a door the operator hosts says it again through the
+    /// template its server renders with - which is how a V4 renamed to `ds-v4.1` is still a V4.
+    /// Everything else answers [`Markup::Plain`], and `Plain` never touches a reply: holding back
+    /// another model's `<`s, or cutting a block out of an answer that meant it, would be this
+    /// daemon editing what a person was answered.
+    ///
+    /// [`Markup::Plain`]: crate::dialect::Markup::Plain
+    pub fn markup(&self) -> crate::dialect::Markup {
+        // The name answers it without asking the server, and a door whose name says V4 is not
+        // stopped to be probed first.
+        if crate::dialect::names_dsml(&self.model) {
+            return crate::dialect::Markup::Dsml;
+        }
+        let served = self
+            .self_hosted
+            .then(|| self.props_chat_template())
+            .flatten();
+        crate::dialect::markup(&self.model, served.as_deref())
     }
 
     /// Pictures as the catalogue says, and a PDF as a document only when it lists `pdf` input for
@@ -1300,7 +1334,7 @@ impl OpenAiProvider {
             resp.into_body().into_reader(),
             self.stream_silence.min(self.answer),
         ));
-        let mut acc = Accumulator::default();
+        let mut acc = Accumulator::new(self.markup());
         let mut aborted = false;
         // The last `completion_tokens` a chunk carried: the exact count, said once per change.
         let mut usage_tokens: Option<u64> = None;
@@ -1371,13 +1405,26 @@ impl OpenAiProvider {
                 None,
             ));
         }
-        if let Some(d) = acc.flush()
-            && on_delta(&d) == StreamFlow::Stop
-        {
-            return Err(BackendError::Aborted);
+        // What the blocks the stream held out turned out to be is decided ONCE, here: the stream
+        // cannot say while it is running whether the server parsed one, and the deltas and the row
+        // must not disagree about what the model said.
+        let resolved = acc.resolve(&self.model);
+        for late in resolved.late.iter() {
+            if on_delta(&Delta::Text(late.clone())) == StreamFlow::Stop {
+                return Err(BackendError::Aborted);
+            }
+        }
+        if let Some(said) = &resolved.warning {
+            // One sentence for the round, on the daemon's log first: a call the model asked for did
+            // not run, and the turn stopped instead.
+            eprintln!("  {said}");
+            if let Some(notes) = &self.notes {
+                notes(Heard::CallMarkup, said.clone());
+            }
         }
         let wall_ms = started.elapsed().as_millis() as u64;
-        Ok(acc.finish(
+        Ok(acc.finish_resolved(
+            resolved,
             &self.model,
             &self.creds,
             wall_ms,
@@ -1442,13 +1489,30 @@ fn in_band_refusal(chunk: &Value, status: u16, retry_after: Option<u64>) -> Opti
     })
 }
 
+/// The largest run a call block may hold the stream on. A run bigger than this is not a block:
+/// the model wrote `<｜DSML｜` and then an answer, and the held text goes out as the words it
+/// is. Generous on purpose — one call carrying a whole file is a block — but a bound, because the
+/// alternative is holding up a person's answer for the rest of the stream.
+const MAX_BLOCK_BYTES: usize = 1 << 20;
+
 /// What the deltas build up, and the last chunk's usage.
 #[derive(Default)]
 struct Accumulator {
     text: String,
-    /// Bytes of `text` already sent as `Delta::Text`. The rest may be call markup, held until
-    /// the stream says whether calls came with it.
+    /// Raw bytes of `text` dealt with: sent as `Delta::Text`, or held out of the stream as a call
+    /// block whose fate the end of the round decides.
     shown: usize,
+    /// Raw bytes of `text` already searched for a call block.
+    scan: usize,
+    /// The run at the tail held back because it may still become a call block. Nothing after it
+    /// has been sent, and nothing after it will be until it resolves.
+    held: Held,
+    /// The blocks that closed, in the order they came, each held out of the stream.
+    blocks: Vec<(usize, usize)>,
+    /// Whether a block that never closed grew past [`MAX_BLOCK_BYTES`].
+    oversize: bool,
+    /// The dialect this door's model writes its calls in: `Plain` never looks at the text.
+    dialect: crate::dialect::Markup,
     reasoning: String,
     calls: Vec<(String, String, String)>, // (id, name, arguments) by index
     finish: Option<Finish>,
@@ -1459,7 +1523,39 @@ struct Accumulator {
     model: Option<String>,
 }
 
+/// The run at the tail of an answer that is not words yet.
+#[derive(Debug, Default, Clone, Copy)]
+enum Held {
+    #[default]
+    None,
+    /// A proper prefix of the DSML marker at `at`: the next bytes may complete it.
+    Prefix { at: usize },
+    /// The whole marker at `at`: the block it opens has not closed.
+    Marker { at: usize },
+}
+
+/// What one round's call markup turned out to be. The stream holds every block out and cannot say,
+/// while it is running, whether the server parsed it: only the end of the round knows.
+struct Resolved {
+    /// The answer's words, with a block the calls were held in taken out of them.
+    text: String,
+    /// The calls read back out of a block the server left in the text as their only copy.
+    parsed: Vec<ToolCall>,
+    /// Held text that turns out to be words. It never reached the stream, so it goes out now.
+    late: Vec<String>,
+    /// One sentence about a block that could not be read, for the operator to read.
+    warning: Option<String>,
+}
+
 impl Accumulator {
+    /// A round on a door whose model writes its calls in `dialect`.
+    fn new(dialect: crate::dialect::Markup) -> Self {
+        Self {
+            dialect,
+            ..Self::default()
+        }
+    }
+
     /// One SSE chunk → the deltas it carries, in order.
     fn absorb(&mut self, chunk: &Value) -> Vec<Delta> {
         let mut out = Vec::new();
@@ -1517,12 +1613,7 @@ impl Accumulator {
                 && !t.is_empty()
             {
                 self.text.push_str(t);
-                let held = call_markup::start(&self.text[self.shown..])
-                    .map_or(self.text.len(), |at| self.shown + at);
-                if held > self.shown {
-                    out.push(Delta::Text(self.text[self.shown..held].to_string()));
-                    self.shown = held;
-                }
+                out.extend(self.text_out().into_iter().map(Delta::Text));
             }
             if let Some(calls) = delta.get("tool_calls").and_then(|v| v.as_array()) {
                 for c in calls {
@@ -1567,18 +1658,196 @@ impl Accumulator {
         self.calls.iter().any(|(_, name, _)| !name.is_empty())
     }
 
-    /// The held tail as one last delta when no call came: then it was prose after all.
-    fn flush(&mut self) -> Option<Delta> {
-        if self.has_calls() || self.shown == self.text.len() {
-            return None;
-        }
-        let rest = self.text[self.shown..].to_string();
-        self.shown = self.text.len();
-        Some(Delta::Text(rest))
+    /// The calls the server made, by name, in the order it made them.
+    fn names(&self) -> Vec<&str> {
+        self.calls
+            .iter()
+            .map(|(_, name, _)| name.as_str())
+            .filter(|n| !n.is_empty())
+            .collect()
     }
 
-    fn finish(
+    /// The text that may go out now: everything up to the first byte that could still become a
+    /// call block.
+    ///
+    /// A block that closed is held out of the stream — it is either a second copy of the calls the
+    /// server made or the calls themselves, and only the end of the round says which — and a block
+    /// still open is held to its close and no further: the text after a block streams on, so a
+    /// block never holds up an answer. A run that stops looking like the marker is released the
+    /// moment it diverges, not at the end of the stream.
+    fn text_out(&mut self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.dialect == crate::dialect::Markup::Plain {
+            // Not this model's dialect. Its words are its own and every byte goes out as it
+            // arrives: nothing here holds a `<` back or cuts a block out of another model's text.
+            self.emit_to(self.text.len(), &mut out);
+            self.scan = self.text.len();
+            return out;
+        }
+        loop {
+            match self.held {
+                Held::None => {
+                    match self.text[self.scan..].find(call_markup::DSML) {
+                        Some(rel) => {
+                            let at = self.scan + rel;
+                            self.emit_to(at, &mut out);
+                            self.held = Held::Marker { at };
+                            self.scan = at + call_markup::DSML.len();
+                        }
+                        // The tail may still become the marker; anything else is text.
+                        None => {
+                            match call_markup::partial_at_tail(
+                                &self.text[self.scan..],
+                                call_markup::DSML,
+                            ) {
+                                Some(rel) => {
+                                    let at = self.scan + rel;
+                                    self.emit_to(at, &mut out);
+                                    self.held = Held::Prefix { at };
+                                }
+                                None => {
+                                    self.emit_to(self.text.len(), &mut out);
+                                    self.scan = self.text.len();
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                Held::Prefix { at } => {
+                    let tail = &self.text[at..];
+                    if tail.starts_with(call_markup::DSML) {
+                        self.held = Held::Marker { at };
+                    } else if call_markup::could_be_an_opener(tail, call_markup::DSML) {
+                        break;
+                    } else {
+                        // It diverged: the run was prose after all. Its first byte cannot begin
+                        // the marker again, so the search goes on after it.
+                        self.held = Held::None;
+                        self.scan = self.scan.max(at + 1);
+                    }
+                }
+                Held::Marker { at } => {
+                    let after = &self.text[at + call_markup::DSML.len()..];
+                    if call_markup::DSML_CALLS_SUFFIX.starts_with(after)
+                        && after.len() < call_markup::DSML_CALLS_SUFFIX.len()
+                    {
+                        // ` calls>` is still arriving; a marker that opens something else is not
+                        // markup, so this cannot be answered from what has come.
+                        break;
+                    }
+                    if !after.starts_with(call_markup::DSML_CALLS_SUFFIX) {
+                        self.held = Held::None;
+                        self.scan = self.scan.max(at + call_markup::DSML.len());
+                        continue;
+                    }
+                    match call_markup::block(&self.text, at) {
+                        Some((_, end, _)) => {
+                            self.blocks.push((at, end));
+                            // The block is out of the stream; what comes after it is not.
+                            self.shown = end;
+                            self.scan = end;
+                            self.held = Held::None;
+                        }
+                        None => {
+                            if self.text.len() - at > MAX_BLOCK_BYTES {
+                                self.held = Held::None;
+                                self.scan = self.text.len();
+                                self.oversize = true;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The words from what has been sent up to `to`, and `shown` moves there.
+    fn emit_to(&mut self, to: usize, out: &mut Vec<String>) {
+        if to > self.shown {
+            out.push(self.text[self.shown..to].to_string());
+            self.shown = to;
+        }
+    }
+
+    /// What the round ends with: the answer's words, the calls its blocks held, and what the
+    /// stream never sent because it was held as a block.
+    fn resolve(&self, model: &str) -> Resolved {
+        if self.dialect == crate::dialect::Markup::Plain {
+            return Resolved {
+                text: self.text.clone(),
+                parsed: Vec::new(),
+                late: Vec::new(),
+                warning: None,
+            };
+        }
+        let mut text = String::new();
+        let mut parsed: Vec<ToolCall> = Vec::new();
+        let mut late: Vec<String> = Vec::new();
+        let mut warning: Option<String> = None;
+        let mut removed = false;
+        let mut cursor = 0usize;
+        for (at, end) in &self.blocks {
+            text.push_str(&self.text[cursor..*at]);
+            let body = &self.text[*at..*end];
+            match call_markup::parse_dsml(body) {
+                // The block is the call's only copy: the server left it in the text, so this
+                // daemon reads it back and the call runs.
+                Some(calls) if !self.has_calls() => {
+                    parsed.extend(calls);
+                    removed = true;
+                }
+                // The server made these very calls and echoed the block beside them: the block is
+                // a second copy of a call that runs once.
+                Some(calls) if same_calls(&calls, &self.names()) => removed = true,
+                // The server's calls are not the block's. Neither copy may be thrown away: a call
+                // dropped is one that never runs, and one added beside the server's runs twice. So
+                // the block stays in the words and the mismatch is said once.
+                Some(calls) => {
+                    text.push_str(body);
+                    late.push(body.to_string());
+                    warning.get_or_insert_with(|| mismatch_said(model, &calls, &self.names()));
+                }
+                None => {
+                    text.push_str(body);
+                    late.push(body.to_string());
+                    warning.get_or_insert_with(|| unreadable_said(model, body));
+                }
+            }
+            cursor = *end;
+        }
+        text.push_str(&self.text[cursor..]);
+        match self.held {
+            // A marker whose block never closed was never sent: it is text, and it is worth a line.
+            Held::Marker { at } => {
+                late.push(self.text[at.max(cursor)..].to_string());
+                warning.get_or_insert_with(|| unclosed_said(model));
+            }
+            // A run that stopped short of the marker is punctuation in an answer.
+            Held::Prefix { at } => late.push(self.text[at.max(cursor)..].to_string()),
+            Held::None => {}
+        }
+        if self.oversize && warning.is_none() {
+            warning = Some(too_large_said(model));
+        }
+        if removed {
+            // The block took the model's trailing newlines with it.
+            text.truncate(text.trim_end().len());
+        }
+        Resolved {
+            text,
+            parsed,
+            late,
+            warning,
+        }
+    }
+
+    fn finish_resolved(
         self,
+        resolved: Resolved,
         model: &str,
         creds: &Credentials,
         wall_ms: u64,
@@ -1617,7 +1886,7 @@ impl Accumulator {
                     .and_then(|m| m.prices)
             })
             .map(|p| p.micros(prompt_tokens, cached_tokens, generated_tokens));
-        let tool_calls: Vec<ToolCall> = self
+        let mut tool_calls: Vec<ToolCall> = self
             .calls
             .into_iter()
             .filter(|(_, name, _)| !name.is_empty())
@@ -1633,15 +1902,14 @@ impl Accumulator {
                 arguments,
             })
             .collect();
-        // The server's echo of the calls it parsed is not words the model said: kept, it is
-        // re-sent as content beside the same calls.
-        let text = if tool_calls.is_empty() {
-            self.text
-        } else {
-            call_markup::strip(&self.text).to_string()
-        };
+        // A block the server left in the text held the calls themselves, and this daemon read them
+        // back. It named none of them, so each gets a minted id like any other unnamed call.
+        tool_calls.extend(resolved.parsed.into_iter().map(|c| ToolCall {
+            id: letibot_transcript::mint_call_id(),
+            ..c
+        }));
         Completion {
-            text,
+            text: resolved.text,
             reasoning: self.reasoning,
             tool_calls,
             finish: self.finish.unwrap_or(Finish::Stop),
@@ -1658,6 +1926,77 @@ impl Accumulator {
             thoughts: Vec::new(),
         }
     }
+
+    /// The row this round ends with, resolving its markup on the spot. A real round resolves ONCE
+    /// — the stream needs the held text and the warning — and hands the answer to
+    /// [`Self::finish_resolved`]; this is for a test that has a finished accumulator and no stream.
+    #[cfg(test)]
+    fn finish(
+        self,
+        model: &str,
+        creds: &Credentials,
+        wall_ms: u64,
+        preset: &'static crate::presets::Preset,
+        catalogue: &crate::catalogue::Catalogue,
+    ) -> Completion {
+        let resolved = self.resolve(model);
+        self.finish_resolved(resolved, model, creds, wall_ms, preset, catalogue)
+    }
+}
+
+/// The block and the server's calls name the same calls in the same order: then the block is the
+/// echo of a call that runs once, and nothing else may be read out of it.
+fn same_calls(block: &[ToolCall], names: &[&str]) -> bool {
+    block.len() == names.len()
+        && block
+            .iter()
+            .zip(names)
+            .all(|(call, name)| call.name == *name)
+}
+
+/// A block the server's own calls are not: said once for the round, because a person has to know
+/// the two copies of the round's calls disagree and which one ran.
+fn mismatch_said(model: &str, block: &[ToolCall], names: &[&str]) -> String {
+    format!(
+        "{model} echoed a DSML tool-call block beside the calls its server parsed, and they are \
+         not the same: the block names [{}], the server [{}]. Neither copy was executed a second \
+         time and the block stayed in the answer as text, so what the model asked for is \
+         readable.",
+        block
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", "),
+        names.join(", "),
+    )
+}
+
+/// A block that closed but could not be read: the call did not run, and the block is where the
+/// person can see what the model asked for.
+fn unreadable_said(model: &str, body: &str) -> String {
+    format!(
+        "{model} wrote a DSML tool-call block this daemon could not read, so the call did not run. \
+         The block stays in the answer as text; it begins `{}`.",
+        body.chars().take(160).collect::<String>()
+    )
+}
+
+/// A marker whose block never closed: the stream ended inside it, so there was nothing to read.
+fn unclosed_said(model: &str) -> String {
+    format!(
+        "{model} opened a DSML tool-call block and the stream ended before its `</｜DSML｜ calls>` \
+         arrived, so the call did not run and the run stays in the answer as text."
+    )
+}
+
+/// A run that grew past [`MAX_BLOCK_BYTES`] without closing: this daemon stopped treating it as a
+/// block and sent the text, which is the smaller loss and the one that needs saying.
+fn too_large_said(model: &str) -> String {
+    format!(
+        "{model} held the stream on a DSML tool-call block for more than {} bytes without closing \
+         it, so this daemon sent the text as words and the call did not run.",
+        MAX_BLOCK_BYTES
+    )
 }
 
 #[cfg(test)]
@@ -1808,54 +2147,306 @@ mod tests {
         }
     }
 
-    /// A server that echoes the DSML block as `content` beside the `tool_calls` it parsed: the
-    /// stream never shows the markup, the opener split across chunks included, and the row keeps
-    /// only the words before it.
-    #[test]
-    fn dsml_echoed_beside_calls_is_held_and_dropped() {
-        let creds = Credentials {
+    /// A round's accumulator on a door whose model writes its calls as DSML.
+    fn dsml_round() -> Accumulator {
+        Accumulator::new(crate::dialect::Markup::Dsml)
+    }
+
+    /// A round's accumulator on a door that writes none.
+    fn plain_round() -> Accumulator {
+        Accumulator::default()
+    }
+
+    /// The words one piece of `content` sends out, and nothing else.
+    fn words(a: &mut Accumulator, piece: &str) -> String {
+        a.absorb(&json!({"choices": [{"delta": {"content": piece}}]}))
+            .into_iter()
+            .filter_map(|d| match d {
+                Delta::Text(t) => Some(t),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The block the DeepSeek V4 template tells the model to write, for one `bash` call.
+    const BLOCK: &str = "<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"bash\">\n\
+         <｜DSML｜ parameter name=\"command\" string=\"true\">ls</｜DSML｜ parameter>\n\
+         </｜DSML｜ invoke>\n</｜DSML｜ calls>";
+
+    /// The row's ending with no prices behind it.
+    fn free() -> Credentials {
+        Credentials {
             key: "k".into(),
             from: "test".into(),
             prices: Default::default(),
             url: None,
-        };
-        let mut a = Accumulator::default();
+        }
+    }
+
+    /// A server that echoes the DSML block as `content` beside the `tool_calls` it parsed: the
+    /// stream never shows the markup, the opener split across chunks included, the row keeps only
+    /// the words before it, and the call is there ONCE - the block is not read a second time.
+    #[test]
+    fn dsml_echoed_beside_calls_is_held_and_dropped() {
+        let mut a = dsml_round();
         let mut shown = String::new();
         for piece in [
             "Checking.\n\n<",
             "｜DS",
             "ML｜ calls>\n<｜DSML｜ invoke name=\"bash\">",
+            "<｜DSML｜ parameter name=\"command\" string=\"true\">ls</｜DSML｜ parameter>",
             "</｜DSML｜ invoke>\n</｜DSML｜ calls>",
         ] {
-            for d in a.absorb(&json!({"choices": [{"delta": {"content": piece}}]})) {
-                if let Delta::Text(t) = d {
-                    shown.push_str(&t);
-                }
-            }
+            shown.push_str(&words(&mut a, piece));
         }
         let call = json!({"index": 0, "id": "c1", "function": {"name": "bash", "arguments": "{}"}});
         a.absorb(&json!({"choices": [{"delta": {"tool_calls": [call]}}]}));
-        assert!(a.flush().is_none(), "the held markup was sent");
+        let r = a.resolve("m");
+        assert!(
+            r.late.is_empty(),
+            "the held block was sent as text: {:?}",
+            r.late
+        );
+        assert!(r.warning.is_none(), "a matching echo is not a fault");
+        assert!(
+            r.parsed.is_empty(),
+            "the server made the call, not this daemon"
+        );
         assert_eq!(shown, "Checking.\n\n");
         let c = a.finish(
             "m",
-            &creds,
+            &free(),
             1,
             &crate::presets::DEEPSEEK,
-            &crate::catalogue::Catalogue::default(),
+            &Default::default(),
+        );
+        assert_eq!(c.text, "Checking.");
+        assert_eq!(c.tool_calls.len(), 1, "the call runs once, never twice");
+        assert_eq!(c.tool_calls[0].id, "c1");
+    }
+
+    /// A `<` that never becomes a marker was punctuation: it was held while it could still have
+    /// become one and goes out at the end, unsaid.
+    #[test]
+    fn a_held_prefix_that_never_becomes_a_marker_is_released() {
+        let mut a = dsml_round();
+        let shown = words(&mut a, "a <");
+        assert_eq!(shown, "a ", "the `<` could still have been the marker");
+        let r = a.resolve("m");
+        assert_eq!(r.late, vec!["<".to_string()]);
+        assert!(r.warning.is_none(), "a stray `<` is not a fault");
+        assert_eq!(r.text, "a <");
+    }
+
+    /// A block the server did NOT parse is the call's only copy: it is read back, it leaves the
+    /// text, and the call runs from the block.
+    #[test]
+    fn a_block_the_server_left_in_the_text_becomes_the_calls() {
+        let mut a = dsml_round();
+        let shown = words(&mut a, "Checking.\n\n") + &words(&mut a, BLOCK);
+        let r = a.resolve("mia/DeepSeek-V4.1-Flash");
+        assert_eq!(r.parsed.len(), 1, "the block held a call");
+        assert_eq!(r.parsed[0].name, "bash");
+        assert_eq!(r.parsed[0].arguments, r#"{"command":"ls"}"#);
+        assert!(
+            r.late.is_empty(),
+            "the block reached the answer: {:?}",
+            r.late
+        );
+        assert_eq!(shown, "Checking.\n\n");
+        let c = a.finish(
+            "m",
+            &free(),
+            1,
+            &crate::presets::DEEPSEEK,
+            &Default::default(),
         );
         assert_eq!(c.text, "Checking.");
         assert_eq!(c.tool_calls.len(), 1);
+        assert!(!c.tool_calls[0].id.is_empty(), "a minted id names it");
     }
 
-    /// A held `<` with no call after it was prose, and reaches the stream at the end.
+    /// The bound the hold-back is held to: a closed block is held out of the stream, and the text
+    /// AFTER it streams on while it waits. An answer is never held up by a block behind it.
     #[test]
-    fn a_held_tail_without_calls_is_flushed() {
-        let mut a = Accumulator::default();
-        let shown: Vec<_> = a.absorb(&json!({"choices": [{"delta": {"content": "a <"}}]}));
-        assert!(matches!(shown.as_slice(), [Delta::Text(t)] if t == "a "));
-        assert!(matches!(a.flush(), Some(Delta::Text(t)) if t == "<"));
-        assert!(a.flush().is_none());
+    fn the_text_after_a_block_streams_while_the_block_is_held() {
+        let mut a = dsml_round();
+        let mut shown = String::new();
+        for piece in [
+            "before ",
+            "<｜DSML｜ cal",
+            "ls>\n<｜DSML｜ invoke name=\"bash\">\n",
+            "<｜DSML｜ parameter name=\"command\" string=\"true\">ls</｜DSML｜ parameter>\n",
+            "</｜DSML｜ invoke>\n</｜DSML｜ calls>",
+            " after",
+        ] {
+            shown.push_str(&words(&mut a, piece));
+            // While the block is open nothing may pass it, and once it closes everything after it
+            // goes: the held run is the block and nothing else.
+            assert!(!shown.contains("DSML"), "the markup leaked: {shown:?}");
+        }
+        assert_eq!(shown, "before  after");
+        let r = a.resolve("m");
+        assert_eq!(r.parsed.len(), 1);
+        assert_eq!(r.text, "before  after");
+    }
+
+    /// A block that closed but cannot be read stays in the answer as the words it is, once, and is
+    /// said once: a call invented from a half-written tag would run something the model did not
+    /// ask for.
+    #[test]
+    fn a_malformed_block_stays_as_text_and_is_said_once() {
+        let broken = "<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"bash\">\n\
+             <｜DSML｜ parameter name=\"n\" string=\"false\">512M</｜DSML｜ parameter>\n\
+             </｜DSML｜ invoke>\n</｜DSML｜ calls>";
+        let mut a = dsml_round();
+        let shown = words(&mut a, "Checking.\n\n") + &words(&mut a, broken);
+        let r = a.resolve("m");
+        assert!(
+            r.parsed.is_empty(),
+            "a block that cannot be read makes no call"
+        );
+        assert_eq!(shown, "Checking.\n\n", "it is held while unresolved");
+        assert_eq!(
+            r.late,
+            vec![broken.to_string()],
+            "the block goes out as the words it is"
+        );
+        let said = r
+            .warning
+            .expect("the round says it could not read the block");
+        assert!(said.contains("could not read"), "{said}");
+        assert_eq!(said.matches("512M").count(), 1, "the block is quoted once");
+        let c = a.finish(
+            "m",
+            &free(),
+            1,
+            &crate::presets::DEEPSEEK,
+            &Default::default(),
+        );
+        assert_eq!(c.text, format!("Checking.\n\n{broken}"));
+        assert!(c.tool_calls.is_empty());
+    }
+
+    /// A marker whose block never closed: the stream ended inside the call, so there was nothing
+    /// to read. The run reaches the answer as text and the round says so once.
+    #[test]
+    fn a_marker_that_never_closes_is_text_and_is_said_once() {
+        let mut a = dsml_round();
+        let shown = words(
+            &mut a,
+            "Checking.\n\n<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"bash\">",
+        );
+        assert_eq!(shown, "Checking.\n\n");
+        let r = a.resolve("m");
+        assert!(r.parsed.is_empty());
+        assert_eq!(r.late.len(), 1);
+        assert!(r.late[0].starts_with("<｜DSML｜ calls>"));
+        assert!(
+            r.warning
+                .expect("an open block is said")
+                .contains("the stream ended")
+        );
+    }
+
+    /// A marker that opens no calls block is not markup: it goes back into the stream the moment
+    /// it diverges, and the answer after it is not held for the rest of the round.
+    #[test]
+    fn a_marker_that_opens_nothing_is_released_as_soon_as_it_diverges() {
+        let mut a = dsml_round();
+        let mut shown = words(&mut a, "a <｜DS");
+        assert_eq!(shown, "a ", "the marker is still arriving");
+        shown.push_str(&words(&mut a, "ML｜x then the rest"));
+        assert_eq!(shown, "a <｜DSML｜x then the rest");
+        let r = a.resolve("m");
+        assert!(r.warning.is_none(), "a marker that opens nothing is prose");
+        assert!(r.late.is_empty());
+        assert_eq!(r.text, "a <｜DSML｜x then the rest");
+    }
+
+    /// A block that never closes is held while it could still be one, up to a bound: the byte past
+    /// the bound is the answer's words, they go out, and the round says it stopped holding. Without
+    /// the bound a stray marker holds a person's answer for the length of the stream.
+    #[test]
+    fn a_block_that_grows_past_the_bound_is_released_and_said() {
+        let open = "<｜DSML｜ calls>";
+        let mut a = dsml_round();
+        assert_eq!(words(&mut a, open), "", "the marker opened a block");
+        let filler = "x".repeat(MAX_BLOCK_BYTES - open.len());
+        assert_eq!(words(&mut a, &filler), "", "held: a block may be long");
+        let out = words(&mut a, "y");
+        assert_eq!(
+            out,
+            format!("{open}{filler}y"),
+            "the byte past the bound released the run"
+        );
+        let r = a.resolve("m");
+        assert!(r.parsed.is_empty(), "a run that never closed is not a call");
+        assert!(
+            r.warning
+                .expect("the bound is said")
+                .contains("without closing")
+        );
+    }
+
+    /// A door that writes no call markup is not read at all: the literal block, a split opener and
+    /// all, goes out in order as the model said it and stays in the row verbatim. This is the whole
+    /// of the point of the dialect gate.
+    #[test]
+    fn another_dialects_text_is_untouched() {
+        let mut a = plain_round();
+        let mut shown = String::new();
+        for piece in ["Checking.\n\n<", "｜DS", "ML｜ calls>\n", BLOCK, "\ndone"] {
+            shown.push_str(&words(&mut a, piece));
+        }
+        assert_eq!(
+            shown,
+            format!("Checking.\n\n<｜DSML｜ calls>\n{BLOCK}\ndone")
+        );
+        let r = a.resolve("glm-5.3-flash");
+        assert!(
+            r.parsed.is_empty(),
+            "no call is read out of another model's text"
+        );
+        assert!(r.warning.is_none());
+        assert!(r.late.is_empty(), "nothing was held back");
+        let c = a.finish("m", &free(), 1, &crate::presets::GLM, &Default::default());
+        assert_eq!(
+            c.text,
+            format!("Checking.\n\n<｜DSML｜ calls>\n{BLOCK}\ndone")
+        );
+    }
+
+    /// A block whose calls are NOT the ones the server made: neither copy runs twice and neither is
+    /// thrown away. The block stays in the answer and the mismatch is said.
+    #[test]
+    fn a_block_that_disagrees_with_the_servers_calls_is_said_and_kept() {
+        let mut a = dsml_round();
+        words(&mut a, "Checking.\n\n");
+        words(&mut a, BLOCK);
+        let call = json!({"index": 0, "id": "c1", "function": {"name": "read", "arguments": "{}"}});
+        a.absorb(&json!({"choices": [{"delta": {"tool_calls": [call]}}]}));
+        let r = a.resolve("m");
+        assert!(
+            r.parsed.is_empty(),
+            "the block is not read beside the server's calls"
+        );
+        assert_eq!(r.late.len(), 1, "the block goes back into the answer");
+        let said = r.warning.expect("the mismatch is said");
+        assert!(said.contains("[bash]") && said.contains("[read]"), "{said}");
+        let c = a.finish(
+            "m",
+            &free(),
+            1,
+            &crate::presets::DEEPSEEK,
+            &Default::default(),
+        );
+        assert_eq!(c.tool_calls.len(), 1, "one call ran: the server's");
+        assert_eq!(c.tool_calls[0].name, "read");
+        assert!(
+            c.text.contains(BLOCK),
+            "what the model asked for stays readable"
+        );
     }
 
     /// A reply that names no call gets an id no other turn holds. The positional `call_{i}` named
