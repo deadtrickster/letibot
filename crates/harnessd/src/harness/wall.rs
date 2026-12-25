@@ -130,6 +130,16 @@ impl Cut {
     }
 }
 
+/// A fold's verbatim tail as it stands: the items the new base carries after the record, what each
+/// costs the request, the plan the fork discloses, and what was cut so far to make them fit. Bundled
+/// because the rungs move all four together.
+struct KeptTail {
+    items: Vec<TranscriptItem>,
+    sizes: Vec<u64>,
+    plan: TailPlan,
+    cut: Cut,
+}
+
 /// What a compaction left behind: the fork's numbers and the summary turn's. Two reports because two things
 /// happened and both are disclosed, and `cached_tokens` against `reusable` is the measured cache hit the whole
 /// cached strategy exists for. The gap between them is the server's, never ours.
@@ -801,6 +811,7 @@ impl Harness {
         );
         let (started, compacted) = (Instant::now(), self.compact_with(fold));
         let ok = compacted.is_ok();
+        let stopped = compacted.as_ref().err().map(compaction_failed_because);
         match compacted {
             Ok(report) => self.report_the_fold(report, r, w, h, unit.clone()),
             Err(e) => {
@@ -838,6 +849,7 @@ impl Harness {
             ok,
             started,
             (r, resident),
+            stopped,
         );
         // It ran. Whether it HELPED is the controller's, in its own words either
         // way; what this answers is the narrower question a caller asks before
@@ -2385,7 +2397,14 @@ impl Harness {
         let mut said = DoorSay::default();
         loop {
             tried += 1;
-            match self.fold_at(fold, reseat.clone(), prefix_tokens, &rows, window) {
+            match self.fold_at(
+                fold,
+                reseat.clone(),
+                prefix_tokens,
+                &rows,
+                window,
+                said.window,
+            ) {
                 Ok(report) => return Ok(report),
                 Err(e) => match self.note_fold_refusal(&e, window, tried, &mut said) {
                     Some(next) => window = next,
@@ -2423,6 +2442,7 @@ impl Harness {
         let in_ledger = super::turns::ContextLengthRefusal {
             requested: refusal.requested.map(|n| self.fold_ledger_for_door(n)),
             limit: refusal.limit.map(|n| self.fold_ledger_for_door(n)),
+            prompt: None,
         };
         let cap = self.fold_ledger_for_door(fold_output_cap(&self.cfg));
         let next = fold_window_after_refusal(window, in_ledger, cap);
@@ -2468,8 +2488,10 @@ impl Harness {
     }
 
     /// The fold, planned against `window` in ledger units: every plan below reads it as the window
-    /// the folding model has. Split out of `compact_inner` so a refusal can re-plan it against a
-    /// smaller one; nothing here decides whether to run again.
+    /// the folding model has. `door_window` is that window in the door's OWN tokens when a refusal
+    /// has named it, so a plan after a refusal is sized by the number that refused the last one.
+    /// Split out of `compact_inner` so a refusal can re-plan it against a smaller one; nothing here
+    /// decides whether to run again.
     fn fold_at(
         &mut self,
         fold: crate::wall::Fold,
@@ -2477,6 +2499,7 @@ impl Harness {
         prefix_tokens: u64,
         rows: &[String],
         window: u64,
+        door_window: Option<u64>,
     ) -> Result<CompactReport, HarnessError> {
         let mut sink = CapturingSink::new(self.hub.clone());
         // What the next turn needs, in the same units: the wall a fold has to get under. Off THIS
@@ -2518,6 +2541,21 @@ impl Harness {
                 }
             };
             letibot_turn::plan_overrun_beside(&per_item, prefix_tokens, window, thinking)
+        };
+        // The door's own count decides whether the whole conversation is sent in place: a summary
+        // turn asks for its record on top of the conversation, and a door whose window the plan only
+        // believes it knows refuses it. Known not to fit, the fold is cut from the start - the
+        // two-half plan or the rolling one build their prompts to the door's numbers.
+        let plan = if plan == OverrunPlan::NotOverrun
+            && !self.door_holds(
+                prefix_tokens,
+                door_window,
+                self.sent_len(),
+                self.in_place_cap() + letibot_turn::compaction::ASK_ROOM,
+            ) {
+            plan_cut(&per_item, prefix_tokens, window)
+        } else {
+            plan
         };
         match plan {
             // The ordinary path, and the one that runs almost always.
@@ -2597,6 +2635,11 @@ impl Harness {
                             &items, &per_item, split, fold_room, scores,
                         ),
                         None => split,
+                    })
+                    // A door that has named its window does not hold the first half: the rolling
+                    // plan builds its prompts to the door's numbers instead.
+                    .filter(|split| {
+                        self.first_half_holds(prefix_tokens, door_window, &per_item, *split)
                     })
                     // The residue, before a turn is spent on it: a fold that keeps so much
                     // verbatim that the wall is still there has freed nothing.
@@ -2763,6 +2806,61 @@ impl Harness {
                         };
                     }
                 }
+                // The floor of the base this fold can leave, judged before a summary turn is spent on
+                // it: the prefix, the shortest record worth writing, the map, the facts and the kept
+                // items against the target. A tail that alone sits at the wall is cut now, and a base
+                // over the target with nothing kept is refused here with the numbers.
+                let target = window.saturating_sub(headroom);
+                let facts_tokens = facts_tokens(self.engine.vocab(), &self.harness_facts());
+                let map = map_tokens(self.engine.vocab(), &self.recall_map);
+                let beside = prefix_tokens
+                    .saturating_add(letibot_turn::MIN_SUMMARY_TOKENS)
+                    .saturating_add(map)
+                    .saturating_add(facts_tokens);
+                let mut kept_tail = KeptTail {
+                    items: tail,
+                    sizes: kept,
+                    plan: tail_plan,
+                    cut,
+                };
+                if beside.saturating_add(kept_tail.sizes.iter().sum::<u64>()) > target {
+                    let (fitted, dropped) = self.fit_the_tail(
+                        &items,
+                        &per_item,
+                        kept_tail,
+                        target.saturating_sub(beside),
+                    );
+                    kept_tail = fitted;
+                    if dropped {
+                        no_tail = Some("window_too_small");
+                    }
+                    let floor = prefix_tokens
+                        .saturating_add(letibot_turn::MIN_SUMMARY_TOKENS)
+                        .saturating_add(map_tokens(self.engine.vocab(), &self.recall_map))
+                        .saturating_add(facts_tokens)
+                        .saturating_add(kept_tail.sizes.iter().sum::<u64>());
+                    if floor > target {
+                        let (floor_shown, target_shown, prefix_shown) = (
+                            self.fold_shown(floor),
+                            self.fold_shown(target),
+                            self.fold_shown(prefix_tokens),
+                        );
+                        return Err(HarnessError::Setup(format!(
+                            "this fold cannot get the session under the wall: with nothing kept \
+                             verbatim and the shortest record worth writing, the base is {floor_shown} \
+                             token(s) of the {target_shown} the next turn needs (the prompt's prefix \
+                             alone is {prefix_shown}), so no summary turn was spent on it. Nothing \
+                             was compacted. What helps is a larger --context-window if the server \
+                             has one, a shorter --system, or fewer seated tools."
+                        )));
+                    }
+                }
+                let KeptTail {
+                    items: mut tail,
+                    sizes: mut kept,
+                    plan: mut tail_plan,
+                    mut cut,
+                } = kept_tail;
                 // What this record is asked for: a size, and the facts the tail already carries, so a
                 // record is not sent back for something the new base holds verbatim. `resident` is the same
                 // `prefix + items` the overrun arithmetic compared against the window a few lines up.
@@ -2839,8 +2937,8 @@ impl Harness {
                 // does not fit is not declared until it has cut what it can.
                 //
                 // The judgement is in LEDGER tokens, which is what `per_item` and the ledger hold;
-                // `window` is `planning_window`, the same window converted the same way.
-                let facts_tokens = facts_tokens(self.engine.vocab(), &self.harness_facts());
+                // `window` is `planning_window`, the same window converted the same way. The map is
+                // read again after the rungs: a body they stub adds its line to it.
                 let record: u64 = (mark..self.session.items.len())
                     .filter(|&i| matches!(self.session.items[i], TranscriptItem::Assistant { .. }))
                     .map(|i| {
@@ -2851,92 +2949,41 @@ impl Harness {
                             .unwrap_or(0)
                     })
                     .sum();
-                let target = window.saturating_sub(headroom);
-                let mut base = prefix_tokens
+                let beside = prefix_tokens
                     .saturating_add(record)
-                    .saturating_add(map_tokens(self.engine.vocab(), &self.recall_map))
-                    .saturating_add(facts_tokens)
-                    .saturating_add(kept.iter().sum::<u64>());
+                    .saturating_add(map)
+                    .saturating_add(facts_tokens);
+                let mut base = beside.saturating_add(kept.iter().sum::<u64>());
                 if base > target {
-                    // Rung one: a smaller share of the history verbatim, planned under what the
-                    // record really took. A plan that carries nothing is not taken here - the
-                    // bodies below are the better cut, because they keep the exchange.
-                    let left = target.saturating_sub(prefix_tokens).saturating_sub(record);
-                    let smaller = plan_tail(&items, &per_item, left);
-                    if let Some(from) = smaller.from() {
-                        tail = items[from..].to_vec();
-                        kept = per_item[from..].to_vec();
-                        tail_plan = smaller;
-                        base = prefix_tokens
-                            .saturating_add(record)
-                            .saturating_add(map_tokens(self.engine.vocab(), &self.recall_map))
-                            .saturating_add(facts_tokens)
-                            .saturating_add(kept.iter().sum::<u64>());
+                    let (fitted, dropped) = self.fit_the_tail(
+                        &items,
+                        &per_item,
+                        KeptTail {
+                            items: tail,
+                            sizes: kept,
+                            plan: tail_plan,
+                            cut,
+                        },
+                        target.saturating_sub(beside),
+                    );
+                    let KeptTail {
+                        items: t,
+                        sizes: k,
+                        plan: p,
+                        cut: c,
+                    } = fitted;
+                    tail = t;
+                    kept = k;
+                    tail_plan = p;
+                    cut = c;
+                    if dropped {
+                        no_tail = Some("window_too_small");
                     }
-                }
-                if base > target && !tail.is_empty() {
-                    // Rung two: the largest kept bodies stand as one-line stubs the map under the
-                    // record names, `recall` reads them back. The item stays - the call, its
-                    // outcome and the words it was asked in - so a session is never left outside
-                    // the exchange it was inside just because one result was big.
-                    let tail_budget = target.saturating_sub(prefix_tokens).saturating_sub(record);
-                    let was = kept.clone();
-                    let (evicted, new_kept) = {
-                        let vocab = self.engine.vocab();
-                        let store = &*self.runtime.spiller.store;
-                        // One item's cost with `stub` standing where its body was: the row it has
-                        // now, less the body it carried and plus the stub, both counted with this
-                        // session's own vocabulary - the count the new base will be ledged at.
-                        let recount = |at: usize, stub: &str| -> u64 {
-                            let body = match &tail[at] {
-                                TranscriptItem::ToolResult { payload, .. } => payload.as_str(),
-                                _ => "",
-                            };
-                            was[at]
-                                .saturating_sub(counted(vocab, body))
-                                .saturating_add(counted(vocab, stub))
-                        };
-                        let evicted = letibot_turn::evict::shrink(
-                            &tail,
-                            &was,
-                            tail_budget,
-                            &recount,
-                            &Spilled(store),
-                        );
-                        let new_kept: Vec<u64> = (0..tail.len())
-                            .map(|at| match (&tail[at], &evicted.items[at]) {
-                                (
-                                    TranscriptItem::ToolResult { payload: old, .. },
-                                    TranscriptItem::ToolResult { payload: new, .. },
-                                ) if old != new => recount(at, new),
-                                _ => was[at],
-                            })
-                            .collect();
-                        (evicted, new_kept)
-                    };
-                    cut.bodies += evicted.units.len();
-                    cut.freed += was.iter().sum::<u64>() - new_kept.iter().sum::<u64>();
-                    self.note_evicted(&evicted.units);
-                    tail = evicted.items;
-                    kept = new_kept;
                     base = prefix_tokens
                         .saturating_add(record)
                         .saturating_add(map_tokens(self.engine.vocab(), &self.recall_map))
                         .saturating_add(facts_tokens)
                         .saturating_add(kept.iter().sum::<u64>());
-                }
-                if base > target && !tail.is_empty() {
-                    // Rung three: nothing verbatim. The recent past is not carried at all, and the
-                    // base says why - a fold that cannot fit with a tail still has to open a base.
-                    cut.tail_dropped = true;
-                    tail.clear();
-                    kept.clear();
-                    tail_plan = TailPlan::None;
-                    no_tail = Some("window_too_small");
-                    base = prefix_tokens
-                        .saturating_add(record)
-                        .saturating_add(map_tokens(self.engine.vocab(), &self.recall_map))
-                        .saturating_add(facts_tokens);
                 }
                 let judged = Judged { base, target, cut };
                 if self.engine.cancel_requested() {
@@ -2992,10 +3039,6 @@ impl Harness {
             }
 
             OverrunPlan::Cut { .. } => {
-                // R732: the clipped history the planner sized, so the fold reads what the plan planned.
-                let prefix = self.prefix.clone();
-                let scratch = format!("{}#overrun", self.transcript_id);
-
                 // A cloud provider is the affordable case. `tail_split` is carried out of the arms with the tail: the
                 // fold splits halfway BY TOKENS, so it can start mid-exchange without anybody deciding that, and such a
                 // tail opens with an answer to a question that is no longer present.
@@ -3025,6 +3068,16 @@ impl Harness {
                         // nothing, and this arm's answer is the record with no tail at all.
                         .and_then(|split| {
                             fold_split_with_room(split, &per_item, prefix_tokens, window, headroom)
+                        })
+                        // A door that has named its window and does not hold the first half: the
+                        // rolling plan below builds its prompts to the door's numbers.
+                        .filter(|chosen| {
+                            self.first_half_holds(
+                                prefix_tokens,
+                                door_window,
+                                &per_item,
+                                chosen.split,
+                            )
                         });
                     match split {
                         Some(chosen) => {
@@ -3038,35 +3091,19 @@ impl Harness {
                         // No workable fold from the two-half plan: the history is longer than the
                         // two windows that plan can read, so it is rolled instead.
                         None => {
-                            let system = self.provider_system();
-                            let answerer = Self::answerer(
-                                &self.provider,
-                                &self.prefix,
-                                &system,
-                                self.session.late_items(),
-                            );
-                            let runtime = self.runtime.clone();
                             let rolling =
                                 rolling_plan(&items, &per_item, prefix_tokens, window, |n| {
                                     self.fold_shown(n)
                                 })?;
-                            let h = summarise_rolling(
-                                &mut self.engine,
-                                &prefix,
-                                &scratch,
+                            let h = self.fold_by_rolling(
                                 &items,
+                                &per_item,
                                 &rolling,
                                 rows,
-                                &Spilled(&*runtime.spiller.store),
-                                &mut sink,
-                                &answerer,
-                                // The pair the session last measured: the fold's size on the row is
-                                // the MODEL's count, and a fold off to one side is the one whose
-                                // prompt the server reports no prefill frame for.
-                                self.cfg.scale(),
                                 ceiling,
-                            )
-                            .map_err(HarnessError::Turn)?;
+                                &mut sink,
+                                door_window,
+                            )?;
                             (h, Vec::new(), None)
                         }
                     }
@@ -3088,28 +3125,15 @@ impl Harness {
                             rolling.n()
                         ),
                     );
-                    let system = self.provider_system();
-                    let answerer = Self::answerer(
-                        &self.provider,
-                        &self.prefix,
-                        &system,
-                        self.session.late_items(),
-                    );
-                    let runtime = self.runtime.clone();
-                    let h = summarise_rolling(
-                        &mut self.engine,
-                        &prefix,
-                        &scratch,
+                    let h = self.fold_by_rolling(
                         &items,
+                        &per_item,
                         &rolling,
                         rows,
-                        &Spilled(&*runtime.spiller.store),
-                        &mut sink,
-                        &answerer,
-                        self.cfg.scale(),
                         ceiling,
-                    )
-                    .map_err(HarnessError::Turn)?;
+                        &mut sink,
+                        door_window,
+                    )?;
                     (h, Vec::new(), None)
                 };
 
@@ -3154,6 +3178,292 @@ impl Harness {
                     summary_cost_micros: None,
                 })
             }
+        }
+    }
+
+    /// The tail made to fit `room` ledger tokens, by the rungs in order: a smaller share of the
+    /// history verbatim under what the record really took (a plan that carries nothing is not taken -
+    /// the bodies keep the exchange), then the largest kept bodies as one-line stubs the map names and
+    /// `recall` reads back, the item itself staying, and last nothing verbatim. Judged once before the
+    /// summary turn on the shortest record worth writing, and once after it on the record as written.
+    /// Answers the tail as it now stands, and whether it was dropped.
+    fn fit_the_tail(
+        &mut self,
+        items: &[TranscriptItem],
+        per_item: &[u64],
+        mut tail: KeptTail,
+        room: u64,
+    ) -> (KeptTail, bool) {
+        if tail.sizes.iter().sum::<u64>() > room {
+            let smaller = plan_tail(items, per_item, room);
+            if let Some(from) = smaller.from() {
+                tail.items = items[from..].to_vec();
+                tail.sizes = per_item[from..].to_vec();
+                tail.plan = smaller;
+            }
+        }
+        if tail.sizes.iter().sum::<u64>() > room && !tail.items.is_empty() {
+            let was = tail.sizes.clone();
+            let (evicted, new_kept) = {
+                let vocab = self.engine.vocab();
+                let store = &*self.runtime.spiller.store;
+                // One item's cost with `stub` standing where its body was: the row it has now, less
+                // the body it carried and plus the stub, both counted with this session's own
+                // vocabulary - the count the new base will be ledged at.
+                let recount = |at: usize, stub: &str| -> u64 {
+                    let body = match &tail.items[at] {
+                        TranscriptItem::ToolResult { payload, .. } => payload.as_str(),
+                        _ => "",
+                    };
+                    was[at]
+                        .saturating_sub(counted(vocab, body))
+                        .saturating_add(counted(vocab, stub))
+                };
+                let evicted =
+                    letibot_turn::evict::shrink(&tail.items, &was, room, &recount, &Spilled(store));
+                let new_kept: Vec<u64> = (0..tail.items.len())
+                    .map(|at| match (&tail.items[at], &evicted.items[at]) {
+                        (
+                            TranscriptItem::ToolResult { payload: old, .. },
+                            TranscriptItem::ToolResult { payload: new, .. },
+                        ) if old != new => recount(at, new),
+                        _ => was[at],
+                    })
+                    .collect();
+                (evicted, new_kept)
+            };
+            tail.cut.bodies += evicted.units.len();
+            tail.cut.freed += was.iter().sum::<u64>() - new_kept.iter().sum::<u64>();
+            self.note_evicted(&evicted.units);
+            tail.items = evicted.items;
+            tail.sizes = new_kept;
+        }
+        if tail.sizes.iter().sum::<u64>() > room && !tail.items.is_empty() {
+            // Nothing verbatim. The recent past is not carried at all, and the base says why - a
+            // fold that cannot fit with a tail still has to open a base.
+            tail.cut.tail_dropped = true;
+            tail.items.clear();
+            tail.sizes.clear();
+            tail.plan = TailPlan::None;
+            return (tail, true);
+        }
+        (tail, false)
+    }
+
+    /// The cap an in-place summary turn is sent, in the door's tokens: the largest record plus the
+    /// thinking every summary turn is allowed, on a provider; nothing on the daemon's own
+    /// completion door, which is sent no cap and cuts the record at `n_ctx` instead.
+    fn in_place_cap(&self) -> u64 {
+        match self.cfg.provider {
+            Some(_) => letibot_turn::MAX_SUMMARY_TOKENS + letibot_turn::SUMMARY_REASONING_TOKENS,
+            None => 0,
+        }
+    }
+
+    /// The door a rolling fold reads, in the door's own tokens: its window as a refusal named it,
+    /// else as the catalogue or the operator did, and how many ledger units one of its tokens is -
+    /// the pair measured on THIS door, else the one carried across the switch, else the
+    /// four-bytes-a-token rule. The fold replaces the pair with the door's own count as soon as it
+    /// answers.
+    fn fold_door(&self, prefix_tokens: u64, door_window: Option<u64>) -> letibot_turn::RollingDoor {
+        let ledger_per_door = match self.cfg.scale() {
+            Some((ledger, door)) if ledger > 0 && door > 0 => (ledger, door),
+            _ => (
+                crate::config::ledger_ids_a_token(self.engine.vocab().is_bytes()),
+                1,
+            ),
+        };
+        let window = match (door_window, self.cfg.context_window) {
+            (Some(named), Some(configured)) => Some(named.min(configured)),
+            (named, configured) => named.or(configured),
+        };
+        letibot_turn::RollingDoor {
+            window: window.unwrap_or(u64::MAX),
+            ledger_per_door,
+            prefix_tokens,
+        }
+    }
+
+    /// Whether the door is KNOWN to hold a request of `ledger` ledger units with a cap of `cap` of
+    /// its own tokens. `false` only on the door's own numbers - its window and the pair the session
+    /// measured on it - never on an estimate that could be wrong either way: a door whose window
+    /// nobody knows holds anything, and the door itself says otherwise.
+    fn door_holds(
+        &self,
+        prefix_tokens: u64,
+        door_window: Option<u64>,
+        ledger: u64,
+        cap: u64,
+    ) -> bool {
+        self.fold_door(prefix_tokens, door_window)
+            .holds(ledger, cap)
+    }
+
+    /// Whether the door is known to hold the two-half plan's first summary: that half of the
+    /// history with the prompt, its ask and the cap a half is sent (`fold_output_cap`).
+    fn first_half_holds(
+        &self,
+        prefix_tokens: u64,
+        door_window: Option<u64>,
+        per_item: &[u64],
+        split: usize,
+    ) -> bool {
+        let first = prefix_tokens.saturating_add(per_item[..split].iter().sum::<u64>());
+        let cap = fold_output_cap(&self.cfg) + letibot_turn::compaction::ASK_ROOM;
+        self.door_holds(prefix_tokens, door_window, first, cap)
+    }
+
+    /// The rolling fold: the whole history read in passes, oldest first, each pass sized by the
+    /// door's own count of the one before it (`letibot_turn::fold_rolling`). `rolling.n()` is the plan
+    /// the fold opens with, for the progress line; `door_window` is the window a refusal named, in
+    /// the door's tokens. A pass the door refuses is said and planned again from where it stood,
+    /// never the fold from its first pass; one that cannot be made smaller, or a door still refusing
+    /// past [`letibot_turn::MAX_PASS_REPLANS`], ends the fold with the numbers.
+    #[allow(clippy::too_many_arguments)] // the door's two windows and the plan's three inputs are each its own fact
+    fn fold_by_rolling(
+        &mut self,
+        items: &[TranscriptItem],
+        per_item: &[u64],
+        rolling: &letibot_turn::RollingPlan,
+        rows: &[String],
+        ceiling: usize,
+        sink: &mut CapturingSink,
+        door_window: Option<u64>,
+    ) -> Result<Harvest, HarnessError> {
+        let prefix_tokens = self.session.prompt_prefix_len() as u64;
+        let scratch = format!("{}#overrun", self.transcript_id);
+        let system = self.provider_system();
+        let answerer = Self::answerer(
+            &self.provider,
+            &self.prefix,
+            &system,
+            self.session.late_items(),
+        );
+        let runtime = self.runtime.clone();
+        let mut ladder = letibot_http::retry::Ladder::new(letibot_http::retry::Policy::new(
+            self.cfg.http_retries,
+        ));
+        let measured = self.cfg.scale();
+        let fold = letibot_turn::RollingFold {
+            scratch_id: &scratch,
+            items,
+            per_item,
+            door: self.fold_door(prefix_tokens, door_window),
+            halves: rolling.n(),
+            rows,
+            ceiling,
+        };
+        let hub = self.hub.clone();
+        let session = self.cfg.session_id.clone();
+        let mut say = |said: letibot_turn::RollingSay| match said {
+            letibot_turn::RollingSay::Refused {
+                pass,
+                requested,
+                limit,
+                replans,
+            } => {
+                hub.warn(
+                        "fold_pass_refused",
+                        format!(
+                            "the door refused pass {pass} of the fold for length (it counted {}, its \
+                             window is {}), so that pass is planned again under the door's own count \
+                             - the {} pass(es) before it are kept. ({replans} of {} re-plan(s))",
+                            requested.map(|n| n.to_string()).unwrap_or_else(|| "-".into()),
+                            limit.map(|n| n.to_string()).unwrap_or_else(|| "-".into()),
+                            pass.saturating_sub(1),
+                            letibot_turn::MAX_PASS_REPLANS
+                        ),
+                    );
+            }
+            letibot_turn::RollingSay::Measured { pass, ledger, door } => {
+                eprintln!(
+                    "  {}: fold pass {pass}: the door counted {door} for {ledger} ledger token(s)",
+                    session
+                );
+            }
+        };
+        fold_rolling(
+            &mut self.engine,
+            &self.prefix,
+            fold,
+            &Spilled(&*runtime.spiller.store),
+            sink,
+            &answerer,
+            measured,
+            &mut ladder,
+            &mut say,
+        )
+        .map_err(|failed| self.rolling_failed(failed, &ladder))
+    }
+
+    /// Why a rolling fold stopped, in the daemon's words: the door's numbers when it refused a pass
+    /// the fold could not make smaller, the window and the prefix when nothing was left for a slice,
+    /// and the ladder's own account of an endpoint that failed for any other reason.
+    fn rolling_failed(
+        &self,
+        failed: letibot_turn::RollingFailure,
+        ladder: &letibot_http::retry::Ladder,
+    ) -> HarnessError {
+        use letibot_turn::RollingFailure;
+        let named = |n: Option<u64>| n.map(|n| n.to_string()).unwrap_or_else(|| "-".into());
+        match failed {
+            RollingFailure::Refused {
+                pass,
+                requested,
+                limit,
+                ledger,
+                cap,
+                single,
+                replans,
+            } => {
+                let detail = if single {
+                    format!(
+                        "the door refused pass {pass} of the fold for length (it counted {}, its \
+                         window is {}), and the pass cannot be made smaller: one exchange of the \
+                         history, {} ledger token(s) with the prompt and a cap of {cap}, does not \
+                         fit. Nothing was compacted and the conversation is as it was. What helps \
+                         is a model with a larger window, or a larger -c on the server that answers \
+                         this one.",
+                        named(requested),
+                        named(limit),
+                        self.fold_shown(ledger)
+                    )
+                } else {
+                    format!(
+                        "the door refused pass {pass} of the fold for length {replans} time(s) in a \
+                         row (it counted {}, its window is {}), each plan sized by the numbers it \
+                         gave the time before, so the fold stopped asking. Nothing was compacted \
+                         and the conversation is as it was. What helps is a model with a larger \
+                         window, or a larger -c on the server that answers this one.",
+                        named(requested),
+                        named(limit)
+                    )
+                };
+                self.hub.warn("fold_refused_no_room", detail.clone());
+                HarnessError::Setup(detail)
+            }
+            RollingFailure::NoRoom {
+                window,
+                prefix,
+                carried,
+            } => {
+                let detail = format!(
+                    "the door's window is {window} and the prompt's prefix ({}) with the record \
+                     so far ({}) leaves nothing for a slice of the history, so no fold can be \
+                     planned inside it. Nothing was compacted and the conversation is as it was. \
+                     What helps is a model with a larger window, a shorter --system, or fewer \
+                     seated tools.",
+                    self.fold_shown(prefix),
+                    self.fold_shown(carried)
+                );
+                self.hub.warn("fold_refused_no_room", detail.clone());
+                HarnessError::Setup(detail)
+            }
+            RollingFailure::Other(TurnFailure::Http(e)) => HarnessError::Endpoint {
+                said: ladder.ending(&e),
+                cause: e,
+            },
+            RollingFailure::Other(e) => HarnessError::Turn(e),
         }
     }
 
@@ -4131,6 +4441,54 @@ pub(crate) fn compacted_line(before: u64, after: Resident, unit: &str, metered: 
 /// remark the sentence has no room for, so one compaction is not two accounts.
 pub(crate) fn compaction_logged(sentence: &str, cut: &str) -> String {
     format!("{sentence}{cut}")
+}
+
+/// What stopped a fold that did not land, as one word for the compaction event's `why`: the daemon's
+/// own refusals by the sentence they refuse with, the summary turn's by its ending, the door's by
+/// whether it refused for length - so a run of failures is counted by cause and not read from the code.
+pub(crate) fn compaction_failed_because(e: &HarnessError) -> &'static str {
+    use letibot_turn::TurnFailure;
+    match e {
+        HarnessError::Turn(TurnFailure::SummaryCutOff { .. }) => "summary_cut_off",
+        HarnessError::Turn(TurnFailure::SalvageExhausted { .. }) => "salvage_exhausted",
+        HarnessError::Turn(TurnFailure::EmptyLength { .. })
+        | HarnessError::Turn(TurnFailure::UnfinishedReasoning { .. }) => "empty_answer",
+        HarnessError::Turn(TurnFailure::Cancelled) => "cancelled",
+        HarnessError::Turn(TurnFailure::Guard { .. }) => "guard",
+        HarnessError::Turn(TurnFailure::BatchTruncated { .. }) => "batch_truncated",
+        HarnessError::Store(_) => "store",
+        HarnessError::Endpoint { .. } | HarnessError::Turn(TurnFailure::Http(_))
+            if super::turns::context_refusal_of(e).is_some() =>
+        {
+            "door_refused_length"
+        }
+        HarnessError::Endpoint { .. } | HarnessError::Turn(TurnFailure::Http(_)) => "endpoint",
+        HarnessError::Turn(_) => "turn",
+        HarnessError::Setup(said) => {
+            if said.contains("proposed") && said.contains("tool call") {
+                "summary_refused"
+            } else if said.contains("answered with no text") {
+                "empty_summary"
+            } else if said.contains("refused pass") {
+                "door_refused_length"
+            } else if said.contains("leaves nothing for a slice")
+                || said.contains("cannot get the session under the wall")
+                || said.contains("no plan this side of it fits")
+                || said.contains("PROMPT is")
+            {
+                "no_room"
+            } else if said.contains("no context window is known") {
+                "no_window"
+            } else {
+                "setup"
+            }
+        }
+        HarnessError::LoopBound { .. }
+        | HarnessError::ContextWall { .. }
+        | HarnessError::NoProgress { .. }
+        | HarnessError::LimitParked { .. }
+        | HarnessError::SeatWait { .. } => "other",
+    }
 }
 
 /// Where the provider last counted this conversation, and its own count of that prompt. The wall is not judged

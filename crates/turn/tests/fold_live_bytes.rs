@@ -316,25 +316,43 @@ fn bodies_of(
             .collect();
         let total: u64 = per_item.iter().sum();
         let wide = 1_000_000u64;
-        let wide_room = letibot_turn::rolling_room(wide, 100).expect("the wide room");
         let window = if tight {
-            wide - wide_room + (total / 2).max(1)
+            // The prefix, one pass's reserve and room for half the history: more than one pass.
+            // At this size the reserve is its floor, not the window's margin, so it solves for itself.
+            let w = 100 + letibot_turn::pass_reserve(0) + (total / 2).max(1);
+            assert_eq!(
+                letibot_turn::pass_reserve(w),
+                letibot_turn::pass_reserve(0),
+                "the reserve at a tight window is the floor"
+            );
+            w
         } else {
             wide
         };
         let plan = letibot_turn::plan_rolling(items, &per_item, 100, window).expect("a plan");
-        let _ = letibot_turn::summarise_rolling(
+        let mut ladder = letibot_http::retry::Ladder::new(letibot_http::retry::Policy::new(0));
+        let _ = letibot_turn::fold_rolling(
             &mut engine,
             &prefix,
-            "s-r615#overrun",
-            items,
-            &plan,
-            &[],
+            letibot_turn::RollingFold {
+                scratch_id: "s-r615#overrun",
+                items,
+                per_item: &per_item,
+                door: letibot_turn::RollingDoor {
+                    window,
+                    ledger_per_door: (1, 1),
+                    prefix_tokens: 100,
+                },
+                halves: plan.n(),
+                rows: &[],
+                ceiling: letibot_turn::fold_item_ceiling(1_000_000),
+            },
             &store,
             &mut quiet,
             &answerer,
             None,
-            letibot_turn::fold_item_ceiling(1_000_000),
+            &mut ladder,
+            &mut |_| {},
         )
         .expect("the fold is answered");
     } else {

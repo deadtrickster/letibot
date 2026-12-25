@@ -417,7 +417,8 @@ fn fold_with<B: MessagesBackend>(
 ) -> (RecordingSink, letibot_turn::Harvest) {
     let mut engine = engine();
     let prefix = prefix();
-    let plan = letibot_turn::plan_rolling(items, &per_item(items), 6_880, window)
+    let per_item = per_item(items);
+    let plan = letibot_turn::plan_rolling(items, &per_item, 6_880, window)
         .expect("a four-window history has a plan");
     let answerer = Answerer::Provider {
         backend,
@@ -426,18 +427,30 @@ fn fold_with<B: MessagesBackend>(
     };
     let mut sink = RecordingSink::new();
     let kept = SpilledAt;
-    let harvest = letibot_turn::summarise_rolling(
+    let mut ladder = letibot_http::retry::Ladder::new(letibot_http::retry::Policy::new(0));
+    let harvest = letibot_turn::fold_rolling(
         &mut engine,
         &prefix,
-        "rolling#overrun",
-        items,
-        &plan,
-        &[],
+        letibot_turn::RollingFold {
+            scratch_id: "rolling#overrun",
+            items,
+            per_item: &per_item,
+            // The door counts the vocabulary's tokens one for one, as `Budgeted` does.
+            door: letibot_turn::RollingDoor {
+                window,
+                ledger_per_door: (1, 1),
+                prefix_tokens: 6_880,
+            },
+            halves: plan.n(),
+            rows: &[],
+            ceiling: usize::MAX,
+        },
         &kept,
         &mut sink,
         &answerer,
         None,
-        usize::MAX,
+        &mut ladder,
+        &mut |_| {},
     )
     .expect("every pass answers");
     (sink, harvest)

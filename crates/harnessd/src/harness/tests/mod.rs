@@ -205,6 +205,9 @@ mod context;
 mod delivery;
 mod fallback;
 mod firings;
+// The two classes of pre-wall fold that failed on lab2x1 (2026-12): an oversized ledger after a
+// switch, and a summary turn that ended without a record.
+mod fold_failures;
 mod fold_hold;
 // R585: a fold request keeps the late tier where the cached turn had it.
 mod fold_keeps_late_tier;

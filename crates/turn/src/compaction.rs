@@ -12,7 +12,7 @@ use letibot_transcript::{Speaker, SystemOrigin, TranscriptItem, UserPart};
 use crate::engine::{Session, TurnEngine, TurnFailure, TurnOk};
 use crate::events::{DeltaTarget, EventSink, NullSink, TurnEvent};
 use crate::fidelity::{Facts, Fidelity};
-use crate::length::{EmptyReason, SalvageBudget};
+use crate::length::{ContextLengthRefusal, EmptyReason, SalvageBudget};
 use crate::prefix::PrefixWitness;
 
 /// The compaction turn's instruction, on both the local and the remote path, because it is the
@@ -66,6 +66,13 @@ pub const SUMMARY_SECTIONS: [&str; 8] = [
 /// record has to say why there is no summary rather than leave a gap.
 pub const UNFINISHED_REASONING_NOTICE: &str = "\
 Your reply ended inside reasoning with no output. Write the summary now.";
+
+/// What is appended when the summary turn proposed tool calls instead of a record: the one more
+/// chance a fold gets before the caller's refusal, spent on an explicit word rather than on the same
+/// ask again.
+pub const TOOL_CALLS_NOT_A_RECORD: &str = "\
+Your reply proposed tool call(s) instead of the record. A summary is a record, not an action: \
+answer with the record and nothing else. Do not call tools.";
 
 /// How much of the room a record may claim, in per-mille of `window - prefix - headroom`.
 /// A stated fraction sizes the record, because the model's guess produced a tiny one. At 150
@@ -1048,6 +1055,10 @@ fn compact_turn(
     let mut reasked = false;
     // A reply that ended normally with no text is asked once more, as a cut one is.
     let mut empty_asked = false;
+    // A reply that proposed tool calls is asked once more too: an agentic model with its tools in
+    // the cached prefix can read "write the record" as work, and refusing that answer loses the
+    // whole generation and the fold. The second such answer is the caller's refusal.
+    let mut calls_asked = false;
     // The summary turn's own ladder. A record the length limit cut is retried ONCE, with a cap that
     // also pays for the thinking the first attempt spent, and then refused with the numbers: looping
     // to the session's salvage cap spent four attempts on one record and failed the fold anyway
@@ -1125,6 +1136,14 @@ fn compact_turn(
                                 sink,
                                 empty_length_notice(EmptyReason::ReasoningOnly),
                             )?;
+                            continue;
+                        }
+                        // A record that proposed calls is not a record either: asked once more, with
+                        // the attempt's rows taken back so the retry carries none of them.
+                        if record.tool_calls > 0 && !calls_asked {
+                            calls_asked = true;
+                            undo_failed_fold(session, from);
+                            append_salvage_notice(session, engine, sink, TOOL_CALLS_NOT_A_RECORD)?;
                             continue;
                         }
                         let fidelity = match (ask, facts.as_ref()) {
@@ -1207,6 +1226,9 @@ pub struct Harvest {
     /// The units themselves, in the order the eviction spent them. The caller writes their map into
     /// the new base and lets `recall` reach their bodies, so it needs these and not a count.
     pub units: Vec<crate::evict::Unit>,
+    /// The prompt this pass was sent, as the ledger counts it and as the door did: what a rolling
+    /// fold plans its next pass by. `None` when the door reported no count.
+    pub door_count: Option<(u64, u64)>,
 }
 
 pub fn harvest(items: &[TranscriptItem]) -> Harvest {
@@ -1822,17 +1844,17 @@ pub fn rolling_output_tokens() -> u32 {
         .min(u64::from(u32::MAX)) as u32
 }
 
-/// The token room one pass may spend on its slice: the window, less the prompt, less the record
-/// carried in, the ask that goes after it, and the `max_tokens` the pass's own record is written
-/// in. All four are sent in one request, and a door refuses one whose prompt and cap together
-/// outgrow its window while a local server cuts the record short at `n_ctx`. `None` when the prompt
-/// leaves no room for a slice at all, which is a fold no plan can make.
+/// The token room one pass may spend on its slice, with the ledger counted one for one as the door
+/// counts it ([`RollingDoor::slice_room`] is the same arithmetic in the door's own units): the
+/// window, less the prompt, less [`pass_reserve`] - the record carried in, the ask that goes after
+/// the slice, and the `max_tokens` the pass's own record is written in. All four are sent in one
+/// request, and a door refuses one whose prompt and cap together outgrow its window while a local
+/// server cuts the record short at `n_ctx`. `None` when the prompt leaves no room for a slice at
+/// all, which is a fold no plan can make.
 pub fn rolling_room(window: u64, prefix_tokens: u64) -> Option<u64> {
     window
         .checked_sub(prefix_tokens)?
-        .checked_sub(CARRY_ROOM)?
-        .checked_sub(ASK_ROOM)?
-        .checked_sub(u64::from(rolling_output_tokens()))
+        .checked_sub(pass_reserve(window))
         .filter(|room| *room > 0)
 }
 
@@ -1853,9 +1875,11 @@ pub fn fold_seams(items: &[TranscriptItem]) -> Vec<usize> {
     seams
 }
 
-/// The plan for a history that must be read in passes: every item, oldest first, each pass sized by
-/// [`rolling_room`] and cut only at a [`fold_seams`] seam. A pass always takes at least one group of
-/// items, so the walk advances and the count is at most the item count: that is why it terminates.
+/// The plan for a history that must be read in passes, made once from a window in the ledger's
+/// units: every item, oldest first, each pass sized by [`rolling_room`] and cut only at a
+/// [`fold_seams`] seam. A caller that knows the DOOR's window rather than the ledger's plans each
+/// pass as it goes ([`fold_rolling`]), so the estimate the fold opens with is corrected by the
+/// first count the door itself gives.
 pub fn plan_rolling(
     items: &[TranscriptItem],
     item_tokens: &[u64],
@@ -1871,30 +1895,44 @@ pub fn plan_rolling(
     let mut passes: Vec<FoldPass> = Vec::new();
     let mut start = 0usize;
     while start + 1 < seams.len() {
-        let mut acc = 0u64;
-        let mut end = start;
-        while end + 1 < seams.len() {
-            let group: u64 = item_tokens[seams[end]..seams[end + 1]].iter().sum();
-            let next = acc.saturating_add(group);
-            // `end > start` is what guarantees progress: the first group of a pass is taken
-            // whatever it costs, so a call with more results than the room cannot stall the fold.
-            if next > room && end > start {
-                break;
-            }
-            acc = next;
-            end += 1;
-            if acc >= room {
-                break;
-            }
-        }
-        passes.push(FoldPass {
-            from: seams[start],
-            to: seams[end],
-        });
-        start = end;
+        let (pass, next) = plan_from(&seams, item_tokens, start, room);
+        passes.push(pass);
+        start = next;
     }
     let plan = RollingPlan { passes };
     plan.reads_every_item(item_tokens.len()).then_some(plan)
+}
+
+/// One pass from `seams[start]`: whole groups while they fit `room` ledger units, and the first
+/// group whatever it costs. `end > start` is what guarantees progress, so a call with more results
+/// than the room cannot stall the fold. Answers the pass and the seam the next one starts at.
+pub(crate) fn plan_from(
+    seams: &[usize],
+    item_tokens: &[u64],
+    start: usize,
+    room: u64,
+) -> (FoldPass, usize) {
+    let mut acc = 0u64;
+    let mut end = start;
+    while end + 1 < seams.len() {
+        let group: u64 = item_tokens[seams[end]..seams[end + 1]].iter().sum();
+        let next = acc.saturating_add(group);
+        if next > room && end > start {
+            break;
+        }
+        acc = next;
+        end += 1;
+        if acc >= room {
+            break;
+        }
+    }
+    (
+        FoldPass {
+            from: seams[start],
+            to: seams[end],
+        },
+        end,
+    )
 }
 
 #[cfg(test)]
@@ -2584,59 +2622,303 @@ mod overrun_planning {
     }
 }
 
-/// Summarise an over-budget conversation in as many passes as its window needs, oldest first: each
+/// The door a rolling fold reads, in the units the door counts in. The fold plans its first pass by
+/// `ledger_per_door` and every later one by the door's own count of the pass before, so an estimate
+/// carried from another model costs one refused request and not the fold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RollingDoor {
+    /// The door's window, in its own tokens: a request whose prompt and cap together outgrow it is
+    /// refused by a metered door and cut short by a local one. `u64::MAX` is a door with no window
+    /// anyone knows.
+    pub window: u64,
+    /// How many ledger units one of the door's tokens is, as `(ledger, door)`: the pair the session
+    /// measured on THIS door, else the one carried across a switch.
+    pub ledger_per_door: (u64, u64),
+    /// The prompt's prefix, in ledger units - carried by every pass before its slice.
+    pub prefix_tokens: u64,
+}
+
+/// How much of the window one pass holds back, in door tokens: the ask after the slice, the cap the
+/// record is written in, and room for the record carried in - its worst case, or a two and a half
+/// per cent margin between the ledger's count and the door's, whichever is larger. A record larger
+/// than that is subtracted as what it is ([`RollingDoor::slice_room`]).
+pub fn pass_reserve(window: u64) -> u64 {
+    ASK_ROOM + u64::from(rolling_output_tokens()) + CARRY_ROOM.max(window / 40)
+}
+
+impl RollingDoor {
+    /// `ledger` ledger units, as the door counts them.
+    pub fn door_count(&self, ledger: u64) -> u64 {
+        let (l, d) = self.ledger_per_door;
+        if l == 0 || d == 0 {
+            return ledger;
+        }
+        ((ledger as u128 * d as u128) / l as u128) as u64
+    }
+
+    /// `door` door tokens, in ledger units.
+    pub fn ledger_of(&self, door: u64) -> u64 {
+        let (l, d) = self.ledger_per_door;
+        if l == 0 || d == 0 {
+            return door;
+        }
+        ((door as u128 * l as u128) / d as u128) as u64
+    }
+
+    /// The room one pass's SLICE may spend, in ledger units: the window less the reserve, the
+    /// prefix and whatever the record carried in costs beyond the worst case the reserve already
+    /// holds. `None` when that is nothing, which no pass can mend.
+    pub fn slice_room(&self, carried_ledger: u64) -> Option<u64> {
+        let room = self.window.saturating_sub(pass_reserve(self.window)).max(1);
+        let beyond = carried_ledger.saturating_sub(self.ledger_of(CARRY_ROOM));
+        self.ledger_of(room)
+            .checked_sub(self.prefix_tokens)?
+            .checked_sub(beyond)
+            .filter(|left| *left > 0)
+    }
+
+    /// Whether a request of `ledger` ledger units with a cap of `cap` door tokens is one this door
+    /// is known to hold. `false` only on the door's own numbers, never on an estimate that might be
+    /// wrong in either direction: a door whose window nobody knows holds anything.
+    pub fn holds(&self, ledger: u64, cap: u64) -> bool {
+        self.window == u64::MAX || self.door_count(ledger).saturating_add(cap) <= self.window
+    }
+}
+
+/// A rolling fold's inputs, none of which change while it runs.
+#[derive(Debug, Clone, Copy)]
+pub struct RollingFold<'a> {
+    /// The scratch transcripts' id prefix: `{scratch_id}-{pass}-{ask}`.
+    pub scratch_id: &'a str,
+    pub items: &'a [TranscriptItem],
+    /// One cost per item, in ledger units: the clipped history the fold will carry.
+    pub per_item: &'a [u64],
+    pub door: RollingDoor,
+    /// How many passes the fold was announced with, for the progress line; the door may ask for
+    /// more, and the line's total grows with the count rather than staying behind it.
+    pub halves: u64,
+    /// The plan's rows, which the eviction may not touch.
+    pub rows: &'a [String],
+    /// R732: the most bytes one item of a pass may carry into its prompt; anything over it stands as
+    /// a stub naming where its body is.
+    pub ceiling: usize,
+}
+
+/// What a rolling fold learnt from the door as it went, for a caller that says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RollingSay {
+    /// The door refused pass `pass` for length: it counted `requested` against `limit`, so the pass
+    /// is planned again under the door's own count. The passes before it are kept.
+    Refused {
+        pass: u64,
+        requested: Option<u64>,
+        limit: Option<u64>,
+        replans: u32,
+    },
+    /// The door answered pass `pass`, counting its prompt as `door` for `ledger` ledger units.
+    Measured { pass: u64, ledger: u64, door: u64 },
+}
+
+/// How many times one rolling fold may plan a pass again because the door refused it. Every refusal
+/// is answered by a smaller plan made from the door's own count, so a door still refusing the fourth
+/// is not going to read the fold, and a door naming no numbers is not asked until the daemon gives up.
+pub const MAX_PASS_REPLANS: u32 = 3;
+
+/// Why a rolling fold stopped before its last pass.
+#[derive(Debug)]
+pub enum RollingFailure {
+    /// The door refused a pass the fold will not plan again: one exchange, with the prefix, the
+    /// record so far and the cap, does not fit the window the door named (`single`); or the door
+    /// kept refusing plans it had itself sized, past [`MAX_PASS_REPLANS`]. Nothing was compacted.
+    Refused {
+        pass: u64,
+        requested: Option<u64>,
+        limit: Option<u64>,
+        /// The pass's prompt as the ledger counts it.
+        ledger: u64,
+        cap: u32,
+        /// The pass was one exchange, so no smaller plan of it exists.
+        single: bool,
+        /// How many plans of this pass the door refused, this one included.
+        replans: u32,
+    },
+    /// The window less the prefix, the record so far, the ask and the cap leaves nothing for a
+    /// slice: no plan this side of it fits.
+    NoRoom {
+        window: u64,
+        prefix: u64,
+        carried: u64,
+    },
+    /// Everything else: a transport fault the ladder gave up on, a guard, a cancellation.
+    Other(TurnFailure),
+}
+
+/// Summarise an over-budget conversation in as many passes as its door needs, oldest first: each
 /// pass is sent the record the one before it wrote, in front of its own slice, so every item is read
 /// once and none is skipped. A failing pass leaves the history whole; nothing forks till it answers.
-/// Every pass carries the same cap, [`rolling_output_tokens`], which is the room
-/// [`rolling_room`] holds back on its behalf.
-#[allow(clippy::too_many_arguments)]
-pub fn summarise_rolling(
+/// The plan is made one pass at a time against the door's own count: a refused pass is planned again
+/// from where it stood under the door's numbers and the passes before it are kept; one that cannot be
+/// made smaller, or a door still refusing past [`MAX_PASS_REPLANS`], ends the fold with the numbers.
+/// An endpoint that failed for a reason that is not length is the ladder's, as the in-place one's is.
+#[allow(clippy::too_many_arguments)] // the fold's inputs are the caller's facts, one per line above
+pub fn fold_rolling(
     engine: &mut TurnEngine,
     prefix: &StablePrefix,
-    scratch_id: &str,
-    items: &[TranscriptItem],
-    plan: &RollingPlan,
-    rows: &[String],
+    fold: RollingFold<'_>,
     store: &dyn crate::evict::BodyStore,
     sink: &mut dyn EventSink,
     answerer: &Answerer<'_>,
     measured: Option<(u64, u64)>,
-    // R732: the most bytes one item of a pass may carry into its prompt; anything over it stands as
-    // a stub naming where its body is.
-    ceiling: usize,
-) -> Result<Harvest, TurnFailure> {
-    let n = plan.n();
-    let mut carried = String::new();
+    ladder: &mut letibot_http::retry::Ladder,
+    say: &mut dyn FnMut(RollingSay),
+) -> Result<Harvest, RollingFailure> {
+    let RollingFold {
+        scratch_id,
+        items,
+        per_item,
+        mut door,
+        halves,
+        rows,
+        ceiling,
+    } = fold;
     let mut all = Harvest::default();
-    for (i, pass) in plan.passes().iter().enumerate() {
+    if items.is_empty() || items.len() != per_item.len() {
+        return Ok(all);
+    }
+    let seams = fold_seams(items);
+    let cap = rolling_output_tokens();
+    let mut carried = String::new();
+    let mut at = 0usize;
+    // Passes that answered, and the asks spent on the one in hand - refusals and retries alike.
+    let (mut done, mut asks, mut replans) = (0u64, 0u32, 0u32);
+    while at + 1 < seams.len() {
+        if engine.cancel_requested() {
+            return Err(RollingFailure::Other(TurnFailure::Cancelled));
+        }
+        let carried_ledger = carried_ledger(engine, &carried);
+        let Some(room) = door.slice_room(carried_ledger) else {
+            return Err(RollingFailure::NoRoom {
+                window: door.window,
+                prefix: door.prefix_tokens,
+                carried: carried_ledger,
+            });
+        };
+        let (pass, next) = plan_from(&seams, per_item, at, room);
+        // One exchange larger than the room goes alone, its bodies clipped to a share of the room
+        // each: the ceiling is this pass's, so a group of ten parallel reads cannot make a prompt
+        // the door is known to refuse.
+        let single = next == at + 1;
+        let slice: u64 = per_item[pass.from..pass.to].iter().sum();
+        let ceiling_here = if single && slice > room {
+            (room / (pass.to - pass.from) as u64).max(crate::evict::BODY_FLOOR as u64) as usize
+        } else {
+            ceiling
+        };
+        let ledger = door.prefix_tokens + carried_ledger + slice;
+        let scratch = format!("{scratch_id}-{}-{}", done + 1, asks + 1);
+        asks += 1;
         let one = summarise_one(
             engine,
             prefix,
-            &format!("{scratch_id}-{}", i + 1),
+            &scratch,
             &items[pass.from..pass.to],
             &carried,
             rows,
-            i as u64 + 1,
-            n,
+            done + 1,
+            halves.max(done + 1),
             store,
             sink,
             answerer,
             measured,
-            rolling_output_tokens(),
-            ceiling,
-        )?;
-        // The record this pass wrote is what the next one is handed. Text is the record: the
-        // units a pass evicted are the fork's, and they are put under their ids once, by the
-        // caller, when the whole fold has landed.
-        carried = one.summary.clone();
-        all.units.extend(one.units);
-        all.tool_calls += one.tool_calls;
-        all.truncated |= one.truncated;
-        all.summary = one.summary;
+            cap,
+            ceiling_here,
+        );
+        match one {
+            Ok(one) => {
+                // The record this pass wrote is what the next one is handed. Text is the record: the
+                // units a pass evicted are the fork's, and they are put under their ids once, by the
+                // caller, when the whole fold has landed.
+                if let Some((l, d)) = one.door_count {
+                    say(RollingSay::Measured {
+                        pass: done + 1,
+                        ledger: l,
+                        door: d,
+                    });
+                    door.ledger_per_door = (l, d);
+                }
+                carried = one.summary.clone();
+                all.units.extend(one.units);
+                all.tool_calls += one.tool_calls;
+                all.truncated |= one.truncated;
+                all.summary = one.summary;
+                at = next;
+                done += 1;
+                asks = 0;
+                replans = 0;
+            }
+            Err(TurnFailure::Http(e)) => {
+                let Some(refusal) = ContextLengthRefusal::of(&e) else {
+                    // An endpoint that failed is the retry policy's, not the fold's: the pass is asked
+                    // again as it stands, or the fold ends with what the door said.
+                    return match ladder.failed(&e) {
+                        Some(wait) => {
+                            std::thread::sleep(wait);
+                            continue;
+                        }
+                        None => Err(RollingFailure::Other(TurnFailure::Http(e))),
+                    };
+                };
+                replans += 1;
+                // The door's own numbers: its window is what it refused against, and its count of
+                // this pass's prompt is the ratio every later plan is made in.
+                if let Some(limit) = refusal.limit {
+                    door.window = door.window.min(limit);
+                } else {
+                    // A refusal naming nothing is still a refusal: half the window, never the same ask.
+                    door.window = (door.window / 2).max(1);
+                }
+                if let Some(prompt) = refusal.prompt_tokens().filter(|p| *p > 0) {
+                    door.ledger_per_door = (ledger, prompt);
+                }
+                say(RollingSay::Refused {
+                    pass: done + 1,
+                    requested: refusal.requested,
+                    limit: refusal.limit,
+                    replans,
+                });
+                if single || replans > MAX_PASS_REPLANS {
+                    return Err(RollingFailure::Refused {
+                        pass: done + 1,
+                        requested: refusal.requested,
+                        limit: refusal.limit,
+                        ledger,
+                        cap,
+                        single,
+                        replans,
+                    });
+                }
+            }
+            Err(e) => return Err(RollingFailure::Other(e)),
+        }
     }
     all.evicted = all.units.len();
     all.gone = all.units.iter().map(|u| u.gone).sum();
     Ok(all)
+}
+
+/// What the record carried into a pass costs, in ledger units: the lead and the record, counted
+/// with the engine's own vocabulary, and the message's own frame.
+fn carried_ledger(engine: &TurnEngine, carried: &str) -> u64 {
+    if carried.is_empty() {
+        return 0;
+    }
+    let text = format!("{CARRIED_RECORD_LEAD}{carried}");
+    let tokens = engine
+        .vocab()
+        .tokenize_text(&text)
+        .map(|ids| ids.len() as u64)
+        .unwrap_or_else(|_| (text.chars().count() as u64).div_ceil(CHARS_PER_TOKEN));
+    tokens + 8
 }
 
 /// The progress line's own clock, in millis since this process started: monotonic, so a box whose
@@ -2905,6 +3187,13 @@ fn summarise_one(
     // prompt whose head differs from the conversation's, and its prefix cache would reuse none
     // of it: the fold keeps the conversation's own switch, as `compact_turn` does.
     let reshapes = matches!(answerer, Answerer::Provider { backend, .. } if backend.thinking_off_reshapes_the_prompt());
+    // One salvage per pass, as the in-place record's: an empty answer is asked for once more, and
+    // a door that thinks through its cap twice is not asked a third full prompt.
+    let was_salvage = engine.salvage;
+    engine.salvage = SalvageBudget::new(1);
+    // The prompt as the ledger last counted it before the door answered, for the pair a rolling
+    // fold plans by: the scratch grows with every salvage, so it is read per attempt.
+    let mut prompt_ledger = prompt_tokens;
     // Progress, not warnings: warnings per half would be four rows per compaction.
     let ok = run_half(sink, half, halves, prompt_tokens, measured, |progress| {
         engine.without_reasoning_if(!reshapes, |engine| -> Result<TurnOk, TurnFailure> {
@@ -2912,6 +3201,7 @@ fn summarise_one(
                 // A half is a scratch transcript, not this session's record: it gets the room
                 // the caller held back for it plus the thinking's allowance, and its own salvage
                 // loop below.
+                prompt_ledger = scratch.ledger.len() as u64;
                 let run = answerer.run(engine, &mut scratch, progress, Some(cap));
                 if engine.cancel_requested() {
                     return Err(TurnFailure::Cancelled);
@@ -2938,15 +3228,20 @@ fn summarise_one(
                 }
             }
         })
-    })?;
+    });
+    engine.salvage = was_salvage;
+    let ok = ok?;
     let gone = clipped.gone();
     let reduced_gone = reduced.gone();
     let mut units = clipped.units;
     units.extend(reduced.units);
+    let door_count =
+        (ok.metrics.prompt_tokens > 0).then_some((prompt_ledger, ok.metrics.prompt_tokens));
     Ok(Harvest {
         evicted: units.len(),
         gone: gone + reduced_gone,
         units,
+        door_count,
         ..harvest(&ok.items)
     })
 }
@@ -3699,6 +3994,92 @@ mod fold_room {
             fold_tail_room(window, prefix, headroom),
             window - prefix - headroom
         );
+    }
+
+    /// A door's room is counted in the door's tokens and handed back in the ledger's: a byte ledger
+    /// against a four-bytes-a-token door has four times the room in bytes, less the prefix and the
+    /// record carried in - and the reserve, cap and ask are door tokens, never ledger bytes read as
+    /// tokens (the under-reserve that made a pass on a byte ledger ~15k door tokens over).
+    #[test]
+    fn a_doors_room_is_in_its_own_tokens_and_the_ledgers() {
+        let door = RollingDoor {
+            window: 262_144,
+            ledger_per_door: (4, 1),
+            prefix_tokens: 100_000,
+        };
+        let room = door.slice_room(0).expect("room for a slice");
+        assert_eq!(
+            room,
+            (262_144 - pass_reserve(262_144)) * 4 - 100_000,
+            "the window less the reserve, in bytes, less the prefix"
+        );
+        // A record carried in costs what it is beyond the worst case the reserve holds.
+        let carried = 48_000u64;
+        assert_eq!(
+            door.slice_room(carried).unwrap(),
+            room - (carried - door.ledger_of(CARRY_ROOM))
+        );
+        // And a door that cannot hold the prefix and a record has no room at all.
+        let narrow = RollingDoor {
+            window: 30_000,
+            ledger_per_door: (4, 1),
+            prefix_tokens: 100_000,
+        };
+        assert_eq!(narrow.slice_room(0), None);
+    }
+
+    /// What the door is KNOWN to hold is judged on its own numbers: a window nobody named holds
+    /// anything, and a named one holds a request whose prompt and cap fit it, by the pair the
+    /// session measured on it.
+    #[test]
+    fn a_door_is_known_to_hold_a_request_only_by_its_own_numbers() {
+        let door = RollingDoor {
+            window: 262_144,
+            ledger_per_door: (4, 1),
+            prefix_tokens: 0,
+        };
+        assert!(door.holds(4 * 240_000, 20_000), "240k prompt, 20k cap");
+        assert!(
+            !door.holds(4 * 250_000, 20_000),
+            "250k prompt, 20k cap: over"
+        );
+        let unknown = RollingDoor {
+            window: u64::MAX,
+            ..door
+        };
+        assert!(unknown.holds(u64::MAX / 8, 20_000));
+    }
+
+    /// `rolling_room` and a door counting the ledger one for one agree, so the plan a fold is
+    /// announced with is the plan it opens with.
+    #[test]
+    fn a_one_for_one_door_leaves_rolling_rooms_room() {
+        for window in [262_144u64, 480_000, 1_048_576] {
+            let door = RollingDoor {
+                window,
+                ledger_per_door: (1, 1),
+                prefix_tokens: 6_880,
+            };
+            assert_eq!(door.slice_room(0), rolling_room(window, 6_880), "{window}");
+        }
+    }
+
+    /// One pass from a seam takes whole groups while they fit and the first whatever it costs, and
+    /// answers the seam the next pass starts at: the walk always advances.
+    #[test]
+    fn a_pass_takes_whole_groups_and_always_the_first() {
+        let per_item = [100u64, 100, 100, 100, 100];
+        let seams = vec![0, 2, 4, 5];
+        let (pass, next) = plan_from(&seams, &per_item, 0, 400);
+        assert_eq!(pass, FoldPass { from: 0, to: 4 });
+        assert_eq!(next, 2);
+        let (last, end) = plan_from(&seams, &per_item, next, 250);
+        assert_eq!(last, FoldPass { from: 4, to: 5 });
+        assert_eq!(end, 3);
+        // A group over the room goes alone rather than stalling the fold.
+        let (alone, next) = plan_from(&seams, &per_item, 0, 150);
+        assert_eq!(alone, FoldPass { from: 0, to: 2 });
+        assert_eq!(next, 1);
     }
 }
 

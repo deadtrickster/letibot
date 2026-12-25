@@ -433,7 +433,10 @@ fn a_fold_the_door_refuses_for_length_is_planned_again_and_lands() {
         "nothing smaller was asked after the refusal at {}: the plan was not re-sized",
         asked[first]
     );
-    let note = said(&warnings_of(&hub), "fold_refused_smaller")
+    // The refusal was a rolling pass's, and the fold said so and planned that pass again under the
+    // door's own count - the whole fold was not restarted from its first pass.
+    let note = said(&warnings_of(&hub), "fold_pass_refused")
+        .or_else(|| said(&warnings_of(&hub), "fold_refused_smaller"))
         .expect("the fold says it was refused and what it planned instead");
     assert!(
         note.contains(&window.to_string()),

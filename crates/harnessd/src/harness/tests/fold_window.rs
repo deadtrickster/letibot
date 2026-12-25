@@ -8,7 +8,11 @@ use crate::config::{CarriedScale, ProviderConfig};
 use crate::harness::turns::ContextLengthRefusal;
 
 fn refusal(requested: Option<u64>, limit: Option<u64>) -> ContextLengthRefusal {
-    ContextLengthRefusal { requested, limit }
+    ContextLengthRefusal {
+        requested,
+        limit,
+        prompt: None,
+    }
 }
 
 /// The field body, in its own numbers (R560): a session holding 718528 tokens on a 1M model was
