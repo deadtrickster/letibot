@@ -16,7 +16,7 @@ const FAKE: &str = concat!(
 );
 
 /// The fixture's box, with the fake as the first `claude` on PATH. The fake logs beside itself.
-fn a_box_with_claude(tag: &str) -> (OwnBox, std::path::PathBuf) {
+pub(super) fn a_box_with_claude(tag: &str) -> (OwnBox, std::path::PathBuf) {
     let mut own = OwnBox::new(tag, "");
     let bin = own.workspace().join("bin");
     std::fs::create_dir_all(&bin).expect("the fake's directory");

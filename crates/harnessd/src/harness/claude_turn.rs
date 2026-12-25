@@ -2,6 +2,8 @@
 //! what streams back becomes this session's rows, events and cards. Claude Code runs the tools;
 //! the rows, the cards and Stop stay letibot's.
 
+pub(crate) mod carry;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -43,6 +45,14 @@ pub(crate) fn release(session: &str) {
 fn spends() -> &'static Mutex<HashMap<String, Spend>> {
     static S: OnceLock<Mutex<HashMap<String, Spend>>> = OnceLock::new();
     S.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The sessions whose switch onto Claude Code has not been paid for yet. The session's own row is
+/// the durable copy of this fact; this is the same fact for a session with no store, where there is
+/// no restart to lose it and none to resend it after either.
+fn carry_owed() -> &'static Mutex<HashSet<String>> {
+    static C: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
 /// Seed a session's spend state: a resumed or forked transcript starts from history, not zero.
@@ -148,6 +158,11 @@ impl Harness {
         if let Err(why) = self.persist_provider_choice() {
             lines.push(why);
         }
+        // Claude Code opens with no memory of this conversation. Say here what the first turn will
+        // do about it, and mark it owed so that turn says it once.
+        if let Some(said) = self.claude_carry_mark() {
+            lines.push(said.into());
+        }
         self.publish_settings();
         lines.push(format!(
             "turns now run on Claude Code (`claude -p`, permission mode {}): it runs its own \
@@ -178,9 +193,122 @@ impl Harness {
                 "a Claude Code turn needs words to send".into(),
             ));
         }
-        let line = user_message(&context, &words);
-        self.claude_drive(Some(line))?
-            .ok_or_else(|| HarnessError::Setup("Claude Code opened no turn".into()))
+        // The first turn after a switch says the conversation the engine never saw, ahead of the
+        // words and in the same message, so Claude Code reads one turn that has a past it was told.
+        let carry = self.claude_carry_block();
+        let mut sent: Vec<String> = Vec::with_capacity(context.len() + 1);
+        if let Some(block) = &carry {
+            sent.push(block.clone());
+        }
+        sent.extend(context);
+        let line = user_message(&sent, &words);
+        let out = self.claude_drive(Some(line))?;
+        // Paid for once the bytes went. A turn that failed before writing owes it still, and the
+        // next turn carries it.
+        if carry.is_some() {
+            self.claude_carry_paid();
+        }
+        out.ok_or_else(|| HarnessError::Setup("Claude Code opened no turn".into()))
+    }
+
+    /// Mark this session's switch owed, and say what the first turn will do about it. `None` when
+    /// there is nothing to tell: no conversation yet, so nothing a turn could carry.
+    fn claude_carry_mark(&self) -> Option<&'static str> {
+        if self.claude_remembers_itself() {
+            return Some(
+                "this session's Claude Code transcript is resumed, so it already holds the \
+                 conversation",
+            );
+        }
+        // The session prompt is seated with, not said: a conversation is what came after it.
+        if !self
+            .items()
+            .iter()
+            .any(|i| !matches!(i, TranscriptItem::System { .. }))
+        {
+            return None;
+        }
+        carry_owed()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(self.cfg.session_id.clone());
+        if let Some(store) = &self.store
+            && let Err(why) = store.set_claude_carry_at(
+                &self.cfg.session_id,
+                Some(letibot_sessionlog::event::now_ms() as i64),
+            )
+        {
+            self.hub.warn(
+                "claude_carry_unrecorded",
+                format!(
+                    "the switch onto Claude Code could not write that this session's conversation \
+                     is still owed to it ({why}). The next turn of this run carries it; a restart \
+                     before that turn loses the carry and Claude Code starts without the \
+                     conversation."
+                ),
+            );
+        }
+        Some("the conversation so far goes with the first turn on the engine")
+    }
+
+    /// The conversation to carry, or `None` when nothing is owed, when the engine starts holding its
+    /// own memory of this session, or when the rows before this turn hold no words. The mark is
+    /// cleared on every answer but one: a turn with nothing to say owes nothing either.
+    fn claude_carry_block(&mut self) -> Option<String> {
+        if !self.claude_carry_owed() {
+            return None;
+        }
+        if self.claude_remembers_itself() {
+            // It remembers already: the block would be a second telling of one conversation.
+            self.claude_carry_paid();
+            return None;
+        }
+        // The trailing rows are this turn's own words: they go after the block, not inside it.
+        let end = trailing_start(self.items());
+        let facts = self.harness_facts();
+        let block = carry::block(&self.items()[..end], &facts, carry::BUDGET_CHARS);
+        if block.is_none() {
+            self.claude_carry_paid();
+        }
+        block
+    }
+
+    /// Whether this session moved onto Claude Code with a conversation the engine has not heard.
+    fn claude_carry_owed(&self) -> bool {
+        let in_memory = carry_owed()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&self.cfg.session_id);
+        let in_the_row = self
+            .store
+            .as_ref()
+            .and_then(|s| s.claude_carry_at(&self.cfg.session_id).ok())
+            .flatten()
+            .is_some();
+        in_memory || in_the_row
+    }
+
+    /// The conversation has been said, or there was nothing to say.
+    fn claude_carry_paid(&self) {
+        carry_owed()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.cfg.session_id);
+        if let Some(store) = &self.store {
+            let _ = store.set_claude_carry_at(&self.cfg.session_id, None);
+        }
+    }
+
+    /// Whether Claude Code would start this session holding its own memory of it: a transcript under
+    /// the id it launches with, or a fork that copies one over.
+    fn claude_remembers_itself(&self) -> bool {
+        let id = self
+            .cfg
+            .claude
+            .session
+            .clone()
+            .unwrap_or_else(|| claude_id(&self.cfg.session_id));
+        has_transcript(&id) || self.cfg.claude_args.iter().any(|a| a == "--fork-session")
     }
 
     /// The wake under this engine: Claude Code spoke while no turn was open (a background agent
@@ -843,10 +971,7 @@ fn row_line(item: &TranscriptItem) -> String {
 /// The user rows after the last thing anyone else said: an agent row is context the daemon put
 /// there, every other row is somebody's words.
 fn trailing_rows(items: &[TranscriptItem]) -> (Vec<String>, String) {
-    let start = items
-        .iter()
-        .rposition(|i| !matches!(i, TranscriptItem::User { .. }))
-        .map_or(0, |i| i + 1);
+    let start = trailing_start(items);
     let mut context = Vec::new();
     let mut words = Vec::new();
     for i in &items[start..] {
@@ -869,6 +994,16 @@ fn trailing_rows(items: &[TranscriptItem]) -> (Vec<String>, String) {
         }
     }
     (context, words.join("\n\n"))
+}
+
+/// Where the trailing rows begin. Everything before this index is the conversation a switch carries
+/// and everything from it on is what this turn is saying; one function owns the line because the two
+/// must not overlap, and a row sent twice in one message is a row the engine reads as said twice.
+fn trailing_start(items: &[TranscriptItem]) -> usize {
+    items
+        .iter()
+        .rposition(|i| !matches!(i, TranscriptItem::User { .. }))
+        .map_or(0, |i| i + 1)
 }
 
 /// Claude Code's own counts and cost. No ledger and no prefix check: neither means anything for a

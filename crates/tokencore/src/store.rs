@@ -279,7 +279,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 76;
+pub const SCHEMA_VERSION: i64 = 77;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -460,6 +460,14 @@ CREATE TABLE IF NOT EXISTS session (
                                      -- server queues this session's model requests claim. NULL is
                                      -- `auto` - the reading of who is looking at it - so every row
                                      -- written before the verb keeps the rule it was under.
+    -- v77; unix ms of the `/models claude` switch whose conversation Claude Code has NOT been
+    -- shown yet. NULL = nothing owed: this session never moved onto the engine, or its first turn
+    -- after the switch already carried the conversation. A session's fact and not the daemon's, so
+    -- a restart between the switch and that turn neither loses the carry nor earns a second one.
+    -- Read and written by NAME (`Store::claude_carry_at`), never by position, so where it sits here
+    -- is free — and it is NOT last on purpose: SQLite's `DROP COLUMN` on the last column of this
+    -- table is what the store's own fixtures trip over.
+    claude_carry_at INTEGER,
     late_tool_notes TEXT             -- v73; the seat's tool-policy block as this session was
                                      -- seated with it (its bash policy and the roles, doors,
                                      -- reach and room it was given). NULL = seated before the
@@ -3414,6 +3422,21 @@ impl Store {
             // `session_selection` table arrives alone.
             self.batch_for(file, marks::MARKS_SQL)?;
         }
+        if from < 77 {
+            // v77: a switch onto Claude Code the conversation has not been carried over for.
+            // Additive: a NULLed column, and every row already here reads as *nothing owed*, which is
+            // what every session that never switched onto the engine is. Guarded by the TABLE, as the
+            // v65 and v67 arms are, so a fixture's hand-written `session` table takes this one too.
+            let table = self
+                .probe("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session'")?;
+            let have = self.probe(
+                "SELECT 1 FROM pragma_table_info('session') WHERE name = 'claude_carry_at'",
+            )?;
+            if table && !have {
+                self.conn()
+                    .execute_batch("ALTER TABLE session ADD COLUMN claude_carry_at INTEGER")?;
+            }
+        }
         Ok(())
     }
 
@@ -5051,6 +5074,36 @@ impl Store {
         let n = self.exec(
             "UPDATE session SET provider_choice = ?2 WHERE id = ?1",
             params![id, choice],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NotFound(format!("session {id}")));
+        }
+        Ok(())
+    }
+
+    /// The switch onto Claude Code whose conversation the engine has not been shown, as the unix ms
+    /// it was made, or `None` when nothing is owed. Read rather than remembered for the reason
+    /// [`Store::provider_choice`] is: it is the fact a restart must not lose, and the answer to
+    /// "has Claude Code seen this conversation yet" has to come from the row.
+    pub fn claude_carry_at(&self, id: &str) -> Result<Option<i64>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT claude_carry_at FROM session WHERE id = ?1",
+                params![id],
+                |r| r.get::<_, Option<i64>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    /// Mark a switch owed (`Some(ms)`) or say the conversation has been carried (`None`). One column
+    /// holds both states because the switch and its carry are the same fact at two moments, and the
+    /// only question a reader asks is whether anything is still owed.
+    pub fn set_claude_carry_at(&self, id: &str, at: Option<i64>) -> Result<()> {
+        let n = self.exec(
+            "UPDATE session SET claude_carry_at = ?2 WHERE id = ?1",
+            params![id, at],
         )?;
         if n == 0 {
             return Err(StoreError::NotFound(format!("session {id}")));
