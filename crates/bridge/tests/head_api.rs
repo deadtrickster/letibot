@@ -8532,6 +8532,33 @@ fn a_room_line_carries_a_picture_the_chat_uploaded() {
     );
     assert_eq!(status, 415, "{}", String::from_utf8_lossy(&body));
 
+    // Text named `.txt` is a file the room carries; binary bytes under that name are not.
+    let page = "URL: https://example.org/\n\nSome words, \u{e9}t\u{e9}.\n".as_bytes();
+    let (status, _, body) = raw_call(
+        addr,
+        "POST",
+        "/v1/rooms/blobs",
+        TOKEN_A,
+        &[("X-Filename", "page.txt")],
+        page,
+    );
+    let body = String::from_utf8_lossy(&body).to_string();
+    assert_eq!(status, 201, "{body}");
+    let t: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(t["mime"], "text/plain", "{body}");
+    assert_eq!(t["name"], "page.txt", "{body}");
+    for bytes in [&b"bad \xff\xfe utf-8"[..], &b"nul\0inside"[..]] {
+        let (status, _, body) = raw_call(
+            addr,
+            "POST",
+            "/v1/rooms/blobs",
+            TOKEN_A,
+            &[("X-Filename", "page.txt")],
+            bytes,
+        );
+        assert_eq!(status, 415, "{}", String::from_utf8_lossy(&body));
+    }
+
     let said = json!({ "text": "look", "attachments": [{ "id": id, "name": "shot]one" }] });
     let (status, body) = call(
         addr,
