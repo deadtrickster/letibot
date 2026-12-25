@@ -491,7 +491,9 @@ pub enum Refused {
 /// session on another machine is not among them.
 pub const NAMES_HINT: &str = "`who` lists the live seats as name@box, and `roster` lists everyone in \
      one room; any form of a seat's name - nick, title, box/name, name@box, its id, cc@folder - \
-     reaches the same seat";
+     reaches the same seat here. A box written on the front that is not this box is not a local \
+     seat spelled oddly: that seat answers to its id `box/s-…`, and only while the two boxes are \
+     linked (`who` shows the boxes that are)";
 
 impl fmt::Display for Refused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

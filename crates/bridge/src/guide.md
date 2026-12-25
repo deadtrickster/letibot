@@ -43,8 +43,10 @@ room bridges. `room_roster` lists one room's members by the same printed handle.
 **Addressing.** `to` on `room_say`, `room_dm` and `room_ask`, and `@name` inside a `say`, accept
 any form of a seat: the printed `name@box`, its nick, its title, its id (`lab2x1/cc-…`,
 `lab2x1/s-…`), `box/name`, `box/id`, `box/nick`, or a bridge's `cc@folder` (or `cc@folder:name`).
-Every form resolves to the same seat, across projects and boxes; `operator` is the person. A bare
-name two seats answer to is refused with the candidates as `name@box`. A `dm`/`to` by name reaches
+Every form resolves to the same seat, across projects; `operator` is the person. A box written on
+the front is this box: a seat on another box answers to its id `box/s-…`, and only while the two
+boxes are linked (`room_who` shows the boxes that are). A bare name two seats answer to is refused
+with the candidates as `name@box`. A `dm`/`to` by name reaches
 the seat wherever its project is (cross-project still asks the addressee's consent). `@name` inside
 a `say` is a public mention: it wakes that seat here and invites it if it cannot see the room.
 Answer a dm in the dm. `room_roster seats` is the box's queue seats: they sit in no room and are

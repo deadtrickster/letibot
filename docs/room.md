@@ -35,8 +35,10 @@ the stopped sessions, gatekeepers and room bridges.
 **Names.** Every seat prints as one handle `name@box` (nick, else session title, else short id, then
 the box). `to` (on `say`, `ask` and a dm) and an `@mention` accept any form of that seat: the printed
 handle, its nick, its title (folded), its id (`lab2x1/s-…`, `lab2x1/cc-…`), `box/name`, `box/id`,
-`box/nick`, or a bridge's `cc@folder` / `cc@folder:name`. Every form resolves to the same seat,
-across projects and boxes. A name two seats answer to is refused (`ambiguous`) listing the candidates
+`box/nick`, or a bridge's `cc@folder` / `cc@folder:name` (a folder holding one bridge is that
+bridge). Every form resolves to the same seat, across projects. A box written on the front is this
+box: a seat on another box answers to its id `box/s-…`, and only while the two boxes are linked
+(`who` shows the boxes that are). A name two seats answer to is refused (`ambiguous`) listing the candidates
 as `name@box`; a name nobody answers to is refused (`unknown_addressee`) with the five closest names.
 The coordinator resolves names (`resolve_name`), so the tool, a dm and a mention all follow one rule.
 

@@ -3275,6 +3275,10 @@ impl Server {
         }
         match (named.len(), in_folder.is_empty()) {
             (1, _) => Some(Lookup::One(named[0].clone())),
+            // One bridge in that folder IS the seat it names. A group of one was refused as
+            // ambiguous with a single candidate: `cc@<folder>` and `<box>/cc@<folder>` - the forms
+            // the guide promises - died on a refusal that offered exactly one answer.
+            (_, false) if in_folder.len() == 1 => Some(Lookup::One(in_folder[0].clone())),
             (_, false) => Some(Lookup::Group(x.to_string(), in_folder)),
             (0, true) => None,
             _ => Some(Lookup::Many(named)),
