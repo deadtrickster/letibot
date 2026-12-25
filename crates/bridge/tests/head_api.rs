@@ -11823,6 +11823,42 @@ fn a_cc_seats_answer_is_adopted_from_the_store_and_its_own_row_moves_by_file() {
         v["changed"], false,
         "after the sweep the row is already there: {v}"
     );
+
+    // The one move the operator has on the model's row: set it aside, and put it back.
+    let aside = r#"{"content":"write the parser","status":"postponed"}"#;
+    let (status, v) = json_call(addr, "PATCH", &todos, Some(TOKEN_A), Some(aside));
+    assert_eq!(status, 202, "{v}");
+    assert_eq!(v["changed"], true, "{v}");
+    let notes = bridge.adopt_filed();
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].starts_with("[aside] the operator set your row \"write the parser\""),
+        "{notes:?}"
+    );
+    assert!(
+        store
+            .seat_todos(SEAT)
+            .expect("the board")
+            .iter()
+            .any(|r| r.content == "write the parser"
+                && r.status == TodoStatus::Postponed
+                && r.by == TodoBy::Model),
+        "set aside, and still the model's row"
+    );
+    let back = r#"{"content":"write the parser","status":"pending"}"#;
+    let (status, v) = json_call(addr, "PATCH", &todos, Some(TOKEN_A), Some(back));
+    assert_eq!(status, 202, "{v}");
+    let notes = bridge.adopt_filed();
+    assert!(
+        notes[0].starts_with("[pending] the operator put your row"),
+        "{notes:?}"
+    );
+    let (status, v) = json_call(addr, "PATCH", &todos, Some(TOKEN_A), Some(back));
+    assert_eq!(
+        status, 403,
+        "a row not set aside is not the operator's to open: {v}"
+    );
+    assert_eq!(v["error"]["code"], "not_yours", "{v}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

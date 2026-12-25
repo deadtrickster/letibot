@@ -563,7 +563,9 @@ impl Seat {
     /// nothing.
     fn adopt_move(&self, content: &str, status: TodoStatus) -> Option<String> {
         let mut mine = self.board.operator_snapshot();
-        let row = mine.iter_mut().find(|r| r.content.trim() == content)?;
+        let Some(row) = mine.iter_mut().find(|r| r.content.trim() == content) else {
+            return self.adopt_aside(content, status);
+        };
         if row.status == status {
             return None;
         }
@@ -588,6 +590,39 @@ impl Seat {
             TodoStatus::Pending => {
                 format!("[pending] the operator put \"{content}\" back in the list on your board")
             }
+        })
+    }
+
+    /// The operator set a model's row aside from a head, or put one back: `set_states`, the TUI's
+    /// `/todo postpone` door. Any other state on a model's row is the model's and is left alone.
+    fn adopt_aside(&self, content: &str, status: TodoStatus) -> Option<String> {
+        let row = self
+            .board
+            .model_snapshot()
+            .into_iter()
+            .find(|r| r.content.trim() == content)?;
+        let allowed = match status {
+            TodoStatus::Postponed => !matches!(
+                row.status,
+                TodoStatus::Completed | TodoStatus::Cancelled | TodoStatus::Postponed
+            ),
+            TodoStatus::Pending => row.status == TodoStatus::Postponed,
+            _ => false,
+        };
+        if !allowed {
+            return None;
+        }
+        self.board
+            .set_states(&[(row.content.clone(), status)])
+            .ok()
+            .filter(|n| *n > 0)?;
+        self.persisted(json!({}));
+        Some(match status {
+            TodoStatus::Postponed => format!(
+                "[aside] the operator set your row \"{content}\" aside; nothing is reminded of it \
+                 until they put it back"
+            ),
+            _ => format!("[pending] the operator put your row \"{content}\" back in the list"),
         })
     }
 

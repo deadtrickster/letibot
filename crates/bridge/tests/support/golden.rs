@@ -49,6 +49,8 @@ pub const TURN_ID: &str = "<turn_id>";
 /// How long a provider notice has been standing: the transport lag in a stream's delta, the
 /// standing time in a status read. Never the same byte twice.
 pub const SINCE_MS: &str = "<since_ms>";
+/// When a seat's board was last written (`GET /v1/seats`, `GET /v1/seats/{id}/todos`).
+pub const UPDATED_MS: &str = "<updated_ms>";
 /// A queued prompt's row id: `h<head>-<n>`, the head's counter over this session's prompts.
 pub const QUEUE_ID: &str = "<queue_id>";
 /// The moment a prompt joined the queue, a room message was said, or a child's row was written,
@@ -126,6 +128,7 @@ pub fn normalise(text: &str, v: &Volatile) -> String {
         DEADLINE_MS,
     );
     // A notice fence inside a message's text is JSON escaped, so its `since_ms` is spelled `\"…\"`.
+    s = mask_runs(&s, "\"updated_ms\":", |c| c.is_ascii_digit(), UPDATED_MS);
     for needle in ["\"since_ms\":", "\\\"since_ms\\\":"] {
         s = mask_runs(&s, needle, |c| c.is_ascii_digit(), SINCE_MS);
     }
