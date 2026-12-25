@@ -909,6 +909,53 @@ fn the_head_goes_out_and_the_branch_comes_back() {
     assert_eq!(b.close().expect("the second close"), said);
 }
 
+/// Close leaves what it did where a stop of the same session reads it: the branch home, and the
+/// sentence the settle's own sweep answered - freed or not, with the pids read at its own end.
+/// Without it a stop waits for a daemon that never settles, or sweeps while the close's marked ssh
+/// steps still run on the host.
+#[test]
+fn a_close_leaves_the_settle_a_stop_waits_on() {
+    let mut rig = Rig::new("settle-record");
+    let b = rig.place();
+    // Nothing home yet: the placement's branch is on the host alone.
+    assert!(
+        letibot_tools::remote::settle_record(&rig.repo, &rig.session, &rig.host.name).is_none(),
+        "a placement that has not closed has no settle to report"
+    );
+
+    let said = b.close().expect("a close settles the placement");
+    let rec = letibot_tools::remote::wait_for_settle(
+        &rig.repo,
+        &rig.session,
+        &rig.host.name,
+        Duration::from_secs(5),
+    )
+    .expect("the close left the record a stop waits on");
+    assert!(rec.branch_home, "the branch came home: {rec:?}");
+    assert_eq!(rec.said, said, "the record is the close's own sentence");
+    assert!(
+        rec.said.contains("freed") && !rec.said.contains("still runs there"),
+        "the sweep freed the checkout with nothing of the session left running: {}",
+        rec.said
+    );
+    // Another host reads nothing of this one's record.
+    assert!(
+        letibot_tools::remote::wait_for_settle(
+            &rig.repo,
+            &rig.session,
+            "another-host",
+            Duration::from_millis(100),
+        )
+        .is_none(),
+        "a record is one host's and one session's"
+    );
+    letibot_tools::remote::forget_settle_record(&rig.repo, &rig.session);
+    assert!(
+        letibot_tools::remote::settle_record(&rig.repo, &rig.session, &rig.host.name).is_none(),
+        "a stop forgets the record before it closes, so an earlier one is never read as this one's"
+    );
+}
+
 /// A close settles the session it was asked for and nothing else. Two checkouts of one repository
 /// on one host are siblings under one directory and share one mirror, so a sweep keyed on the host,
 /// the repository or the parent dir would take the neighbour's working copy with it.

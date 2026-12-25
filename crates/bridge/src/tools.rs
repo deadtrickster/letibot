@@ -79,6 +79,10 @@ pub struct Bridge {
     /// How long the seat sits quiet before the plan check comes due - [`crate::seat::NAG_AFTER`]
     /// in every bridge, and a field for a test that must drive a delivery without the minute.
     seat_window: Duration,
+    /// How long a stop waits for the daemon's settle of a placement before fetching the branch
+    /// itself - [`letibot_tools::remote::SETTLE_PATIENCE`] in every bridge, a field for a test that
+    /// must reach the fallback without the minute.
+    settle_wait: Duration,
     /// Claude Code's own permission prompts: off unless `[bridge] permission_relay` says so, and
     /// the same flag that declares the capability.
     relay: Arc<crate::relay::Relay>,
@@ -136,6 +140,7 @@ impl Default for Bridge {
             // Written out rather than derived: a derived `Duration` is zero, and a zero window is
             // a bridge that nags the moment a row is written.
             seat_window: crate::seat::NAG_AFTER,
+            settle_wait: letibot_tools::remote::SETTLE_PATIENCE,
             relay: Arc::new(crate::relay::Relay::new()),
             permission_relay: false,
             watching: Mutex::new(false),
@@ -302,6 +307,13 @@ impl Bridge {
     /// for `TodoNagClock::with_window`'s reason.
     pub fn with_nag_window(mut self, window: Duration) -> Bridge {
         self.seat_window = window;
+        self
+    }
+
+    /// A bridge whose stop waits `wait` for the daemon's settle of a placement - the tests' door to
+    /// the fallback collect, which production reaches only when the daemon never settles.
+    pub fn with_settle_wait(mut self, wait: Duration) -> Bridge {
+        self.settle_wait = wait;
         self
     }
 
@@ -1712,6 +1724,16 @@ impl Bridge {
     /// reopen it.
     pub fn stop(&self, session: &str) -> Result<Value, String> {
         let h = self.head(session)?;
+        // The record a settle leaves is what says the daemon's close has finished, so the one an
+        // earlier close left must not be read as this one's: it goes before the close is sent.
+        let host = h
+            .placement
+            .as_ref()
+            .and_then(Placement::host)
+            .map(str::to_string);
+        if host.is_some() {
+            letibot_tools::remote::forget_settle_record(&h.worktree, session);
+        }
         h.stop()?;
         self.leased
             .lock()
@@ -1729,17 +1751,17 @@ impl Bridge {
         let mut answer = json!({ "stopped": true, "session": session, "closed": true });
         // The daemon's own line carries the commit, and the head cannot read it - so it names the
         // branch the caller must look at, on the one rule the placement itself uses.
-        if let Some(host) = h.placement.as_ref().and_then(Placement::host) {
-            let branch = letibot_tools::remote::back_branch_for(host, session);
-            // The daemon's own fetch on close is not seen from here, so the repo is asked, and a
-            // branch that is not there is collected now. Either way the answer says which.
+        if let Some(host) = host {
+            let branch = letibot_tools::remote::back_branch_for(&host, session);
+            // The daemon's own fetch on close is not seen from here, so the settle it leaves is
+            // awaited first, and a branch that is not there after that is collected now.
             let vm = matches!(h.placement, Some(Placement::RemoteVm(_)));
             let repo = h.worktree.clone();
             let collect = || {
                 let hosts = Hosts::load();
                 let declared = hosts
-                    .get(host)
-                    .ok_or_else(|| hosts.refusal(host).to_string())?;
+                    .get(&host)
+                    .ok_or_else(|| hosts.refusal(&host).to_string())?;
                 letibot_tools::remote::collect(&letibot_tools::remote::CollectSpec {
                     host: declared.clone(),
                     session: session.to_string(),
@@ -1753,7 +1775,15 @@ impl Bridge {
                 })
                 .map_err(|e| e.to_string())
             };
-            settle_branch(&mut answer, &h.worktree, &branch, collect);
+            stop_branch(
+                &mut answer,
+                &h.worktree,
+                &branch,
+                session,
+                &host,
+                self.settle_wait,
+                collect,
+            );
         }
         Ok(answer)
     }
@@ -2850,7 +2880,7 @@ pub fn list() -> Value {
         ),
         tool(
             "leticode_stop",
-            "Interrupt the turn, close the session here and detach, settling its placement.",
+            "Interrupt the turn, close the session here and detach; waits for the settle.",
             json!({
                 "type": "object",
                 "properties": {
@@ -3515,6 +3545,30 @@ pub fn wait_with(
     }
 }
 
+/// Put `branch_home` (and why not) into a stop answer: the daemon's own settle has the last word
+/// when its record arrives, and this stop's own collect is what runs when the daemon never settled.
+/// The record is what keeps the collect from sweeping a checkout in the middle of that settle's own
+/// marked ssh steps, whose pids it would then report as the session still running there.
+fn stop_branch(
+    answer: &mut Value,
+    repo: &Path,
+    branch: &str,
+    session: &str,
+    host: &str,
+    wait: Duration,
+    collect: impl FnOnce() -> Result<String, String>,
+) {
+    if let Some(rec) = letibot_tools::remote::wait_for_settle(repo, session, host, wait) {
+        answer["branch"] = json!(branch);
+        answer["branch_home"] = json!(rec.branch_home || branch_exists(repo, branch));
+        answer["branch_said"] = json!(rec.said);
+        answer["daemon_settled"] = json!(true);
+        return;
+    }
+    answer["daemon_settled"] = json!(false);
+    settle_branch(answer, repo, branch, collect);
+}
+
 /// Put `branch_home` (and why not) into a stop answer: true when `branch` is in `repo`, either
 /// already or after `collect` fetched it; false with the reason when neither holds.
 fn settle_branch(
@@ -3724,6 +3778,91 @@ mod tests {
             said.contains("ssh refused") && said.contains("remote/lab/none0000"),
             "{said}"
         );
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    /// A stop of a placed session reports the settle the daemon left - the branch is home and the
+    /// sweep's own sentence, freed or not, with the pids it read at its own end - and never runs a
+    /// collect of its own beside it: that sweep is what read the settle's marked ssh steps on the
+    /// host as a process of the session still running there.
+    #[test]
+    fn stop_reports_the_daemons_settle_and_falls_back_only_when_it_never_settles() {
+        let repo = a_repo("daemon-settle");
+        let session = "s-01abcdef";
+        let host = "lab1x1";
+        let branch = letibot_tools::remote::back_branch_for(host, session);
+        let settled = "the session on lab1x1 ended. Its branch came back here as \
+                       `remote/lab1x1/01abcdef` — 0 commit(s) on top of `main`, now at abc1234: diff \
+                       it and take what you want. The checkout at /home/x/01abcdef is gone from that \
+                       machine; freed 12 KiB of build output on lab1x1 (/home/x/.letibot-home/01abcdef/target)";
+        assert!(letibot_tools::remote::write_settle_record(
+            &repo,
+            &letibot_tools::remote::SettleRecord {
+                session: session.to_string(),
+                host: host.to_string(),
+                branch_home: true,
+                said: settled.to_string(),
+            }
+        ));
+
+        let mut a = json!({});
+        stop_branch(
+            &mut a,
+            &repo,
+            &branch,
+            session,
+            host,
+            Duration::from_millis(200),
+            || panic!("the collect must not run when the daemon settled"),
+        );
+        assert_eq!(a["daemon_settled"], true, "{a}");
+        assert_eq!(a["branch_home"], true, "{a}");
+        assert_eq!(a["branch"], branch.as_str(), "{a}");
+        let said = a["branch_said"].as_str().unwrap_or_default();
+        assert!(said.contains("freed") && said.contains("lab1x1"), "{said}");
+        assert!(
+            !said.contains("still runs there"),
+            "the daemon's own sweep is the one that read the pids, so none are stale: {said}"
+        );
+
+        // A record for another host is another placement's: nothing is read for this one.
+        let mut other = json!({});
+        stop_branch(
+            &mut other,
+            &repo,
+            &branch,
+            session,
+            "lab3x1",
+            Duration::from_millis(100),
+            || Ok("the collect ran and brought it home".to_string()),
+        );
+        assert_eq!(other["daemon_settled"], false, "{other}");
+
+        // A daemon that never settled: the stop fetches the branch itself, as it always did.
+        letibot_tools::remote::forget_settle_record(&repo, session);
+        let mut b = json!({});
+        stop_branch(
+            &mut b,
+            &repo,
+            &branch,
+            session,
+            host,
+            Duration::from_millis(100),
+            || {
+                let ok = std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(&repo)
+                    .args(["branch", &branch])
+                    .status()
+                    .unwrap()
+                    .success();
+                assert!(ok);
+                Ok("fetched".to_string())
+            },
+        );
+        assert_eq!(b["daemon_settled"], false, "{b}");
+        assert_eq!(b["branch_home"], true, "{b}");
+        assert_eq!(b["branch_said"], "fetched", "{b}");
         let _ = std::fs::remove_dir_all(&repo);
     }
 
