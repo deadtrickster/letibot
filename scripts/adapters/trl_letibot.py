@@ -215,6 +215,9 @@ def build_parser():
     p.add_argument("--w-eff", type=float, default=capture.W_TOOL_EFFICIENCY)
     p.add_argument("--resume-from-checkpoint")
     p.add_argument("--vllm-sync-to", help="user@host of a vLLM on another box: adapters are mirrored there")
+    p.add_argument("--vllm-sync-pull", help="URL of that box's lora_sync.py: it pulls each adapter from here")
+    p.add_argument("--sync-log", help="sync.jsonl path (default: beside the adapter folder)")
+    p.add_argument("--keep-ids", help="solve-rate summary.json: train only on its kept_ids (mixed groups)")
     p.add_argument("--ngram-buffer", action="store_true", help="keep the n-gram table whole per rank (FSDP)")
     p.add_argument("--pipeline-split", type=int, help="layers [split, N) run on stage 1 (pp_stage.py)")
     p.add_argument("--pipeline-master", default="10.77.0.1:29500", help="this box's HOST:PORT on the stage link")
@@ -239,24 +242,30 @@ def ngram_as_buffers(model):
     return moved
 
 
-def sync_adapters_to(trainer, target, lora_dir):
+def sync_adapters_to(trainer, target, lora_dir, pull_url=None, log=None):
     """vLLM on another box reads the adapter path TRL posts: mirror the adapter folder there first (same
-    absolute path, tens of MB), then let TRL load it. Only the main process loads adapters."""
+    absolute path, tens of MB), then let TRL load it. `target` pushes over ssh; `pull_url` asks the
+    vLLM box's lora_sync.py to pull, for a trainer box that cannot ssh there. Main process only."""
     import subprocess
+
+    import lora_sync
 
     client = trainer.vllm_client
     load = client.load_lora_adapter
+    log = log or os.path.join(os.path.dirname(lora_dir), "sync.jsonl")
 
     def load_remote(name, path):
         t0 = time.monotonic()
-        subprocess.run(["ssh", "-o", "BatchMode=yes", target, "mkdir", "-p", lora_dir], check=True)
-        subprocess.run(["rsync", "-a", "--delete", "-e", "ssh -o BatchMode=yes", lora_dir.rstrip("/") + "/",
-                        f"{target}:{lora_dir.rstrip('/')}/"], check=True)
+        if pull_url:
+            lora_sync.request_pull(pull_url, lora_dir.rstrip("/"))
+        else:
+            subprocess.run(["ssh", "-o", "BatchMode=yes", target, "mkdir", "-p", lora_dir], check=True)
+            subprocess.run(["rsync", "-a", "--delete", "-e", "ssh -o BatchMode=yes", lora_dir.rstrip("/") + "/",
+                            f"{target}:{lora_dir.rstrip('/')}/"], check=True)
         t1 = time.monotonic()
         out = load(name, path)
-        append_jsonl(os.path.join(os.path.dirname(lora_dir), "sync.jsonl"),
-                     {"ts": time.time(), "adapter": name, "rsync_s": round(t1 - t0, 3),
-                      "load_s": round(time.monotonic() - t1, 3)})
+        append_jsonl(log, {"ts": time.time(), "adapter": name, "rsync_s": round(t1 - t0, 3),
+                           "load_s": round(time.monotonic() - t1, 3)})
         return out
 
     client.load_lora_adapter = load_remote
@@ -323,7 +332,14 @@ def main(argv=None):
     from trl import AsyncGRPOConfig
 
     if a.workload == "letichat":
-        rows = [{"prompt": t["messages"], "task_id": t["id"], "kind": t["kind"]} for t in letichat_tasks(a.split)]
+        tasks = letichat_tasks(a.split)
+        if a.keep_ids:
+            with open(a.keep_ids) as f:
+                keep = set(json.load(f)["kept_ids"])
+            tasks = [t for t in tasks if t["id"] in keep]
+            if not tasks:
+                sys.exit(f"--keep-ids {a.keep_ids}: no {a.split} task is kept")
+        rows = [{"prompt": t["messages"], "task_id": t["id"], "kind": t["kind"]} for t in tasks]
     else:
         rows = tasklib.prompt_rows(tasklib.load_tasks(a.tasks_dir, a.split))
     dataset = Dataset.from_list(rows).shuffle(seed=0)
@@ -369,8 +385,8 @@ def main(argv=None):
     trainer.add_callback(JsonlLog(os.path.join(a.output_dir, "train.jsonl")))
     if link is not None:
         pipeline_hooks(trainer, link)
-    if a.vllm_sync_to and getattr(trainer, "vllm_client", None) is not None:
-        sync_adapters_to(trainer, a.vllm_sync_to, trainer._lora_dir)
+    if (a.vllm_sync_to or a.vllm_sync_pull) and getattr(trainer, "vllm_client", None) is not None:
+        sync_adapters_to(trainer, a.vllm_sync_to, trainer._lora_dir, a.vllm_sync_pull, a.sync_log)
     trainer.train(resume_from_checkpoint=a.resume_from_checkpoint)
     trainer.save_model()
 
