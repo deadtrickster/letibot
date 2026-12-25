@@ -2603,11 +2603,12 @@ impl Harness {
     /// cannot fit with its own reserve compacts FIRST and runs, and a wall no round-sized compaction
     /// can clear stops the turn, which is the honest half a `Harness` can do alone.
     fn stop_the_turn_at_the_wall(&mut self, round: usize) -> Result<(), HarnessError> {
-        // R712: first the window itself. `providers.toml` may say another number than the one
-        // this session started on - a door widened after the start, or narrowed - and every
-        // decision below plans against whatever `context_window` holds now. One `stat` when the
+        // R712, widened: first the door itself. `providers.toml` may say another address, key or
+        // window than the one this session started on - a door moved behind a router after the
+        // start, or widened, or narrowed - and the round below plans against whatever
+        // `context_window` holds and posts to whatever client `provider` holds. One `stat` when the
         // file has not moved; the next round is the file's.
-        self.follow_window();
+        self.follow_door();
         // The wall can arrive MID-TURN, and the turn boundary is too late: a tool result between rounds can put
         // the conversation past `n_ctx` and lose the next round whole. Round 0 is checked against the window.
         let now = (!self.compacting).then(|| self.measure_resident());

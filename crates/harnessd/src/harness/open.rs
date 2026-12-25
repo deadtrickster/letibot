@@ -4847,11 +4847,25 @@ impl Harness {
         let providers_seen = Mutex::new(Some(crate::file_stamp::Stamp::of(
             &cfg.providers_file_path(),
         )));
-        // The wall's own gate on the same file (R712): the session started on the window the file
-        // said, so between rounds there is nothing to do until it moves.
-        let window_seen = Mutex::new(Some(crate::file_stamp::Stamp::of(
+        // The door's own gate on the same file (R712): the session started on the window the file
+        // said and the client was built from the door it said, so between rounds there is nothing
+        // to do until the file moves.
+        let door_seen = Mutex::new(Some(crate::file_stamp::Stamp::of(
             &cfg.providers_file_path(),
         )));
+        // And what that client was built from, as the file describes the door: the record behind
+        // `follow_the_client`, since a client says nothing about its key or its protocol. `None`
+        // when the file cannot be read as this door at all - then the follow re-seeds before it
+        // acts on anything but the address, which it reads off the client itself.
+        let door_built = Mutex::new(
+            cfg.provider
+                .as_ref()
+                .and_then(|pc| crate::harness::read_door(pc, cfg.providers_file.as_deref()).ok())
+                .and_then(|reading| match reading {
+                    crate::harness::DoorReading::Here(facts) => Some(facts),
+                    _ => None,
+                }),
+        );
         let reseat_at_compaction = store
             .as_ref()
             .and_then(|s| s.reseat_at_compaction(&cfg.session_id).ok())
@@ -5015,7 +5029,8 @@ impl Harness {
             // Nothing waiting: a switch asked for between turns takes effect at once.
             pending_switch: None,
             providers_seen,
-            window_seen,
+            door_seen,
+            door_built,
             switch_ask,
             head_answers: Arc::new(std::sync::RwLock::new(head_slash::HeadAnswers::default())),
             immediate_modes: Arc::new(Mutex::new(Vec::new())),

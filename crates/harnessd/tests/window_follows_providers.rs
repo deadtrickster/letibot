@@ -1,32 +1,51 @@
-//! R712: a `providers.toml` `window` edited while a session runs reaches its NEXT ROUND.
-//! The incident (lab1x1, darwin): the operator raised the door's `window` from 131072 to
-//! 262144 under a running session; the session kept planning against 131072 and hit the
-//! context wall at 113k resident, and only a `/models` switch made it re-read the number.
-//! The rows already follow the file (`settings_follow.rs`); the WALL must follow it too,
-//! in both directions: a raised window stops a wall that is no longer there, a lowered one
-//! compacts as the wall already would.
+//! R712 and what grew out of it: a `providers.toml` edit made while a session runs reaches its
+//! NEXT ROUND. Two incidents, one seam.
+//!
+//! R712 (lab1x1, darwin): the operator raised the door's `window` from 131072 to 262144 under a
+//! running session; the session kept planning against 131072 and hit the context wall at 113k
+//! resident, and only a `/models` switch made it re-read the number. The rows already follow the
+//! file (`settings_follow.rs`); the WALL must follow it too, in both directions: a raised window
+//! stops a wall that is no longer there, a lowered one compacts as the wall already would.
+//!
+//! The second (lab1x1, xmg1): the door's `url` moved from a box to the local router two days after
+//! a daemon started, and the session kept posting to the retired box. That is not a field of
+//! `Config`, it is the client, so the follow has to build the client again - and the door leaving
+//! the file altogether must NOT stop a session that is answering fine. These tests are the whole
+//! door on one file stamp: address, key, window, the notice a removal owes the operator, and the
+//! broken file that changes nothing.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use letibot_harnessd::config::{Config, ProviderConfig, Seat};
 use letibot_harnessd::harness::HarnessError;
 use letibot_harnessd::{Dialect, Harness, Parts};
+use letibot_sessionlog::SessionEvent;
 use letibot_sessionlog::hub::Hub;
 
 /// Bytes one history row carries; the byte ledger counts a byte as a token.
 const ROW_BYTES: usize = 96 * 1024;
 
-/// A chat-completions door that answers anything, and reports `usage.prompt_tokens` for
-/// the prompt it was shown - one token to the byte - so a round MEASURES the ratio and
-/// the wall stops waiting for one.
+/// The key the door file starts with, and the one a rotation edits it to. Fixtures, never a real
+/// credential: a test that read the box's own `providers.toml` would be a test that can leak it.
+const KEY_ONE: &str = "sk-test-one";
+const KEY_TWO: &str = "sk-test-two";
+
+/// A chat-completions door that answers anything, reports `usage.prompt_tokens` for the prompt it
+/// was shown - one token to the byte - so a round MEASURES the ratio and the wall stops waiting
+/// for one, and keeps what every request arrived with: which model it named and which key it was
+/// authorized by. Those two are how a test reads WHICH door a round went to and WHAT it sent it.
 struct Door {
     url: String,
     asks: Arc<AtomicU64>,
+    /// The `Authorization` header of every request answered, oldest first.
+    auths: Arc<Mutex<Vec<String>>>,
+    /// The `model` field of every request body answered, oldest first.
+    models: Arc<Mutex<Vec<String>>>,
 }
 
 impl Door {
@@ -36,6 +55,8 @@ impl Door {
         let door = Arc::new(Door {
             url: format!("http://127.0.0.1:{port}/v1/chat/completions"),
             asks: Arc::new(AtomicU64::new(0)),
+            auths: Arc::new(Mutex::new(Vec::new())),
+            models: Arc::new(Mutex::new(Vec::new())),
         });
         let d = door.clone();
         std::thread::spawn(move || {
@@ -46,15 +67,57 @@ impl Door {
         });
         door
     }
+
+    /// How many requests this door has answered. The whole point of the address tests: a request
+    /// that reached THIS door did not reach the other one.
+    fn asks(&self) -> u64 {
+        self.asks.load(Ordering::SeqCst)
+    }
+
+    /// The `Authorization` header of every request it answered, oldest first.
+    fn auths(&self) -> Vec<String> {
+        self.auths.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The `model` each request carried, oldest first.
+    fn models(&self) -> Vec<String> {
+        self.models
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// `HOST:PORT` of this door's url - what the follow writes in its sentence, and what the
+    /// running client's own `authority` answers.
+    fn host(&self) -> String {
+        self.url
+            .split_once("://")
+            .map(|(_, rest)| rest)
+            .unwrap_or(&self.url)
+            .split('/')
+            .next()
+            .unwrap_or(&self.url)
+            .to_string()
+    }
 }
 
 fn answer(mut stream: TcpStream, door: &Door) -> std::io::Result<()> {
-    let (line, body) = drain(&mut stream);
+    let (line, headers, body) = drain(&mut stream);
     if line.starts_with("GET ") {
         return stream.write_all(
             b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         );
     }
+    door.auths
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(authorization(&headers));
+    door.models.lock().unwrap_or_else(|e| e.into_inner()).push(
+        serde_json::from_str::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|v| v.get("model").and_then(|m| m.as_str()).map(str::to_string))
+            .unwrap_or_default(),
+    );
     let counted = prompt_tokens(&body);
     door.asks.fetch_add(1, Ordering::SeqCst);
     let sse = format!(
@@ -107,8 +170,8 @@ fn prompt_tokens(body: &str) -> u64 {
         .unwrap_or(0)
 }
 
-/// One request: the request line and the body its `Content-Length` names.
-fn drain(stream: &mut TcpStream) -> (String, String) {
+/// One request: the request line, its header block, and the body its `Content-Length` names.
+fn drain(stream: &mut TcpStream) -> (String, String, String) {
     let mut acc: Vec<u8> = Vec::new();
     let mut buf = [0u8; 8192];
     let mut want: Option<usize> = None;
@@ -146,10 +209,24 @@ fn drain(stream: &mut TcpStream) -> (String, String) {
     match text.find("\r\n\r\n") {
         Some(at) => (
             text[..at].lines().next().unwrap_or("").trim().to_string(),
+            text[..at].to_string(),
             text[at + 4..].to_string(),
         ),
-        None => (String::new(), text),
+        None => (String::new(), String::new(), text),
     }
+}
+
+/// The `Authorization` header of a request as it arrived - what a rotated key is read off.
+fn authorization(headers: &str) -> String {
+    headers
+        .lines()
+        .find_map(|l| {
+            let (name, value) = l.split_once(':')?;
+            name.trim()
+                .eq_ignore_ascii_case("authorization")
+                .then(|| value.trim().to_string())
+        })
+        .unwrap_or_default()
 }
 
 struct TempDir(path::PathBuf);
@@ -172,18 +249,47 @@ impl Drop for TempDir {
     }
 }
 
+/// The `[provider.wfollow]` entry, as one file. `url`, `key`, `model` and `window` are the four
+/// lines an edit can move; each test moves one of them and leaves the rest as the start wrote
+/// them. The key is a fixture - this file never reads the box's own credential.
+fn entry(url: &str, key: &str, model: &str, window: u64) -> String {
+    format!(
+        "# Written by crates/harnessd/tests/window_follows_providers.rs\n\
+         [provider.wfollow]\nprotocol = \"chat-completions\"\nurl = \"{url}\"\n\
+         key = \"{key}\"\nmodel = \"{model}\"\nwindow = {window}\n"
+    )
+}
+
 /// The door file, with the window the operator's start read off it.
 fn write_providers(file: &path::Path, door: &Door, window: u64) {
-    std::fs::write(
-        file,
-        format!(
-            "# Written by crates/harnessd/tests/window_follows_providers.rs\n\
-             [provider.wfollow]\nprotocol = \"chat-completions\"\nurl = \"{}\"\n\
-             key = \"sk-test\"\nmodel = \"w-model\"\nwindow = {window}\n",
-            door.url
-        ),
-    )
-    .expect("providers.toml");
+    write_file(file, &entry(&door.url, KEY_ONE, "w-model", window));
+}
+
+/// The same entry with a chosen key: what a rotation edits it to.
+fn write_providers_key(file: &path::Path, door: &Door, window: u64, key: &str) {
+    write_file(file, &entry(&door.url, key, "w-model", window));
+}
+
+/// The same entry with a chosen `model` line: what the door's default is edited to.
+fn write_providers_model(file: &path::Path, door: &Door, window: u64, model: &str) {
+    write_file(file, &entry(&door.url, KEY_ONE, model, window));
+}
+
+fn write_file(file: &path::Path, text: &str) {
+    std::fs::write(file, text).expect("providers.toml");
+}
+
+/// The warning rows a session was told under one code, oldest first: the visible half of a follow.
+fn warnings(hub: &Hub, code: &str) -> Vec<String> {
+    hub.retained()
+        .iter()
+        .filter_map(|e| match &e.event {
+            SessionEvent::Warning {
+                code: c, detail, ..
+            } if c == code => Some(detail.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The mtime a second edit leaves, whatever the clock's resolution.
@@ -344,4 +450,270 @@ fn a_window_lowered_under_a_running_session_stops_the_next_turn_at_the_new_wall(
         ),
     }
     assert_eq!(h.config().context_window, Some(600_000));
+}
+
+/// The incident the widened follow is written for: the door's `url` moved in the file under a
+/// running session - a box retired behind a local router - and the request AFTER the edit goes to
+/// the address the file says now. Before the fix the client was built once at open, so the session
+/// kept posting to the retired box for the rest of the daemon's life, re-prefilling there because
+/// the server that pinned the prefix cache was no longer in the path, and nothing on the screen
+/// said a word about it.
+#[test]
+fn a_url_edited_in_providers_toml_is_where_the_next_request_goes() {
+    let _serial = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let retired = Door::start();
+    let router = Door::start();
+    let dir = TempDir::new("harnessd-url-follow");
+    let providers = dir
+        .path()
+        .join("config/letibot/providers.toml")
+        .to_path_buf();
+    let (mut h, hub) = opened(&dir, &retired, "r712-url-follow", 262_144, false);
+    history(&mut h, 1, "warm");
+    assert_eq!(
+        (retired.asks(), router.asks()),
+        (1, 0),
+        "the premise: the session started on the door the file pointed at then"
+    );
+
+    // The operator's edit, under the running daemon: the same entry, another box.
+    write_providers(&providers, &router, 262_144);
+    touch_later(&providers);
+    history(&mut h, 1, "after the move");
+
+    assert_eq!(
+        router.asks(),
+        1,
+        "the round after the edit asked the door the file says NOW"
+    );
+    assert_eq!(
+        retired.asks(),
+        1,
+        "and nothing went to the box the file no longer points at"
+    );
+    let said = warnings(&hub, "provider_door_moved");
+    assert_eq!(said.len(), 1, "the move is said once, per edit: {said:?}");
+    assert!(
+        said[0].contains(&retired.host()) && said[0].contains(&router.host()),
+        "both sides of the move are named: {}",
+        said[0]
+    );
+    assert!(
+        said[0].contains("re-prefill"),
+        "and what the move costs: {}",
+        said[0]
+    );
+
+    // A file that moves again is followed again; the first move is not said a second time.
+    write_providers(&providers, &retired, 262_144);
+    touch_later(&providers);
+    history(&mut h, 1, "back again");
+    assert_eq!(
+        retired.asks(),
+        2,
+        "the door came back into the file, so the next request went back to it"
+    );
+    assert_eq!(
+        warnings(&hub, "provider_door_moved").len(),
+        2,
+        "one notice per edit, which is what makes the last one the current state"
+    );
+}
+
+/// A rotated key is a move an address comparison cannot see: the client holds the credential it was
+/// built with, and a door that answers with a stale key answers with a refusal. The address, the
+/// model and the window all stand, and the NEXT request carries the key the file says now - with
+/// neither key written into a row the operator reads.
+#[test]
+fn a_rotated_key_in_the_file_is_the_key_the_next_request_carries() {
+    let _serial = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let door = Door::start();
+    let dir = TempDir::new("harnessd-key-follow");
+    let providers = dir
+        .path()
+        .join("config/letibot/providers.toml")
+        .to_path_buf();
+    let (mut h, hub) = opened(&dir, &door, "r712-key-follow", 262_144, false);
+    history(&mut h, 1, "warm");
+    assert_eq!(door.auths().len(), 1);
+    assert!(
+        door.auths()[0].contains(KEY_ONE),
+        "the first request carried the key the file said then: {}",
+        door.auths()[0]
+    );
+
+    write_providers_key(&providers, &door, 262_144, KEY_TWO);
+    touch_later(&providers);
+    history(&mut h, 1, "after the rotation");
+
+    let auths = door.auths();
+    assert_eq!(auths.len(), 2, "the door answered again: {auths:?}");
+    assert!(
+        auths[1].contains(KEY_TWO),
+        "the request after the edit carried the key the file says NOW: {}",
+        auths[1]
+    );
+    let said = warnings(&hub, "provider_door_moved");
+    assert_eq!(said.len(), 1, "the rotation is said once: {said:?}");
+    assert!(said[0].contains("key"), "and says what moved: {}", said[0]);
+    // The warning names what moved, never what it moved to: no row the operator reads carries a key.
+    for row in hub.retained() {
+        let text = serde_json::to_string(&row.event).unwrap_or_default();
+        assert!(
+            !text.contains(KEY_ONE) && !text.contains(KEY_TWO),
+            "a key reached a row: {text}"
+        );
+    }
+}
+
+/// A door the file no longer names is not a reason to stop a conversation that is answering fine:
+/// the client keeps the endpoint it resolved, and the operator is told ONCE per edit with the verb
+/// that ends it. The alternatives this refuses are both worse: a session that cannot answer because
+/// a section was deleted, and a session that silently moves onto a built-in door of the same name.
+#[test]
+fn a_provider_removed_from_the_file_keeps_the_endpoint_and_says_so_once() {
+    let _serial = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let door = Door::start();
+    let dir = TempDir::new("harnessd-gone");
+    let providers = dir
+        .path()
+        .join("config/letibot/providers.toml")
+        .to_path_buf();
+    let (mut h, hub) = opened(&dir, &door, "r712-gone", 262_144, false);
+    history(&mut h, 1, "warm");
+    assert_eq!(door.asks(), 1);
+
+    // The operator deletes the entry. Nothing in the file describes this door now.
+    std::fs::write(&providers, "# the entry went with the box it named\n").expect("providers.toml");
+    touch_later(&providers);
+    let reply = h
+        .system_update("asked after the entry was deleted")
+        .expect("a door gone from the file does not stop a conversation that is answering");
+    assert!(!reply.text.is_empty());
+    assert_eq!(door.asks(), 2, "the client kept the endpoint it resolved");
+    assert_eq!(
+        h.config().context_window,
+        Some(262_144),
+        "and so did the window the conversation is planned against"
+    );
+
+    let said = warnings(&hub, "provider_gone_from_file");
+    assert_eq!(said.len(), 1, "said once per edit: {said:?}");
+    assert!(
+        said[0].contains("wfollow"),
+        "the door is named: {}",
+        said[0]
+    );
+    assert!(
+        said[0].contains(&door.host()),
+        "the endpoint it is keeping is named: {}",
+        said[0]
+    );
+    assert!(
+        said[0].contains("/models"),
+        "and the verb that ends it: {}",
+        said[0]
+    );
+
+    // Once, not once per round - and no move was claimed.
+    history(&mut h, 1, "still gone");
+    assert_eq!(
+        warnings(&hub, "provider_gone_from_file").len(),
+        1,
+        "the same file edit is not repeated at every round"
+    );
+    assert!(
+        warnings(&hub, "provider_door_moved").is_empty(),
+        "nothing moved: the door is simply gone from the file"
+    );
+}
+
+/// A file that will not parse is the operator's to fix, not the daemon's to act on: the door, the
+/// key and the window stay exactly as the last whole file described them, the reason is said once,
+/// and the fixed file is followed like any other edit. Neither half of a broken edit is acted on -
+/// not a half-written url, not a half-written window.
+#[test]
+fn a_providers_file_that_will_not_parse_keeps_the_door_and_says_so_once() {
+    let _serial = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let retired = Door::start();
+    let router = Door::start();
+    let dir = TempDir::new("harnessd-broken-file");
+    let providers = dir
+        .path()
+        .join("config/letibot/providers.toml")
+        .to_path_buf();
+    let (mut h, hub) = opened(&dir, &retired, "r712-broken", 262_144, false);
+    history(&mut h, 1, "warm");
+
+    // Half an edit: the new address AND a new window, in a file that is not TOML.
+    std::fs::write(
+        &providers,
+        format!("[provider.wfollow\nurl = \"{}\"\nwindow = 7\n", router.url),
+    )
+    .expect("providers.toml");
+    touch_later(&providers);
+    history(&mut h, 1, "asked under a broken file");
+
+    assert_eq!(
+        retired.asks(),
+        2,
+        "the door the last whole file described is the door that answers"
+    );
+    assert_eq!(router.asks(), 0, "a half-written url is not a door");
+    assert_eq!(
+        h.config().context_window,
+        Some(262_144),
+        "nor is a half-written window"
+    );
+    let said = warnings(&hub, "providers_file_refused");
+    assert_eq!(said.len(), 1, "said once per edit: {said:?}");
+    assert!(
+        said[0].contains("providers.toml"),
+        "the file the operator should open is named: {}",
+        said[0]
+    );
+
+    // Fixed, and the whole file is followed: the address AND the window the broken edit was reaching
+    // for, from one edit and one notice each.
+    write_providers(&providers, &router, 524_288);
+    touch_later(&providers);
+    history(&mut h, 1, "after the fix");
+    assert_eq!(
+        router.asks(),
+        1,
+        "the fixed file's door is where the request goes"
+    );
+    assert_eq!(h.config().context_window, Some(524_288));
+    assert_eq!(warnings(&hub, "providers_file_refused").len(), 1);
+}
+
+/// The boundary the follow does NOT cross: a door's `model` line is its default for a session that
+/// named none, and a running conversation's model is its own - it is in its row, in the head's
+/// header, and it is what a reseat and a fold are planned around. Moving which model answers a live
+/// conversation is `/models`'s act, with its window and seat checks; an edit to a default is not.
+#[test]
+fn a_moved_default_model_does_not_move_the_running_conversation() {
+    let _serial = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let door = Door::start();
+    let dir = TempDir::new("harnessd-model-default");
+    let providers = dir
+        .path()
+        .join("config/letibot/providers.toml")
+        .to_path_buf();
+    let (mut h, hub) = opened(&dir, &door, "r712-model", 262_144, false);
+    history(&mut h, 1, "warm");
+
+    write_providers_model(&providers, &door, 262_144, "w-other");
+    touch_later(&providers);
+    history(&mut h, 1, "after the door's default moved");
+
+    assert_eq!(
+        door.models(),
+        vec!["w-model", "w-model"],
+        "the conversation stayed on the model it was on; the file's default is for a session that named none"
+    );
+    assert!(
+        warnings(&hub, "provider_door_moved").is_empty(),
+        "nothing the client holds moved, so nothing was rebuilt"
+    );
 }
