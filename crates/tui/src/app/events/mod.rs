@@ -70,6 +70,10 @@ impl App {
 
     /// Apply one frame. Never sends anything; see the module note on acking.
     pub fn apply(&mut self, frame: ServerFrame) -> Disposition {
+        // Held text is drawn before any fact that may come after it on the screen.
+        if !crate::app::stream::passes_held_text(&frame) {
+            self.flush_stream();
+        }
         let d = self.apply_frame(frame);
         // A hit the find bar is waiting for its row: a page landed, or another conversation's
         // rows did, and a jump asked for before either arrived is taken here.

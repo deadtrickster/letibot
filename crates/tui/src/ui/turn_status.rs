@@ -151,6 +151,13 @@ impl App {
                     None if t.generated_tokens > 0 && t.gen_started_ms != 0 => {
                         generating_line(t, &status, w)
                     }
+                    // Nothing is out yet because the server has no free seat: said, with its clock,
+                    // so the wait does not read as a hang.
+                    None if self.seat_wait.is_some() && t.text.raw().is_empty() => {
+                        let (said, since) = self.seat_wait.as_ref().expect("checked");
+                        seat_wait_line(said, self.now_ms.saturating_sub(*since), &status, w)
+                    }
+                    None if thinking(t) => thinking_line(t, &status, w),
                     None => status.line(w),
                 },
             },
@@ -688,6 +695,13 @@ impl App {
         } else {
             c.started_ms
         };
+        // The call's own clock: a long tool is visibly still counting, not stuck.
+        if start != 0 && self.now_ms >= start {
+            said.push_str(&format!(
+                " · {}",
+                rano::agent::text::duration(self.now_ms - start)
+            ));
+        }
         if let Some(h) = c.holds.as_ref().filter(|_| start != 0) {
             let ran = self.now_ms.saturating_sub(start);
             let left = rano::agent::text::duration(h.after_ms.saturating_sub(ran));
@@ -942,7 +956,18 @@ fn generating_line(t: &crate::app::TurnPane, status: &TurnStatus, w: usize) -> L
     } else {
         0
     };
-    let mut said = format!(" Responding · {} tok · {} tok/s", t.generated_tokens, rate);
+    let word = if thinking(t) {
+        "Thinking"
+    } else {
+        "Responding"
+    };
+    let mut said = format!(" {word} · {} tok · {} tok/s", t.generated_tokens, rate);
+    // A server that has stopped producing mid-answer says for how long: the text drawn from the
+    // pacer's backlog keeps moving, and this keeps the count honest about the source.
+    let quiet = status.now_ms.saturating_sub(t.gen_last_ms);
+    if matches!(t.state, Some(letibot_sessionlog::view::TurnState::Running)) && quiet >= QUIET_MS {
+        said.push_str(&format!(" · no token for {}", span(quiet)));
+    }
     if let Some(ms) = status.elapsed_ms {
         said.push_str(&format!(" · {}", rano::agent::text::duration(ms)));
     }
@@ -952,6 +977,60 @@ fn generating_line(t: &crate::app::TurnPane, status: &TurnStatus, w: usize) -> L
             rano::render::Style::of(tone).role(tone),
         ),
         Span::role(said, tone),
+    ]);
+    rano::render::text::truncate_owned(line, w)
+}
+
+/// Generation silent this long gets a clause of its own on the row.
+const QUIET_MS: u64 = 2_000;
+
+/// Whether the round is thinking now: its last streamed piece was reasoning.
+fn thinking(t: &crate::app::TurnPane) -> bool {
+    matches!(t.state, Some(letibot_sessionlog::view::TurnState::Running))
+        && t.last_channel == Some(letibot_sessionlog::event::DeltaTarget::Reasoning)
+}
+
+/// The row while the model thinks on a door that sends no token count: how long it has thought,
+/// and the turn's clock.
+fn thinking_line(t: &crate::app::TurnPane, status: &TurnStatus, w: usize) -> Line {
+    let tone = if status.slow {
+        Role::Pending
+    } else {
+        Role::Success
+    };
+    let mut said = " Thinking".to_string();
+    if t.think_started_ms != 0 {
+        let ms = status
+            .now_ms
+            .max(t.think_last_ms)
+            .saturating_sub(t.think_started_ms);
+        said.push_str(&format!(" · {}", rano::agent::text::duration(ms)));
+    }
+    if let Some(ms) = status.elapsed_ms {
+        said.push_str(&format!(" · turn {}", rano::agent::text::duration(ms)));
+    }
+    let line = Line::new(vec![
+        Span::role(spinner_str(status.now_ms), tone),
+        Span::role(said, tone),
+    ]);
+    rano::render::text::truncate_owned(line, w)
+}
+
+/// The row while the round waits for a seat on a full self-hosted server, in the daemon's words.
+fn seat_wait_line(said: &str, held_ms: u64, status: &TurnStatus, w: usize) -> Line {
+    let tone = if held_ms > SLOW_AFTER_MS {
+        Role::Pending
+    } else {
+        Role::Success
+    };
+    let mut text = format!(" {} · {}", said.replace('`', ""), span(held_ms));
+    if let Some(ms) = status.elapsed_ms {
+        text.push_str(&format!(" · turn {}", rano::agent::text::duration(ms)));
+    }
+    let line = Line::new(vec![
+        Span::role(spinner_str(status.now_ms), tone),
+        Span::role(text, tone),
+        Span::role(" · esc esc stops the turn", Role::Faint),
     ]);
     rano::render::text::truncate_owned(line, w)
 }

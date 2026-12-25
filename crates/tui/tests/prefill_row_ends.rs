@@ -110,7 +110,7 @@ fn the_prefill_row_ends_at_the_rounds_first_streamed_byte() {
         streaming[at]
     );
     assert!(
-        streaming[at].contains("Responding"),
+        streaming[at].contains("Thinking"),
         "the row is the turn's own words again: {:?}",
         streaming[at]
     );

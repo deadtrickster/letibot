@@ -115,6 +115,9 @@ pub(crate) struct TurnPane {
     /// snapshot and has no honest duration.
     pub(crate) think_started_ms: u64,
     pub(crate) think_last_ms: u64,
+    /// The channel the last streamed piece came on: the status row says `Thinking` while it is
+    /// the reasoning.
+    pub(crate) last_channel: Option<letibot_sessionlog::event::DeltaTarget>,
     /// Generated tokens the daemon's `TokensGenerated` last reported for this round, and when the
     /// first and last ones arrived: the rate is the count over that span, not over the whole turn.
     pub(crate) generated_tokens: u64,
@@ -360,5 +363,6 @@ impl App {
         self.first_byte = None;
         self.door_queue = None;
         self.waiting_provider = None;
+        self.seat_wait = None;
     }
 }

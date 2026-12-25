@@ -1592,6 +1592,7 @@ mod skills;
 mod slugs;
 mod standing;
 mod statusrow;
+mod stream_pace;
 mod subagents;
 mod summary;
 mod surfaces;
