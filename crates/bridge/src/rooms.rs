@@ -1851,10 +1851,21 @@ impl RoomLink {
             .protocol
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            && let Some(why) =
-                letibot_room::wire::frame_refusal(theirs, frame["type"].as_str().unwrap_or(""))
         {
-            return Err(why);
+            if let Some(why) =
+                letibot_room::wire::frame_refusal(theirs, frame["type"].as_str().unwrap_or(""))
+            {
+                return Err(why);
+            }
+            // A `may_prompt` whose `because` is a schedule's name is the one field that changed
+            // shape under a frame name an older coordinator knows: at 18 it is a number, so the
+            // string would fail its reader and take the socket with it.
+            if frame["type"] == "may_prompt"
+                && frame["because"].is_string()
+                && let Some(why) = letibot_room::wire::schedule_basis_refusal(theirs)
+            {
+                return Err(why);
+            }
         }
         let mut last = String::new();
         for _ in 0..2 {

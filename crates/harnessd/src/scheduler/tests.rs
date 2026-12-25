@@ -7,6 +7,8 @@ use super::cron::Zone;
 use super::parts::{Board, Exit, Handle, Notify, ProcessRunner, Row, Runner};
 use super::state::{Request, Verb, put_request};
 use super::*;
+// The door's own verb, so a test can ask it the way the room does.
+use letibot_room::Schedules as _;
 
 // 2026-12-25 00:00:00 UTC.
 const XMAS_MS: u64 = 1_798_156_800_000;
@@ -391,4 +393,125 @@ fn the_fyi_frame_is_an_fyi_to_the_owner() {
         }
         other => panic!("{other:?}"),
     }
+}
+
+/// A run answers for its row only while the process the engine recorded is the one at that pid: a
+/// number the kernel has since handed to something else is not the schedule's run.
+#[test]
+fn a_live_run_answers_for_its_row_and_a_recycled_pid_for_nothing() {
+    let live = Live::default();
+    // The test process is the only live pid a test can name. A start of 0 says "match the pid
+    // alone", which is how a run whose start time was never read is held.
+    let me = std::process::id();
+    live.started(me, 0, "p/ui-audit");
+    assert_eq!(live.schedule_of(me).as_deref(), Some("p/ui-audit"));
+    assert_eq!(live.running(), 1);
+
+    live.ended(me);
+    assert_eq!(
+        live.schedule_of(me),
+        None,
+        "a reaped run consents to nothing"
+    );
+    assert_eq!(live.running(), 0);
+    assert_eq!(live.schedule_of(999_999), None, "a pid never run");
+
+    // The same number with a start time this process does not have: recycled.
+    live.started(me, 1_600_000_000, "p/ui-audit");
+    assert_eq!(
+        live.schedule_of(me),
+        None,
+        "{me} is not the run recorded there"
+    );
+}
+
+/// What the room asks when a prompt into another project stands on a schedule's name.
+#[test]
+fn a_row_consents_for_its_own_run_and_for_the_session_it_names() {
+    let rig = Rig::new(
+        "consent",
+        "[project.p.schedule.ui-audit]\nwhen = \"every 1h\"\nrun = { prompt = \"check it\", session = \"s-far\" }\n\
+         [project.p.schedule.own]\nwhen = \"every 1h\"\nrun.prompt = \"start something\"\n\
+         [project.p.schedule.cmd]\nwhen = \"every 1h\"\nrun = { command = [\"true\"] }\n",
+        XMAS_MS,
+    );
+    let me = std::process::id();
+    let live = Live::default();
+    live.started(me, 0, "p/ui-audit");
+    let door = consent::ScheduleConsent::new(live.clone(), rig.registry.clone());
+
+    assert!(
+        door.consents(Some(me), "p/ui-audit", "s-far").is_ok(),
+        "the row's own run prompts the session the row named"
+    );
+
+    // A session the row does not name is not this row's business.
+    let why = door.consents(Some(me), "p/ui-audit", "s-near").unwrap_err();
+    assert!(why.contains("s-far") && why.contains("s-near"), "{why}");
+
+    // A pid that is some other row's run cannot borrow this one's name.
+    let why = door.consents(Some(me), "p/own", "s-far").unwrap_err();
+    assert!(why.contains("p/ui-audit"), "{why}: it says what the pid IS");
+    // A pid that is nobody's run, and no pid at all.
+    assert!(
+        door.consents(Some(999_999), "p/ui-audit", "s-far")
+            .unwrap_err()
+            .contains("no run"),
+        "a prompt with no live run behind it"
+    );
+    assert!(
+        door.consents(None, "p/ui-audit", "s-far")
+            .unwrap_err()
+            .contains("no process")
+    );
+
+    // A row that starts a session of its own consents to no prompt into someone else's.
+    live.ended(me);
+    live.started(me, 0, "p/own");
+    assert!(
+        door.consents(Some(me), "p/own", "s-far")
+            .unwrap_err()
+            .contains("starts a session of its own")
+    );
+    // As does a row that runs a command.
+    live.ended(me);
+    live.started(me, 0, "p/cmd");
+    assert!(
+        door.consents(Some(me), "p/cmd", "s-far")
+            .unwrap_err()
+            .contains("runs a command")
+    );
+    // And a row the operator took away has withdrawn its word, run or no run.
+    live.ended(me);
+    live.started(me, 0, "p/gone");
+    let why = door.consents(Some(me), "p/gone", "s-far").unwrap_err();
+    assert!(why.contains("no schedule `p/gone`"), "{why}");
+}
+
+/// The live set is the engine's, and it holds a pid only between the spawn and the reap: that is
+/// the window in which the run may prompt, and no wider.
+#[test]
+fn a_run_is_live_only_between_its_spawn_and_its_reap() {
+    let rig = Rig::new(
+        "live-window",
+        "[project.p.schedule.hourly]\nwhen = \"every 1h\"\nrun = { command = [\"true\"] }\n",
+        XMAS_MS,
+    );
+    let runner = FakeRunner::default();
+    let mut e = rig.engine(Box::new(runner.clone()));
+    e.tick();
+    assert_eq!(
+        e.live().running(),
+        0,
+        "a schedule seen for the first time waits"
+    );
+
+    rig.at(XMAS_MS + HOUR);
+    e.tick();
+    assert_eq!(e.live().running(), 1, "the run is the clock's, and named");
+
+    runner.0.lock().unwrap().ended = Some(0);
+    rig.at(XMAS_MS + HOUR + 5_000);
+    e.tick();
+    assert_eq!(e.live().running(), 0, "a reaped pid answers for nothing");
 }

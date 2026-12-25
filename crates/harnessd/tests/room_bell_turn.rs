@@ -407,6 +407,10 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
                     "letibot_room::wire::frame_since(",
                     "letibot_room::wire::frame_refusal(",
                     "letibot_room::wire::protocol_refusal(",
+                    // A schedule's consent: the basis a `may_prompt` stands on, and its own gate.
+                    "letibot_room::wire::schedule_basis_refusal(",
+                    "letibot_room::PromptBasis",
+                    "letibot_room::SCHEDULE_BASIS_PREFIX",
                     "letibot_room::EVIDENCE",
                     "letibot_room::claims_operator(",
                     "letibot_room::unbacked(",
@@ -453,8 +457,8 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
             assert_eq!(
                 named, allowed,
                 "`{crate_name}` may name only the room crate's wire types and pure helpers: the \
-                 protocol number, upgrade hint, frame refusal and the frame-version table, the \
-                 message, its reach and a refusal's type, the operator's name, the peer-text \
+                 protocol number, upgrade hint, frame refusal and the frame-version table, a \
+                 prompt's basis, the message, its reach and a refusal's type, the operator's name, the peer-text \
                  checks, the digest's author and page size, the room-naming helpers, the host key \
                  and socket path, the seat id, handle and nick helpers, and the row kinds and the \
                  drawn name"

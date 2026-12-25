@@ -19,12 +19,18 @@ use crate::room::{
 /// older client ignores rather than misreads. 17 adds `Who`, the one discovery read: live seats by
 /// `name@box`, what each is doing, and `all` for the stopped, gatekeeper and bridge rows. 18 adds
 /// `Mesh`, the peering status read: each box's link state, when it was last heard, and the last
-/// error, plus this box's own beacon.
-pub const ROOM_PROTOCOL_VERSION: u16 = 18;
+/// error, plus this box's own beacon. 19 widens `MayPrompt`'s `because` from an operator's seq to a
+/// [`PromptBasis`]: a number still means the seq, a string names a consent the operator wrote
+/// beforehand. A 18 coordinator parses `because` as a number only, so a string fails its reader -
+/// which is why [`schedule_basis_refusal`] exists beside [`frame_refusal`].
+pub const ROOM_PROTOCOL_VERSION: u16 = 19;
 
 /// The oldest client this coordinator still serves. Only a bump that changes what an old client
 /// is sent unasked raises it. `may_prompt` does not, since a client chooses to send it.
 pub const OLDEST_CLIENT: u16 = 11;
+
+/// The protocol whose coordinator reads a `MayPrompt` whose `because` is a schedule's name.
+pub const SCHEDULE_BASIS_SINCE: u16 = 19;
 
 /// The protocol a frame became what this build means by it, for the frames that need more than the
 /// floor. A frame not named here needs only [`OLDEST_CLIENT`].
@@ -47,11 +53,26 @@ pub fn frame_since(frame: &str) -> Option<u16> {
 /// reads that as a dead socket, so the frame is refused here, by name, before it is written.
 pub fn frame_refusal(theirs: u16, frame: &str) -> Option<String> {
     let need = frame_since(frame)?;
+    too_old(theirs, need, frame)
+}
+
+/// [`frame_refusal`] for the one field that changed shape under a frame's name: a `may_prompt`
+/// whose `because` is a schedule's name needs [`SCHEDULE_BASIS_SINCE`], while the same frame with
+/// an operator's seq still needs only 13. One sentence, so the two gates cannot drift.
+pub fn schedule_basis_refusal(theirs: u16) -> Option<String> {
+    too_old(
+        theirs,
+        SCHEDULE_BASIS_SINCE,
+        "may_prompt with a `schedule:` basis",
+    )
+}
+
+fn too_old(theirs: u16, need: u16, frame: &str) -> Option<String> {
     if theirs >= need {
         return None;
     }
     Some(format!(
-        "this room speaks protocol {theirs}, and the `{frame}` frame arrived at protocol {need}: \
+        "this room speaks protocol {theirs}, and the `{frame}` arrived at protocol {need}: \
          that coordinator reads it as an unreadable line and closes the connection, so nothing was \
          sent. Restart the coordinator from the installed build (`letibot --stop`, then \
          `letibot --room`)."
@@ -199,6 +220,38 @@ impl SayKind {
 
 fn yes() -> bool {
     true
+}
+
+/// The prefix a schedule's consent carries, on the wire and in the refusal.
+pub const SCHEDULE_BASIS_PREFIX: &str = "schedule:";
+
+/// What a [`Request::MayPrompt`] stands on. Untagged so a number keeps the meaning it had at
+/// protocol 18 and a string is the newer spelling, with no tag to write.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PromptBasis {
+    /// The seq of the operator's message the prompt acts on, as a seat's `say`/`ask` carries it.
+    Operator(u64),
+    /// `schedule:<project>/<name>`: the operator's word was the schedule row they wrote, and the
+    /// server checks that the process asking really is that row's run rather than reading a message.
+    Schedule(String),
+}
+
+impl PromptBasis {
+    /// The basis a schedule row named `project`/`name` presents.
+    pub fn from_schedule(project: &str, name: &str) -> Self {
+        PromptBasis::Schedule(format!("{SCHEDULE_BASIS_PREFIX}{project}/{name}"))
+    }
+
+    /// The schedule id this basis names - the text after `schedule:` - or `None` for an operator's
+    /// seq and for a string that is not a schedule's name. A basis whose id is empty names nothing.
+    pub fn schedule(&self) -> Option<&str> {
+        let PromptBasis::Schedule(said) = self else {
+            return None;
+        };
+        let id = said.strip_prefix(SCHEDULE_BASIS_PREFIX)?;
+        (!id.is_empty()).then_some(id)
+    }
 }
 
 /// What a client sends.
@@ -377,9 +430,10 @@ pub enum Request {
         /// here. A connected session's own project wins.
         #[serde(default)]
         project: String,
-        /// The seq of the operator's message the sender acts on.
+        /// What the prompt stands on: the operator's message it acts on, or the schedule row the
+        /// operator wrote. Absent is the ordinary ask, refused across projects.
         #[serde(default)]
-        because: Option<u64>,
+        because: Option<PromptBasis>,
     },
     /// What this principal missed since its cursor, through an attention filter. Moves nothing.
     Inbox {
@@ -1273,26 +1327,27 @@ mod tests {
     /// The number is the contract: a version-11 coordinator knows no `ArchiveRoom` and would take a
     /// room put away for one it cannot see, a version-12 one may have shipped before `MayPrompt`, a
     /// version-13 one reads no `Nick`, a version-14 one reads no `Seen`, a version-15 one reads no
-    /// `Watch`, a version-16 one reads no `Who`, and a version-17 one reads no `Mesh`.
+    /// `Watch`, a version-16 one reads no `Who`, a version-17 one reads no `Mesh`, and a version-18
+    /// one parses `because` as a number and would fail a schedule's name.
     #[test]
-    fn the_protocol_is_eighteen() {
-        assert_eq!(ROOM_PROTOCOL_VERSION, 18);
-        assert_eq!(crate::server::protocol(), 18);
+    fn the_protocol_is_nineteen() {
+        assert_eq!(ROOM_PROTOCOL_VERSION, 19);
+        assert_eq!(crate::server::protocol(), 19);
         assert_eq!(
-            protocol_refusal(18),
+            protocol_refusal(19),
             None,
             "the same build speaks to itself"
         );
         assert_eq!(
             protocol_refusal(11),
             None,
-            "an 11 client sends nothing 12, 13, 14, 15, 16, 17 or 18 changed"
+            "an 11 client sends nothing 12 through 19 changed"
         );
         let older = protocol_refusal(10).expect("a version-10 client is told");
-        assert!(older.contains("this room speaks protocol 18"), "{older}");
+        assert!(older.contains("this room speaks protocol 19"), "{older}");
         assert!(older.contains("the client is the older"), "{older}");
         assert!(older.contains(CLIENT_UPGRADE), "{older}");
-        let newer = protocol_refusal(19).expect("a newer client is told");
+        let newer = protocol_refusal(20).expect("a newer client is told");
         assert!(newer.contains(ROOM_UPGRADE), "{newer}");
         // And the frames only a newer coordinator is known to read are refused below it by name.
         assert!(frame_refusal(12, "may_prompt").is_some());
@@ -1323,6 +1378,50 @@ mod tests {
         );
         assert_eq!(frame_refusal(18, "mesh"), None);
         assert_eq!(frame_refusal(11, "say"), None, "nothing else is gated");
+        // The basis is gated on its own, under a frame name an 18 coordinator does know: its
+        // `because` is a number there, so a schedule's name must be refused before it is written.
+        assert_eq!(frame_refusal(13, "may_prompt"), None);
+        assert!(
+            schedule_basis_refusal(18).is_some(),
+            "an 18 coordinator cannot read a schedule's name"
+        );
+        assert_eq!(schedule_basis_refusal(19), None);
+        // A number is still an operator's seq, and a string is still read as the schedule's name.
+        let seq: Request =
+            serde_json::from_str(r#"{"type":"may_prompt","id":"1","to":"s-b","because":41}"#)
+                .unwrap();
+        match seq {
+            Request::MayPrompt { because, .. } => {
+                assert_eq!(because, Some(PromptBasis::Operator(41)));
+            }
+            other => panic!("a may_prompt is a may_prompt: {other:?}"),
+        }
+        let named: Request = serde_json::from_str(
+            r#"{"type":"may_prompt","id":"1","to":"s-b","because":"schedule:p/ui-audit"}"#,
+        )
+        .unwrap();
+        match named {
+            Request::MayPrompt { because, .. } => {
+                assert_eq!(
+                    because.as_ref().and_then(PromptBasis::schedule),
+                    Some("p/ui-audit")
+                );
+            }
+            other => panic!("a may_prompt is a may_prompt: {other:?}"),
+        }
+        // A string that is not a schedule's name names no consent, and neither does an empty id.
+        for said in ["", "schedule:", "operator:12"] {
+            assert_eq!(
+                PromptBasis::Schedule(said.into()).schedule(),
+                None,
+                "{said} is not a schedule"
+            );
+        }
+        assert_eq!(
+            PromptBasis::from_schedule("p", "ui-audit").schedule(),
+            Some("p/ui-audit")
+        );
+        assert_eq!(PromptBasis::Operator(7).schedule(), None);
         assert_eq!(Request::Mesh.frame(), "mesh");
         // And the frame's own word is the one `frame_since` knows it by.
         assert_eq!(

@@ -1215,6 +1215,62 @@ impl Bridge {
         because: Option<u64>,
         delivery: PromptDelivery,
     ) -> Result<Value, String> {
+        self.send_as(
+            session,
+            text,
+            because.map(letibot_room::PromptBasis::Operator),
+            &crate::rooms::handle(),
+            delivery,
+        )
+    }
+
+    /// A prompt a SCHEDULE row is sending, where `schedule` is `<project>/<name>`: the row IS the
+    /// operator's word, so it stands in place of a message seq, and it is also who the session sees
+    /// as the author. The room only takes it from the process that row started.
+    ///
+    /// A row beginning with a verb is refused rather than run: a schedule has no head to ride, and
+    /// a daemon verb is not what a `prompt:` field was written to mean.
+    pub fn send_from_schedule(
+        &self,
+        session: &str,
+        text: &str,
+        schedule: &str,
+        delivery: PromptDelivery,
+    ) -> Result<Value, String> {
+        match slash_line(text) {
+            SendLine::Prompt => {}
+            SendLine::Refuse => return Err(SLASH_NOT_HERE.into()),
+            SendLine::Run(line) => {
+                return Err(format!(
+                    "a schedule's `prompt:` cannot run the `{}` verb: it holds no session, and a \
+                     schedule asks for a turn rather than a command",
+                    line.split_whitespace().next().unwrap_or("")
+                ));
+            }
+        }
+        // One word for both halves: what the room decides on and what the session reads as the
+        // author are the same name, spelled the same way.
+        let word = format!("{}{}", letibot_room::SCHEDULE_BASIS_PREFIX, schedule);
+        self.send_as(
+            session,
+            text,
+            Some(letibot_room::PromptBasis::Schedule(word.clone())),
+            &word,
+            delivery,
+        )
+    }
+
+    /// [`Bridge::send_because`] with the consent and the author spelled out. The author is what the
+    /// session's transcript files the line under, and the consent is what the room decides with -
+    /// the two are separate because a schedule's name is both and a bridge's handle is neither.
+    fn send_as(
+        &self,
+        session: &str,
+        text: &str,
+        because: Option<letibot_room::PromptBasis>,
+        from: &str,
+        delivery: PromptDelivery,
+    ) -> Result<Value, String> {
         if text.trim().is_empty() {
             return Err("`text` is empty: an empty prompt starts no turn".into());
         }
@@ -1230,7 +1286,7 @@ impl Bridge {
             Err(_) if self.is_gone(session) => self.reopen_gone(session)?,
             Err(why) => {
                 return self
-                    .send_unheld(session, text, because, delivery)
+                    .send_unheld(session, text, because, from, delivery)
                     .map_err(|e| format!("{why}. {e}"));
             }
         };
@@ -1260,13 +1316,15 @@ impl Bridge {
         Ok(json!({ "session": session, "command": verb, "said": said }))
     }
 
-    /// A prompt into a session another head drives, through its own daemon, stored as this
-    /// seat's line. The room decides consent, so a prompt needs what a dm to that seat needs.
+    /// A prompt into a session another head drives, through its own daemon, stored as `from`'s line.
+    /// The room decides consent, so a prompt needs what a dm to that seat needs: the operator's
+    /// message, or the schedule whose run is asking.
     fn send_unheld(
         &self,
         session: &str,
         text: &str,
-        because: Option<u64>,
+        because: Option<letibot_room::PromptBasis>,
+        from: &str,
         delivery: PromptDelivery,
     ) -> Result<Value, String> {
         let store = match &self.names_from {
@@ -1290,15 +1348,17 @@ impl Bridge {
             "to": session,
             "project": crate::rooms::project_of(Path::new(&row.workspace_root)),
         });
+        // The basis is the wire's own shape - a number for a seq, a `schedule:` word for a row - so
+        // the frame says what it means rather than the server guessing from its type.
         if let Some(b) = because {
-            ask["because"] = json!(b);
+            ask["because"] = serde_json::to_value(b).map_err(|e| e.to_string())?;
         }
         self.rooms.request(&ask)?;
         let seq = crate::fleet::prompt_once(
             &d.socket,
             session,
             text,
-            &crate::rooms::handle(),
+            from,
             crate::fleet::ATTACH_TIMEOUT,
             delivery,
         )?;
@@ -1308,6 +1368,9 @@ impl Bridge {
             "held": false,
             "seq": seq,
             "lane": lane_word(delivery),
+            // The folder the session's own daemon answers for: whoever waits for this turn to say
+            // something asks that daemon, not the one of the folder the prompt came from.
+            "worktree": row.workspace_root,
         }))
     }
 
@@ -2767,7 +2830,7 @@ pub fn list() -> Value {
                     "session": { "type": "string", "description": "The id `leticode_start` answered, or the session's name (the `/rename` title or its slug) in this folder. Another folder's session by id." },
                     "text": { "type": "string", "description": "What to say to the session. A line starting with `/models` is RUN as the daemon's verb and its answer comes back; another verb the daemon knows (`/gate`, `/queue`, `/note`) is refused, being a person's own command at a head. A line that only starts with a path (`/home/dead/x is broken`) is an ordinary prompt." },
                     "queue": { "type": "boolean", "description": "Omitted, the line steers: a running turn takes it at its next step boundary. True, it waits for that turn to end and opens a turn of its own. Nothing changes when no turn is running." },
-                    "because": { "type": "integer", "description": "The seq of the operator's message this acts on: needed for a session of another project that this bridge does not hold." }
+                    "because": { "type": "integer", "description": "The seq of the operator's message this acts on: needed for a session of another project that this bridge does not hold. A `schedule:` name is NOT accepted here - only the process a schedule started may stand on one." }
                 },
                 "required": ["session", "text"]
             }),
@@ -3287,6 +3350,23 @@ fn arg_bool(args: &Value, key: &str, default: bool) -> Result<bool, String> {
     }
 }
 
+/// The `because` a seat cites at `leticode_send`: an operator's message seq, as a number, or
+/// nothing. A schedule's name is a basis as well, but only the process a schedule started presents
+/// one - a seat that wrote one for itself would be writing its own consent.
+fn because_arg(args: &Value) -> Result<Option<u64>, String> {
+    match args.get("because") {
+        Some(Value::Null) | None => Ok(None),
+        Some(v @ Value::Number(n)) => v.as_u64().map(Some).ok_or_else(|| {
+            format!("`because` is the seq of an operator's message: {n} is not one")
+        }),
+        Some(Value::String(s)) => Err(format!(
+            "`because` is the seq of an operator's message, and `{s}` is not one: a schedule's \
+             name is a basis only for the process that schedule started"
+        )),
+        Some(_) => Err("`because` must be the seq of an operator's message, as a number".into()),
+    }
+}
+
 /// A yes/no the caller may leave out entirely, which is a different fact from `false`: an
 /// argument nobody wrote is the config's to answer, and one written `false` is an ask.
 fn arg_opt_bool(args: &Value, key: &str) -> Result<Option<bool>, String> {
@@ -3391,7 +3471,7 @@ pub fn call(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, String> 
         "leticode_send" => bridge.send_because(
             &session_arg(bridge, args)?,
             &arg_str(args, "text")?,
-            args.get("because").and_then(Value::as_u64),
+            because_arg(args)?,
             if arg_bool(args, "queue", false)? {
                 PromptDelivery::Queue
             } else {

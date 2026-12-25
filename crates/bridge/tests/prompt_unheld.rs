@@ -5,7 +5,7 @@
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use letibot_bridge::tools::Bridge;
@@ -20,6 +20,8 @@ const BRIEF: &str = "brief-marker: say hello";
 const HELLO: &str = "hello-marker: hello";
 const PROMPT: &str = "prompt-marker: say done";
 const ANSWER: &str = "answer-marker: done";
+const SCHEDULE_PROMPT: &str = "schedule-prompt-marker: the nightly row asks for a pass";
+const SCHEDULE_ANSWER: &str = "schedule-answer-marker: noted";
 const HANDLE: &str = "cc@letibot";
 const PATIENCE: Duration = Duration::from_secs(60);
 
@@ -189,7 +191,11 @@ impl World {
         std::fs::create_dir_all(root.join("cache/letibot")).expect("cache dir");
         std::fs::write(root.join("cache/letibot/models.json"), "{}").expect("models.json");
 
-        let fake = Fake::serve(vec![HELLO.to_string(), ANSWER.to_string()]);
+        let fake = Fake::serve(vec![
+            HELLO.to_string(),
+            ANSWER.to_string(),
+            SCHEDULE_ANSWER.to_string(),
+        ]);
         std::fs::write(
             root.join("config/letibot/providers.toml"),
             format!(
@@ -301,6 +307,27 @@ fn until_said(who: &Bridge, session: &str, marker: &str) {
     }
 }
 
+/// The scheduler's door, as the room sees it: it knows one pid - this test's own - and writes down
+/// what it was asked, so a test can tell that the room brought the kernel's answer and not the
+/// frame's word.
+#[derive(Default)]
+struct Door(Mutex<Vec<(Option<u32>, String, String)>>);
+
+impl letibot_room::Schedules for Door {
+    fn consents(&self, pid: Option<u32>, schedule: &str, session: &str) -> Result<(), String> {
+        self.0.lock().expect("the asked list").push((
+            pid,
+            schedule.to_string(),
+            session.to_string(),
+        ));
+        if schedule == "p/ui-audit" && pid == Some(std::process::id()) {
+            Ok(())
+        } else {
+            Err(format!("no run of `{schedule}` is going here"))
+        }
+    }
+}
+
 #[test]
 fn a_session_this_bridge_does_not_hold_runs_a_prompt_stored_as_the_bridges_line() {
     let world = World::start();
@@ -386,6 +413,74 @@ fn a_session_this_bridge_does_not_hold_runs_a_prompt_stored_as_the_bridges_line(
     assert_eq!(row["kind"], json!("user"), "{row}");
     assert_eq!(row["speaker"], json!("peer"), "{row}");
     assert_eq!(row["from"], json!(HANDLE), "{row}");
+
+    // A schedule's row is a basis of its own, and the room takes it from the process the schedule
+    // started - which, for a test, is this one.
+    let door = Arc::new(Door::default());
+    room.with_schedules(Arc::clone(&door) as Arc<dyn letibot_room::Schedules>);
+    let sent = bridge
+        .send_from_schedule(
+            &session,
+            SCHEDULE_PROMPT,
+            "p/ui-audit",
+            PromptDelivery::Queue,
+        )
+        .expect("the door says this process is that row's run");
+    assert_eq!(sent["queued"], json!(true), "{sent}");
+    assert_eq!(sent["held"], json!(false), "{sent}");
+    assert_eq!(
+        sent["worktree"].as_str(),
+        Some(world.worktree.display().to_string().as_str()),
+        "{sent}: the folder the session's own daemon answers for, where the wait must ask"
+    );
+    assert_eq!(
+        door.0.lock().expect("the asked list").as_slice(),
+        [(
+            Some(std::process::id()),
+            "p/ui-audit".to_string(),
+            session.clone()
+        )],
+        "the kernel's pid, the row's id, the session prompted"
+    );
+    until_said(&owner, &session, SCHEDULE_ANSWER);
+    let got = owner
+        .transcript(&session, None, None, false)
+        .expect("the rows");
+    let row = got["rows"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .find(|r| {
+            r["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("schedule-prompt-marker"))
+        })
+        .unwrap_or_else(|| panic!("no schedule prompt row: {:#?}", got["rows"]));
+    // The row is the schedule's line, not an anonymous one and not a forged operator's.
+    assert_eq!(row["kind"], json!("user"), "{row}");
+    assert_eq!(row["speaker"], json!("peer"), "{row}");
+    assert_eq!(row["from"], json!("schedule:p/ui-audit"), "{row}");
+
+    // A row nobody is running consents to nothing, and the daemon is never asked.
+    let refused = bridge
+        .send_from_schedule(&session, PROMPT, "p/midnight", PromptDelivery::Queue)
+        .expect_err("another row's name is not this process's consent");
+    assert!(refused.contains("no run of `p/midnight`"), "{refused}");
+    // And a `prompt:` that begins with a verb the seat could run is refused rather than run: a
+    // schedule holds no session, and a verb is not what a row was written to mean.
+    let refused = bridge
+        .send_from_schedule(
+            &session,
+            "/models deepseek/deepseek-chat",
+            "p/ui-audit",
+            PromptDelivery::Queue,
+        )
+        .expect_err("a schedule holds no session to run a verb on");
+    assert!(
+        refused.contains("cannot run the `models` verb"),
+        "{refused}"
+    );
+
     drop(operator);
     drop(bridge);
     drop(owner);

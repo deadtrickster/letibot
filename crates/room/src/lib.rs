@@ -47,7 +47,7 @@ pub use room::{
 };
 pub use scope::{OWNERS_MAX, Placement, Rule, Scope};
 pub use seat::{SeatFacts, SeatState, SeatView};
-pub use server::{SeatRow, Server};
+pub use server::{Schedules, SeatRow, Server};
 pub use signal::{Act, Ledger, SIGNAL_WINDOW_MS, Scorecard, SignalRow};
 pub use store::Store;
 pub use tree::{
@@ -56,5 +56,6 @@ pub use tree::{
 };
 pub use watch::{Matcher, Meaning, Watch, Watches};
 pub use wire::{
-    Answer, MissedMention, ROOM_PROTOCOL_VERSION, Request, Response, SayKind, missed_sentence,
+    Answer, MissedMention, PromptBasis, ROOM_PROTOCOL_VERSION, Request, Response,
+    SCHEDULE_BASIS_PREFIX, SayKind, missed_sentence, schedule_basis_refusal,
 };

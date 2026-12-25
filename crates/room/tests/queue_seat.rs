@@ -9,7 +9,8 @@ use std::time::Duration;
 use letibot_room::client::Client;
 use letibot_room::server::Server;
 use letibot_room::{
-    Event, HOST_ROOM, Refused, Request, Response, Room, SayKind, Seat, Speaker, room_name,
+    Event, HOST_ROOM, PromptBasis, Refused, Request, Response, Room, SayKind, Schedules, Seat,
+    Speaker, room_name,
 };
 
 const A: &str = "aaaaaaaaaaaa";
@@ -269,7 +270,7 @@ fn a_prompt_across_projects_needs_the_operators_word() {
     let server = Server::serve(&dir.0.join("room.sock"), Room::new()).expect("a coordinator");
     let other = seat(&server, "s-other", B, Seat::Session);
     let operator = seat(&server, "operator", "", Seat::Operator);
-    let ask = |who: &Seated, to: &str, project: &str, because: Option<u64>| {
+    let ask = |who: &Seated, to: &str, project: &str, because: Option<PromptBasis>| {
         who.call(Request::MayPrompt {
             id: format!("p-{to}-{because:?}"),
             to: to.into(),
@@ -277,6 +278,8 @@ fn a_prompt_across_projects_needs_the_operators_word() {
             because,
         })
     };
+    // `HOST_ROOM` is where the operator's line is said, and the only room both seats read.
+    let say = |who: &Seated, text: &str| seq_of(who.say(HOST_ROOM, text, None));
 
     assert!(matches!(
         ask(&other, "s-kin", B, None),
@@ -295,16 +298,117 @@ fn a_prompt_across_projects_needs_the_operators_word() {
 
     let mine = seq_of(other.say(HOST_ROOM, "@operator may I?", None));
     assert!(matches!(
-        refused(ask(&other, "s-far", A, Some(mine))),
+        refused(ask(&other, "s-far", A, Some(PromptBasis::Operator(mine)))),
         Refused::PromptCitesNotOperator { .. }
     ));
-    let op = seq_of(operator.say(HOST_ROOM, "yes, tell s-far", None));
+    let op = say(&operator, "yes, tell s-far");
     assert!(matches!(
-        ask(&other, "s-far", A, Some(op)),
+        ask(&other, "s-far", A, Some(PromptBasis::Operator(op))),
         Response::MayPrompt { session, .. } if session == "s-far"
     ));
     assert!(matches!(
         ask(&operator, "s-far", A, None),
         Response::MayPrompt { .. }
     ));
+}
+
+/// The scheduler's door, as the room sees it: it knows one pid, and it says what it was asked so a
+/// test can tell that the room brought the kernel's answer and not the frame's word.
+struct Door {
+    /// The pid this door will say is a run of `p/ui-audit`.
+    run: u32,
+    asked: Mutex<Vec<(Option<u32>, String, String)>>,
+}
+
+impl Schedules for Door {
+    fn consents(&self, pid: Option<u32>, schedule: &str, session: &str) -> Result<(), String> {
+        self.asked.lock().expect("the asked list").push((
+            pid,
+            schedule.to_string(),
+            session.to_string(),
+        ));
+        if schedule != "p/ui-audit" {
+            return Err(format!("no schedule `{schedule}` is written here"));
+        }
+        match pid {
+            Some(p) if p == self.run => Ok(()),
+            Some(p) => Err(format!("{p} is not a run of `{schedule}`")),
+            None => Err("the room named no process".to_string()),
+        }
+    }
+}
+
+/// A schedule row that names a session of another project is the operator's own instruction, and
+/// the room takes it for one only from the process that row started - which the kernel names, not
+/// the frame.
+#[test]
+fn a_schedule_run_prompts_across_projects_and_another_process_does_not() {
+    let dir = Scratch::new();
+    let server = Server::serve(&dir.0.join("room.sock"), Room::new()).expect("a coordinator");
+    let door = Arc::new(Door {
+        run: std::process::id(),
+        asked: Mutex::new(Vec::new()),
+    });
+    server.with_schedules(Arc::clone(&door) as Arc<dyn Schedules>);
+    let other = seat(&server, "s-other", B, Seat::Session);
+    let ask = |basis: PromptBasis| {
+        other.call(Request::MayPrompt {
+            id: format!("p-{basis:?}"),
+            to: "s-far".into(),
+            project: A.into(),
+            because: Some(basis),
+        })
+    };
+
+    assert!(matches!(
+        ask(PromptBasis::from_schedule("p", "ui-audit")),
+        Response::MayPrompt { session, .. } if session == "s-far"
+    ));
+    // The door was asked about the process the kernel named for THIS connection, and about the
+    // schedule id alone - the `schedule:` prefix is the room's, not the door's to parse.
+    let asked = door.asked.lock().expect("the asked list").clone();
+    assert_eq!(
+        asked,
+        vec![(
+            Some(std::process::id()),
+            "p/ui-audit".to_string(),
+            "s-far".to_string()
+        )],
+        "{asked:?}"
+    );
+
+    // A row nobody wrote consents to nothing.
+    let why = refused(ask(PromptBasis::from_schedule("p", "midnight")));
+    assert!(
+        matches!(why, Refused::PromptCitesNotSchedule { .. }),
+        "{why:?}"
+    );
+    assert!(why.to_string().contains("midnight"), "{why}");
+
+    // And a string that is not a schedule's name is not a basis at all - it never reaches the door.
+    let before = door.asked.lock().expect("the asked list").len();
+    let why = refused(ask(PromptBasis::Schedule("someone said so".into())));
+    assert!(matches!(why, Refused::PromptCitesUnknown { .. }), "{why:?}");
+    assert_eq!(door.asked.lock().expect("the asked list").len(), before);
+}
+
+/// A box with no scheduler cannot tell a schedule's run from a process that only says it is one, so
+/// the basis is refused rather than trusted.
+#[test]
+fn a_schedule_basis_without_a_scheduler_is_refused() {
+    let dir = Scratch::new();
+    let server = Server::serve(&dir.0.join("room.sock"), Room::new()).expect("a coordinator");
+    let other = seat(&server, "s-other", B, Seat::Session);
+    let why = refused(other.call(Request::MayPrompt {
+        id: "p1".into(),
+        to: "s-far".into(),
+        project: A.into(),
+        because: Some(PromptBasis::from_schedule("p", "ui-audit")),
+    }));
+    assert!(
+        matches!(&why, Refused::PromptCitesNotSchedule { basis, .. }
+            if basis == "schedule:p/ui-audit"),
+        "{why:?}"
+    );
+    assert!(why.to_string().contains("no scheduler"), "{why}");
 }

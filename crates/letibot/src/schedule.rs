@@ -450,18 +450,37 @@ fn prompt(spec: &RunSpec, until: Instant) -> RunResult {
     let base_before = git_head(&folder).unwrap_or_default();
     let brief = fill(text, spec, &folder, &base_before);
     let bridge = letibot_bridge::tools::Bridge::new();
-    let (id, worktree, base) = match session {
+    let (id, worktree, base, held) = match session {
         Some(name) => {
             let id = match bridge.resolve_session(name, Some(&folder)) {
                 Ok(id) => id,
                 Err(e) => return fail("action", e),
             };
-            if let Err(e) =
-                bridge.send_because(&id, &brief, None, letibot_sessionlog::PromptDelivery::Queue)
-            {
-                return fail("action", e);
-            }
-            (id, folder.clone(), base_before)
+            // The row is the operator's word, so it is also what the session is told sent it, and
+            // what the room decides the prompt on - not a message seq the run cannot cite.
+            let v = match bridge.send_from_schedule(
+                &id,
+                &brief,
+                &spec.schedule,
+                letibot_sessionlog::PromptDelivery::Queue,
+            ) {
+                Ok(v) => v,
+                Err(e) => return fail("action", e),
+            };
+            // A session of another project lives where its own daemon answers, so the wait and the
+            // verify go to that folder and not to the one this schedule belongs to.
+            let wt = v
+                .get("worktree")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&folder)
+                .to_string();
+            let base = if wt == folder {
+                base_before
+            } else {
+                git_head(&wt).unwrap_or_default()
+            };
+            // Only a session this run started is its to stop at the deadline.
+            (id, wt, base, v["held"].as_bool().unwrap_or(true))
         }
         None => {
             let host = host.as_deref().filter(|h| *h != spec.here);
@@ -489,7 +508,7 @@ fn prompt(spec: &RunSpec, until: Instant) -> RunResult {
                 .as_str()
                 .map(str::to_string)
                 .unwrap_or(base_before);
-            (id, wt, base)
+            (id, wt, base, true)
         }
     };
     println!("session {id} in {worktree}");
@@ -508,14 +527,20 @@ fn prompt(spec: &RunSpec, until: Instant) -> RunResult {
             ));
         }
         30 => {
-            let stopped = bridge.stop(&id).err().map(|e| format!(" (stop: {e})"));
-            return with(fail(
-                "deadline",
+            // A prompt does not own the session it prompted. A session this run only asked a turn
+            // of keeps working after this run's deadline, and closing it is not the schedule's call.
+            let said = if held {
+                let stopped = bridge.stop(&id).err().map(|e| format!(" (stop: {e})"));
                 format!(
                     "the session was still working at the deadline and was stopped{}",
                     stopped.unwrap_or_default()
-                ),
-            ));
+                )
+            } else {
+                "the session was still working at the run's deadline and was left running: a \
+                 schedule prompts a session it does not own"
+                    .to_string()
+            };
+            return with(fail("deadline", said));
         }
         _ => {
             return with(fail(

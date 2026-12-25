@@ -3,6 +3,7 @@
 //! A run is a child process (`letibot-multi schedule exec <run dir>`) the engine only supervises.
 
 pub mod config;
+pub mod consent;
 pub mod cron;
 pub mod engine;
 pub mod parts;
@@ -10,8 +11,8 @@ pub mod state;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -100,6 +101,41 @@ pub fn runner_argv() -> Vec<String> {
     vec![program, "schedule".into(), "exec".into()]
 }
 
+/// The runs the clock has going: pid to the row that started it, and when that process began.
+/// The room asks this when a prompt stands on a schedule's name, because only the engine knows
+/// which process it started for which row - and a pid that has been recycled since is not that run.
+#[derive(Clone, Default)]
+pub struct Live(Arc<Mutex<BTreeMap<u32, (String, u64)>>>);
+
+impl Live {
+    /// A run is going: the engine spawned it, or adopted one a previous coordinator left behind.
+    pub fn started(&self, pid: u32, start: u64, schedule: &str) {
+        self.0
+            .lock()
+            .expect("the live runs")
+            .insert(pid, (schedule.to_string(), start));
+    }
+
+    /// A run the engine reaped. Until this happens its pid still answers for the row.
+    pub fn ended(&self, pid: u32) {
+        self.0.lock().expect("the live runs").remove(&pid);
+    }
+
+    /// The row whose run the process at `pid` is, when it is still the process recorded there.
+    /// A start time of 0 is a run whose start was never read, so it is matched on its pid alone -
+    /// the same rule the engine's own waits use. A pid nobody recorded is nobody's run, however
+    /// alive it is.
+    pub fn schedule_of(&self, pid: u32) -> Option<String> {
+        let (id, start) = self.0.lock().expect("the live runs").get(&pid).cloned()?;
+        letibot_tools::exec::procs::alive_edge(pid, start).then_some(id)
+    }
+
+    /// How many runs are going. For a test that wants to say a reap happened.
+    pub fn running(&self) -> usize {
+        self.0.lock().expect("the live runs").len()
+    }
+}
+
 /// Start the clock on the coordinator's own thread. Only a coordinator whose placement service
 /// holds the fleet lease runs one, so two hubs cannot both fire.
 pub fn spawn(server: &letibot_room::Server, holds_lease: bool, stop: Arc<AtomicBool>) {
@@ -118,7 +154,7 @@ pub fn spawn(server: &letibot_room::Server, holds_lease: bool, stop: Arc<AtomicB
     let board = parts::StoreBoard::new(letibot_paths::data_dir(), &here);
     let mut engine = Engine::new(
         dir,
-        registry,
+        registry.clone(),
         off,
         here,
         Box::new(now_ms),
@@ -126,6 +162,10 @@ pub fn spawn(server: &letibot_room::Server, holds_lease: bool, stop: Arc<AtomicB
         Box::new(notify),
         Box::new(board),
     );
+    // The room asks this door when a prompt into another project's session stands on a schedule's
+    // name. It answers from the engine's live runs, so it is attached once the engine exists and
+    // stays good for as long as the clock runs.
+    let live = engine.live().clone();
     let _ = std::thread::Builder::new()
         .name("scheduler".into())
         .spawn(move || {
@@ -140,6 +180,7 @@ pub fn spawn(server: &letibot_room::Server, holds_lease: bool, stop: Arc<AtomicB
                 }
             }
         });
+    server.with_schedules(Arc::new(consent::ScheduleConsent::new(live, registry)));
 }
 
 #[cfg(test)]
