@@ -37,7 +37,11 @@ mod tests {
         ),
         (
             "every form resolves to one seat",
-            "Every form resolves to the same seat, across projects and boxes",
+            "Every form resolves to the same seat, across projects",
+        ),
+        (
+            "a box written on a name is this box; another box is reached by its id",
+            "a seat on another box answers to its id `box/s-…`",
         ),
         (
             "who lists live seats",

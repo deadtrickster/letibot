@@ -837,3 +837,53 @@ fn a_session_consent_ends_with_the_session() {
         "a consent for the session goes with the session"
     );
 }
+
+/// `cc@<folder>` is a bridge's folder form, and the guide promises it reaches the seat. A folder
+/// with exactly one bridge in it IS that seat: it was refused as ambiguous with one candidate,
+/// which is a refusal that offers no way to say the name that works.
+#[test]
+fn a_bridge_folder_holding_one_bridge_is_that_seat() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let me = seat(&server, "s-mine", A, Seat::Session);
+    tell(&me, vec![top("s-mine", "mine")]);
+    let _bridge = seat(&server, "cc@dead:beta", "", Seat::External);
+
+    // The folder's own form, the folder with the bridge's own half, and both with this box on front.
+    for (n, form) in [
+        "cc@dead",
+        "cc@dead:beta",
+        "lab2x1/cc@dead",
+        "lab2x1/cc@dead:beta",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let said = said(me.dm(&format!("d{n}"), form, &format!("a line for {form}")));
+        assert!(
+            said.to.as_deref().is_some_and(|t| t.contains("beta")),
+            "`{form}` must reach the one bridge behind that folder, not be refused: {said:?}"
+        );
+    }
+}
+
+/// A box written on the front that is not this box is not a local seat spelled oddly. The refusal
+/// says what WOULD reach it - that seat's id over the link - rather than leaving a name that looks
+/// well-formed to be tried again.
+#[test]
+fn a_foreign_box_half_names_the_form_that_would_work() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let me = seat(&server, "s-mine", A, Seat::Session);
+    tell(&me, vec![top("s-mine", "mine")]);
+    let _bridge = seat(&server, "cc@dead:beta", "", Seat::External);
+
+    for (n, name) in ["lab1x3/cc@dead", "lab1x3/beta"].into_iter().enumerate() {
+        let text = refused(me.dm(&format!("d{n}"), name, "a line for nobody yet")).to_string();
+        assert!(
+            text.contains("box/s-"),
+            "`{name}` is refused by the id form that would work: {text}"
+        );
+        assert!(text.contains("linked"), "and says it needs a link: {text}");
+    }
+}
