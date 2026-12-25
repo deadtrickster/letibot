@@ -739,6 +739,11 @@ pub struct Config {
     /// says nothing about the model - the request never came back - so one is weather and a run of
     /// them is the model. 3 unless a session's own `leticode.toml` says otherwise.
     pub fallback_after_timeouts: u32,
+    /// How many times a turn asks a reply the door cut at its output cap (`finish_reason=length`)
+    /// for the rest of ITSELF before it keeps what it has and says the answer is incomplete. Each
+    /// asking is a round of its own, so this is the multiplier on the round's cap. 2 unless a
+    /// session's own `leticode.toml` says otherwise; `0` ends on the cut and says so.
+    pub length_continuations: u32,
     /// What a session does when the provider puts a time on a usage limit: `[provider] on_limit` in
     /// a `leticode.toml`, else `switch` with a fallback list and `wait` without one. The operator's
     /// ruling is that a session never fails on a limit with a known reset.
@@ -2385,6 +2390,9 @@ impl Config {
             // Three timeouts in a row, which is what a session gets before the daemon stops believing
             // the provider is merely slow.
             fallback_after_timeouts: 3,
+            // Two askings: enough that a door which cuts once still gives the whole answer, low
+            // enough that a door which cuts every round ends saying so instead of spending the turn.
+            length_continuations: 2,
             // A daemon with no file says `wait`: the answer that never throws a turn away.
             on_limit: crate::leticode_config::OnLimit::Wait,
             wait_if_within: crate::leticode_config::DEFAULT_WAIT_IF_WITHIN,

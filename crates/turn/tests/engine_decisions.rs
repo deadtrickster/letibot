@@ -2521,7 +2521,8 @@ fn assistant_rows(session: &Session) -> Vec<String> {
         .collect()
 }
 
-/// One turn over a scripted door, as a main turn is run: told it owes an answer.
+/// One turn over a scripted door, as a main turn is run: told it owes an answer, at the built-in
+/// bound. See [`a_turn`] for the bound and for a call that owes nothing.
 fn an_answer_is_owed(
     tag: &str,
     answers: Vec<letibot_backend::Completion>,
@@ -2531,9 +2532,28 @@ fn an_answer_is_owed(
     Door,
     Vec<String>,
 ) {
+    a_turn(tag, answers, Some(TurnEngine::MAX_LENGTH_CONTINUATIONS))
+}
+
+/// One turn over a scripted door. `bound` is `TurnEngine::length_continuations`, and `None` is a
+/// SIDE call - a shadow judge, an oracle, a warm-up, a compaction summary - a round that owes no
+/// answer and is therefore never continued.
+fn a_turn(
+    tag: &str,
+    answers: Vec<letibot_backend::Completion>,
+    bound: Option<u32>,
+) -> (
+    Result<letibot_turn::TurnOk, TurnFailure>,
+    RecordingSink,
+    Door,
+    Vec<String>,
+) {
     let idle = Canned::serve(Vec::new(), 0);
     let mut engine = engine(idle.endpoint.clone());
-    engine.expect_an_answer = true;
+    engine.expect_an_answer = bound.is_some();
+    if let Some(n) = bound {
+        engine.length_continuations = n;
+    }
     let mut session = session(&engine, tag);
     let mut sink = RecordingSink::new();
     session
@@ -2652,6 +2672,143 @@ fn a_door_that_cuts_every_time_ends_the_turn_saying_it_is_incomplete() {
             .iter()
             .any(|(code, _)| *code == "length_cut_unfinished"),
         "the turn ended mid-sentence and said nothing about it: {:?}",
+        sink.warnings()
+    );
+}
+
+/// The continuation is SAID: a turn that goes on after a cut looks exactly like one that hung, and
+/// this note is what tells them apart. One per asking, no more.
+#[test]
+fn asking_a_cut_reply_for_its_rest_says_so() {
+    let _lock = serial();
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        return;
+    };
+    let (out, sink, door, rows) = an_answer_is_owed(
+        "cut-said-once",
+        vec![
+            answered("half an answer, cut", "", letibot_backend::Finish::Length),
+            answered(" and here is the rest", "", letibot_backend::Finish::Stop),
+        ],
+    );
+    let ok = out.expect("the turn ends when the door stops cutting");
+    assert_eq!(door.calls(), 2, "one cut, one asking");
+    assert_eq!(
+        rows,
+        vec!["half an answer, cut", " and here is the rest"],
+        "the rest did not follow the cut"
+    );
+    let said: Vec<&str> = sink
+        .warnings()
+        .iter()
+        .filter(|(code, _)| *code == "length_cut_continued")
+        .map(|(_, detail)| *detail)
+        .collect();
+    assert_eq!(
+        said.len(),
+        1,
+        "one asking bought one note line: {:?}",
+        sink.warnings()
+    );
+    assert!(
+        said[0].contains("1 of"),
+        "the line does not say which asking of the bound it was: {said:?}"
+    );
+    assert!(
+        !ok.truncated,
+        "a turn whose last round stopped is not a cut turn"
+    );
+    assert!(
+        sink.warnings()
+            .iter()
+            .all(|(code, _)| *code != "length_cut_unfinished"),
+        "a finished answer was announced as incomplete: {:?}",
+        sink.warnings()
+    );
+}
+
+/// The bound is the session's own number, not a constant compiled into the loop: `1` asks once,
+/// `3` asks three times, and `0` never asks - and in every case the turn ENDS SAYING the answer is
+/// incomplete, which is the half that must never be silent. One note line per asking, always.
+#[test]
+fn the_continuation_bound_is_the_sessions_own() {
+    let _lock = serial();
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        return;
+    };
+    let cut = || answered("cut again at the cap", "", letibot_backend::Finish::Length);
+    for bound in [0u32, 1, 3] {
+        // One more answer than the bound, so running OUT of answers is what proves the bound held.
+        let asks = bound as usize + 1;
+        let (out, sink, door, rows) =
+            a_turn(&format!("bound-{bound}"), vec![cut(); asks], Some(bound));
+        let ok = out.expect("a cut answer is kept, not thrown away");
+        assert_eq!(
+            door.calls(),
+            asks,
+            "bound {bound}: the turn did not stop asking at its bound"
+        );
+        assert_eq!(rows.len(), asks, "bound {bound}: every part was kept");
+        assert!(ok.truncated, "bound {bound} ran out of door");
+        let notes = sink
+            .warnings()
+            .iter()
+            .filter(|(code, _)| *code == "length_cut_continued")
+            .count();
+        assert_eq!(
+            notes,
+            bound as usize,
+            "bound {bound}: one note line per asking, got {:?}",
+            sink.warnings()
+        );
+        let unfinished: Vec<&str> = sink
+            .warnings()
+            .iter()
+            .filter(|(code, _)| *code == "length_cut_unfinished")
+            .map(|(_, detail)| *detail)
+            .collect();
+        assert_eq!(
+            unfinished.len(),
+            1,
+            "bound {bound} ended mid-sentence without saying the answer is incomplete: {:?}",
+            sink.warnings()
+        );
+        if bound == 0 {
+            assert!(
+                unfinished[0].contains("length_continuations = 0"),
+                "a turn that never asked should name the key that decided it: {unfinished:?}"
+            );
+        }
+    }
+}
+
+/// A side call is never continued. The rounds that owe no answer - the shadow judge, the oracle, a
+/// suggest, a warm-up, a compaction summary - are not a person waiting for a reply, and every one of
+/// them has its own cap: continuing one would spend a second call on a reply nobody reads.
+#[test]
+fn a_call_that_owes_no_answer_is_never_asked_for_its_rest() {
+    let _lock = serial();
+    let Some(_) = letibot_llama::apparatus::present_gguf() else {
+        return;
+    };
+    let (out, sink, door, rows) = a_turn(
+        "side-call",
+        vec![answered(
+            "a reply cut at its cap",
+            "",
+            letibot_backend::Finish::Length,
+        )],
+        None,
+    );
+    let ok = out.expect("the side call's answer is kept");
+    assert_eq!(door.calls(), 1, "a round that owes no answer was continued");
+    assert_eq!(rows.len(), 1, "the cut reply is the whole record");
+    assert!(ok.truncated, "a cut reply is still recorded as cut");
+    assert!(
+        sink.warnings().iter().all(|(code, _)| {
+            *code != "length_cut_continued" && *code != "length_cut_unfinished"
+        }),
+        "a side call announced a continuation nobody asked for: {:?}",
         sink.warnings()
     );
 }

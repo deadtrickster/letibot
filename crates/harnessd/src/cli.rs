@@ -568,6 +568,11 @@ fn session_fallback(cfg: &mut Config) {
     if let Some(n) = cfg.leticode.fallback_after_timeouts {
         cfg.fallback_after_timeouts = n;
     }
+    // And how many times a reply the door cut at its cap is asked for the rest of itself. Absent
+    // leaves the daemon's own bound, so a caller that set one by hand keeps it.
+    if let Some(n) = cfg.leticode.length_continuations {
+        cfg.length_continuations = n;
+    }
     // And what a usage limit does. The file's own word, else switch when a list exists and wait
     // without one: a limit with a known reset never fails a session.
     cfg.on_limit = cfg.leticode.limit_policy();

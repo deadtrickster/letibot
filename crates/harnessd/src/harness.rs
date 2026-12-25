@@ -196,12 +196,17 @@ pub(crate) fn consent_stands(bounded: bool) -> &'static str {
 
 /// R568: the last failed turn's request, kept so `/retry` can re-ask it exactly as it stood
 /// without adding a user row, notice row or steering text to the transcript.
+///
+/// The OUTPUT CAP is deliberately not in it. A cap is the budget of the round about to run, not
+/// part of the request's shape: a cheap wake's round runs at `CHEAP_WAKE_TOKENS` and a `/retry` of
+/// it is a full turn, which owes the answer the cheap round was never sized to give. What a
+/// re-issued round must keep is the SHAPE the transcript's rows were made under - the system, the
+/// tool schemas, the thinking switch - which is why `thinking` stays.
 #[derive(Clone)]
 pub(crate) struct RetryRequest {
     pub system: String,
     pub tools_json: Vec<String>,
     pub tail: Vec<TranscriptItem>,
-    pub max_output_tokens: Option<u32>,
     pub thinking: Option<bool>,
     pub turn_id: Option<String>,
 }
@@ -654,6 +659,12 @@ pub struct Harness {
     /// [`Harness::fall_back_from`] moves the session to the next name without arming a second
     /// continuation. See `fallback_continuation` for why the bound exists.
     continuation_of_fallback: bool,
+    /// The model a `[fallback]` move took this session off, while the move still stands. A move
+    /// made for money is not a life sentence: the way home opens when a call on that account
+    /// SUCCEEDS, never on a probe - a marked account is never sent a call it cannot pay (R509) -
+    /// so it opens on a sibling door, another session, or the operator's own `/models` line. Asked
+    /// again by `reconsider_the_fallback_home` at a turn boundary; a pick clears it.
+    fallback_home: Option<String>,
     /// The run of provider troubles this session is in: the kind of the last one, and how many of
     /// that kind in a row. Carried so the event says *the fourth timeout* rather than *a timeout*, and
     /// so a fallback policy can count what the wire is told.
