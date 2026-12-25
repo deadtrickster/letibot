@@ -2420,8 +2420,12 @@ impl Chat {
         file: bool,
     ) -> Result<Message, Refused> {
         let key = (author.to_string(), request.to_string());
+        // A replay is the same line under the same id. A reused id with other words is a client
+        // whose counter started again: answering the old line would drop the new one unsaid.
         if let Some((_, seq)) = self.said.iter().find(|(k, _)| *k == key)
             && let Some(m) = self.find(room, *seq)
+            && m.to == to
+            && (m.text == text.trim() || self.whole.get(seq).is_some_and(|w| w == text.trim()))
         {
             return Ok(m.clone());
         }
@@ -4671,6 +4675,18 @@ mod tests {
         let b = say(&mut c, "1", HOST_ROOM, "s-a", Seat::Session, "hi");
         assert_eq!(a, b);
         assert_eq!(c.head(), 1);
+    }
+
+    /// A client whose id counter started again (head-api after a restart) reuses an id for a new
+    /// line: that line is said, not answered with the old one.
+    #[test]
+    fn a_reused_request_with_other_words_is_a_new_message() {
+        let mut c = Chat::new();
+        let a = say(&mut c, "head-api-1", DM_ROOM, OPERATOR, Seat::Operator, "first");
+        let b = say(&mut c, "head-api-1", DM_ROOM, OPERATOR, Seat::Operator, "second");
+        assert_ne!(a.seq, b.seq);
+        assert_eq!(b.text, "second");
+        assert_eq!(c.head(), 2);
     }
 
     #[test]

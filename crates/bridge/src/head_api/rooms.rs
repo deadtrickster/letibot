@@ -94,6 +94,9 @@ struct Inner {
     next_seat_stream: AtomicU64,
     /// The `Say` frame's id: one per post, so a frame the room replays is recognisable.
     next_said: AtomicU64,
+    /// This process's start, in every frame id: the room keeps ids across head-api restarts, and a
+    /// counter that starts again at 0 would name an earlier line, which the room answers as a replay.
+    boot: u128,
     /// When to ask for marks again after a coordinator could not read the frame. An older one
     /// closes the connection on it, so asking on every read would cut every stream.
     marks_again: Mutex<Option<std::time::Instant>>,
@@ -110,6 +113,9 @@ impl Rooms {
                 seat_streams: Mutex::new(Vec::new()),
                 next_seat_stream: AtomicU64::new(0),
                 next_said: AtomicU64::new(0),
+                boot: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_nanos()),
                 marks_again: Mutex::new(None),
             }),
         }
@@ -361,7 +367,8 @@ impl Rooms {
         attachments: Vec<String>,
     ) -> Result<u64, RoomError> {
         let id = format!(
-            "head-api-{}",
+            "head-api-{}-{}",
+            self.inner.boot,
             self.inner.next_said.fetch_add(1, Ordering::SeqCst)
         );
         let request = Request::Say {
@@ -389,7 +396,8 @@ impl Rooms {
     /// The store has no audience until a line names the id, so this is not gated on a room.
     pub fn put_blob(&self, name: &str, mime: &str, bytes: &[u8]) -> Result<Attachment, RoomError> {
         let upload = format!(
-            "head-api-up-{}",
+            "head-api-up-{}-{}",
+            self.inner.boot,
             self.inner.next_said.fetch_add(1, Ordering::SeqCst)
         );
         let mut parts: Vec<&[u8]> = bytes.chunks(letibot_room::blob::MAX_PART).collect();
@@ -502,7 +510,8 @@ impl Rooms {
     /// author their own words back, so the line is fanned to every seats stream here.
     pub fn dm(&self, to: &str, text: &str) -> Result<u64, RoomError> {
         let id = format!(
-            "head-api-{}",
+            "head-api-{}-{}",
+            self.inner.boot,
             self.inner.next_said.fetch_add(1, Ordering::SeqCst)
         );
         let request = Request::Dm {
