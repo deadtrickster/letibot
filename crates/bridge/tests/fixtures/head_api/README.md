@@ -81,6 +81,11 @@ Rules the set pins:
   session - live, `remote_control: true`, `model_id` its short id until it is titled. A start the
   chain refuses - an unknown mode, a host whose daemon holds the folder elsewhere, `allow-all`
   with no person's head to confirm on - is `502` `start_failed` with the chain's own sentence.
+- `GET /v1/projects` and `GET /v1/projects/{name}` are owner-only. Sessions rows carry an
+  additive `project`, `/v1/seats` rows `project` and `/v1/rooms/who` rows `project_name` (their
+  `project` already holds the room key): the registry name, an auto-project label, or `null`. A
+  name a session was listed under before a rename (`title@box`, or the bare title) keeps resolving
+  to that session on every route; rows show the current title.
 - The Stop button is `POST /v1/sessions/<model>/interrupt`, open to every valid token: `202`
   `{"interrupting":true,"turn_id":...}` when a turn was running, `200 {"interrupting":false}`
   when idle, `404` for an unknown model. A completion following the interrupted turn ends on one

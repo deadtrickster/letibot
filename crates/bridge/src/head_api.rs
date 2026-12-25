@@ -290,10 +290,12 @@ pub const PATH_WK_AS: &str = "/.well-known/oauth-authorization-server";
 
 mod attention;
 pub mod capability;
+mod earlier_names;
 pub mod known_issues;
 pub mod marks;
 pub mod notices;
 pub mod pair;
+pub mod projects;
 pub mod read_marks;
 pub mod reply;
 pub mod rooms;
@@ -2076,6 +2078,10 @@ pub struct Server {
     read_marks: read_marks::Marks,
     /// Whether `GET /v1/term` is served at all.
     term: bool,
+    /// Names sessions were listed under, so a chat's stored `title@box` outlives a rename.
+    names: earlier_names::Names,
+    /// The projects registry; `None` or a missing file is no named projects.
+    pub projects_file: Option<PathBuf>,
 }
 
 impl Server {
@@ -2117,12 +2123,26 @@ impl Server {
             consents: Arc::new(std::sync::Mutex::new(HashMap::new())),
             read_marks: read_marks::Marks::in_memory(),
             term: false,
+            names: earlier_names::Names::in_memory(),
+            projects_file: None,
         }
     }
 
     /// The same server, keeping room read marks in `path` so they outlive a restart.
     pub fn with_marks_file(mut self, path: PathBuf) -> Server {
         self.read_marks = read_marks::Marks::at(path);
+        self
+    }
+
+    /// The same server, keeping the names sessions were listed under in `path`.
+    pub fn with_names_file(mut self, path: PathBuf) -> Server {
+        self.names = earlier_names::Names::at(path);
+        self
+    }
+
+    /// The same server, reading projects from `path` on each request.
+    pub fn with_projects_file(mut self, path: Option<PathBuf>) -> Server {
+        self.projects_file = path;
         self
     }
 
@@ -2213,6 +2233,9 @@ impl Server {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(session.to_string(), label.to_string());
+        if model.contains('@') {
+            self.names.saw([(model, session)], now_ms());
+        }
         let mut g = self.aliases.lock().unwrap_or_else(|e| e.into_inner());
         let list = g.entry(session.to_string()).or_default();
         if !model.is_empty() && !list.iter().any(|m| m == model) && list.len() < 12 {
@@ -2728,7 +2751,29 @@ fn resolve_exposed(server: &Server, model: &str) -> Result<Option<Exposed>, Stri
     // decoded word, so no route depends on its caller having decoded it first.
     let model = decode_segment(model);
     let rows = exposed(&server.store, &server.rundir, &server.host)?;
-    Ok(rows.into_iter().find(|r| names(&model, r, &server.host)))
+    server.names.saw(
+        rows.iter()
+            .map(|r| (r.model_id.as_str(), r.session_id.as_str())),
+        now_ms(),
+    );
+    if let Some(i) = rows.iter().position(|r| names(&model, r, &server.host)) {
+        return Ok(rows.into_iter().nth(i));
+    }
+    let Some(session) = earlier_holder(server, &model) else {
+        return Ok(None);
+    };
+    Ok(rows.into_iter().find(|r| r.session_id == session))
+}
+
+/// The session a name no session holds now last belonged to: a chat's stored `title@box` after
+/// a rename. A bare title is read as this box's.
+fn earlier_holder(server: &Server, model: &str) -> Option<String> {
+    let full = if model.contains('@') {
+        model.to_string()
+    } else {
+        format!("{model}@{}", server.host)
+    };
+    server.names.session_of(&full)
 }
 
 // ---------------------------------------------------------------------------
@@ -3318,12 +3363,20 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         return interrupt_route(stream, server, &label, &model);
     }
     let owner_path = matches!(path, PATH_SESSIONS | PATH_HOSTS | PATH_FOLDERS | PATH_SEATS)
+        || path.starts_with(projects::PATH_PROJECTS)
         || path.starts_with("/v1/sessions/")
         || path.starts_with(PATH_ROOMS)
         || path.starts_with("/v1/seats/")
         || path.starts_with(PATH_ATTENTION);
     if owner_path && !require_owner(stream, owner) {
         return;
+    }
+    if let Some(one) = projects::route_of(path) {
+        return match (req.method.as_str(), one) {
+            ("GET", None) => projects::list_route(stream, server),
+            ("GET", Some(name)) => projects::one_route(stream, server, &name),
+            _ => openai_error(stream, 405, "wrong method"),
+        };
     }
     // The box's rooms (P20): the operator's own reading of them, their line, and the live stream.
     if path == PATH_ROOMS_EVENTS {
@@ -4062,6 +4115,11 @@ fn operator_revoke_route(stream: &mut TcpStream, server: &Server, body: &[u8]) {
 fn models_route(stream: &mut TcpStream, server: &Server) {
     match model_rows(&server.store, &server.rundir, &server.host) {
         Ok(rows) => {
+            server.names.saw(
+                rows.iter()
+                    .map(|r| (r.model_id.as_str(), r.session_id.as_str())),
+                now_ms(),
+            );
             let data: Vec<Value> = rows
                 .iter()
                 .map(|r| {
@@ -4117,15 +4175,45 @@ fn sessions_route(stream: &mut TcpStream, server: &Server, path_and_query: &str)
                     Err(why) => return api_error(stream, 500, "store_unreadable", &why),
                 }
             };
+            server.names.saw(
+                rows.iter().map(|r| (r.model_id.as_str(), r.id.as_str())),
+                now_ms(),
+            );
+            let projector = projects::Projector::of_server(server);
             let sessions: Vec<Value> = rows
                 .iter()
                 .filter(|r| picked.as_ref().is_none_or(|ids| ids.contains(&r.id)))
-                .map(|r| r.to_json())
+                .map(|r| session_json(r, &projector))
                 .collect();
             reply::json(stream, 200, None, &json!({ "sessions": sessions }));
         }
         Err(why) => api_error(stream, 500, "store_unreadable", &why),
     }
+}
+
+/// A `GET /v1/sessions` row, with the additive `project` it is in.
+fn session_json(row: &crate::fleet::HeadRow, projector: &projects::Projector) -> Value {
+    let mut v = row.to_json();
+    v["project"] = json!(projector.of_session_row(&v).map(|h| h.name));
+    v
+}
+
+/// The panel's rows as `GET /v1/sessions` answers them by default.
+fn panel_sessions(server: &Server) -> Result<Vec<Value>, String> {
+    let rows = crate::fleet::head_rows(
+        &server.store,
+        &server.rundir,
+        &server.host,
+        false,
+        crate::fleet::ATTACH_TIMEOUT,
+    )?;
+    let ids = panel_rows(&server.store, &rows)?;
+    let projector = projects::Projector::of_server(server);
+    Ok(rows
+        .iter()
+        .filter(|r| ids.contains(&r.id))
+        .map(|r| session_json(r, &projector))
+        .collect())
 }
 
 /// Which of the head's rows belong in the remote-control panel: the ones the head already says are
@@ -4216,9 +4304,20 @@ fn rooms_who_route(stream: &mut TcpStream, server: &Server) {
     match server.rooms.who() {
         Ok(mut v) => {
             add_walls(server, &mut v["seats"]);
+            add_project_names(server, &mut v["seats"]);
             reply::json(stream, 200, None, &v)
         }
         Err(why) => room_error(stream, &why),
+    }
+}
+
+/// The additive `project_name` on every who row: `project` already holds the room's key.
+fn add_project_names(server: &Server, seats: &mut Value) {
+    let projector = projects::Projector::of_server(server);
+    let stored = projects::stored_sessions(server);
+    for row in seats.as_array_mut().into_iter().flatten() {
+        let name = projector.of_who_row(row, &stored).map(|h| h.name);
+        row["project_name"] = json!(name);
     }
 }
 
@@ -5173,7 +5272,8 @@ fn exposed_row_in_store(server: &Server, model: &str) -> Option<StoredSession> {
         .ok()?;
     // Addressed exactly as `/v1/models` spells a live one, so the same word reaches a session
     // whether or not its daemon is standing.
-    rows.into_iter().find(|s| {
+    let earlier = earlier_holder(server, model);
+    let current = rows.iter().position(|s| {
         let title = s.title.clone().unwrap_or_default();
         let name = if title.trim().is_empty() {
             letibot_sessionlog::registry::short_id(&s.id)
@@ -5193,7 +5293,13 @@ fn exposed_row_in_store(server: &Server, model: &str) -> Option<StoredSession> {
             },
             &server.host,
         )
-    })
+    });
+    match current {
+        Some(i) => rows.into_iter().nth(i),
+        None => rows
+            .into_iter()
+            .find(|s| earlier.as_deref() == Some(s.id.as_str())),
+    }
 }
 
 /// The session's own row, for the numbers only the store keeps: the window it plans its
@@ -9619,6 +9725,8 @@ pub fn run(options: Options) -> i32 {
     );
     let base = Server::new(tokens, store, rundir, host)
         .with_marks_file(state_path.with_file_name("head-api-read-marks.json"))
+        .with_names_file(state_path.with_file_name("head-api-names.json"))
+        .with_projects_file(projects::default_registry())
         .with_token_file(&path)
         .with_operator_secret(&operator_secret)
         .with_seat_roster(Arc::new(RoomRoster::new()));

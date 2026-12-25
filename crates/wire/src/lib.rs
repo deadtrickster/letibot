@@ -48,6 +48,8 @@ pub const ROUTE_NAMES: &[&str] = &[
     "blobs.upload",
     "hosts.list",
     "folders.list",
+    "projects.list",
+    "projects.get",
     "rooms.list",
     "rooms.read",
     "rooms.say",
