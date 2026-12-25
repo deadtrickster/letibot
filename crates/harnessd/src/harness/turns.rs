@@ -2370,8 +2370,16 @@ impl Harness {
             self.cfg.title = t;
             return;
         }
+        // Only a person's or a seat's own row names the session: the harness opens turns with
+        // Agent rows (a room digest, a `[meanwhile]` batch, a monitor notice), which would name
+        // the session after a notice instead of the brief that came after it.
         let first_user = self.session.items.iter().find_map(|i| match i {
-            TranscriptItem::User { parts, .. } => parts.iter().find_map(|p| match p {
+            TranscriptItem::User {
+                parts,
+                speaker:
+                    letibot_transcript::Speaker::Operator
+                    | letibot_transcript::Speaker::Peer { .. },
+            } => parts.iter().find_map(|p| match p {
                 UserPart::Text { text } => Some(text.as_str()),
                 _ => None,
             }),
