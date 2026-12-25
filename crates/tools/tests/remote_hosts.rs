@@ -3402,3 +3402,137 @@ fn a_perimeters_secret_value_is_never_on_the_ssh_command_line() {
     }
     assert!(seen.contains(&format!("job={GIVEN}")), "{seen}");
 }
+
+/// A package worktree cut from a non-default branch, collected once its session has ended: the
+/// close takes the checkout and leaves the branch home, and the collect that follows names the
+/// branch instead of a path that is gone.
+#[test]
+fn a_package_cut_from_a_non_default_base_is_collected_after_the_session_ends() {
+    let mut rig = Rig::new("pkg-collect");
+    // The non-default base: a branch of its own, ahead of `main`.
+    git(&rig.repo, &["checkout", "-q", "-b", "ik/projects-view"]);
+    std::fs::write(rig.repo.join("base.txt"), b"the non-default base\n").expect("base file");
+    git(&rig.repo, &["add", "base.txt"]);
+    git(&rig.repo, &["commit", "-q", "-m", "the non-default base"]);
+    git(&rig.repo, &["checkout", "-q", "main"]);
+    // The package: a worktree of the repository under a cache, on `pk/<short>/<name>`, cut from it.
+    let pkg = rig.dir.join("gc/box/wt/the-pkg");
+    std::fs::create_dir_all(pkg.parent().expect("parent")).expect("pkg parent");
+    git(
+        &rig.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            &format!("pk/{SHORT}/the-pkg"),
+            pkg.to_str().expect("utf8"),
+            "ik/projects-view",
+        ],
+    );
+    // The workspace a session on a package is given is the package's worktree, not the repository.
+    rig.repo = pkg.clone();
+    let b = rig.place();
+    for i in 1..=3 {
+        std::fs::write(rig.worktree.join(format!("late-{i}.rs")), b"// the work\n")
+            .expect("a file");
+        git(&rig.worktree, &["add", "."]);
+        git(
+            &rig.worktree,
+            &["commit", "-q", "-m", &format!("the work, {i}")],
+        );
+    }
+    let head = git(&rig.worktree, &["rev-parse", "HEAD"])
+        .trim()
+        .to_string();
+    let back = format!("remote/{}/{SHORT}", rig.host.name);
+
+    // The session ends: its close fetches the branch home and takes the checkout with it.
+    let closed = b.close().expect("a close says where the work went");
+    assert!(closed.contains("came back here"), "{closed}");
+    assert!(
+        !rig.worktree.is_dir(),
+        "the close swept the checkout: {closed}"
+    );
+    assert_eq!(
+        git(&rig.repo, &["rev-parse", &back]).trim(),
+        head,
+        "the branch came home at the session's commit: {closed}"
+    );
+
+    let said = letibot_tools::remote::collect(&letibot_tools::remote::CollectSpec {
+        host: rig.host.clone(),
+        session: rig.session.clone(),
+        repo: pkg.clone(),
+        ssh: Some(rig.ssh.clone()),
+        paths: rig.paths.clone(),
+        vm: false,
+        store: Some(rig.dir.join("no-store.db")),
+    })
+    .expect("a collect after the session ended names what came home, not a path that is gone");
+    assert!(
+        said.contains(&back) && said.contains(&head[..7]),
+        "the collect names the branch and the commit that are home: {said}"
+    );
+}
+
+/// A collect that loses the race with the close: the close fetches the branch home and sweeps the
+/// checkout and its mirror ref while the collect's fetch is in flight. It must say the branch is
+/// here, not that it did not come back.
+#[test]
+fn a_collect_after_the_close_swept_the_checkout_says_the_branch_is_home() {
+    let mut rig = Rig::new("collect-race");
+    let b = rig.place();
+    std::fs::write(rig.worktree.join("late.rs"), b"// the work\n").expect("a file");
+    git(&rig.worktree, &["add", "late.rs"]);
+    git(
+        &rig.worktree,
+        &["commit", "-q", "-m", "the work the session did"],
+    );
+    let head = git(&rig.worktree, &["rev-parse", "HEAD"])
+        .trim()
+        .to_string();
+    let back = format!("remote/{}/{SHORT}", rig.host.name);
+
+    // Hold the collect's fetch in the fake ssh, so the close below gets there first.
+    let hold = rig.dir.join("hold");
+    let release = rig.dir.join("release");
+    std::fs::write(&hold, format!("git-upload-pack\n{}\n", release.display())).expect("hold");
+    let spec = letibot_tools::remote::CollectSpec {
+        host: rig.host.clone(),
+        session: rig.session.clone(),
+        repo: rig.repo.clone(),
+        ssh: Some(rig.ssh.clone()),
+        paths: rig.paths.clone(),
+        vm: false,
+        store: Some(rig.dir.join("no-store.db")),
+    };
+    let collecting = std::thread::spawn(move || letibot_tools::remote::collect(&spec));
+    let entered = rig.dir.join("hold.entered");
+    let waited = Instant::now();
+    while !entered.exists() {
+        assert!(
+            waited.elapsed() < Duration::from_secs(30),
+            "the collect never reached its fetch"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // The close runs unheld: it fetches the branch home and sweeps the checkout and its mirror ref.
+    std::fs::remove_file(&hold).expect("the hold is lifted for the close");
+    let closed = b.close().expect("a close says where the work went");
+    assert!(closed.contains("came back here"), "{closed}");
+    std::fs::write(&release, b"go").expect("release the collect's fetch");
+    let said = collecting
+        .join()
+        .expect("the collect thread")
+        .expect("the collect reached the host");
+    assert!(
+        !said.contains("did NOT come back") && said.contains(&back) && said.contains("here as"),
+        "the collect that came second says the branch is home: {said}"
+    );
+    assert_eq!(
+        git(&rig.repo, &["rev-parse", &back]).trim(),
+        head,
+        "the branch is at the commit the session made: {said}"
+    );
+}

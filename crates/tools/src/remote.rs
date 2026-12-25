@@ -5432,6 +5432,26 @@ struct Fetched {
     home: bool,
 }
 
+/// Why a fetch brought nothing, in the words its sentence gives: git's own refusal, the bound it
+/// spent, or the gate's reason for running nothing.
+fn refusal_of(fetched: &Result<FetchEnded, String>) -> String {
+    match fetched {
+        Ok(FetchEnded::Ran(out)) => {
+            format!(
+                "`git fetch` said \"{}\"",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )
+        }
+        Ok(FetchEnded::Killed(spent)) => {
+            format!(
+                "`git fetch` got no answer within {} s and was killed",
+                spent.as_secs()
+            )
+        }
+        Err(why) => why.clone(),
+    }
+}
+
 /// How long a close gives the sweep of a host's build output. A close is somebody's stop and must
 /// end; a target too big for this is freed by the reaper's own pass, which has thirty minutes
 /// (`crate::lifecycle::reap::REMOVAL_BOUND`) and runs on the disk turn.
@@ -5510,30 +5530,31 @@ impl Home {
     /// last act, or a collect asked for after the daemon that made the placement was gone.
     fn fetch(&self, ssh: &Ssh, opening: &str) -> Fetched {
         let fetched = ssh.fetch_back(&self.local_repo, &self.url, &self.refspec);
+        // One rule for both doors: the ref being here is the fact, whatever the fetch said. A close
+        // and a stop's fallback collect can run at once, and the second finds the host's copy swept.
+        let home = self.branch_is_home();
         let mut said = match fetched {
             Ok(FetchEnded::Ran(out)) if out.status.success() => {
-                let commit = git(
-                    &self.local_repo,
-                    &["rev-parse", "--short", &self.back_branch],
-                )
-                .unwrap_or_default()
-                .trim()
-                .to_string();
-                let ahead = git(
-                    &self.local_repo,
-                    &[
-                        "rev-list",
-                        "--count",
-                        &format!("{}..{}", self.base, self.back_branch),
-                    ],
-                )
-                .unwrap_or_default()
-                .trim()
-                .to_string();
+                let (commit, ahead) = self.landed();
                 format!(
                     "{opening}. Its branch came back here as `{}` — {} commit(s) \
                      on top of `{}`, now at {}: diff it and take what you want",
                     self.back_branch, ahead, self.base, commit
+                )
+            }
+            // Nothing came with THIS fetch and the branch is here: the other collection had brought
+            // it home and swept the checkout. Saying it did not come back reports work not lost.
+            other if home => {
+                let (commit, ahead) = self.landed();
+                format!(
+                    "{opening}. Its branch is here as `{}` — {} commit(s) on top of `{}`, now \
+                     at {}, brought home by the collection of this session that ran before this \
+                     one ({why})",
+                    self.back_branch,
+                    ahead,
+                    self.base,
+                    commit,
+                    why = refusal_of(&other)
                 )
             }
             Ok(FetchEnded::Ran(out)) => format!(
@@ -5569,10 +5590,14 @@ impl Home {
         // What was left uncommitted is not in that branch, and a report that named only the branch
         // would be a false "it is all here". `.letibot-remote/` is this backend's own job directory,
         // so it is filtered out rather than reported as the session's work.
-        if let Ok((dirty, _, 0)) = ssh.sh_step(
+        let listed = ssh.sh_step(
             "listing what is still uncommitted there",
             &format!("cd {} && git status --porcelain", quote(&self.worktree)),
-        ) {
+        );
+        // Whether the checkout is still there is the other fact the sentence gives: a settle frees
+        // a clean one once its branch is home, and the collection that came second finds it gone.
+        let checkout_there = matches!(&listed, Ok((_, _, 0)));
+        if let Ok((dirty, _, 0)) = listed {
             let lines: Vec<&str> = dirty
                 .lines()
                 .filter(|l| !l.trim().is_empty())
@@ -5597,11 +5622,26 @@ impl Home {
                 ));
             }
         }
-        said.push_str(&format!(". The checkout is still at {}", self.worktree));
+        said.push_str(&match (checkout_there, home) {
+            (false, _) => format!(
+                ". The checkout at {} is gone from that machine",
+                self.worktree
+            ),
+            (true, true) => format!(
+                ". The checkout is at {}: a clean one is freed now that its branch is home",
+                self.worktree
+            ),
+            (true, false) => format!(". The checkout is still at {}", self.worktree),
+        });
         said.push_str(&self.strays(ssh));
         ssh.exit_master();
-        // One rule for both doors: the ref being here is the fact, whatever the fetch said.
-        let home = git(
+        Fetched { said, home }
+    }
+
+    /// Is this placement's branch in the local repository? The one fact the sentence and the sweep
+    /// both hang on, and it is read from the repository rather than from what a fetch said.
+    fn branch_is_home(&self) -> bool {
+        git(
             &self.local_repo,
             &[
                 "rev-parse",
@@ -5610,8 +5650,30 @@ impl Home {
                 &format!("refs/heads/{}", self.back_branch),
             ],
         )
-        .is_ok();
-        Fetched { said, home }
+        .is_ok()
+    }
+
+    /// The commit and the count the sentence gives, for a branch the local repository holds.
+    fn landed(&self) -> (String, String) {
+        let commit = git(
+            &self.local_repo,
+            &["rev-parse", "--short", &self.back_branch],
+        )
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+        let ahead = git(
+            &self.local_repo,
+            &[
+                "rev-list",
+                "--count",
+                &format!("{}..{}", self.base, self.back_branch),
+            ],
+        )
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+        (commit, ahead)
     }
 
     /// The commits the placement made on branches other than the collected one, named and brought
@@ -5831,23 +5893,48 @@ pub fn collect(spec: &CollectSpec) -> Result<String, BackendError> {
     let back_branch = back_branch_for(&host, &spec.session);
     let worktree = format!("{root}/{repo_name}/{short}");
     let mirror = format!("{root}/{repo_name}.git");
-    // A host with nothing there is a placement made elsewhere, and `git fetch` would complain about a
-    // path this box cannot see. The checkout is the witness, not the mirror: one mirror is shared by
-    // every session on the repository.
-    if ssh
+    let source = if spec.vm { &worktree } else { &mirror };
+    // What proves this session was placed on that host: its checkout, and the branch the work is
+    // on. One mirror serves every session on the repository, so a checkout is the witness there,
+    // and the branch is what says there is still something for this box to fetch.
+    let listed = ssh
         .must(
             "looking for the placement's checkout",
-            &format!("[ -d {} ]", quote(&worktree)),
+            &format!(
+                "d=0; [ -d {wt} ] && d=1; \
+                 r=0; git -C {src} rev-parse --verify --quiet refs/heads/{br} >/dev/null 2>&1 && r=1; \
+                 printf '%s %s\\n' \"$d\" \"$r\"",
+                wt = quote(&worktree),
+                src = quote(source),
+                br = quote(&branch),
+            ),
         )
-        .is_err()
-    {
+        .map_err(|e| refuse(e.to_string()))?;
+    let mut seen = listed.split_whitespace();
+    let has_tree = seen.next() == Some("1");
+    let has_ref = seen.next() == Some("1");
+    if !has_tree && !has_ref {
+        // The branch may already have come home - the close that took the checkout brought it.
+        let here = git(
+            &local_repo,
+            &["rev-parse", &format!("refs/heads/{back_branch}")],
+        )
+        .ok()
+        .map(|sha| sha.trim().to_string());
+        if let Some(sha) = here {
+            let short_sha: String = sha.chars().take(12).collect();
+            return Ok(format!(
+                "the branch `{back_branch}` is already in {} at {short_sha}, and {host} holds \
+                 nothing more of this session at {worktree} or {mirror}",
+                local_repo.display()
+            ));
+        }
         return Err(refuse(format!(
             "there is nothing at {worktree}, so this session was placed on another host or its \
              checkout is gone. The branch `{back_branch}` in {} is what came home, if anything did",
             local_repo.display()
         )));
     }
-    let source = if spec.vm { &worktree } else { &mirror };
     // The count the sentence gives is against the local branch the collect runs from, which is a
     // measurement of that branch and not a guess at the one the session was placed from.
     let base = match git(&local_repo, &["symbolic-ref", "--short", "-q", "HEAD"]) {
