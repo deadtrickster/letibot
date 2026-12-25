@@ -148,6 +148,11 @@ pub struct SeatProfile {
     /// peer sends none and a newer one reads its absence, so the protocol number stays 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub facts: Option<PeerFacts>,
+    /// The project key the seat's OWN box names its project by. A peer's roster carries it as the
+    /// seat's `project`, so a reader does not have to guess one from the repository label. Additive
+    /// like `facts`: an older peer sends none, and the peer reading none falls back to the match.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub project: String,
 }
 
 /// What a seat's own box knows about it, as much as another box's roster draws: the doing line, the
@@ -186,6 +191,7 @@ impl SeatProfile {
             nick: String::new(),
             handle: String::new(),
             facts: None,
+            project: String::new(),
         }
     }
 
@@ -207,6 +213,12 @@ impl SeatProfile {
     /// branch, and the state it derived.
     pub fn with_facts(mut self, facts: PeerFacts) -> SeatProfile {
         self.facts = Some(facts);
+        self
+    }
+
+    /// The same profile with the project its own box holds it in, by that box's project key.
+    pub fn with_project(mut self, project: &str) -> SeatProfile {
+        self.project = project.trim().to_string();
         self
     }
 

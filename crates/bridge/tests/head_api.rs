@@ -1163,6 +1163,73 @@ fn models_lists_a_stopped_session_and_says_it_is_stopped() {
     );
 }
 
+/// Each `/v1/models` row carries the additive `project` its session is in, spelled as
+/// `GET /v1/sessions` spells it: the registry's name for the folder, and null for a row that
+/// names no folder. The folder no registry row holds is its own auto label (the golden above
+/// pins that one).
+#[test]
+fn a_models_row_carries_the_project_its_session_is_in() {
+    let _env = lock_env();
+    let world = World::start("mdl-project", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let room = Coordinator::start("mdl-project");
+    const PARKED: &str = "s-head-model-parked";
+    const NO_FOLDER: &str = "s-head-model-nofolder";
+    stored_and_exposed(&world, PARKED, "parked one");
+    let store = Store::open(&world.store_path).expect("the store");
+    store
+        .put_session(&SessionRecord {
+            id: NO_FOLDER.into(),
+            title: Some("no folder".into()),
+            model_id: "glm".into(),
+            dialect_sha: String::new(),
+            workspace_root: String::new(),
+            owner: "operator".into(),
+            approvers: Vec::new(),
+            role: None,
+            parent_session_id: None,
+        })
+        .expect("a row with no folder");
+    store.set_remote_control(NO_FOLDER, true).unwrap();
+    std::fs::write(
+        world.dir.path().join("projects.toml"),
+        format!(
+            "[project.demo]\nfolders = {{ lab2x1 = \"{}\" }}\n",
+            world.worktree()
+        ),
+    )
+    .unwrap();
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+
+    let (status, body) = call(addr, "GET", "/v1/models", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let data = v["data"].as_array().expect("models");
+    let project_of = |session: &str| {
+        data.iter()
+            .find(|m| m["session_id"] == session)
+            .unwrap_or_else(|| panic!("{session} is listed: {body}"))["project"]
+            .clone()
+    };
+    assert_eq!(project_of(&world.session), "demo", "{body}");
+    assert_eq!(project_of(PARKED), "demo", "{body}");
+    assert_eq!(project_of(NO_FOLDER), Value::Null, "{body}");
+
+    // The same value `/v1/sessions` gives the same session: one projector, one answer.
+    let (status, body) = call(addr, "GET", "/v1/sessions?all=1", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    for row in v["sessions"].as_array().expect("sessions") {
+        let id = row["id"].as_str().unwrap_or("");
+        if let Some(m) = data.iter().find(|m| m["session_id"] == id) {
+            assert_eq!(
+                row["project"], m["project"],
+                "`{id}` answers one project on both lists: {body}"
+            );
+        }
+    }
+}
+
 /// R731: the chat itself wakes. The id stayed on `/v1/models` as `stopped`, the owner's message
 /// arrives, and the stream opens by saying the session was stopped and what waking it cost - then
 /// answers, with the model and the point the session's own row holds.
@@ -7876,6 +7943,50 @@ impl Drop for Coordinator {
     }
 }
 
+/// A peer on `server`'s coordinator, on loopback and announcing nothing: the test dials.
+fn peer_on(server: &letibot_room::server::Server, host: &str) -> letibot_room::peer::Peer {
+    use letibot_room::peer::{Cookie, Peer, PeerConfig, Tick};
+    let (peer, events) = Peer::open(
+        PeerConfig::new(host, Cookie::of("a word only this LAN knows"))
+            .with_bind(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))
+            .with_tick(Tick::new(60, 4))
+            .without_announce(),
+    )
+    .expect("a peer on loopback");
+    server.with_peer(peer.clone(), events);
+    peer
+}
+
+/// Another box's coordinator: its seats reach this box's `who` as linked rows.
+struct LinkedBox {
+    _dir: world::TempDir,
+    server: letibot_room::server::Server,
+    peer: letibot_room::peer::Peer,
+}
+
+impl Drop for LinkedBox {
+    fn drop(&mut self) {
+        self.server.stop();
+        self.peer.stop();
+    }
+}
+
+fn linked_box(tag: &str, host: &str) -> LinkedBox {
+    let dir = world::TempDir::new(tag);
+    let server = letibot_room::server::Server::serve(
+        &dir.path().join("room.sock"),
+        letibot_room::Room::new(),
+    )
+    .expect("a coordinator on the far box");
+    let _ = server.with_seat_host(host);
+    let peer = peer_on(&server, host);
+    LinkedBox {
+        _dir: dir,
+        server,
+        peer,
+    }
+}
+
 /// Another seat on the same coordinator: a session's own voice, to write a line the operator
 /// reads. The coordinator pushes it to the operator's connection, which is head-api's door.
 fn seat(socket: &std::path::Path, name: &str) -> letibot_room::client::Client {
@@ -12755,6 +12866,67 @@ fn projects_group_sessions_and_seats_by_the_registry() {
     let (status, body) = call(addr, "GET", "/v1/projects", Some(TOKEN_A), None);
     assert_eq!(status, 500, "{body}");
     assert!(body.contains("registry_unreadable"), "{body}");
+}
+
+/// A linked box's seat is placed by the project key its own box names, not by the repository
+/// label its roster line carries: two registered projects can share one folder label, and the key
+/// says which. `lab1x1` is linked here and its seat announced under the second of the two.
+#[test]
+fn a_linked_box_seat_is_placed_by_the_project_key_its_box_sent() {
+    let _env = lock_env();
+    let world = World::start("projects-linked", vec![Script::Text("ok".into())]);
+    let room = Coordinator::start("projects-linked");
+    let here = peer_on(&room.server, "lab2x1");
+    let far = linked_box("projects-linked-far", "lab1x1");
+    let reg = world.dir.path().join("projects.toml");
+    std::fs::write(
+        &reg,
+        "[project.one]\nfolders = { lab1x1 = \"/elsewhere/one/demo\" }\n\
+         [project.two]\nfolders = { lab1x1 = \"/elsewhere/two/demo\" }\n",
+    )
+    .unwrap();
+    let two = letibot_room::project_key("/elsewhere/two/demo");
+    far.peer.publish(vec![
+        letibot_room::peer::SeatProfile::new(
+            "lab1x1/cc-1",
+            &letibot_room::peer::RepoIdentity::named("github.com/o/r/demo@1a2b3c4d"),
+            "main",
+            "the parser",
+        )
+        .with_project(&two),
+    ]);
+    far.peer.connect_at(here.addr());
+    wait_until("the far seat to be announced", || here.holds("lab1x1/cc-1"));
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+
+    let (status, body) = call(addr, "GET", "/v1/seats", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let seat = v["seats"]
+        .as_array()
+        .expect("seats")
+        .iter()
+        .find(|s| s["id"] == "lab1x1/cc-1")
+        .unwrap_or_else(|| panic!("the linked seat is listed: {body}"));
+    assert_eq!(seat["project"], "two", "its box's key placed it: {body}");
+
+    let (status, body) = call(addr, "GET", "/v1/projects", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let rows = v["projects"].as_array().expect("projects");
+    let two_row = rows
+        .iter()
+        .find(|p| p["name"] == "two")
+        .unwrap_or_else(|| panic!("project two: {body}"));
+    assert_eq!(two_row["seats"], 1, "{body}");
+    let one_row = rows
+        .iter()
+        .find(|p| p["name"] == "one")
+        .unwrap_or_else(|| panic!("project one: {body}"));
+    assert_eq!(
+        one_row["seats"], 0,
+        "the label alone would have picked it: {body}"
+    );
 }
 
 /// A package session placed on another box: its row keeps the clone this box cut, whose `.git`

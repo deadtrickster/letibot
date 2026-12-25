@@ -4380,6 +4380,13 @@ impl Server {
                 if !host_room && mine.as_deref() != here.as_deref() {
                     continue;
                 }
+                // The project its own box holds the seat in; the repository match is the room here
+                // it sits in, and stands in for a box older than the field.
+                let project = if seat.project.is_empty() {
+                    here.unwrap_or_default()
+                } else {
+                    seat.project.clone()
+                };
                 rows.insert(
                     seat.id.clone(),
                     chat::Presence {
@@ -4393,7 +4400,7 @@ impl Server {
                         seat_id: seat.id.clone(),
                         kind: Seat::External,
                         connected: live,
-                        project: here.unwrap_or_default(),
+                        project,
                         label: seat.line(),
                         seat: None,
                         doing: String::new(),

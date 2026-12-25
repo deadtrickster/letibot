@@ -208,6 +208,14 @@ impl HeadRow {
     }
 }
 
+/// The box a folder's tools run on: the placement record beside its socket, else `local`.
+pub fn placed_host(socket: &Path) -> String {
+    letibot_sessionlog::placement::read(socket)
+        .and_then(|s| Placement::parse(&s).ok())
+        .and_then(|p| p.host().map(str::to_string))
+        .unwrap_or_else(|| "local".to_string())
+}
+
 /// Every top-level session of this box the store knows, newest activity first: live rows get the
 /// daemon's state and open card count, stored rows the daemon does not hold are `stopped`.
 pub fn head_rows(
@@ -246,10 +254,7 @@ pub fn head_rows(
     let mut out = Vec::new();
     for (workspace, members) in by_ws {
         let socket = socket_in(rundir, &key(Path::new(&workspace)));
-        let host = letibot_sessionlog::placement::read(&socket)
-            .and_then(|s| Placement::parse(&s).ok())
-            .and_then(|p| p.host().map(str::to_string))
-            .unwrap_or_else(|| "local".to_string());
+        let host = placed_host(&socket);
         let live: HashMap<String, SessionBrief> = if is_up(&socket) {
             briefs(&socket, "", timeout)
                 .unwrap_or_default()

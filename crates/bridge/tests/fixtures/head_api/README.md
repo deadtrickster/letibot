@@ -312,7 +312,7 @@ Rules the set pins:
 | `notify-board-card.json` | the same for a board question relayed onto the session, from a seat the room knows as `letibot`. |
 | `notify-resolved.json` | the POST body when an own card is answered at a terminal head. |
 | `sessions-list.json` | `GET /v1/sessions` for an owner with one live session and one stored session the daemon does not hold. Also the panel's filter: a session with `/remote-control` off and a subagent, present in the store and in no row. |
-| `models-stopped.json` | `GET /v1/models` with one live session and one the store exposes with no daemon behind it: both listed, `state` saying `running` and `stopped`. |
+| `models-stopped.json` | `GET /v1/models` with one live session and one the store exposes with no daemon behind it: both listed, `state` saying `running` and `stopped`, and each carrying the additive `project` its folder is in (`worktree`, the auto label of the world's folder - no registry row names it here). |
 | `completion-wake.sse` | `POST /v1/chat/completions` addressed to a stopped session with an owner token: the stream opens with the `session_woken` notice fence, then answers. |
 | `chat-stopped-not-owner.json` | the same completion with a valid token not marked `owner`: `404` `session_stopped`, naming the call that would have woken it, nothing started. |
 | `hosts.json` | `GET /v1/hosts` for an owner: `local` then every `hosts.toml` name. |

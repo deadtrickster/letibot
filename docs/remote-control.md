@@ -150,7 +150,8 @@ not archived - whether or not a daemon is standing behind it. Each entry is
   "created": 1700000000,
   "owned_by": "letibot",
   "session_id": "s-...",
-  "state": "running"
+  "state": "running",
+  "project": "letibot"
 }
 ```
 
@@ -158,6 +159,11 @@ The id is the session's title once it has one, else its head short id (`…last8
 this box's short name. A client that fetched the list while a session was untitled keeps
 resolving after the session is auto-titled: its id, its short id and its current display id all
 name the session in `model`.
+
+`project` (additive, as `GET /v1/sessions` spells it) is the project the session is in: the name
+of the `~/.config/letibot/projects.toml` row whose folder holds its workspace, else the folder's
+own label as an auto-project, else `null` when the row names no folder. A client that does not
+read the key lists the model exactly as it always did.
 
 `state` (R731) is `running` when a daemon is answering for the session and `stopped` when the
 session is on disk only. The key is additive: a client that does not read it lists the model
@@ -997,7 +1003,7 @@ box has no board here and its `open_rows` is `null` rather than an empty board i
 | route | what it answers |
 |---|---|
 | `GET /v1/seats?all=1` | `{"seats":[…]}`: every seat the coordinator knows, each `{"id","name","kind","box","live","who","open_rows","last_activity_ms"}` - the stable seat id, the printed `name@box` handle, `cc-seat` or `session`, the box it is on, whether the coordinator holds its connection, its `who` line, its open board rows (`null` off this box) and when it was last active. A Claude Code seat whose board is here adds `updated_ms`, when the board was last written. `?all=1` adds the local store's subagent sessions (`"subagent": true`, the parent named in `who`), which the coordinator's `who` never lists. |
-| `GET /v1/projects` | `{"projects":[…]}`, newest activity first: every project in `~/.config/letibot/projects.toml` (read on each request; missing file = none) and an auto-project for every other folder a session or seat is in, named by its folder label (`label@box` when a registry row has the label). A package clone (a git worktree under the cache, firecode copies included) is its origin repository's, read from its `.git` file on this box - also when the session is placed on another box, since its row keeps this box's workspace path and the host is only where its tools run. Each row `{"name","registered","folders":{box:path},"boxes":[{"box","folder","path","key","rank"}],"prefer","keys","default_box","model","mode","engine","members","sessions","live","seats","open_cards","open_rows","last_activity_ms"}`. `boxes` are candidates best first (`prefer`, then `default_box`, then by name); `default_box` is the first of them, a preference and not a home. A registry that does not parse is `500 registry_unreadable`; a dark coordinator adds `rooms_error` and counts no seats. |
+| `GET /v1/projects` | `{"projects":[…]}`, newest activity first: every project in `~/.config/letibot/projects.toml` (read on each request; missing file = none) and an auto-project for every other folder a session or seat is in, named by its folder label (`label@box` when a registry row has the label). A package clone (a git worktree under the cache, firecode copies included) is its origin repository's, read from its `.git` file on this box - also when the session is placed on another box, since its row keeps this box's workspace path and the host is only where its tools run. A seat is placed by the project key its own box sends in its roster row (`project`); only a box that sent none is placed by the repository label its roster line names. Each row `{"name","registered","folders":{box:path},"boxes":[{"box","folder","path","key","rank"}],"prefer","keys","default_box","model","mode","engine","members","sessions","live","seats","open_cards","open_rows","last_activity_ms"}`. `boxes` are candidates best first (`prefer`, then `default_box`, then by name); `default_box` is the first of them, a preference and not a home. A registry that does not parse is `500 registry_unreadable`; a dark coordinator adds `rooms_error` and counts no seats. |
 | `GET /v1/projects/{name}` | The same row, with `sessions` (the `/v1/sessions` rows), `seats` (the `/v1/rooms/who` rows) and `board` (`[{"seat","name","rows"}]`, open rows of its seats and stopped sessions) as arrays, and `rooms` (`[{"room":"project/<key>","box"}]`, one room per box). `404 no_project` for a name neither the registry nor a folder has. |
 | `PUT /v1/projects/{name}` | Save as project: `{"folders":{box:path},"prefer"?,"model"?,"mode"?,"engine"?}` appends `[project.<name>]` to the registry (`members = ["operator"]`), comments, `[scheduler]` and schedule rows kept as written, through a temporary file and a rename. Each folder is checked on its box first (`local` is written as this box's name). `201` answers the `GET /v1/projects/{name}` body. `400 invalid_project` (name not 1-64 of `[A-Za-z0-9_-]`, no folders, `prefer` naming a box without one), `409 project_exists`, `400 unknown_folder`, `400 unknown_host`, `502 host_unreachable`, `500 registry_unwritable`. Rows are added, never replaced. |
 | `POST /v1/folders/check` | `{"host","folder"}` -> `{"host","box","folder","path","ok","dir","git","project","registered","why"}`: what the folder is on that box, asked over the start chain's ssh for another box (read only). `path` is resolved there (`~` is that box's home), `project` the registered or auto project it would be in. `400 invalid_request` for a relative path, `400 unknown_host`, `502 host_unreachable`. |

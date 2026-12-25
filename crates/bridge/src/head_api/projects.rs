@@ -332,40 +332,65 @@ impl Projector {
         )
     }
 
+    /// The project of a session on `host` working in `workspace`; a row with no workspace is in none.
+    pub fn of_session(&self, host: &str, workspace: &str) -> Option<Hit> {
+        if workspace.is_empty() {
+            return None;
+        }
+        Some(self.of_place(&self.box_of_host(host), workspace))
+    }
+
     /// The project of a `GET /v1/sessions` row.
     pub fn of_session_row(&self, row: &Value) -> Option<Hit> {
-        let ws = row["workspace"].as_str().filter(|w| !w.is_empty())?;
-        Some(self.of_place(&self.box_of_host(row["host"].as_str().unwrap_or("")), ws))
+        self.of_session(
+            row["host"].as_str().unwrap_or(""),
+            row["workspace"].as_str().unwrap_or(""),
+        )
+    }
+
+    /// The registered folder holding `key`, the seat's own box first when several share it.
+    fn folder_of_key(&self, key: &str, box_: &str) -> Option<(&Def, &Folder)> {
+        let mut found: Option<(&Def, &Folder)> = None;
+        for d in &self.defs {
+            for f in d.folders.iter().filter(|f| f.key == key) {
+                if found.is_none() || f.box_ == box_ {
+                    found = Some((d, f));
+                }
+            }
+        }
+        found
     }
 
     /// The project of a coordinator `who` row: a local session by its stored folder, else the
-    /// room's project key, else the repository label a linked box's line names.
+    /// project key its own box sent, else - only for a box that sent none - the repository label its
+    /// roster line names. A label is ambiguous where two projects share it; the key is not.
     pub fn of_who_row(&self, row: &Value, stored: &HashMap<String, StoredSession>) -> Option<Hit> {
         let box_ = seats::seat_box(row, &self.here);
         if let Some(s) = stored.get(&seats::session_of(row)) {
             return Some(self.of_place(&box_, &s.workspace_root));
         }
         let key = row["project"].as_str().unwrap_or("").trim();
+        let label = label_in_line(row["label"].as_str().unwrap_or(""));
         if !key.is_empty() {
-            let mut found: Option<(&Def, &Folder)> = None;
-            for d in &self.defs {
-                for f in d.folders.iter().filter(|f| f.key == key) {
-                    if found.is_none() || f.box_ == box_ {
-                        found = Some((d, f));
-                    }
-                }
-            }
-            if let Some((d, f)) = found {
+            if let Some((d, f)) = self.folder_of_key(key, &box_) {
                 return Some(Hit {
                     name: d.name.clone(),
                     registered: true,
-                    box_,
-                    folder: (f.box_ == seats::seat_box(row, &self.here)).then(|| f.abs.clone()),
+                    box_: box_.clone(),
+                    folder: (f.box_ == box_).then(|| f.abs.clone()),
                     key: Some(key.to_string()),
                 });
             }
+            let from_store = stored
+                .values()
+                .map(|s| project_root(&s.workspace_root).to_string())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .find(|root| letibot_room::project_key(root) == key);
+            let label = label.or_else(|| from_store.as_deref().map(|r| label_of(r, &self.home)));
+            let label = label.unwrap_or_else(|| key.chars().take(8).collect());
+            return Some(self.auto(label, &box_, from_store, Some(key.to_string())));
         }
-        let label = label_in_line(row["label"].as_str().unwrap_or(""));
         if let Some(label) = &label {
             let by_label = |same_box: bool| {
                 self.defs.iter().find(|d| {
@@ -384,20 +409,9 @@ impl Projector {
                         .iter()
                         .find(|f| f.box_ == box_)
                         .map(|f| f.abs.clone()),
-                    key: (!key.is_empty()).then(|| key.to_string()),
+                    key: None,
                 });
             }
-        }
-        if !key.is_empty() {
-            let from_store = stored
-                .values()
-                .map(|s| project_root(&s.workspace_root).to_string())
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .find(|root| letibot_room::project_key(root) == key);
-            let label = label.or_else(|| from_store.as_deref().map(|r| label_of(r, &self.home)));
-            let label = label.unwrap_or_else(|| key.chars().take(8).collect());
-            return Some(self.auto(label, &box_, from_store, Some(key.to_string())));
         }
         label.map(|l| self.auto(l, &box_, None, None))
     }
@@ -1238,5 +1252,52 @@ deadline = "1h"
             1
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Two projects can share one folder label: the key the seat's own box sent is what decides,
+    /// and the roster line's label is read only when the row carries no key.
+    #[test]
+    fn a_linked_box_seat_is_placed_by_its_project_key_where_its_label_is_ambiguous() {
+        let reg = "[project.one]\nfolders = { lab1x1 = \"/elsewhere/one/demo\" }\n\
+                   [project.two]\nfolders = { lab1x1 = \"/elsewhere/two/demo\" }\n";
+        let p = projector(reg);
+        let two = letibot_room::project_key("/elsewhere/two/demo");
+        let keyed = json!({
+            "seat_id": "lab1x1/cc-1",
+            "id": "lab1x1/cc-1",
+            "project": two,
+            "label": "cc (lab1x1/cc-1, demo, main) - tpcc",
+        });
+        let hit = p.of_who_row(&keyed, &HashMap::new()).unwrap();
+        assert_eq!(
+            (hit.name.as_str(), hit.key.as_deref()),
+            ("two", Some(two.as_str()))
+        );
+        assert_eq!(hit.folder.as_deref(), Some("/elsewhere/two/demo"));
+        // No key: the ambiguous label is all there is, and it cannot say which of the two.
+        let labelless = json!({
+            "seat_id": "lab1x1/cc-2",
+            "id": "lab1x1/cc-2",
+            "project": "",
+            "label": "cc (lab1x1/cc-2, demo, main) - tpcc",
+        });
+        assert_eq!(
+            p.of_who_row(&labelless, &HashMap::new()).unwrap().name,
+            "one"
+        );
+        // A key no registry folder holds is trusted over the label: the seat is its own project.
+        let unknown = json!({
+            "seat_id": "lab1x1/cc-3",
+            "id": "lab1x1/cc-3",
+            "project": "0123456789ab",
+            "label": "cc (lab1x1/cc-3, demo, main) - tpcc",
+        });
+        let hit = p.of_who_row(&unknown, &HashMap::new()).unwrap();
+        assert_eq!(hit.name, "demo");
+        assert!(
+            !hit.registered,
+            "no label guess at a registered project: {hit:?}"
+        );
+        assert_eq!(hit.key.as_deref(), Some("0123456789ab"));
     }
 }
