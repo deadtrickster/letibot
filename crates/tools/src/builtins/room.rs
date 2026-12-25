@@ -377,8 +377,9 @@ fn dispatch(
     if verb.is_empty() {
         return Err(Invocation::failed(
             "no verb",
-            "the `room` tool needs a `verb`: post, claim, beat, waiting, done, abandon, queue \
-             or holding (see the schema).",
+            "the `room` tool needs a `verb`: `say`, `ask`, `read`, `rooms`, `roster`, `who` for \
+             the chat, or `post`, `claim`, `beat`, `waiting`, `done`, `abandon`, `queue`, \
+             `holding` for the queue (see the schema).",
         ));
     }
     // The required field of each verb, checked here so a model that forgot one is told
@@ -842,6 +843,23 @@ mod tests {
                 "`{field}` is a field"
             );
         }
+    }
+
+    /// The `no verb` refusal used to list only the queue verbs, and a model that wanted to say a
+    /// line read it as "no verb here does what I want" and gave up. Both halves of the tool are
+    /// named, chat first, because chat is the half most calls want.
+    #[test]
+    fn the_no_verb_refusal_lists_the_chat_verbs_and_the_queue_verbs() {
+        let link = Recorder::new(Ok("never"));
+        let (ok, text) = invoke(link.clone(), json!({}));
+        assert!(!ok, "{text}");
+        for want in ["`say`", "`ask`", "`read`", "`who`", "`post`", "`claim`"] {
+            assert!(text.contains(want), "`{want}` is not named: {text}");
+        }
+        assert!(
+            link.seen.lock().unwrap().is_empty(),
+            "the room was not asked"
+        );
     }
 
     /// The beat paragraph is the link's, and the two links say opposite things: the sentence a
