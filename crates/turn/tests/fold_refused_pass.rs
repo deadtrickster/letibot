@@ -293,14 +293,24 @@ fn per_item(items: &[TranscriptItem]) -> Vec<u64> {
 }
 
 /// The fold, planned against a door `believed` wide that is really `door`'s: what it answered, what
-/// it said as it went, and every request the door took.
+/// it said as it went, and every request the door took. The history is costed as the ledger would.
 fn fold(
     items: &[TranscriptItem],
     door: &Door,
     believed: u64,
 ) -> (Result<Harvest, RollingFailure>, Vec<RollingSay>, Vec<Ask>) {
-    let mut engine = engine();
     let per_item = per_item(items);
+    fold_costed(items, &per_item, door, believed)
+}
+
+/// [`fold`] with the costs handed in, for a caller that hands the fold the wrong ones.
+fn fold_costed(
+    items: &[TranscriptItem],
+    per_item: &[u64],
+    door: &Door,
+    believed: u64,
+) -> (Result<Harvest, RollingFailure>, Vec<RollingSay>, Vec<Ask>) {
+    let mut engine = engine();
     let answerer = Answerer::Provider {
         backend: door,
         system: "be terse",
@@ -318,7 +328,7 @@ fn fold(
         RollingFold {
             scratch_id: "rolling#overrun",
             items,
-            per_item: &per_item,
+            per_item,
             door: RollingDoor {
                 window: believed,
                 ledger_per_door: (1, 1),
@@ -456,5 +466,30 @@ fn a_replan_that_is_the_same_request_ends_the_fold_with_the_numbers() {
             .count(),
         2,
         "each refusal is said: {said:?}"
+    );
+}
+
+/// A history and a list of costs that do not line up is not a fold: the fold refuses before the door
+/// is asked, naming both lengths, rather than reading the history over the first few costs and
+/// landing a record of a conversation nobody sized.
+#[test]
+fn a_history_and_costs_that_do_not_line_up_refuse_the_fold_before_asking() {
+    let items = history(0);
+    let door = Door::new(WINDOW, &[]);
+    let per_item = per_item(&items);
+    let (out, said, asks) = fold_costed(&items, &per_item[..3], &door, BELIEVED);
+    assert!(
+        matches!(
+            out,
+            Err(RollingFailure::Mismatch {
+                items: 13,
+                sized: 3
+            })
+        ),
+        "the fold names what it was handed: {out:?}"
+    );
+    assert!(
+        asks.is_empty() && said.is_empty(),
+        "and asked nothing: {asks:?} {said:?}"
     );
 }

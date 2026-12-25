@@ -2646,6 +2646,12 @@ pub fn pass_reserve(window: u64) -> u64 {
     ASK_ROOM + u64::from(rolling_output_tokens()) + CARRY_ROOM.max(window / 40)
 }
 
+/// `value` in one vocabulary as it is in another: times `by`, over `per`, in the wide arithmetic,
+/// and no wider than a `u64` holds however far apart the two counts are.
+fn scaled(value: u64, by: u64, per: u64) -> u64 {
+    ((value as u128 * by as u128) / per as u128).min(u64::MAX as u128) as u64
+}
+
 impl RollingDoor {
     /// `ledger` ledger units, as the door counts them.
     pub fn door_count(&self, ledger: u64) -> u64 {
@@ -2653,7 +2659,7 @@ impl RollingDoor {
         if l == 0 || d == 0 {
             return ledger;
         }
-        ((ledger as u128 * d as u128) / l as u128) as u64
+        scaled(ledger, d, l)
     }
 
     /// `door` door tokens, in ledger units.
@@ -2662,7 +2668,7 @@ impl RollingDoor {
         if l == 0 || d == 0 {
             return door;
         }
-        ((door as u128 * l as u128) / d as u128) as u64
+        scaled(door, l, d)
     }
 
     /// The room one pass's SLICE may spend, in ledger units: the window less the reserve, the
@@ -2750,6 +2756,9 @@ pub enum RollingFailure {
         prefix: u64,
         carried: u64,
     },
+    /// The history and its costs do not line up, so no plan made of them is a plan of the history:
+    /// a caller's fault, named rather than a fold over the first few items.
+    Mismatch { items: usize, sized: usize },
     /// Everything else: a transport fault the ladder gave up on, a guard, a cancellation.
     Other(TurnFailure),
 }
@@ -2783,7 +2792,13 @@ pub fn fold_rolling(
         ceiling,
     } = fold;
     let mut all = Harvest::default();
-    if items.is_empty() || items.len() != per_item.len() {
+    if items.len() != per_item.len() {
+        return Err(RollingFailure::Mismatch {
+            items: items.len(),
+            sized: per_item.len(),
+        });
+    }
+    if items.is_empty() {
         return Ok(all);
     }
     let seams = fold_seams(items);
@@ -4225,6 +4240,34 @@ mod fold_room {
             pass_ceiling(true, 10_000, 100, 2, usize::MAX, 1),
             crate::evict::BODY_FLOOR
         );
+    }
+
+    /// A count carried between two vocabularies never wraps: a door counting a ledger unit at many
+    /// tokens, or the reverse, saturates at what a `u64` holds, and where it fits it is the
+    /// arithmetic.
+    #[test]
+    fn a_doors_two_counts_never_wrap() {
+        let any = RollingDoor {
+            window: u64::MAX,
+            ledger_per_door: (1, 1),
+            prefix_tokens: 0,
+        };
+        let dense = RollingDoor {
+            ledger_per_door: (1, u64::MAX),
+            ..any
+        };
+        assert_eq!(dense.door_count(u64::MAX), u64::MAX);
+        let sparse = RollingDoor {
+            ledger_per_door: (u64::MAX, 1),
+            ..any
+        };
+        assert_eq!(sparse.ledger_of(u64::MAX), u64::MAX);
+        let four = RollingDoor {
+            ledger_per_door: (4, 1),
+            ..any
+        };
+        assert_eq!(four.door_count(400), 100);
+        assert_eq!(four.ledger_of(100), 400);
     }
 }
 

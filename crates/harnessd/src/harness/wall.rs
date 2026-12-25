@@ -3462,6 +3462,11 @@ impl Harness {
                 self.hub.warn("fold_refused_no_room", detail.clone());
                 HarnessError::Setup(detail)
             }
+            RollingFailure::Mismatch { items, sized } => HarnessError::Setup(format!(
+                "the fold was handed {items} item(s) of history and {sized} cost(s) for them, so no \
+                 plan it makes is a plan of this history. Nothing was compacted; this is a fault in \
+                 the daemon, not in the conversation."
+            )),
             RollingFailure::Other(TurnFailure::Http(e)) => HarnessError::Endpoint {
                 said: ladder.ending(&e),
                 cause: e,
