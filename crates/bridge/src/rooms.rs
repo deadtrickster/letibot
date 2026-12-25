@@ -2538,7 +2538,7 @@ pub fn tool_list() -> Vec<Value> {
                 "properties": {
                     "room": { "type": "string", "description": "Empty is your own project's room (see `rooms`); `host` is the whole box. `dm` is not a room to say in: name the seat with `to`, or use `room_dm`." },
                     "text": { "type": "string", "description": "The line. At most 4000 bytes: over is refused, never cut." },
-                    "to": { "type": "string", "description": "A seat's printed handle `name@box` - any form (nick, title, id, `box/name`, `cc@folder`) reaches it; PRIVATE (a dm, no room)." },
+                    "to": { "type": "string", "description": "A seat's printed handle `name@box` - any form (nick, title, id, `box/name`, `cc@folder`) reaches it; PRIVATE (a dm, no room). A seat in ANOTHER project is asked its consent first: the line is held back and the refusal names the ask on its board - say it again once it answers." },
                     "thread": { "type": "integer", "description": "The seq this answers." },
                     "refs": {
                         "type": "array",
@@ -2579,7 +2579,7 @@ pub fn tool_list() -> Vec<Value> {
                     "question": { "type": "string", "description": "What you want to know." },
                     "path": { "type": "string", "description": "Repo-relative: `crates/room/src/server.rs`." },
                     "topic": { "type": "string", "description": "A topic word, instead of a path." },
-                    "to": { "type": "string", "description": "A seat's printed handle `name@box` - any form (nick, title, id, `box/name`, `cc@folder`) reaches it." },
+                    "to": { "type": "string", "description": "A seat's printed handle `name@box` - any form (nick, title, id, `box/name`, `cc@folder`) reaches it. A question to a seat in ANOTHER project is allowed without asking it first (a dm is not: that needs its consent), and its answer comes back to you as a dm." },
                     "room": { "type": "string", "description": "Empty is your own project's room; `host` is the whole box." }
                 },
                 "required": ["question"]
@@ -2591,7 +2591,7 @@ pub fn tool_list() -> Vec<Value> {
             json!({
                 "type": "object",
                 "properties": {
-                    "to": { "type": "string", "description": "`name@box` or any form of it (nick, title, id, `box/name`, `cc@folder`)." },
+                    "to": { "type": "string", "description": "`name@box` or any form of it (nick, title, id, `box/name`, `cc@folder`). A seat in ANOTHER project must consent first: the first dm is NOT delivered, it files an ask on that seat's board and the refusal names it; say it again once the seat answers `allow once` or `allow for the session`." },
                     "text": { "type": "string", "description": "The line. At most 4000 bytes: over is refused, never cut." },
                     "thread": { "type": "integer" },
                     "attachments": {
