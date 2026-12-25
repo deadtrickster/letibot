@@ -12364,3 +12364,83 @@ fn projects_group_sessions_and_seats_by_the_registry() {
     assert_eq!(status, 500, "{body}");
     assert!(body.contains("registry_unreadable"), "{body}");
 }
+
+/// A package session placed on another box: its row keeps the clone this box cut, whose `.git`
+/// file names the repository, so the session is that repository's project and no auto-project.
+#[test]
+fn a_package_placed_on_another_box_is_its_origin_projects() {
+    let _env = lock_env();
+    let world = World::start("projects-placed", vec![Script::Text("ok".into())]);
+    expose(&world);
+    let room = Coordinator::start("projects-placed");
+    let reg = world.dir.path().join("projects.toml");
+    std::fs::write(
+        &reg,
+        format!(
+            "[project.demo]\nfolders = {{ lab2x1 = \"{}\" }}\n",
+            world.worktree()
+        ),
+    )
+    .unwrap();
+    let clone = world
+        .dir
+        .path()
+        .join("cache/gc/lab2x1/s-head-proj-far/wt/fix");
+    std::fs::create_dir_all(&clone).unwrap();
+    std::fs::write(
+        clone.join(".git"),
+        format!("gitdir: {}/.git/worktrees/fix\n", world.worktree()),
+    )
+    .unwrap();
+    // The daemon placed its tools on lab1x2: the record beside its socket says so.
+    let socket = world
+        .rundir
+        .join(format!("{}.sock", letibot_bridge::daemon::key(&clone)));
+    std::fs::write(&socket, "").unwrap();
+    letibot_sessionlog::placement::write(&socket, "host:lab1x2").unwrap();
+    let store = Store::open(&world.store_path).expect("the store");
+    store
+        .put_session(&SessionRecord {
+            id: "s-head-proj-far".into(),
+            title: Some("a package on lab1x2".into()),
+            model_id: "glm".into(),
+            dialect_sha: String::new(),
+            workspace_root: clone.display().to_string(),
+            owner: "operator".into(),
+            approvers: Vec::new(),
+            role: None,
+            parent_session_id: None,
+        })
+        .unwrap();
+    store.set_remote_control("s-head-proj-far", true).unwrap();
+    let addr = start_server_full(&world, None, None, Some(room.socket()));
+
+    let (status, body) = call(addr, "GET", "/v1/sessions", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let row = v["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "s-head-proj-far")
+        .expect("the placed package");
+    assert_eq!(row["host"], "lab1x2", "{body}");
+    assert_eq!(
+        row["project"], "demo",
+        "the clone's origin repository: {body}"
+    );
+
+    let (status, body) = call(addr, "GET", "/v1/projects", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    let rows = v["projects"].as_array().expect("projects");
+    let demo = rows.iter().find(|p| p["name"] == "demo").expect("demo");
+    assert_eq!(demo["sessions"], 2, "{body}");
+    assert!(
+        rows.iter().all(|p| p["name"] != "fix"),
+        "a clone is no auto-project: {body}"
+    );
+    let (status, body) = call(addr, "GET", "/v1/projects/demo", Some(TOKEN_A), None);
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("s-head-proj-far"), "{body}");
+}

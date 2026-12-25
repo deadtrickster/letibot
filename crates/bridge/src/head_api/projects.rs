@@ -253,13 +253,9 @@ impl Projector {
         }
     }
 
-    /// The project of a folder on a box: the registered folder holding it (the deepest one; a
-    /// home folder holds only itself), else an auto-project.
-    pub fn of_place(&self, box_: &str, workspace: &str) -> Hit {
-        let ws = workspace.trim_end_matches('/');
-        // A clone's own folder exists only on this box; elsewhere the path is not ours to read.
-        let origin = (box_ == self.here).then(|| clone_origin(ws)).flatten();
-        let ws = origin.as_deref().unwrap_or(ws);
+    /// The registered folder holding `ws` on `box_`, the deepest one; a home folder holds only
+    /// itself.
+    fn deepest(&self, box_: &str, ws: &str) -> Option<(&Def, &Folder)> {
         let mut best: Option<(&Def, &Folder)> = None;
         for d in &self.defs {
             for f in d.folders.iter().filter(|f| f.box_ == box_) {
@@ -274,7 +270,37 @@ impl Projector {
                 }
             }
         }
-        if let Some((d, f)) = best {
+        best
+    }
+
+    /// The project of a folder on a box: the registered folder holding it (the deepest one; a
+    /// home folder holds only itself), else an auto-project. A package clone is its origin
+    /// repository's project on this box, whichever box its tools run on: a session placed
+    /// elsewhere keeps this box's workspace path in its row.
+    pub fn of_place(&self, box_: &str, workspace: &str) -> Hit {
+        let ws = workspace.trim_end_matches('/');
+        // A clone's `.git` file names the repository it was cut from: that path is this box's,
+        // so the registry row to match it against is this box's too.
+        if let Some(origin) = clone_origin(ws) {
+            let here = self.here.as_str();
+            if let Some((d, f)) = self.deepest(here, &origin) {
+                return Hit {
+                    name: d.name.clone(),
+                    registered: true,
+                    box_: box_.to_string(),
+                    folder: Some(f.abs.clone()),
+                    key: Some(f.key.clone()),
+                };
+            }
+            let root = project_root(&origin);
+            return self.auto(
+                label_of(root, &self.home),
+                here,
+                Some(root.to_string()),
+                Some(letibot_room::project_key(root)),
+            );
+        }
+        if let Some((d, f)) = self.deepest(box_, ws) {
             return Hit {
                 name: d.name.clone(),
                 registered: true,
@@ -726,10 +752,47 @@ folders = { lab2x1 = "~/Projects/letibot" }
         }
         let auto = projector("").of_place("lab2x1", &clone.display().to_string());
         assert_eq!((auto.name.as_str(), auto.registered), ("demo", false));
-        // On another box the path is not read.
+        // Placed on another box, the clone is still the repository it names, cut on this box.
         let far = p.of_place("lab9", &clone.display().to_string());
-        assert_eq!(far.name, "fix");
+        assert_eq!((far.name.as_str(), far.registered), ("demo", true));
+        // A folder that is no clone carries no origin, so its own label is all there is to say.
+        let plain = dir.join("cache/gc/box/s-3/wt/plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        let plain_hit = p.of_place("lab1x2", &plain.display().to_string());
+        assert_eq!(
+            (plain_hit.name.as_str(), plain_hit.registered),
+            ("plain", false)
+        );
         assert_eq!(clone_origin(&repo.display().to_string()), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A package session placed on another box keeps this box's workspace path in its row, so the
+    /// clone's `.git` file still names the repository whose project it belongs to.
+    #[test]
+    fn a_package_placed_on_another_box_belongs_to_its_origin_projects_project() {
+        let dir = std::env::temp_dir().join(format!("projects-placed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = dir.join("Projects/demo");
+        let clone = dir.join("cache/gc/lab2x1/s-2/wt/fix");
+        for d in [&repo, &clone] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(
+            clone.join(".git"),
+            format!("gitdir: {}/.git/worktrees/fix\n", repo.display()),
+        )
+        .unwrap();
+        let p = projector(&format!(
+            "[project.demo]\nfolders = {{ lab2x1 = \"{}\" }}\n",
+            repo.display()
+        ));
+        let hit = p.of_place("lab1x2", &clone.display().to_string());
+        assert_eq!((hit.name.as_str(), hit.registered), ("demo", true));
+        // With no registry row it is the repository's own project, not the clone folder's.
+        let auto = projector("").of_place("lab1x2", &clone.display().to_string());
+        assert_eq!((auto.name.as_str(), auto.registered), ("demo", false));
+        assert_eq!(auto.box_, "lab2x1", "the origin repository is this box's");
         let _ = std::fs::remove_dir_all(dir);
     }
 
