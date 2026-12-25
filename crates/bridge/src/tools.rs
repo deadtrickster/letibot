@@ -552,7 +552,7 @@ impl Bridge {
         // for it. And where this session runs comes with it: a package has no head, so
         // `[seat] default` places it - a VM unless the file says otherwise - with this machine
         // as the fallback and one warning saying why.
-        let (placement, fell_back) = place_start(Path::new(&worktree), host, vm)?;
+        let (placement, fell_back) = place_start(Path::new(&worktree), model.as_deref(), host, vm)?;
         let d = daemon::ensure_with(
             Path::new(&worktree),
             model.as_deref(),
@@ -2338,6 +2338,13 @@ fn first_line(text: &str) -> String {
 fn check_start(mode: &str, model: Option<&str>) -> Result<Option<String>, String> {
     letibot_tools::mode::Mode::parse(mode)
         .map_err(|why| format!("nothing was started and no brief was sent: {why}"))?;
+    // Claude Code is an engine, not a door: the word goes to the session's `/models` as it is,
+    // because the provider resolver reads `claude` as the metered API.
+    if let Some(choice) =
+        model.and_then(|m| letibot_harnessd::claude_engine::Choice::parse(m.trim()))
+    {
+        return Ok(Some(choice.name()));
+    }
     if let Some(model) = model
         && let Some(said) = Bridge::account_refusal(model)
     {
@@ -2356,16 +2363,20 @@ fn check_start(mode: &str, model: Option<&str>) -> Result<Option<String>, String
 /// elsewhere: refused here, before anything is spawned, in the daemon module's own sentence.
 fn place_start(
     worktree: &Path,
+    model: Option<&str>,
     host: Option<&str>,
     vm: Option<bool>,
 ) -> Result<(Placement, Option<(String, String)>), String> {
-    let (placement, fell_back) = seat_placement(
-        &worktree.display().to_string(),
-        host,
-        vm,
-        &Hosts::load(),
-        &letibot_harnessd::seat_default::Doctor,
-    )?;
+    let (placement, fell_back) = match claude_placement(model, host, vm)? {
+        Some(here) => (here, None),
+        None => seat_placement(
+            &worktree.display().to_string(),
+            host,
+            vm,
+            &Hosts::load(),
+            &letibot_harnessd::seat_default::Doctor,
+        )?,
+    };
     if let Ok(d) = daemon::resolve(worktree)
         && daemon::is_up(&d.socket)
         && d.placement.as_ref() != Some(&placement)
@@ -2373,6 +2384,33 @@ fn place_start(
         return Err(daemon::placed_elsewhere(&d, &placement));
     }
     Ok((placement, fell_back))
+}
+
+/// A Claude Code start's placement: this box, since Claude Code runs its own tools where its
+/// daemon runs. A VM or another host is refused rather than silently ignored, and the seat
+/// default (a VM for a package) is not consulted. `None` for any other model.
+fn claude_placement(
+    model: Option<&str>,
+    host: Option<&str>,
+    vm: Option<bool>,
+) -> Result<Option<Placement>, String> {
+    let Some(choice) = model.and_then(|m| letibot_harnessd::claude_engine::Choice::parse(m.trim()))
+    else {
+        return Ok(None);
+    };
+    let elsewhere = host.map(str::trim).filter(|h| !h.is_empty());
+    if vm == Some(true) || elsewhere.is_some() {
+        return Err(format!(
+            "nothing was started: `{}` runs Claude Code, which runs its own tools on this box, so \
+             it cannot be placed {}. Leave `host` and `vm` out.",
+            choice.name(),
+            match elsewhere {
+                Some(h) => format!("on `{h}`"),
+                None => "in a VM".to_string(),
+            }
+        ));
+    }
+    Ok(Some(Placement::Host))
 }
 
 /// The `leticode.toml` sections this build skipped, then the levels that kept a last good copy:
@@ -2487,7 +2525,7 @@ pub(crate) fn start_from_chat(
 ) -> Result<String, String> {
     crate::exe_stamp::refuse_if_replaced()?;
     let model = check_start(mode, model)?;
-    let (placement, fell_back) = place_start(Path::new(worktree), host, vm)?;
+    let (placement, fell_back) = place_start(Path::new(worktree), model.as_deref(), host, vm)?;
     let d = daemon::ensure_as(
         Path::new(worktree),
         model.as_deref(),
@@ -2692,7 +2730,7 @@ pub fn list() -> Value {
                 "properties": {
                     "worktree": { "type": "string", "description": "Absolute path to the checkout the work happens in." },
                     "brief": { "type": "string", "description": "The task, in full: what to build, the hard rules, and what to report." },
-                    "model": { "type": "string", "description": "What answers this session's turns: a provider name (`deepseek`, `glm`, `grok`), `provider/model`, or a local model alias. Omitted: the daemon's choice." },
+                    "model": { "type": "string", "description": "What answers this session's turns: a provider name (`deepseek`, `glm`, `grok`), `provider/model`, a local model alias, or `claude[/model]` for Claude Code (`claude -p`, auto mode, tools on this box, never a VM). Omitted: the daemon's choice." },
                     "mode": { "type": "string", "description": "The approval point. Default `writes-allowed`." },
                     "host": { "type": "string", "description": "A machine from `hosts.toml` (or the `hosts` tool), where this session's tools run. Omitted: on this box." },
                     "package": { "type": "string", "description": "A name: make this a package, a worktree of that repository on its own branch, cut from the repository's queue target (default), the HEAD of `worktree` (`base: head`), or `base`'s ref. Omitted: run in `worktree` as it is." },
@@ -2859,7 +2897,7 @@ pub fn list() -> Value {
                 "type": "object",
                 "properties": {
                     "session": { "type": "string", "description": "The session id, or its name (the `/rename` title or its slug) in this folder." },
-                    "model": { "type": "string", "description": "What should answer from now on: a provider name (`deepseek`, `glm`, `grok`), `provider/model`, or `local` for this box's own server. A name this box cannot serve is refused by name and nothing changes." },
+                    "model": { "type": "string", "description": "What should answer from now on: a provider name (`deepseek`, `glm`, `grok`), `provider/model`, `local` for this box's own server, or `claude[/model]` for Claude Code. A name this box cannot serve is refused by name and nothing changes." },
                     "when": { "type": "string", "enum": ["turn-end", "next-round", "now", "on-compaction"], "description": "The MOMENT the switch stands - the same four words a head's `/models <name> <when>` takes, through the same door. Default `turn-end`: the turn in flight finishes on the model it started on. `next-round` takes it at that turn's next round, `now` cancels the call in flight and asks again on the new model, `on-compaction` waits for the next fold. Asked while no turn runs, every word means the next request. The reply says which moment the session took." }
                 },
                 "required": ["session", "model"]
@@ -3681,6 +3719,37 @@ pub fn firecode_collect_with(bin: &Path, session: &str) -> Result<Value, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// leticode_start, head-api's start and a scheduled prompt all pass `check_start` and
+    /// `place_start`: a Claude Code word stays the engine's and runs on this box.
+    #[test]
+    fn a_claude_start_keeps_its_word_and_runs_here() {
+        assert_eq!(
+            check_start("allow-all", Some("claude/opus")),
+            Ok(Some("claude/opus".to_string()))
+        );
+        assert_eq!(
+            check_start("writes-allowed", Some(" claude ")),
+            Ok(Some("claude".to_string()))
+        );
+        assert_eq!(
+            claude_placement(Some("claude"), None, None),
+            Ok(Some(Placement::Host)),
+            "the seat default's VM is not asked"
+        );
+        assert_eq!(
+            claude_placement(Some("claude"), None, Some(false)),
+            Ok(Some(Placement::Host))
+        );
+        let vm = claude_placement(Some("claude/opus"), None, Some(true)).unwrap_err();
+        assert!(vm.contains("in a VM"), "{vm}");
+        let there = claude_placement(Some("claude"), Some("lab1x2"), None).unwrap_err();
+        assert!(there.contains("on `lab1x2`"), "{there}");
+        assert_eq!(
+            claude_placement(Some("deepseek"), None, Some(true)),
+            Ok(None)
+        );
+    }
 
     /// The session a bridge speaks for is the local half of its own seat, and nothing else: a seat
     /// that is not a bridge's names no session that asked.

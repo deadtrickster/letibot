@@ -90,7 +90,7 @@ one head connection per session it started or attached to, so asks reach it.
 
 | tool | input |
 |---|---|
-| `leticode_start` | `{worktree, brief, model, mode, host, vm}` - starts the folder's daemon if needed, opens a session, sends the brief, stays attached |
+| `leticode_start` | `{worktree, brief, model, mode, host, vm}` - starts the folder's daemon if needed, opens a session, sends the brief, stays attached. `model: claude[/model]` runs it on Claude Code, on this box (`host`/`vm: true` refused) |
 | `leticode_attach` | `{worktree, session, watch_only}` - joins a running daemon, or starts it to reopen a stored id; `session` is an id or `gatekeeper` |
 | `leticode_send` | `{session, text, queue}` - a line from this seat, stored under the seat's handle (`cc@rano`), never as the operator's words. Omitted `queue` steers it into the turn that is running; `queue: true` waits for that turn to end and gets a turn of its own. The answer's `lane` says which |
 | `leticode_todo` | `{session, rows: [{content, status}]}` - rows on a driven session's board under the seat's handle (`Peer cc@rano`), upserted in the order given; the model gets a notice naming the seat at its next turn. Refused on a watch, by the bridge and by the daemon |

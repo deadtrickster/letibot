@@ -158,6 +158,9 @@ fn write_record(d: &Daemon, pid: u32, model: Option<&str>) -> std::io::Result<Pa
     // What answers the turns, in one spelling: a bare door name is the door and the model it
     // sends, so a record that said `deepseek` never says which model that was.
     let answers = match model {
+        Some(m) if letibot_harnessd::claude_engine::Choice::parse(m.trim()).is_some() => {
+            m.trim().to_string()
+        }
         Some(m) => match letibot_harnessd::slash::model_named(m, None) {
             letibot_harnessd::slash::Named::Door { name, model, .. } => format!("{name}/{model}"),
             letibot_harnessd::slash::Named::Unknown { .. } => m.to_string(),
@@ -390,7 +393,11 @@ fn daemon_args_for(
         args.push("--where".into());
         args.push("firecode".into());
     }
-    if let Some(m) = model.filter(|m| !m.trim().is_empty()) {
+    // Claude Code is an engine the session's `/models` moves to, never the metered `--provider`
+    // the resolver reads `claude` as: the daemon's own default stands until then.
+    let claude =
+        model.is_some_and(|m| letibot_harnessd::claude_engine::Choice::parse(m.trim()).is_some());
+    if let Some(m) = model.filter(|m| !m.trim().is_empty() && !claude) {
         // The tree's one rule for what a name means. A bare door is `--provider NAME` and the
         // daemon resolves its default model, so the two cannot disagree about `deepseek`;
         // `deepseek/MODEL` names both; anything else is the local binding `--model` means.
@@ -1675,6 +1682,20 @@ mod tests {
             assert!(
                 args.iter().any(|a| a == "--no-queue"),
                 "a daemon started without --no-queue claims the repository's lease: {args:?}"
+            );
+        }
+    }
+
+    /// `claude` is the engine a session's `/models` moves to, never the metered `--provider` the
+    /// resolver reads it as: a package daemon started for it carries no provider at all.
+    #[test]
+    fn a_claude_start_names_no_provider_to_the_daemon() {
+        let d = a_daemon();
+        for model in ["claude", "claude/opus"] {
+            let args = daemon_args(&d, Some(model), "allow-all", &Placement::Host, None);
+            assert!(
+                !args.iter().any(|a| a == "--provider" || a == "--model"),
+                "{model}: {args:?}"
             );
         }
     }
