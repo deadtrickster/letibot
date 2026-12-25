@@ -1067,6 +1067,9 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // moved to, not the one the resident was measured on. Said because the fold is asking again
     // with a smaller plan: a fold quiet about a refusal reads as one that hung.
     ("fold_refused_smaller", Class::Routine, Action::Nothing),
+    // The door answering a rolling fold's PASS refused it for length: that pass is planned again
+    // under the door's own count, the passes before it kept. Routine for the same reason as above.
+    ("fold_pass_refused", Class::Routine, Action::Nothing),
     // A door whose whole window cannot hold a fold: nothing was compacted, and another attempt is
     // not the way out - a wider model is.
     (
@@ -2314,12 +2317,14 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_149_routine_18_refused_and_139_failures() {
+    fn the_table_is_150_routine_18_refused_and_139_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 306, "the table's size");
-        // 149: housekeeping, a command's own answer, and a hiccup already being handled. The newest
-        // are `length_cut_continued` (a reply the door cut at its cap, and the turn is asking for the
+        assert_eq!(TABLE.len(), 307, "the table's size");
+        // 150: housekeeping, a command's own answer, and a hiccup already being handled. The newest
+        // is `fold_pass_refused` (the door answering a rolling fold's pass refused it for length, and
+        // that pass is planned again under the door's own count, the passes before it kept); before
+        // it `length_cut_continued` (a reply the door cut at its cap, and the turn is asking for the
         // rest of it) and `fallback_home` (the account a `[fallback]` move left answered again, so the
         // move ended); before them `provider_door_moved` (the door this session is on moved in `providers.toml` and the
         // client was built from the file, so the next request goes to the new address); before it
@@ -2350,9 +2355,9 @@ mod the_register_census {
         // a longer deadline),
         // `reseat_prompts_kept` (R442: the prompt came back), `endpoint_wait`, `mode_restored` and
         // `breaker_reopened`.
-        assert_eq!(count(Class::Routine), 149, "the limits are routine");
+        assert_eq!(count(Class::Routine), 150, "the limits are routine");
         assert_eq!(count(Class::Refused), 18, "the eighteen in READER_INPUT");
-        // 139, and 149 + 18 + 139 is the 306 above: every row sits in exactly one register.
+        // 139, and 150 + 18 + 139 is the 307 above: every row sits in exactly one register.
         // The newest failure is `model_call_markup` - a model wrote its tool call as DSML text that
         // this daemon could not read, so the call did not run; before it `provider_gone_from_file` - the `[provider.<name>]` entry this
         // session is on left the file, so it answers on an endpoint nothing describes anymore;

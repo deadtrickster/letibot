@@ -40,7 +40,7 @@ is the moment the history is replaced. **The reduction is what costs, and it cos
 The tree branches on the backend for that reason, and the currency differs: a local llama.cpp miss costs
 time (200-375 tok/s), a cloud miss costs money, and a cloud provider takes messages rather than tokens so
 no prefix machinery applies to it at all. A local server keeps the expensive half a true prefix of what
-it holds (`summarise_rolling`); a cloud provider folds and continues with no overlap (`plan_fold`).
+it holds (`fold_rolling`); a cloud provider folds and continues with no overlap (`plan_fold`).
 `plan_overrun` chooses, `Harness::compact_inner` carries it out.
 
 ## 3. The conflation at the heart of it
@@ -279,7 +279,7 @@ Landed (`crates/turn/src/evict.rs` for the units, `crates/tools/src/recall.rs` f
   (§6); the verbatim tail keeps the old exchanges most relevant to the plan by embedding score
   (`compaction_relevance`). Neither evicts anything: both decide what the summary is, not what it is shown.
 - **Eviction before summary.** Every summary turn (`summarise_first_half`, every pass of
-  `summarise_rolling`) is handed `evict::reduce(slice, plan_rows, store)`, not the raw span. A body goes
+  `fold_rolling`) is handed `evict::reduce(slice, plan_rows, store)`, not the raw span. A body goes
   as a stub in three classes, in this order: a read or command run again later in the span
   (superseded), a `task_result` whose subagent has answered (the stub names the child's session),
   and any other finished call's output over `BODY_FLOOR`. The call, its arguments and its outcome stay.

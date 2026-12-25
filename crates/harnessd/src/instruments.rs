@@ -654,8 +654,10 @@ pub fn delivered(session: &str, d: &crate::delivery::Delivered<'_>) {
         .emit();
 }
 
-/// A compaction - automatic (`pre-wall` / `refused-door`) or the operator's. `before` and
-/// `after` in the unit the operator reads; the ledger pair beside them.
+/// A compaction - automatic (`pre-wall` / `refused-door` / `cold-wake`) or the operator's. `before` and
+/// `after` in the unit the operator reads; the ledger pair beside them. `why` labels a fold that did
+/// not land by what stopped it (`crate::harness::wall::compaction_failed_because`), so a week of
+/// failures can be counted by cause and not re-derived from the code.
 #[allow(clippy::too_many_arguments)]
 pub fn compaction(
     session: &str,
@@ -665,12 +667,13 @@ pub fn compaction(
     (before, after): (u64, u64),
     ledger: (u64, u64),
     unit: &str,
+    why: Option<&'static str>,
 ) {
     if !letibot_metrics::enabled() {
         return;
     }
     let turn = now_of(session).and_then(|(t, _)| t).unwrap_or_default();
-    Event::new(kind::COMPACTION)
+    let event = Event::new(kind::COMPACTION)
         .session(session)
         .turn(&turn, None)
         .dur(started.elapsed().as_millis() as u64)
@@ -680,8 +683,12 @@ pub fn compaction(
         .n2(after)
         .attr("before_ledger", ledger.0)
         .attr("after_ledger", ledger.1)
-        .attr("unit", unit)
-        .emit();
+        .attr("unit", unit);
+    let event = match why {
+        Some(why) => event.attr("why", why),
+        None => event,
+    };
+    event.emit();
 }
 
 /// [`compaction`] for the operator's `/compact` (`Sessions::compact`), measured off the harness.
@@ -696,6 +703,7 @@ pub fn operator_compaction(h: &crate::harness::Harness, before: u64, started: In
         (h.wall_count(before), h.wall_count(after)),
         (before, after),
         &h.token_unit(),
+        None,
     );
 }
 

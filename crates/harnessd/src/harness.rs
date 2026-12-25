@@ -47,8 +47,8 @@ use letibot_transcript::{SystemOrigin, ToolCall, TranscriptItem, UserPart};
 use letibot_turn::{
     CompactionOutcome, Endpoint, EventSink, Harvest, OverrunPlan, PrefixWitness, Session,
     SteeringMessage, SteeringSource, TailPlan, TailSplit, TurnEngine, TurnEvent, TurnFailure,
-    TurnMetrics, TurnOk, local_no_tail_because, plan_cut, plan_fold, plan_fold_split, plan_tail,
-    summarise_first_half, summarise_rolling, tail_because, tail_budget, tail_split_of,
+    TurnMetrics, TurnOk, fold_rolling, local_no_tail_because, plan_cut, plan_fold, plan_fold_split,
+    plan_tail, summarise_first_half, tail_because, tail_budget, tail_split_of,
 };
 use sha2::{Digest, Sha256};
 
@@ -3137,9 +3137,19 @@ impl Harness {
 
     /// An automatic compaction: `(before, ledger before)`; the after is read here. `door` is which
     /// door asked, since a fold the operator did not ask for is read differently by whoever is
-    /// watching the bill: `pre-wall`, `refused-door` or `cold-wake` (R742).
-    fn meter_compaction(&self, door: &str, ok: bool, started: Instant, before: (u64, u64)) {
-        let after = self.session.ledger.len() as u64;
+    /// watching the bill: `pre-wall`, `refused-door` or `cold-wake` (R742). Both ledger counts are
+    /// the SENT prompt (`Harness::sent_len`), as `before.0` is: the raw ledger leaves out the late
+    /// block, so a fold that failed and changed nothing read as a small one. `why` labels a fold that
+    /// did not land by what stopped it, so a run of failures is counted by cause.
+    fn meter_compaction(
+        &self,
+        door: &str,
+        ok: bool,
+        started: Instant,
+        before: (u64, u64),
+        why: Option<&'static str>,
+    ) {
+        let after = self.sent_len();
         let outcome = if ok { "ok" } else { "failed" };
         let shown = (before.0, self.wall_count(after));
         let unit = self.token_unit();
@@ -3152,6 +3162,7 @@ impl Harness {
             shown,
             (before.1, after),
             &unit,
+            why,
         );
     }
 

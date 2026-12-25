@@ -336,6 +336,10 @@ impl Harness {
         let started = Instant::now();
         let out = self.compact_with(crate::wall::Fold::Ordinary);
         let ok = out.is_ok();
+        let stopped = out
+            .as_ref()
+            .err()
+            .map(crate::harness::wall::compaction_failed_because);
         match out {
             Ok(report) => self.report_the_fold(report, now.tokens, w, h, unit),
             Err(e) => {
@@ -350,7 +354,13 @@ impl Harness {
                 );
             }
         }
-        self.meter_compaction("cold-wake", ok, started, (now.tokens, ledger_before));
+        self.meter_compaction(
+            "cold-wake",
+            ok,
+            started,
+            (now.tokens, ledger_before),
+            stopped,
+        );
         ok
     }
 
