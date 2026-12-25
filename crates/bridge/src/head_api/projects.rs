@@ -153,6 +153,15 @@ fn project_root(workspace: &str) -> &str {
     }
 }
 
+/// The repository a package clone was cut from: a git worktree's `.git` file names
+/// `<repo>/.git/worktrees/<name>`. Read as text, so a copy whose worktree is gone still maps.
+pub fn clone_origin(folder: &str) -> Option<String> {
+    let text = std::fs::read_to_string(Path::new(folder).join(".git")).ok()?;
+    let gitdir = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+    let (repo, _) = gitdir.split_once("/.git/worktrees/")?;
+    (!repo.is_empty() && repo != folder).then(|| repo.to_string())
+}
+
 fn label_of(folder: &str, home: &str) -> String {
     if !home.is_empty() && folder == home.trim_end_matches('/') {
         return "~".into();
@@ -248,6 +257,9 @@ impl Projector {
     /// home folder holds only itself), else an auto-project.
     pub fn of_place(&self, box_: &str, workspace: &str) -> Hit {
         let ws = workspace.trim_end_matches('/');
+        // A clone's own folder exists only on this box; elsewhere the path is not ours to read.
+        let origin = (box_ == self.here).then(|| clone_origin(ws)).flatten();
+        let ws = origin.as_deref().unwrap_or(ws);
         let mut best: Option<(&Def, &Folder)> = None;
         for d in &self.defs {
             for f in d.folders.iter().filter(|f| f.box_ == box_) {
@@ -688,6 +700,37 @@ folders = { lab2x1 = "~/Projects/letibot" }
                 .name,
             "rano"
         );
+    }
+
+    #[test]
+    fn a_package_clone_belongs_to_the_project_it_was_cut_from() {
+        let dir = std::env::temp_dir().join(format!("projects-clone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = dir.join("Projects/demo");
+        let clone = dir.join("cache/gc/box/s-1/wt/fix");
+        let gone = dir.join("cache/firecode/s-2");
+        for d in [&repo, &clone, &gone] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let gitdir = |name: &str| format!("gitdir: {}/.git/worktrees/{name}\n", repo.display());
+        std::fs::write(clone.join(".git"), gitdir("fix")).unwrap();
+        // A copy whose worktree was pruned still names its repository.
+        std::fs::write(gone.join(".git"), gitdir("pruned")).unwrap();
+        let p = projector(&format!(
+            "[project.demo]\nfolders = {{ lab2x1 = \"{}\" }}\n",
+            repo.display()
+        ));
+        for folder in [&clone, &gone] {
+            let hit = p.of_place("lab2x1", &folder.display().to_string());
+            assert_eq!((hit.name.as_str(), hit.registered), ("demo", true));
+        }
+        let auto = projector("").of_place("lab2x1", &clone.display().to_string());
+        assert_eq!((auto.name.as_str(), auto.registered), ("demo", false));
+        // On another box the path is not read.
+        let far = p.of_place("lab9", &clone.display().to_string());
+        assert_eq!(far.name, "fix");
+        assert_eq!(clone_origin(&repo.display().to_string()), None);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
