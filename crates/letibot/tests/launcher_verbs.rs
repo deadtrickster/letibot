@@ -142,7 +142,7 @@ fn every_verb_the_multicall_names_is_routed_and_never_a_prompt() {
     // The words whose arm is a straight pass-through reach the multicall with their own word;
     // the rest are the launcher's own checks, which refuse a missing argument by name.
     for word in [
-        "hold", "holds", "gc", "release", "stats", "boundary", "fb", "where",
+        "hold", "holds", "gc", "release", "stats", "boundary", "fb", "where", "schedule",
     ] {
         let out = f.run(&[word, "s-1"]);
         assert!(
