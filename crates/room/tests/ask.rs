@@ -10,8 +10,8 @@ use std::time::Duration;
 use letibot_room::client::Client;
 use letibot_room::server::Server;
 use letibot_room::{
-    AskState, AskView, Event, Group, HOST_ROOM, Member, OPERATOR, Refused, Request, Response, Room,
-    Seat, Speaker, room_name,
+    AskState, AskView, DM_ROOM, Event, Group, HOST_ROOM, Member, OPERATOR, Refused, Request,
+    Response, Room, SayKind, Seat, Speaker, room_name,
 };
 
 mod support;
@@ -95,6 +95,35 @@ impl Seated {
 
     fn withdraw(&self, id: &str, ask: u64) -> Response {
         self.call(Request::Withdraw { id: id.into(), ask })
+    }
+
+    /// A `say` of one kind that names a room: the frame a bridge's `room_dm` sends for a dm that
+    /// carries a kind.
+    fn kinded(&self, id: &str, room: &str, kind: SayKind, to: &str, text: &str) -> Response {
+        self.call(Request::Say {
+            id: id.into(),
+            room: room.into(),
+            text: text.into(),
+            to: Some(to.into()),
+            thread: None,
+            refs: Vec::new(),
+            attachments: Vec::new(),
+            kind,
+        })
+    }
+
+    /// Every line of `room` this seat may read.
+    fn read(&self, room: &str) -> Vec<letibot_room::Message> {
+        match self.call(Request::Read {
+            room: room.into(),
+            since: 0,
+            last: None,
+            thread: None,
+            before: None,
+        }) {
+            Response::History(h) => h.rows,
+            other => panic!("expected the history of `{room}`: {other:?}"),
+        }
     }
 
     fn asks(&self) -> (Vec<AskView>, Vec<AskView>) {
@@ -684,6 +713,79 @@ fn an_ask_into_a_room_the_target_cannot_see_is_refused() {
         question: "which port?".into(),
     }));
     assert_eq!(ask.room, HOST_ROOM);
+}
+
+/// A dm that asks is held in the dm, between the asker and the target, whatever project each is
+/// in: a `cc@` seat with a project room can ask a seat outside it. A `say` that names a room the
+/// target cannot see is still refused.
+#[test]
+fn a_dm_that_asks_is_held_in_the_dm_and_not_in_the_askers_room() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let mine = letibot_room::project_room(A);
+    let bridge = seat(&server, "cc@letibot", A, Seat::External);
+    let them = seat(&server, "cc@dead", "", Seat::External);
+
+    // No room named is the asker's own, and the target is not in it.
+    match refused(bridge.kinded("q1", "", SayKind::Ask, "dead@lab2x1", "which port?")) {
+        Refused::AskCannotSee { session, room } => {
+            assert_eq!(session, "cc@dead");
+            assert_eq!(room, mine);
+        }
+        other => panic!("{other:?}"),
+    }
+    // The room named outright is refused the same way.
+    match refused(bridge.kinded("q2", &mine, SayKind::Ask, "dead@lab2x1", "which port?")) {
+        Refused::AskCannotSee { session, room } => {
+            assert_eq!(
+                (session.as_str(), room.as_str()),
+                ("cc@dead", mine.as_str())
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // The dm is the one place neither project decides, so the question is held there.
+    let ask = asked(bridge.kinded("q3", DM_ROOM, SayKind::Ask, "dead@lab2x1", "which port?"));
+    assert_eq!(ask.room, DM_ROOM, "{ask:?}");
+    assert!(ask.open(), "{ask:?}");
+    assert_eq!(ask.target, "cc@dead");
+
+    // It lands in the dm: the target is pushed it there and reads it there.
+    let question = them.next();
+    assert_eq!(question.seq, ask.seq, "{question:?}");
+    assert_eq!(question.room, DM_ROOM);
+    assert_eq!(question.to.as_deref(), Some("dead@lab2x1"));
+    assert!(question.refs.iter().any(|r| r.kind == "ask"));
+    let theirs = them.read(DM_ROOM);
+    assert_eq!(
+        theirs.iter().map(|m| m.seq).collect::<Vec<_>>(),
+        vec![ask.seq],
+        "{theirs:?}"
+    );
+
+    // And it is one the addressee owes.
+    let (_, of_me) = them.asks();
+    assert_eq!(of_me.len(), 1, "{of_me:?}");
+    assert_eq!((of_me[0].seq, of_me[0].room.as_str()), (ask.seq, DM_ROOM));
+
+    // Nothing was written to the asker's room.
+    assert!(
+        bridge.read(&mine).is_empty(),
+        "the question stayed out of the asker's room"
+    );
+
+    // The answer is a reply in the same dm, and the asker is told there.
+    asked(them.reply("r1", ask.seq, "5433"));
+    let answer = bridge.next_seq(ask.seq + 1);
+    assert_eq!(answer.room, DM_ROOM);
+    assert_eq!(answer.thread, Some(ask.seq));
+    assert_eq!(answer.to.as_deref(), Some("letibot@lab2x1"));
+    let (by_me, _) = bridge.asks();
+    assert!(
+        matches!(&by_me[0].state, AskState::Answered { text, .. } if text == "5433"),
+        "{by_me:?}"
+    );
 }
 
 /// The asker may take its question back, and so may the operator's seat; nobody else may. The
