@@ -73,6 +73,10 @@ fn config(f: &Fixture) -> Config {
     cfg.endpoint_waits = Vec::new();
     cfg.vocab_gguf = support::vocab::gguf();
     cfg.box_dirs.config = f.user.clone();
+    // The fixture's own providers file: the box's may name a door a dead endpoint turn goes to.
+    let providers = f.user.join("providers.toml");
+    std::fs::write(&providers, "").expect("the fixture's providers.toml");
+    cfg.providers_file = Some(providers);
     cfg
 }
 
