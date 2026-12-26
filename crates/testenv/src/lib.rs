@@ -163,3 +163,75 @@ pub fn isolate_data() -> &'static Path {
         dir
     })
 }
+
+/// A test's own directory under the temp dir, removed when the guard drops - on a panic too, since
+/// unwinding runs it. Read-only entries a fixture left (a Go module cache, a `chmod 0444` probe) are
+/// made writable first, or `remove_dir_all` stops at them and the tree stays.
+pub struct TempDir(PathBuf);
+
+impl TempDir {
+    /// `<temp>/<prefix>-<pid>-<n>`, made empty. The counter keeps two guards of one process apart,
+    /// and a pid reused by a later run finds its old name cleared.
+    pub fn new(prefix: &str) -> TempDir {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        TempDir::at(std::env::temp_dir().join(format!("{prefix}-{}-{n}", std::process::id())))
+    }
+
+    /// A guard over `path`, which is cleared and made: for a fixture whose name is already decided.
+    pub fn at(path: impl Into<PathBuf>) -> TempDir {
+        let path = path.into();
+        remove_tree(&path);
+        std::fs::create_dir_all(&path)
+            .unwrap_or_else(|e| panic!("the test directory {}: {e}", path.display()));
+        TempDir(path)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for TempDir {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for TempDir {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        remove_tree(&self.0);
+    }
+}
+
+/// `remove_dir_all`, after giving the owner write permission on every directory it walks, which is
+/// what removing a read-only entry needs. Errors are dropped: a cleanup must not fail a test.
+pub fn remove_tree(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    if std::fs::remove_dir_all(path).is_ok() || !path.exists() {
+        return;
+    }
+    fn writable(dir: &Path) {
+        let Ok(meta) = std::fs::symlink_metadata(dir) else {
+            return;
+        };
+        if !meta.is_dir() {
+            return;
+        }
+        let mut perms = meta.permissions();
+        perms.set_mode(perms.mode() | 0o700);
+        let _ = std::fs::set_permissions(dir, perms);
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            writable(&entry.path());
+        }
+    }
+    writable(path);
+    let _ = std::fs::remove_dir_all(path);
+}
