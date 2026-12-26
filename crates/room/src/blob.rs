@@ -29,6 +29,14 @@ pub const MIMES: [&str; 5] = [
     "image/webp",
     "text/plain",
 ];
+/// The bytes the whole store may hold on disk, blobs and staged uploads together. An upload or a
+/// peer's blob past it is refused, after the oldest unreferenced blobs are dropped to make room.
+pub const STORE_MAX: u64 = 2 * 1024 * 1024 * 1024;
+/// A staged upload this old is dropped when the store needs room, before the hourly collection.
+const STAGED_STALE_MS: u64 = 10 * 60 * 1000;
+/// An unreferenced blob younger than this is kept even when the store needs room: it is most likely
+/// an upload whose message is on its way.
+const FRESH_MS: u64 = 60 * 1000;
 /// How many bytes of partial peer-sent blobs one store holds before dropping them: four
 /// messages' worth of the largest message, so a peer cannot make this box hold more.
 const PEER_PENDING_MAX: u64 = 64 * 1024 * 1024;
@@ -52,6 +60,8 @@ pub struct Blobs {
     pending: BTreeMap<String, Pending>,
     /// The bytes those chunks hold now, against [`PEER_PENDING_MAX`].
     pending_bytes: u64,
+    /// The store's total on disk, [`STORE_MAX`] or what a test set.
+    max_bytes: u64,
 }
 
 /// One blob a peer is sending, as its chunks arrive in any order.
@@ -70,7 +80,78 @@ impl Blobs {
             dir: dir.to_path_buf(),
             pending: BTreeMap::new(),
             pending_bytes: 0,
+            max_bytes: STORE_MAX,
         }
+    }
+
+    /// The same store with another total budget.
+    pub fn with_max(mut self, max_bytes: u64) -> Blobs {
+        self.max_bytes = max_bytes;
+        self
+    }
+
+    /// The bytes every file in the store holds now.
+    pub fn used(&self) -> u64 {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+            return 0;
+        };
+        entries
+            .flatten()
+            .filter_map(|e| e.metadata().ok())
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+            .sum()
+    }
+
+    /// Refuse `more` bytes the budget has no room for.
+    fn room_for(&self, more: u64) -> Result<(), Refused> {
+        if self.used().saturating_add(more) > self.max_bytes {
+            return Err(Refused::BlobStoreFull {
+                max: self.max_bytes,
+            });
+        }
+        Ok(())
+    }
+
+    /// Drop stale staged uploads, then unreferenced blobs oldest first, until `need` more bytes fit.
+    /// A blob `kept` names and one younger than a minute stay. Answers how many files went.
+    pub fn make_room(&mut self, kept: &BTreeSet<String>, need: u64, now: u64) -> usize {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+            return 0;
+        };
+        let mut dropped = 0;
+        let mut blobs: Vec<(u64, String)> = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if let Some(upload) = name.strip_prefix(".upload-") {
+                if let Some(rest) = upload.strip_suffix(".json") {
+                    let staged = self.staged(rest);
+                    if now.saturating_sub(staged.created_ms) > STAGED_STALE_MS {
+                        staged.remove(&self.dir);
+                        dropped += 1;
+                    }
+                }
+                continue;
+            }
+            if let Some(id) = name.strip_suffix(".json")
+                && !kept.contains(id)
+            {
+                let created = self.meta_created(id);
+                if now.saturating_sub(created) >= FRESH_MS {
+                    blobs.push((created, id.to_string()));
+                }
+            }
+        }
+        blobs.sort();
+        for (_, id) in blobs {
+            if self.used().saturating_add(need) <= self.max_bytes {
+                break;
+            }
+            let _ = std::fs::remove_file(self.meta(&id));
+            let _ = std::fs::remove_file(self.blob(&id));
+            dropped += 1;
+        }
+        dropped
     }
 
     pub fn dir(&self) -> &Path {
@@ -129,6 +210,8 @@ impl Blobs {
                 got,
             });
         }
+        // Checked before anything is written, so a refused part can be sent again as it was.
+        self.room_for(data.len() as u64)?;
         staged.bytes.extend_from_slice(data);
         staged.parts += 1;
         staged.name = name.to_string();
@@ -238,6 +321,9 @@ impl Blobs {
         let got = hex(&sha(&whole));
         if got != id {
             return Err(Refused::UnknownBlob { id: id.to_string() });
+        }
+        if self.get(id).is_none() {
+            self.room_for(whole.len() as u64)?;
         }
         let (w, h) = dimensions(&done.mime, &whole);
         let attachment = Attachment {
@@ -619,5 +705,51 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The store refuses an upload past its total, and making room drops stale staged uploads and
+    /// the oldest unreferenced blob first, never a referenced or fresh one.
+    #[test]
+    fn the_store_total_is_bounded_and_room_is_made_from_the_oldest_unreferenced() {
+        let d = dir("budget");
+        let part = vec![7u8; 1000];
+        let mut blobs = Blobs::open(&d).with_max(3_500);
+        let one = |b: &mut Blobs, tag: &str, fill: u8, now: u64| {
+            let bytes = vec![fill; 1000];
+            b.put_part(tag, "a.txt", "text/plain", 0, &bytes, true, now)
+                .expect("stored")
+                .expect("finished")
+        };
+        let old = one(&mut blobs, "u1", 1, 1_000);
+        let kept = one(&mut blobs, "u2", 2, 2_000);
+        let newer = one(&mut blobs, "u3", 3, 3_000);
+        assert!(blobs.used() > 3_000, "{}", blobs.used());
+        let refused = blobs
+            .put_part("u4", "a.txt", "text/plain", 0, &part, true, 200_000)
+            .expect_err("past the total");
+        assert!(
+            matches!(refused, Refused::BlobStoreFull { max: 3_500 }),
+            "{refused}"
+        );
+        // A refused part left nothing staged.
+        assert!(!d.join(".upload-u4").exists());
+
+        let keep = BTreeSet::from([kept.id.clone()]);
+        assert_eq!(blobs.make_room(&keep, 1000, 200_000), 1);
+        assert!(blobs.get(&old.id).is_none(), "the oldest unreferenced went");
+        assert!(blobs.get(&kept.id).is_some(), "a referenced blob stays");
+        assert!(blobs.get(&newer.id).is_some(), "one was enough");
+        blobs
+            .put_part("u4", "a.txt", "text/plain", 0, &part, true, 200_001)
+            .expect("room was made")
+            .expect("finished");
+
+        // A fresh unreferenced blob is not dropped, so the store stays full.
+        let mut tight = Blobs::open(&dir("budget-fresh")).with_max(1_500);
+        let fresh = one(&mut tight, "f1", 9, 10_000);
+        assert_eq!(tight.make_room(&BTreeSet::new(), 1000, 10_500), 0);
+        assert!(tight.get(&fresh.id).is_some());
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(dir("budget-fresh"));
     }
 }

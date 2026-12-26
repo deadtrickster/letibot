@@ -388,6 +388,10 @@ pub enum Refused {
         max: u64,
         got: u64,
     },
+    /// The blob store holds its total and nothing unreferenced was old enough to drop.
+    BlobStoreFull {
+        max: u64,
+    },
     /// A mime the store will not keep: a message carries pictures and plain text, not programs.
     BadMime {
         mime: String,
@@ -776,6 +780,11 @@ impl fmt::Display for Refused {
                 f,
                 "a blob is at most {max} bytes and this one is {got} - upload a smaller file, or \
                  name it in the text instead"
+            ),
+            Refused::BlobStoreFull { max } => write!(
+                f,
+                "the room's blob store holds its limit of {max} bytes and nothing was stored - \
+                 try again once older unreferenced files are collected"
             ),
             Refused::BadMime { mime } => write!(
                 f,
