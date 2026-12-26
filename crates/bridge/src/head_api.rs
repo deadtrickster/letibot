@@ -700,6 +700,9 @@ fn valid_day(s: &str) -> bool {
         && b[8..].iter().all(u8::is_ascii_digit)
 }
 
+/// The shortest token the one-field `label:token` spelling accepts.
+const MIN_JOINED_TOKEN: usize = 32;
+
 /// Parse a token file's text: one `<label> <token>` per line, optional `YYYY-MM-DD` and `owner`
 /// fields after it, `#` comments and blank lines skipped. Every message names the line and never
 /// the token.
@@ -733,6 +736,17 @@ fn parse_tokens(path: &Path, text: &str, empty_ok: bool) -> Result<Vec<Token>, S
             [one] => one.split_once(':').map(|(a, b)| (a, b, None, false)),
             _ => None,
         };
+        // A one-word line may be a bare label typed by mistake (`librechat:kid`); read it as a
+        // token only when what follows the colon is long enough not to be a word.
+        if let ([_], Some((_, token, _, _))) = (words.as_slice(), parsed)
+            && token.chars().count() < MIN_JOINED_TOKEN
+        {
+            return Err(format!(
+                "{}:{n}: a one-field `label:token` line needs a token of at least \
+                 {MIN_JOINED_TOKEN} characters; write `<label> <token>` for a shorter one",
+                path.display()
+            ));
+        }
         let Some((first, second, created, owner)) = parsed else {
             return Err(format!(
                 "{}:{n}: a token line is `<label> <token>` with an optional `YYYY-MM-DD` date and \
@@ -11291,7 +11305,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("tokens");
-        std::fs::write(&path, "# comment\nalice s3cret-one\nphone:s3cret-two\n").unwrap();
+        let joined = "s3cret-two-0123456789abcdef0123456789";
+        std::fs::write(
+            &path,
+            format!("# comment\nalice s3cret-one\nphone:{joined}\n"),
+        )
+        .unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -11308,10 +11327,24 @@ mod tests {
             PathBuf::from("/nowhere"),
             "box".into(),
         );
-        assert_eq!(server.authorize("s3cret-two").as_deref(), Some("phone"));
+        assert_eq!(server.authorize(joined).as_deref(), Some("phone"));
         assert_eq!(server.authorize("not-a-token"), None);
         assert_eq!(server.authorize(""), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A one-field line whose token is short is a label typed by mistake, not a token: the file
+    /// is refused, the line is named and the would-be token is not.
+    #[test]
+    fn a_short_joined_label_token_line_is_refused() {
+        let path = Path::new("/nowhere/tokens");
+        let why = parse_tokens(path, "alice s3cret-one\nlibrechat:kidword\n", false)
+            .expect_err("a short joined token is not a line");
+        assert!(why.contains(":2:"), "{why}");
+        assert!(!why.contains("kidword"), "a token reached an error: {why}");
+        let long = format!("librechat:kid{}", "x".repeat(32));
+        let tokens = parse_tokens(path, &long, false).expect("a long joined token");
+        assert_eq!(tokens[0].label, "librechat");
     }
 
     /// A line may carry the date `/login chat` wrote third; a line without one has no date, and a
