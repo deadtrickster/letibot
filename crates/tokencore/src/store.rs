@@ -60,12 +60,14 @@ mod intents;
 mod leases;
 mod marks;
 pub use marks::{StaleSelection, StoredSelection};
+mod changed;
 mod owners;
 mod procs;
 mod prompts;
 mod recall;
 mod search;
 mod seat;
+pub use changed::RowChanged;
 pub mod split;
 mod told;
 pub use disclosures::{DISCLOSURES_SQL, Disclosure};
@@ -279,7 +281,7 @@ pub struct ShapelessAdmit {
 /// The schema version: what the FILE holds. [`floor`] says what a reader must know, and the
 /// two are separate on purpose: a migration that only adds leaves the floor alone, and one
 /// that rewrites what an older reader reads declares itself in [`READER_ARMS`].
-pub const SCHEMA_VERSION: i64 = 77;
+pub const SCHEMA_VERSION: i64 = 78;
 
 /// A session's plan-check pause as its row holds it: `until` is `0` for until resumed, else the
 /// unix ms it ends at. `at_ms` and `by` are `None` on a row written before v51.
@@ -512,7 +514,8 @@ CREATE TABLE IF NOT EXISTS transcript_item (
 CREATE TABLE IF NOT EXISTS todo (
     session_id  TEXT PRIMARY KEY REFERENCES session(id) ON DELETE CASCADE,
     todos_json  TEXT NOT NULL,   -- JSON array of {content, status}
-    updated_ms  INTEGER NOT NULL
+    updated_ms  INTEGER NOT NULL,
+    changed_json TEXT NOT NULL DEFAULT '{}'   -- {content: unix ms} each row last changed
 );
 
 -- **The job history.** The daemon's process table is memory and dies with it, so a handle
@@ -3437,6 +3440,11 @@ impl Store {
                     .execute_batch("ALTER TABLE session ADD COLUMN claude_carry_at INTEGER")?;
             }
         }
+        if from < 78 {
+            // v78: when each board row last changed. Additive: a defaulted column an older reader
+            // never names, backfilled from each row's newest dated wait or its board's write time.
+            self.add_row_changed()?;
+        }
         Ok(())
     }
 
@@ -5480,12 +5488,7 @@ impl Store {
     /// there is no append, no reorder-by-id, no delta: the model writes what the
     /// list now is, and that is what the store holds.
     pub fn put_todos(&self, session_id: &str, todos: &[TodoItem]) -> Result<()> {
-        self.exec(
-            "INSERT INTO todo (session_id, todos_json, updated_ms) VALUES (?1, ?2, ?3)
-             ON CONFLICT(session_id) DO UPDATE SET todos_json = ?2, updated_ms = ?3",
-            params![session_id, serde_json::to_string(todos)?, now_ms()],
-        )?;
-        Ok(())
+        self.put_board("todo", "session_id", session_id, todos)
     }
 
     /// Every job this session has recorded, ordered by when its row last moved. `handle` breaks

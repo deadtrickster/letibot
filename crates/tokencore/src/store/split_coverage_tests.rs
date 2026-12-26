@@ -12,6 +12,7 @@ use crate::ledger::{TokenLedger, hash_tokens};
 /// The store's source, test modules cut off. `live_view` is a single-file test tool.
 const SOURCES: &[(&str, &str)] = &[
     ("store.rs", include_str!("../store.rs")),
+    ("changed.rs", include_str!("changed.rs")),
     ("citations.rs", include_str!("citations.rs")),
     ("disclosures.rs", include_str!("disclosures.rs")),
     ("floor.rs", include_str!("floor.rs")),
@@ -209,6 +210,7 @@ const EXERCISED: &[&str] = &[
     "delete_empty_session",
     "put_todos",
     "todos",
+    "todos_changed",
     "sessions_waiting_on_operator",
     "put_job",
     "jobs",
@@ -522,6 +524,7 @@ fn every_project_method_runs_on_a_split_set() {
     )
     .unwrap();
     assert_eq!(s.todos("s1").unwrap().len(), 1);
+    assert_eq!(s.todos_changed("s1").unwrap().len(), 1);
     s.sessions_waiting_on_operator().unwrap();
 
     let job = JobRecord {
