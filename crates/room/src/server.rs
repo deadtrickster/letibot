@@ -118,8 +118,10 @@ struct Conn {
     /// The `Hello` asked for [`Response::MarkMoved`] pushes.
     marks: bool,
     /// The log's head when this connection joined: everything up to it is the join digest's
-    /// business and a line after it is pushed live - one door, never both.
-    joined_through: u64,
+    /// business and a line after it is pushed live - one door, never both. Rewritten once, when a
+    /// `hello` answered before the chat store was attached is brought up to the store's head
+    /// ([`Server::with_chat_store`]).
+    joined_through: AtomicU64,
 }
 
 impl Conn {
@@ -936,7 +938,9 @@ impl Server {
     }
 
     /// A peer seat whose repository is one of this box's lands in that project's room, once: the
-    /// line says who it now shares the room with and what it is on, and neither side is asked.
+    /// line says who it now shares the room with and what it is on, and neither side is asked. An
+    /// `fyi`, because the line asks nothing of anybody: a note for each reader's next turn, never a
+    /// turn of its own.
     fn introduce(&self, seats: &[SeatProfile]) {
         let Some(peer) = self.peer() else {
             return;
@@ -966,6 +970,13 @@ impl Server {
             let room = chat::project_room(&project.key);
             let line = seat.line();
             let request = format!("peer-intro:{}:{}", seat.id, seat.identity());
+            // Which seats were introduced is this process's memory, and a coordinator that
+            // restarted has none: every box re-links and announces the same seats in its first
+            // second, and each was introduced again - one seat's line 38 times in a month of one
+            // room's log. The log is the memory.
+            if self.introduced_already(&room, &seat.id, &request) {
+                continue;
+            }
             let _ = self.append_and_push(
                 &request,
                 &room,
@@ -973,12 +984,20 @@ impl Server {
                 Seat::External,
                 None,
                 None,
-                Vec::new(),
+                chat::with_say_ref(crate::SayKind::Fyi, &[]).unwrap_or_default(),
                 Vec::new(),
                 &line,
                 now,
             );
         }
+    }
+
+    /// Does the chat log already hold `seat`'s introduction into `room`, filed under this very
+    /// request id? A whole-log walk made without the chat lock, once per seat per coordinator start.
+    /// `false` for a chat with no store behind it, where there is no log to remember by.
+    fn introduced_already(&self, room: &str, seat: &str, request: &str) -> bool {
+        let path = self.inner.chat.lock().expect("the chat lock").log_path();
+        path.is_some_and(|path| chat::logged_request(&path, room, seat, request).is_some())
     }
 
     /// A line that came over a link, said here: the far side numbered it and said it in its own
@@ -1777,10 +1796,15 @@ impl Server {
     }
 
     /// Keep chat in `path`: load what it holds and append from now on. Call before the first
-    /// connection, so no message is made against the empty chat it replaces.
+    /// connection, so no message is made against the empty chat it replaces. A `hello` answered
+    /// before this is attached was answered from that empty chat, and is brought up to the store
+    /// here ([`Server::catch_up_the_early_ones`]).
     pub fn with_chat_store(&self, path: &Path) -> &Self {
         let chat = Chat::open(path);
         *self.inner.guests.lock().expect("the guests lock") = chat.guests();
+        // Taken before the store replaces the chat: these are the connections whose `hello` was
+        // answered from the empty one.
+        let early = self.conn_list();
         *self.inner.chat.lock().expect("the chat lock") = chat;
         let mut ledger = path.as_os_str().to_owned();
         ledger.push(".signals");
@@ -1788,7 +1812,34 @@ impl Server {
             Path::new(&ledger),
             self.inner.signal_window_ms.load(Ordering::SeqCst),
         );
+        self.catch_up_the_early_ones(&early);
         self
+    }
+
+    /// The socket listens before the log is attached, and under socket activation the connections
+    /// are queued before the process starts: a `hello` answered in that gap was answered from an
+    /// empty chat, with the log's head at 0. Such a connection kept `joined_through = 0`, so the
+    /// guard that keeps a line the join digest covers from being pushed live protected nothing on
+    /// it, and a re-pushed old line reached it at every restart. Each is brought to where a `hello`
+    /// answered after the attach would stand: armed, adopted, at the store's head, and told what it
+    /// missed by the mark the store keeps.
+    fn catch_up_the_early_ones(&self, early: &[Arc<Conn>]) {
+        for conn in early {
+            if conn.gone.load(Ordering::SeqCst) {
+                continue;
+            }
+            let session = conn.who.session.clone();
+            let principal = self.principal_of(&session);
+            let digest = {
+                let mut chat = self.inner.chat.lock().expect("the chat lock");
+                chat.arm(&principal);
+                chat.adopt(&session, &principal);
+                conn.joined_through.store(chat.head(), Ordering::SeqCst);
+                (conn.seat != Seat::Operator)
+                    .then(|| Server::join_digest(&chat, &principal, &session, conn.seat, now_ms()))
+            };
+            self.deliver_pending(conn, &session, digest);
+        }
     }
 
     /// How long after a message an action still counts as its result. Call before
@@ -2217,6 +2268,8 @@ impl Server {
                         missed: 0,
                         missed_since_ms: 0,
                         instance: self.inner.started_ms,
+                        // A wide seat reads every room and is nobody's model: it has no cursor.
+                        cursor: 0,
                     },
                     events: Vec::new(),
                 };
@@ -2374,6 +2427,7 @@ impl Server {
                 missed,
                 missed_since_ms,
                 instance,
+                cursor,
                 ..
             } => {
                 *instance = self.inner.started_ms;
@@ -2384,6 +2438,13 @@ impl Server {
                 let was = self.take_missed(&self.principal_of(&who.session));
                 *missed = was.count;
                 *missed_since_ms = was.since_ms;
+                // And where its model stands, so a client that restarted knows what it has said.
+                *cursor = self
+                    .inner
+                    .chat
+                    .lock()
+                    .expect("the chat lock")
+                    .cursor(&self.principal_of(&who.session));
             }
             Response::Room {
                 identity,
@@ -3641,7 +3702,7 @@ impl Server {
         else {
             return;
         };
-        let head = conn.joined_through;
+        let head = conn.joined_through.load(Ordering::SeqCst);
         let now = now_ms();
         // Visibility reads the rooms, so it runs after the chat lock is released.
         let rows: Vec<chat::Message> = rows
@@ -6912,19 +6973,27 @@ impl Server {
             Some(label) => chat::with_nick_ref(&label, &refs),
             None => refs,
         };
-        let appended = self.inner.chat.lock().expect("the chat lock").append_post(
-            now,
-            id,
-            room,
-            author,
-            kind,
-            to,
-            thread,
-            refs,
-            attachments,
-            text,
-            file,
-        );
+        let (fresh, appended) = {
+            let mut chat = self.inner.chat.lock().expect("the chat lock");
+            let head = chat.head();
+            let appended = chat.append_post(
+                now,
+                id,
+                room,
+                author,
+                kind,
+                to,
+                thread,
+                refs,
+                attachments,
+                text,
+                file,
+            );
+            // A line this `id` made now carries a `seq` past the head as it stood; a repeat is
+            // answered with the line the first one made.
+            let fresh = appended.as_ref().is_ok_and(|m| m.seq > head);
+            (fresh, appended)
+        };
         let message = match appended {
             Ok(m) => m,
             Err(why) => {
@@ -6934,7 +7003,7 @@ impl Server {
                 };
             }
         };
-        if !matches!(kind, Seat::Operator | Seat::System) {
+        if !matches!(kind, Seat::Operator | Seat::System) && fresh {
             let _ = self
                 .inner
                 .budget
@@ -6942,9 +7011,21 @@ impl Server {
                 .expect("the budget lock")
                 .spend(author, room, now);
         }
-        // Pushed after the log lock is released, and a repeat of `id` pushes again. A reply answers
-        // its root's author, who is the one the room names: the root may be in another room, so
-        // nothing in the text says so.
+        // Pushed after the log lock is released. A repeat of `id` is answered and NOT pushed again:
+        // the line reached every connection that could hear it when it was said, and a seat that
+        // was away takes it from the join digest. Pushed again, one line read to a session once
+        // per coordinator restart, and each reading was a turn.
+        if !fresh {
+            return Response::Said {
+                id: id.to_string(),
+                message: self.shown(message, &self.handles()),
+                note: String::new(),
+                woke: Vec::new(),
+                missed: Vec::new(),
+            };
+        }
+        // A reply answers its root's author, who is the one the room names: the root may be in
+        // another room, so nothing in the text says so.
         let filed = self
             .inner
             .chat
@@ -7174,7 +7255,7 @@ impl Server {
             let name = c.who.session.as_str();
             here.insert(name.to_string());
             // A line the join digest covers is not pushed live to the same seat as well.
-            if message.seq <= c.joined_through {
+            if message.seq <= c.joined_through.load(Ordering::SeqCst) {
                 continue;
             }
             if name == message.author || !self.visible(name, c.seat, &c.project, message) {
@@ -8316,7 +8397,7 @@ impl Server {
                         id: seat_id.clone(),
                         nick: seat_nick.clone(),
                         marks: follows_marks,
-                        joined_through,
+                        joined_through: AtomicU64::new(joined_through),
                     });
                     me.inner
                         .conns
@@ -9894,7 +9975,7 @@ mod tests {
             id: String::new(),
             nick: String::new(),
             marks: false,
-            joined_through: 0,
+            joined_through: AtomicU64::new(0),
         };
         let bye = |why: &str| Response::Bye { why: why.into() };
         conn.send(bye("one"));

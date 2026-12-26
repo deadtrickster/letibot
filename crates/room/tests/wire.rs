@@ -110,6 +110,8 @@ fn every_frame_round_trips_through_json() {
             missed: 2,
             missed_since_ms: 1_500,
             instance: 1_762_000_000_000,
+            // Where the seat's model stands, as the server fills it; on the wire the same way.
+            cursor: 7_611,
         },
         Response::Posted {
             id: "r1".to_string(),
@@ -178,6 +180,7 @@ fn the_hello_hands_out_the_lease_and_refuses_a_subagent_at_the_door() {
             lease_ms,
             threshold,
             beat_every_ms,
+            cursor,
             ..
         } => {
             assert_eq!(protocol, ROOM_PROTOCOL_VERSION);
@@ -187,6 +190,8 @@ fn the_hello_hands_out_the_lease_and_refuses_a_subagent_at_the_door() {
                 beat_every_ms * 3 < lease_ms,
                 "a client can beat three times per lease"
             );
+            // A `Room` driven without a server has no chat to read a cursor from.
+            assert_eq!(cursor, 0);
         }
         other => panic!("a hello is answered with a welcome: {other:?}"),
     }

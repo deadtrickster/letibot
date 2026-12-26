@@ -53,6 +53,10 @@ pub struct Welcome {
     pub missed_since_ms: u64,
     /// Which coordinator start this is. A change between two connections is a restart.
     pub instance: u64,
+    /// Where the seat's model stands: the newest chat `seq` its last `ack` named, as the
+    /// coordinator holds it across its own restarts. A daemon that restarted seeds its own record
+    /// of what it has said from this, so a line the room pushes again is dropped, not read twice.
+    pub cursor: u64,
 }
 
 impl Default for Welcome {
@@ -66,6 +70,7 @@ impl Default for Welcome {
             missed: 0,
             missed_since_ms: 0,
             instance: 0,
+            cursor: 0,
         }
     }
 }
@@ -342,6 +347,14 @@ impl Client {
         self.inner.live.lock().expect("the live lock").is_some()
     }
 
+    /// How many connections this client has opened, the first included: it moves by one on every
+    /// reconnect, which is when [`Client::welcome`] says a new room's answer.
+    pub fn generation(&self) -> u64 {
+        self.inner
+            .generation
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// A `Client` over a shared state the reader thread has already upgraded - the reader keeps a
     /// [`std::sync::Weak`], so it is never the owner that keeps a dropped connection open.
     fn from_shared(inner: Arc<Shared>) -> Client {
@@ -489,6 +502,7 @@ impl Client {
                 missed,
                 missed_since_ms,
                 instance,
+                cursor,
                 ..
             } => {
                 *self.inner.welcome.lock().expect("the welcome lock") = Welcome {
@@ -500,6 +514,7 @@ impl Client {
                     missed,
                     missed_since_ms,
                     instance,
+                    cursor,
                 };
             }
             Response::Refused { why, .. } => {

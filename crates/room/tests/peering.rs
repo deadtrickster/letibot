@@ -796,6 +796,119 @@ fn seats_on_one_repository_are_introduced_once_and_shown_in_the_roster() {
     );
 }
 
+/// A coordinator that keeps its chat log, on `host`, with a peer on loopback: [`Box`] with the one
+/// thing this file's boxes lack - a store, so a stopped coordinator comes back over the same log.
+struct Kept {
+    server: Server,
+    peer: Peer,
+}
+
+fn kept(dir: &std::path::Path, host: &str) -> Kept {
+    let server = Server::serve(&dir.join("room.sock"), Room::new()).expect("a room");
+    server.with_seat_host(host);
+    server.with_chat_store(&dir.join("room.chat"));
+    let (peer, events) = Peer::open(
+        PeerConfig::new(host, Cookie::of(COOKIE))
+            .with_bind(IpAddr::V4(Ipv4Addr::LOCALHOST))
+            .with_tick(Tick::new(TICK_MS, MISSES))
+            .without_announce(),
+    )
+    .expect("a peer");
+    server.with_peer(peer.clone(), events);
+    Kept { server, peer }
+}
+
+/// MEASURED 2026-12-25 on lab2x1: one peer seat's introduction was in a project room's log 38 times
+/// in a month, a copy per coordinator restart - the restart has no memory of what it introduced, and
+/// every box re-links and announces the same seats in its first second. A restart whose replay window
+/// still held the id pushed the OLD line again, and the session that read it ran a turn per copy. The
+/// log is the memory: a seat whose introduction it already holds is not news. And the line is an
+/// `fyi`, because it asks nothing of anybody - a note in every reader's next turn, never a turn.
+#[test]
+fn a_coordinator_that_restarted_introduces_no_seat_its_log_already_holds() {
+    use letibot_room::peer::PeerFrame;
+    let identity = an_identity("9999cccc0000");
+    let dir = scratch("intro-restart");
+    let project = |peer: &Peer| {
+        peer.publish_projects(vec![letibot_room::peer::ProjectProfile {
+            key: A.into(),
+            identity: RepoIdentity::named(&identity),
+            introduce: true,
+        }]);
+    };
+    let theirs = SeatProfile::new(
+        "lab2/s-b1",
+        &RepoIdentity::named(&identity),
+        "main",
+        "provider fixes",
+    );
+
+    let first = kept(&dir, "lab1");
+    project(&first.peer);
+    let mine = seat(&first.server, "s-a1", A);
+    let mut far = FakeBox::up(first.peer.addr(), "lab2", &Cookie::of(COOKIE));
+    far.wait_for("profiles");
+    far.say(&PeerFrame::Profiles {
+        seats: vec![theirs.clone()],
+    });
+    wait_until("the fake box to link", || first.peer.alive("lab2"));
+    wait_until("the seat list to arrive", || first.peer.holds("lab2/s-b1"));
+    let lines = mine.pushed(1_500);
+    let intros: Vec<&Message> = lines.iter().filter(|m| m.text.contains(INTRO_B)).collect();
+    assert_eq!(intros.len(), 1, "one introduction: {lines:?}");
+    assert_eq!(
+        intros[0].say_kind(),
+        SayKind::Fyi,
+        "the line asks nothing of its reader, so it is an fyi"
+    );
+    // The reader's model took it, and said so: the seen mark stands past it, so the reconnect
+    // below is told nothing of what went before.
+    match mine.call(Request::Ack { seq: intros[0].seq }) {
+        Response::Acked { .. } => {}
+        other => panic!("{other:?}"),
+    }
+    drop(mine);
+    first.server.stop();
+    first.peer.stop();
+    drop(far);
+    wait_until("the stopped coordinator's socket to go", || {
+        !dir.join("room.sock").exists()
+    });
+
+    // Over the same log: every peer re-links and announces again, as a restarted box's do.
+    let second = kept(&dir, "lab1");
+    project(&second.peer);
+    let mine = seat(&second.server, "s-a1", A);
+    let mut far = FakeBox::up(second.peer.addr(), "lab2", &Cookie::of(COOKIE));
+    far.wait_for("profiles");
+    far.say(&PeerFrame::Profiles {
+        seats: vec![theirs],
+    });
+    wait_until("the fake box to link again", || second.peer.alive("lab2"));
+    wait_until("the seat list to arrive again", || {
+        second.peer.holds("lab2/s-b1")
+    });
+    let again = mine.pushed(1_500);
+    assert!(
+        !again.iter().any(|m| m.text.contains(INTRO_B)),
+        "a coordinator that restarted introduced the seat again: {again:?}"
+    );
+    // And the log holds it once, under the one request id.
+    let log = std::fs::read_to_string(dir.join("room.chat")).expect("the chat log");
+    let copies = log
+        .lines()
+        .filter(|line| line.contains("peer-intro:lab2/s-b1:"))
+        .count();
+    assert_eq!(
+        copies, 1,
+        "the introduction was appended again: {copies} records"
+    );
+    second.server.stop();
+    second.peer.stop();
+    drop(far);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn seats_on_different_repositories_are_not_introduced() {
     let (a, _b) = two_boxes(
