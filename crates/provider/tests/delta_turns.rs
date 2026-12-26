@@ -46,6 +46,8 @@ struct State {
     kept: HashMap<String, Kept>,
     /// Every POST body, in order.
     bodies: Vec<String>,
+    /// Every POST head, lower-cased, in order.
+    heads: Vec<String>,
     /// The conversation each answered POST was taken as, in order.
     conversations: Vec<Vec<Value>>,
     props_asked: usize,
@@ -247,6 +249,7 @@ fn door(mode: Mode) -> Door {
                     "application/json",
                 )
             } else {
+                st.lock().unwrap().heads.push(req.head.to_ascii_lowercase());
                 let m = *md.lock().unwrap();
                 let (s, h, t) = answer(&st, m, &req.body);
                 let kind = if s == 200 {
@@ -456,6 +459,26 @@ fn a_hit_sends_only_the_tail_and_the_server_holds_the_whole_conversation() {
         assert_eq!(r.reported.as_ref().unwrap().tier.as_deref(), Some("seat"));
     }
     assert!(heard.lock().unwrap().is_empty(), "a hit says nothing");
+    // A delta body keeps the full body's order: the stable fields, the list, then every
+    // per-request field, the delta's own last.
+    for b in &bodies[1..] {
+        let k: Vec<&String> = b.as_object().unwrap().keys().collect();
+        assert_eq!(k[..3], ["model", "tools", "messages"], "{b}");
+        assert_eq!(
+            k[k.len() - 2..],
+            ["previous_response_id", "conversation_hash"],
+            "{b}"
+        );
+    }
+    let raw = d.state.lock().unwrap().bodies.clone();
+    for (head, body) in d.state.lock().unwrap().heads.iter().zip(&raw) {
+        assert!(head.contains("\r\nx-session-id: s-delta\r\n"), "{head}");
+        assert!(
+            head.contains(&format!("\r\ncontent-length: {}\r\n", body.len())),
+            "{head}"
+        );
+        assert!(!head.contains("transfer-encoding"), "{head}");
+    }
 }
 
 #[test]

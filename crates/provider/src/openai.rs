@@ -712,6 +712,27 @@ impl OpenAiProvider {
     }
 }
 
+/// The largest body a door we host matches against the previous turn by bytes (its byte-prefix
+/// ingest). A larger one is still sent and answered, through the server's full path.
+pub const INGEST_MAX_BYTES: usize = 4 << 20;
+
+/// Said once per door per daemon: a body over [`INGEST_MAX_BYTES`] is parsed whole every turn.
+fn over_ingest_limit(door: &str, bytes: usize) {
+    static SAID: std::sync::OnceLock<std::sync::Mutex<std::collections::BTreeSet<String>>> =
+        std::sync::OnceLock::new();
+    let fresh = SAID
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(door.to_string());
+    if fresh {
+        eprintln!(
+            "  {door}: a request body of {bytes} bytes is over the {INGEST_MAX_BYTES}-byte byte-prefix \
+             ingest limit; the server parses it whole each turn. Said once per door."
+        );
+    }
+}
+
 /// The origin of an endpoint address - `http://127.0.0.1:8080/v1/chat/completions` becomes
 /// `http://127.0.0.1:8080` - which is where a llama-server's `/props` lives. `None` for anything
 /// without a scheme and an authority, which is a door whose `/props` nobody can ask for.
@@ -1229,6 +1250,9 @@ impl OpenAiProvider {
         // with, and the request says so itself: the server can be reading a prompt it has taken.
         let agent_head = self.first_byte.min(self.answer);
         let head = self.head_deadline(payload.len());
+        if self.self_hosted && payload.len() > INGEST_MAX_BYTES {
+            over_ingest_limit(self.preset.name, payload.len());
+        }
         let sent = payload.to_string();
         off_thread(on_delta, move || {
             let mut retried = 0u32;

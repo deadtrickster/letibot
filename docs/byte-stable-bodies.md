@@ -24,6 +24,19 @@ nothing there; the echo and fill rule above applies only to doors we host.
 `crates/provider/tests/byte_stable_bodies.rs` builds consecutive turns through both builders and
 fails with the identical prefix length and the first divergence offset.
 
+The fork's byte-prefix ingest (`LLAMA_SERVER_INGEST=1`) also needs, on a door we host:
+
+- `X-Session-Id`, the session's id, on every request: the conversation its previous body is kept
+  under. No secret goes in it.
+- `Content-Length` and no chunked transfer: ureq sends a byte slice with its length.
+- A body under 4 MiB. A larger one is sent as is and parsed whole by the server; the daemon says
+  so once per door (`INGEST_MAX_BYTES`).
+- Delta turns (`docs/delta-turns.md`) keep this order: their `previous_response_id` and
+  `conversation_hash` are the last keys.
+
+The tests also check that every field that moves between turns (thinking, the answer cap, a JSON
+round) sits after `messages`, and that the request carries both headers.
+
 ## When the prefix legitimately changes
 
 The server must treat these as a divergence and fall back to the last boundary that still matches:
