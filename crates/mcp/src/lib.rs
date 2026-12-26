@@ -482,7 +482,7 @@ impl Entry {
         if let Some((why, failed, next)) = link.down.clone() {
             let now = Instant::now();
             // Both go through this ladder; only the sentence differs, so an operator knows whether
-            // a process that used to work has gone or one never got started.
+            // a process that worked has gone or one never got started.
             let what = if self.failed().is_some() {
                 "the server did not start"
             } else {
