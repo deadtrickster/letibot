@@ -109,11 +109,12 @@ pub fn scan_in(
                 None => FleetState::DaemonDown,
                 Some(Err(why)) => FleetState::Unreachable(why.clone()),
                 Some(Ok(all)) => match all.iter().find(|b| b.session_id == s.id) {
-                    Some(b) if b.waits_on_operator > 0 || !b.pending.is_empty() => {
-                        FleetState::Asking
-                    }
-                    Some(b) if b.status.running => FleetState::Running,
-                    _ => FleetState::Idle,
+                    Some(b) => match asks_of(b) {
+                        (own, _) if b.waits_on_operator > 0 || own > 0 => FleetState::Asking,
+                        _ if b.status.running => FleetState::Running,
+                        _ => FleetState::Idle,
+                    },
+                    None => FleetState::Idle,
                 },
             };
             out[i] = Some(FleetRow {
@@ -184,6 +185,10 @@ pub struct HeadRow {
     pub remote_control: bool,
     pub last_activity_ms: i64,
     pub open_cards: usize,
+    /// How many of `open_cards` are board questions relayed onto the session from another seat's
+    /// or session's board (`seat-ask:`, `relay-ask:`): the dock lists and answers them here, but
+    /// they never block THIS session, so `state` does not count them (2026-12-26, additive).
+    pub board_cards: usize,
     /// Another live process holds the session and its own daemon does not answer with it: the
     /// reason a wake would be `409 held_elsewhere`. `None` for every row a wake can act on.
     pub held: Option<Held>,
@@ -203,8 +208,44 @@ impl HeadRow {
             "remote_control": self.remote_control,
             "last_activity_ms": self.last_activity_ms,
             "open_cards": self.open_cards,
+            "board_cards": self.board_cards,
             "held": self.held.as_ref().map(Held::to_json),
         })
+    }
+}
+
+/// A session's asks by whose they are: `(own, board)`. Own are the cards the session raised
+/// (`adj-…`, `q-…`, a value ask) and its own board's rows waiting on the operator; board are the
+/// questions relayed onto it from another seat's or session's board (`seat-ask:`, `relay-ask:`),
+/// which the dock lists and answers here but which never block THIS session. A child's card is
+/// neither: a chat never sees it. The daemon names the asker in `Pending::session` - the asking
+/// seat's id on a relayed card, the session's own on its own - which is what tells the two apart
+/// where an id prefix cannot (the session's own board rows are keyed `relay-ask:` too).
+pub fn asks_of(b: &SessionBrief) -> (usize, usize) {
+    b.pending.iter().fold((0, 0), |(own, board), p| {
+        if p.session == b.session_id {
+            (own + 1, board)
+        } else if crate::head_api::is_board_ask(&p.ask) {
+            (own, board + 1)
+        } else {
+            (own, board)
+        }
+    })
+}
+
+/// The state a reader draws a session in: `asking` while its own card or its own board's operator
+/// row waits, `running` while a turn runs, else `idle`. One reading for the session list, the
+/// status route, the picker and the fleet (`head_api::status_route`, `browser::sessions::list`).
+/// Until 2026-12-26 every card in `pending` counted, so a question relayed from a Claude Code
+/// seat's board made the main session look blocked on another seat's question.
+pub fn state_of(b: &SessionBrief) -> &'static str {
+    let (own, _) = asks_of(b);
+    if b.waits_on_operator > 0 || own > 0 {
+        "asking"
+    } else if b.status.running {
+        "running"
+    } else {
+        "idle"
     }
 }
 
@@ -267,13 +308,9 @@ pub fn head_rows(
         };
         for s in members {
             let brief = live.get(&s.id);
-            let (state, open_cards) = match brief {
-                Some(b) if b.waits_on_operator > 0 || !b.pending.is_empty() => {
-                    ("asking", b.pending.len())
-                }
-                Some(b) if b.status.running => ("running", b.pending.len()),
-                Some(b) => ("idle", b.pending.len()),
-                None => ("stopped", 0),
+            let (state, open_cards, board_cards) = match brief {
+                Some(b) => (state_of(b), b.pending.len(), asks_of(b).1),
+                None => ("stopped", 0, 0),
             };
             let title = s.title.clone().unwrap_or_default();
             let name = if title.trim().is_empty() {
@@ -297,6 +334,7 @@ pub fn head_rows(
                 remote_control: remote.contains(&s.id),
                 last_activity_ms: s.last_activity_ms,
                 open_cards,
+                board_cards,
                 // Only a row its own daemon did not answer with can be somebody else's: a live
                 // one is held by the daemon that just said so, and waking it needs no refusal.
                 held: if brief.is_none() {

@@ -1934,8 +1934,9 @@ impl SeatNames {
 }
 
 /// The daemon's id for a board question relayed onto a session (`queue_asks::Ask::req_id`,
-/// `seat_asks::Ask::req_id`). The TUI's `board_asker` reads the same two prefixes.
-fn is_board_ask(req_id: &str) -> bool {
+/// `seat_asks::Ask::req_id`). The TUI's `board_asker` reads the same two prefixes, and so does
+/// the session list's own-vs-relayed count (`fleet::asks_of`).
+pub(crate) fn is_board_ask(req_id: &str) -> bool {
     req_id.starts_with("relay-ask:") || req_id.starts_with("seat-ask:")
 }
 
@@ -5141,14 +5142,11 @@ fn status_route(stream: &mut TcpStream, server: &Server, model: &str) {
     let brief = brief
         .iter()
         .find(|b| b.session_id == row.session_id && b.live);
-    let state = match brief {
-        Some(b) if b.waits_on_operator > 0 || !b.pending.is_empty() => "asking",
-        Some(b) if b.status.running => "running",
-        Some(_) => "idle",
-        // The store holds it and exposes it and no daemon answers with it - including the race
-        // where the session closed between the exposure check and this attach.
-        None => "stopped",
-    };
+    // The store holds it and exposes it and no daemon answers with it - including the race
+    // where the session closed between the exposure check and this attach.
+    let state = brief.map_or("stopped", crate::fleet::state_of);
+    // The board questions relayed onto it, beside `state` which does not count them.
+    let board_cards = brief.map_or(0, |b| crate::fleet::asks_of(b).1);
     let filed = snapshot
         .as_ref()
         .map(|s| s.warnings.as_slice())
@@ -5159,6 +5157,7 @@ fn status_route(stream: &mut TcpStream, server: &Server, model: &str) {
         .map(|t| t.turn_id.clone());
     let mut body = json!({
         "state": state,
+        "board_cards": board_cards,
         "llm": session_llm(brief, stored.as_ref()),
         "mode": mode_word(session_point(server, &row.session_id, &row.workspace)),
         "ctx": ctx_json(stored.as_ref()),
