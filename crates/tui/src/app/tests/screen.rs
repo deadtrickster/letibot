@@ -90,10 +90,9 @@ fn the_keymap_line_is_centred() {
             "w={w}: {left} left, {right} right — the bar is not centred: {bar:?}"
         );
     }
-    // And the over-long case keeps its head rather than losing both ends to the middle.
+    // And the over-long case drops whole keys and points at the rest, rather than cutting one.
     let narrow = a.hint_bar(20);
-    assert_eq!(visible_width(&narrow), 20, "{narrow:?}");
-    assert!(narrow.starts_with("ctrl-s"), "the head went: {narrow:?}");
+    assert_eq!(narrow.trim(), crate::ui::hint_bar::MORE_KEYS, "{narrow:?}");
 }
 
 /// The branch is on the header, beside the workspace it is a fact about. Both halves matter: a

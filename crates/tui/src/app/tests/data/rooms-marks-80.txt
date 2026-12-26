@@ -21,4 +21,4 @@
   ╭─ enter posts to host room as operator ───────────────────────────────────╮
   │ ›                                                                        │
   ╰──────────────────────────────────────────────────────────────────────────╯
-  ↑↓ switches room · z roster: lists the offline members · del dismisses the …
+             ↑↓ switches room · z roster: lists the offline members

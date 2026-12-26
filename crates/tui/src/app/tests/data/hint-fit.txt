@@ -1,0 +1,3 @@
+80: ctrl-s sessions · ctrl-f find · ctrl-n clears notes · ctrl-t todos · f1 all keys
+120: ctrl-s sessions · ctrl-f find · ctrl-n clears notes · ctrl-t todos · ctrl-g subagents · ctrl-r thinking · f1 all keys
+200: ctrl-s sessions · ctrl-f find · ctrl-n clears notes · ctrl-t todos · ctrl-g subagents · ctrl-r thinking · ctrl-v newest result · /t all tool rows · alt-n newest notice · ctrl-q jobs · f1 all keys

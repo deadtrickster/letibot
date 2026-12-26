@@ -21,4 +21,4 @@
   ╭─ enter posts to host room as operator ───────────────────────────────────────────────────────────────────────────╮
   │ ›                                                                                                                │
   ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-  ↑↓ switches room · z roster: lists the offline members · del dismisses the failed line · m on a session, opens its …
+                 ↑↓ switches room · z roster: lists the offline members · del dismisses the failed line

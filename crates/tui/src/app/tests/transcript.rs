@@ -1723,11 +1723,11 @@ fn the_bar_says_what_ctrl_v_does_and_names_the_verb_that_does_the_rest() {
         !at80.contains("ctrl-v"),
         "the pair now fits at 80 — better than the measurement, so update it: {at80}"
     );
-    // The pair's end is past 128; it is whole at 140.
-    let at128 = a.screen(140, 24).pop().unwrap_or_default();
+    // The bar drops whole keys from the right, so the pair is whole from about 160 columns.
+    let at170 = a.screen(170, 24).pop().unwrap_or_default();
     assert!(
-        at128.contains("ctrl-v newest result · /t all"),
-        "the pair is not whole at 140, which is where it was measured to be: {at128}"
+        at170.contains("ctrl-v newest result · /t all tool rows"),
+        "the pair is not whole at 170, which is where it was measured to be: {at170}"
     );
 }
 
