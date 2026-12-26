@@ -295,7 +295,10 @@ pub(crate) fn help_lines_with(
         rows,
         footer: crate::i18n::t("help.footer").into(),
     };
-    text_rows(&pane.lines(w), cfg.palette())
+    // The hint bar under the frame already names this pane's keys: its footer would be the second
+    // copy, so it goes.
+    let lines = crate::ui::panes::without_footer(pane.lines(w), crate::i18n::t("help.footer"));
+    text_rows(&lines, cfg.palette())
 }
 
 /// A pane's own `?` card: every key that pane takes, one row each, drawn by the same help pane the
@@ -312,6 +315,6 @@ pub(crate) fn key_card_lines(
         rows: rows.to_vec(),
         footer: crate::i18n::t("help.pane_footer").into(),
     };
-    let lines = card.lines(w);
+    let lines = crate::ui::panes::without_footer(card.lines(w), crate::i18n::t("help.pane_footer"));
     text_rows(&lines, cfg.palette())
 }

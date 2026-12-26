@@ -1528,6 +1528,7 @@ mod inline_code;
 mod jobcard;
 mod jobs;
 mod kept_endings;
+mod keysaid;
 mod limit_notice;
 mod link_chat;
 mod linkclick;

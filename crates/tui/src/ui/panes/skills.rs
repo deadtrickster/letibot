@@ -37,9 +37,7 @@ impl App {
         // The rows a `/` filter keeps: the title's count, the cursor and the rows are one list.
         let hits = self.skill_hits();
         let n = hits.len();
-        out.push(pane::title(format!(
-            "skills — {n} this box can hand you; enter opens its file, s hands it to the session"
-        )));
+        out.push(pane::title(format!("skills — {n} this box can hand you")));
         out.blank();
         if n == 0 {
             out.push(pane::faint(match self.filtering() {

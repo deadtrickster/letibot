@@ -128,7 +128,11 @@ impl App {
     /// come from `job_stops` - the same enumeration the arrows, Enter and the drawn mark read - and
     /// each stop's line is recorded in `jobs_stop_rows`, which is what the arrows scroll to.
     pub(crate) fn jobs_lines(&mut self, w: usize) -> Vec<String> {
-        let content = self.jobs_view().content(w);
+        let view = self.jobs_view();
+        let hint = view.hint_text();
+        // rano draws the hint row inside the pane; this head's hint bar already says the job's
+        // keys in its own words, so that row is the second copy and goes.
+        let content = crate::ui::panes::without_hint(view.content(w), hint);
         // The rows the stops landed on, taken as they went out - the record the arrows
         // scroll by and a click is tested against.
         self.jobs_stop_rows = content.stop_rows;

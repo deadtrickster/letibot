@@ -1223,12 +1223,12 @@ fn a_click_on_the_mode_card_picks_the_row_under_the_pointer() {
         row.contains('▸'),
         "the mark moved to the clicked row: {row}"
     );
-    // A click on the card's keys line, under the values, moves nothing.
-    let keys = frame
+    // A click on the card's title, above the values, moves nothing.
+    let title = frame
         .iter()
-        .position(|l| l.contains("esc leaves it alone"))
-        .unwrap() as u16;
-    a.key(Key::Click { x: 6, y: keys });
+        .position(|l| l.trim() == "the mode this session runs under")
+        .expect("the card's title is on the frame") as u16;
+    a.key(Key::Click { x: 6, y: title });
     assert_eq!(a.mode_sel, 2);
     // Select and confirm stay two acts: the click only moves the mark.
     a.key(Key::Click {

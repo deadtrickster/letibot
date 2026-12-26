@@ -37,7 +37,9 @@ impl App {
         // The list is the plugin's - the built-in `sessions` layer answers it and this head draws
         // the answer, one drawing. While the stack is being built the pane is one line about it.
         let list = self.picker_list(w, h);
-        let content = list.content;
+        // rano's hint row repeats the keys the hint bar already names, in other words.
+        let hint = list.hint.clone();
+        let content = crate::ui::panes::without_hint(list.content, hint);
         // The live filter is drawn as the model card's search field, over the list it narrows. A
         // `re:` that does not compile says why there instead of counting a list it emptied.
         let field = (!self.picker_filter.is_empty()).then(|| {
@@ -114,9 +116,15 @@ impl App {
                 .collect(),
         };
         // The keys line, the legend (none here) and the consequence, each one line - see
-        // `SettingPicker::content`.
-        let under = 1 + usize::from(picker.legend.is_some()) + picker.consequence.len();
-        let content = picker.content(w);
+        // `SettingPicker::content`. The keys line is a second copy of what the hint bar says, so it
+        // goes, and the rows counted from the foot with it.
+        let mut under = 1 + usize::from(picker.legend.is_some()) + picker.consequence.len();
+        let mut content = picker.content(w);
+        // rano draws this keys line as a fixed row, with no reader for it: the hint bar already says
+        // these keys, so the row goes and `under` with it.
+        if crate::ui::panes::strip_hint(&mut content, Some("↑↓ moves · enter takes")) {
+            under -= 1;
+        }
         let stops = &content.stop_rows;
         let foot = content.lines.len().saturating_sub(under);
         let spans: Vec<std::ops::Range<usize>> = stops

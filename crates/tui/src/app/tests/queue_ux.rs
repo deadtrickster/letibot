@@ -393,10 +393,15 @@ fn the_queue_panes_question_mark_lists_every_key_it_takes() {
         "puts a parked row back in line",
         "acts on the row under the cursor",
         "switches the queue",
-        "esc closes this",
     ] {
         assert!(card.contains(want), "the card says `{want}`: {card}");
     }
+    // And the card's keys are said once: the hint bar under it is the one hint line, so the card
+    // does not draw a footer of its own saying the same keys again.
+    assert!(
+        !card.contains("esc closes this"),
+        "the card repeats the bar's keys in its own words: {card}"
+    );
     // And it is a card OVER the pane: Esc gives the pane back.
     a.key(Key::Esc);
     assert_eq!(a.focused_surface(), Some(Surface::Queue));

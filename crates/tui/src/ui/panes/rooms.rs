@@ -715,7 +715,6 @@ impl App {
                 Role::Warning,
             )]));
         }
-        out.push(pane::faint("  enter switches to it · d opens the DM"));
         out
     }
 
