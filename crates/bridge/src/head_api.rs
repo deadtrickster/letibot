@@ -433,6 +433,9 @@ pub struct Token {
     pub owner: bool,
     /// A trailing `scope=a,b` narrows what the line may do. Absent keeps everything it had.
     pub scopes: Option<Vec<String>>,
+    /// A trailing `sessions=a,b`: the session ids or model names a line without `owner` may reach,
+    /// `*` for every exposed one. An owner line reaches every session and ignores it.
+    pub shares: Vec<String>,
 }
 
 /// The scope a token needs for a session's media and blob bytes: a narrowing of reading the
@@ -715,18 +718,29 @@ fn parse_tokens(path: &Path, text: &str, empty_ok: bool) -> Result<Vec<Token>, S
         }
         let n = at + 1;
         let mut words: Vec<&str> = line.split_whitespace().collect();
-        let scopes = match words.last().and_then(|w| w.strip_prefix("scope=")) {
-            Some(list) => {
-                words.pop();
-                Some(
-                    list.split(',')
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string)
-                        .collect::<Vec<_>>(),
-                )
-            }
-            None => None,
+        let list = |l: &str| {
+            l.split(',')
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect::<Vec<_>>()
         };
+        let mut scopes: Option<Vec<String>> = None;
+        let mut shares: Vec<String> = Vec::new();
+        // The two trailing keyed fields, in either order, each at most once.
+        while let Some(last) = words.last().copied() {
+            if let Some(l) = last.strip_prefix("scope=")
+                && scopes.is_none()
+            {
+                scopes = Some(list(l));
+            } else if let Some(l) = last.strip_prefix("sessions=")
+                && shares.is_empty()
+            {
+                shares = list(l);
+            } else {
+                break;
+            }
+            words.pop();
+        }
         let parsed: Option<(&str, &str, Option<&str>, bool)> = match words.as_slice() {
             [label, token] => Some((label, token, None, false)),
             [label, token, "owner"] => Some((label, token, None, true)),
@@ -773,6 +787,7 @@ fn parse_tokens(path: &Path, text: &str, empty_ok: bool) -> Result<Vec<Token>, S
             created: created.map(str::to_string),
             owner,
             scopes,
+            shares,
         });
     }
     if out.is_empty() && !empty_ok {
@@ -935,6 +950,7 @@ impl TokenBook {
             created: Some(created.to_string()),
             owner: false,
             scopes: None,
+            shares: Vec::new(),
         });
         write_token_file(path, &next)?;
         g.tokens = next;
@@ -1014,6 +1030,9 @@ fn write_token_file(path: &Path, tokens: &[Token]) -> Result<(), String> {
         }
         if let Some(scopes) = &t.scopes {
             text.push_str(&format!(" scope={}", scopes.join(",")));
+        }
+        if !t.shares.is_empty() {
+            text.push_str(&format!(" sessions={}", t.shares.join(",")));
         }
         text.push('\n');
     }
@@ -2658,22 +2677,43 @@ impl Server {
         entry.current().map(|p| p.to_json()).unwrap_or(Value::Null)
     }
 
-    /// The labels a session's cards go to: the account that last drove it, else every configured
-    /// token (a session never driven from LibreChat has no conversation to pick by).
+    /// The labels a session's cards go to: the account that last drove it when that is an owner
+    /// line, else every owner line plus that account while its line still reaches the session. A
+    /// card carries the command it asks about, so it never goes to an account that may not see it.
     fn labels_for(&self, session: &str) -> Vec<String> {
-        if let Some(label) = self
+        let driver = self
             .labels
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(session)
+            .cloned();
+        let tokens = self.tokens.snapshot();
+        let is_owner = |label: &str| tokens.iter().any(|t| t.owner && t.label == label);
+        if let Some(label) = &driver
+            && is_owner(label)
         {
             return vec![label.clone()];
         }
         let mut out: Vec<String> = Vec::new();
-        for t in &self.tokens.snapshot() {
-            if !out.contains(&t.label) {
+        for t in &tokens {
+            if t.owner && !out.contains(&t.label) {
                 out.push(t.label.clone());
             }
+        }
+        let names: Vec<String> = self
+            .aliases
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(session)
+            .cloned()
+            .unwrap_or_default();
+        let mut ids: Vec<&str> = names.iter().map(String::as_str).collect();
+        ids.push(session);
+        if let Some(label) = driver
+            && !out.contains(&label)
+            && self.reaches(&label, false, &ids)
+        {
+            out.push(label);
         }
         out
     }
@@ -2894,6 +2934,22 @@ impl Server {
     /// The label and whether the line carries the `owner` marker.
     pub fn authorize_with_owner(&self, given: &str) -> Option<(String, bool)> {
         self.tokens.authorize(given)
+    }
+
+    /// Whether `label` may reach a session known by `ids` (its session id, model name): an owner
+    /// line reaches every exposed session, any other line only one its `sessions=` names, or `*`.
+    pub fn reaches(&self, label: &str, owner: bool, ids: &[&str]) -> bool {
+        owner
+            || self.tokens.snapshot().iter().any(|t| {
+                t.label == label
+                    && t.shares
+                        .iter()
+                        .any(|s| s == "*" || ids.iter().any(|id| !id.is_empty() && id == s))
+            })
+    }
+
+    fn reaches_row(&self, label: &str, owner: bool, row: &Exposed) -> bool {
+        self.reaches(label, owner, &[&row.session_id, &row.model_id])
     }
 
     /// Whether the token `given` carries `scope` (see [`SCOPE_MEDIA_READ`]).
@@ -3738,7 +3794,7 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         return term_route(stream, server, &req, &label, owner);
     }
     if let Some(hub) = &server.hub
-        && hub::route(stream, server, hub, &req, path, owner)
+        && hub::route(stream, server, hub, &req, path, &label, owner)
     {
         return;
     }
@@ -3748,7 +3804,7 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         if req.method != "POST" {
             return openai_error(stream, 405, "wrong method");
         }
-        return interrupt_route(stream, server, &label, &model);
+        return interrupt_route(stream, server, &label, owner, &model);
     }
     let owner_path = matches!(path, PATH_SESSIONS | PATH_HOSTS | PATH_FOLDERS | PATH_SEATS)
         || path == folder_check::PATH_FOLDERS_CHECK
@@ -4018,16 +4074,16 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         };
     }
     match (req.method.as_str(), path) {
-        ("GET", PATH_MODELS) => models_route(stream, server),
+        ("GET", PATH_MODELS) => models_route(stream, server, &label, owner),
         ("GET", PATH_SESSIONS) => sessions_route(stream, server, &req.path),
         ("POST", PATH_SESSIONS) => sessions_start_route(stream, server, &label, &req.body),
         ("GET", PATH_HOSTS) => hosts_route(stream),
         ("GET", PATH_FOLDERS) => folders_route(stream, server),
         ("GET", PATH_ROOMS) => rooms_list_route(stream, server, &label, &req.path),
         ("GET", PATH_SEATS) => seats::list_route(stream, server, &req.path),
-        ("GET", PATH_CARDS) => cards_route(stream, server, &req.path),
+        ("GET", PATH_CARDS) => cards_route(stream, server, &label, owner, &req.path),
         ("POST", PATH_CARDS_ANSWER) => cards_answer_route(stream, server, &label, owner, &req.body),
-        ("POST", PATH_CARDS_SECRET) => cards_secret_route(stream, server, &label, &req.body),
+        ("POST", PATH_CARDS_SECRET) => cards_secret_route(stream, server, &label, owner, &req.body),
         ("POST", PATH_CHAT) => chat_route(stream, server, &label, owner, &req.body),
         (_, PATH_MODELS | PATH_CARDS | PATH_SESSIONS | PATH_HOSTS | PATH_FOLDERS | PATH_ROOMS) => {
             openai_error(stream, 405, "wrong method")
@@ -4516,10 +4572,27 @@ fn operator_revoke_route(stream: &mut TcpStream, server: &Server, body: &[u8]) {
     );
 }
 
-fn models_route(stream: &mut TcpStream, server: &Server) {
+fn models_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool) {
     match box_models_json(server) {
-        Ok(body) => reply::json(stream, 200, None, &body),
+        Ok(mut body) => {
+            keep_reachable(server, label, owner, &mut body);
+            reply::json(stream, 200, None, &body)
+        }
         Err(why) => openai_error(stream, 500, &why),
+    }
+}
+
+/// Drop the `/v1/models` rows this token may not reach.
+pub(crate) fn keep_reachable(server: &Server, label: &str, owner: bool, body: &mut Value) {
+    if owner {
+        return;
+    }
+    if let Some(rows) = body["data"].as_array_mut() {
+        rows.retain(|r| {
+            let id = r["id"].as_str().unwrap_or_default();
+            let session = r["session_id"].as_str().unwrap_or_default();
+            server.reaches(label, owner, &[session, id])
+        });
     }
 }
 
@@ -7817,14 +7890,17 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool,
     // says so, because the wait is the resume's own and a minute of silence needs a reason.
     let mut woken: Option<Duration> = None;
     let row = match resolve_exposed(server, &model) {
-        Ok(Some(r)) => r,
+        Ok(Some(r)) if server.reaches_row(label, owner, &r) => r,
+        Ok(Some(_)) => return openai_error(stream, 404, &no_session_said(&model)),
         Ok(None) => {
             // Not up. It may still be a session the store exposes and `/v1/models` lists as
             // `stopped`. An owner's token wakes it through the same path
             // `POST /v1/sessions/<id>/wake` takes - same folder, same stored model and point - and
             // the stream opens by saying it happened. Every other token gets the refusal and no
             // wake it did not ask for.
-            let Some(stored) = exposed_row_in_store(server, &model) else {
+            let Some(stored) = exposed_row_in_store(server, &model)
+                .filter(|s| server.reaches(label, owner, &[&s.id, &model]))
+            else {
                 return openai_error(
                     stream,
                     404,
@@ -8068,13 +8144,19 @@ fn run_completion(
 }
 
 /// `GET /v1/cards?model=<model id>`: the open cards the dock may show, oldest first.
-fn cards_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
+fn cards_route(
+    stream: &mut TcpStream,
+    server: &Server,
+    label: &str,
+    owner: bool,
+    path_and_query: &str,
+) {
     let Some(model) = query_param(path_and_query, "model") else {
         return openai_error(stream, 400, "`model` query parameter is required");
     };
     let row = match resolve_exposed(server, &model) {
-        Ok(Some(r)) => r,
-        Ok(None) => return openai_error(stream, 404, &no_session_said(&model)),
+        Ok(Some(r)) if server.reaches_row(label, owner, &r) => r,
+        Ok(_) => return openai_error(stream, 404, &no_session_said(&model)),
         Err(why) => return openai_error(stream, 500, &why),
     };
     let identity = format!("{IDENTITY_PREFIX}:cards");
@@ -9333,7 +9415,8 @@ fn cards_answer_route(
         return not_owner_answer(stream, "only an owner token may type a rule");
     }
     let row = match resolve_exposed(server, model) {
-        Ok(Some(r)) => r,
+        Ok(Some(r)) if server.reaches_row(label, token_owner, &r) => r,
+        Ok(Some(_)) => return card_error(stream, 404, &no_session_said(model)),
         Ok(None) => return card_expired(stream),
         Err(why) => return card_error(stream, 500, &why),
     };
@@ -9489,7 +9572,13 @@ fn card_expired(stream: &mut TcpStream) {
 /// The value is read out of the body and written to exactly one frame. It is never in a log line,
 /// never in an error sentence, never in the reply: every string this route answers with is a word
 /// it already had.
-fn cards_secret_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8]) {
+fn cards_secret_route(
+    stream: &mut TcpStream,
+    server: &Server,
+    label: &str,
+    owner: bool,
+    body: &[u8],
+) {
     let v = match json_body(body) {
         Ok(v) => v,
         Err(why) => return card_error(stream, 400, &why),
@@ -9535,8 +9624,8 @@ fn cards_secret_route(stream: &mut TcpStream, server: &Server, label: &str, body
         (None, None) => return card_error(stream, 400, "`value` or `refuse` is required"),
     };
     let row = match resolve_exposed(server, model) {
-        Ok(Some(r)) => r,
-        Ok(None) => return card_error(stream, 404, &no_session_said(model)),
+        Ok(Some(r)) if server.reaches_row(label, owner, &r) => r,
+        Ok(_) => return card_error(stream, 404, &no_session_said(model)),
         Err(why) => return card_error(stream, 500, &why),
     };
     let identity = head_identity(label);
@@ -9684,10 +9773,10 @@ fn stop_route(stream: &mut TcpStream, row: &Exposed, live: &mut Live, streaming:
 /// `POST /v1/sessions/{model}/interrupt`: the Stop button. `model` is what a chat addresses, the
 /// `<title>@<box>` id or the session id ([`resolve_exposed`]), and every token that may chat may
 /// call it. The answer waits for the turn to report its end, as long as STOP_PATIENCE.
-fn interrupt_route(stream: &mut TcpStream, server: &Server, label: &str, model: &str) {
+fn interrupt_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool, model: &str) {
     let row = match resolve_exposed(server, model) {
-        Ok(Some(r)) => r,
-        Ok(None) => return openai_error(stream, 404, &no_session_said(model)),
+        Ok(Some(r)) if server.reaches_row(label, owner, &r) => r,
+        Ok(_) => return openai_error(stream, 404, &no_session_said(model)),
         Err(why) => return openai_error(stream, 500, &why),
     };
     let identity = head_identity(label);
@@ -11393,6 +11482,52 @@ mod tests {
         assert_eq!(tokens[0].label, "librechat");
     }
 
+    /// A line without `owner` reaches only the sessions its `sessions=` names, and a card goes to
+    /// the owner lines plus the account that drove the session while it still reaches it.
+    #[test]
+    fn a_line_without_owner_reaches_only_its_shares_and_gets_only_their_cards() {
+        let text = "alice tok-a owner\nkid tok-k\nfriend tok-f scope=media:read sessions=s-1,two@box\n\
+                    any tok-any sessions=*\n";
+        let tokens = parse_tokens(Path::new("t"), text, false).expect("parses");
+        assert_eq!(tokens[2].shares, vec!["s-1", "two@box"]);
+        assert_eq!(
+            tokens[2].scopes.as_deref(),
+            Some(&["media:read".to_string()][..])
+        );
+        let server = Server::new(
+            tokens,
+            PathBuf::from("/nowhere.db"),
+            PathBuf::from("/nowhere"),
+            "box".into(),
+        );
+        assert!(server.reaches("alice", true, &["s-9"]));
+        assert!(!server.reaches("kid", false, &["s-1", "one@box"]));
+        assert!(server.reaches("friend", false, &["s-1"]));
+        assert!(server.reaches("friend", false, &["s-2", "two@box"]));
+        assert!(!server.reaches("friend", false, &["s-3", "three@box"]));
+        assert!(server.reaches("any", false, &["s-3"]));
+
+        // Nobody drove it: the owner lines only, never every token.
+        assert_eq!(server.labels_for("s-1"), vec!["alice"]);
+        // A sharing account drove it: the owner and that account.
+        server.remember_request("s-1", "friend", "one@box");
+        assert_eq!(server.labels_for("s-1"), vec!["alice", "friend"]);
+        // An account that does not reach it drove it once: not that account.
+        server.remember_request("s-3", "kid", "three@box");
+        assert_eq!(server.labels_for("s-3"), vec!["alice"]);
+        // The owner drove it: the owner's account, as before.
+        server.remember_request("s-1", "alice", "one@box");
+        assert_eq!(server.labels_for("s-1"), vec!["alice"]);
+        // Written back, the shares survive the round trip.
+        let dir = std::env::temp_dir().join(format!("tok-shares-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tokens");
+        write_token_file(&path, &server.tokens.snapshot()).unwrap();
+        let again = read_tokens(&path).unwrap();
+        assert_eq!(again[2].shares, vec!["s-1", "two@box"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A line may carry the date `/login chat` wrote third; a line without one has no date, and a
     /// token is still never named in an error.
     #[test]
@@ -12711,6 +12846,7 @@ mod tests {
             created: None,
             owner,
             scopes: None,
+            shares: Vec::new(),
         };
         let dir = std::env::temp_dir().join(format!("term-door-{}", std::process::id()));
         let start = |on: bool| {

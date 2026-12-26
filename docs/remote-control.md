@@ -80,6 +80,11 @@ that label's line and the head API refuses its token on the next request. `POST 
 /v1/operator/revoke`) require `Authorization: Bearer <operator_secret from head-api.json>`; codes
 and tokens are never written to a log line.
 
+A paired line carries no `owner` marker, so it reaches no session until the operator shares one:
+append `sessions=<session id or model name>,...` (or `sessions=*`) to its line in the token file.
+The file is re-read on the next request. Such a line lists, chats with, follows and stops only those
+sessions, may answer their cards once or refuse them, and is pushed only their cards.
+
 ### One head-api for several boxes (the hub)
 
 With `~/.config/letibot/head-api-boxes.toml` present, head-api is the fleet's hub
