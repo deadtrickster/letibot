@@ -490,6 +490,12 @@ pub(super) const FLAGS: &[Flag] = &[
         None,
     ),
     flag(
+        &["--find-foreign"],
+        Some("WORD"),
+        "the session that continues `claude-<id>`/`oc-<id>`, or a new one",
+        None,
+    ),
+    flag(
         &["--rename"],
         Some("ID"),
         "name a session, or clear it with an empty title",

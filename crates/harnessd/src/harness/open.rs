@@ -726,7 +726,8 @@ impl Harness {
         // seat: its `cwd` is a memory that may since have been deleted, and a session seated at one
         // fails on its first tool call instead of at startup.
         if stored.is_none()
-            && let Some(cc_id) = cfg.session_id.strip_prefix("cc-").map(str::to_string)
+            && let Some(cc_id) =
+                letibot_claude::import_target(false, &cfg.session_id).map(str::to_string)
             && let Some(dir) = letibot_claude::default_projects_dir()
             && let Ok(src) = letibot_claude::Source::open(&dir)
             && let Ok(cwd) = src.directory(&cc_id)
@@ -734,6 +735,18 @@ impl Harness {
             && std::path::Path::new(&cwd).is_dir()
         {
             cfg.workspace = PathBuf::from(cwd);
+        }
+
+        // A `claude-<id>` session runs on Claude Code from its first turn, resuming that same
+        // conversation, so the model keeps its own context. A reopen restores it from the row.
+        if stored.is_none()
+            && let Some(cc_id) = letibot_claude::continued(&cfg.session_id)
+        {
+            cfg.engine = crate::claude_engine::Engine::Claude;
+            cfg.claude = crate::claude_engine::Choice {
+                model: None,
+                session: Some(cc_id.to_ascii_lowercase()),
+            };
         }
         Ok(Opening {
             store,
@@ -5366,6 +5379,14 @@ impl Harness {
                 .map(str::to_string)
         {
             self.import_claude(&cc_id);
+            if letibot_claude::continued(&self.cfg.session_id).is_some()
+                && let Err(why) = self.persist_provider_choice()
+            {
+                self.hub.warn(
+                    "child_door_unrecorded",
+                    format!("{why}. A restart reopens this session on letibot's own model."),
+                );
+            }
         }
     }
 

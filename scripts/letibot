@@ -9,6 +9,9 @@
 #                               a session id after it is read as --session ID (and said);
 #                               a session NAME (its /rename title) after it opens that one,
 #                               here first, else in any folder (asked before moving there).
+#   letibot --continue claude-ID  continue a Claude Code conversation (`cc-ID`, or a unique id
+#                               prefix) on the Claude engine; the second time reopens that session.
+#                               `oc-ID` imports an opencode one onto letibot's own model.
 #   letibot --session ID|NAME   reopen a particular one; a NAME is a /rename title: exact
 #                               (any case), else a unique prefix, in THIS workspace first
 #                               and then in every folder (asked before moving there)
@@ -671,6 +674,13 @@ letibot --continue
   without being asked which; it takes no argument.
 
   --continue s-ID   an id is read as `--session s-ID` and the reading is said out loud
+  --continue claude-ID  continue that Claude Code conversation in letibot. `cc-ID` and a unique
+                    id prefix work too. The first time imports its history and runs the turns on
+                    Claude Code (`claude -p --resume ID`), so the model keeps its context and the
+                    seat keeps its room name; later times reopen that session. Exit the Claude Code
+                    holding it first. An unknown id lists the closest transcripts.
+  --continue oc-ID  import that opencode session (`opencode-ID`). Import only: opencode has no
+                    engine here, so its turns run on letibot's own model.
   --continue NAME   a session name (its /rename title) opens that session, as `--session NAME`.
                     An exact name of this workspace opens; a name that only BEGINS like one is
                     offered with the sessions it could be, and an archived session is offered
@@ -975,7 +985,7 @@ EOF
 flags_table() {
   cat <<'EOF'
 --help -h help         |daily |       |this page; `--help all` for every other flag
--c --continue          |daily |       |reopen the newest session in THIS workspace
+-c --continue          |daily |       |reopen the newest session in THIS workspace; `--continue claude-<id>` continues a Claude Code one
 --stop                 |daily |N/DIR  |stop this folder's daemon; `--force` kills one that stays, `--all` every folder
 --restart              |daily |       |restart this folder's daemon keeping its background jobs, then reopen the sessions it served
 --status               |daily |       |is it up, and on what
@@ -2190,6 +2200,21 @@ open_in() { # open_in ID TITLE FOLDER [WHY]
   cd "$WORKSPACE" || die "cannot enter $WORKSPACE"
   SESSION="$id"
   echo "letibot: opening $title in $(tilde "$WORKSPACE")${why}. A program cannot change its parent shell's directory, so yours stays put. To follow: cd $(printf '%q' "$WORKSPACE")" >&2
+}
+# continue_foreign WORD -- sets SESSION to the session continuing a Claude Code (`claude-ID`,
+# `cc-ID`) or opencode (`oc-ID`) conversation: the one that holds it, else a new id whose open
+# imports it. Opens in that session's folder, or the transcript's.
+continue_foreign() {
+  local word="$1" out kind id title folder why
+  out="$("${NOGPU[@]}" "$BIN/harnessd" --store "$STORE" --find-foreign "$word")" || exit 1
+  IFS=$'\t' read -r kind id title folder <<<"$out"
+  [ -n "${id:-}" ] || die "no session for '$word': the lookup said nothing"
+  case "$kind:$id" in
+    new:claude-*) why=" (new: its history imported, turns on Claude Code)" ;;
+    new:*) why=" (new: its history imported, turns on letibot's own model)" ;;
+    *) why=" (it continues $word)" ;;
+  esac
+  open_in "$id" "${title:-$id}" "${folder:-$WORKSPACE}" "$why"
 }
 resolve_named() { # resolve_named NAME [id] -- sets SESSION; may retarget WORKSPACE and cd there
   local name="$1" out kind id title ws age n=0 i rec ans state is_id=0
@@ -3655,10 +3680,16 @@ case "${1:-}" in
     shift
     REOPEN=1
     REOPEN_CMD="--continue"
+    # Another tool's conversation: continued in the session that holds it, or a new one.
+    if [ $# -gt 0 ] && [[ "$1" =~ ^(claude|cc|opencode|oc)-. ]]; then
+      continue_foreign "$1"
+      REOPEN_CMD="--continue $1"
+      shift
+    fi
     # An id after `--continue` means `--session`, said out loud; anything else is refused. A
     # one-shot prompt is only the first argument, and text after a verb is a mistake about the
     # verb, not a prompt to run in the newest session.
-    if [ $# -gt 0 ] && [[ "$1" =~ ^s-[0-9]+(#t[0-9]+)?$ ]]; then
+    if [ -z "$SESSION" ] && [ $# -gt 0 ] && [[ "$1" =~ ^s-[0-9]+(#t[0-9]+)?$ ]]; then
       echo "letibot: --continue takes no argument; $1 is a session id, so this is --session $1" >&2
       # And then exactly as `--session ID` reads it: an id is the same id whichever verb names it,
       # so it is resolved against the store and opens in the folder its daemon is in.

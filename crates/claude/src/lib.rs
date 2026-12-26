@@ -1710,14 +1710,28 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// The idempotency rule, in the one place it can be tested without a daemon. A `cc-` session names
-/// a conversation to read in, and only when the session is NOT already a resume: importing again
-/// would append a second copy of the conversation to a session that already holds it.
+/// The idempotency rule, in the one place it can be tested without a daemon. A `cc-` or `claude-`
+/// session names a conversation to read in, and only when the session is NOT already a resume:
+/// importing again would append a second copy of the conversation to a session that already holds it.
 pub fn import_target(resumed: bool, session_id: &str) -> Option<&str> {
     if resumed {
         return None;
     }
-    session_id.strip_prefix("cc-").filter(|id| !id.is_empty())
+    session_id
+        .strip_prefix("cc-")
+        .or_else(|| continued(session_id))
+        .filter(|id| !id.is_empty())
+}
+
+/// The prefix of a letibot session that continues a Claude Code conversation on the Claude engine:
+/// its history is imported and `claude -p --resume` runs its turns under the same Claude Code id.
+pub const CONTINUE_PREFIX: &str = "claude-";
+
+/// The Claude Code id a `claude-<id>` session continues.
+pub fn continued(session_id: &str) -> Option<&str> {
+    session_id
+        .strip_prefix(CONTINUE_PREFIX)
+        .filter(|id| is_session_id(id))
 }
 
 /// Where Claude Code's transcripts are, if they are anywhere: `$CLAUDE_PROJECTS_DIR` wins (a test,
