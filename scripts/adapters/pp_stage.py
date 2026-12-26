@@ -33,18 +33,28 @@ LORA_TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj"]
 
 # --- the link ------------------------------------------------------------------------------------
 
+# Stage 1 idles in a recv whenever the trainer waits for rollouts, for minutes per step once most groups
+# have no reward spread. NCCL's 10 min default killed stage 1 in such a wait; 2 h still ends a real hang.
+LINK_TIMEOUT_S = int(os.environ.get("PP_LINK_TIMEOUT_S", "7200"))
+
+
 class Link:
     """Point-to-point messages between the two stages over a private process group."""
 
-    def __init__(self, master, rank, device):
+    def __init__(self, master, rank, device, timeout_s=None):
+        from datetime import timedelta
+
         host, port = master.rsplit(":", 1)
         store = dist.TCPStore(host, int(port), 2, rank == 0, wait_for_workers=True)
         self.device = torch.device(device)
         self.peer = 1 - rank
+        self.timeout = timedelta(seconds=LINK_TIMEOUT_S if timeout_s is None else timeout_s)
         if self.device.type == "cuda":
-            self.pg = dist.ProcessGroupNCCL(store, rank, 2)
+            opts = dist.ProcessGroupNCCL.Options()
+            opts._timeout = self.timeout
+            self.pg = dist.ProcessGroupNCCL(store, rank, 2, opts)
         else:
-            self.pg = dist.ProcessGroupGloo(store, rank, 2)
+            self.pg = dist.ProcessGroupGloo(store, rank, 2, self.timeout)
 
     def send_tensor(self, t):
         self.pg.send([t.contiguous().to(self.device)], self.peer, 0).wait()
@@ -723,6 +733,7 @@ def main(argv=None):
     layers = load_layers(a.model, a.split, end, dev, getattr(torch, a.dtype), a.experts)
     print(f"stage 1: layers {a.split}-{end - 1} loaded on {dev}", file=sys.stderr, flush=True)
     link = Link(a.master, 1, a.device)
+    print(f"stage 1: link timeout {link.pg.options._timeout.total_seconds():.0f} s", file=sys.stderr, flush=True)
     Stage1(layers, link, a.split).serve()
     return 0
 
