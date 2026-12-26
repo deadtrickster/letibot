@@ -365,6 +365,11 @@ fn a_mark_on_a_crossed_line_reaches_the_other_box_both_ways() {
     wait_until("the link", || {
         a.peer.alive("mac1") && b.peer.alive("lab2x1")
     });
+    // A live link is not yet a roster: the far box's seats arrive after the handshake, and a dm to
+    // one before then is refused as an unknown addressee.
+    wait_until("the far seat in this box's roster", || {
+        a.peer.peer_seats().iter().any(|s| s.id == "mac1/s-b1")
+    });
 
     let here = sender.dm("pin-1", "mac1/s-b1", "the cache key moves with the branch");
     let there = target.line("the cache key moves").seq;
@@ -470,6 +475,9 @@ fn a_mark_on_an_operator_line_crosses_both_ways() {
     let person_b = seat(&b.server, OPERATOR, Seat::Operator);
     wait_until("the link", || {
         a.peer.alive("mac1") && b.peer.alive("lab2x1")
+    });
+    wait_until("the far seat in this box's roster", || {
+        a.peer.peer_seats().iter().any(|s| s.id == "mac1/s-b1")
     });
 
     let here = person.dm(
