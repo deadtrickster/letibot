@@ -427,7 +427,7 @@ fn the_binaries_exit_code_is_the_gates_verdict() {
     let (dir, base) = a_repo("bin", &[("src/lib.rs", at_base().as_str())]);
 
     // Nothing changed since the base: 0, and it says so in a line.
-    let out = Command::new(bin)
+    let out = letibot_testenv::command(bin)
         .args(["--repo", &dir.display().to_string(), &base, "HEAD"])
         .output()
         .unwrap();
@@ -436,7 +436,7 @@ fn the_binaries_exit_code_is_the_gates_verdict() {
     // A test deleted: 3, and the name is in what it printed.
     write(&dir, "src/lib.rs", &at_base().replace(KEEPS_LAST, ""));
     let head = commit(&dir, "remove a test");
-    let out = Command::new(bin)
+    let out = letibot_testenv::command(bin)
         .args(["--repo", &dir.display().to_string(), &base, &head])
         .output()
         .unwrap();
@@ -449,7 +449,7 @@ fn the_binaries_exit_code_is_the_gates_verdict() {
     assert!(text.contains("keeps_the_last_record"), "{text}");
 
     // The same, as JSON: one object per flag, with the fields the gate and a person both read.
-    let out = Command::new(bin)
+    let out = letibot_testenv::command(bin)
         .args(["--json", "--repo", &dir.display().to_string(), &base, &head])
         .output()
         .unwrap();
@@ -466,7 +466,7 @@ fn the_binaries_exit_code_is_the_gates_verdict() {
     assert_eq!(v["id"], "src/lib.rs#keeps_the_last_record");
 
     // A rev that is not a commit: 2 — cannot tell, which is not the same as nothing flagged.
-    let out = Command::new(bin)
+    let out = letibot_testenv::command(bin)
         .args(["--repo", &dir.display().to_string(), "no-such-rev", "HEAD"])
         .output()
         .unwrap();

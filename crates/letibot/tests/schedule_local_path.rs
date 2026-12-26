@@ -56,7 +56,7 @@ fn a_local_scheduled_command_resolves_through_the_hosts_path() {
     });
     std::fs::write(run.join("spec.json"), spec.to_string()).unwrap();
 
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_letibot-multi"))
+    let out = letibot_testenv::command(env!("CARGO_BIN_EXE_letibot-multi"))
         .args(["schedule", "exec"])
         .arg(&run)
         .current_dir(&root)

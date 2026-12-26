@@ -2061,6 +2061,7 @@ dependencies = [
  "letibot-paths",
  "letibot-plugin",
  "letibot-plugins",
+ "letibot-testenv",
  "letibot-tokencore",
  "letibot-tools",
  "letibot-transcript",

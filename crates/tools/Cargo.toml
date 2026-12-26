@@ -106,3 +106,5 @@ letibot-embeddings = { path = "../embeddings", features = ["testing"] }
 # The host's own hook-kind list, so the `plugin-hooks` skill is held to what the daemon asks
 # instead of to a second copy of that list written here.
 letibot-plugins = { path = "../plugins" }
+# Spawned letibot binaries drop the caller's `LETIBOT_*` doors.
+letibot-testenv.workspace = true
