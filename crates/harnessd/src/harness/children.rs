@@ -7987,6 +7987,9 @@ mod subagent_model_tests {
     /// resolver, and skipping is said out loud rather than passed off as green.
     #[test]
     fn a_cloud_model_resolves_when_the_box_holds_its_key() {
+        // Both reads resolve the key through `$HOME` and `$XDG_CONFIG_HOME`: held still, or a test
+        // that moves them makes the second read disagree with the first.
+        let _env = letibot_testenv::EnvGuard::lock();
         let has = letibot_provider::Preset::parse("deepseek")
             .ok()
             .is_some_and(|p| letibot_provider::keys::resolve(p, None, None).is_ok());
