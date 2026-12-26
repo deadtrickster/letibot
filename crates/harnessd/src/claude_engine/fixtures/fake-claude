@@ -1,8 +1,11 @@
 #!/bin/sh
 # A stand-in `claude -p` for tests: logs its argv and every stdin line beside itself, and answers
 # each line with one stream-json turn whose text is FAKE-CLAUDE-ANSWER. Never the real Claude Code.
+# A control request is acknowledged without a turn. A line with FAKE-SLOW streams a delta and
+# waits for the file `release` beside the fake before it answers.
 dir=$(dirname "$0")
 printf '%s\n' "$*" >>"$dir/argv"
+printf '%s\n' "$$" >>"$dir/pids"
 sid=00000000-0000-0000-0000-000000000000
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -17,6 +20,20 @@ n=0
 while IFS= read -r line; do
 	n=$((n + 1))
 	printf '%s\n' "$line" >>"$dir/stdin"
+	case $line in
+	*'"type":"control_request"'*)
+		rid=$(printf '%s' "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
+		printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$rid"
+		continue
+		;;
+	esac
+	case $line in
+	*FAKE-SLOW*)
+		printf '{"type":"stream_event","event":{"type":"message_start","message":{"model":"claude-fake"}},"session_id":"%s","parent_tool_use_id":null}\n' "$sid"
+		printf '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"FAKE-"}},"session_id":"%s","parent_tool_use_id":null}\n' "$sid"
+		while [ ! -e "$dir/release" ]; do sleep 0.1; done
+		;;
+	esac
 	printf '{"type":"system","subtype":"init","session_id":"%s","model":"claude-fake","permissionMode":"auto","cwd":"%s"}\n' "$sid" "$PWD"
 	printf '{"type":"assistant","message":{"model":"claude-fake","id":"msg_fake%s","type":"message","role":"assistant","content":[{"type":"text","text":"FAKE-CLAUDE-ANSWER"}],"usage":{"input_tokens":3,"output_tokens":2}},"parent_tool_use_id":null,"session_id":"%s","uuid":"6b16bd96-0bac-44cc-b3da-00000000a%03d"}\n' "$n" "$sid" "$n"
 	printf '{"type":"result","subtype":"success","is_error":false,"result":"FAKE-CLAUDE-ANSWER","session_id":"%s","total_cost_usd":0.0125,"usage":{"input_tokens":3,"output_tokens":2},"modelUsage":{"claude-fake":{"contextWindow":200000,"costUSD":0.0125}},"uuid":"6b16bd96-0bac-44cc-b3da-00000000b%03d"}\n' "$sid" "$n"

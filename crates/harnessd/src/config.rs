@@ -923,8 +923,9 @@ pub struct Config {
     /// Which engine runs this daemon's turns. `Claude` hands every turn to a `claude -p` the
     /// daemon owns: Claude Code runs its own tools, and this daemon keeps the record and the heads.
     pub engine: crate::claude_engine::Engine,
-    /// Claude Code's `--permission-mode` for that engine. Auto is how the operator runs it.
-    pub claude_mode: String,
+    /// Claude Code's `--permission-mode` when `--claude-permission-mode` names one; `None` follows
+    /// this session's approval point ([`crate::claude_engine::permission_mode`]).
+    pub claude_mode: Option<String>,
     /// Claude Code's model and, for a handed-over terminal session, its own session id.
     pub claude: crate::claude_engine::Choice,
     /// `--disallowedTools` rules every claude process gets; [`crate::claude_engine::DENY`] unless
@@ -1853,6 +1854,14 @@ fn mode_beyond_the_mode(mode: &letibot_tools::mode::Mode) -> &'static str {
 }
 
 impl Config {
+    /// The `--permission-mode` a Claude Code process of this session runs at: the flag's word, else
+    /// the one this session's approval point maps to.
+    pub fn claude_permission_mode(&self) -> String {
+        self.claude_mode
+            .clone()
+            .unwrap_or_else(|| crate::claude_engine::permission_mode(&self.mode).to_string())
+    }
+
     /// Who answers a card when the endpoint and the shadow both could: `[gatekeeper] via` when the
     /// operator wrote one, and otherwise what this box has configured - the endpoint first and the
     /// shadow behind it when both are there, because a box whose GPU is down still has the shadow.
@@ -2512,7 +2521,7 @@ impl Config {
             self_door_restart_budget: letibot_http::retry::SELF_DOOR_RESTART_BUDGET,
             stall_rounds: 5,
             engine: crate::claude_engine::Engine::Letibot,
-            claude_mode: "auto".to_string(),
+            claude_mode: None,
             claude: Default::default(),
             claude_deny: crate::claude_engine::DENY
                 .iter()
@@ -3123,7 +3132,7 @@ impl Config {
         if self.engine == crate::claude_engine::Engine::Claude {
             out.push(row(
                 letibot_sessionlog::protocol::ENGINE_MODE_KEY,
-                format!("{} (Claude Code)", self.claude_mode),
+                format!("{} (Claude Code)", self.claude_permission_mode()),
                 "--claude-permission-mode",
                 "",
             ));

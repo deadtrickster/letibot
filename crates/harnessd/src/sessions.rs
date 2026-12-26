@@ -3948,6 +3948,8 @@ impl<'a> Sessions<'a> {
         // What this session started goes with it (RH7's supervisor): every process it owns, on
         // every host, ended and recorded. A TURN ending does not come near this: a job started to
         // outlive its turn is what `background: true` means.
+        // Its `claude -p`, when it runs on Claude Code: idle, it would wait for the reaper.
+        crate::harness::release_claude(session_id);
         let ended = crate::supervise::teardown_session(session_id, "the session closing");
         if ended > 0 {
             eprintln!("  {session_id} · closed; {ended} supervised process(es) ended with it");

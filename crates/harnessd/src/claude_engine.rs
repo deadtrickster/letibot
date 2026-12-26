@@ -60,6 +60,22 @@ pub const DENY: &[&str] = &[
     "Bash(* | bash)",
 ];
 
+/// Claude Code's `--permission-mode` for a letibot approval point. Asks become this session's
+/// cards. Bypass only where the point's boundary is structural (a VM); a consented allow-all on this
+/// box runs auto mode with the deny list, and an unknown point asks.
+pub fn permission_mode(mode: &letibot_tools::mode::Mode) -> &'static str {
+    use letibot_tools::mode::Boundary;
+    match mode.name {
+        "read-only" => "plan",
+        "always-ask" => "default",
+        "writes allowed" => "acceptEdits",
+        "automode" | "automode-edits" => "auto",
+        _ if mode.boundary == Boundary::Structural => "bypassPermissions",
+        n if n.starts_with("allow-all") => "auto",
+        _ => "default",
+    }
+}
+
 /// A `/models` word or a stored choice naming Claude Code: `claude[/model][#session-uuid]`.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Choice {
@@ -509,6 +525,13 @@ pub fn user_line(text: &str) -> String {
 pub fn interrupt_line(request_id: &str) -> String {
     json!({"type": "control_request", "request_id": request_id,
            "request": {"subtype": "interrupt"}})
+    .to_string()
+}
+
+/// Moves a running process to another `--permission-mode`: the session's point changed.
+pub fn set_mode_line(request_id: &str, mode: &str) -> String {
+    json!({"type": "control_request", "request_id": request_id,
+           "request": {"subtype": "set_permission_mode", "mode": mode}})
     .to_string()
 }
 
@@ -972,6 +995,8 @@ pub struct Proc {
     pub mapper: Mapper,
     pub claude_id: String,
     pub live: Arc<Mutex<Live>>,
+    /// The `--permission-mode` the process runs at now.
+    pub mode: String,
     asks: u64,
 }
 
@@ -1092,6 +1117,7 @@ impl Proc {
             mapper: Mapper::new(&launch.claude_id),
             claude_id: launch.claude_id.clone(),
             live,
+            mode: launch.mode.clone(),
             asks: 0,
         })
     }
@@ -1127,6 +1153,18 @@ impl Proc {
         self.asks += 1;
         let id = format!("letibot-int-{}", self.asks);
         self.write(&interrupt_line(&id))
+    }
+
+    /// Moves the process to `mode` when it runs at another one.
+    pub fn set_mode(&mut self, mode: &str) -> std::io::Result<()> {
+        if self.mode == mode {
+            return Ok(());
+        }
+        self.asks += 1;
+        let id = format!("letibot-mode-{}", self.asks);
+        self.write(&set_mode_line(&id, mode))?;
+        self.mode = mode.to_string();
+        Ok(())
     }
 
     /// A line was taken off the channel.
