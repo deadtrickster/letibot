@@ -176,18 +176,19 @@ impl Answers {
         };
         // The operator's design: a leticode session IS its project's head, so a card raised while
         // their head is looking at a SIBLING session of this daemon goes to that head too. Every
-        // head attached to the daemon is offered the card, whatever session it shows, and the
-        // answer comes back through this session's sink. A daemon with no head at all is not an
-        // instant refusal either: the card waits out its expiry, and a head that attaches in the
-        // meantime finds it in the asking session's transcript.
+        // person's or chat's head on the daemon is offered the card, whatever session it shows, and
+        // the answer comes back through this session's sink. A bridge's per-session head is not.
+        // A daemon with no head at all is not an instant refusal either: the card waits out its
+        // expiry, and a head that attaches in the meantime finds it in the asking session's
+        // transcript.
         let farther: Vec<Arc<Hub>> = if who.is_empty() {
             let with_heads: Vec<Arc<Hub>> = hub
                 .peer_hubs()
                 .into_iter()
-                .filter(|h| !h.deciding_heads().is_empty())
+                .filter(|h| !sibling_answerers(h).is_empty())
                 .collect();
             for h in &with_heads {
-                who.extend(h.deciding_heads());
+                who.extend(sibling_answerers(h));
             }
             who.sort();
             who.dedup();
@@ -433,7 +434,8 @@ impl Answers {
                 None => {}
             }
             for peer in hub.peer_hubs() {
-                if peer.deciding_heads().is_empty() || relaid.iter().any(|h| Arc::ptr_eq(h, &peer))
+                if sibling_answerers(&peer).is_empty()
+                    || relaid.iter().any(|h| Arc::ptr_eq(h, &peer))
                 {
                     continue;
                 }
@@ -639,6 +641,13 @@ fn effect_of(outcome: &DecisionOutcome) -> &'static str {
         DecisionOutcome::Cancelled => "cancelled",
         DecisionOutcome::Escalate { .. } | DecisionOutcome::Unavailable => "unavailable",
     }
+}
+
+/// The heads on a sibling session that may take this session's card: a person's or a chat's. A
+/// bridge holds a `remote` head on every session it started, and that head speaks for its own
+/// session only - a relay there files the card under the wrong session.
+fn sibling_answerers(peer: &Arc<Hub>) -> Vec<String> {
+    peer.deciding_heads_except_where("", crate::waiting::a_waiting_head)
 }
 
 /// The daemon's pending set and the main session's name, when `hub` has no deciding head of its

@@ -1723,3 +1723,23 @@ fn dsml_markup_is_not_the_last_message() {
     )));
     assert_eq!(state.last_message(), "");
 }
+
+/// A card names its asker: a sibling's relayed card is not this session's ask, and a subagent's,
+/// a board's or an id of another shape is.
+#[test]
+fn a_card_from_a_sibling_session_is_known_by_its_id() {
+    let me = "s-1798285433757357037";
+    assert!(a_siblings_card(me, "adj-s-1798285430726242890-0003", false));
+    assert!(a_siblings_card(me, "q-s-1798285430726242890-0001", false));
+    assert!(!a_siblings_card(
+        me,
+        "adj-s-1798285433757357037-0003",
+        false
+    ));
+    assert!(!a_siblings_card(me, "q-s-1798285433757357037-0001", false));
+    assert!(!a_siblings_card(me, "adj-s-1798285430726242890-0003", true));
+    assert!(!a_siblings_card(me, "adj-1", false));
+    assert!(!a_siblings_card(me, "seat-ask:x-1", false));
+    assert!(!a_siblings_card(me, "cc-abc-1", false));
+    assert!(!a_siblings_card("", "adj-s-1-0001", false));
+}
