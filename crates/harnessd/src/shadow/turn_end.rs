@@ -93,17 +93,52 @@ pub fn question(
     }
 }
 
-/// The row the turn now ending began at: the last message that drove a turn.
-pub fn turn_start(items: &[TranscriptItem]) -> Option<usize> {
-    items.iter().rposition(|i| {
-        matches!(
-            i,
-            TranscriptItem::User {
-                speaker: Speaker::Operator | Speaker::Peer { .. },
-                ..
-            }
-        )
+/// The tags the daemon opens its restart and reseat rows with, which head-api reads the same way
+/// (`bridge::head_api::RESUME_TAGS`).
+const RESUME_TAGS: [&str; 2] = ["[restart]", "[reseat]"];
+
+fn is_resume(text: &str) -> bool {
+    RESUME_TAGS.iter().any(|tag| {
+        text.trim_start()
+            .strip_prefix(tag)
+            .is_some_and(|r| r.starts_with(' '))
     })
+}
+
+/// The row the turn now ending began at: the last message that drove a turn. An operator's or a
+/// peer's is one, and so is a WAKE - the harness's own row (a held batch, a room line, a restart or
+/// reseat notice) that follows a finished answer or a restart or reseat row - because a turn the
+/// session was woken into is judged on what IT did. Until 2026-12-26 a wake did not count, so every
+/// wake turn re-read the operator's whole turn from its prompt: the monitor re-proved the operator's
+/// findings and showed the model the operator's actions as the wake's own, and `[monitor] beyond
+/// the ask: wrote <spill file>` stood at the end of every wake turn of an idle session. head-api
+/// reads this same boundary for a chat's `turn_id` (`bridge::head_api::Turns`).
+pub fn turn_start(items: &[TranscriptItem]) -> Option<usize> {
+    let mut began = None;
+    // The turn before is over: a finished answer (no call, as `restart::open_turn_began` reads
+    // it) or a restart or reseat row. Only then does the harness's row open a turn.
+    let mut settled = false;
+    for (i, item) in items.iter().enumerate() {
+        match item {
+            TranscriptItem::User { speaker, .. } => match speaker {
+                Speaker::Operator | Speaker::Peer { .. } => {
+                    began = Some(i);
+                    settled = false;
+                }
+                Speaker::Agent if settled => {
+                    began = Some(i);
+                    settled = is_resume(&letibot_sessionlog::view::body_of(item));
+                }
+                Speaker::Agent => {}
+            },
+            TranscriptItem::Assistant { tool_calls, .. } => settled = tool_calls.is_empty(),
+            TranscriptItem::ToolResult { .. } => settled = false,
+            // A notice, an offer, a system row, a thought: the session's machinery, which moves
+            // nothing here.
+            _ => {}
+        }
+    }
+    began
 }
 
 /// What the session is told, from a fixed template and a verified quote.
