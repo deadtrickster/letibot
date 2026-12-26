@@ -38,7 +38,19 @@ fn legend_cells(screen: &[String]) -> Vec<(u16, u16)> {
 /// plain cell at the corner shows the default again.
 fn every_legend_opens(mut a: App, what: &str) {
     let screen = a.screen(120, 30);
-    let legends = legend_cells(&screen);
+    let mut legends = legend_cells(&screen);
+    // A card cut to the width gives its hint up first: its row is found by the head's own record.
+    if legends.is_empty() {
+        legends = a
+            .notice_rows
+            .iter()
+            .filter_map(|(y, _)| {
+                let cells = crate::app::keyhints::cells(screen.get(*y)?);
+                let x = cells.iter().position(|c| *c != ' ')?;
+                Some((x as u16, *y as u16))
+            })
+            .collect();
+    }
     assert!(
         !legends.is_empty(),
         "{what}: no row says `{CLICK}`:\n{}",

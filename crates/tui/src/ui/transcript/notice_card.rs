@@ -605,14 +605,17 @@ mod tests {
         );
     }
 
-    /// A card cut to a width keeps its hint whenever the facts can leave it room, and gives it up
-    /// whole when they cannot - the reader who cannot see anything else needs the door first.
+    /// A card that does not fit gives up its hint before any of its facts: the row opens on a
+    /// click whether or not it says so.
     #[test]
-    fn a_card_cuts_to_its_width_and_keeps_the_hint() {
+    fn a_card_cut_to_its_width_drops_the_hint_first() {
         let c = session_notice("[answer] on \"the row\": the operator chose \"Postpone it\"");
         let cut = c.cut(40);
-        assert!(cut.text.ends_with("click for details"), "{}", cut.text);
+        assert!(!cut.text.contains("click for details"), "{}", cut.text);
+        assert!(cut.text.starts_with("answer · chose"), "{}", cut.text);
         assert!(visible_width(&cut.text) <= 40, "{}", cut.text);
+        let whole = c.cut(200);
+        assert!(whole.text.ends_with("click for details"), "{}", whole.text);
         let narrow = c.cut(12);
         assert!(
             !narrow.text.contains("click for details"),

@@ -201,7 +201,7 @@ fn one_retried_call_is_one_row_at_eighty_columns() {
         at_two.join("\n")
     );
     assert_eq!(
-        two[0], "    session · retrying: 2 attempts, 503 server … · click for details",
+        two[0], "    retrying: 2 attempts, 503 server error, 4s · click for details",
         "the row names the count and which failure, which is what this frame keeps"
     );
 
@@ -220,7 +220,7 @@ fn one_retried_call_is_one_row_at_eighty_columns() {
         at_three.join("\n")
     );
     assert_eq!(
-        three[0], "    session · retrying: 3 attempts, 503 server … · click for details",
+        three[0], "    retrying: 3 attempts, 503 server error, 6s · click for details",
         "the same row, at the count the ladder is at"
     );
 
@@ -239,7 +239,7 @@ fn one_retried_call_is_one_row_at_eighty_columns() {
         settled.join("\n")
     );
     assert_eq!(
-        one[0], "    session · gave up after 3 attempts: 503 ser… · click for details",
+        one[0], "    gave up after 3 attempts: 503 server error · click for details",
         "the row's last value is how the call ended, as far as this frame keeps it"
     );
     assert!(

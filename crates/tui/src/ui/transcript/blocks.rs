@@ -9,11 +9,30 @@ use rano::agent::blocks::{QueuedBlock, SessionBlock, UserBlock};
 /// the lie the gate refuses. No accent bar, no raised block, the faint register - but the label stays.
 pub(crate) fn session_block(text: &str, ts: u64, cfg: &RenderConfig) -> Vec<String> {
     let folded = fold_cells(text);
+    let text = folded.unwrap_or_else(|| text.to_string());
+    if bare(cfg) {
+        let drawn = labelled_lines(
+            "",
+            rano::style::Role::Faint,
+            Some(rano::style::Role::Faint),
+            &text,
+            &clock_time(ts),
+            cfg.width,
+        );
+        return row_strings(&drawn, cfg.palette());
+    }
     let block = SessionBlock {
-        text: folded.unwrap_or_else(|| text.to_string()),
+        text,
         stamp: clock_time(ts),
     };
     row_strings(&block.lines(cfg.width), cfg.palette())
+}
+
+/// Narrower than this, a session row drops its `session · ` lead: the columns go to what it says.
+const BARE_BELOW: usize = 90;
+
+fn bare(cfg: &RenderConfig) -> bool {
+    cfg.width < BARE_BELOW
 }
 
 /// A row under its own label instead of `session · `, drawn the way rano's `SessionBlock` lays one
@@ -198,11 +217,22 @@ pub(crate) fn session_card_block(
         .map(|l| l.text.as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    let block = SessionBlock {
-        text,
-        stamp: clock_time(ts),
+    let mut drawn = if bare(cfg) {
+        labelled_lines(
+            "",
+            Role::Faint,
+            Some(Role::Faint),
+            &text,
+            &clock_time(ts),
+            cfg.width,
+        )
+    } else {
+        SessionBlock {
+            text,
+            stamp: clock_time(ts),
+        }
+        .lines(cfg.width)
     };
-    let mut drawn = block.lines(cfg.width);
     // One drawn line per card line: each was cut to the block's columns, so none wraps.
     if drawn.len() == lines.len() {
         for (l, cl) in drawn.iter_mut().zip(lines) {
@@ -238,7 +268,16 @@ pub(crate) fn session_text_cols(ts: u64, cfg: &RenderConfig) -> usize {
     // Less the row's own two-column indent, which rano's count leaves out: a line cut to its count
     // drew past the frame by two, and the frame's truncation took the clock - every full-length
     // one-line card lost its `HH:MM:SS` to `HH:MM...`.
-    SessionBlock::text_cols(&clock_time(ts), cfg.width)
+    let stamp = clock_time(ts);
+    if bare(cfg) {
+        // `labelled_lines` with no label: the indent, the gap before the clock, and the clock.
+        return cfg
+            .width
+            .max(20)
+            .saturating_sub(rano::agent::text::visible_width(&stamp) + 4)
+            .max(8);
+    }
+    SessionBlock::text_cols(&stamp, cfg.width)
         .saturating_sub(2)
         .max(8)
 }

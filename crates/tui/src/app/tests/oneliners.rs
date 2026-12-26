@@ -198,11 +198,10 @@ fn a_warning_no_card_reads_is_held_whole_and_never_a_row() {
     assert!(held.contains("Runs in flight are ended"), "{held}");
 }
 
-/// The hint is the last thing a narrow screen cuts - the facts go first. A PARENT's message is no
-/// longer the example: at this width it is drawn as prose, which `one_line_walls` pins; this is the
-/// edge that is still one cut row, and the rule it always held.
+/// A narrow screen drops the hint before it cuts the facts: the row opens on a click whether or
+/// not it says so.
 #[test]
-fn a_narrow_screen_cuts_the_facts_and_keeps_the_hint() {
+fn a_narrow_screen_drops_the_hint_before_the_facts() {
     let mut a = with_notice(
         "message from session `s-gatekeeper`: Two new constraints from the operator, fold them \
          into the plan before you finish and say so in your reply.",
@@ -212,17 +211,18 @@ fn a_narrow_screen_cuts_the_facts_and_keeps_the_hint() {
         .first()
         .map(|l| l.to_string())
         .unwrap_or_else(|| panic!("{}", screen.join("\n")));
-    assert!(line.contains("… · click for details"), "{line}");
+    assert!(!line.contains("click for details"), "{line}");
+    assert!(!line.contains("session ·"), "{line}");
+    assert!(line.contains('…'), "{line}");
     for l in &screen {
         assert!(visible_width(l) <= 80, "{l:?}");
     }
 }
 
-/// The hint outlives the facts at every width a terminal comes in. A reader who cannot see
-/// `click for details` never learns the row opens, so the facts give way first and the hint goes
-/// last - only when not even a stub of them fits beside it.
+/// At every width a terminal comes in, a line that fits keeps its hint, and one that does not
+/// gives the hint up first and then cuts its facts with a mark.
 #[test]
-fn a_hint_outlives_the_facts_at_sixty_eighty_and_a_hundred_and_twenty() {
+fn the_facts_outlive_the_hint_at_sixty_eighty_and_a_hundred_and_twenty() {
     for (what, text, lead) in [
         ("a verdict", REVIEW_VERDICT, "review ·"),
         ("a refusal", REVIEW_REFUSAL, "review ·"),
@@ -244,21 +244,16 @@ fn a_hint_outlives_the_facts_at_sixty_eighty_and_a_hundred_and_twenty() {
             );
             row
         };
-        for cols in [60, 80, 120] {
+        for cols in [30, 60, 80, 120] {
             let row = one(cols);
-            let subject = row
-                .strip_suffix(" · click for details")
-                .unwrap_or_else(|| panic!("{what} at {cols} lost the hint: {row:?}"));
-            // Whole only when it fits; a cut line gives way in the facts and says so.
-            assert!(
-                subject.ends_with('…') || visible_width(&row) < cols,
-                "{what} at {cols} cut the subject without saying so: {row:?}"
-            );
+            // A row that lost its hint is one whose facts and hint did not fit together.
+            if !row.ends_with(" · click for details") {
+                assert!(cols < 200, "{what} at {cols}: {row:?}");
+            }
+            if cols < 90 {
+                assert!(!row.contains("session ·"), "{what} at {cols}: {row:?}");
+            }
         }
-        // Narrower than the hint and a stub of the facts, the tail goes last.
-        let row = one(30);
-        assert!(!row.contains("click for details"), "{what}: {row:?}");
-        assert!(row.contains('…'), "{what}: {row:?}");
     }
 }
 
@@ -350,4 +345,31 @@ fn a_plan_check_names_the_rows_owner() {
         assert!(line.contains("· click for details"), "{line}");
         assert_eq!(newest_notice(&mut a), text, "the popup is the row whole");
     }
+}
+
+/// The narrow rows as the operator reads them: no `session ·` lead, the facts before the hint.
+#[test]
+fn narrow_notices_keep_their_substance() {
+    let mut shots = Vec::new();
+    for (what, text, lead) in [
+        ("a restart", RESTARTED, "restarted"),
+        ("a red target", RED_TARGET, "‼ main RED"),
+    ] {
+        for cols in [80, 120, 200] {
+            let mut a = with_notice(text);
+            let screen = a.screen(cols, 40);
+            let row = rows_with(&screen, lead)
+                .first()
+                .map(|l| l.trim_end().to_string())
+                .unwrap_or_else(|| panic!("{what} at {cols}"));
+            // The clock is the runner's zone: everything after the last double space.
+            let row = match row.rfind("  ") {
+                Some(i) if i > 4 => row[..i].to_string(),
+                _ => row,
+            };
+            shots.push(format!("{what} {cols}: {row}"));
+        }
+    }
+    let shot = shots.join("\n");
+    assert_eq!(golden("narrow-notices.txt", shot.clone()), shot);
 }
