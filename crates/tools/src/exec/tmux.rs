@@ -69,7 +69,8 @@ pub fn own_server(dir: &Path, session_tmp: Option<&Path>) -> Vec<(String, String
 /// DIRECTORY, so `/tmp/tmux-<uid>/default` is still out of reach.
 pub fn own_server_dir(dir: &Path, session_tmp: Option<&Path>) -> PathBuf {
     let own = dir.join("tmux");
-    let base = if fits(&own) {
+    let fell_back = !fits(&own);
+    let base = if !fell_back {
         own
     } else {
         let hash = crate::spill::content_hash(dir.as_os_str().as_encoded_bytes());
@@ -85,7 +86,43 @@ pub fn own_server_dir(dir: &Path, session_tmp: Option<&Path>) -> PathBuf {
         short
     };
     make_0700(&base);
+    if fell_back {
+        own_by(&base, dir);
+    }
     base
+}
+
+/// The file in a short base that names the session directory it stands in for.
+const OWNER: &str = ".owner";
+
+/// Write down whose short base this is, and sweep the short bases whose session directory is gone,
+/// once per process since `/tmp` can hold many. A base nobody's directory names is a server nobody
+/// can reach again, and every session would otherwise leave one behind for good.
+fn own_by(base: &Path, dir: &Path) {
+    static SWEPT: std::sync::Once = std::sync::Once::new();
+    SWEPT.call_once(|| sweep_orphans(Path::new("/tmp")));
+    let file = base.join(OWNER);
+    if std::fs::read(&file).ok().as_deref() != Some(dir.as_os_str().as_encoded_bytes()) {
+        let _ = std::fs::write(&file, dir.as_os_str().as_encoded_bytes());
+    }
+}
+
+/// Remove every `letibot-tmux-*` under `tmp` whose [`OWNER`] names a directory that no longer
+/// exists. A base with no owner file is left: nothing says whose it is.
+fn sweep_orphans(tmp: &Path) {
+    use std::os::unix::ffi::OsStrExt;
+    for entry in std::fs::read_dir(tmp).into_iter().flatten().flatten() {
+        if !entry.file_name().as_bytes().starts_with(b"letibot-tmux-") {
+            continue;
+        }
+        let Ok(owner) = std::fs::read(entry.path().join(OWNER)) else {
+            continue;
+        };
+        let owner = Path::new(std::ffi::OsStr::from_bytes(&owner));
+        if owner.is_absolute() && !owner.exists() {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 fn make_0700(dir: &Path) {
@@ -140,6 +177,35 @@ mod tests {
         assert_eq!(base, own_server_dir(deep, None));
         // And two sessions never share one.
         assert_ne!(base, own_server_dir(&deep.join("sub"), None));
+    }
+
+    /// A short base names the session directory it stands in for, and the sweep removes the bases
+    /// whose directory is gone and keeps the rest - including one nothing names.
+    #[test]
+    fn a_short_base_whose_session_directory_is_gone_is_swept() {
+        let tmp = std::env::temp_dir().join(format!("tmux-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let live = tmp.join("live-session");
+        std::fs::create_dir_all(&live).unwrap();
+        let base = |name: &str, owner: Option<&Path>| {
+            let b = tmp.join(format!("letibot-tmux-{name}"));
+            std::fs::create_dir_all(&b).unwrap();
+            if let Some(o) = owner {
+                std::fs::write(b.join(OWNER), o.as_os_str().as_encoded_bytes()).unwrap();
+            }
+            b
+        };
+        let kept = base("live", Some(&live));
+        let gone = base("gone", Some(&tmp.join("a-session-that-ended")));
+        let unnamed = base("unnamed", None);
+        sweep_orphans(&tmp);
+        assert!(kept.exists(), "a live session's base is kept");
+        assert!(
+            !gone.exists(),
+            "a base whose session directory is gone is swept"
+        );
+        assert!(unnamed.exists(), "a base nothing names is left alone");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     /// `TMUX` is a client's own socket path, and it wins over `TMUX_TMPDIR`; nothing a project file
