@@ -181,6 +181,8 @@ fn runner_of(parts: &Parts, dir: &Path, at: Mode) -> HarnessTaskRunner {
 fn a_reviewer_of_a_live_allow_all_owner_opens_at_its_point_with_no_asks() {
     use crate::config::Seat;
     use letibot_tools::{Access, GateCall, GateDecision};
+    // Its sessions seat a shell, whose boundary binds paths under `$HOME`.
+    let _env = letibot_testenv::EnvGuard::lock();
     let dir = Scratch::new("seat-inherits-reviewer");
     let parts = Parts::load(&Config::for_this_box(&dir.0)).expect("the tokeniser loads");
     // The owner: the operator's session at `allow-all`, as `/mode` leaves it on this box. And the
@@ -274,6 +276,7 @@ fn a_reviewer_of_a_live_allow_all_owner_opens_at_its_point_with_no_asks() {
 /// hands down, and an owner that is not open here (or open at another point).
 #[test]
 fn only_a_live_allow_all_owner_hands_its_point_to_a_reviewer() {
+    let _env = letibot_testenv::EnvGuard::lock();
     for (at, hands) in [
         (Mode::ALLOW_ALL_HERE, true),
         // A VM's allow-all speaks for its guest; a confined host's must not hand down less
