@@ -1052,6 +1052,10 @@ if "--find-foreign" in sys.argv:
         sys.exit(0)
     sys.stderr.write("no Claude Code conversation `nope` under /p. The closest:\n  cc-e90320f4\n")
     sys.exit(1)
+if "--forget-foreign" in sys.argv:
+    word = sys.argv[sys.argv.index("--forget-foreign") + 1]
+    print("forgot claude-e90320f4-b550-4aa0-aa11-1c2673df88e8 (" + word + ")")
+    sys.exit(0)
 if "--find-session" in sys.argv:
     name = sys.argv[sys.argv.index("--find-session") + 1]
     # An id this folder's store holds is this folder's session, whatever project file its rows
@@ -1268,6 +1272,19 @@ PYTTY
   out="$(RUN_WS="$T/contcc" run "$DEFAULT_ONLY" --continue claude-nope)"
   expect "--continue claude-ID with no such transcript lists the closest" "$out" "The closest:"
   refuse "  ...and starts nothing" "$(daemon_argv)" "--session"
+
+  # 5a'. `--forget claude-ID` drops the import's session so the next `--continue` imports again:
+  # with no terminal to ask on it needs `--yes`, and it starts no daemon either way.
+  fresh
+  out="$(RUN_WS="$T/contcc" run "$DEFAULT_ONLY" --forget claude-e903)"
+  expect "--forget with no terminal and no --yes is refused" "$out" "pass --yes"
+  refuse "  ...and asks the store nothing" "$(cat "$T/argv.log" 2> /dev/null)" "--forget-foreign"
+  fresh
+  out="$(RUN_WS="$T/contcc" run "$DEFAULT_ONLY" --forget claude-e903 --yes)"
+  expect "--forget claude-ID --yes asks the store to forget it" "$(cat "$T/argv.log")" \
+    "--forget-foreign claude-e903 --yes"
+  expect "  ...and says what it forgot" "$out" "forgot claude-e90320f4"
+  refuse "  ...and starts no daemon" "$(daemon_argv)" "--session"
 
   # 5b. A FLAG AFTER A REOPEN VERB is a flag in the wrong place. The flag loop is ABOVE the verb, so
   # nothing has read the word, and below the verb `$@` is a one-shot's prompt: `letibot --session ID
