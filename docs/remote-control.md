@@ -431,7 +431,8 @@ data: {"seq":12,"role":"notice","text":"#41 [host] from cc@rano (session) to all
 `row` is an additive event kind beside the default `message` chunks: a client that knows none
 ignores it, and no fence version or protocol number moves. Its `data` is one item exactly as
 `GET /v1/sessions/{model}/history` spells it - `seq`, `role`, `text`, `ts`, `turn_id`, plus a
-notice's `of` and `messages` - so a live row and the history row of the same transcript row are the
+notice's `of` and `messages`, plus `wake: true` on the row that opened a wake turn (see `turn_id`
+under the history route) - so a live row and the history row of the same transcript row are the
 same item. `role` is `user` or `notice`:
 
 - `notice` - a room message, a `[monitor]` note, a `[meanwhile]` digest, another session's words:
@@ -831,10 +832,16 @@ oldest first:
   own either; the tool row it stopped is, with its outcome. A card's answer is read from the row
   after it - one row beyond the page is read for that, so a card as the page's last row still says
   what was answered.
-- `turn_id` names the turn a row belongs to: `<transcript id>#<seq of the operator prompt that
-  opened it>`, and `null` for rows before the first prompt. The rows just above a page are read to
-  find it - up to 512 of them - so a turn longer than that has no id on its oldest rows. An operator
-  line typed to steer a running turn opens a turn of its own: the store keeps nothing finer.
+- `turn_id` names the turn a row belongs to: `<transcript id>#<seq of the row that opened it>`,
+  and `null` for rows before the first prompt. The operator's prompt opens a turn, and so does a
+  **wake**: an agent's or a peer's row - a `[meanwhile]` batch, a room message, a `[restart]` or
+  `[reseat]` notice - that follows a finished answer (an assistant row with text and no calls) or a
+  restart or reseat row. That row's item also carries `wake: true`; nothing else does. A delivery
+  that lands inside a running turn keeps the current turn. A chat groups rows into messages by
+  `turn_id`, and until 2026-12-26 every wake turn inherited the operator's, so several wakes merged
+  into one message. The rows just above a page are read to find it - up to 512 of them - so a turn
+  longer than that has no id on its oldest rows. An operator line typed to steer a running turn
+  opens a turn of its own: the store keeps nothing finer.
 - Paging reads the session's **current** transcript, not the chain of transcripts a compaction
   forks, because a compaction's replaced rows are not what the session answers from: they are not
   replayed. The page is read from the session store, which lags the live log by a beat.

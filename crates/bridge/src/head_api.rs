@@ -1089,9 +1089,11 @@ struct Live {
     baseline: u64,
     /// What the daemon last said the session is waiting on, for the deadline notice (R719).
     activity: Activity,
-    /// The turn a row this stream announces belongs to, as history names it: seeded from the
-    /// snapshot's last operator prompt, so a follow-on's first row names the turn it joined.
+    /// The turn a row this stream announces belongs to, as history names it, and where the
+    /// snapshot's last row left the boundary: seeded from the snapshot by the same reading the
+    /// replay makes, so a follow-on's first row names the turn it joined and a wake opens its own.
     turn: Option<String>,
+    boundary: Boundary,
     /// What the attach snapshot said the running turn was doing, for the server's `progress` row.
     progress: progress::Fold,
     detached: bool,
@@ -1281,7 +1283,10 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
         ));
     };
     let baseline = snapshot.as_ref().map(|s| s.seq).unwrap_or(0);
-    let turn = snapshot.as_ref().and_then(|s| snapshot_turn(s));
+    let (turn, boundary) = snapshot
+        .as_ref()
+        .map(|s| snapshot_turn(s))
+        .unwrap_or((None, Boundary::Start));
     let (open, secrets, turn_in_flight, running, activity) = match &snapshot {
         Some(s) => (
             s.open_decisions.clone(),
@@ -1313,6 +1318,7 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
         baseline,
         activity,
         turn,
+        boundary,
         progress: snapshot
             .as_ref()
             .map(|s| progress::Fold::from_snapshot(s))
@@ -1321,16 +1327,130 @@ fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, Str
     })
 }
 
-/// The turn a follow-on's rows belong to, from the attach snapshot: the last operator prompt it
-/// holds, named the way `history_items_of` names a turn from the same row.
-fn snapshot_turn(snapshot: &Snapshot) -> Option<String> {
-    snapshot.items.iter().rev().find_map(|i| match &i.item {
-        Some(TranscriptItem::User {
-            speaker: Speaker::Operator,
-            ..
-        }) => turn_of(&i.item_id),
-        _ => None,
+/// The turn a follow-on's rows belong to, from the attach snapshot, and where its last row left
+/// the boundary: the same reading `history_items_of` makes of the same rows, so a row the stream
+/// announces next names the turn history gives it tomorrow.
+fn snapshot_turn(snapshot: &Snapshot) -> (Option<String>, Boundary) {
+    let mut turns = Turns::default();
+    for i in &snapshot.items {
+        let Some(item) = &i.item else {
+            continue;
+        };
+        let row = serde_json::to_value(item).ok();
+        turns.step(&i.item_id, &i.kind, Some(item), row.as_ref());
+    }
+    (turns.turn, turns.boundary)
+}
+
+/// Where the conversation stands between rows, which is what decides whether the next row opens a
+/// turn. Only the conversation moves it: a notice, an offer, a system row or a reasoning row is
+/// the session's machinery or a thought, and leaves the boundary where the row before it did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Boundary {
+    /// No row of the conversation yet: rows before the first prompt belong to no turn.
+    #[default]
+    Start,
+    /// A finished answer: an assistant row with text and no calls. The turn is over, and the next
+    /// thing anybody says to the session starts another.
+    Answer,
+    /// A `[restart]` or `[reseat]` row: the daemon's own word that it lost or moved the
+    /// conversation, after which whatever the session is handed is new work.
+    Resumed,
+    /// A prompt, a call, a result, a question's card, a delivery inside a running turn.
+    Mid,
+}
+
+/// The tags the daemon opens its restart and reseat rows with (`harness::restart`,
+/// `harness::wall`, the plugin SDK's `readers::reseat`).
+const RESUME_TAGS: [&str; 2] = ["[restart]", "[reseat]"];
+
+fn is_resume(text: &str) -> bool {
+    RESUME_TAGS.iter().any(|tag| {
+        text.trim_start()
+            .strip_prefix(tag)
+            .is_some_and(|r| r.starts_with(' '))
     })
+}
+
+/// Which turn each row belongs to, read row by row: one reading for the replay, the attach
+/// snapshot and the live stream. A turn is the operator's prompt and everything the session
+/// answers it with - and a wake turn is its own: an agent's or a peer's row (a held batch, a room
+/// message, a restart or reseat notice) that follows a finished answer or a restart or reseat
+/// opens one, named by its own row. A delivery that lands inside a running turn stays in that
+/// turn. Before 2026-12-26 only an operator's prompt moved the turn, so every wake turn inherited
+/// the operator's turn id and a chat that groups rows by it merged them into one message and
+/// lost the later ones.
+#[derive(Debug, Default)]
+struct Turns {
+    turn: Option<String>,
+    boundary: Boundary,
+    /// The row just read opened the turn it is named by, as a wake: its item carries `wake`.
+    woke: bool,
+    /// The row just read was a question's card: the user row right after it is that card's
+    /// answer and not a prompt (`history_items_of` folds it into the card's note).
+    after_card: bool,
+}
+
+impl Turns {
+    /// Read one row: `item_id` is `<transcript>.<seq>`, `kind` the stored kind, `item` the row as
+    /// the daemon typed it (a stored row this build cannot read has `None`), and `row` the same as
+    /// JSON, which is what `history_role` reads a speaker off.
+    fn step(
+        &mut self,
+        item_id: &str,
+        kind: &str,
+        item: Option<&TranscriptItem>,
+        row: Option<&Value>,
+    ) {
+        self.woke = false;
+        let role = row.and_then(|r| history_role(kind, r));
+        let answer = std::mem::take(&mut self.after_card) && kind == "user" && role == Some("user");
+        if answer {
+            // The card's answer: not a prompt, and the turn goes on under the card's turn.
+            return;
+        }
+        match (kind, role) {
+            ("user", Some("user")) => self.open(item_id, false, ""),
+            ("user", Some("notice"))
+                if matches!(self.boundary, Boundary::Answer | Boundary::Resumed) =>
+            {
+                let text = row.map(row_text).unwrap_or_default();
+                self.open(item_id, true, &text);
+            }
+            ("user", Some("card")) => {
+                self.after_card = true;
+                self.boundary = Boundary::Mid;
+            }
+            // The daemon's own reading of a closed turn (`restart::open_turn_began`): an assistant
+            // row with no call closes it, whatever its text.
+            ("assistant", _) => {
+                let calls = match item {
+                    Some(TranscriptItem::Assistant { tool_calls, .. }) => Some(tool_calls.len()),
+                    None => row.and_then(|r| r["tool_calls"].as_array()).map(Vec::len),
+                    _ => None,
+                };
+                self.boundary = if calls.unwrap_or(1) == 0 {
+                    Boundary::Answer
+                } else {
+                    Boundary::Mid
+                };
+            }
+            ("user" | "tool_result", _) => self.boundary = Boundary::Mid,
+            // A notice, an offer, a system row, a thought: the session's machinery, which leaves
+            // the boundary where the row before it did.
+            _ => {}
+        }
+    }
+
+    fn open(&mut self, item_id: &str, wake: bool, text: &str) {
+        self.turn = turn_of(item_id);
+        self.woke = wake;
+        self.boundary = if wake && is_resume(text) {
+            Boundary::Resumed
+        } else {
+            Boundary::Mid
+        };
+    }
 }
 
 /// The turn a row belongs to, as a history item names it: `<transcript>#<prompt row seq>`. Both
@@ -6462,7 +6582,7 @@ pub(crate) fn history_items_of(
         }
     }
     let mut items = Vec::new();
-    let mut turn: Option<String> = None;
+    let mut turns = Turns::default();
     let mut asked: Option<String> = None;
     for (i, (seq, kind, _json, ts)) in rows.iter().enumerate() {
         let (row, item) = &parsed[i];
@@ -6478,11 +6598,16 @@ pub(crate) fn history_items_of(
         if answer_of[i] {
             continue;
         }
-        // A turn is the operator's prompt and everything the session answers it with. Rows before
-        // the first prompt — a resumed header, say — belong to none.
-        if role == "user" {
-            turn = Some(format!("{transcript}#{seq}"));
-        }
+        // A turn is named by the row that opened it: the operator's prompt, or the row that woke
+        // the session into a turn of its own (`Turns`). Rows before the first - a resumed header,
+        // say - belong to none.
+        turns.step(
+            &format!("{transcript}.{seq}"),
+            kind,
+            item.as_ref(),
+            Some(row),
+        );
+        let woke = turns.woke;
         if i < scan || i >= scan + take {
             continue;
         }
@@ -6494,9 +6619,13 @@ pub(crate) fn history_items_of(
             "tool" => tool_row(row, item.as_ref(), &calls, *ts),
             _ => row_text(row),
         };
-        let mut entry = json!({"seq": seq, "role": role, "text": text, "ts": ts, "turn_id": turn});
+        let mut entry =
+            json!({"seq": seq, "role": role, "text": text, "ts": ts, "turn_id": turns.turn});
         if role == "notice" {
             notice_facts(&mut entry, &text, item.as_ref());
+        }
+        if woke {
+            entry["wake"] = json!(true);
         }
         items.push(entry);
     }
@@ -6505,8 +6634,15 @@ pub(crate) fn history_items_of(
 
 /// One live transcript row as the history item the stream's `row` event carries: the same keys
 /// `history_items_of` builds, with the same text, `of` and `messages`. Only `user` and `notice`
-/// rows ride here - assistant text, tools and cards are the stream's own content.
-fn live_row(item_id: &str, item: &TranscriptItem, ts: u64, turn: Option<&str>) -> Option<Value> {
+/// rows ride here - assistant text, tools and cards are the stream's own content. `wake` marks the
+/// row that opened a wake turn, as the replay marks it.
+fn live_row(
+    item_id: &str,
+    item: &TranscriptItem,
+    ts: u64,
+    turn: Option<&str>,
+    wake: bool,
+) -> Option<Value> {
     let seq = item_id.rsplit_once('.')?.1.parse::<u64>().ok()?;
     let row = serde_json::to_value(item).ok()?;
     let role = history_role(letibot_tokencore::store::item_kind(item), &row)?;
@@ -6517,6 +6653,9 @@ fn live_row(item_id: &str, item: &TranscriptItem, ts: u64, turn: Option<&str>) -
     let mut entry = json!({"seq": seq, "role": role, "text": text, "ts": ts, "turn_id": turn});
     if role == "notice" {
         notice_facts(&mut entry, &text, Some(item));
+    }
+    if wake {
+        entry["wake"] = json!(true);
     }
     Some(entry)
 }
@@ -9861,8 +10000,14 @@ fn follow_turn(
     // Row ids already sent on the stream: a large row is announced empty and then bodied, so the
     // pair must not draw twice.
     let mut rows: HashSet<String> = HashSet::new();
-    // The history-style turn id each row carries, advanced by an operator prompt row.
-    let mut turn = live.turn.clone();
+    // The history-style turn id each row carries, and where the row before it left the boundary:
+    // seeded from the attach snapshot by the replay's own reading, so the prompt this completion
+    // sent opens the turn and a wake after it opens another (`Turns`).
+    let mut turns = Turns {
+        turn: live.turn.clone(),
+        boundary: live.boundary,
+        ..Turns::default()
+    };
     // Every file this turn changed, so the stream can close with the summary the card draws.
     let mut files = diffs::TurnFiles::default();
     let mut round_text = 0usize;
@@ -9978,8 +10123,10 @@ fn follow_turn(
                         // Its turn is opening: the claim on the status row is over.
                         claim = None;
                         // The prompt this completion sent is the chat's own message: it opens the
-                        // turn, and is not sent back as a row.
-                        turn = row_id.and_then(turn_of).or(turn);
+                        // turn, and is not sent back as a row - whatever speaker the daemon gave it.
+                        if let Some(id) = row_id {
+                            turns.open(id, false, "");
+                        }
                     } else if claim.is_some()
                         && row.is_some_and(|r| matches!(r, TranscriptItem::User { .. }))
                     {
@@ -10126,17 +10273,20 @@ fn follow_turn(
                         }
                         // The record's other rows ride the stream as their own event: a notice the
                         // turn was handed (a room message, a monitor note) or a prompt another head
-                        // sent. `turn` moves with an operator row first, as history names it.
+                        // sent. Every row moves the turn as history reads it: an operator's prompt
+                        // opens one, and so does a wake after a finished answer.
                         if let (Some(id), Some(row)) = (row_id, row)
                             && rows.insert(id.to_string())
                         {
-                            let role = serde_json::to_value(row).ok().and_then(|r| {
-                                history_role(letibot_tokencore::store::item_kind(row), &r)
-                            });
-                            if role == Some("user") {
-                                turn = turn_of(id).or(turn);
-                            }
-                            if let Some(entry) = live_row(id, row, ts, turn.as_deref())
+                            let json = serde_json::to_value(row).ok();
+                            turns.step(
+                                id,
+                                letibot_tokencore::store::item_kind(row),
+                                Some(row),
+                                json.as_ref(),
+                            );
+                            let woke = turns.woke;
+                            if let Some(entry) = live_row(id, row, ts, turns.turn.as_deref(), woke)
                                 && !emitter.row(&entry)
                             {
                                 return FollowEnd::ClientGone;
@@ -10693,6 +10843,387 @@ mod tests {
                 .unwrap()
                 .starts_with("[monitor] beyond the ask")
         );
+    }
+
+    fn said(speaker: letibot_transcript::Speaker, text: &str) -> TranscriptItem {
+        TranscriptItem::User {
+            parts: vec![UserPart::Text { text: text.into() }],
+            speaker,
+        }
+    }
+
+    fn op(text: &str) -> TranscriptItem {
+        said(letibot_transcript::Speaker::Operator, text)
+    }
+
+    fn agent(text: &str) -> TranscriptItem {
+        said(letibot_transcript::Speaker::Agent, text)
+    }
+
+    fn call(text: &str, tool: &str) -> TranscriptItem {
+        TranscriptItem::Assistant {
+            text: text.into(),
+            tool_calls: vec![letibot_transcript::ToolCall {
+                id: format!("call-{tool}"),
+                name: tool.into(),
+                arguments: "{}".into(),
+            }],
+            truncated: false,
+        }
+    }
+
+    fn answered(text: &str) -> TranscriptItem {
+        TranscriptItem::Assistant {
+            text: text.into(),
+            tool_calls: Vec::new(),
+            truncated: false,
+        }
+    }
+
+    fn result(tool: &str) -> TranscriptItem {
+        TranscriptItem::ToolResult {
+            call_id: format!("call-{tool}"),
+            name: tool.into(),
+            outcome: letibot_transcript::ToolOutcome::Ok,
+            payload: "ok".into(),
+            edits: Vec::new(),
+            origin: None,
+            media: None,
+            ran_ms: None,
+            decision: None,
+            blobs: Vec::new(),
+        }
+    }
+
+    fn thought(text: &str) -> TranscriptItem {
+        TranscriptItem::Reasoning {
+            text: text.into(),
+            field: letibot_transcript::ReasoningField::ReasoningContent,
+            truncated: false,
+        }
+    }
+
+    fn monitor(text: &str) -> TranscriptItem {
+        TranscriptItem::Notice {
+            kind: letibot_transcript::NoticeKind::Monitor,
+            text: text.into(),
+            facts: None,
+        }
+    }
+
+    const ROOM: &str = "#12 [project] from dead (say) to all\n\nthe gate is green";
+
+    /// A transcript as the store holds it: one row per item, `(seq, id, kind, json, ts)`.
+    fn stored(items: &[TranscriptItem]) -> Vec<RowJson> {
+        items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                let json = serde_json::to_string(item).unwrap();
+                (
+                    i as u32,
+                    format!("r{i}"),
+                    letibot_tokencore::store::item_kind(item).to_string(),
+                    json,
+                    5,
+                )
+            })
+            .collect()
+    }
+
+    /// A transcript replayed as one page.
+    fn replay(items: &[TranscriptItem]) -> Vec<Value> {
+        let rows = stored(items);
+        history_items("t", &rows, 0, rows.len())
+    }
+
+    /// `(seq, turn_id, wake)` of each replayed item: the turn it belongs to, and whether it is
+    /// the row that opened a wake turn.
+    fn turns(items: &[Value]) -> Vec<(u64, Option<String>, bool)> {
+        items
+            .iter()
+            .map(|i| {
+                (
+                    i["seq"].as_u64().unwrap(),
+                    i["turn_id"].as_str().map(str::to_string),
+                    i["wake"].as_bool().unwrap_or(false),
+                )
+            })
+            .collect()
+    }
+
+    /// The rano sequence (`tui-letichat-divergence.md`, rows 885-924): the operator's turn, a
+    /// restart, then wake turn after wake turn - a held batch or a room message, a thought,
+    /// "Standing by.", the monitor's note. Each wake is its own turn, named by the row that woke
+    /// it, and only that row says `wake`. Four turns, where the old reading gave all of them the
+    /// operator's.
+    #[test]
+    fn a_wake_turn_opens_its_own_turn_after_a_finished_answer() {
+        let rows = [
+            op("check the scroll"),
+            call("looking", "read"),
+            result("read"),
+            answered("the scroll is fine"),
+            agent("[restart] The daemon restarted (down 4s). Restored:"),
+            agent("[meanwhile] 2 room messages while you were idle:"),
+            agent(ROOM),
+            thought("nothing is owed"),
+            answered("Standing by."),
+            monitor("[monitor] beyond the ask: wrote /tmp/x outside the worktree"),
+            agent(ROOM),
+            thought("still nothing"),
+            answered("Standing by."),
+            monitor("[monitor] beyond the ask: wrote /tmp/x outside the worktree"),
+        ];
+        let items = replay(&rows);
+        // A thought is not replayed (the kind has no item), so the seqs skip 7 and 11.
+        assert_eq!(
+            turns(&items),
+            vec![
+                (0, Some("t#0".into()), false),
+                (1, Some("t#0".into()), false),
+                (2, Some("t#0".into()), false),
+                (3, Some("t#0".into()), false),
+                (4, Some("t#4".into()), true),
+                (5, Some("t#5".into()), true),
+                (6, Some("t#5".into()), false),
+                (8, Some("t#5".into()), false),
+                (9, Some("t#5".into()), false),
+                (10, Some("t#10".into()), true),
+                (12, Some("t#10".into()), false),
+                (13, Some("t#10".into()), false),
+            ]
+        );
+        // The key is additive: only a wake's opener carries `wake`, and it is `true`.
+        assert_eq!(
+            items
+                .iter()
+                .filter(|i| i.get("wake").is_some())
+                .map(|i| (i["seq"].as_u64().unwrap(), i["wake"].clone()))
+                .collect::<Vec<_>>(),
+            vec![(4, json!(true)), (5, json!(true)), (10, json!(true))]
+        );
+    }
+
+    /// A delivery that lands inside a running turn stays in that turn - the operator's or a
+    /// wake's - and a batch the operator's own turn opens with is the operator's.
+    #[test]
+    fn a_delivery_inside_a_running_turn_keeps_the_current_turn() {
+        let rows = [
+            op("check"),
+            call("looking", "read"),
+            agent("[meanwhile] Finished while you were working:\n\n[job] j1 done"),
+            result("read"),
+            answered("done"),
+            agent(ROOM),
+            call("reading again", "read"),
+            agent(ROOM),
+            result("read"),
+            answered("done again"),
+            op("and once more"),
+            agent("[meanwhile] Finished while you were working:\n\n[job] j2 done"),
+            answered("done the last"),
+        ];
+        assert_eq!(
+            turns(&replay(&rows)),
+            vec![
+                (0, Some("t#0".into()), false),
+                (1, Some("t#0".into()), false),
+                (2, Some("t#0".into()), false),
+                (3, Some("t#0".into()), false),
+                (4, Some("t#0".into()), false),
+                (5, Some("t#5".into()), true),
+                (6, Some("t#5".into()), false),
+                (7, Some("t#5".into()), false),
+                (8, Some("t#5".into()), false),
+                (9, Some("t#5".into()), false),
+                (10, Some("t#10".into()), false),
+                (11, Some("t#10".into()), false),
+                (12, Some("t#10".into()), false),
+            ]
+        );
+    }
+
+    /// The other ways a turn is read: a question's answer is the card's note and not a prompt, a
+    /// peer's row after a finished answer wakes the session as an agent's does, an answer cut
+    /// short still closes its turn (the daemon's own reading, `restart::open_turn_began`), a
+    /// reseat opens what follows it, and rows before any prompt belong to no turn.
+    #[test]
+    fn an_answer_is_not_a_prompt_and_a_cut_answer_closes_its_turn() {
+        let rows = [
+            op("start a question"),
+            agent("asked: which one?\noptions offered:\n- a\n- b"),
+            op("a"),
+            answered("using a"),
+            said(
+                letibot_transcript::Speaker::Peer {
+                    from: "cc@rano".into(),
+                },
+                "the gate is green, land it",
+            ),
+            answered("landing"),
+            op("and cut this one"),
+            TranscriptItem::Assistant {
+                text: "half a sen".into(),
+                tool_calls: Vec::new(),
+                truncated: true,
+            },
+            agent(
+                "[reseat] The person re-seated this conversation with `/reseat`: the conversation was \
+                 compacted.",
+            ),
+            agent(ROOM),
+            answered("carrying on"),
+        ];
+        assert_eq!(
+            turns(&replay(&rows)),
+            vec![
+                (0, Some("t#0".into()), false),
+                (1, Some("t#0".into()), false),
+                (3, Some("t#0".into()), false),
+                (4, Some("t#4".into()), true),
+                (5, Some("t#4".into()), false),
+                (6, Some("t#6".into()), false),
+                (7, Some("t#6".into()), false),
+                (8, Some("t#8".into()), true),
+                (9, Some("t#9".into()), true),
+                (10, Some("t#9".into()), false),
+            ]
+        );
+
+        let header = [
+            agent("[restart] The daemon restarted (down 4s). Nothing was running."),
+            agent(ROOM),
+            answered("Standing by."),
+        ];
+        assert_eq!(
+            turns(&replay(&header)),
+            vec![(0, None, false), (1, None, false), (2, None, false),],
+            "rows before any prompt belong to no turn"
+        );
+    }
+
+    /// A page read from its middle names the turn each row belongs to: the rows before `scan` are
+    /// read for the boundary and not emitted, as they always were.
+    #[test]
+    fn a_page_opens_inside_a_wake_turn_keeps_its_turn() {
+        let rows = [
+            op("check"),
+            answered("fine"),
+            agent(ROOM),
+            answered("Standing by."),
+        ];
+        let page = history_items("t", &stored(&rows), 3, 1);
+        assert_eq!(
+            turns(&page),
+            vec![(3, Some("t#2".into()), false)],
+            "{page:#?}"
+        );
+    }
+
+    /// One stored row as the daemon announces it, with its body: what a head on the hub reads.
+    fn appended(item_id: &str, item: TranscriptItem) -> SessionEvent {
+        SessionEvent::TranscriptAppended {
+            item_id: item_id.into(),
+            kind: letibot_tokencore::store::item_kind(&item).to_string(),
+            ledger_head: "beef".into(),
+            item: Some(Box::new(item)),
+            body_bytes: 0,
+        }
+    }
+
+    /// `(seq, turn_id, wake)` of every `event: row` a stream carried. The HTTP head ends in
+    /// `\r\n\r\n` and the events in `\n\n`, so the head is taken off first.
+    fn streamed_rows(bytes: &str) -> Vec<(u64, Option<String>, bool)> {
+        let items: Vec<Value> = bytes
+            .replace("\r\n", "\n")
+            .split("\n\n")
+            .filter_map(|block| block.strip_prefix("event: row\n"))
+            .filter_map(|rest| rest.strip_prefix("data: "))
+            .map(|json| serde_json::from_str(json).expect("a row item"))
+            .collect();
+        turns(&items)
+    }
+
+    /// The live stream reads the turn as the replay does. A follow attached after the operator's
+    /// turn - its rows are in the attach snapshot - sees the session woken twice: a held batch,
+    /// "Standing by.", a room line, "Standing by.". Each `row` event carries the turn history
+    /// will give it tomorrow: the row that wakes opens a turn and says `wake`, and a row inside a
+    /// wake keeps that wake's turn.
+    #[test]
+    fn a_follow_streams_each_wake_as_its_own_turn() {
+        use letibot_sessionlog::registry::{Registry, SessionWiring};
+        let dir = std::env::temp_dir().join(format!("head-api-wake-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("s.sock");
+        let registry = Registry::new();
+        registry
+            .create("s-1", "", SessionWiring::default())
+            .expect("a session");
+        let served = letibot_sessionlog::server::serve_registry(registry.clone(), &socket)
+            .expect("the socket binds");
+        let hub = registry.get("s-1").expect("the hub");
+        let operator = [
+            op("check"),
+            call("looking", "read"),
+            result("read"),
+            answered("fine"),
+        ];
+        for (seq, item) in operator.into_iter().enumerate() {
+            hub.publish(appended(&format!("s-1.{seq}"), item));
+        }
+        let mut live = attach_live(&socket, "s-1", "head-api-tests:follow").expect("attaches");
+        assert_eq!(
+            live.turn.as_deref(),
+            Some("s-1#0"),
+            "the snapshot's operator prompt names the turn"
+        );
+        assert_eq!(live.boundary, Boundary::Answer);
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut reader = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut writer, _) = listener.accept().unwrap();
+        let server = Server::new(
+            Vec::new(),
+            dir.join("nowhere.db"),
+            dir.clone(),
+            "box".into(),
+        );
+
+        let waker = hub.clone();
+        let teller = std::thread::spawn(move || {
+            let wakes = [
+                agent("[meanwhile] Finished while you were working:\n\n[job] j1 done"),
+                answered("Standing by."),
+                agent(ROOM),
+                answered("Standing by."),
+            ];
+            for (seq, item) in wakes.into_iter().enumerate() {
+                waker.publish(appended(&format!("s-1.{}", seq + 4), item));
+            }
+            waker.publish(letibot_sessionlog::testing::turn_finished("t-wake"));
+        });
+        let mut emitter = Emitter::new(&mut writer, true, "s-1@box");
+        let end = follow_turn(&mut emitter, &mut live, &server, "s-1", &dir, None);
+        drop(writer);
+        let mut bytes = String::new();
+        std::io::Read::read_to_string(&mut reader, &mut bytes).unwrap();
+        teller.join().unwrap();
+        assert!(
+            matches!(end, FollowEnd::Ended),
+            "the stream ended at the turn's end"
+        );
+        assert_eq!(
+            streamed_rows(&bytes),
+            vec![
+                (4, Some("s-1#4".into()), true),
+                (6, Some("s-1#6".into()), true),
+            ],
+            "{bytes}"
+        );
+        drop(served);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn card(kind: &str) -> PendingCard {
