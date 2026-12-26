@@ -212,7 +212,7 @@ fn a_handed_over_skill_draws_as_one_folded_row_at_80_columns() {
     };
     let drawn = crate::ui::transcript::blocks::user_block(&text, 0, &cfg).join("\n");
     assert!(
-        drawn.contains("skill `release` handed to the session"),
+        drawn.contains("skill release handed to the session"),
         "{drawn}"
     );
     assert!(drawn.contains("40 lines"), "{drawn}");

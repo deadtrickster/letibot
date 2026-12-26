@@ -2,12 +2,12 @@
 //! `rano::agent::config` from the rows this head assembles.
 
 use crate::app::*;
-use crate::ui::render::row_strings;
+use crate::ui::render::text_rows;
 use rano::agent::config::{ConfigPane, ConfigRow};
 
 impl App {
     pub(crate) fn config_lines(&self, w: usize) -> Vec<String> {
-        row_strings(&self.config_pane().lines(w), self.cfg.palette())
+        text_rows(&self.config_pane().lines(w), self.cfg.palette())
     }
 
     /// The pane as rano draws it - the rows this head assembles, the cursor, and the

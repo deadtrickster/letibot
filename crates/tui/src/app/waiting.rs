@@ -171,7 +171,7 @@ impl App {
             rano::style::Role::Pending
         };
         let line = rano::agent::text::one(rano::agent::text::trim_to(&said, w), role);
-        crate::ui::rows::row_strings(&[line], self.cfg.palette())
+        crate::ui::rows::text_rows(&[line], self.cfg.palette())
     }
 
     /// alt-h - fold what waits on you away, or bring it back.

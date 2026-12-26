@@ -2,7 +2,7 @@
 //! `rano::agent::jobs` from the daemon's job table this head keeps.
 
 use crate::app::*;
-use crate::ui::render::row_strings;
+use crate::ui::render::text_rows;
 use rano::agent::jobs::{JobOutput, JobRow, JobsPane};
 
 impl App {
@@ -40,7 +40,7 @@ impl App {
             v.scroll = scroll;
         }
         let mut out = head;
-        out.extend(row_strings(&lines, p));
+        out.extend(text_rows(&lines, p));
         out
     }
 
@@ -132,7 +132,7 @@ impl App {
         // The rows the stops landed on, taken as they went out - the record the arrows
         // scroll by and a click is tested against.
         self.jobs_stop_rows = content.stop_rows;
-        row_strings(&content.lines, self.cfg.palette())
+        text_rows(&content.lines, self.cfg.palette())
     }
 }
 

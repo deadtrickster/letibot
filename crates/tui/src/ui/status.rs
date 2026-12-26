@@ -1,7 +1,7 @@
 //! The status lines: `/status`'s report, and the link's and a stop's one-line state.
 
 use crate::app::*;
-use crate::ui::render::{dur_human, row, row_strings};
+use crate::ui::render::{dur_human, row, text_rows};
 use crate::ui::*;
 use rano::agent::status as facts;
 
@@ -30,7 +30,7 @@ impl App {
             attempts,
             if *attempts == 1 { "" } else { "s" },
         );
-        row_strings(&facts::warning(&said, w), self.cfg.palette())
+        text_rows(&facts::warning(&said, w), self.cfg.palette())
     }
 
     /// The line a read-only attach draws, above the composer. A resident line for `link_line`'s
@@ -48,7 +48,7 @@ impl App {
             self.daemon_protocol.unwrap_or_default(),
             letibot_sessionlog::protocol::PROTOCOL_VERSION,
         );
-        row_strings(&facts::warning(&said, w), self.cfg.palette())
+        text_rows(&facts::warning(&said, w), self.cfg.palette())
     }
 
     /// The line a stood-down auto-compaction draws. A resident line for `link_line`'s reason: the
@@ -64,7 +64,7 @@ impl App {
              does it by hand. A fresh session, or a larger --context-window, is the \
              way past a summary that cannot shrink."
         );
-        row_strings(&facts::warning(&said, w), self.cfg.palette())
+        text_rows(&facts::warning(&said, w), self.cfg.palette())
     }
 
     /// The line a paused plan-check draws, above the composer. A resident line for
@@ -83,7 +83,7 @@ impl App {
                  them back on"
             )
         };
-        row_strings(&facts::warning(&said, w), self.cfg.palette())
+        text_rows(&facts::warning(&said, w), self.cfg.palette())
     }
 
     /// The line a board waiting on the operator draws, for as long as any open row waits on a
@@ -106,7 +106,7 @@ impl App {
                 "YOUR COMMAND IS WAITING: `{}`{asks} — alt-a brings the card back, or `!send LINE`",
                 p.command.trim()
             );
-            return row_strings(&facts::warning(&said, w), self.cfg.palette());
+            return text_rows(&facts::warning(&said, w), self.cfg.palette());
         }
         let asks = self.operator_asks();
         if let Some(a) = self
@@ -160,7 +160,7 @@ impl App {
                 if question { "QUESTION" } else { "PERMISSION" },
                 d.summary.trim()
             );
-            return row_strings(&facts::warning(&said, w), self.cfg.palette());
+            return text_rows(&facts::warning(&said, w), self.cfg.palette());
         }
         // A board read and answered from here is the truth over the `asks` settings row, which was
         // written before the answer and which nothing refreshes: a question the model took back would
@@ -202,7 +202,7 @@ impl App {
             }
             (None, None) => return Vec::new(),
         };
-        row_strings(&facts::warning(&said, w), self.cfg.palette())
+        text_rows(&facts::warning(&said, w), self.cfg.palette())
     }
 
     /// The line a head draws while it waits for a daemon it asked to stop. A resident line for
@@ -215,7 +215,7 @@ impl App {
         if s.resolved(self.now_ms) {
             return Vec::new();
         }
-        row_strings(
+        text_rows(
             &facts::warning(&s.waiting_line(self.now_ms), w),
             self.cfg.palette(),
         )
@@ -584,7 +584,7 @@ impl App {
             facts: rows,
             footer: "/status or esc closes this".into(),
         };
-        row_strings(&pane.lines(w), self.cfg.palette())
+        text_rows(&pane.lines(w), self.cfg.palette())
     }
 
     /// The last ending's prefix verdict as one value, in the words a reader acts on: `held` with

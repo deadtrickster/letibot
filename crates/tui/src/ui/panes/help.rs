@@ -2,7 +2,7 @@
 //! the head's - they are what it does - except the keys both programs share, which come from rano's
 //! table, and the layout is rano's.
 
-use crate::ui::render::{RenderConfig, row_strings};
+use crate::ui::render::{RenderConfig, text_rows};
 use rano::agent::help::HelpPane;
 
 #[cfg(test)]
@@ -295,7 +295,7 @@ pub(crate) fn help_lines_with(
         rows,
         footer: crate::i18n::t("help.footer").into(),
     };
-    row_strings(&pane.lines(w), cfg.palette())
+    text_rows(&pane.lines(w), cfg.palette())
 }
 
 /// A pane's own `?` card: every key that pane takes, one row each, drawn by the same help pane the
@@ -312,5 +312,6 @@ pub(crate) fn key_card_lines(
         rows: rows.to_vec(),
         footer: crate::i18n::t("help.pane_footer").into(),
     };
-    row_strings(&card.lines(w), cfg.palette())
+    let lines = card.lines(w);
+    text_rows(&lines, cfg.palette())
 }

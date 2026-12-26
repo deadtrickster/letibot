@@ -3,7 +3,7 @@
 
 use crate::app::reseat::{NOT_NOW, RESEAT_AT_COMPACTION, RESEAT_NOW, RESEAT_SUMMARISE};
 use crate::app::*;
-use crate::ui::render::row_strings;
+use crate::ui::render::text_rows;
 use rano::agent::text::{one, trim_to, wrap};
 use rano::style::Role;
 
@@ -84,8 +84,8 @@ impl App {
             w,
         )));
         (
-            row_strings(&content, self.cfg.palette()),
-            row_strings(&choices, self.cfg.palette()),
+            text_rows(&content, self.cfg.palette()),
+            text_rows(&choices, self.cfg.palette()),
         )
     }
 
@@ -152,6 +152,6 @@ impl App {
         } else {
             format!("PROMPT IS STALE — reseat now? · alt-r reseats now{hint}")
         };
-        row_strings(&rano::agent::status::warning(&said, w), self.cfg.palette())
+        text_rows(&rano::agent::status::warning(&said, w), self.cfg.palette())
     }
 }

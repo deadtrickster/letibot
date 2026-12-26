@@ -310,7 +310,7 @@ fn a_layer_that_uses_an_undeclared_verb_is_refused_and_said() {
         "the refusal is the pane now:\n{screen}"
     );
     assert!(
-        screen.contains("`/queue plugin` asks it again"),
+        screen.contains("/queue plugin asks it again"),
         "and the way out is named:\n{screen}"
     );
     assert!(

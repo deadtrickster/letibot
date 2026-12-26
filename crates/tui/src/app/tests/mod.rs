@@ -1524,6 +1524,7 @@ mod hint_fit;
 mod hits;
 mod host_build;
 mod host_warm;
+mod inline_code;
 mod jobcard;
 mod jobs;
 mod kept_endings;

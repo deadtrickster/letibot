@@ -3,7 +3,7 @@
 //! decision this head holds.
 
 use crate::app::*;
-use crate::ui::render::{row, row_strings};
+use crate::ui::render::{row, text_rows};
 use crate::ui::*;
 use letibot_sessionlog::view::OpenDecision;
 #[cfg(test)]
@@ -345,7 +345,7 @@ impl App {
                 CARD_DIFF_ROWS.min(rows.len())
             };
             out.extend(
-                row_strings(&rows[..keep], p)
+                text_rows(&rows[..keep], p)
                     .into_iter()
                     .map(|l| format!("  {l}")),
             );
@@ -831,9 +831,9 @@ impl App {
             )));
         }
         // The diff last in the content half, so the facts above it stay on the first screenful.
-        let mut content = row_strings(&content, p);
+        let mut content = text_rows(&content, p);
         content.extend(self.card_diff_rows(d, w));
-        let pinned = row_strings(&choices, p);
+        let pinned = text_rows(&choices, p);
         // The grant sentence is explanatory: it is drawn only where the pane holds the whole card and
         // the frame's chrome, and dropped below that so the content viewport keeps its rows for the
         // evidence.

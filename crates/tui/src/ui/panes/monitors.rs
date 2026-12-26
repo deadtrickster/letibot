@@ -2,7 +2,7 @@
 //! `rano::agent::monitors` from the monitor table the daemon sends with its jobs.
 
 use crate::app::*;
-use crate::ui::render::row_strings;
+use crate::ui::render::text_rows;
 use rano::agent::monitors::{MonitorRow, MonitorsPane};
 
 /// A child's monitor is that child's, and rano's `MonitorRow` has no field for a second session:
@@ -71,7 +71,7 @@ impl App {
     pub(crate) fn monitors_lines(&mut self, w: usize) -> Vec<String> {
         let content = self.monitors_view().content(w);
         self.monitors_stop_rows = content.stop_rows;
-        row_strings(&content.lines, self.cfg.palette())
+        text_rows(&content.lines, self.cfg.palette())
     }
 
     /// Enter: the monitor under the cursor, whole - what it watches and its facts in full, and the

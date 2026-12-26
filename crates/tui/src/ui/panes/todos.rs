@@ -3,7 +3,7 @@
 //! and which row the cursor is on are this head's.
 
 use crate::app::*;
-use crate::ui::render::{row_strings, wrap};
+use crate::ui::render::{text_rows, wrap};
 use letibot_sessionlog::event::{TodoBy, TodoEntry, TodoNeed, TodoStatus};
 use rano::agent::pane;
 use rano::agent::text::clean_line;
@@ -193,7 +193,7 @@ impl App {
                 self.scroll_into_view(row);
             }
         }
-        row_strings(&content.lines, self.cfg.palette())
+        text_rows(&content.lines, self.cfg.palette())
     }
 
     /// Where each row's `waits on ...` words landed, as links a click opens. The row is read off what
@@ -314,7 +314,7 @@ impl App {
         }
         lines.push(Line::default());
         lines.push(pane::faint("    esc goes back to the list"));
-        row_strings(&lines, self.cfg.palette())
+        text_rows(&lines, self.cfg.palette())
     }
 }
 

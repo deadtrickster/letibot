@@ -10,7 +10,7 @@ use crate::app::chat_adapter;
 use crate::app::rooms::{Chan, ListRow, Member, OPERATOR, Pinned, RoomsView, Send, SessInfo};
 use crate::app::*;
 use crate::ui::chat::{Block, ChatCtx, chat_blocks};
-use crate::ui::render::{row_strings, trim_to, visible_width, wrap};
+use crate::ui::render::{text_rows, trim_to, visible_width, wrap};
 use rano::agent::pane;
 use rano::agent::text::clean_line;
 use rano::render::{Line, Span, truncate};
@@ -525,7 +525,7 @@ impl App {
         let drawn = std::mem::replace(&mut self.rooms.chan_rows, saved);
         self.sidebar.rows = drawn.into_iter().collect();
         let lines: Vec<Line> = lines.into_iter().map(|l| padded(l, w)).collect();
-        row_strings(&lines, palette)
+        text_rows(&lines, palette)
     }
 
     /// The Queues section: a heading and two lines a repository. The first is health, name and the
@@ -849,7 +849,7 @@ impl App {
         if room < 3 || w < 24 {
             self.pane_len = 0;
             self.pane_room = room;
-            return row_strings(
+            return text_rows(
                 &[pane::faint(trim_to("rooms: the window is too small", w))],
                 palette,
             );
@@ -1015,7 +1015,7 @@ impl App {
                 out
             })
             .collect();
-        row_strings(&rows, palette)
+        text_rows(&rows, palette)
     }
 }
 

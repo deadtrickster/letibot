@@ -375,7 +375,7 @@ fn a_question_the_head_has_read_the_board_for_dies_with_its_row() {
     asks_setting(&mut a, "1 — \"which db?\" on `deploy`");
     board(&mut a, vec![asking("deploy", "which db?")]);
     assert!(
-        line(&mut a).contains("\"which db?\" on `deploy`"),
+        line(&mut a).contains("\"which db?\" on deploy"),
         "{}",
         line(&mut a)
     );
@@ -444,7 +444,7 @@ fn the_line_counts_the_questions_the_board_still_holds() {
         ],
     );
     let said = line(&mut a);
-    assert!(said.contains("\"which db?\" on `deploy`"), "{said}");
+    assert!(said.contains("\"which db?\" on deploy"), "{said}");
     assert!(
         said.contains("(+1 more)"),
         "two questions, one named: {said}"
@@ -460,7 +460,7 @@ fn the_line_counts_the_questions_the_board_still_holds() {
     );
     let said = line(&mut a);
     assert!(
-        said.contains("\"which version?\" on `cut the release`"),
+        said.contains("\"which version?\" on cut the release"),
         "{said}"
     );
     assert!(

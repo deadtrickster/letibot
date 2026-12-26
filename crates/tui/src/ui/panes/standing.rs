@@ -4,7 +4,7 @@
 
 use crate::app::standing::{Corpus, OnDisk};
 use crate::app::*;
-use crate::ui::render::{path_span, row_strings};
+use crate::ui::render::{path_span, text_rows};
 use letibot_sessionlog::protocol::NoteForm;
 use rano::agent::pane::{self, PaneLines};
 use rano::agent::text::{bytes_human, clean_line};
@@ -29,7 +29,7 @@ impl App {
         if moved {
             self.queued.push(Action::ListNotes);
         }
-        row_strings(&content.lines, self.cfg.palette())
+        text_rows(&content.lines, self.cfg.palette())
     }
 
     /// The list: one stop per note, one faint line under it for the abstract, and the corpus

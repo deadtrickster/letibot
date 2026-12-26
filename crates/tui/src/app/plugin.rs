@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::ui::panes::plugin as view;
-use crate::ui::render::row_strings;
+use crate::ui::render::text_rows;
 use letibot_sessionlog::event::SessionEvent;
 use letibot_sessionlog::pane as pv;
 
@@ -482,7 +482,7 @@ impl App {
                 ),
                 rano::agent::pane::faint(format!("  {why}")),
             ];
-            return row_strings(&lines, self.cfg.palette());
+            return text_rows(&lines, self.cfg.palette());
         };
         // The blobs of the pane's stream, by the id a body named: a layer names ids, and the host
         // is the half that holds the bytes.
@@ -525,7 +525,7 @@ impl App {
         self.plugin_panel_rows = content.panels;
         self.plugin_legend_rows = content.legend;
         self.plugin_seam_rows = content.seams;
-        row_strings(&content.lines.lines, self.cfg.palette())
+        text_rows(&content.lines.lines, self.cfg.palette())
     }
 
     /// The plugin panes this head holds, by title - `/pane`'s list, and the panes list the

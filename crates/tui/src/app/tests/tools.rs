@@ -855,7 +855,8 @@ fn the_diff_card_offers_both_styles_and_sets_the_one_taken() {
             screen.contains(value),
             "`{value}` is not on the card:\n{screen}"
         );
-        let lead: String = why.chars().take(30).collect();
+        // The card draws a backticked run as code, so the mark is gone from its text.
+        let lead: String = why.chars().take(30).collect::<String>().replace('`', "");
         assert!(
             screen.contains(&lead),
             "the card does not say what `{value}` looks like:\n{screen}"

@@ -1,7 +1,7 @@
 //! The person's own rows: their prompts, the session's banner, a queued line not yet sent.
 
 use crate::app::*;
-use crate::ui::render::{RenderConfig, row_strings};
+use crate::ui::render::{RenderConfig, row_strings, text_rows};
 use rano::agent::blocks::{QueuedBlock, SessionBlock, UserBlock};
 
 /// A row this SESSION appended, drawn as the session's: a settlement, a salvage notice, a steering
@@ -25,7 +25,7 @@ pub(crate) fn session_block(text: &str, ts: u64, cfg: &RenderConfig) -> Vec<Stri
         text,
         stamp: clock_time(ts),
     };
-    row_strings(&block.lines(cfg.width), cfg.palette())
+    text_rows(&block.lines(cfg.width), cfg.palette())
 }
 
 /// Narrower than this, a session row drops its `session · ` lead: the columns go to what it says.
@@ -151,6 +151,7 @@ fn prose_block(
             truncate_owned(line, w)
         })
         .collect();
+    // Markdown's own rows: a code block's backticks are the code, not inline code to dress up.
     row_strings(&drawn, cfg.palette())
 }
 
@@ -199,7 +200,7 @@ pub(crate) fn shadow_card_block(
         &clock_time(ts),
         cfg.width,
     );
-    row_strings(&drawn, cfg.palette())
+    text_rows(&drawn, cfg.palette())
 }
 
 /// A session row that opens with a card's line, drawn as [`session_block`] draws one - label, faint
@@ -258,7 +259,7 @@ pub(crate) fn session_card_block(
             l.spans.splice(i..=i, spans);
         }
     }
-    row_strings(&drawn, cfg.palette())
+    text_rows(&drawn, cfg.palette())
 }
 
 /// The columns a session row's own text has - its label and trailing clock taken off. One
@@ -482,7 +483,7 @@ pub(crate) fn user_block(text: &str, ts: u64, cfg: &RenderConfig) -> Vec<String>
         text: folded.unwrap_or_else(|| text.to_string()),
         stamp: clock_time(ts),
     };
-    row_strings(&block.lines(cfg.width), cfg.palette())
+    text_rows(&block.lines(cfg.width), cfg.palette())
 }
 
 /// The operator's row as it is drawn: a `/cells` screen or a handed-over skill, folded.
@@ -615,7 +616,7 @@ pub(crate) fn queued_lines(text: &str, cfg: &RenderConfig, mark: &str, open: boo
         mark: mark.to_string(),
         open,
     };
-    row_strings(&block.lines(cfg.width), cfg.palette())
+    text_rows(&block.lines(cfg.width), cfg.palette())
 }
 
 /// `14:32:07` in the local zone, or empty when the row carries no timestamp. Zero is *unknown*, not

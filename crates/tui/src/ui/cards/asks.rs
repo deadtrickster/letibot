@@ -3,7 +3,7 @@
 //! holds.
 
 use crate::app::*;
-use crate::ui::render::row_strings;
+use crate::ui::render::text_rows;
 use rano::agent::asks;
 
 impl App {
@@ -23,7 +23,7 @@ impl App {
             // a fabric token is not one. The same card, the same masked field, this head's words.
             KeyKind::Flowy { rest } => flowy_key_lines(rest, w),
         };
-        row_strings(&lines, self.cfg.palette())
+        text_rows(&lines, self.cfg.palette())
     }
 
     /// The card that asks before a pane is ended - the daemon's question about killing a
@@ -33,7 +33,7 @@ impl App {
         let card = asks::TermAsk {
             line: ask.line.clone(),
         };
-        row_strings(&card.lines(w), self.cfg.palette())
+        text_rows(&card.lines(w), self.cfg.palette())
     }
 
     /// The prompt card: a command of the operator's own is waiting for a line. The headline names
@@ -46,7 +46,7 @@ impl App {
             question: ask.question.clone(),
             job: ask.job.clone(),
         };
-        row_strings(&card.lines(w), self.cfg.palette())
+        text_rows(&card.lines(w), self.cfg.palette())
     }
 
     /// The secret card: what will use the value, what it came from, where it is going, and its
@@ -116,7 +116,7 @@ impl App {
             &format!("  enter sends it · esc or ctrl-c refuses{keep}"),
             w,
         )));
-        row_strings(&lines, self.cfg.palette())
+        text_rows(&lines, self.cfg.palette())
     }
 
     /// The masked card for a command that asked for the secret: which of its programs did, that

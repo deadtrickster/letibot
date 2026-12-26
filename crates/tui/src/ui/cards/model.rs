@@ -3,7 +3,7 @@
 //! and the two rates lined up in columns. A query replaces either level with one ranked list.
 
 use crate::app::*;
-use crate::ui::render::row_strings;
+use crate::ui::render::text_rows;
 use rano::render::{Line as RLine, Span, Style};
 use rano::style::Role;
 
@@ -102,7 +102,7 @@ impl App {
         for line in self.model_consequences() {
             out.push(rano::agent::pane::faint(format!("  {line}")));
         }
-        (row_strings(&out, self.cfg.palette()), spans)
+        (text_rows(&out, self.cfg.palette()), spans)
     }
 
     /// The faint note at the right of the search field: what this level is, in the level's own

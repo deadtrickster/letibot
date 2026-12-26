@@ -2,7 +2,7 @@
 //! drawn by `rano::agent::notes` from the notes this head holds.
 
 use crate::app::*;
-use crate::ui::render::{RenderConfig, row_strings};
+use crate::ui::render::{RenderConfig, text_rows};
 use rano::agent::notes::{self as view, Listed, NoteClass, NotesList, Settled};
 
 impl App {
@@ -21,7 +21,7 @@ impl App {
                 })
                 .collect(),
         };
-        row_strings(&list.lines(self.cfg.width), self.cfg.palette())
+        text_rows(&list.lines(self.cfg.width), self.cfg.palette())
     }
 }
 
@@ -125,7 +125,7 @@ pub(crate) fn note_lines(cfg: &RenderConfig, n: &Note) -> Vec<String> {
     }
     match card_row(cfg, n) {
         Some(rows) => rows,
-        None => row_strings(&note_view(n).lines(cfg.width), cfg.palette()),
+        None => text_rows(&note_view(n).lines(cfg.width), cfg.palette()),
     }
 }
 
@@ -298,7 +298,7 @@ pub(crate) fn card_row(cfg: &RenderConfig, n: &Note) -> Option<Vec<String>> {
 /// of. One renderer for both, so the listing cannot disagree with the screen about the text.
 #[cfg(test)]
 pub(crate) fn note_lines_unfolded(cfg: &RenderConfig, n: &Note) -> Vec<String> {
-    row_strings(&note_view(n).unfolded(cfg.width), cfg.palette())
+    text_rows(&note_view(n).unfolded(cfg.width), cfg.palette())
 }
 
 #[cfg(test)]

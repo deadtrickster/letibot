@@ -319,7 +319,7 @@ fn a_queue_too_big_for_the_arena_is_said_in_the_engines_words_and_not_as_fuel() 
     let mut a = a_head_with(queues(reviews, Vec::new()));
     let screen = a.screen(120, 30).join("\n");
     assert!(
-        screen.contains("could not draw it (`rano_alloc`"),
+        screen.contains("could not draw it (rano_alloc"),
         "the pane's one row leads with the engine's words:\n{screen}"
     );
     let owed = a

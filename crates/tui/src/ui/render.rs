@@ -352,7 +352,7 @@ fn md_row(l: &Line, p: Palette) -> String {
     }
 }
 
-pub use crate::ui::rows::{row, row_strings};
+pub use crate::ui::rows::{row, row_strings, text_rows};
 
 /// A printed path as a span the terminal can open (OSC 8), through rano's `file_url`, which
 /// decides what a path is and carries this machine's name so a link drawn over ssh opens there.
