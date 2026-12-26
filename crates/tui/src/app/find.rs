@@ -41,6 +41,9 @@ pub(crate) struct FindHit {
     /// The row's ordinal in the session, when it has one: what the daemon answers by.
     pub(crate) row: usize,
     pub(crate) excerpt: String,
+    /// How many occurrences of the query this row holds: the bar counts every match the screen
+    /// tints, not one per row. A row the daemon named without its text counts as one.
+    pub(crate) matches: usize,
 }
 
 impl FindHit {
@@ -179,6 +182,7 @@ impl App {
                     at: At::Held(i),
                     row: base + i,
                     excerpt: m.excerpt,
+                    matches: letibot_transcript::search::match_count(&q, item).max(1),
                 });
             }
         }
@@ -307,6 +311,7 @@ impl App {
                         at,
                         row: h.row,
                         excerpt: h.excerpt,
+                        matches: 1,
                     });
                 }
                 f.hits.sort_by_key(FindHit::order);
@@ -619,10 +624,24 @@ impl App {
                         .len(),
                     if f.more { "+" } else { "" }
                 ),
-                false => match (f.sel, f.hits.len()) {
-                    (Some(i), n) => format!("  {}/{n}{}", i + 1, if f.more { "+" } else { "" }),
-                    (None, n) => format!("  0/{n}"),
-                },
+                false => {
+                    // Every match the screen tints, not one per row: a row with four occurrences is
+                    // four matches the reader walks through, and the current one is the first of the
+                    // row the cursor is on.
+                    let total: usize = f.hits.iter().map(|h| h.matches).sum();
+                    let before: usize = f
+                        .hits
+                        .iter()
+                        .take(f.sel.unwrap_or(0))
+                        .map(|h| h.matches)
+                        .sum();
+                    match f.sel {
+                        Some(_) if total > 0 => {
+                            format!("  {}/{total}{}", before + 1, if f.more { "+" } else { "" })
+                        }
+                        _ => format!("  0/{total}"),
+                    }
+                }
             },
         };
         spans.push(Span::styled(count, Role::Faint));
@@ -650,9 +669,12 @@ impl App {
     }
 
     /// The colours a match is tinted in: reverse video, the same mark a selection uses, because
-    /// both mean *these cells and no others*.
+    /// both mean *these cells and no others*. The match the cursor is on is yellow over it, so the
+    /// one the counter names is told from its neighbours in the same row.
     pub(crate) const FIND_ON: &'static str = "\x1b[7m";
     pub(crate) const FIND_OFF: &'static str = "\x1b[27m";
+    pub(crate) const FIND_CURRENT_ON: &'static str = "\x1b[7;33m";
+    pub(crate) const FIND_CURRENT_OFF: &'static str = "\x1b[27;39m";
 
     /// Tint every match on the conversation's rows of one frame. The row's own text is what is
     /// searched, so what is tinted is what the reader sees - a match inside a fold that is not
@@ -670,6 +692,8 @@ impl App {
         else {
             return;
         };
+        let current = f.current().map(|h| h.item_id.clone());
+        let mut current_drawn = false;
         for y in rect.y..(rect.y + rect.h).min(frame.len()) {
             let Some(id) = self.item_at(y as u16).map(str::to_string) else {
                 continue;
@@ -685,7 +709,16 @@ impl App {
                 // character counts as two cells in `restyle` but one here.
                 let from = text[..r.start].chars().count();
                 let to = from + text[r.start..r.end].chars().count();
-                frame[y] = restyle(&frame[y], from, to, Self::FIND_ON, Self::FIND_OFF);
+                let (on, off) = match current_drawn || current.as_deref() != Some(id.as_str()) {
+                    true => (Self::FIND_ON, Self::FIND_OFF),
+                    false => {
+                        // The first occurrence of the row the cursor is on is THE match the counter
+                        // numbers: tinted apart from the rest of its own row.
+                        current_drawn = true;
+                        (Self::FIND_CURRENT_ON, Self::FIND_CURRENT_OFF)
+                    }
+                };
+                frame[y] = restyle(&frame[y], from, to, on, off);
             }
         }
     }
@@ -710,14 +743,14 @@ impl App {
         if let Some(why) = why {
             out.push(pane::faint(format!("    {why}")));
             self.search_stop_rows = stops;
-            return crate::ui::render::row_strings(&out.lines, self.cfg.palette());
+            return crate::ui::render::text_rows(&out.lines, self.cfg.palette());
         }
         if hits.is_empty() {
             out.push(pane::faint(
                 "    no row of this project's conversations carries it",
             ));
             self.search_stop_rows = stops;
-            return crate::ui::render::row_strings(&out.lines, self.cfg.palette());
+            return crate::ui::render::text_rows(&out.lines, self.cfg.palette());
         }
         let cursor = sel.min(hits.len().saturating_sub(1));
         for (i, h) in hits.iter().enumerate() {
@@ -743,7 +776,7 @@ impl App {
             stops.push(row);
         }
         self.search_stop_rows = stops;
-        crate::ui::render::row_strings(&out.lines, self.cfg.palette())
+        crate::ui::render::text_rows(&out.lines, self.cfg.palette())
     }
 }
 
