@@ -109,8 +109,16 @@ fn turns() -> Vec<Vec<TranscriptItem>> {
         calls(
             "",
             &[
-                ("call_a1", "read", r#"{"path": "src/lib.rs",  "limit": 1.50e3}"#),
-                ("call_a2", "bash", r#"{"command":"wc -l src/lib.rs","timeout_s":30}"#),
+                (
+                    "call_a1",
+                    "read",
+                    r#"{"path": "src/lib.rs",  "limit": 1.50e3}"#,
+                ),
+                (
+                    "call_a2",
+                    "bash",
+                    r#"{"command":"wc -l src/lib.rs","timeout_s":30}"#,
+                ),
             ],
         ),
         result("call_a1", "read", "fn main() {}\n"),
@@ -165,7 +173,11 @@ fn list_span(body: &Value, key: &str) -> (usize, usize) {
         + marker.len()
         - 1;
     let list = body[key].to_string();
-    assert_eq!(&bytes[open..open + list.len()], list, "the list is embedded verbatim");
+    assert_eq!(
+        &bytes[open..open + list.len()],
+        list,
+        "the list is embedded verbatim"
+    );
     (open, open + list.len() - 1)
 }
 
@@ -340,7 +352,9 @@ fn a_cheap_round_does_not_reshape_the_history_on_a_self_hosted_reasoning_door() 
     let mut items = turns();
     // The third turn's answer arrived from a door that recorded no thought.
     for t in items.iter_mut().skip(2) {
-        t.retain(|i| !matches!(i, TranscriptItem::Reasoning { text, .. } if text == "It is a stub."));
+        t.retain(
+            |i| !matches!(i, TranscriptItem::Reasoning { text, .. } if text == "It is a stub."),
+        );
     }
     let p = OpenAiProvider::new(&presets::DEEPSEEK, Some("deepseek-flash"), creds())
         .with_self_hosted(true)

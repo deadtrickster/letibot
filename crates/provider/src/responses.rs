@@ -216,27 +216,27 @@ impl ResponsesProvider {
         let tools = tools(req.tools_json).map_err(BackendError::Malformed)?;
         let ledger = self.ledger();
         let (instructions, input) = input_items(req, senses, withheld, &ledger);
-        let mut body = json!({
-            "model": self.model,
-            "input": Value::Array(input),
-            "stream": true,
-            // The record is letibot's, so the account keeps none of it: `store` defaults to
-            // `true`, which would put every turn's conversation in OpenAI's retention for
-            // thirty days whether or not this daemon ever asked for it again.
-            "store": false,
-            // What makes a reasoning item replayable at all. Without it the item carries an
-            // id this build cannot read back, which is a 400 on the next turn (see below).
-            "include": ["reasoning.encrypted_content"],
-            // Obfuscation pads delta events with random bytes to even out their size. This
-            // reader parses by field name and would only pay for the padding.
-            "stream_options": {"include_obfuscation": false},
-        });
+        // Key order is wire order: the conversation's fixed fields, then `input`, then the
+        // per-request ones, so a door we host can match the previous body by its bytes.
+        let mut body = json!({"model": self.model});
         if let Some(system) = instructions {
             body["instructions"] = Value::String(system);
         }
         if !tools.is_empty() {
             body["tools"] = Value::Array(tools);
         }
+        body["input"] = Value::Array(input);
+        body["stream"] = json!(true);
+        // The record is letibot's, so the account keeps none of it: `store` defaults to `true`,
+        // which would put every turn's conversation in OpenAI's retention for thirty days
+        // whether or not this daemon ever asked for it again.
+        body["store"] = json!(false);
+        // What makes a reasoning item replayable at all. Without it the item carries an id this
+        // build cannot read back, which is a 400 on the next turn (see below).
+        body["include"] = json!(["reasoning.encrypted_content"]);
+        // Obfuscation pads delta events with random bytes to even out their size. This reader
+        // parses by field name and would only pay for the padding.
+        body["stream_options"] = json!({"include_obfuscation": false});
         // `none` is how a cheap round asks for no thinking. `summary: auto` puts the reasoning
         // summary on the stream, without which the encrypted item is never paired back. Sent only
         // when asked for, since `reasoning` on a model that does not reason is a 400 every turn.
