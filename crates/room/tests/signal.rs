@@ -50,9 +50,7 @@ fn seq(r: Response) -> u64 {
 
 #[test]
 fn the_scorecard_counts_what_followed() {
-    let dir = std::env::temp_dir().join(format!("letibot-room-signal-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = letibot_testenv::TempDir::new("letibot-room-signal");
     let server = Server::serve(&dir.join("room.sock"), Room::new()).expect("a coordinator");
     server.with_signal_window(WINDOW_MS);
     server.with_chat_store(&dir.join("room.chat"));
@@ -139,5 +137,4 @@ fn the_scorecard_counts_what_followed() {
     let file = std::fs::read_to_string(dir.join("room.chat.signals")).unwrap();
     assert!(file.contains("\"wake\""), "{file}");
     server.stop();
-    let _ = std::fs::remove_dir_all(&dir);
 }

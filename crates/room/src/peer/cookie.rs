@@ -188,11 +188,8 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    fn a_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("lb-peer-cookie-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("a temporary directory");
-        dir
+    fn a_dir(tag: &str) -> letibot_testenv::TempDir {
+        letibot_testenv::TempDir::new(&format!("lb-peer-cookie-{tag}"))
     }
 
     fn write_at(dir: &Path, word: &str, mode: u32) -> PathBuf {

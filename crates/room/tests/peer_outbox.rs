@@ -21,16 +21,8 @@ use support::{PATIENCE, wait_until};
 
 const COOKIE: &str = "a word only this LAN knows";
 
-fn scratch(tag: &str) -> PathBuf {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let p = std::env::temp_dir().join(format!(
-        "lb-outbox-{tag}-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::SeqCst)
-    ));
-    std::fs::create_dir_all(&p).expect("a scratch directory");
-    p
+fn scratch(tag: &str) -> letibot_testenv::TempDir {
+    letibot_testenv::TempDir::new(&format!("lb-outbox-{tag}"))
 }
 
 /// A tick that a loaded test box cannot miss: 60 ms, four misses plus two seconds of margin.
@@ -180,7 +172,6 @@ fn an_unacked_live_line_survives_an_orderly_restart() {
     peer.stop();
     far.stop();
     far_peer.stop();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The same line, but the first coordinator is killed with SIGKILL: no stop runs, and the held
@@ -195,7 +186,7 @@ fn an_unacked_live_line_survives_a_killed_coordinator() {
         .arg("crash_child_sends_a_live_line")
         .arg("--ignored")
         .arg("--nocapture")
-        .env("LETIBOT_ROOM_CRASH_DIR", &dir)
+        .env("LETIBOT_ROOM_CRASH_DIR", dir.path())
         .env("LETIBOT_ROOM_CRASH_MARKER", &marker)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -226,7 +217,6 @@ fn an_unacked_live_line_survives_a_killed_coordinator() {
     peer.stop();
     far.stop();
     far_peer.stop();
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// The child half of the crash test: send a live line to a peer that never acks it, say the line

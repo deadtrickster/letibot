@@ -566,12 +566,30 @@ mod tests {
     use super::*;
     use crate::item::{Speaker, State};
 
-    fn path(what: &str) -> PathBuf {
-        let p =
-            std::env::temp_dir().join(format!("letibot-room-store-{}-{what}", std::process::id()));
-        let _ = std::fs::remove_file(&p);
-        let _ = std::fs::remove_file(p.with_extension("items-closed"));
-        p
+    /// A store path in a directory of the test's own, so the `.items-closed` and `.items-bad`
+    /// files the store writes beside it go with it when the test ends.
+    fn path(what: &str) -> TestPath {
+        let dir = letibot_testenv::TempDir::new(&format!("letibot-room-store-{what}"));
+        TestPath(dir.join("room.items"), dir)
+    }
+
+    struct TestPath(
+        PathBuf,
+        #[expect(dead_code, reason = "held for its drop, which removes the files")]
+        letibot_testenv::TempDir,
+    );
+
+    impl AsRef<Path> for TestPath {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl std::ops::Deref for TestPath {
+        type Target = PathBuf;
+        fn deref(&self) -> &PathBuf {
+            &self.0
+        }
     }
 
     fn room_with_store(p: &Path, project: &str, lease_ms: u64) -> crate::room::Room {
