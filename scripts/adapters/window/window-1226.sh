@@ -266,7 +266,9 @@ start() {
       --vllm "http://127.0.0.1:$FWD_VLLM" --pull "http://127.0.0.1:$FWD_PULL/pull"
       --sync-log "$RUN/sync.jsonl" --steps 3 --ramp-mib "$RAMP_MIB")
   else
-    s2cmd=(/home/dead/envs/train/bin/python code/adapters/pp_stage.py --model "$RUN/serve/bf16"
+    # Same allocator as train.sh gives stage 0: without expandable segments stage 1 fragments ~5 GiB.
+    s2cmd=(env PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+      /home/dead/envs/train/bin/python code/adapters/pp_stage.py --model "$RUN/serve/bf16"
       --split "$SPLIT" --master "$LINK1:$MASTER_PORT" --cuda-fraction 0.75)
     s1cmd=(env GPU=0 VLLM_URL="http://127.0.0.1:$FWD_VLLM" WORKLOAD=letichat
       code/adapters/window/train.sh B --pipeline-split "$SPLIT" --pipeline-master "$LINK1:$MASTER_PORT"
