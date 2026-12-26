@@ -316,7 +316,6 @@ The idle plan-check clock.
 | key | type | default | level | meaning |
 |---|---|---|---|---|
 | `tie_breaker` | string | deepseek/deepseek-flash | both, project wins | model that arbitrates the room's items |
-| `held_quiet_seconds` | int >= 1 | 600 | both, project wins | how long held room lines wait for their digest turn |
 
 ## `[peering]`
 

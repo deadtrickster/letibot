@@ -214,7 +214,10 @@ fn an_announcement_is_not_host_chatter_between_others() {
         "an announcement rang the bell, which is a turn for every idle session it reached: {:?}",
         rung.lock().unwrap()
     );
-    let taken = wake::take_wake(me_id);
+    // The door's take, which does not ack: a line is acked when a turn has it in front of the
+    // model, and a take that no turn opened is handed back. An acked line is said for good, so
+    // the hand-back below has to come before the ack, as it does in the harness.
+    let taken = wake::hold(me_id);
     let noted = taken.text();
     let line = noted
         .iter()
@@ -230,14 +233,17 @@ fn an_announcement_is_not_host_chatter_between_others() {
         "an announcement made the wake a full turn, which is what spent a session's context on \
          nothing: {taken:?}"
     );
-    the_ack_landed(&server, me_id);
     // It is a passing-by note, so a cheap turn already running may say it at its next poll: it is
-    // not addressed to the session and asks nothing of it.
+    // not addressed to the session and asks nothing of it. The poll takes it unacked, the row it
+    // writes is what acks.
     wake::put_back(me_id, taken.lines);
+    let polled = wake::take_if_cheap(me_id);
     assert!(
-        !wake::take_if_cheap(me_id).is_empty(),
+        !polled.is_empty(),
         "a cheap turn passed over a note that asked nothing"
     );
+    wake::ack_through(me_id, polled.ack);
+    the_ack_landed(&server, me_id);
     server.stop();
 }
 
