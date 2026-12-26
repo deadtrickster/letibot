@@ -547,6 +547,9 @@ fn check_capability_pair(
 /// still share the whole invariant core and every core tool's bytes.
 #[test]
 fn capability_and_box_differences_keep_the_invariant_core_and_core_tools_shared() {
+    // A box of its own, as this file's other tests have: the sessions open a boundary that binds
+    // paths under `$HOME`, which a parallel test may move and delete meanwhile.
+    let _own = OwnBox::new("cap-box-home", "");
     let ws = Dir::new("cap-ws");
     let store = Dir::new("cap-store");
     let notes = Dir::new("cap-notes");
