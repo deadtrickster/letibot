@@ -711,12 +711,10 @@ pub fn say_the_silent_at_start(
 mod tests {
     use super::*;
 
-    /// A loopback port nothing listens on: a connection to it is refused at once.
+    /// A loopback port nothing listens on: a connection to it is refused at once. Port 1, not a
+    /// port bound and let go, which the next test's stub server can take.
     fn a_dead_port() -> Endpoint {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-        Endpoint::new("127.0.0.1", port)
+        Endpoint::new("127.0.0.1", 1)
     }
 
     /// A session config with that guard behind it, named as the operator's was.
