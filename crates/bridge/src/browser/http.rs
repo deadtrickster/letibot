@@ -3,6 +3,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
+use std::time::Instant;
 
 /// A request head larger than this is refused: the extension sends a handful of short headers.
 pub const MAX_HEAD: usize = 16 * 1024;
@@ -51,25 +52,133 @@ pub fn read_request_capped(
     stream: &mut TcpStream,
     cap: impl Fn(&str, &str) -> usize,
 ) -> Result<Request, Refusal> {
+    let mut head = read_head(stream, None)?;
+    let max_body = cap(&head.req.method, &head.req.path);
+    head.read_body(stream, max_body, None)?;
+    Ok(head.req)
+}
+
+/// A request whose head is read and whose body may not be yet: a server can check the bearer
+/// before it takes a body the size the client claims.
+#[derive(Debug)]
+pub struct Head {
+    /// The request, with `body` empty until [`Head::read_body`] fills it.
+    pub req: Request,
+    len: usize,
+    /// Bytes past the head the reader had already taken off the socket.
+    carried: Vec<u8>,
+    read: bool,
+}
+
+/// A read that hit the socket's timeout is the client's slowness, not a malformed request.
+fn read_refusal(what: &str, e: std::io::Error) -> Refusal {
+    match e.kind() {
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
+            refuse(408, format!("{what}: the client sent nothing in time"))
+        }
+        _ => refuse(400, format!("{what}: {e}")),
+    }
+}
+
+/// Before each read, the time left to `deadline` becomes the socket's read timeout.
+fn arm(stream: &TcpStream, deadline: Option<Instant>, what: &str) -> Result<(), Refusal> {
+    let Some(d) = deadline else {
+        return Ok(());
+    };
+    let left = d.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(refuse(408, format!("{what}: not received in time")));
+    }
+    let _ = stream.set_read_timeout(Some(left));
+    Ok(())
+}
+
+impl Head {
+    /// The `Content-Length` the client claimed.
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Whether the body is in `req.body`.
+    pub fn body_read(&self) -> bool {
+        self.read
+    }
+
+    /// Read the body, by `deadline` when one is given, refusing one over `max_body` with a 413
+    /// before any of it is read. The buffer grows with what arrives, so a claimed length is never
+    /// allocated ahead of the bytes.
+    pub fn read_body(
+        &mut self,
+        stream: &mut TcpStream,
+        max_body: usize,
+        deadline: Option<Instant>,
+    ) -> Result<(), Refusal> {
+        if self.len > max_body {
+            return Err(refuse(
+                413,
+                format!(
+                    "the request body is {} bytes and the bridge takes at most {max_body}",
+                    self.len
+                ),
+            ));
+        }
+        if self.read {
+            return Ok(());
+        }
+        let mut body = std::mem::take(&mut self.carried);
+        body.truncate(self.len);
+        let mut chunk = vec![0u8; 64 * 1024];
+        while body.len() < self.len {
+            arm(stream, deadline, "reading the body")?;
+            let want = (self.len - body.len()).min(chunk.len());
+            let n = stream
+                .read(&mut chunk[..want])
+                .map_err(|e| read_refusal("reading the body", e))?;
+            if n == 0 {
+                return Err(refuse(400, "reading the body: the connection closed early"));
+            }
+            body.extend_from_slice(&chunk[..n]);
+        }
+        self.req.body = body;
+        self.read = true;
+        Ok(())
+    }
+}
+
+/// Read one request head and its `Content-Length`, by `deadline` when one is given, and nothing
+/// of the body.
+pub fn read_head(stream: &mut TcpStream, deadline: Option<Instant>) -> Result<Head, Refusal> {
     let mut reader = BufReader::new(stream);
-    let mut head = Vec::new();
-    loop {
-        let mut line = Vec::new();
-        let n = (&mut reader)
-            .take(MAX_HEAD as u64 + 1)
-            .read_until(b'\n', &mut line)
-            .map_err(|e| refuse(400, format!("reading the request: {e}")))?;
-        if n == 0 {
+    let mut head: Vec<u8> = Vec::new();
+    // The head ends at its first empty line.
+    let ended =
+        |h: &[u8]| h == b"\r\n" || h == b"\n" || h.ends_with(b"\n\r\n") || h.ends_with(b"\n\n");
+    while !ended(&head) {
+        arm(reader.get_ref(), deadline, "reading the request")?;
+        let buf = reader
+            .fill_buf()
+            .map_err(|e| read_refusal("reading the request", e))?;
+        if buf.is_empty() {
             return Err(refuse(400, "the connection closed inside the request head"));
         }
-        head.extend_from_slice(&line);
+        let mut used = 0;
+        for &b in buf {
+            head.push(b);
+            used += 1;
+            if ended(&head) {
+                break;
+            }
+        }
+        reader.consume(used);
         if head.len() > MAX_HEAD {
             return Err(refuse(431, format!("request head over {MAX_HEAD} bytes")));
         }
-        if line == b"\r\n" || line == b"\n" {
-            break;
-        }
     }
+    let carried = reader.buffer().to_vec();
     let text = String::from_utf8(head).map_err(|_| refuse(400, "request head is not UTF-8"))?;
     let mut lines = text.lines();
     let first = lines.next().unwrap_or_default();
@@ -88,31 +197,24 @@ pub fn read_request_capped(
             }
         }
     }
-    let mut req = Request {
+    let req = Request {
         method,
         path,
         headers,
         body: Vec::new(),
     };
-    let max_body = cap(&req.method, &req.path);
     let len = match req.header("content-length") {
         Some(v) => v
             .parse::<usize>()
             .map_err(|_| refuse(400, format!("Content-Length `{v}` is not a number")))?,
         None => 0,
     };
-    if len > max_body {
-        return Err(refuse(
-            413,
-            format!("the request body is {len} bytes and the bridge takes at most {max_body}"),
-        ));
-    }
-    let mut body = vec![0u8; len];
-    reader
-        .read_exact(&mut body)
-        .map_err(|e| refuse(400, format!("reading the body: {e}")))?;
-    req.body = body;
-    Ok(req)
+    Ok(Head {
+        req,
+        len,
+        carried,
+        read: len == 0,
+    })
 }
 
 /// The reason phrase of a status. `pub(crate)` so that `head_api::reply`, which writes its own
@@ -129,6 +231,7 @@ pub(crate) fn reason(status: u16) -> &'static str {
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        408 => "Request Timeout",
         409 => "Conflict",
         413 => "Payload Too Large",
         416 => "Range Not Satisfiable",
