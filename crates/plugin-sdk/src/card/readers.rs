@@ -582,7 +582,7 @@ fn room_message(text: &str) -> Option<Lines> {
     let who = sender_of(after);
     // The body as it arrived, flattened. NOT cut at its first clause: a body the room carried whole
     // IS the message, and a body it could not carry is the pointer naming how to read the rest
-    // (`room read #N`). The clause cut hid both - `#1109`'s dm and `#221`'s record.
+    // (`room read #N`). A clause cut would hide both.
     let g = flat(&quoted_text(text));
     let lead = match who.is_empty() {
         true => format!("chat {room} digest"),
@@ -617,7 +617,7 @@ fn sender_of(after: &str) -> &str {
 /// the body as the lines it was written in. `None` for anything that is not a room line.
 ///
 /// A room files a post it cannot carry whole, so a body that reached this row is one a reader can
-/// read here; the card's one line is what a narrow terminal cuts, which is the shape #1109 came in.
+/// read here; the card's one line is what a narrow terminal cuts.
 pub fn room_chat(text: &str) -> Option<(String, Vec<&str>)> {
     let (seq, room, after) = room_head(text)?;
     let who = sender_of(after);
