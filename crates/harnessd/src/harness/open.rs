@@ -4786,6 +4786,7 @@ impl Harness {
                 // `interactive` only while somebody is waiting on it: a head attached, or a
                 // person's own line opening the turn.
                 waiting.reading(),
+                delta_turns(&cfg),
             ) {
                 Ok(p) => Some(scoped_provider(
                     p,
@@ -5801,6 +5802,7 @@ pub fn build_provider(
     session: Option<&str>,
     class: Option<&str>,
     waiting: letibot_provider::priority::Waiting,
+    delta: Option<letibot_provider::delta_turns::DeltaTurns>,
 ) -> Result<Box<dyn letibot_backend::MessagesBackend>, String> {
     let preset = letibot_provider::registry::lookup(&pc.name, profiles)?;
     // The pictures this door's requests carry: its own `max_images`, else the operator's
@@ -5837,6 +5839,8 @@ pub fn build_provider(
                 .with_waiting(waiting)
                 // `priority` in providers.toml, when the operator pinned this door's queue.
                 .with_priority(pc.priority(profiles))
+                // `delta_turns = true`: only the session's own turn continues a chain.
+                .with_delta_turns(delta.filter(|_| pc.delta_turns(profiles)))
                 .with_first_byte(deadlines.first_byte)
                 .with_stream_silence(deadlines.stream_silence)
                 .with_response_timeout(deadlines.answer)
@@ -5894,6 +5898,28 @@ pub fn build_provider(
             }))
         }
     }
+}
+
+/// The session's delta-turn chain, and where each turn's row goes. Only the session's own door
+/// gets one; a side call through it would replace the conversation's link.
+pub(crate) fn delta_turns(
+    cfg: &crate::config::Config,
+) -> Option<letibot_provider::delta_turns::DeltaTurns> {
+    let session = cfg.session_id.clone();
+    Some(letibot_provider::delta_turns::DeltaTurns {
+        chain: letibot_provider::delta_turns::Chain::at(delta_chain_path(cfg)),
+        sink: Some(std::sync::Arc::new(
+            move |t: &letibot_provider::delta_turns::Turn| {
+                crate::instruments::delta_turn(&session, t)
+            },
+        )),
+    })
+}
+
+/// Where a session's delta-turn chain is kept.
+pub(crate) fn delta_chain_path(cfg: &crate::config::Config) -> std::path::PathBuf {
+    cfg.daemon_logs()
+        .join(letibot_provider::delta_turns::CHAIN_FILE)
 }
 
 /// Where a refusal's whole answer goes: the session's own log, one JSON line each. The body and

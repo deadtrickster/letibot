@@ -443,6 +443,7 @@ impl Harness {
             Some(self.cfg.session_id.as_str()),
             Some("compact"),
             letibot_provider::priority::Waiting::nobody(),
+            None,
         )
         .ok()?;
         Some(Arc::from(built))

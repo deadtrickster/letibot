@@ -33,6 +33,7 @@ impl Harness {
             Some(self.cfg.session_id.as_str()),
             Some("agent"),
             self.waiting(),
+            crate::harness::open::delta_turns(&self.cfg),
         )
         .map_err(HarnessError::Setup)
     }

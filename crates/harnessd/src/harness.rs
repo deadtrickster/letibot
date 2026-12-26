@@ -2498,6 +2498,7 @@ impl Harness {
             Some(self.cfg.session_id.as_str()),
             Some("agent"),
             self.waiting(),
+            crate::harness::open::delta_turns(&self.cfg),
         );
         let p = match rebuilt {
             Ok(p) => p,

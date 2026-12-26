@@ -255,6 +255,11 @@ impl ProviderConfig {
         letibot_provider::registry::mid_system(&self.name, file)
     }
 
+    /// Whether the file turns delta turns on for this door (`delta_turns = true`, self-hosted).
+    pub fn delta_turns(&self, file: Option<&std::path::Path>) -> bool {
+        letibot_provider::registry::delta_turns(&self.name, file)
+    }
+
     /// The `X-Llama-Priority` the file pins for this door, when it pins one.
     pub fn priority(
         &self,

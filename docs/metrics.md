@@ -111,6 +111,7 @@ not in `n1/n2/n3` is in `attrs`.
 | `window_full.ttft` | the door: `provider/model` (own server: its model) | `answered`, `unanswered` | ms from the wall to the first token (or the turn's end) / ms folding / the answering round's own time to first token | provider, model, how, rounds, folds_ok, folds_failed, resident, window, unit, first_token |
 | `chunk_summary` | the door | `ok`, `failed` | prompt / generated / chunk tokens | chunk, realized_per_mille, reused_tokens, predicted_ms, preemptions, fidelity, forward_misses, status_misses |
 | `swap` | the door | `warm`, `cold`, `fold-fallback` | resident before / after / delta | ttft_ms, predicted_ttft_ms, realized_per_mille, reused_tokens, rounds, rereads, repeat_calls, chunks |
+| `delta.turn` | the door | `hit`, `resend_full`, `not_honoured`, `no_state`, `other_door`, `prefix_changed`, `params_changed`, `no_tail`, `unconfirmed`, `no_record`, `not_enabled`, `unsplittable` | bytes sent / full body bytes / bytes saved | model, messages, wasted_bytes, hit, tier, age_s, prefilled, reused, miss_reason, no_record |
 | `model.retry` | the endpoint | `answered`, `gave_up` | failed attempts | turn |
 | `wall` | - | `stopped` | resident / window / rounds | unit, ledger_resident, ledger_window, continues |
 | `wall` | - | `helped`, `escalated`, `stuck`, `released` | before / measured / window | fold, next, unit |
