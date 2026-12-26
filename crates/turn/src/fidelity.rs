@@ -301,6 +301,27 @@ impl Facts {
     }
 }
 
+/// The distinct identifiers a text names, in the order it names them - the same tokens
+/// [`Facts::introduced`] judges a record by, for a caller comparing two texts on what they name.
+pub fn identifiers(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for token in text.split(separates) {
+        let token = token
+            .trim_end_matches(['.', '!', '?', '\u{2026}'])
+            .trim_end_matches(['.', '/']);
+        if !is_identifier(token) {
+            continue;
+        }
+        if !out.iter().any(|t| t == token) {
+            out.push(token.to_string());
+        }
+        if out.len() >= MAX_FACTS {
+            break;
+        }
+    }
+    out
+}
+
 /// Where a record's text is cut into tokens: whitespace and the punctuation that wraps a name.
 fn separates(c: char) -> bool {
     c.is_whitespace() || "`#\"'()[]<>,;:*|{}=".contains(c)
@@ -809,5 +830,25 @@ mod tests {
             found,
             vec!["j7", "s-123456", "ik/x", "/etc/hosts", "cc08f09", "/v1/x"]
         );
+    }
+
+    /// The tokens a text names, in order and once each, with the same trimming the record gate
+    /// applies: prose, a URL and a bare number are not identifiers.
+    #[test]
+    fn a_texts_identifiers_are_the_ones_the_gate_reads() {
+        let text = "read `/etc/hosts` and ik/feature (pk/abc) then `/etc/hosts` again, \
+                    j7 and s-123456 and 1234567 and https://example.com/a/b and cc08f09.";
+        assert_eq!(
+            identifiers(text),
+            vec![
+                "/etc/hosts",
+                "ik/feature",
+                "pk/abc",
+                "j7",
+                "s-123456",
+                "cc08f09"
+            ]
+        );
+        assert!(identifiers("nothing to see here, 42 words").is_empty());
     }
 }
