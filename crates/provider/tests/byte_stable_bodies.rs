@@ -14,6 +14,8 @@ use letibot_transcript::{
 };
 use serde_json::Value;
 
+mod common;
+
 /// A self-hosted chat-completions door as a `[provider.darwin]` entry builds one.
 static DARWIN: Preset = Preset {
     name: "darwin-bytes-test",
@@ -379,4 +381,135 @@ fn a_cheap_round_does_not_reshape_the_history_on_a_self_hosted_reasoning_door() 
             }
         }
     }
+}
+
+/// Every top-level key whose value differs between two consecutive bodies, or is in only one of
+/// them, sits after `messages` in both: a per-request field placed before the list would break
+/// the server's byte match at that field.
+fn assert_varying_fields_after_messages(label: &str, a: &Value, b: &Value) {
+    let pos = |body: &Value, k: &str| keys(body).iter().position(|x| x == k);
+    let (ma, mb) = (pos(a, "messages").unwrap(), pos(b, "messages").unwrap());
+    let mut all = keys(a);
+    all.extend(keys(b));
+    for k in all {
+        if k == "messages" || a.get(&k) == b.get(&k) {
+            continue;
+        }
+        for (body, m) in [(a, ma), (b, mb)] {
+            if let Some(i) = pos(body, &k) {
+                assert!(
+                    i > m,
+                    "{label}: `{k}` varies and sits before `messages`: {body}"
+                );
+            }
+        }
+    }
+}
+
+/// Consecutive turns whose per-request settings all move - thinking on and off, the answer cap,
+/// a JSON round - still share every byte up to the end of the earlier turn's messages, and each
+/// field that moved comes after the list.
+#[test]
+fn per_request_fields_vary_only_after_messages() {
+    let tools = tools();
+    let deepseek = OpenAiProvider::new(&presets::DEEPSEEK, Some("deepseek-flash"), creds())
+        .with_self_hosted(true)
+        .with_mid_system(Some(MidSystem::AsUser))
+        .with_session("s-4")
+        .with_effort(Some("high"));
+    for (label, p) in [
+        ("darwin", darwin(MidSystem::AsUser)),
+        ("deepseek", deepseek),
+    ] {
+        let knobs = [
+            (Some(true), Some(32000), false),
+            (Some(false), Some(64), true),
+            (None, None, false),
+            (Some(false), Some(4096), false),
+        ];
+        let bodies: Vec<Value> = turns()
+            .iter()
+            .zip(knobs)
+            .map(|(items, (thinking, cap, json))| {
+                let mut req = request(&tools, items);
+                req.thinking = thinking;
+                req.max_output_tokens = cap;
+                req.json = json;
+                p.body(&req).expect("the body builds")
+            })
+            .collect();
+        assert_append_only(label, &bodies, "messages");
+        for pair in bodies.windows(2) {
+            assert_varying_fields_after_messages(label, &pair[0], &pair[1]);
+        }
+        assert_eq!(
+            keys(&bodies[0])[..3],
+            ["model", "tools", "messages"],
+            "{label}"
+        );
+    }
+}
+
+/// The request a door we host is sent names its session in `X-Session-Id` and its length in
+/// `Content-Length`, and is not chunked: the server's byte-prefix ingest needs all three.
+#[test]
+fn a_self_hosted_request_names_its_session_and_its_length() {
+    use letibot_backend::{MessagesBackend, StreamFlow};
+    use std::io::Write;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://{}/v1/chat/completions",
+        listener.local_addr().unwrap()
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            let Ok(req) = common::read_request(&mut conn) else {
+                continue;
+            };
+            let text = if req.line().starts_with("GET") {
+                "{}".to_string()
+            } else {
+                "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".to_string()
+            };
+            let _ = write!(
+                conn,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}",
+                text.len()
+            );
+            let _ = conn.flush();
+            if !req.line().starts_with("GET") {
+                let _ = tx.send((req.head.to_ascii_lowercase(), req.body.len()));
+            }
+            common::finish(conn);
+        }
+    });
+    let creds = Credentials {
+        key: String::new(),
+        from: "test".into(),
+        prices: Default::default(),
+        url: Some(url),
+    };
+    let p = OpenAiProvider::new(&DARWIN, Some("darwin"), creds)
+        .with_catalogue(std::sync::Arc::new(
+            letibot_provider::catalogue::Catalogue::default(),
+        ))
+        .with_self_hosted(true)
+        .with_mid_system(Some(MidSystem::AsUser))
+        .with_session("s-1798290884326642252");
+    let tools = tools();
+    let items = &turns()[1];
+    p.complete(&request(&tools, items), &mut |_| StreamFlow::Continue)
+        .expect("the turn is answered");
+    let (head, len) = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+    assert!(
+        head.contains("\r\nx-session-id: s-1798290884326642252\r\n"),
+        "{head}"
+    );
+    assert!(
+        head.contains(&format!("\r\ncontent-length: {len}\r\n")),
+        "{head}"
+    );
+    assert!(!head.contains("transfer-encoding"), "{head}");
 }
