@@ -637,3 +637,45 @@ fn a_non_owner_stop_is_post_on_one_segment_only() {
     assert_eq!(stub.seen(), vec![format!("POST {stop} HTTP/1.1")]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Only an owner's listing or unknown word makes the hub ask every box. A non-owner gets this
+/// box's own models and no `box` of any other, and its misses are answered here.
+#[test]
+fn a_non_owner_never_fans_out() {
+    let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+    let stub = StubBox::open(r#"{"object":"list","data":[{"id":"s-9@testbox","created":1}]}"#);
+    let (addr, _serving, dir) = stub_hub("fan-out", &stub);
+
+    let (status, got) = call(addr, "GET", "/v1/models", TOKEN_B, None);
+    assert_eq!(status, 200, "{got}");
+    assert_eq!(json_of(&got)["data"], json!([]), "{got}");
+    let unknown = json!({
+        "model": "nobody-knows-this",
+        "stream": false,
+        "messages": [{"role": "user", "content": "hi"}],
+    })
+    .to_string();
+    let (status, got) = call(
+        addr,
+        "POST",
+        "/v1/chat/completions",
+        TOKEN_B,
+        Some(&unknown),
+    );
+    assert_eq!(status, 404, "{got}");
+    let (status, got) = call(
+        addr,
+        "POST",
+        "/v1/sessions/nobody-knows-this/interrupt",
+        TOKEN_B,
+        None,
+    );
+    assert_ne!(status, 200, "{got}");
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+
+    let (status, got) = call(addr, "GET", "/v1/models", TOKEN_A, None);
+    assert_eq!(status, 200, "{got}");
+    assert_eq!(json_of(&got)["data"][0]["box"], json!(BOX), "{got}");
+    assert_eq!(stub.seen(), vec!["GET /v1/models HTTP/1.1".to_string()]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
