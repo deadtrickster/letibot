@@ -1,4 +1,4 @@
-//! R615: a fold is the live conversation's own bytes with the summary instruction appended. A
+//! A fold is the live conversation's own bytes with the summary instruction appended. A
 //! server-rendered template caches from the first token, so any re-rendered or reduced message
 //! before the instruction re-prefills the whole history cold.
 

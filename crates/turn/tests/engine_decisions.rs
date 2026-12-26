@@ -2398,8 +2398,8 @@ fn an_urgent_steer_is_heard_while_the_server_says_nothing() {
 }
 
 // --------------------------------------------------------------------------
-// Two answers that are not answers: R431's reply cut at the door's cap, and
-// R432's reply that says nothing.
+// Two answers that are not answers: a reply cut at the door's cap, and
+// a reply that says nothing.
 // --------------------------------------------------------------------------
 
 /// What a call was asked, for the two claims that are about the SECOND request rather than the
@@ -2572,10 +2572,8 @@ fn a_turn(
     (out, sink, door, assistant_rows(&session))
 }
 
-/// R431, measured on `darwin/darwin-180b`: a round that stopped at the door's own 2000-token
-/// default with `finish_reason=length` and the sentence "Now writing the new module:" was recorded
-/// as a SUCCESS and the turn ended there, mid-sentence. A cut answer is not a completed one: the
-/// partial is kept AND the round is asked again, so the model finishes what it started.
+/// A round that stops at the door's own token cap with `finish_reason=length` is not a completed
+/// answer: the partial is kept AND the round is asked again, so the model finishes what it started.
 #[test]
 fn a_reply_cut_at_the_doors_cap_is_asked_for_the_rest_of_itself() {
     let _lock = serial();
@@ -2633,9 +2631,8 @@ fn a_reply_cut_at_the_doors_cap_is_asked_for_the_rest_of_itself() {
     );
 }
 
-/// R431's bound: a door that cuts EVERY time must not be asked forever, and the turn it ends must
-/// SAY it is incomplete. The measured failure was silent — the turn stopped mid-sentence and
-/// nothing told the operator a word was missing.
+/// A door that cuts EVERY time must not be asked forever, and the turn it ends must SAY it is
+/// incomplete rather than stop mid-sentence in silence.
 #[test]
 fn a_door_that_cuts_every_time_ends_the_turn_saying_it_is_incomplete() {
     let _lock = serial();
@@ -2813,14 +2810,9 @@ fn a_call_that_owes_no_answer_is_never_asked_for_its_rest() {
     );
 }
 
-/// R432, measured on the same door: a `finish_reason=stop` carrying `reasoning_content` and an
-/// empty `content`, arriving right after a tool result, ended the turn with an empty message. It is
-/// asked for again ONCE.
-///
-/// R553 changed what that one ask carries. R432 sent the request BYTE-IDENTICAL — nothing was
-/// written down by the round that said nothing, not even its thinking — and the same prompt answered
-/// the same empty thing every time it was measured (R543, R549, R552). The retry now says why it is
-/// coming again: one more row than the request that got nothing, and that row is the nudge.
+/// A `finish_reason=stop` carrying `reasoning_content` and an empty `content` right after a tool
+/// result is asked for again ONCE, with one more row than the request that got nothing: the nudge.
+/// A byte-identical retry gets the same empty answer.
 #[test]
 fn a_reply_that_says_nothing_is_asked_for_again() {
     let _lock = serial();
@@ -2871,9 +2863,8 @@ fn a_reply_that_says_nothing_is_asked_for_again() {
     );
 }
 
-/// R432's other half: asked twice and empty twice, the turn ENDS on the empty reply — as it did
-/// before — and says so, naming it AND the door that gave it. The ending is not the fix; the
-/// silence about it was.
+/// Asked twice and empty twice, the turn ENDS on the empty reply and says so, naming it AND the
+/// door that gave it.
 #[test]
 fn a_reply_that_says_nothing_twice_ends_the_turn_and_names_it() {
     let _lock = serial();
@@ -2968,11 +2959,11 @@ fn a_turn_not_told_it_owes_an_answer_is_asked_exactly_once() {
 }
 
 // --------------------------------------------------------------------------
-// R553: the retry has to SAY something. Measured after a tool result, three sessions, one door.
+// The retry has to SAY something.
 // --------------------------------------------------------------------------
 
 /// The assistant's own call, so a case can be about the round that FOLLOWS a tool result — the
-/// position all three of the measured sessions were in when the door answered nothing.
+/// position a door answers nothing in.
 fn called(id: &str, name: &str) -> letibot_backend::Completion {
     letibot_backend::Completion {
         text: String::new(),
@@ -3035,12 +3026,8 @@ fn nudge_rows(session: &Session) -> Vec<String> {
         .collect()
 }
 
-/// The report, as it was measured three times on `darwin/darwin-180b` (R543's round 4, R549's
-/// round 73, R552's round 7): right after a tool result the door returned `finish_reason=stop`
-/// carrying `reasoning_content` with an empty `content` and no call, R432's byte-identical retry
-/// returned the same nothing, and the session went idle mid-task. R552's retry was 3 completion
-/// tokens whose whole reasoning read `CONTINUE` — the model asked to be continued and the harness
-/// sent it the same prompt instead. The retry now says what came back.
+/// Right after a tool result the door returns `finish_reason=stop` with reasoning only, empty
+/// `content` and no call. The retry carries a nudge that says what came back, not the same prompt.
 #[test]
 fn an_empty_reply_after_a_tool_result_is_asked_again_with_a_nudge() {
     let _lock = serial();
@@ -3242,7 +3229,7 @@ fn one_nudge_and_one_more_ask_after_a_tool_result() {
 /// A prefill that never ends is a read blocked with no frame to carry the stop, and the operator's
 /// Esc is raised while it is blocked. The round ends as an INTERRUPT: as a transport failure the
 /// retry ladder would take the round again behind the stop, which is an Esc arriving as a fresh
-/// 110k-token prefill (R710).
+/// 110k-token prefill.
 #[test]
 fn a_stop_raised_during_a_prefill_ends_the_turn_interrupted_and_not_failed() {
     use std::io::{BufRead, Read, Write};

@@ -1,4 +1,4 @@
-//! R732: a history holding items many times the window's width still compacts. The fold clips every
+//! A history holding items many times the window's width still compacts. The fold clips every
 //! body over `fold_item_ceiling(window)` to a stub before it plans, so the planner reads the clipped
 //! sizes and neither plan refuses for room whatever the stored bodies were.
 

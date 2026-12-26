@@ -1,4 +1,4 @@
-//! What the summary turn is shown, R615: the live conversation's own items verbatim with the
+//! What the summary turn is shown: the live conversation's own items verbatim with the
 //! instruction appended, never a span rewritten with `[evicted ...]` stubs. A long fake
 //! conversation of finished calls, and a backend that records the items it was handed; the
 //! eviction decision is still made, reported and addressable off the harvest.
@@ -304,7 +304,7 @@ fn summarise(
     (recorder, harvest, kept)
 }
 
-/// R615: the summary turn is handed the live conversation's own items with the instruction
+/// The summary turn is handed the live conversation's own items with the instruction
 /// appended, not a span rewritten with stubs - and the eviction decision is still made and
 /// reported, addressable off the harvest.
 #[test]
@@ -319,7 +319,7 @@ fn the_summary_turn_is_shown_the_evicted_span() {
     assert!(!harvest.summary.is_empty(), "a record came back");
     let asked = recorder.asked();
 
-    // R615: the request is the live span's own items, in order, with the instruction at the end.
+    // The request is the live span's own items, in order, with the instruction at the end.
     // A server-rendered door caches the conversation, so any rewrite before the instruction
     // re-prefills the whole history cold.
     assert_eq!(
@@ -348,7 +348,7 @@ fn the_summary_turn_is_shown_the_evicted_span() {
         other => panic!("the fold's last item is its instruction, got {other:?}"),
     }
 
-    // R615: a read of the same file twice keeps both bodies in the request - it is the live
+    // A read of the same file twice keeps both bodies in the request - it is the live
     // bytes - and no stub stands where the superseded one was.
     assert!(
         shown(&asked, "c1").contains("FIRST-READ-OF-A"),
@@ -435,7 +435,7 @@ fn the_summary_turn_is_shown_the_evicted_span() {
         assert!(!unit.named.is_empty(), "a map line names what it was about");
     }
 
-    // R615: the prompt is not smaller - the fold carries the live span's own bytes plus its
+    // The prompt is not smaller - the fold carries the live span's own bytes plus its
     // instruction, and reusing the door's cached conversation is what pays for the fold.
     let after = bytes(&asked);
     assert_eq!(
@@ -452,7 +452,7 @@ fn the_summary_turn_is_shown_the_evicted_span() {
 }
 
 /// A plan that names nothing evicts more: the difference is the plan's, not a coincidence of the
-/// conversation's shape. R615: what the plan changes is the harvest's eviction, not the request's
+/// conversation's shape. What the plan changes is the harvest's eviction, not the request's
 /// bytes, which are the live span under either plan.
 #[test]
 fn an_empty_plan_evicts_what_a_plan_row_would_have_kept() {
@@ -463,7 +463,7 @@ fn an_empty_plan_evicts_what_a_plan_row_would_have_kept() {
     let items = conversation();
     let (recorder, harvest, _kept) = summarise(&items, &[], "evict-the-span-empty");
     let asked = recorder.asked();
-    // R615: the read of b is in the request under either plan, because the request is the live
+    // The read of b is in the request under either plan, because the request is the live
     // span's own bytes.
     assert!(
         shown(&asked, "c6").contains("READ-OF-B"),
