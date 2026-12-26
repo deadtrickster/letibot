@@ -73,7 +73,7 @@ fn config(session_id: &str, endpoint: Endpoint, store: &Path) -> Config {
     // without these, a search key on the developer's laptop decides what is seated.
     cfg.web_search = None;
     cfg.permission = Vec::new();
-    // No outage ladder (R516's rule): this file's rounds are CUT on purpose - the stub closes the
+    // No outage ladder: this file's rounds are CUT on purpose - the stub closes the
     // socket mid-chunk to stand in a turn that dies - and a cut connection is a retryable HTTP
     // failure, so the round was re-taken after each of `Config::for_this_box`'s minute rungs and
     // the 120 s wait for the carried row expired inside the ladder.
@@ -1637,9 +1637,7 @@ fn wait_for_the_state_in_the_store(hub: &Hub, path: &Path, handle: &str, state: 
 
 /// A child woken by a message is WORKING, and the two halves of that fact agree: the parent's hub
 /// gets the `running` row a head's count reads (`SubagentState::is_finished`), and the store's
-/// `subagent_run` reads `running` for the length of the turn. Before this, only the first turn
-/// announced itself - the spawn said `opening` and `running` - so a child woken for a later turn
-/// was drawn as the ending of the turn before it, and its store row still said the same.
+/// `subagent_run` reads `running` for the length of the turn, not the ending of the turn before.
 ///
 /// The model is HELD at the stub, which is what stands the test inside the turn: a row read after
 /// the turn says nothing about the moment that matters.

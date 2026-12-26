@@ -422,7 +422,7 @@ pub fn restart_by(
                         .clear("verdict_by")
                         .clear("reviewed_sha")
                         // A restarted row waits for a reviewer again, so it names no base it did
-                        // not judge - the four clears are one state (R537).
+                        // not judge - the four clears are one state.
                         .clear("reviewed_base"),
                     now_ms(),
                 )
@@ -1838,7 +1838,7 @@ mod tests {
         );
     }
 
-    /// R566: the stop verb kills a live gate process group and clears its row.
+    /// The stop verb kills a live gate process group and clears its row.
     #[test]
     fn stop_kills_a_live_fake_gate_process_and_clears_the_row() {
         use std::os::unix::process::CommandExt;
@@ -1893,7 +1893,7 @@ mod tests {
         let _ = child.wait();
     }
 
-    /// R566: the operator's reset also clears a dead gate row whose process group still lives,
+    /// The operator's reset also clears a dead gate row whose process group still lives,
     /// after killing that group - what `/queue reset` could not do before.
     #[test]
     fn reset_clears_a_dead_gate_row_and_kills_its_process_group() {

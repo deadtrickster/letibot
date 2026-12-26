@@ -199,7 +199,7 @@ fn a_repository(at: &Path) {
     letibot_tools::testing::repo_config(at);
 }
 
-/// R396: a project's notes are keyed by the REPOSITORY it holds, so the same project opened in the
+/// A project's notes are keyed by the REPOSITORY it holds, so the same project opened in the
 /// parent folder and in the checkout shares one folder of notes rather than two.
 #[test]
 fn a_parent_folder_and_its_repository_share_one_notes_key() {
@@ -812,7 +812,7 @@ fn names_it_lacks(text: &str, seat: &SeatFacts) -> Vec<String> {
 fn the_prompt_names_no_tool_the_seat_lacks() {
     use letibot_tools::runtime::roles;
     let exec = [
-        // R513: the shell is the only thing a no-`--bash` seat loses; the job verbs stay (they read
+        // The shell is the only thing a no-`--bash` seat loses; the job verbs stay (they read
         // and shape output, and `wired.rs` holds them there). `pkill`/`ps` go with the shell on the
         // `leticode` seat, whose own arm strips the exec surface.
         "bash", "pkill", "ps",
@@ -1406,7 +1406,7 @@ system_extra = "One short tool call beats a long plan."
 /// `Config::compose_for_seat` composes from the file and the session's model, and
 /// `prompt_model_name` names the model the way the operator sees it - the composition runs on the
 /// session's config, using the name the operator would write in `prompts.toml`.
-/// R614: the head is the build's fixed head and the model's overrides ride in the late tier.
+/// The head is the build's fixed head and the model's overrides ride in the late tier.
 #[test]
 fn compose_for_seat_uses_the_session_model_name() {
     // A local session: the model name is the bare alias.
@@ -1550,7 +1550,7 @@ fn the_model_row_names_the_provider_when_one_is_configured() {
     assert_eq!(row.source, "", "{}", row.source);
 }
 
-/// R614: `compose_for_seat` keeps the head fixed and puts the standing notes after `system_extra`
+/// `compose_for_seat` keeps the head fixed and puts the standing notes after `system_extra`
 /// and the session's own paragraph and fabric block after the notes, all in the late tier.
 #[test]
 fn compose_for_seat_puts_the_notes_after_system_extra_and_before_the_own_paragraph() {
@@ -2931,7 +2931,7 @@ fn sessions_differing_in_boundary_and_scratch_share_the_prefix_up_to_the_boundar
         );
     }
     // The late tier shared across boundary modes, not counting the head: the tool policy and the
-    // notes listing used to sit after the boundary paragraph and now sit before it.
+    // notes listing sit before the boundary paragraph.
     assert!(
         modes - head > late_a.len() / 2,
         "most of the late tier ({}) is shared across boundary modes, not {}",

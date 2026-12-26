@@ -353,9 +353,9 @@ mod tests {
         );
     }
 
-    /// The door that started this: a branch approved, its landing withdrawn, the branch then force-pushed
-    /// to a rebase. The verdict judges a CHANGE (decision 6), so the rebase carries it and the new head
-    /// goes straight to landing - where every door used to refuse the row for ever.
+    /// A branch approved, its landing withdrawn, the branch then force-pushed to a rebase. The
+    /// verdict judges a CHANGE (decision 6), so the rebase carries it and the new head goes
+    /// straight to landing.
     #[test]
     fn a_rebase_after_approval_carries_the_approval_to_the_new_head() {
         let (_dir, repo, store) = fixture("enqueue-carry");

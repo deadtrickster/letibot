@@ -1339,7 +1339,7 @@ fn an_answer_that_lands_before_the_wait_begins_is_still_the_answer() {
     }
 }
 
-/// A late answer meets the waiter's own refusal (R408): the sink takes no answer to an expired
+/// A late answer meets the waiter's own refusal: the sink takes no answer to an expired
 /// ask, it has the expiry on record - when, and the decision the model got, word for word - and
 /// the hub hands that sentence to the head instead of *no such open decision*.
 #[test]
@@ -1797,7 +1797,7 @@ fn a_card_waiting_with_no_head_reaches_one_that_attaches_to_a_sibling_later() {
     );
 }
 
-/// R439: the card is shown on EVERY head the daemon has, so it must come down on every one of
+/// The card is shown on EVERY head the daemon has, so it must come down on every one of
 /// them once the ask is settled - not only on the head the answer was given through.
 #[test]
 fn an_answer_on_one_head_takes_the_card_off_every_head() {

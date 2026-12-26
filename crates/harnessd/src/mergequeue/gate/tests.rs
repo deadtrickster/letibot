@@ -68,7 +68,7 @@ fn a_running_steps_tail_grows_between_two_reads() {
             first.log_bytes,
             second.log_bytes
         );
-        // The count is never older than the tail it comes with (R411): a read whose stat landed
+        // The count is never older than the tail it comes with: a read whose stat landed
         // before the step's write must not report a smaller count than the bytes it drew.
         assert!(
             second.log_bytes >= second.tail.len() as u64,
@@ -999,7 +999,7 @@ fn a_step_and_everything_it_forks_keep_no_core() {
 /// A step gives itself a deliberate `oom_score_adj` rather than inheriting the daemon's. A step in a
 /// capped scope at `-1000` cannot be killed at that cap: the memcg OOM killer finds nothing it is
 /// allowed to kill, reclaims to the wall and retries, and the kernel log of each pass is what filled
-/// a box's root disk (R433). Read as each step's own first line, with this process's score beside it
+/// a box's root disk. Read as each step's own first line, with this process's score beside it
 /// — this process is the step's parent, so its score is the one the step would have inherited.
 /// Whether the step got its own cgroup or was left in the daemon's, the number is the same: the
 /// raise is in the spawn, not in the scope.

@@ -38,7 +38,7 @@ fn run(cmd: &mut Command) -> (u32, Output) {
     (pid, out)
 }
 
-/// The record of `session`, or the panic that says it was never written: that absence is R410.
+/// The record of `session`, or the panic that says it was never written.
 fn record(dir: &Path, session: &str) -> String {
     let at = dir
         .join("logs")

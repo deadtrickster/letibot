@@ -67,8 +67,8 @@ pub fn write_props(mut stream: TcpStream) -> std::io::Result<()> {
 }
 
 /// The daemon asking ABOUT the door, not a round: a `GET` with no body, other than the `/props` a
-/// spawn asks for. `2b9cdbcd2` made the prefill watch send `GET /metrics.json` to a loopback
-/// provider at every round's start (a usage poll's GET looks the same), so a counting stub skips it.
+/// spawn asks for. The prefill watch sends `GET /metrics.json` to a loopback provider at every
+/// round's start (a usage poll's GET looks the same), so a counting stub skips it.
 pub fn is_probe(line: &str, body: &str) -> bool {
     body.is_empty() && line.starts_with("GET ") && !line.starts_with("GET /props ")
 }

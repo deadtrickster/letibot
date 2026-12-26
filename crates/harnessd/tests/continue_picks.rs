@@ -585,7 +585,7 @@ fn show(path: &Path, id: &str) -> String {
 /// `--show-session` prints the DOOR the session answers from, and `-` for one answering on the
 /// local server. The launcher reads that row before refusing an attach over what the local port
 /// serves: a session on a door submits no token ids to that server, so its model is no fact about
-/// the session (arangodb1, 2026-12-15).
+/// the session.
 #[test]
 fn show_session_prints_the_door_the_session_answers_from() {
     let scratch = Scratch::new("provider");

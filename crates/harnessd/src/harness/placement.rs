@@ -1,4 +1,4 @@
-//! R735: the two placement-log rows only the harness can write — the request as the round was
+//! The two placement-log rows only the harness can write — the request as the round was
 //! decided, and the outcome as the turn closed. The log itself, its salt and its key rule live in
 //! [`crate::placement`]; this file is only the reading of harness state.
 //!

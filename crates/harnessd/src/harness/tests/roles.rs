@@ -100,7 +100,7 @@ fn a_session_with_no_role_keeps_its_seat() {
     }
 }
 
-/// The Done-when's prompt half (R614): the role's overlay is in the late tier and the coder's is
+/// The Done-when's prompt half: the role's overlay is in the late tier and the coder's is
 /// not, and the head stays the build's one fixed prompt - a role adds to a seat, and never
 /// replaces one.
 #[test]
@@ -169,7 +169,7 @@ fn a_reviewer_refuses_whole_suites_unless_its_project_opts_in() {
     assert!(refuses(&no_project), "--no-project-config reads no opt-in");
 }
 
-/// R513 (mac1 #4535's landing check): a seat the daemon refused a shell keeps the job verbs. They
+/// a seat the daemon refused a shell keeps the job verbs. They
 /// read and shape output a seat may still be shown - its own from an earlier open, a child's - and
 /// `crates/harnessd/tests/wired.rs`'s runner row is the same decision at the wiring level. Only
 /// `bash` goes, and this is the pure seam that says so without a boundary to build.

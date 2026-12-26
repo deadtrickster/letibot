@@ -541,7 +541,7 @@ fn one_outage_is_one_row_with_a_counter() {
     assert_eq!(rec.failed, 0, "the turn was not lost");
 
     // ── E. A mid-turn switch is a MOVE, and the row that says `gave_up` names the door that gave up
-    // ── (R514, mac1 #4531). The session fails on `deepseek`, the operator moves it to `glm` while
+    // ──. The session fails on `deepseek`, the operator moves it to `glm` while
     // the ladder is still trying, and every attempt after that lands on the second door: the first
     // door's outage ENDS at the switch - it was left, not given up on - and the row that says
     // `gave_up` is the one for the door whose request actually failed last.

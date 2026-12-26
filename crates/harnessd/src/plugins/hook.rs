@@ -725,7 +725,7 @@ impl PluginHost {
             req.branch.clone(),
             // `Entry::base` is "the base the diff is read against", so a layer builds its commands
             // from what a reviewer with a tree was given - a red-target row's own cut point rather
-            // than the empty field that means "not a merge base" (R537).
+            // than the empty field that means "not a merge base".
             req.diff_from().to_string(),
             if req.head_sha.trim().is_empty() {
                 req.branch.clone()

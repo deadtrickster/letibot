@@ -23,8 +23,8 @@ pub const PANE_READ_EVERY_MS: u64 = 1_000;
 pub struct LateRoom {
     slot: Mutex<Option<Arc<SessionRoom>>>,
     /// What to say while there is no connection, in this session's own case - set by the daemon that
-    /// opened it. A session with no room refuses for one of four different reasons, and the one
-    /// sentence this type used to carry said the coordinator was down for all of them.
+    /// opened it. A session with no room refuses for one of four different reasons, and each gets
+    /// its own sentence.
     why: Mutex<String>,
 }
 

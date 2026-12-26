@@ -3,7 +3,7 @@
 //!
 //! The byte vocabulary throughout: a `Harness` renders its prefix at open, and a fixture that asked
 //! for a GGUF was `None` in every build without `--features local` - so every landing check and every
-//! session run reported `ok` for a suite that had returned at its first line (`R499`). Nothing here
+//! session run reported `ok` for a suite that had returned at its first line. Nothing here
 //! needs a model, a server or a GGUF.
 
 use std::sync::Arc;
@@ -117,7 +117,7 @@ fn tool_name(json: &str) -> String {
         .unwrap_or_default()
 }
 
-/// R602's fixed head: the build's one system text and the tool names of `head::schemas`.
+/// the fixed head: the build's one system text and the tool names of `head::schemas`.
 fn assert_the_fixed_head(system: &str) {
     assert_eq!(
         system,
@@ -241,8 +241,8 @@ fn an_unchanged_prompt_is_silent_and_a_changed_one_names_reseat() {
     // (3) A re-seat takes the sentence away, because it stops being true: `/reseat` forks the
     // conversation onto the prompt this daemon composes now, so a head attaching afterwards
     // must not be told the session is speaking an older one. Through the door a bare `/reseat`
-    // runs: a fork handed an empty summary and no tail is refused (7fd1ab13b), since it would
-    // drop every row with nothing standing in for them, and a re-seat carries all of them.
+    // runs: a fork handed an empty summary and no tail is refused, since it would drop every row
+    // with nothing standing in for them, and a re-seat carries all of them.
     let seated = h.transcript_id().to_string();
     let rows = h.items().len();
     let reseated = h.reingest().expect("the re-seat must land");
@@ -272,8 +272,8 @@ fn an_unchanged_prompt_is_silent_and_a_changed_one_names_reseat() {
 }
 
 /// A tool schema that changed is named as a schema, and a tool that merely ARRIVED is named
-/// as added. Under R602 the head tool set is fixed per build, so the older build's stored prefix
-/// is staged without `bash`: this build's head names it as arrived.
+/// as added. The head tool set is fixed per build, so the older build's stored prefix is staged
+/// without `bash`: this build's head names it as arrived.
 #[test]
 fn a_tool_that_arrived_is_named_in_the_sentence() {
     let dir = TempDir::new("tools");

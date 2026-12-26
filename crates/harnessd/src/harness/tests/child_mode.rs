@@ -542,9 +542,9 @@ fn a_seat_moves_a_childs_point_and_writes_the_childs_row_only() {
 
 /// A card is answered by a PERSON, and neither list that puts it in front of a head says whose hand
 /// typed: the socket hands every operator-role head the operator's signature, and `can_decide` is
-/// declared on the client's own attach frame. So the ask goes to a person's head and to no other
-/// (R535/R526): a program's head is not on the card at all, and its attempt to answer is refused by
-/// the door that asks which heads were asked. The card stays open for the person.
+/// declared on the client's own attach frame. So the ask goes to a person's head and no other: a
+/// program's head is not on the card, and its attempt to answer is refused by the door that asks
+/// which heads were asked. The card stays open for the person.
 #[test]
 fn only_a_persons_head_answers_a_mode_card() {
     let dir = Scratch::new("mode-card-person");
@@ -614,10 +614,9 @@ fn deciding_head(h: &mut Harness) -> letibot_sessionlog::hub::Attached {
     )
 }
 
-/// R405. An ask the asker stopped waiting for is TAKEN BACK, and that is a refusal: a late yes on
-/// it is refused, the point does not move, and the log names what happened. Before it the ask
-/// stayed open - a card in front of a person for a request nobody waited on, and a late yes that
-/// applied `allow-all` to nobody.
+/// An ask the asker stopped waiting for is TAKEN BACK, and that is a refusal: a late yes on it
+/// is refused, the point does not move, and the log names what happened. Otherwise a late yes
+/// would apply `allow-all` for nobody.
 #[test]
 fn a_taken_back_ask_is_refused_and_a_late_yes_settles_nothing() {
     let dir = Scratch::new("mode-withdraw");
@@ -689,7 +688,7 @@ fn only_the_asker_takes_its_own_ask_back_by_its_own_id() {
 
 /// A retry after a take-back asks again, and the second ask is the one that is open: the first
 /// is closed and nothing of it is left for the retry to settle. Narrowing still applies without
-/// a question, as R402 built it.
+/// a question.
 #[test]
 fn a_retry_after_a_take_back_asks_afresh_and_narrowing_still_asks_nobody() {
     let dir = Scratch::new("mode-withdraw-retry");
@@ -715,7 +714,7 @@ fn a_retry_after_a_take_back_asks_afresh_and_narrowing_still_asks_nobody() {
         .expect("the retry is the open question, and the person's yes on it applies");
     assert_eq!(h.config().mode, Mode::ALLOW_ALL_HERE);
 
-    // Narrowing is nobody's to confirm (R402), take-back or no take-back.
+    // Narrowing is nobody's to confirm, take-back or no take-back.
     h.ask_mode_confirm("read-only", "head-bridge", "bridge", "r3", "")
         .expect("a narrowing needs nobody's confirmation");
     assert_eq!(h.config().mode, Mode::READ_ONLY);
@@ -783,7 +782,7 @@ fn every_mode_door_writes_the_session_row() {
     assert!(when.is_some(), "with the answer beside it");
 }
 
-/// R402: a seat's `leticode_mode` is a verb on ONE conversation, so the ask door writes that
+/// A seat's `leticode_mode` is a verb on ONE conversation, so the ask door writes that
 /// session's row and NOT the project's. The project's standing point is what a head's `/mode`
 /// records — the operator typed it there, and it is what every later session in that checkout
 /// opens on. A daemon holding a dozen package sessions in one tree must not have one of them move
@@ -866,12 +865,10 @@ fn the_ask_door_moves_the_session_and_leaves_the_project_to_a_head() {
     );
     assert_eq!(session_row(&path, "s-first"), Some(Mode::READ_ONLY.name));
 
-    // A parent's narrowing, on a child. REVERSED on purpose: this used to assert that an inherited
-    // point wrote no row, and the operator's rule is that the child's effective point IS on its own
-    // row - with `point_from` saying whose it is - so the store can answer what a child ran at and a
-    // restore reads it. What the old assertion protected is kept by the mark: a row that says
-    // `inherited` is a RECORD, read as a copy of the ceiling by the next open, so it never becomes
-    // the child's own word and a parent that narrows still narrows it.
+    // A parent's narrowing, on a child. The child's effective point is on its own row, with
+    // `point_from` saying whose it is, so the store can answer what a child ran at and a restore
+    // reads it. A row marked `inherited` is a record, read as a copy of the ceiling by the next
+    // open, so it never becomes the child's own word and a parent that narrows still narrows it.
     let (mut child, parent, path) = child_at(&dir, "s-parent-sub-9", Mode::WRITES_ALLOWED);
     *parent.lock().unwrap() = Mode::READ_ONLY;
     child.follow_its_parent();
@@ -1131,9 +1128,9 @@ fn a_switched_tree_survives_a_restart() {
     );
 }
 
-/// Say which seat started a session, the way `Bridge::record_starter` does when it opens one. The
-/// row is the open's; the starter is the seat's claim about whose session it is, and R418 keys on
-/// exactly this column - which is why these tests write it rather than reaching past the store.
+/// Say which seat started a session, the way `Bridge::record_starter` does when it opens one.
+/// The restore rule keys on this column, so these tests write it rather than reaching past the
+/// store.
 fn started(path: &std::path::Path, id: &str, seat: &str) {
     let store = letibot_tokencore::Store::open(path).expect("the store opens");
     store
@@ -1141,10 +1138,9 @@ fn started(path: &std::path::Path, id: &str, seat: &str) {
         .expect("the row the session's open wrote takes a starter");
 }
 
-/// R418. The seat that STARTED a session may put back an `allow-all` the operator confirmed on it:
+/// The seat that STARTED a session may put back an `allow-all` the operator confirmed on it:
 /// the record of that answer is the evidence. The first `allow-all` still goes to a head, the
-/// restore writes the ORIGINAL instant rather than this moment, and no question is left open behind
-/// it - which is the report: six venv runs, six asks, every one of them a question already answered.
+/// restore writes the original instant, and no question is left open behind it.
 #[test]
 fn the_seat_that_started_a_session_puts_back_a_confirmed_allow_all_with_no_card() {
     let dir = Scratch::new("mode-restore-own-seat");
@@ -1236,7 +1232,7 @@ fn the_seat_that_started_a_session_puts_back_a_confirmed_allow_all_with_no_card(
     );
 }
 
-/// R526: a mode confirmation belongs to a PERSON. The bridge attaches a `remote` head per session
+/// A mode confirmation belongs to a PERSON. The bridge attaches a `remote` head per session
 /// with `can_decide` set - it has to, or a gate card could not reach it - so "every head that can
 /// decide" includes the very program asking, and a second connection of it is no better. The card
 /// went to `letibot-mcp`'s own head on mac1 and waited out the asker's patience, because nobody
@@ -1285,7 +1281,7 @@ fn a_bridge_head_is_never_the_one_asked_to_confirm() {
     );
 }
 
-/// R418, the other half of the rule: a session the operator never confirmed is NOT put on `allow-all`
+/// The other half of the rule: a session the operator never confirmed is NOT put on `allow-all`
 /// by the seat that started it. Being the starter is not a credential - the record of somebody's
 /// answer is - and with nobody to ask the ask is refused outright rather than applied.
 #[test]
@@ -1330,7 +1326,7 @@ fn a_session_the_operator_never_confirmed_still_asks_a_person() {
     assert_eq!(h.config().mode, Mode::ALLOW_ALL_HERE);
 }
 
-/// R418, the seat half: the confirm is the session's AND the restore belongs to the seat that
+/// The seat half: the confirm is the session's AND the restore belongs to the seat that
 /// started it. Another seat naming the same session gets the head confirm, not the record - and the
 /// seat that started it still gets its restore afterwards.
 #[test]
@@ -1382,7 +1378,7 @@ fn another_seats_restore_of_a_confirmed_allow_all_is_refused() {
     assert_eq!(warnings(&h.hub, "mode_restored").len(), 1);
 }
 
-/// R418, the evidence half: the record is a SESSION's, not a seat's. A seat that had `allow-all`
+/// The evidence half: the record is a SESSION's, not a seat's. A seat that had `allow-all`
 /// confirmed on one session it started does not carry that answer into the next one it starts - the
 /// operator said yes to that conversation, not to every conversation this bridge opens.
 #[test]
@@ -1518,12 +1514,9 @@ fn ran_a_command(h: &Harness, command: &str) -> letibot_tools::ToolResult {
         .invoke("t1", &call, &mut letibot_tools::NullToolSink)
 }
 
-/// The command these three tests use: the always-ask ssh list, which is one of the operator's own
-/// examples of what their children were asked about. MEASURED on this box in a fixture: at
-/// `writes allowed` the gate answers `Refuse` (a card nobody answered, `ALWAYS ASK
-/// (network_egress_to_an_unseen_host)`); at `allow-all (this box, consented)` it admits it and the
-/// command runs. `ls` is no use here - a reads-only command is narrowed to `Read` and admitted at
-/// every point, which is why the report's children were asked about ssh and `letibot --help`.
+/// The command these three tests use: the always-ask ssh list. At `writes allowed` the gate
+/// answers `Refuse` (a card nobody answered); at `allow-all (this box, consented)` it admits it
+/// and the command runs. `ls` is no use here: a reads-only command is admitted at every point.
 const CROSSES_THE_BOX: &str = "ssh -o BatchMode=yes -o ConnectTimeout=1 192.0.2.1 true";
 
 /// What the gate would do with a `bash` call, asked without running it: `Admit` is *no card*.
@@ -1548,16 +1541,12 @@ fn gate_verdict(h: &Harness, command: &str) -> letibot_tools::GateDecision {
         .admit(&call)
 }
 
-/// THE REPORT, in the shape that lost it (MEASURED 2026-12-12, planner-loop `s-1797026626405588000`):
-/// a session a person switched to `allow-all` mid-run - `/mode allow-all` and a yes - and every
-/// child it spawned after that raised a card over a plain command.
+/// A session a person switched to `allow-all` mid-run (`/mode allow-all` and a yes): every child
+/// it spawns after that must run a plain command without a card.
 ///
-/// The seam is the live point, not the row: `Harness::move_point` substituted `ALLOW_ALL_HERE` for a
-/// consented `allow-all` only where this box could build NO boundary, so on a box that builds one
-/// (this Mac's Seatbelt wide seat) the session stood at the bare `Mode::ALLOW_ALL` - the point whose
-/// meaning is *a VM confines me* - while its ROW said `allow-all` with the operator's instant. Its
-/// children inherited the bare point, `Mode::inherited_by` found their own supplies could not carry
-/// it, and clamped them to `writes allowed`, whose `exec` is *ask*.
+/// The seam is the live point, not the row: on a box that builds a boundary the session must
+/// stand at `ALLOW_ALL_HERE`, not the bare `Mode::ALLOW_ALL` (a VM confines me), or
+/// `Mode::inherited_by` clamps its children to `writes allowed`, whose `exec` is *ask*.
 #[test]
 fn a_child_of_an_allow_all_parent_runs_exec_without_a_card() {
     let Some(_) = a_scope_tree() else {
@@ -1922,9 +1911,8 @@ fn closing_a_session_cancels_a_pending_mode_confirmation() {
 
 /// The vouched move's claim about CONFINEMENT is the substrate's, so it is pinned against what this
 /// box built and not against the operating system: a session that opened at a narrower point keeps
-/// the boundary it opened with through the move, and the sentence used to say "nothing confines
-/// this box" in the same breath as "its commands keep the substrate this session opened with".
-/// `wired.rs` pins the same rule live, and skips wherever no guard model is serving.
+/// the boundary it opened with through the move, and the sentence must not also claim nothing
+/// confines the box. `wired.rs` pins the same rule live, and skips wherever no guard model serves.
 #[test]
 fn a_vouched_move_says_the_confinement_the_substrate_holds() {
     let dir = Scratch::new("move-point-says-the-substrate");

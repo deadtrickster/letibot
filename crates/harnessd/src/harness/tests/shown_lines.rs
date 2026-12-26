@@ -1,4 +1,4 @@
-//! The shown-lines gate across the events that rebuild a session (R529).
+//! The shown-lines gate across the events that rebuild a session.
 //!
 //! `edit` may only replace lines a tool showed this session, and the fact lives in the runtime's
 //! `FileLedger` - so a session that comes back (a resume, a child restored, the daemon restarted)
@@ -207,9 +207,8 @@ fn a_reopened_session_still_may_edit_the_lines_it_read_before() {
     );
 }
 
-/// The refusals the operator counted are not a spelling case either (R512 resolved the key, and
-/// this pins the wiring rather than the function): the file read under one name may be edited under
-/// another - the workspace-relative one, the absolute one, and one with `..` walked through it.
+/// This pins the wiring rather than the key function: the file read under one name may be edited
+/// under another - workspace-relative, absolute, or with `..` walked through it.
 #[test]
 fn the_spellings_of_one_file_are_one_entry_across_a_reopen() {
     let dir = Scratch::new("shown-lines-spelling");

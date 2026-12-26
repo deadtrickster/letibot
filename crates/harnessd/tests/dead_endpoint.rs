@@ -1,8 +1,8 @@
-//! R683: a session whose model endpoint has nothing behind it fails fast, says why, and moves to
+//! A session whose model endpoint has nothing behind it fails fast, says why, and moves to
 //! its `[fallback]` when one is configured.
 //!
 //! Before this, a refused connect on a `hosting = "self"` door sat on the minute endpoint waits
-//! (R568) for over eight minutes with no error, and no `[fallback]` ever fired for it because a
+//! for over eight minutes with no error, and no `[fallback]` ever fired for it because a
 //! connection refused was not "the model refused".
 
 use std::io::Write;
@@ -122,10 +122,9 @@ fn failed_turns(hub: &Hub) -> Vec<String> {
         .collect()
 }
 
-/// R683 as R737 left it: a self-hosted door with nothing behind it is waited out for the session's
-/// restart budget (minutes in production, a few seconds here), said once as `self_door_waiting`,
-/// and then the turn fails naming the model, the address and the cause - never the minute endpoint
-/// waits, and never silent. The ending offers `/retry`, and the ending itself is `self_door_down`.
+/// A self-hosted door with nothing behind it is waited out for the session's restart budget
+/// (minutes in production, seconds here), said once as `self_door_waiting`, then the turn fails
+/// naming the model, the address and the cause. The ending offers `/retry` and is `self_door_down`.
 #[test]
 fn a_dead_self_endpoint_waits_its_restart_budget_then_fails_naming_the_cause() {
     let scratch = letibot_sessionlog::testing::scratch("letibot-dead-endpoint-fail");
@@ -203,7 +202,7 @@ fn a_dead_self_endpoint_waits_its_restart_budget_then_fails_naming_the_cause() {
     );
 }
 
-/// R683: with a `[fallback]` for the model, the dead endpoint moves the session instead of failing
+/// With a `[fallback]` for the model, the dead endpoint moves the session instead of failing
 /// the work, and the notice says where it went and why.
 #[test]
 fn a_dead_endpoint_moves_to_the_fallback_and_says_so() {

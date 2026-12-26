@@ -1,4 +1,4 @@
-//! The relay (R743 P8): one placement service per fleet. The hub - a box whose `hosts.toml` names
+//! The relay: one placement service per fleet. The hub - a box whose `hosts.toml` names
 //! another machine - offers `placement` over the room's peer links; any other box forwards its
 //! bridges' calls there, and decides on its own files while no hub answers.
 

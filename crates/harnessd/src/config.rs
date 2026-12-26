@@ -263,7 +263,7 @@ impl ProviderConfig {
         letibot_provider::registry::priority(&self.name, file)
     }
 
-    /// R742: what this box applies to this door's prompt cache - the record transcribed from the
+    /// What this box applies to this door's prompt cache - the record transcribed from the
     /// door's page with the file's `cache_ttl_s` and `cached_price_per_mille` over it. `None` is a
     /// door with neither, which is never keep-warmed.
     pub fn cache_rule(
@@ -298,15 +298,10 @@ impl ProviderConfig {
 /// The door a name builds on `file` - THE place a [`ProviderConfig`] is made from a
 /// `[provider.<name>]` entry.
 ///
-/// Every other door fact is looked up by the pair this carries: `hosting` (`self_hosted`),
-/// `window`, `tail_share`, `url` and `mid_system` are all answered by
-/// `registry::<fact>(name, file)`. So a door built against a file the session does not read is a
-/// door with the wrong facts, and it fails in three ways at once: a `hosting = "self"` server
-/// reads as metered (no `X-Llama-Priority`, no cache key, a key asked for that it never needed),
-/// its fold pays the local 150 per mille of tail instead of 40, and its window comes from another
-/// file or from nothing. One constructor, called with the session's file, is what keeps a door a
-/// door whether a session starts on it, `/models` moves to it, a spawn names it, a child inherits
-/// it, or `task_model` moves a child onto it.
+/// Every other door fact (`hosting`, `window`, `tail_share`, `url`, `mid_system`) is looked up
+/// by the pair this carries, so a door built against a file the session does not read has the
+/// wrong facts all at once. One constructor, called with the session's file, keeps a door a door
+/// however a session reaches it: start, `/models`, a spawn, inheritance or `task_model`.
 pub fn door_named(
     name: &str,
     model: Option<&str>,
@@ -498,13 +493,9 @@ pub struct Config {
     /// runs, reached by name (`ModelChoice::Local`, `seat_local_model`). `None` is the daemon's own
     /// server, or a door (which is `provider`).
     ///
-    /// It exists because the two are otherwise indistinguishable - both are `provider: None` with
-    /// an endpoint - and they answer differently at a fold: the daemon's own in-process server
-    /// keeps [`letibot_turn::LOCAL_TAIL_PER_MILLE`] of its window verbatim because its `n_ctx`
-    /// cache is allocated whole, so the tail costs room and no VRAM; a named entry is a door the
-    /// operator runs, where R43x measured the same tail bought with 70 230 tokens of cold prefill
-    /// in 25 s. Children of the Mac's arangodb tree paid the first number on the second kind of
-    /// server (mac1 #4485), which is the whole of the 150-per-mille report.
+    /// The two are otherwise indistinguishable (`provider: None` with an endpoint) and fold
+    /// differently: the daemon's own server keeps [`letibot_turn::LOCAL_TAIL_PER_MILLE`] because
+    /// its `n_ctx` is allocated whole; a named entry pays for the tail in cold prefill.
     pub fleet_model: Option<String>,
     /// Compact automatically when a turn leaves less than [`Config::headroom`] of the window free -
     /// *compact when you must, as late as possible*. It gates the PRE-EMPTIVE question only: a
@@ -572,7 +563,7 @@ pub struct Config {
     /// you, and a picker whose rows rename themselves is a picker you cannot learn.
     pub title: String,
     pub owner: String,
-    /// The bootstrap system prompt - message 0 of the stable prefix. R614: the build's one fixed
+    /// The bootstrap system prompt - message 0 of the stable prefix. the build's one fixed
     /// head, except an explicit `--system`; every note, role and seat fact lives in `system_late`.
     pub system: String,
     /// Tiers 1 and 2 only: the shared stable prefix, hashable and shareable across sessions.
@@ -687,7 +678,7 @@ pub struct Config {
     /// Whether the spawn this session is being OPENED for has been stopped: a child's own stop,
     /// read by the placement at every step it can leave, so `job_kill` on a child that has not
     /// opened yet ends the copy, the boot and the checkout's send instead of waiting them out
-    /// (R519). [`letibot_tools::builtins::task::Stop::none`] on every session that is not a child
+    ///. [`letibot_tools::builtins::task::Stop::none`] on every session that is not a child
     /// mid-spawn.
     pub stop: letibot_tools::builtins::task::Stop,
     /// A VM session works in its workspace itself, mounted read-write (`firecode up
@@ -760,11 +751,8 @@ pub struct Config {
     /// failing (5xx, refused connections), one per try: a turn left while the operator is away is
     /// not lost to an outage that passes.
     ///
-    /// **A fixture that names an endpoint it expects to FAIL must empty this.** A refused connection
-    /// is retryable, so a test that leaves the daemon's ladder in place sits in it (1+2+5+10+30+30+30
-    /// minutes) instead of failing where it stands - R516, where two harnessd targets hung for that
-    /// long under `--features local`. `Vec::new()` = no rungs: the failure is the answer. The ladder
-    /// itself is `first_byte_retry`'s and `model_outage`'s subject, and they set their own.
+    /// A fixture that names an endpoint it expects to fail must empty this, or it sits in the
+    /// ladder for over an hour instead of failing. `Vec::new()` = no rungs.
     pub endpoint_waits: Vec<std::time::Duration>,
     /// The steps a park re-tries its request on before the reset, the last repeating:
     /// `[provider] limit_probe`. Empty waits for the reset alone.
@@ -922,7 +910,7 @@ pub struct Config {
     /// How long a turn keeps retrying when the box has no network (name resolution, no route).
     /// Those waits do not spend `http_retries`; past this the turn ends and says it was offline.
     pub http_offline_budget: std::time::Duration,
-    /// R737: how long a turn waits for a `hosting = "self"` door that is out - a refused
+    /// How long a turn waits for a `hosting = "self"` door that is out - a refused
     /// connection, a reset before the first byte, or a `503` - before the turn ends and says so.
     /// Waits double from two seconds, capped at thirty per wait, and each ends in a cheap health
     /// probe before the prompt is sent again. `[provider] restart_budget` overrides the hour this
@@ -1230,7 +1218,7 @@ pub fn default_section(name: &str, f: &SeatFacts) -> Option<String> {
 
 /// The `working` section: how results arrive, asking, context, stopping, the queue.
 ///
-/// R614: the head carries only the rules that are true of every seat (`working_head_rules`); the
+/// The head carries only the rules that are true of every seat (`working_head_rules`); the
 /// rules that depend on the seat's own facts - jobs and children, asking, child vs root, worktree -
 /// are `working_seat_rules` and ride in the late tier, so the head is one text per build.
 fn working(f: &SeatFacts) -> String {
@@ -1240,7 +1228,7 @@ fn working(f: &SeatFacts) -> String {
     format_working(rules)
 }
 
-/// The `working` rules that depend on the seat's own facts (R614), in the two halves the default
+/// The `working` rules that depend on the seat's own facts, in the two halves the default
 /// prompt keeps around the head rules.
 fn working_seat_rules(f: &SeatFacts) -> Vec<String> {
     let mut rules = working_before_head(f);
@@ -1252,7 +1240,7 @@ fn working_before_head(f: &SeatFacts) -> Vec<String> {
     let mut rules: Vec<String> = Vec::new();
     // A background job is a thing the seat can follow only with the job verbs AND a shell: the
     // verbs alone are a reader's (a no-`--bash` seat keeps them - `wired.rs` holds that), and a
-    // seat that can start nothing is not told how its jobs' endings arrive (R513).
+    // seat that can start nothing is not told how its jobs' endings arrive.
     let jobs = f.has("bash") && f.has("job_output");
     let children = f.has("task") || f.has("task_start");
     if jobs || children {
@@ -1308,7 +1296,7 @@ fn working_after_head(f: &SeatFacts) -> Vec<String> {
         // The hold: a child that ends its turn over a job it started has not answered, and the
         // parent is given nothing until the job ends and the child replies again
         // (`children.rs::waiting_on_jobs`). Said with the job verbs, since a child without them
-        // cannot look at what it started anyway (R513).
+        // cannot look at what it started anyway.
         if jobs {
             rules.push(letibot_tools::builtins::HELD_AND_WAIT.to_string());
         }
@@ -1343,7 +1331,7 @@ fn working_after_head(f: &SeatFacts) -> Vec<String> {
     rules
 }
 
-/// The `working` rules that are the head's own (R614): the ask-don't-dig rule (R603) and the
+/// The `working` rules that are the head's own: the ask-don't-dig rule and the
 /// context rule. Neither says anything a seat's own facts change.
 fn working_head_rules(f: &SeatFacts) -> Vec<String> {
     let mut rules: Vec<String> = Vec::new();
@@ -1373,7 +1361,7 @@ fn format_working(rules: Vec<String>) -> String {
     s
 }
 
-/// The seat-specific `working` lines for the late tier (R614): the rules that would have made the
+/// The seat-specific `working` lines for the late tier: the rules that would have made the
 /// head differ by seat. `None` when this seat has no such line.
 pub fn seat_working(f: &SeatFacts) -> Option<String> {
     let rules = working_seat_rules(f);
@@ -1410,7 +1398,7 @@ pub fn default_system(f: &SeatFacts) -> String {
     Prompts::default().compose("", f)
 }
 
-/// The one fixed prompt head every session's first system message carries (R602): the build's own
+/// The one fixed prompt head every session's first system message carries: the build's own
 /// base prompt over every built-in tool this build ships, and nothing else. No session id, date,
 /// project, path, note, model name, door list or capability shapes it, so every session on every
 /// box shares its bytes and one server preamble checkpoint serves them all.
@@ -1418,7 +1406,7 @@ pub fn head_system() -> String {
     static HEAD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     HEAD.get_or_init(|| {
         let facts = SeatFacts::with_tools(letibot_tools::head::names().iter().cloned());
-        // R614: the head is the build's fixed sections with the fixed `working` rules only; a
+        // The head is the build's fixed sections with the fixed `working` rules only; a
         // seat's own `working` lines ride in the late tier (`seat_working`).
         let mut sections: Vec<String> = Vec::new();
         for name in SECTION_NAMES {
@@ -1456,9 +1444,9 @@ pub struct SeatOverlay {
     /// The fabric block, for a root session holding a seat - rendered at open, when
     /// the session's tools are known, so it names only the doors it has.
     pub fabric: Option<FabricPart>,
-    /// Per-session tool facts that used to live inside tool schemas (R602): the bash policy, the
-    /// `task` roles and doors, a reach restriction, the room beat sentence. They ride in the late
-    /// tier so the head's tool schemas are one fixed text per build.
+    /// Per-session tool facts: the bash policy, the `task` roles and doors, a reach restriction,
+    /// the room beat sentence. They ride in the late tier so the head's tool schemas are one fixed
+    /// text per build.
     pub tool_notes: Option<String>,
 }
 
@@ -1666,7 +1654,7 @@ impl Prompts {
         result
     }
 
-    /// The operator's prompt overrides as late-tier text (R602): `prompts.toml` is a box's file
+    /// The operator's prompt overrides as late-tier text: `prompts.toml` is a box's file
     /// and a model's sections, so they cannot shape the head every session shares. Empty when
     /// the file overrides nothing.
     pub fn overrides_text(&self, model_name: &str) -> Option<String> {
@@ -1941,34 +1929,21 @@ impl Config {
     /// will let a round generate.
     ///
     /// The turn's reserve ([`Config::headroom`], a sixteenth) is checked once per turn, and one
-    /// round can outgrow it: measured on a `[provider.darwin]` door, a turn added 21,457 tokens on
-    /// a 235k-token context against a 16,384 reserve, and the next request generated straight into
-    /// the window (`n_tokens 262143`, `truncated=1`) - the compaction fired only after the wall.
-    /// Hence a reserve of the round's own, and an eighth rather than a sixteenth on a door the
-    /// OPERATOR runs, for a reason that is in the body we send: `crates/turn/src/completion.rs` has
-    /// no `n_predict` anywhere, so nothing bounds one round's generation but the window itself - the
-    /// server prefills to its edge and truncates. A metered door's body carries the vendor's cap, and
-    /// a request that overruns it comes back refused, which `WallWhy::Refused` answers; its reserve
-    /// stays the sixteenth it always was, so a cloud session's compaction is not made eager.
+    /// round can outgrow it. On a door the operator runs nothing bounds a round's generation but
+    /// the window (no `n_predict`), so the reserve is an eighth there. A metered door's body
+    /// carries the vendor's cap and an overrun comes back refused (`WallWhy::Refused`), so it keeps
+    /// the sixteenth and a cloud session's compaction is not made eager.
     pub fn output_room(&self) -> u64 {
         output_room_of(self.planning_window().unwrap_or(0), self.own_server())
     }
 
     /// The reply cap to name on a MAIN-TURN request, on the few doors where naming one is safe.
     ///
-    /// `crates/turn/src/completion.rs` has no `n_predict`, and `crates/provider/src/openai.rs`'s
-    /// `body_for` writes `max_tokens` only from the operator's `[model."<id>"]` sampling or from
-    /// `TurnRequest::max_output_tokens` - which a main turn leaves `None`. So a main-turn request
-    /// names NO cap, and the door's own default answers it. Measured on the `darwin/darwin-180b`
-    /// chat-completions door (R431): a turn ended with `finish_reason=length` at EXACTLY 2000
-    /// generated tokens, mid-sentence, while that server's `-n` was 32768 - 2000 is the router's
-    /// default for a request that asks for nothing, and it is what the round was silently given.
-    ///
-    /// Naming the cap is only safe where the OPERATOR runs the door: there, the number is our own
-    /// round reserve - `output_room_of`, in the door's units - so the request asks for exactly what
-    /// [`Config::round_reserve`] already leaves free for it, and the two cannot disagree. A metered
-    /// door is sent nothing, as before: its default is the model's documented maximum, and a cap
-    /// above that is a refusal (`WallWhy::Refused`), which is worse than the cut it would fix.
+    /// A main-turn request otherwise names no cap, and some routers then apply a small default
+    /// (2000 tokens) that cuts replies mid-sentence. On a door the operator runs the cap is our
+    /// own round reserve (`output_room_of`, in the door's units), so it matches
+    /// [`Config::round_reserve`]. A metered door is sent nothing: its default is the model's
+    /// maximum, and a cap above that is a refusal (`WallWhy::Refused`).
     pub fn round_output_cap(&self) -> Option<u32> {
         if !self.own_server() {
             return None;
@@ -1987,18 +1962,13 @@ impl Config {
 
     /// The share of the window a fold's verbatim tail takes on THIS session's door, in per-mille.
     ///
-    /// Three answers, most specific first, and the order is this tree's config ladder - the session's
-    /// files over `providers.toml`: the session's `[compaction] tail_share`, else the door's
-    /// `[provider.<name>] tail_share`, else what the KIND of door makes a tail worth. A door the
-    /// operator runs - a `hosting = "self"` provider, and equally a named `[model."…"]` entry, whose
-    /// server is the same llama-server with a name on it - answers
-    /// [`letibot_turn::SELF_HOSTED_TAIL_PER_MILLE`], a third of the own server's
-    /// [`letibot_turn::LOCAL_TAIL_PER_MILLE`], because both bases are cold (the record's new bytes
-    /// sit immediately after the system prefix, so a positional cache reuses the prefix and nothing
-    /// behind the record) and the tail is bought there with prefill seconds of their hardware. The
-    /// 150 stays for the DAEMON'S OWN server alone, where `n_ctx` is allocated whole and the tail
-    /// costs room rather than VRAM. A metered door never asks: its tail is `tail_budget`'s
-    /// quarter-of-the-window clamp.
+    /// Most specific first: the session's `[compaction] tail_share`, else the door's
+    /// `[provider.<name>] tail_share`, else the door's kind. A door the operator runs (`hosting =
+    /// "self"`, or a named `[model."…"]` entry) answers
+    /// [`letibot_turn::SELF_HOSTED_TAIL_PER_MILLE`]: its rebuilt base is cold behind the system
+    /// prefix, so the tail costs prefill seconds. The
+    /// daemon's own server answers [`letibot_turn::LOCAL_TAIL_PER_MILLE`], where `n_ctx` is
+    /// allocated whole and the tail costs room. A metered door uses `tail_budget`'s clamp.
     pub fn tail_share_per_mille(&self) -> u64 {
         if let Some(n) = self.leticode.tail_share_per_mille() {
             return n;
@@ -2376,7 +2346,7 @@ impl Config {
             unconfined: false,
             title: String::new(),
             owner: std::env::var("USER").unwrap_or_else(|_| "operator".into()),
-            // R614: the fixed head, so a session opened with no seat overlay (a fixture, `--system`
+            // The fixed head, so a session opened with no seat overlay (a fixture, `--system`
             // aside, m1) has the same bytes as every other seat's head.
             system: head_system(),
             system_shared: String::new(),
@@ -2934,7 +2904,7 @@ impl Config {
         overlay: &SeatOverlay,
         notes: Option<&str>,
     ) {
-        // R614: the head is fixed and every seat-specific line - the role overlay, the seat's
+        // The head is fixed and every seat-specific line - the role overlay, the seat's
         // working rules and the standing notes - rides in the late tier.
         let (shared, late) = self.tiered_system(seat, overlay, notes, None);
         self.system = shared.clone();
@@ -2970,7 +2940,7 @@ impl Config {
             .1
     }
 
-    /// The late tier for a session opened with no seat overlay (R614): the seat's own `working`
+    /// The late tier for a session opened with no seat overlay: the seat's own `working`
     /// rules, the standing instruction index and the notes listing - never the head.
     pub(crate) fn late_for_no_overlay(
         &self,
@@ -2994,7 +2964,7 @@ impl Config {
         late.join("\n\n")
     }
 
-    /// The composition in its two stability tiers (R602): the head is the build's one fixed base
+    /// The composition in its two stability tiers: the head is the build's one fixed base
     /// prompt, and every per-project, per-session, per-seat or per-box line rides in the late tier
     /// after the head's tool schemas. The late tier is ordered by how many sessions share a part:
     /// seat- and box-stable text, then the project's, then the few-valued boundary paragraph, then
@@ -5035,15 +5005,10 @@ mod compaction_trigger_tests {
     /// A session seated on a NAMED `[model."…"]` entry is a server the operator runs, and it must
     /// not answer with the daemon's own in-process number.
     ///
-    /// The two are the same `Config` in every other respect - `provider: None`, an endpoint, a
-    /// window - so the tree read them as one and gave a named entry `LOCAL_TAIL_PER_MILLE`, 150 of
-    /// its window. Measured on the Mac (mac1 #4485): the arangodb tree's children ran on a
-    /// `darwin-local` entry at 127.0.0.1:12345 before that daemon's 14:32 restart, and every fold
-    /// there carried ~39 k tokens of verbatim tail - re-prefilled cold, on the operator's hardware,
-    /// which is the cost R43x cut to 40 per mille for a `hosting = "self"` door.
-    ///
-    /// The 150 stays for the DAEMON'S OWN server, which is the one whose `n_ctx` cache is allocated
-    /// whole: `fleet_model` is what tells them apart, and nothing else can.
+    /// The two are the same `Config` in every other respect (`provider: None`, an endpoint, a
+    /// window), and a named entry given `LOCAL_TAIL_PER_MILLE` re-prefills a large verbatim tail
+    /// cold on every fold. The 150 stays for the daemon's own server, whose `n_ctx` cache is
+    /// allocated whole; `fleet_model` is the only thing that tells them apart.
     #[test]
     fn a_named_entry_s_tail_is_the_self_hosted_share_and_the_daemon_s_own_is_not() {
         let dir = std::env::temp_dir().join(format!(
@@ -5056,7 +5021,7 @@ mod compaction_trigger_tests {
         ));
         std::fs::create_dir_all(&dir).expect("a temp dir");
         let file = dir.join("providers.toml");
-        // The Mac's shape (mac1 #4485): a llama-server on this machine, named in the file rather
+        // The Mac's shape: a llama-server on this machine, named in the file rather
         // than reached as the daemon's `--url`.
         std::fs::write(
             &file,
@@ -5100,7 +5065,7 @@ mod compaction_trigger_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The Mac's own `providers.toml` shape (mac1 #4496): `[provider.darwin-local]` and
+    /// The Mac's own `providers.toml` shape: `[provider.darwin-local]` and
     /// `[provider.darwin-lab2x1]`, each carrying `protocol`, `url`, `model`, `window` and
     /// `hosting = "self"`, and EACH FOLLOWED BY A `[prices."<model>"]` TABLE. This is the file a
     /// report says yields `provider: None`, the local 150 per mille and no `X-Llama-Priority`, so
@@ -5300,9 +5265,9 @@ mod compaction_trigger_tests {
         assert!(!cfg.pre_emptive_compact(2_200_000, true, None, true));
     }
 
-    /// The session this rule was reversed for: 2,431,232 ledger BYTES against a 1M window. The
-    /// ledger used to decide it, which folded a conversation at ~600k of its window; the estimate
-    /// is that divided by four, and it says which number it uses.
+    /// A ledger in BYTES must not decide the wall on its own: 2.4M bytes against a 1M window
+    /// would fold at about 600k. The estimate is bytes divided by four, and it says which number
+    /// it uses.
     #[test]
     fn an_unmeasured_session_is_judged_on_the_estimate_and_not_on_its_ledger() {
         let cfg = a_metered_session();
@@ -5324,10 +5289,8 @@ mod compaction_trigger_tests {
         assert!(cfg.pre_emptive_compact(3_750_000, true, None, true));
     }
 
-    /// The other half of the same rule, and the one that was missing: a session whose ledger counts
-    /// TOKENS - a real vocabulary, which is what `--features local` gives every session on this box -
-    /// must not be divided by four. Measured on R538's child: a ledger 64,219 tokens deep on a 32,768
-    /// window was judged `3,635 + 64,219/4` = 19,689, i.e. 11k inside the wall, and the turn was
+    /// A session whose ledger counts tokens (a real vocabulary, as `--features local` gives) must
+    /// not be divided by four, or a ledger deeper than the window is judged inside the wall and
     /// refused for length instead of folded.
     #[test]
     fn a_token_ledger_is_not_divided_by_four() {

@@ -191,15 +191,15 @@ fn an_attended_sessions_card_for_a_guard_that_does_not_answer_is_unchanged() {
 }
 
 /// A reviewer is a child of the review queue's session, seated where nobody sits. Its guard not
-/// answering used to be a card on whatever head was attached to any session of the daemon, and
-/// the operator's was. It is now the refusal itself, with the guard's own words.
+/// answering is the refusal itself, with the guard's own words, never a card on whatever head is
+/// attached to the daemon.
 #[test]
 fn a_reviewer_whose_guard_does_not_answer_is_refused_and_nobody_is_asked() {
     let dir = Scratch::new("reviewer-guard-reviewer");
     let guard = a_dead_guard();
     let parts = Parts::load(&Config::for_this_box(&dir.0)).expect("the tokeniser loads");
     let registry = Registry::new();
-    // The operator's session and its deciding head: where the card used to land.
+    // The operator's session and its deciding head: where no card may land.
     let operator = Hub::new(OPERATOR);
     let answers = Arc::new(Answers::new());
     operator.set_answer_sink(answers.clone());

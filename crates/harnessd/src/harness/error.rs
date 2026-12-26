@@ -48,7 +48,7 @@ pub enum HarnessError {
     LimitParked {
         said: String,
     },
-    /// R711: a round waiting for a seat on a full model server never went out - a person stopped
+    /// A round waiting for a seat on a full model server never went out - a person stopped
     /// the turn, or the session closed under it. Not fatal: the next turn asks the server again,
     /// and the seat may well be free by then. `said` is the whole account, with the numbers.
     SeatWait {

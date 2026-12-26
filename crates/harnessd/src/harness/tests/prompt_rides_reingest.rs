@@ -1,12 +1,9 @@
-//! R442: a prompt sent while the session re-prefills rides the reprefill.
+//! A prompt sent while the session re-prefills rides the reprefill.
 //!
-//! A re-ingest carries the whole conversation onto a prompt the server has to read from the
-//! beginning, and it holds this session's worker for its whole length. What the operator typed
-//! during it used to wait in the queue lane and open a turn of its own once the carry landed - a
-//! second prefill of the same conversation, and the operator waiting through an answer to the
-//! question they had already moved past. These three tests hold the three claims of the fix: the
-//! prompt rides the one prefill and there is ONE turn; its row is not left sitting in the queue
-//! lane; and a carry that fails leaves it pending, said once, never doubled.
+//! A re-ingest carries the whole conversation onto a prompt the server reads from the beginning
+//! and holds the worker for its length. These tests hold three claims: the prompt rides the one
+//! prefill and there is one turn; its row is not left in the queue lane; and a carry that fails
+//! leaves it pending, said once, never doubled.
 
 use super::*;
 use letibot_sessionlog::{CommandKind, PromptDelivery, protocol::Caps};
@@ -43,7 +40,7 @@ impl Drop for Scratch {
 }
 
 /// What each round was SENT: the prompt's system bytes and the labels of the rows under them. One
-/// entry is one prefill - the count R442 is about.
+/// entry is one prefill.
 type Rounds = Arc<std::sync::Mutex<Vec<(String, Vec<String>)>>>;
 
 #[derive(Clone, Default)]
@@ -203,10 +200,8 @@ fn stale_after_one_turn(dir: &Scratch, id: &str) -> (Harness, Sent) {
     (h, sent)
 }
 
-/// The finding: a prompt sent while the session re-prefills is read in the SAME prefill, and the
-/// turn that follows the carry is the prompt's turn. Before R442 it waited in the queue lane and
-/// opened a turn of its own, so the conversation was prefilled twice and the operator waited
-/// through an answer to the previous question first.
+/// A prompt sent while the session re-prefills is read in the SAME prefill, and the turn that
+/// follows the carry is the prompt's turn, so the conversation is prefilled once.
 #[test]
 fn a_prompt_sent_during_a_re_seat_rides_the_one_prefill() {
     let dir = Scratch::new("r442-rides-the-prefill");
@@ -359,11 +354,8 @@ fn a_failed_re_seat_keeps_the_prompt_pending_and_says_it_once() {
     );
 }
 
-/// The `/reseat` verb on its own, with a prompt waiting: the carry IS the whole act, so the prompt
-/// goes into it. Before R442 the carry moved the conversation and left the prompt on the lane for
-/// the worker to come back round for - a turn of its own, after the carry, reading again everything
-/// the carry had just written. This is the shape the head's `queued behind re-seating` mark was
-/// drawn for, and the shape that mark could only ever apologise for.
+/// The `/reseat` verb on its own, with a prompt waiting: the carry is the whole act, so the
+/// prompt goes into it rather than waiting for a turn of its own after the carry.
 #[test]
 fn the_re_seat_verb_takes_the_prompt_with_it() {
     let dir = Scratch::new("r442-reseat-verb");

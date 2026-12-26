@@ -4,7 +4,7 @@
 //! `model_switch_at_turn_end.rs`'s, whose scenario A is the default that must not move. E: `next-round`
 //! typed, the next round is the new model's first request. F: `now` typed, one re-ask, nothing kept.
 //! G: the card's three choices and the head's answer. H: the two shortcuts promoting a pending
-//! default, the promotion said once. I (R421): a PLAIN line while the round is stalled on a server
+//! default, the promotion said once. I: a PLAIN line while the round is stalled on a server
 //! that says nothing cuts the round and lands, answered to the asker; while the turn is progressing
 //! the plain line keeps today's wait (H1). One test: `XDG_CONFIG_HOME` is process-global.
 
@@ -41,13 +41,9 @@ const HERE: &str = "deepseek";
 const LATER: &str = "glm-coding";
 const THERE: &str = "glm/glm-4.6";
 
-/// How many slow ticks a streaming round dribbles out before its end, and the gap between them:
-/// the window the operator's line is typed in, long enough that the card's answer comes back inside
-/// the round it is answered in, and short enough that five sessions finish. It was twelve (1.8 s),
-/// which is a window only on an idle box: the card is posed at a round boundary (R500's door), so
-/// the answer has to land inside the round that goes out after it, or the switch stands one boundary
-/// later than this file asserts. Forty ticks is six seconds: still one operator's glance at a card,
-/// and no longer a measurement of what else the box was doing.
+/// How many slow ticks a streaming round dribbles out before its end, and the gap between them.
+/// The card is posed at a round boundary, so its answer has to land inside the round that goes
+/// out after it; forty ticks (six seconds) leaves room for that on a loaded box.
 const TICKS: usize = 40;
 const TICK_MS: u64 = 150;
 
@@ -201,8 +197,8 @@ fn model(script: &'static [Act]) -> Model {
 }
 
 /// A loopback model that answers NOTHING: every request is read and its stream is then held open,
-/// silent, for the life of the process - the stalled server R421 is about. Requests are still
-/// counted, so `count` says the round arrived.
+/// silent, for the life of the process - a stalled server. Requests are still counted, so
+/// `count` says the round arrived.
 fn silent_model() -> Model {
     let listener = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
     let port = listener.local_addr().unwrap().port();
@@ -501,7 +497,7 @@ fn config(scratch: &std::path::Path, gguf: &std::path::Path, tag: &str, provider
         thinking: false,
     });
     cfg.http_retries = 0;
-    // And none of the daemon's outage rungs (R516's rule): a retryable refusal is re-taken after
+    // And none of the daemon's outage rungs: a retryable refusal is re-taken after
     // each of `Config::for_this_box`'s MINUTES-long `endpoint_waits`, so a scenario standing in a
     // door that refuses would be waited out instead of showing the round it means to show.
     cfg.endpoint_waits = Vec::new();
@@ -622,7 +618,7 @@ fn a_switch_asked_for_mid_turn_takes_effect_at_the_moment_chosen() {
     let here = model(&[Act::TicksThenTool]);
     let next = model(&[Act::Answer]);
     let later = model(&[Act::ToolCall, Act::TicksThenTool, Act::TicksThenTool]);
-    // I (R421) starts on a door that says NOTHING, so its own name keeps the other scenarios'
+    // I starts on a door that says NOTHING, so its own name keeps the other scenarios'
     // `deepseek` door answering where they expect it. The name must be one the box's registry
     // knows - `grok` is, and no other scenario spends it.
     let silent = silent_model();
@@ -794,15 +790,11 @@ fn a_switch_asked_for_mid_turn_takes_effect_at_the_moment_chosen() {
     assert!(rec.refused.is_empty(), "{:?}", rec.refused);
 
     // G. The card: `/models NAME when` typed while the call streams is taken at the next round
-    // BOUNDARY - R500's door, the one that can record the moment before it poses the card - so the
-    // card is posed there, while the round after it already goes out on the model the turn started
-    // on. The head's answer is the moment, and the call in flight WHEN IT IS ANSWERED is the one that
-    // finishes there (`SwitchWhen::NextRound`: the call in flight and its tool calls finish, and the
-    // next call goes to the new model). So `here` is asked for the round the line was typed in AND
-    // for the round the answer arrived in, and the round after that one is the new model's. Posing
-    // the question earlier is the one thing that would save the second round, and it would undo
-    // R500's door: a card can stand for its whole 300-second patience, and no boundary may hold a
-    // turn on a person.
+    // boundary, where the moment is recorded before the card is posed; the round after it already
+    // goes out on the old model. The call in flight when the card is answered finishes there
+    // (`SwitchWhen::NextRound`), so `here` is asked for the round the line was typed in and the
+    // round the answer arrived in, and the next round is the new model's. Posing earlier would
+    // let a card standing for its 300-second patience hold a turn on a person.
     here.forget();
     next.forget();
     let (h, n) = (here.clone(), next.clone());
@@ -911,8 +903,8 @@ fn a_switch_asked_for_mid_turn_takes_effect_at_the_moment_chosen() {
         sent(&n.sent()[0]).roles.last().map(String::as_str),
         Some("tool")
     );
-    // R500's pre-pend: the line is recorded for the turn's end before the card is posed, so an
-    // unanswered card still lands at the turn's end; the answer promotes that record, once.
+    // The line is recorded for the turn's end before the card is posed, so an unanswered card
+    // still lands at the turn's end; the answer promotes that record, once.
     assert_eq!(
         rec.pending.len(),
         1,
@@ -1077,7 +1069,7 @@ fn a_switch_asked_for_mid_turn_takes_effect_at_the_moment_chosen() {
         assistant_texts(&hub)
     );
 
-    // I (R421). A PLAIN `/models NAME` typed while the round is STALLED on a server that says
+    // I. A PLAIN `/models NAME` typed while the round is STALLED on a server that says
     // nothing: the line is taken up where the round listens - the steering poll, on the silence
     // watch's reading - and cuts the round as `now` would: answered to the asker within seconds,
     // re-asked once on the new model, and the turn completes there. The progress case is H1's:

@@ -1,4 +1,4 @@
-//! The service's half of R735's placement log: it writes a `start` row when a placed start binds to
+//! The service's half of the placement log: it writes a `start` row when a placed start binds to
 //! its session and a `move` row when a session is re-placed, and it reads the day files back for
 //! what each door has learned. Same salt, same key, same directory as the daemons' rows; a host is
 //! named by its `hosts.toml` name, never its address.

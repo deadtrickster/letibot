@@ -438,7 +438,7 @@ pub(crate) struct ImmediateHead {
     answers: Arc<RwLock<HeadAnswers>>,
     session_id: String,
     providers_file: Option<std::path::PathBuf>,
-    /// The stalled round takes a plain switch up as `now` at its own poll (R421).
+    /// The stalled round takes a plain switch up as `now` at its own poll.
     stalled: Arc<std::sync::atomic::AtomicBool>,
     supplies: Option<(Vec<Prereq>, Seats)>,
     parent: bool,

@@ -604,7 +604,7 @@ fn a_childs_answer_wakes_its_parent_with_nobody_asking() {
         notice.contains(&child),
         "the notice must name the child it is about ({child}): {notice}"
     );
-    // R496: the answer fits `subagent_answer_inline_chars`, so the notice carries ALL of it -
+    // The answer fits `subagent_answer_inline_chars`, so the notice carries ALL of it -
     // both lines, joined onto one - and there is no `task_result` line, because nothing was
     // left out to fetch. The first line alone was the old rule, and it is what this asserts
     // against: a build that went back to it fails here.

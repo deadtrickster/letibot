@@ -321,7 +321,7 @@ fn an_unreadable_breaker_store_is_not_a_tripped_breaker() {
     use crate::shadow::permission::Answering;
     let f = Fixture::new("unreadable-breaker");
     // The store's path is a DIRECTORY, so sqlite cannot open it: an I/O fault with no decision
-    // behind it, which is the shape `open()` used to answer as `tripped`.
+    // behind it, which must not read as `tripped`.
     std::fs::create_dir_all(f.dir.join("store.db")).unwrap();
     let answering = Answering::open(true, Some((f.at.clone(), MAIN.to_string())));
     assert!(

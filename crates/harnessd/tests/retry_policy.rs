@@ -36,11 +36,9 @@ const UNAVAILABLE: &str = "the endpoint is having a bad minute";
 const NO_CREDIT: &str =
     r#"{"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}"#;
 
-/// What a self-hosted instance mid-drain answers, in the words it actually used (R479, measured
-/// 2026-12-09): the headers went out before the drain was noticed, so this arrives as **HTTP 200**
-/// with the error inside the stream. `in_band_refusal` (crates/provider/src/openai.rs) gives that
-/// chunk the response's status, which is how a server asking to be asked again somewhere else used
-/// to end a turn: `Class::Refused`, `a refusal is not retried (1 call, no waiting)`.
+/// What a self-hosted instance mid-drain answers: the headers went out before the drain was
+/// noticed, so this is HTTP 200 with the error inside the stream. `in_band_refusal`
+/// (crates/provider/src/openai.rs) gives that chunk the response's status.
 const DRAINING: &str = "this instance is draining; retry against the next instance";
 
 // ---------------------------------------------------------------------------
@@ -211,8 +209,8 @@ fn fold(rec: &mut Rec, inb: Inbound) {
             letibot_sessionlog::event::SessionEvent::TurnFailed { error, .. } => {
                 rec.failed.push(error.clone());
             }
-            // A move is a warning, and it is the row R479's scenarios read: `model_fallback` is
-            // what the head draws when the session goes somewhere else.
+            // A move is a warning: `model_fallback` is what the head draws when the session goes
+            // somewhere else.
             letibot_sessionlog::event::SessionEvent::Warning { code, detail, .. } => {
                 rec.said.push(format!("{code}: {detail}"));
             }
@@ -536,7 +534,7 @@ fn what_is_retryable_and_what_the_operator_is_told() {
     );
 
     // ── G. An instance that is draining is an outage, and `[fallback]` is where the turn goes ──
-    // The measured shape (R479): **HTTP 200** with `data: {"error":{…}}` naming a drain. The
+    // The measured shape: **HTTP 200** with `data: {"error":{…}}` naming a drain. The
     // provider turns that chunk into a refusal wearing the response's status, and a 200 is no
     // verdict on the prompt, so the turn retries, moves to the name in `[fallback]`, and the head
     // is told - where before it ended in ONE call reading `a refusal is not retried`, over a
@@ -626,9 +624,8 @@ fn what_is_retryable_and_what_the_operator_is_told() {
     );
 
     // ── I. A drain that never ends, with no `[fallback]`: the sentence says draining ────────
-    // Not a refusal, and nowhere to move: the ladder runs out and says what it was waiting for.
-    // This is the row that used to read `http 200 … — the provider refused it, and a refusal is
-    // not retried (1 call, no waiting)` - one call, and a diagnosis pointing at the prompt.
+    // Not a refusal, and nowhere to move: the ladder runs out and says what it was waiting for,
+    // rather than one call and a diagnosis pointing at the prompt.
     endpoint.refuse(100, Refusal::Draining);
     let before = endpoint.seen();
     let cfg = config(&scratch, "draining-gives-up", 1);

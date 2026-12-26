@@ -1,4 +1,4 @@
-//! R673: `/login chat` and `/logout chat` against a stub head API on loopback: the daemon finds
+//! `/login chat` and `/logout chat` against a stub head API on loopback: the daemon finds
 //! the server through `head-api.json`, asks its operator routes with the operator secret, and
 //! answers the operator's line. The operator-only rule and the busy-turn gate are here too.
 

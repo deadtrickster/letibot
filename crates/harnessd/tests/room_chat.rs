@@ -65,7 +65,7 @@ fn sessions_the_operator_and_the_daemons_facts_share_the_rooms() {
             &json!({"room": "host", "text": "who has the disk?", "to": "s-chat-b1"}),
         )
         .expect("a say");
-    // Every seat prints as one handle name@box (R606), in the answer and in the header line.
+    // Every seat prints as one handle name@box, in the answer and in the header line.
     let host = server.seat_host();
     let b_handle = format!("s-chat-b1@{host}");
     assert!(said.contains(&format!("in dm to `{b_handle}`")), "{said}");
@@ -87,11 +87,9 @@ fn sessions_the_operator_and_the_daemons_facts_share_the_rooms() {
     // The dm's own ring is spent: what is asserted below is the bell the announcement did not ring.
     rung.lock().unwrap().clear();
 
-    // A session's announcement in the host room reaches the sessions of EVERY project - it
-    // addresses the room and not a reader, so a session of another project is owed the line - and
-    // starts a turn in none of them: it asks nothing of its reader, so it is held for each
-    // session's next turn and rings no bell. It used to wake every idle session in the host room,
-    // for a line that asked them nothing (R460 made it reach them; the wake was the noise).
+    // A session's announcement in the host room reaches the sessions of every project - it
+    // addresses the room, not a reader - and starts a turn in none: it asks nothing, so it is held
+    // for each session's next turn and wakes nobody.
     a1.call(
         "say",
         &json!({"room": "host", "text": "the box restarts at six", "kind": "announce"}),

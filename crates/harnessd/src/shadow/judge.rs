@@ -13,13 +13,9 @@ pub const MAX_TOKENS: u32 = 800;
 /// The key a judge's calls carry to a router, when the judge has no conversation of its own: not a
 /// session's id - a judge must never claim one - and not nothing either.
 ///
-/// "Nothing" was the old answer, and it is not neutral. A request that reaches a fleet with no key
-/// at all is placed by round-robin (the router's `choose` falls through to `least-busy` when it has
-/// neither a key nor a prefix match), so every verdict arrived as a NEW conversation on whichever
-/// replica happened to be free, and took a seat and its cells there - on a box whose server runs
-/// four seats per replica, that is the churn that spills the real conversations and makes their own
-/// next turn re-prefill. One stable key gathers all of them onto one replica instead, where they
-/// share with each other and displace nobody's conversation.
+/// A keyless request is placed round-robin, so each verdict would take a seat on whichever
+/// replica is free and spill real conversations. One stable key gathers the verdicts onto one
+/// replica, where they share with each other and displace nobody.
 pub const SIDE_KEY: &str = "letibot-judge";
 
 /// What a call cost, when the model said: the prompt and how much of it was served from cache.

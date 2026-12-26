@@ -540,7 +540,7 @@ pub(super) fn append_child_jobs(
             entry.child = ch.label.clone();
             // A child whose record says it is over is running nothing: its rows take that end, and
             // a `running` job row left by a daemon that stopped before the settle stops drawing as
-            // live work under a finished child (mac1 #4478).
+            // live work under a finished child.
             if let Some(end) = &ch.ended {
                 entry.state = end.clone();
                 entry.running = false;

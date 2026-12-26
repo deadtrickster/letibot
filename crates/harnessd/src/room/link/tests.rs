@@ -515,7 +515,7 @@ fn a_sessions_unaddressed_chat_wakes_every_other_session() {
         me_id,
         &path,
         // Not `DEFAULT_PROJECT`: that project's room IS the host room, whose etiquette refuses a
-        // session's unaddressed line - so it cannot carry an ordinary one (R460).
+        // session's unaddressed line - so it cannot carry an ordinary one.
         "eeeeeeeeeeee",
         None,
         bell.clone(),
@@ -528,7 +528,7 @@ fn a_sessions_unaddressed_chat_wakes_every_other_session() {
         .call(
             // Its own room, said to the room: an ordinary unaddressed line, which reads as passing
             // by because no reply is asked of it. Not the host room, and not an `announce` - an
-            // announcement is for the whole room and is owed to every seat of it (R460).
+            // announcement is for the whole room and is owed to every seat of it.
             "say",
             &serde_json::json!({"room": "project", "text": "arango session: two questions"}),
         )
@@ -709,7 +709,7 @@ fn a_host_line_between_others_does_not_wake_a_project_session() {
 
     // The host room's chatter between two others: one of my project's sessions naming a seat of
     // another. A mention is the one way a session's host-room line is admissible without being an
-    // announcement, and an announcement now says what it is and wakes the whole room (R460) - so it
+    // announcement, and an announcement now says what it is and wakes the whole room - so it
     // cannot be the vehicle for "chatter between others" any more. Neither line is mine, and
     // neither is a room I sit in.
     same.call(

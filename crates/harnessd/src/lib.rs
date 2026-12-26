@@ -130,7 +130,7 @@ pub mod oracle;
 // nothing above this crate can hand a renderer a path of its own.
 pub mod pdf;
 pub mod perimeter;
-// R735: the placement training log — numbers only, keyed on a salted hash of the session id, one
+// The placement training log — numbers only, keyed on a salted hash of the session id, one
 // line per model request and one per turn outcome. Off unless the salt file exists.
 pub mod placement;
 pub mod placement_service;
@@ -139,7 +139,7 @@ pub mod policy_skills;
 pub mod pr_watch;
 // The fleet's clock: schedules from `projects.toml`, fired by the hub's coordinator.
 pub mod scheduler;
-// R412: the seam that answers whether a server still holds this conversation's prompt. Only the
+// The seam that answers whether a server still holds this conversation's prompt. Only the
 // restart's re-seat asks it; the answer decides whether a cold prefill is spent or kept.
 pub mod prefix_cache;
 pub mod profiles;

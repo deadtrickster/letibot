@@ -1,4 +1,4 @@
-//! The fleet placement service (R743): readers that build a snapshot of doors and hosts, and the
+//! The fleet placement service: readers that build a snapshot of doors and hosts, and the
 //! box-socket service that answers `placement.start` with the ladder's decision.
 
 pub mod brain;

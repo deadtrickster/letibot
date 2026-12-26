@@ -214,26 +214,19 @@ pub(crate) struct TaskSlot {
     /// Whether the child is waiting for a place and has not opened yet: a kill then has no turn to interrupt.
     queued: std::sync::atomic::AtomicBool,
     /// Whether this child's ending has been claimed for the parent's hub, and whether a `stopping`
-    /// row is still unanswered - the two flags in ONE byte. A slot is per child and the tree holds one
-    /// per child for the daemon's life, so its size has a ceiling that
-    /// `a_later_answer_the_record_keeps_is_not_kept_twice` reads; a third `AtomicBool` here would
-    /// cross it for one bit.
+    /// row is still unanswered - the flags in ONE byte, because the tree holds a slot per child for
+    /// the daemon's life and `a_later_answer_the_record_keeps_is_not_kept_twice` caps its size.
     ///
-    /// `ENDING_CLAIMED_BIT`: the child's `done` or `failed` has been said. A child that ran publishes
-    /// its own as its turn ends; the thread's exit claims it for a child that never opened, and a
-    /// second ending for one child would be a second row for one fact.
+    /// `ENDING_CLAIMED_BIT`: the child's `done` or `failed` has been said, so a second ending is
+    /// never a second row for one fact.
     ///
-    /// `STOPPING_ROW_OPEN_BIT`: the parent's hub holds a row saying `stopping` that no terminal word
-    /// has answered. `job_kill` sets it as it publishes that row, every terminal publish clears it,
-    /// and the child's thread takes it at its exit to say the ending. NOT the same question as the
-    /// claim: a child that answered and was stopped AFTERWARDS has its ending claimed and its row left
-    /// hanging on `stopping`, which is the defect this bit exists for.
+    /// `STOPPING_ROW_OPEN_BIT`: the parent's hub holds a `stopping` row no terminal word has
+    /// answered. `job_kill` sets it, every terminal publish clears it, and the thread's exit takes
+    /// it to say the ending - a child stopped after it answered has its ending claimed but its row
+    /// still open.
     ///
-    /// `EXIT_DOOR_PAST_BIT`: the child's thread has made its LAST ask about an open `stopping` row
-    /// and will never make another. A thread whose exit ran between the `stopping` row being spoken
-    /// for and that row being published found the bit clear, said only its own terminal word, and
-    /// left nothing to answer the row that landed after it - so the door that published it asks this
-    /// bit and answers its own row.
+    /// `EXIT_DOOR_PAST_BIT`: the child's thread has made its last ask about an open `stopping` row.
+    /// A row published after that finds the bit set and answers itself.
     ending_flags: std::sync::atomic::AtomicU8,
     /// The spawn's prompt, normalised, so a second spawn of the same objective is refused.
     objective: Option<String>,
@@ -242,7 +235,7 @@ pub(crate) struct TaskSlot {
     /// still opening, for a child whose backend starts no processes, and once its thread has ended —
     /// which is why a slot with nothing here is skipped rather than drawn as a child holding nothing.
     processes: std::sync::Mutex<Option<std::sync::Arc<dyn letibot_tools::exec::ProcessHost>>>,
-    /// R509: what the spawn's ANSWER has to add about where the child really went, when the door it
+    /// What the spawn's ANSWER has to add about where the child really went, when the door it
     /// asked for could not pay and the child was started on a sibling door of the same vendor. Set
     /// by `start` before the handle is handed back, read once by `task` (through
     /// [`letibot_tools::builtins::task::TaskRunner::moved_at_spawn`]) and never looked at again.
@@ -330,7 +323,7 @@ impl TaskSlot {
         }
     }
 
-    /// The sentence a spawn's answer carries about where the child was really started (R509), or
+    /// The sentence a spawn's answer carries about where the child was really started, or
     /// `None` for a child that went where the caller asked.
     pub(crate) fn spawn_note(&self) -> Option<String> {
         self.spawn_note
@@ -556,10 +549,8 @@ impl TaskSlot {
     /// parent, a session above its parent, or the daemon closing the session it runs under - and the
     /// row keeps the word, which is what lets a resume tell an idle close from a person's stop.
     ///
-    /// A cause already recorded as FINAL is never replaced. The order that needs it is a person's
-    /// `job_kill` followed by the daemon's own sweep over the parent's children: the last writer
-    /// would otherwise turn `person` into `daemon:close`, which is not final, and a child somebody
-    /// stopped would come back on a resume.
+    /// A cause already recorded as FINAL is never replaced, so a person's `job_kill` followed by
+    /// the daemon's sweep stays `person` and the child is not resumed.
     pub(crate) fn kill(&self, by: &StopBy) {
         // Decided under the lock, said outside it: the record's write must not be reached with a
         // slot lock held.
@@ -594,7 +585,7 @@ impl TaskSlot {
     }
 
     /// Told to stop and not ended yet: what a reader is owed instead of *running*, for a child
-    /// `job_kill` reached - one still opening its placement included (R519). A child that has
+    /// `job_kill` reached - one still opening its placement included. A child that has
     /// settled or whose thread has ended is not stopping: it has stopped.
     pub(crate) fn stopping(&self) -> bool {
         self.was_killed() && !self.has_exited() && !self.has_settled()
@@ -844,7 +835,7 @@ fn dropped_with_it(dropped: usize) -> String {
 
 /// What `kill` says of a child it stopped before its session opened. The opening is ABORTED at
 /// once - the copy, the boot and the checkout's send look for the stop at each step they can leave
-/// - so this is not "it will end later": it is ending now (R519).
+/// - so this is not "it will end later": it is ending now.
 fn stopped_while_opening(handle: &str) -> String {
     format!(
         "`{handle}` was still opening, so it is stopped now: the copy, the boot and the checkout \
@@ -1012,16 +1003,15 @@ pub(crate) enum ChildCommand {
     /// would be a word that does nothing.
     ModelsCancel,
     /// A seat's `leticode_mode` asked for THIS child's own approval point. Answered on this thread,
-    /// because the point is this session's: leaving it was the R402 report - the command sat in the
-    /// child's queue, no `ModeSettled` ever came, and the seat answered "nobody answered within 120
-    /// seconds" about the one move that asks nobody at all.
+    /// because the point is this session's; left in the queue, no `ModeSettled` comes and the seat
+    /// times out on a move that asks nobody.
     ModeAsk,
     /// The answer to a confirmation this child opened. The same door as [`ChildCommand::ModeAsk`]
     /// on the other side of the card: a child that can be asked must be answerable, or the card it
     /// put up can only be watched.
     ModeConsent,
     /// The asker stopped waiting for [`ChildCommand::ModeAsk`]'s card and takes its question back
-    /// (R405). A refusal, run on the child's own thread like the ask was.
+    ///. A refusal, run on the child's own thread like the ask was.
     ModeWithdraw,
     /// `/mode` typed in a head on this child's own conversation, with no consent claimed. The point
     /// a child holds is its own the moment anybody sets it, and the parent's ceiling is enforced by
@@ -1091,7 +1081,7 @@ pub(crate) fn child_command(kind: &letibot_sessionlog::CommandKind, voice: &Voic
         // `HarnessTaskRunner` is that a child may not widen itself, and a consent claimed in one
         // session's name is that session's to apply - not this one's.
         K::ModeConfirm { .. } => ChildCommand::ModeAsk,
-        // Only a PERSON's answer crosses this one (R486's rule, `waiting::a_persons_head`): a seat's
+        // Only a PERSON's answer crosses this one (the rule, `waiting::a_persons_head`): a seat's
         // program types as the operator on the socket, and `letibot-browser` does too while it
         // decides nothing at all, so `is_operator` is the wrong question here. `answer_mode_confirm`
         // checks which heads were asked and never whose, so the refusal is made where the voice is
@@ -1379,7 +1369,7 @@ pub fn open_jobs_clause(jobs: &[letibot_tools::exec::JobView]) -> Option<String>
 /// each job named, and the fact that the child is already held for it. Since the hold
 /// ([`waiting_on_jobs`]) a child that ends its turn over a job is NOT finished - its answer is kept
 /// back until the job ends and it replies again - so the notice must not tell it to wait or to
-/// answer again: doing nothing is the wait (R513, mac1 #4522). `seat` is what this child holds, so
+/// answer again: doing nothing is the wait. `seat` is what this child holds, so
 /// the one verb it may be told about (`job_kill`) is said only where it has it.
 pub fn jobs_open_notice(
     jobs: &[letibot_tools::exec::JobView],
@@ -1864,7 +1854,7 @@ pub(crate) fn serve_child_with(
                 // the same facts this child's clock does.
                 sub.nag_readings(turns.nag.readings(std::time::Instant::now()));
                 if later_turn(sub, turns, Door::Nag(notice.clone()), |h| h.nag_turn()).is_none() {
-                    // R742: the check may have been SAID FOR THE RECORD - it named no act, so no turn
+                    // The check may have been SAID FOR THE RECORD - it named no act, so no turn
                     // ran and the tail that records a delivery never did. The clock still has to learn
                     // it was said, or a parked plan comes due again and a re-asked wait stays in its
                     // window: `said` here, then the re-arm the tail would have done - on the delivery,
@@ -2041,7 +2031,7 @@ pub(crate) fn serve_child_with(
                 // own switch forwarded here (`tell_the_children`, `task_model`) is its instruction,
                 // and any other program's line is one too - a card is put to a person, and a bridge's
                 // `leticode_model` reads the same `/models` door a root does and would be asked itself
-                // (R538). `NagBy` is the daemon's one reading of who sent a command.
+                //. `NagBy` is the daemon's one reading of who sent a command.
                 let from_a_person = crate::nag_pause::NagBy::from_identity(&identity, sub_id)
                     == crate::nag_pause::NagBy::Operator;
                 let reply = if !from_a_person
@@ -2150,7 +2140,7 @@ pub(crate) fn serve_child_with(
                 }
                 turns.rearm(sub, false);
             }
-            // The asker stopped waiting for the card above and takes its question back (R405): a
+            // The asker stopped waiting for the card above and takes its question back: a
             // refusal on the child's own thread, the same one `Sessions::dispatch` runs for a root.
             ChildCommand::ModeWithdraw => {
                 let letibot_sessionlog::CommandKind::ModeWithdraw { ask } = &kind else {
@@ -2285,15 +2275,13 @@ pub(crate) fn a_later_turn_runs(door: &crate::turn_tail::Door) -> bool {
 
 /// A turn of a child, said on its PARENT's hub: `running` while it is in flight, and the word it
 /// ended with when it is over. The state word is what a head's count reads
-/// (`SubagentState::is_finished`), so a child that is working has to say so or it is drawn as the
-/// ending of the turn before it - which is what a woken child was.
+/// (`SubagentState::is_finished`), so a working child must say so or it is drawn as the ending of
+/// the turn before.
 ///
 /// The spawn says the first one (`run_to_completion`); every later turn comes through here, from
-/// the door that runs it: the child's own thread ([`later_turn`]) or the daemon's worker, which is
-/// where a PARKED child's message lands (`Sessions::turn_held`). Every field but the state is left
-/// empty - a field an event does not carry is NOT SAID (`publish_stopping`'s own rule) - so a row
-/// that already exists keeps the task, role, model and title the spawn gave it, and the name comes
-/// from the registry rather than from a second derivation.
+/// the child's own thread ([`later_turn`]) or the worker, where a parked child's message lands
+/// (`Sessions::turn_held`). Every field but the state is left empty - a field an event does not
+/// carry is not said - so an existing row keeps what the spawn gave it.
 pub(crate) fn say_a_childs_turn(
     registry: &letibot_sessionlog::registry::Registry,
     parent: &str,
@@ -2378,8 +2366,8 @@ pub(crate) fn a_later_turns_ending(
 /// [`a_child_turn_ended`] on the worker, where a parked child's turn lands.
 ///
 /// A turn that RAN says its ending, whatever the door announced going in. `a_later_turns_ending`
-/// answers `None` for a door that ran nothing, so this cannot leave a row on a word nothing takes
-/// back - and a row left on the word of the turn BEFORE this one is read as work still running.
+/// answers `None` for a door that ran nothing, so no row is left on a word nothing takes back,
+/// which would read as work still running.
 ///
 /// `slot` is the parent's slot for this child where the door holds one: a terminal word CLOSES an
 /// open `stopping` row (`TaskSlot::an_ending_has_been_said`), the row the child's thread asks about
@@ -2788,16 +2776,12 @@ pub(crate) struct SpawnFiles {
 
 /// The two `leticode.toml` levels as one, read NOW from the paths the daemon resolved for them.
 ///
-/// A spawn, the line that discloses it and the `task` schema all ask this rather than
-/// `cfg.leticode`, the merge the daemon made once at its own start: the operator moves
-/// `subagent_model`, expects the NEXT child to be on it, and the reference names only `[gc]`,
-/// `[docker]`, `[firecode]` and `[memory]` as needing a restart. The same precedence as the start
-/// read - the user file, the project's over it - so a key means the same thing at both moments.
+/// A spawn, its disclosure line and the `task` schema ask this rather than `cfg.leticode`, so a
+/// moved `subagent_model` reaches the next child without a restart. Same precedence as the start
+/// read - the user file, the project's over it.
 ///
-/// A level whose path the start did not record read no file, and there is nothing to re-read: that
-/// is what keeps a fixture whose config came from a scratch of its own from picking up this box's
-/// `~/.config/letibot/leticode.toml`. It also means a file the operator CREATES after the daemon
-/// started waits for a restart, as every other key in this file does under a running daemon.
+/// A level whose path the start did not record is not re-read, which keeps fixtures off this
+/// box's own config; a file created after the daemon started waits for a restart.
 ///
 /// A file that stopped parsing keeps its last good copy (in memory, else the on-disk good copy)
 /// and the warning is returned once per distinct error; `Err` is only a level with no good copy
@@ -2909,7 +2893,7 @@ pub struct SubagentModel {
 ///
 /// `near` is the suggestion a search wants beside a "no": the nearest name this door does carry (see
 /// [`letibot_provider::name::nearest_model`]). `task model="deepseek/deepseek-chat"` was refused with
-/// nothing to try next, and a model that guessed a name once guesses again (R508, mac1 #4491).
+/// nothing to try next, and a model that guessed a name once guesses again.
 fn child_window_refusal(
     label: &str,
     window: Option<Option<u64>>,
@@ -2971,9 +2955,7 @@ fn apply_spawn_parameters(
 /// again, and `local` when the parent is on this daemon's own server.
 ///
 /// `file` is the session's `providers.toml` - the one its door's `hosting`, `window` and
-/// `tail_share` answer to. A parent's door is a name plus that file, so resolving it against the
-/// box's own file is how a child of a session with its own `providers.toml` was refused the door
-/// its parent was running on. `None` is the box's file, which is every daemon that never named one.
+/// `tail_share` answer to - so a child is not refused its parent's door. `None` is the box's file.
 pub(crate) fn inherited_spawn_model_in(
     file: Option<&std::path::Path>,
     parent: &Option<crate::config::ProviderConfig>,
@@ -3038,8 +3020,8 @@ pub fn subagent_model_in(
             "nothing was spawned on `{want}`; `local` needs no name, and a provider's \
              name is the one `/models` lists"
         ));
-        // The other half of the mix-up R484 is about. Reaching here means no provider answered the
-        // word, so a host that does is the fact that ends the search rather than a coincidence.
+        // No provider answered the word, so a host that does is the word's real home, not a
+        // coincidence.
         if let Some(line) = host_instead(want, &letibot_tools::remote::Hosts::load().names()) {
             out.push(line);
         }
@@ -3071,26 +3053,21 @@ pub fn subagent_model_in(
 
 /// Is this spawn's word the daemon's OWN server - `local`, and nothing else? A `[model."…"]` block
 /// is a local model the file declares, and it is seated by that declaration; `local` alone is a
-/// server this session must already have (R511).
+/// server this session must already have.
 fn wants_local(want: &str) -> bool {
     want.trim().eq_ignore_ascii_case("local")
 }
 
-/// R509: a spawn's model moved off a door this daemon has been told cannot pay, onto the SAME model
+/// A spawn's model moved off a door this daemon has been told cannot pay, onto the SAME model
 /// on a sibling door of the same vendor that can - `glm/glm-5.4` answered by `glm-coding/glm-5.4`,
-/// `deepseek/deepseek-chat` by `deepseek-anthropic/deepseek-chat`. The operator met the alternative:
-/// four `task` spawns on a pay-as-you-go `glm` key died of `429 (1113)` - balance exhausted, no
-/// resource package - before anything said the account was empty, and the door that worked
-/// (`glm-coding`, the coding plan) had to be named by hand.
+/// `deepseek/deepseek-chat` by `deepseek-anthropic/deepseek-chat`.
 ///
-/// `Ok((model, None))` is the ordinary spawn; the `Some` is the sentence its answer carries. `Err` is
-/// why nothing on this vendor can serve `want`: the spawn is refused HERE, before a child is started
-/// to die, and the sentence names the way out.
+/// `Ok((model, None))` is the ordinary spawn; the `Some` is the sentence its answer carries. `Err`
+/// is why nothing on this vendor can serve `want`: the spawn is refused here, before a child is
+/// started to die, and the sentence names the way out.
 ///
-/// A model the caller NAMED (`glm/glm-4.6`) only moves to a door that carries that same model -
-/// answering a different question with a different model is not a fix. A bare family word (`glm`) is
-/// a question about the VENDOR, so a sibling door's own model will do, and that is what makes
-/// `model: "glm"` land somewhere that answers.
+/// A model the caller NAMED (`glm/glm-4.6`) only moves to a door that carries that same model. A
+/// bare family word (`glm`) is a question about the vendor, so a sibling door's own model will do.
 pub(crate) fn the_same_model_where_it_can_pay(
     file: Option<&std::path::Path>,
     want: &str,
@@ -3164,11 +3141,9 @@ pub(crate) fn the_same_model_where_it_can_pay(
 }
 
 /// The line a model-name refusal gains when the word the caller typed names a MACHINE instead.
-/// `where: host:NAME` and `model: PROVIDER/MODEL` are the same shape - a word, a slash at most -
-/// and until R484 a `model: lab2x1/...` was answered with "no provider by that name" and nothing
-/// about the hosts.toml that did know it, which is the search the Mac's session paid for. `hosts`
-/// is the operator's list, passed in so the sentence is testable without the file; the caller is on
-/// an error path where no provider answered the word, so a hit is the word's real home.
+/// `where: host:NAME` and `model: PROVIDER/MODEL` share a shape, so `lab2x1/...` typed as a
+/// model gets a pointer to hosts.toml. `hosts` is passed in so the sentence is testable without
+/// the file; the caller is on an error path where no provider answered the word.
 pub(super) fn host_instead(want: &str, hosts: &[String]) -> Option<String> {
     let word = want.split('/').next().unwrap_or(want).trim();
     let host = hosts.iter().find(|h| h.eq_ignore_ascii_case(word))?;
@@ -3244,8 +3219,7 @@ pub(crate) const QUEUED_STOP: &str =
     "stopped while queued for a `[subagents]` place; it never started";
 
 /// What a child whose tools run in a VM is told about building, in the brief rather than in a
-/// disclosure nobody opens. MEASURED 2026-11-29: children spent their first rounds probing
-/// `firecode` from inside the guest and backgrounding host jobs instead of building there.
+/// disclosure nobody opens, so it builds in the guest instead of probing `firecode` from inside.
 pub(crate) const VM_BUILD_BRIEF: &str = "[how to build here] This session's tools run inside a VM, \
      so cargo is the guest's: build and test with `cargo` there, into the target directory in the \
      tree you were given, one crate at a time (`cargo test -p <crate> --lib <filter>`) - the \
@@ -3313,18 +3287,11 @@ enum MessagePlace {
 
 /// A running place taken for the turn a message is about to start, and how to give it back.
 ///
-/// The delivery has four failure arms after the place is taken - a parked child the store cannot
-/// reopen, no hub to queue on, a daemon that refuses the submit, a wake that finds the hub closed -
-/// and not one of them starts a turn, so the settlement that gives a place back never runs. A permit
-/// held on a slot with no turn behind it narrows the tree by one place until the daemon restarts:
-/// `max_running` such failures and the tree has no free place and nothing running, and every later
-/// spawn waits in `admit_or_wait` for ever.
-///
-/// So the permit stays HERE until the turn is certain to start, and dropping the guard is what gives
-/// it back - one `drop` rather than four `free_place` calls to keep in step with the arms. When the
-/// child had no slot of this runner's, [`HarnessTaskRunner::slot_to_hold_a_place`] minted one for the
-/// place to live on; a delivery that fails takes that slot out of the tree's table again, or a
-/// message that never arrived would leave a slot nothing ever settles holding a child's name.
+/// The delivery has four failure arms after the place is taken, none of which starts a turn, so
+/// the settlement never gives the place back; leaked permits leave the tree with no free place.
+/// So the permit stays here until the turn is certain to start, and dropping the guard gives it
+/// back - one `drop` instead of four `free_place` calls. A slot minted by
+/// [`HarnessTaskRunner::slot_to_hold_a_place`] is taken out of the tree's table again on failure.
 struct PlaceForTheTurn {
     /// The slot the place is handed to. `None` when no place was needed.
     slot: Option<Arc<TaskSlot>>,
@@ -3666,14 +3633,11 @@ impl HarnessTaskRunner {
 
     /// Where a message stands with the caps when it is the thing that STARTS the child's turn.
     ///
-    /// A child's answer gave its running place back (`settle_with`: "a child that has answered no
-    /// longer holds a running place"), and a message that opens a turn of it now puts another
-    /// RUNNING child into a tree whose places the cap has already sold out - which is how a tree
-    /// capped at three ends up with five. Both message paths are this one: a parked child reopened,
-    /// and an idle one woken. A turn already in flight holds its place and the message joins it at a
-    /// round boundary, and a live session that is not a child of this tree is nobody's place. The
-    /// restart-restore door is its sibling ([`Self::restore_admit`]): the daemon that held that
-    /// child is gone and its place went with it, so a restored child waits for a place too.
+    /// A child's answer gave its running place back (`settle_with`), so a message that opens a new
+    /// turn must take a place again, or the tree runs past its cap. Both message paths come here:
+    /// a parked child reopened and an idle one woken. A turn already in flight holds its place and
+    /// the message joins it at a round boundary; a live session outside this tree is nobody's
+    /// place. [`Self::restore_admit`] is the sibling for restarts.
     fn place_for_a_message(
         &self,
         handle: &str,
@@ -3991,7 +3955,7 @@ impl HarnessTaskRunner {
         stands
     }
 
-    /// R509: the model word this spawn names, before it is resolved - the call's `model:`, then what
+    /// The model word this spawn names, before it is resolved - the call's `model:`, then what
     /// the operator chose for this session's subagents, then the role's, then the tree's. One door,
     /// because [`Self::relocate_a_spawn`] and `run_to_completion` must not disagree about which word
     /// decides where a child lands.
@@ -4048,15 +4012,13 @@ impl HarnessTaskRunner {
         })
     }
 
-    /// R511: the model word this spawn names, RESOLVED and checked before the child exists.
+    /// The model word this spawn names, RESOLVED and checked before the child exists.
     ///
-    /// A word no door answers is refused HERE and not on the child's thread: three spawns were spent
-    /// on the Mac finding that out - `darwin` read as a machine, `local` on a daemon with no local
-    /// vocabulary, and `darwin/darwin`, which started and died of `404 Unknown model id`. The thread
-    /// cannot answer it better than this one: it has the same word and no more time.
+    /// A word no door answers is refused here and not on the child's thread, which has the same
+    /// word and no more to go on, and would only fail after the spawn was spent.
     ///
-    /// `Ok(None)` is the ordinary spawn. `Ok(Some(..))` is R509's move, with the sentence the answer
-    /// carries. `Err` is the refusal, before a handle is minted.
+    /// `Ok(None)` is the ordinary spawn. `Ok(Some(..))` is a move off an unpaid door, with the
+    /// sentence the answer carries. `Err` is the refusal, before a handle is minted.
     fn relocate_a_spawn(
         &self,
         spec: &letibot_tools::builtins::task::TaskSpec,
@@ -4090,7 +4052,7 @@ impl HarnessTaskRunner {
         )?;
         // The word resolved to a spelling that is not the one typed - a bare door, or a prefix of
         // one door's name. Said, so the pick is never hidden: the operator's report was a spawn
-        // answer reading `as darwin/darwin` about something else entirely (R511).
+        // answer reading `as darwin/darwin` about something else entirely.
         let resolved = (m.label != want.trim()).then(|| {
             let said = format!(
                 "It runs on `{}`: `{want}` names that door rather than a model of its own. Nothing \
@@ -4111,7 +4073,7 @@ impl HarnessTaskRunner {
 
     /// Why `local` is no model for a child of this session, or `None` when it is one: a session whose
     /// engine tokenizes with the byte vocabulary has no local server to seat a child on, which is
-    /// `NO_VOCAB_FOR_LOCAL`'s fact read at the spawn (R511).
+    /// `NO_VOCAB_FOR_LOCAL`'s fact read at the spawn.
     fn no_local_model_seated(&self) -> Option<String> {
         if !self.vocab.is_bytes() {
             return None;
@@ -4408,17 +4370,13 @@ impl HarnessTaskRunner {
         self.publish_unopened(sub_id, slot, task, model, "failed", why);
     }
 
-    /// The ending of a child whose row is still reading `stopping`. The child's own thread says it, at
-    /// its exit, because the turn is not the only thing that ends a child and the arms that do it
-    /// silently are the ones `job_kill` reaches: a child that had ALREADY answered and was stopped
-    /// afterwards (`ChildExit::Stopped`, whose ending was claimed and so is beyond every other door),
-    /// and a child stopped while it WAITED on a job, which settles without a word of its own.
+    /// The ending of a child whose row is still reading `stopping`, said by the child's own thread
+    /// at its exit: a child stopped after it answered (`ChildExit::Stopped`, its ending already
+    /// claimed) or while it waited on a job settles without a word of its own.
     ///
-    /// Once only, and only for a row that is open: [`TaskSlot::a_stopping_row_is_open`] is the take,
-    /// so a child that ended on its own word (which cleared the row) or that reaches here twice says
-    /// nothing the second time. NOT said while the daemon is ending: a stop during an orderly shutdown
-    /// is the daemon's act and not the child's, and the next daemon resumes this one into its tree -
-    /// the same rule `finish_child_thread` reads before reaping, and for the same reason.
+    /// Once only, and only for an open row: [`TaskSlot::a_stopping_row_is_open`] is the take. Not
+    /// said while the daemon is ending: a stop during an orderly shutdown is the daemon's act, and
+    /// the next daemon resumes this child into its tree (the rule `finish_child_thread` reads).
     fn say_a_stopped_childs_ending(&self, sub_id: &str, slot: &TaskSlot) {
         if !slot.a_stopping_row_is_open() || self.registry.is_stopping() {
             return;
@@ -4847,7 +4805,7 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         // A name a child that is STILL RUNNING answers to is that child's address, not a label to
         // reuse. `task` with `slug: "night-lubuntu1"` while `night-lubuntu1` runs was the report's
         // first half: it silently became `night-lubuntu1-2`, a second agent on one job, and no
-        // answer said so (R519). Refused before anything is admitted or minted.
+        // answer said so. Refused before anything is admitted or minted.
         if let Some(given) = spec
             .slug
             .as_deref()
@@ -4884,7 +4842,7 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
             Seat::parse(profile.seat())?;
             profile
         };
-        // R509: the door this spawn would land on, asked the same question a turn is. A refusal about
+        // The door this spawn would land on, asked the same question a turn is. A refusal about
         // MONEY is not something the child can do anything about - four spawns on a spent `glm` key
         // died of `429 (1113)` in one morning - so the spawn is moved to the same model on a sibling
         // door that can pay, or refused HERE with the words, before a thread exists to fail in.
@@ -5303,11 +5261,9 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
     /// a runner that is NOT its parent is that session's act on a child BELOW its line -
     /// `ancestor:<handle>` - and only when the child really is below it.
     ///
-    /// The relation is WALKED, not assumed. The slot list is the whole tree's, so a child can name
-    /// its own parent, and a sibling can name a sibling; filing either as an ancestor was a false
-    /// sentence a reader cannot check (and a FINAL one, so a sibling's mistake refused a resume of a
-    /// child nobody above it had stopped). Anything that is not below the caller is refused here
-    /// rather than written down: whose stop it was is not a thing to guess.
+    /// The relation is walked, not assumed: the slot list is the whole tree's, so a child can name
+    /// its parent or a sibling, and filing either as a (final) ancestor stop would be a false
+    /// record that refuses a later resume. Anything not below the caller is refused.
     fn kill(&self, handle: &str) -> Result<String, String> {
         let me = &self.base.session_id;
         // The cause is chosen under the lock and used OUTSIDE it: `kill_by` takes the same table
@@ -5394,7 +5350,7 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                         let dropped = self.drop_the_messages_of_a_child_that_never_started(handle);
                         // The pane's row says `stopping` from here, not `opening`: the copy, the
                         // boot and the checkout's send are being torn down NOW, and a reader who
-                        // was told `running` could only wait for a thing already over (R519).
+                        // was told `running` could only wait for a thing already over.
                         self.publish_stopping(handle, &slot);
                         return Ok(format!(
                             "{}{}",
@@ -5762,11 +5718,9 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
                 Err(why) => return Err(why.join("\n")),
             },
         };
-        // The moment the parent named rides into the line AS ITS WORD, the turn's end included. A
-        // bare line is not a quieter way of saying the same thing: a line with no moment is what a
-        // stalled round cuts for as `now` would (R421, `hub_io::plain_switch`), so a parent that
-        // named the turn's end and left the word off was telling the child one thing and handing it
-        // a line that another door reads as the other. `Unasked` is the only moment with no word.
+        // The moment the parent named rides into the line as its word, the turn's end included. A
+        // line with no moment is cut for as `now` on a stalled round (`hub_io::plain_switch`), so
+        // dropping the word would change its meaning. `Unasked` is the only moment with no word.
         let queued = match parsed_when.word() {
             "" => format!("models {target}"),
             w => format!("models {target} {w}"),
@@ -5983,14 +5937,14 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
         self.slot(handle).is_some_and(|s| s.is_queued())
     }
 
-    /// R509: the sentence a spawn's answer adds when the door it asked for could not pay and the
+    /// The sentence a spawn's answer adds when the door it asked for could not pay and the
     /// child was started on a sibling door of the same vendor. Read off the slot, which `start` wrote
     /// before it handed the handle back.
     fn moved_at_spawn(&self, handle: &str) -> Option<String> {
         self.slot(handle)?.spawn_note()
     }
 
-    /// R511: the doors this box can answer on, read from the providers file at the call - a door the
+    /// The doors this box can answer on, read from the providers file at the call - a door the
     /// operator appended under a running daemon is here, which is the point of asking rather than
     /// writing a list into the prompt at open.
     fn doors(&self) -> Vec<letibot_tools::builtins::task::DoorOffer> {
@@ -6003,7 +5957,7 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
             .collect()
     }
 
-    /// R511: what a child of this session runs on when nobody names a model - the operator's choice
+    /// What a child of this session runs on when nobody names a model - the operator's choice
     /// for this session's subagents, the tree's `[subagents] model`, else the model this session is
     /// answering on.
     fn children_default(&self) -> Option<String> {
@@ -6047,14 +6001,14 @@ impl letibot_tools::builtins::task::TaskRunner for HarnessTaskRunner {
     }
 
     /// Whether this child has been told to stop and has not ended yet: the reading `task_result`
-    /// owes a reader instead of *running* (R519).
+    /// owes a reader instead of *running*.
     fn stopping(&self, handle: &str) -> bool {
         self.slot(handle).is_some_and(|s| s.stopping())
     }
 
     /// The handle of a RUNNING child of this session that answers to `slug`, when one is. `start`
     /// refuses the spawn on it rather than deriving `<slug>-2`: a caller that named a child it is
-    /// already running meant to reach THAT child (R519).
+    /// already running meant to reach THAT child.
     fn running_named(&self, slug: &str) -> Option<String> {
         let me = self.base.session_id.as_str();
         self.slots
@@ -6323,7 +6277,7 @@ pub(crate) fn subagent_ask_target(
 impl HarnessTaskRunner {
     /// Say on the parent's hub that this child is winding down. Every other field is left empty - the
     /// event's own rule is that a field it does not carry is *not said* - so the row this lands on
-    /// keeps the name, the task and the model it already had, and only its state moves (R519).
+    /// keeps the name, the task and the model it already had, and only its state moves.
     pub(crate) fn publish_stopping(&self, handle: &str, slot: &TaskSlot) {
         let Some(hub) = self.registry.get(&self.base.session_id) else {
             return;
@@ -6526,12 +6480,8 @@ impl HarnessTaskRunner {
     /// its parent sits, under the same person's eyes, and the default places a person's seat on the
     /// host. `pub(super)` so the test in `tests/seat_inherits` reads the rule apart from the machine.
     ///
-    /// **The operator's standing decision: *"allow-all must reach children: no VM, no asks."*** A
-    /// child always inherited the POINT; what it did not inherit was WHERE it runs. An allow-all
-    /// session's unplaced child went to the default's VM all the same (MEASURED 2026-11-29: the
-    /// test read `Firecode` where it now reads `Host`), and a VM child that needs a file on this box
-    /// asks for it with a `host` card - so an allow-all session's child put cards to the operator
-    /// (`ls`/`tail` of `~/Library/Logs/letibot`, from `beacon-survives-a-rebuilt-binary`).
+    /// Operator decision: allow-all reaches children - no VM, no asks. A VM child needing a file
+    /// on this box would ask for it with a `host` card.
     ///
     /// Only a parent that is itself unconfined HERE: a VM's `allow-all` is a statement about its
     /// guest, and must not lift a child onto this box.
@@ -6863,7 +6813,7 @@ impl HarnessTaskRunner {
 
     /// The spawn's own thread, from the placement to the child's ending. `pub(crate)` so a test in
     /// `harness::tests` can drive the one path a stop has to reach: this is where a kill that landed
-    /// while the child was opening is read (R519).
+    /// while the child was opening is read.
     pub(crate) fn run_to_completion(
         &self,
         sub_id: &str,
@@ -7167,7 +7117,7 @@ impl HarnessTaskRunner {
             provider: sub_provider,
             // And this spawn's own stop, asked by every placement step below: `job_kill` on a child
             // that has not opened yet has no hub to interrupt, so the flag is the whole of what it
-            // can set, and the opening has to look for it (R519).
+            // can set, and the opening has to look for it.
             stop: {
                 let slot = slot.clone();
                 letibot_tools::builtins::task::Stop::asked(move || slot.was_killed())
@@ -7361,7 +7311,7 @@ impl HarnessTaskRunner {
         // And the door it is on is written down, which is the row the restore above reads: a child
         // spawned with no `model:` has no switch to record, so without this its own door lived only
         // in `model_id` and a session the daemon's worker reopened for it kept the DAEMON's model
-        // instead (mac1 #4508).
+        // instead.
         sub.keep_the_door_it_runs_on();
         // Open. Now it is a session a head can switch into, and now it is running. Adopted into the REGISTRY and
         // not into `Sessions::open`, which is the constraint: a head can peek and attach while the daemon holds
@@ -7396,7 +7346,7 @@ impl HarnessTaskRunner {
         };
         // A kill that reached the slot while the child was opening: no first turn is run, and the
         // substrate goes WITHOUT its work - a child that never ran a turn made none, and a copy-back
-        // for it spends minutes delivering nothing (R519).
+        // for it spends minutes delivering nothing.
         if slot.was_killed() {
             sub.discard_backend();
             self.retire_an_empty_tree(&sub_id);
@@ -8126,9 +8076,8 @@ mod subagent_model_tests {
         );
     }
 
-    /// The refusal for a model nobody can name a window for carries the nearest name this door does
-    /// carry: `task model="deepseek/deepseek-chat"` was refused with nothing to try next (R508,
-    /// mac1 #4491), and the model's next move was another guess. `nearest_named` is the door
+    /// The refusal for a model nobody can name a window for carries the nearest name this door
+    /// does carry, so the model's next move is not another guess. `nearest_named` is the door
     /// `/models` resolves against, so the suggestion is a name `/models` takes.
     #[test]
     fn a_window_refusal_suggests_the_nearest_model_the_door_carries() {

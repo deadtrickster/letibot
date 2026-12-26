@@ -69,16 +69,9 @@ pub enum ModelsWhen {
 }
 
 impl ModelsWhen {
-    /// The word `/models` takes for it, after the name. Only a line nobody gave a moment to -
-    /// [`Self::Unasked`] - has none: every moment that was NAMED is spelled, the turn's end included.
-    ///
-    /// The turn's end used to be spelled empty, on the reading that a bare line already means that.
-    /// It does, at the door that reads a bare line as a plain switch; it does not everywhere. A bare
-    /// `/models NAME` is what a STALLED round cuts for as `now` would (R421, `harness/hub_io.rs`),
-    /// because an unnamed line has no moment to protect, so a `turn-end` tell that arrived without
-    /// its word cancelled a call in flight that its own answer had promised to wait out. A word the
-    /// caller named has to be sayable, or the moment is only as good as the door that happens to
-    /// read it.
+    /// The word `/models` takes for it, after the name. Only [`Self::Unasked`] has none: every
+    /// named moment is spelled, the turn's end included, because a bare `/models NAME` is cut
+    /// for as `now` on a stalled round and would cancel a call the caller promised to wait out.
     pub fn word(self) -> &'static str {
         match self {
             ModelsWhen::Unasked => "",
@@ -92,15 +85,12 @@ impl ModelsWhen {
 
     /// The word as the line spells it, or `None` for a word that is not one of the five.
     ///
-    /// `turn-end` is accepted because the daemon sends it, in both directions: a session's choice
-    /// for its subagents is forwarded to each running child as `/models NAME <moment>`, and a
-    /// parent's `task_model` leaves that same line in one child's queue (`harness/children.rs`).
-    /// Both spell it the way `SwitchWhen::word()` spells the moment (`models.rs`), because a line
-    /// that arrives with no word parses as a PLAIN switch and takes whatever the door it lands at
-    /// does with an unnamed line: *after each child's current turn* was degraded to *at its next
-    /// round*, and a stalled round cuts an unnamed line for as `now` would (R421). `pub(crate)` so
-    /// the census test below can ask it: a word a door writes that this parser does not know is
-    /// read as a model name, and nothing else in the tree would say so.
+    /// `turn-end` is accepted because the daemon sends it: a session's choice for its subagents is
+    /// forwarded to each child as `/models NAME <moment>`, and `task_model` queues the same line
+    /// (`harness/children.rs`), both spelled as `SwitchWhen::word()` does. A line with no word
+    /// parses as a plain switch, which a stalled round cuts for as `now`. `pub(crate)` for the
+    /// census test below: a word a door writes that this parser does not know is read as a model
+    /// name, and nothing else would say so.
     pub(crate) fn of_word(word: &str) -> Option<Self> {
         match word {
             "when" => Some(ModelsWhen::Ask),
@@ -210,7 +200,7 @@ pub enum Slash {
     /// `/listen [-REPO] [+REPO] [only REPO|this] [all]` - which repositories of a folder project
     /// this folder's sessions hear gate news of. No words lists them.
     Listen(Vec<String>),
-    /// R568: `/retry` (alias `/reconnect`) asks the failed turn's last request again as it was,
+    /// `/retry` (alias `/reconnect`) asks the failed turn's last request again as it was,
     /// adding no user, notice or steering row.
     Retry,
     /// `/prune` - the oldest tool-call bodies leave this conversation as stubs, each kept in
@@ -414,7 +404,7 @@ pub enum GateVerb {
         kind: &'static str,
         note: String,
     },
-    /// Lift this session's refusal circuit breaker so its calls are asked again (R420). A SEAT
+    /// Lift this session's refusal circuit breaker so its calls are asked again. A SEAT
     /// names itself and the daemon checks the name against the session's recorded starter; a line
     /// naming nobody is the person at a head, who needs no name to act.
     Reopen { seat: String },
@@ -432,13 +422,10 @@ pub type SessionTrace = (Option<String>, Option<String>);
 
 /// Who may lift a session's breaker, and the sentence that says so when the line may not.
 ///
-/// The seat that STARTED the session is the one who set it going and reads its refusals, so it is
-/// the seat allowed to say "ask again"; any other seat is refused. `trace` answers one session's
-/// two traces - the seat written down as its starter, and its parent edge - and the walk climbs
-/// the parents because a subagent records no starter of its own: its breaker is the seat that
-/// started its parent's to lift. The parent edge is read at every level because a bridge's
-/// `starter` write lands seconds after the row does, while the daemon writes the seat's local half
-/// into that row at the commit that creates it - the same pair `Bridge::started` reads.
+/// The seat that STARTED the session reads its refusals, so only it may say "ask again". `trace`
+/// answers the seat written as starter and the parent edge; the walk climbs parents because a
+/// subagent records no starter of its own. The parent edge is read at every level because a
+/// bridge's `starter` write lands seconds after the row - the pair `Bridge::started` reads.
 pub fn reopen_claim(
     session: &str,
     named: &str,
@@ -1398,7 +1385,7 @@ pub fn models_choice(
         }
         return Ok((ModelChoice::Local(m), notes));
     }
-    // R511: a word no door answers by name, tried as a PREFIX of the doors this box can answer on
+    // A word no door answers by name, tried as a PREFIX of the doors this box can answer on
     // (`darwin-lab` among `darwin-lab2x1`). One match is what the word meant and is said; more than
     // one is a question the word did not answer, and every candidate is named rather than the first
     // taken - picking for the caller is how `darwin` reached a server nobody chose.
@@ -1445,16 +1432,16 @@ pub fn models_choice(
             ),
         ]);
     }
-    // R509: the model half, checked before anything is sent to it. A door this box HOSTS answers the
-    // ids its server was started with, and `darwin/darwin` used to reach it and come back
-    // `404 Unknown model id` - a spawn spent on a model the door's own entry never named.
+    // The model half, checked before anything is sent to it. A door this box HOSTS answers only
+    // the ids its server was started with, so a name its entry never named is refused here
+    // rather than spending a spawn on a `404 Unknown model id`.
     if let Some(m) = model.map(str::trim).filter(|m| !m.is_empty())
         && let Some(why) = letibot_provider::name::not_the_doors_model(preset, m, file)
     {
         return Err(vec![why]);
     }
-    // And the door itself through the one constructor: `R504`'s, which names the model the same way
-    // and is where every path that builds a door now goes.
+    // And the door itself through the one constructor every path that builds a door uses, which
+    // names the model the same way.
     let door = crate::config::door_named(preset.name, model, file).map_err(|e| vec![e])?;
     Ok((ModelChoice::Metered(door), notes))
 }
@@ -3477,7 +3464,7 @@ mod a_grant_reaches_the_session_it_was_made_for {
     }
 }
 
-/// `/gate reopen` (R420): the shape of the line, and the one seat the daemon hands a breaker to.
+/// `/gate reopen`: the shape of the line, and the one seat the daemon hands a breaker to.
 #[cfg(test)]
 mod the_breaker_opens_for_the_seat_that_started_it {
     use super::*;

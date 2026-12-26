@@ -415,7 +415,7 @@ fn composed_prefix(
     }
 }
 
-/// The one R602 head: the build's fixed system text and its fixed tool schema set.
+/// The one head: the build's fixed system text and its fixed tool schema set.
 fn fixed_head() -> (String, Vec<String>) {
     let wiring = crate::dialect::Dialect::Qwen.wiring(None);
     let mut schemas = letibot_tools::head::schemas();

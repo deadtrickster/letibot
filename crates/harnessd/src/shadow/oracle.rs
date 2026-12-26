@@ -330,9 +330,7 @@ impl ShadowOracle {
 
 impl AuthorisationOracle for ShadowOracle {
     /// Automode's question, asked of the permission job: SHOULD THIS CALL BE BLOCKED? The default
-    /// is no, and nothing has to be cited - the operator's decision of 2026-11-23 is that an
-    /// allow no longer needs an utterance of theirs behind it (that rule asked on 86% of calls
-    /// and agreed with them on 10-15% of those).
+    /// is no, and nothing has to be cited: an allow needs no utterance of the operator's behind it.
     fn authorised(&self, brief: &mut ModelBrief) -> OracleAnswer {
         if !self.answering.is_on() {
             return Self::unsure(

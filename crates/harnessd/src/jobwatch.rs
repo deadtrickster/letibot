@@ -885,7 +885,7 @@ impl JobWatchers {
 
     /// The model has read this handle's output through `job_output`. An ended job's output IS its
     /// ending, so the delivery is recorded here - once, at the read - and a restart does not list
-    /// the job as a result nobody was told about (mac1 #4480).
+    /// the job as a result nobody was told about.
     pub fn read_job(&self, handle: &str) {
         let recorder = self.recorder.lock().expect("job recorder").clone();
         if let Some(rec) = recorder {

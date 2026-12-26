@@ -415,7 +415,7 @@ fn a_parents_forwarded_models_line_switches_the_child_without_asking() {
     kid.release();
 }
 
-/// The same line with the DEFAULT moment spelled out (R421: a parent's `task_model NAME` now sends
+/// The same line with the DEFAULT moment spelled out (a parent's `task_model NAME` now sends
 /// `models NAME turn-end`) at a child that is PARKED. The word is read at this door and the switch
 /// is still made where it is read, because a parked child has no call in flight to wait out. THE
 /// RISK this pins is a door that starts KEEPING `turn-end` as a moment to wait for here: a parked
@@ -664,11 +664,10 @@ fn a_parents_now_line_moves_the_child_at_once() {
     kid.release();
 }
 
-/// `18cb5f438`'s rule, untouched by the moment now riding through the same door: a line that names NO
-/// moment asks when it will take effect, in either of the two spellings that name nothing - the bare
-/// line and the ask word. The bare line is what
-/// `a_models_line_at_a_parked_child_asks_when_and_moves_nothing` already drives; the `when` spelling is
-/// what this adds.
+/// A line that names NO moment asks when it will take effect, in either spelling that names
+/// nothing - the bare line and the ask word. The bare line is what
+/// `a_models_line_at_a_parked_child_asks_when_and_moves_nothing` drives; this adds the `when`
+/// spelling.
 #[test]
 fn a_line_naming_no_moment_still_asks() {
     for (n, line) in ["models glm/glm-4.6", "models glm/glm-4.6 when"]

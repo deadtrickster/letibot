@@ -904,7 +904,7 @@ fn a_message_to_a_parked_child_reopens_it_from_the_store() {
 /// Every other read a `SessionSource` offers is FORWARDED to the store, which answers it from its
 /// own index: the trait's defaults are `self.list()` filtered in memory, so a double that let them
 /// stand would count a door's single-session `lookup` as a full scan of the store and fail this test
-/// over a read the product never scans for (R538).
+/// over a read the product never scans for.
 struct CountingSource {
     inner: Arc<letibot_harnessd::sessions::StoreSessions>,
     lists: std::sync::atomic::AtomicUsize,

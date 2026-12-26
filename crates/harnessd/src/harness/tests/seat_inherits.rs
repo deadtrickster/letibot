@@ -1,9 +1,6 @@
-//! An unplaced child of a session at `allow-all` sits where its parent sits - the operator's standing
-//! decision that allow-all reaches children: **no VM, no asks**. `[seat] default` places a child nobody
-//! placed, and it used to place that one too: the child went to the default's VM, and a VM child that
-//! needs a file on this box asks for it with a `host` card, so an allow-all session's child put cards
-//! to the operator (MEASURED 2026-11-29: `ls`/`tail` of `~/Library/Logs/letibot`, from
-//! `beacon-survives-a-rebuilt-binary`).
+//! An unplaced child of a session at `allow-all` sits where its parent sits - the operator's
+//! decision that allow-all reaches children: no VM, no asks. `[seat] default` would otherwise
+//! put it in a VM, where a file on this box costs a `host` card to the operator.
 
 use std::path::Path;
 
@@ -187,7 +184,7 @@ fn a_reviewer_of_a_live_allow_all_owner_opens_at_its_point_with_no_asks() {
     let dir = Scratch::new("seat-inherits-reviewer");
     let parts = Parts::load(&Config::for_this_box(&dir.0)).expect("the tokeniser loads");
     // The owner: the operator's session at `allow-all`, as `/mode` leaves it on this box. And the
-    // review queue's own session, at a narrower point, which is what the reviewer used to inherit.
+    // review queue's own session, at a narrower point, which the reviewer must not inherit.
     let owner = open_at(&parts, &dir.0, "s-owner", Mode::ALLOW_ALL_HERE);
     let queue = open_at(&parts, &dir.0, "s-queue", Mode::WRITES_ALLOWED);
     let runner = runner_of(&parts, &dir.0, Mode::WRITES_ALLOWED);

@@ -113,7 +113,7 @@ pub(crate) struct SwitchAsk {
     pub(crate) bell: Arc<Bell>,
     pub(crate) session_id: String,
     /// The session's OWN providers file, the one its provider is built from: a name resolved out of
-    /// the box default is one this session may not be able to run (R495), so every read here - the
+    /// the box default is one this session may not be able to run, so every read here - the
     /// shortcut's line, the card's costs - takes this rather than the machine's.
     pub(crate) providers_file: Option<std::path::PathBuf>,
     /// Where a waiting switch is SAID. The door that takes a `next-round` or `now` line up is often
@@ -123,15 +123,15 @@ pub(crate) struct SwitchAsk {
     /// The row THIS door last published: the line it merged, with its model and moment. One key is
     /// shared with the switch a turn pends at its boundary, so "take my row out" has to mean *if it
     /// is still mine* - a blind drop would take the pended switch's line with it and leave the head
-    /// with nothing to draw until the next full publish (R537).
+    /// with nothing to draw until the next full publish.
     wrote: Mutex<Option<letibot_sessionlog::protocol::SettingRow>>,
     /// The row a switch PENDED at a boundary stands for, as the harness last published it: written by
     /// `publish_settings`, which is where the harness reads its own `pending_switch`. This door
     /// cannot see that field, and a line coming off must put the pended row back rather than leave
-    /// the key empty - the two facts are one key (R537).
+    /// the key empty - the two facts are one key.
     pended: Mutex<Option<letibot_sessionlog::protocol::SettingRow>>,
     /// The open card's target a shortcut promoted from its turn-end default, for the sentence
-    /// naming the promotion (R500's default is not stored until the turn reads the shortcut).
+    /// naming the promotion (the default is not stored until the turn reads the shortcut).
     promoted: Mutex<Option<String>>,
     /// A shortcut line the steering poll already said in `model_switch_pending`, so the turn's
     /// later reading of the same line does not say it twice.
@@ -247,7 +247,7 @@ impl SwitchAsk {
     ///
     /// A line and a switch pended at a boundary are two facts under ONE key, so the row that goes in
     /// when a line comes off is not always nothing: when a switch is still pended its own row is put
-    /// back, and a row that is neither that one's nor this door's is left alone (R537).
+    /// back, and a row that is neither that one's nor this door's is left alone.
     fn sync_pending_row(&self, was_line: bool) {
         match self.pending_row() {
             Some(row) => {
@@ -945,21 +945,17 @@ impl Harness {
         });
     }
 
-    /// A plain `/models NAME` taken while no turn is in flight: ask WHEN instead of making the
-    /// switch the moment it was asked for. The next turn goes to a door with nothing cached for this
-    /// conversation while the next fold asks a smaller question - a choice worth putting in front of
-    /// the person at the head.
+    /// A plain `/models NAME` taken while no turn is in flight: ask WHEN instead of switching at
+    /// once. The next turn goes to a door with nothing cached while the next fold asks a smaller
+    /// question - a choice for the person at the head.
     ///
-    /// `from_a_person` is the caller's own reading of who sent the line, because only the door knows:
-    /// the daemon's slash door has the author it submitted under, and a parked child has the identity
-    /// on its command. A card is a question, and a question is put to a person: a program's line -
-    /// `leticode_model`, a parent's forward - is an instruction whose moment it names itself
-    /// (a3f47814f), so it switches at once. Carding one put the question in front of the program that
-    /// sent it, told the caller `ok`, and left the session in `asking` (R538).
+    /// `from_a_person` is the caller's reading of who sent the line, because only the door knows.
+    /// A card is put to a person; a program's line (`leticode_model`, a parent's forward) names its
+    /// own moment and switches at once, or the program would be left facing its own question.
     ///
     /// [`BetweenTurns::Plain`] is the answer for every line the card cannot carry - a `--subagents`
-    /// scope, a choice the one rule refuses, a switch already waiting, a seat nobody is at - and then
-    /// the line is answered exactly as it was before this question existed.
+    /// scope, a choice the one rule refuses, a switch already waiting, a seat nobody is at - and
+    /// the line is answered as a plain switch.
     pub(crate) fn ask_when_between_turns(&self, line: &str, from_a_person: bool) -> BetweenTurns {
         // A line that already carries a MOMENT word is not a question: the moment IS its answer.
         let crate::slash::Slash::ModelsSet { when, .. } = crate::slash::Slash::parse(line) else {

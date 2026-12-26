@@ -137,7 +137,7 @@ pub struct HubSteering {
     pub(crate) stopped: Arc<AtomicBool>,
     /// Whether this round is STALLED: its model server has said nothing past the slow-notice
     /// threshold, set by the round's silence watch. A plain `/models NAME` line taken up while
-    /// this is set cuts the round as `now` would (R421); while the turn is progressing it is
+    /// this is set cuts the round as `now` would; while the turn is progressing it is
     /// left for `apply_queued_model` at the attempt boundary, as it always was.
     pub(crate) stalled: Arc<AtomicBool>,
     /// Whether the session is on another model's weights - the one fact `mid_turn_switch_ok`
@@ -205,7 +205,7 @@ impl HubSteering {
 impl HubSteering {
     /// Whether a queued line is a PLAIN `/models NAME` or the picker's `when` asking the same
     /// question: a switch an attempt boundary takes up (`mid_turn_switch_ok`). A `--subagents`
-    /// line moves the children, not this round, so it is not the stalled round's to cut (R421).
+    /// line moves the children, not this round, so it is not the stalled round's to cut.
     fn plain_switch(kind: &CommandKind, foreign: bool) -> bool {
         match kind {
             CommandKind::Slash { line } => {
@@ -225,7 +225,7 @@ impl HubSteering {
     /// Whether a queued line is `/models NAME` with a when-word the running turn acts on itself: a
     /// shortcut's moment. The question (`Ask`) is NOT taken here - it is left for the turn's own
     /// `apply_queued_model`, the one door with `&mut self` that can RECORD the moment and pose the
-    /// card, so a `when` pick mid-turn is no longer dropped (R500). The plain line is left for the
+    /// card, so a `when` pick mid-turn is no longer dropped. The plain line is left for the
     /// same door at the next attempt, as it always was - unless the round is stalled, which
     /// [`Self::switch_asked`] takes up here. `turn-end` is taken here too, so the line is answered
     /// while the call in flight is silent rather than when it ends.
@@ -246,7 +246,7 @@ impl HubSteering {
     }
 
     /// The cancel a `now` raised, the when-lines queued behind this call, and - while the round is
-    /// stalled - a plain `/models` line cut for as `now` would (R421): taken at the poll, which is
+    /// stalled - a plain `/models` line cut for as `now` would: taken at the poll, which is
     /// the one place a running round listens while its call is in flight.
     fn switch_asked(&mut self) -> Option<SteeringMessage> {
         let ask = self.switch_ask.as_ref()?;
@@ -294,7 +294,7 @@ impl HubSteering {
                 }
             }
         }
-        // R421: a PLAIN `/models NAME` while the round is STALLED - the model server has said
+        // A PLAIN `/models NAME` while the round is STALLED - the model server has said
         // nothing past the slow-notice threshold, the reading the status's `stall` carries - is
         // taken up here and cut for, as `now` would: a round that never answers waits for an
         // attempt boundary that never comes. While the turn is progressing the flag is down and

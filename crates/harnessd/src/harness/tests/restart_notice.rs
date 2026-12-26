@@ -1002,10 +1002,9 @@ fn a_restart_that_owes_work_spends_one_turn_that_names_it() {
     assert_eq!(asked.count(), 1, "the restart was said twice");
 }
 
-/// The rano sequence as one fixture (`s-1794057745451974498`, 2026-11-25/26): a turn that deleted
-/// a branch and answered, the monitor's notice about it filed after that turn, and three restarts
-/// in a row. Each restart keeps its row and spends no generation, no monitor row is filed again,
-/// and the placeholder the model used to write into an empty turn is nowhere in the transcript.
+/// A turn that deleted a branch and answered, the monitor's notice about it filed after that
+/// turn, and three restarts in a row. Each restart keeps its row and spends no generation, no
+/// monitor row is filed again, and no placeholder is written into an empty turn.
 #[test]
 fn the_rano_restart_loop_does_not_repeat() {
     let dir = Scratch::new("restart-rano-loop");
@@ -1309,7 +1308,7 @@ fn told_already(store: &Store, sid: &str, handle: &str) -> bool {
         .all(|j| j.handle != handle)
 }
 
-/// The operator's report (R710): a restart whose ONLY news is job results older than the last
+/// The operator's report: a restart whose ONLY news is job results older than the last
 /// finished turn. Nothing came back and nothing is owed, so the report is a row the model reads
 /// at its next real turn - not a turn of its own, which on a 110k record is a prefill spent
 /// saying "no action needed".

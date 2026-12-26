@@ -558,10 +558,9 @@ fn down_span(stop: &Stopped, back_ms: u64) -> String {
 /// between turns say nothing about it.
 ///
 /// A prompt or a peer's line starts a turn; an `Assistant` with no call ends it; anything the
-/// model produced or was handed inside one - a call, its result, a thought - leaves it open. A
-/// `Notice`, a `System` boundary and a `User` row in this session's own voice are deliveries and
-/// boundaries: they change nothing, because one filed after a finished turn is exactly the shape
-/// that used to wake a session at every restart for work it had already done.
+/// model produced or was handed inside one leaves it open. A `Notice`, a `System` boundary and a
+/// `User` row in this session's own voice change nothing, or every restart would wake a session
+/// for work it had already done.
 pub fn mid_turn(items: &[TranscriptItem]) -> bool {
     cut_off(items).is_some()
 }
@@ -1373,7 +1372,7 @@ pub fn backlog_jobs_line(
 /// Whether a restart report's ONLY news is the record of endings older than the last finished
 /// turn: that one row, nothing restored, nothing owed. Such a report is filed as a transcript row
 /// the model reads at its next real turn, and is not the opening line of a turn of its own - on
-/// a long session that turn is a whole prefill spent saying no action is needed (R710).
+/// a long session that turn is a whole prefill spent saying no action is needed.
 pub fn nothing_to_act_on(
     lines: &[String],
     kept_block: bool,
@@ -1386,7 +1385,7 @@ pub fn nothing_to_act_on(
 /// Whether a job's recorded end is the RESTART's doing: the daemon's own stop, or a scope the stop
 /// ended under it (`end_scope` writes `killed by the <kind> scope ending`). A job that ended on its
 /// own says `exited N`, `signalled N` or `gone …`, never one of these - and saying "it had ended
-/// before the stop" about it is a lie the model would act on (R521).
+/// before the stop" about it is a lie the model would act on.
 pub fn stopped_by_the_restart(state: &str) -> bool {
     state
         .strip_prefix("killed by ")
@@ -1455,16 +1454,13 @@ pub fn rows_waiting_on(rows: &[TodoItem], handle: &str, slug: Option<&str>) -> V
         .collect()
 }
 
-/// Wire the store to the monitors' ENDINGS (R458, mac1 #4224): a watch that is over - it fired,
+/// Wire the store to the monitors' ENDINGS: a watch that is over - it fired,
 /// broke, expired, was retired, or lost its owner - leaves the restore set the moment it stops
 /// watching, so a restart cannot re-arm it. A continuous monitor that re-armed is still live in
 /// the table and keeps its row.
 ///
 /// The daemon's half of [`letibot_tools::exec::monitor::Monitors::set_settle_sink`]: the tools
-/// crate has no store, and this is where the session's store is known. Measured before this
-/// existed: a dead command monitor was re-armed on EVERY restart (mac1, `00:17:02`, `00:19:43`),
-/// ended ENOENT each time, and fired again on the next, because only the restart path itself
-/// ever closed a monitor's row.
+/// crate has no store, and this is where the session's store is known.
 pub fn record_monitor_ends(
     monitors: &std::sync::Arc<letibot_tools::exec::monitor::Monitors>,
     at: Option<crate::config::StoreAt>,
@@ -1575,7 +1571,7 @@ fn ttl_of(args: &serde_json::Value) -> u64 {
 #[cfg(test)]
 mod tests {
     /// A report whose only content is the backlog row is a record, not work: it is filed as a row
-    /// and starts no turn (R710 - a 110k-token session spent a prefill saying no action needed).
+    /// and starts no turn, which would spend a whole prefill saying nothing.
     #[test]
     fn a_report_of_nothing_but_old_job_results_is_nothing_to_act_on() {
         let backlog = format!("{}2 of them. …", super::BACKLOG_ROW);
@@ -2772,7 +2768,7 @@ mod journal_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// R458 (mac1 #4224): a monitor that has ENDED - fired, broke, expired, retired, owner gone -
+    /// a monitor that has ENDED - fired, broke, expired, retired, owner gone -
     /// leaves the restore set at the moment it stops watching, so a restart does not re-arm it;
     /// a continuous monitor that re-armed is still live and keeps its row. Measured before this:
     /// nothing but the restart path ever closed a row, so a dead command monitor came back on
@@ -2855,7 +2851,7 @@ mod journal_tests {
 
     /// A job whose output is still on disk is never said to be gone: the spill file the session's
     /// own host wrote is named, so the model can read it rather than being told the bytes died with
-    /// the daemon. Measured on mac1 #4480, where both jobs the notice called gone still had
+    /// the daemon. Measured on, where both jobs the notice called gone still had
     /// `tmp/spill/job-<id>.out`.
     #[test]
     fn a_spilled_jobs_notice_names_its_file_and_never_says_gone() {
@@ -2891,7 +2887,7 @@ mod journal_tests {
     }
 
     /// A job the restart itself killed was neither ended before it nor finished: the notice says
-    /// the stop is what killed it, in the record's own words. Measured on mac1 #4546, where three
+    /// the stop is what killed it, in the record's own words. Measured on, where three
     /// of a child's jobs were listed as `had ENDED before the stop - killed by the session scope
     /// ending`, which is the restart's own kill dressed as the job's own end.
     #[test]

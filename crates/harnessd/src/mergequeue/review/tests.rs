@@ -2656,7 +2656,7 @@ fn judged_with(
         ReviewRequest {
             cwd: tree.0.display().to_string(),
             // The changed-test list is the CALLER's: a verdict is judged against the tests the
-            // reviewer was actually handed (R557).
+            // reviewer was actually handed.
             ..req
         },
     );
@@ -2980,7 +2980,7 @@ fn a_verdict_about_the_rows_own_head_says_nothing_about_a_move() {
     );
 }
 
-// ===== The changed tests (R557) =====
+// ===== The changed tests =====
 
 /// A request carrying the list the detector hands a reviewer: this change DELETES
 /// `crates/x.rs#a_deleted_one`. That id is the exact string the answer is keyed on, so a test that
@@ -3177,7 +3177,7 @@ fn a_flagged_test_left_unanswered_is_not_a_verdict() {
 
 /// The verdict's three facts are one state, so the four doors that clear a verdict clear its base
 /// with it: a base left on a row that names no verdict is one nothing judged, and the first reader of
-/// `reviewed_base` would take it for evidence of a tree nobody looked at (R537). The door here is
+/// `reviewed_base` would take it for evidence of a tree nobody looked at. The door here is
 /// `/queue restart` on a row a reviewer refused.
 #[test]
 fn a_verdict_that_is_cleared_takes_its_base_with_it() {

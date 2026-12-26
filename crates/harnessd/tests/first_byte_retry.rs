@@ -1,4 +1,4 @@
-//! R451: a door that never sends a first byte is retried a bounded number of times, each retry
+//! A door that never sends a first byte is retried a bounded number of times, each retry
 //! said once, with a deadline that WIDENS — and then the turn ends naming `first_byte_seconds`
 //! instead of sending the same doomed prompt forever.
 //!
@@ -139,7 +139,7 @@ struct Rec {
     ended: usize,
     /// Every warning the daemon raised, as `code: detail`.
     said: Vec<String>,
-    /// Every `FirstByte`, in order: the row a head draws while the door says nothing (R514).
+    /// Every `FirstByte`, in order: the row a head draws while the door says nothing.
     waits: Vec<Wait>,
 }
 
@@ -306,7 +306,7 @@ fn a_door_that_never_sends_a_first_byte_is_bounded_widened_and_then_said() {
     // The `[fallback]` door, which always answers. Scenario 3 asks whether a bounded first-byte run
     // reaches it; scenarios 1 and 2 never name a fallback, so they never see this one.
     let spare = Fake::serve();
-    // R542: a port nothing listens on. Binding and dropping the listener is the only way to be
+    // A port nothing listens on. Binding and dropping the listener is the only way to be
     // sure a port is closed on this box and stays closed for the length of the test.
     let dead = {
         let l = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
@@ -339,7 +339,7 @@ fn a_door_that_never_sends_a_first_byte_is_bounded_widened_and_then_said() {
     let parts = Parts::load(&probe).expect("a provider session opens on the byte vocabulary");
 
     // ── Scenario 1: the door never answers. Three sends, two retries said, then the turn ends
-    // naming the setting — and no endpoint wait, which is what used to start the ladder again.
+    // naming the setting - and no endpoint wait, which would start the ladder again.
     fake.script(&[Act::Silent; 8]);
     let before = fake.requests();
     let rec = drive(&parts, config(&scratch, "silent"), |client, rx| {
@@ -350,9 +350,8 @@ fn a_door_that_never_sends_a_first_byte_is_bounded_widened_and_then_said() {
     });
     let sent = fake.requests() - before;
 
-    // The bound. Without R451 this is `1 + http_retries` sends, then a fresh ladder after the one
-    // `endpoint_waits` rung: SIX sends of the same prompt, of which the daemon said nothing about
-    // any being a first byte.
+    // The bound. Without it this is `1 + http_retries` sends, then a fresh ladder after the one
+    // `endpoint_waits` rung: six sends of the same prompt, none said to be a first-byte miss.
     assert_eq!(
         sent, 3,
         "a door that never sends a first byte is sent to {} times and no more; it got {sent}\n\
@@ -395,7 +394,7 @@ fn a_door_that_never_sends_a_first_byte_is_bounded_widened_and_then_said() {
         rec.said
     );
 
-    // R514: EVERY send is announced before it goes out, so a head says what it is waiting for instead
+    // EVERY send is announced before it goes out, so a head says what it is waiting for instead
     // of `Responding`. One per attempt, with the silence that attempt is given and the one fact this
     // daemon holds about a cache: the first send is cold, and the two after it are not, because the
     // door has been sent this session's prompt by then.
@@ -480,12 +479,8 @@ fn a_door_that_never_sends_a_first_byte_is_bounded_widened_and_then_said() {
         rec.said
     );
 
-    // ── Scenario 3 (R479): the bound is spent AND `[fallback]` names a lane that answers. The
-    // turn moves there rather than ending on the door that has just refused this prompt three
-    // times. Measured on the operator's darwin fork (2026-12-09): three sends, each restarting the
-    // same cold 100k+ prefill from nothing on the lane that had just timed out three times, and a
-    // failed turn while `[fallback]` named darwin@8083. The bound already forbids a fourth send; the
-    // only thing left to decide was whether the session goes somewhere else, and it was saying no.
+    // ── Scenario 3: the bound is spent AND `[fallback]` names a lane that answers. The turn
+    // moves there rather than ending on the door that has just refused this prompt three times.
     fake.script(&[Act::Silent; 8]);
     let before = fake.requests();
     let spare_before = spare.requests();
@@ -559,10 +554,10 @@ fn a_door_that_never_sends_a_first_byte_is_bounded_widened_and_then_said() {
         rec.failed
     );
 
-    // ── Scenario 4 (R542): the door's address has NOTHING behind it. A refused connection is not
+    // ── Scenario 4: the door's address has NOTHING behind it. A refused connection is not
     // a slow first byte: it is said in the door's own words and address, it is not counted against
     // the first-byte deadline, and the daemon does not sit on `endpoint_waits` for a server nobody
-    // is going to start. mac1 #4565: `waiting for darwin/darwin-180b · attempt 1 of 3 · 27s of
+    // is going to start.: `waiting for darwin/darwin-180b · attempt 1 of 3 · 27s of
     // 5m00s` against a closed port.
     let mut cfg = config(&scratch, "dead");
     cfg.provider = Some(ProviderConfig {

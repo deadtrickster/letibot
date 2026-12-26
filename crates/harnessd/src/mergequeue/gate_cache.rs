@@ -3,8 +3,7 @@
 //!
 //! A gate builds beside the tree it judges - `<landing root>/<repo>-<hex>/target` here, or
 //! `<host root>/gate/<repo>-<hex>/target` on a machine `[queue] gate_host` names. On a box whose
-//! root disk is small that is the wrong disk, and nothing ever removed one: 2026-11-24 left 223 GB
-//! of a stale gate cache on lab2x1's root, and firecode then refused to boot a VM at 6 GiB free.
+//! root disk is small that is the wrong disk, and a full root stops firecode booting VMs.
 //!
 //! Three answers, each a key in `[queue]`:
 //!

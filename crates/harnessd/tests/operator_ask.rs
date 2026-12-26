@@ -25,7 +25,7 @@ fn config(store: &std::path::Path, session_id: &str) -> Config {
     cfg.http_retries = 0;
     // No outage ladder either: a refused connection is retryable, so the daemon's own waits
     // (1+2+5+10+30+30+30 minutes) would re-take the round rung by rung and park this test for over an
-    // hour where it means a dead model (R516). Empty = the failure is the answer.
+    // hour where it means a dead model. Empty = the failure is the answer.
     cfg.endpoint_waits = Vec::new();
     cfg.vocab_gguf = support::vocab::gguf();
     cfg

@@ -19,14 +19,11 @@ use letibot_tools::builtins::notes::{abstract_of, first_sentence};
 /// references. The compaction tail's 2 000 floor; raise it with a measurement.
 pub const NOTES_BUDGET_TOKENS: usize = 2_000;
 
-/// R542: how many tokens the whole INDEX may spend - every indexed file's entry together. The
-/// verbatim budget bounds one file, and nothing bounded the sum of the indexes: on 2026-12-15 a
-/// fresh session in this repository sent a first request of 147,350 tokens, of which **134,926
-/// (92%) were the index of 314 project notes**; the operator's Mac session sent 114,000 the same
-/// way. The walk is `gather`'s order, newest note first, so a budget over cuts the OLDEST notes
-/// and one sentence at the end counts them - `notes list` names every note, `notes search` finds
-/// one by its text, and the per-round note offer still reaches one by what the session is doing.
-/// Raise it with a measurement; a budget that grows with the notes directory is not a budget.
+/// How many tokens the whole INDEX may spend - every indexed file's entry together. The verbatim
+/// budget bounds one file; without this a large notes directory fills most of a first request.
+/// The walk is `gather`'s order, newest first, so an over-budget index cuts the oldest notes and
+/// one sentence counts them - `notes list`, `notes search` and the per-round offer still reach
+/// them. Raise it with a measurement; a budget that grows with the directory is not a budget.
 pub const NOTES_INDEX_BUDGET_TOKENS: usize = 8_000;
 
 /// How many characters of a section's first sentence a heading row carries after its heading. The
@@ -123,7 +120,7 @@ impl<'a> Reader<'a> {
     /// Would this session's own `read` tool show `path`? [`ExecBackend::reads`] is the rule - the
     /// root, then the fence - and it is asked here because the notes are read through this box's
     /// disk, which a session's view does not reach: a note the model cannot fetch is the ordinary
-    /// case and not the exception (R508).
+    /// case and not the exception.
     pub fn readable(&self, path: &Path) -> bool {
         self.backend.reads(path)
     }
@@ -451,7 +448,7 @@ fn body(files: &[(PathBuf, String)], vocab: &Vocab, reader: &Reader<'_>) -> Stri
             // Either it does not fit, or the counter refused the text outright - in which case the
             // index is what this file gets.
             Form::Indexed => push(&mut out, &index_entry(path, text, reader.readable(path))),
-            // The index's own budget is spent: the file is counted, once, at the end (R542).
+            // The index's own budget is spent: the file is counted, once, at the end.
             Form::Counted => counted += 1,
         }
     }
@@ -505,7 +502,7 @@ impl Form {
 /// The budget walk: each file's form, in order - the ONE place the per-file rule is applied.
 /// [`body`] renders what this decides and [`rows`] reports it to the pane, because *whether a note
 /// is verbatim or indexed* is the whole of what the pane shows. Two budgets, not one: the verbatim
-/// one bounds a file, and the index one bounds the sum of the entries (R542) - an index spends the
+/// one bounds a file, and the index one bounds the sum of the entries - an index spends the
 /// index budget, and past it a file is counted instead of listed.
 fn plan(files: &[(PathBuf, String)], vocab: &Vocab, reader: &Reader<'_>) -> Vec<Form> {
     let mut verbatim = 0usize;
@@ -574,13 +571,9 @@ fn tokens(vocab: &Vocab, text: &str) -> Option<usize> {
     vocab.tokenize_text(text).ok().map(|t| t.len())
 }
 
-/// One file as an index: its path, its abstract, and then every heading with the line range it
-/// spans and the first sentence under it - or, for a note with no headings at all, every paragraph
-/// the same way. The references a fetch needs, and the DOOR this seat can fetch it by: a note in the
-/// notes checkout is not in any session's file view, so telling a seat to `read` it was a pointer
-/// that refuses the call it invites (R508, mac1 #4491). The door is ONE word in the heading since
-/// R542 (the intro paragraph explains both doors once): 319 entries saying the full sentence cost
-/// 10,694 tokens of a prompt whose whole base was 643.
+/// One file as an index: its path, its abstract, and every heading (or, with no headings, every
+/// paragraph) with its line range and first sentence. Each entry names the door the seat fetches
+/// it by in one word: notes are outside every session's file view, so `read` would be refused.
 fn index_entry(path: &Path, text: &str, readable: bool) -> String {
     index_entry_named(&path.display().to_string(), text, readable)
 }
@@ -599,7 +592,7 @@ fn index_entry_named(name: &str, text: &str, readable: bool) -> String {
     // The author's abstract, first, because it is the one line that says whether the rest is worth
     // fetching. Only an AUTHORED one: a derived abstract is the first sentence of the first
     // section, which the first heading row's lead already carries - the same sentence printed
-    // twice was 300-odd notes of R542's measured prompt. The pane still marks a derived one, for
+    // twice was 300-odd notes of the measured prompt. The pane still marks a derived one, for
     // the reader who opens the file.
     if let Some(abstract_) = abstract_of(text)
         && abstract_.written

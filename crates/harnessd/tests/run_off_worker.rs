@@ -731,8 +731,7 @@ fn sigint_ignored() -> bool {
 /// the run ends at once on the interrupt, and its row says it was interrupted and how it ended.
 /// The test makes its own process ignore SIGINT and SIGQUIT first - a daemon started under a
 /// wrapper or a screen inherits exactly that - so the proof is that the run still takes the
-/// interrupt: measured 7 ms end to end, against 2.5 s for the grace and the SIGKILL. Measured
-/// 2026-12-03: before the frame, the same Esc said *nothing is running* and the command ran on.
+/// interrupt.
 #[test]
 fn an_interrupt_frame_stops_the_bang_run_and_its_row_says_how_it_ended() {
     let Some(_) = letibot_harnessd::vocab_gguf() else {

@@ -1,5 +1,5 @@
 //! The review queue's seats at the operator's point: a project at `allow-all` (as `/mode` leaves
-//! it) opens a gatekeeper-seated session there, and its calls run without a card (R416). The
+//! it) opens a gatekeeper-seated session there, and its calls run without a card. The
 //! clone limits narrow every point that can still ask, and a point that admits everything asks
 //! nobody - confined substrate or not.
 
@@ -104,9 +104,9 @@ fn a_reviewer_at_the_operators_allow_all_asks_nothing_at_all() {
         GateDecision::Admit,
         "a write inside the clone is the probe's own"
     );
-    // R416: what a review seat used to put to a person even at the operator's `allow-all` - the
-    // shared /tmp, a write outside the clone, a push - runs unasked too. The word that opened the
-    // box was for the whole box; the clone limits narrow a point that can still ask, not this one.
+    // At the operator's `allow-all` a review seat's shared /tmp, writes outside the clone and a
+    // push run unasked too. The word that opened the box was for the whole box; the clone limits
+    // narrow a point that can still ask, not this one.
     assert_eq!(
         admit("python3 -c \"open('/tmp/mc.rs','w').write('fn main() {}')\""),
         GateDecision::Admit,

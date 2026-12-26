@@ -1,8 +1,8 @@
-//! R568: a `hosting = "self"` door that refuses a connection is usually our own server restarting,
-//! so a refused connection is retried briefly (R683: three tries over five seconds) and answers
+//! A `hosting = "self"` door that refuses a connection is usually our own server restarting,
+//! so a refused connection is retried briefly (three tries over five seconds) and answers
 //! when the door comes back inside that bound. A cloud door keeps the fail-fast.
 //!
-//! R737: the self door's brief bound became a restart ladder - 2 s doubling, capped at 30 s per
+//! The self door's brief bound became a restart ladder - 2 s doubling, capped at 30 s per
 //! wait, up to an hour in total - and the waiting is said once as a notice, not per attempt. After
 //! each wait the door is probed cheaply and the round is sent again only once it answers.
 
@@ -176,7 +176,7 @@ fn a_self_door_that_refuses_for_longer_than_the_short_ladder_waits_and_answers()
     );
 }
 
-/// R737: the server refuses for twenty seconds - far past R683's five - then answers. The turn
+/// The server refuses for twenty seconds - past the quick-retry window - then answers. The turn
 /// waits the restart out and completes, and the waiting is said once.
 #[test]
 fn a_self_door_that_refuses_for_twenty_seconds_then_answers() {
@@ -232,7 +232,7 @@ fn a_self_door_that_refuses_for_twenty_seconds_then_answers() {
     );
 }
 
-/// R737: refused past the whole budget, the turn fails with the ending that names the window and
+/// Refused past the whole budget, the turn fails with the ending that names the window and
 /// offers `/retry`. The budget is shortened here so the test does not wait an hour; the waits are
 /// still the real 2 s doubling and the door is probed between sends.
 #[test]
@@ -296,7 +296,7 @@ fn a_self_door_refused_past_the_budget_fails_with_todays_sentence_and_the_waited
     );
 }
 
-/// R737: the window ran out and the turn ended. When the door answers later, the watch files one
+/// The window ran out and the turn ended. When the door answers later, the watch files one
 /// `provider_back` offer and runs nothing; `/retry` is the one tap that resumes the turn it stopped.
 #[test]
 fn a_door_that_comes_back_after_the_turn_ended_offers_retry_and_replays_nothing() {

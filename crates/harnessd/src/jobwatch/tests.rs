@@ -292,9 +292,8 @@ fn a_job_watched_twice_and_again_after_settlement_publishes_once() {
     assert_eq!(count, 1, "one job, one settlement");
 }
 
-/// 's question, answered by the one thing that can answer it. `delivering` is what
-/// `job_wait` asks before deciding whether to block, so the two readings it must get right
-/// are true while a watcher is live for that job and false everywhere else.
+/// `delivering` is what `job_wait` asks before deciding whether to block, so the two readings it
+/// must get right are true while a watcher is live for that job and false everywhere else.
 #[test]
 fn delivering_is_true_only_while_a_watcher_is_live_for_that_job() {
     let Some(_) = letibot_tokencore::apparatus::present(
@@ -387,9 +386,8 @@ fn the_sink_arms_the_watcher_and_that_is_what_makes_a_wait_decline() {
     let _ = host.kill_job(&id);
 }
 
-/// : the settlement reaches the MODEL, not only the heads. `JobSettled` reaches the pane
-/// and nothing read it back into a turn - the operator's complaint. What is asserted is
-/// what the event cannot carry
+/// The settlement reaches the MODEL, not only the heads: `JobSettled` reaches the pane, and
+/// nothing would read it back into a turn. What is asserted is what the event cannot carry.
 #[test]
 fn a_settled_job_is_queued_for_the_model_with_the_command_the_event_omits() {
     let Some(_) = letibot_tokencore::apparatus::present(
@@ -424,9 +422,8 @@ fn a_settled_job_is_queued_for_the_model_with_the_command_the_event_omits() {
     );
 }
 
-/// 's floor rule, structurally: a completion never jumps a queued human line. A job ending
-/// is not urgent in the operator's sense, so it must not displace a person who pressed
-/// enter.
+/// The floor rule, structurally: a completion never jumps a queued human line. A job ending
+/// is not urgent in the operator's sense, so it must not displace a person who pressed enter.
 #[test]
 fn a_jobs_completion_wakes_the_worker_with_no_command_behind_it_and_after_one_that_is() {
     let Some(_) = letibot_tokencore::apparatus::present(

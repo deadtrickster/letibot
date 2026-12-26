@@ -83,7 +83,7 @@ fn a_pinned_skill_is_in_the_prompt_and_an_unpinned_one_is_not() {
     )
     .expect("the project's file");
     let (h, _hub) = opened(ws.path(), &store.path().join("sessions.db"), "s-pin");
-    // R614: the pins ride the late tier, never the fixed head.
+    // The pins ride the late tier, never the fixed head.
     let system = &h.late_system();
     assert!(
         !system.contains("names no skill"),

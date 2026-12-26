@@ -87,7 +87,7 @@ impl Settings {
 /// The verdict schema a run is asked for: the queue's own verdict, field for field - the words of
 /// [`Decision::ALL`] and the three evidence fields - so the two reviewer kinds cannot answer
 /// differently and a panel can mix them. `test_changes` is OPTIONAL: it is required of a reviewer
-/// only when the change flagged a test, and the brief says so (R557).
+/// only when the change flagged a test, and the brief says so.
 pub fn schema() -> Value {
     let words: Vec<&str> = Decision::ALL.iter().map(|d| d.as_str()).collect();
     let answers: Vec<&str> = TestAnswer::ALL.iter().map(|a| a.as_str()).collect();
@@ -350,11 +350,9 @@ impl Run {
         }
     }
 
-    /// `SIGKILL` to the run's WHOLE group, not to its leader alone. A reviewer that never answers the
-    /// ask has processes of its own running - the tools it started - and ending only the leader leaves
-    /// them running with no owner, no output reader and nobody left to ask. This is the rule R480 put
-    /// one layer down for a job's scope (`exec::host::settle_scope`): a run's leftovers die with the
-    /// run.
+    /// `SIGKILL` to the run's whole group, not its leader alone: a reviewer's own tools would be
+    /// left running with no owner. A run's leftovers die with the run, as a job's scope does
+    /// (`exec::host::settle_scope`).
     fn kill_group(&mut self) {
         let pgid = self.child.id() as i32;
         // SAFETY: as for `end` - the child is this process's own, in a group of its own, and it has

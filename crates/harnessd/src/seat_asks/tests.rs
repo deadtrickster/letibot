@@ -1,6 +1,6 @@
 //! A Claude Code seat's question to the operator reaches the head as an ask, and the answer
 //! settles the seat's row where the bridge reads it. And only the operator's head: a daemon whose
-//! first session is one of the seat's own children shows nothing (R404).
+//! first session is one of the seat's own children shows nothing.
 
 use letibot_sessionlog::hub::CommandKind;
 use letibot_sessionlog::protocol::Caps;
@@ -231,7 +231,7 @@ fn a_question_the_seat_takes_back_is_withdrawn_from_the_head() {
     );
 }
 
-// ===== Which daemon shows it (R404) =====
+// ===== Which daemon shows it =====
 
 /// The row of the report: waiting on a child the seat started AND on the operator.
 fn asking_a_child_and_the_operator() -> TodoItem {
@@ -378,9 +378,8 @@ fn the_operators_daemon_shows_the_seats_question_and_the_answer_settles_the_row(
     assert!(open_asks(&store).is_empty());
 }
 
-/// R439's second half: the card is on EVERY head of the main session, and an answer given through
-/// one of them takes it off all of them - the seat's row is settled once and no head keeps a card
-/// whose ask is over.
+/// The card is on every head of the main session, and an answer given through one takes it off
+/// all of them - the seat's row is settled once.
 #[test]
 fn an_answer_on_one_head_takes_the_seats_card_off_every_head() {
     let (_dir, at, registry) = world("two-heads");
@@ -429,12 +428,9 @@ fn an_answer_on_one_head_takes_the_seats_card_off_every_head() {
     let _ = two;
 }
 
-/// R439's real shape: the main session was REOPENED while the card was up. The reopened session's
-/// hub is handed the card again - the set delivers every open ask to its main - but the relay's
-/// sink still carries the OLD hub, so the asker's own close lands there while the reopened
-/// session's heads keep the card, and the relay's pass can no longer take it down: the ask left
-/// the set's open list when the answer did, and a pass only withdraws what that list still holds.
-/// The settle must take the card off the session the answer ARRIVED on.
+/// The main session was REOPENED while the card was up, and the relay's sink still carries the
+/// old hub, so the relay cannot take the card down. The settle must take it off the session the
+/// answer arrived on.
 #[test]
 fn an_answer_on_a_reopened_main_takes_the_seats_card_off_every_head() {
     let (_dir, at, registry) = world("reopened");
@@ -507,11 +503,10 @@ fn a_session(
     }
 }
 
-/// The story of 2026-12-24: `/new asker` wrote a row waiting on the operator, and the head back on
-/// session 1 showed nothing - no line, alt-h nothing, `/asks` "nothing is waiting on you". The asker's
-/// question is a card on the main session, as a seat's is, and the answer settles the asker's own
-/// board where its head would have written it. The store is a real daemon's (a data directory), so a
-/// session's row carries the project key the relay reads a sibling by.
+/// `/new asker` writes a row waiting on the operator, and the head on session 1 must show it.
+/// The asker's question is a card on the main session, as a seat's is, and the answer settles the
+/// asker's own board where its head would have written it. The store is a real daemon's (a data
+/// directory), so a session's row carries the project key the relay reads a sibling by.
 #[test]
 fn a_sibling_sessions_question_is_a_card_on_the_main_session_and_the_answer_settles_its_row() {
     let dir = TempDir::new("seat-asks-sibling");

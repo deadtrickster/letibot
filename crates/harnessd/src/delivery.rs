@@ -438,9 +438,9 @@ pub const MEANWHILE_ROOM: &str = "[meanwhile]";
 ///  "waited_ms":…,"rule":"batch","batch":3}
 /// ```
 ///
-/// `batch` is how many results reached the model in the same note. A write that fails is dropped
-/// the record is measurement, and a delivery must never fail because its measurement could not be
-/// written. A log with no path records nothing.
+/// `batch` is how many results reached the model in the same note. A write that fails is dropped:
+/// a delivery must never fail because its measurement could not be written. A log with no path
+/// records nothing.
 #[derive(Debug, Clone)]
 pub struct DeliveryLog {
     path: Option<PathBuf>,

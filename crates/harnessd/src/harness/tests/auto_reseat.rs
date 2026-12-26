@@ -334,7 +334,7 @@ fn a_refused_reseat_runs_on_the_old_prompt_and_is_said_once() {
     assert_eq!(warned(&h, "auto_reseat_failed").len(), 1);
 }
 
-/// R614: the skill pins ride the late tier with the standing notes, so a reopened session keeps
+/// The skill pins ride the late tier with the standing notes, so a reopened session keeps
 /// the fixed head and its late tier carries the pin the box now names.
 fn repinned(dir: &Scratch, id: &str) -> Harness {
     let mut h = open(dir, id, None);
@@ -509,7 +509,7 @@ fn the_next_base_rebuild_folds_the_note_in() {
     h.submit_operator("next").expect("the turn runs");
     assert!(!h.prefix.system.contains("note-two"));
 
-    // R614: a note lives in the late tier; the compaction refreshes it there and the head stays.
+    // A note lives in the late tier; the compaction refreshes it there and the head stays.
     assert!(!h.late_system().contains("note-two"));
     h.compact().expect("the compaction runs");
     assert!(
@@ -606,7 +606,7 @@ fn user_texts(h: &Harness) -> Vec<String> {
 
 /// The take is where an ending stops being owed; the store's `delivered` is written once the row is
 /// persisted, which is AFTER the fork a stale prompt reseats onto - and the fork re-arms from the
-/// STORE. MEASURED 2026-12-02: five handles, one `[meanwhile]` batch twice, nine seconds apart.
+/// store, so without the take one batch would be delivered twice.
 #[test]
 fn a_batch_a_wake_has_taken_is_not_re_armed_by_the_fork_it_reseats_onto() {
     let dir = Scratch::new("auto-reseat-batch");

@@ -949,11 +949,9 @@ fn the_runs_table_holds_a_process_until_it_is_dead() {
     );
 }
 
-/// The other half of ending a run. A reviewer that never answers the `SIGINT` has processes of its
-/// own running - the tools it started - and the grace's kill has to take the run's WHOLE group.
-/// Killing only its leader left that leftover running under `init`, with no owner, no output reader
-/// and nobody left to ask: the rule R480 put in place one layer down for a job's scope
-/// (`exec::host::settle_scope`) is that a run's leftovers die with the run.
+/// A reviewer that never answers the `SIGINT` has tools of its own running, and the grace's kill
+/// has to take the run's whole group: a run's leftovers die with the run, as a job's scope does
+/// (`exec::host::settle_scope`).
 #[test]
 fn a_reviewer_that_ignores_the_ask_loses_its_whole_group() {
     let dir = TempDir::new("claude-group-kill");

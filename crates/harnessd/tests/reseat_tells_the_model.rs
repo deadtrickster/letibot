@@ -2,7 +2,7 @@
 //! re-seating a session: the nag reached the model and it started nagging them, so the
 //! re-seat's own result has to reach the model too, and start the turn.
 //!
-//! And the other half of it (R485): a child nothing is running gets NO such turn. Its
+//! And the other half of it: a child nothing is running gets NO such turn. Its
 //! conversation ends on the `[parent]` brief it was spawned with, so "carry on" is that
 //! brief again - the reseat of an abandoned child re-ran the child's task, on this
 //! daemon's model, from a card a person only meant to look at.
@@ -318,7 +318,7 @@ fn a_reseat_of_a_child_nothing_runs_carries_and_starts_no_turn() {
     let mut sessions =
         Sessions::open_first(&parts, now, registry.clone()).expect("the daemon opens");
 
-    // R485's first half: the reseat card is not raised for it. `prefix_stale` is the code a head
+    // the first half: the reseat card is not raised for it. `prefix_stale` is the code a head
     // turns into the card, and the sentence is filed under its own instead.
     assert_eq!(
         registry.stale_prefix(id),

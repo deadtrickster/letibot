@@ -8,7 +8,7 @@
 //! - `turn-end` finishes EVERY round of the turn on the model it started on;
 //! - `now` drops the call in flight and re-asks that same round on the new model;
 //! - and a `turn-end` that lands while the round is STALLED is still waited out: the stalled round's
-//!   pickup (R421) cuts for a line with no moment word, so the default moment has to be spelled.
+//!   pickup cuts for a line with no moment word, so the default moment has to be spelled.
 //!
 //! and that in all of them the child answers, with no `turn_failed`.
 //!
@@ -81,7 +81,7 @@ enum Act {
     /// child this file moves and dribbles long enough for the tell to land inside it.
     TicksThenTask,
     /// No byte for [`SILENT_MS`], then the same `read` tool call: the round a silence watch reads as
-    /// STALLED, which is the one reading the R421 pickup acts on.
+    /// STALLED, the reading a mid-round model pickup acts on.
     SilentThenTool,
     /// One text answer, all at once.
     Answer(&'static str),
@@ -577,9 +577,9 @@ fn the_child_is_in_flight(tree: &Tree) {
     std::thread::sleep(Duration::from_millis(TICK_MS * 3));
 }
 
-/// The STALLED window: the child's round has reached door A, said nothing at all, and the silence
-/// watch has published the reading the R421 pickup acts on. A tell that lands here is one the round
-/// can cut for - the one moment a parent named can be lost on the wire.
+/// The STALLED window: the child's round has reached door A, said nothing, and the silence watch
+/// has published its reading. A tell that lands here is one the round can cut for - the one
+/// moment a parent named can be lost on the wire.
 fn the_child_is_stalled(tree: &Tree) {
     use letibot_sessionlog::event::SessionEvent;
     tree.until("the child's round to reach door A", |t| {
@@ -703,15 +703,10 @@ fn a_child_told_turn_end_finishes_every_round_on_the_model_it_started() {
     );
 }
 
-/// The DEFAULT moment on the one door that can cut a moment: a round STALLED on a server that says
-/// nothing takes a `/models` line that names no moment as `now` would, because a round that never
-/// answers waits for an attempt boundary that never comes (R421). A `task_model NAME` with `when`
-/// left off MEANS the turn's end, so the line has to carry the word: the stalled round answers on
-/// the model it started on, and the new model's first request is a later turn.
-///
-/// THE DEFECT at the base: the turn's end spelled nothing on the line, so the parent was answered
-/// "at the END of the turn it is in" while the line the child read was the bare one that door cuts
-/// for - the call in flight cancelled and the round re-asked on the new model, which is `now`.
+/// The DEFAULT moment on the one door that can cut a moment: a round STALLED on a silent server
+/// takes a `/models` line naming no moment as `now`. A `task_model NAME` with `when` left off
+/// means the turn's end, so the line must carry the word: the stalled round answers on its old
+/// model, and the new model's first request is a later turn.
 ///
 /// Box note: the pickup asks `mid_turn_switch_ok_in(line, foreign, None)`, which reads the BOX
 /// default fleet for the name. On a box that declares a `[model."glm"]` entry it declines the line

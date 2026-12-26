@@ -2807,7 +2807,7 @@ fn monitors_are_rearmed_and_jobs_reminded_and_the_reminder_is_a_turn() {
     registry.close();
 }
 
-/// R458: the restart notice claims "re-armed" only for a monitor whose process actually
+/// The restart notice claims "re-armed" only for a monitor whose process actually
 /// started. A command that is dead when the daemon opens - the `sh -c` re-declare runs it
 /// and it exits at once - fails the re-declare, and the notice says NOT re-armed with the
 /// reason rather than claiming a monitor that never started was "re-armed".
@@ -2889,7 +2889,7 @@ fn a_dead_command_monitor_is_not_said_rearmed() {
     registry.close();
 }
 
-/// R458 (mac1 #4224): a monitor that has ENDED - here its ttl passes before it ever looks -
+/// a monitor that has ENDED - here its ttl passes before it ever looks -
 /// leaves the restore set the moment it stops watching, so the next daemon neither re-arms it
 /// nor names it as something it tried. Measured before: nothing but the restart path ever
 /// closed a row, so a monitor that ended during a run came back on EVERY restart and fired

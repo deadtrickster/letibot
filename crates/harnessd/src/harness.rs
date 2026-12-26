@@ -181,11 +181,10 @@ fn workspace_gone(workspace: &std::path::Path) -> String {
 /// SUBSTRATE's fact, never the point's name. `bounded` is what the session's commands run inside -
 /// a guest, or the boundary the substrate was built with.
 ///
-/// ONE phrase because three doors disclose a confirmed `allow-all` (`Harness::move_point`, the
-/// `--mode allow-all` flag arm, and the two stored-row disclosures at open) and all of them said
-/// "with nothing confining it" whatever the session ran inside - false, beside the next clause of
-/// the same sentence, on any box that builds a sandbox (this Mac's Seatbelt seat, bubblewrap on
-/// Linux). The point moves what is ASKED; only the substrate confines what a command reaches.
+/// One phrase for the three doors that disclose a confirmed `allow-all` (`Harness::move_point`,
+/// the `--mode allow-all` flag arm, the stored-row disclosures at open), so none can claim
+/// nothing confines a session that runs in a sandbox. The point moves what is asked; only the
+/// substrate confines what a command reaches.
 pub(crate) fn consent_stands(bounded: bool) -> &'static str {
     if bounded {
         "with the boundary it runs inside still standing"
@@ -194,7 +193,7 @@ pub(crate) fn consent_stands(bounded: bool) -> &'static str {
     }
 }
 
-/// R568: the last failed turn's request, kept so `/retry` can re-ask it exactly as it stood
+/// The last failed turn's request, kept so `/retry` can re-ask it exactly as it stood
 /// without adding a user row, notice row or steering text to the transcript.
 ///
 /// The OUTPUT CAP is deliberately not in it. A cap is the budget of the round about to run, not
@@ -239,11 +238,11 @@ pub struct Harness {
     /// and a clock started there would never be cleared.
     turn_open: bool,
     /// The threads a round's calls run on, reused for this harness's life: a command's parent is a
-    /// THREAD, and one that exited after its call took a backgrounded job with it (R617).
+    /// THREAD, and one that exited after its call took a backgrounded job with it.
     call_pool: turns::CallPool,
     /// When a call that does not keep its own foreground clock (`bash` does) is moved to the
     /// background, counted from the model's proposal: `[exec] foreground_seconds` while
-    /// `auto_background` is on, `None` when it is off (R617).
+    /// `auto_background` is on, `None` when it is off.
     background_after: Option<Duration>,
     /// The server thread answers the head's `Settings` from the registry, so
     /// what is running is what the pane shows.
@@ -419,7 +418,7 @@ pub struct Harness {
     /// The interval a `nag_` layer asked for. `Sessions` clamps it to the config's bounds and arms
     /// the clock with it - the bounds are the clock's, and the clock lives there.
     nag_next: Option<Duration>,
-    /// R742: the last plan-check was SAID FOR THE RECORD - it named no act, so `nag_turn` published
+    /// The last plan-check was SAID FOR THE RECORD - it named no act, so `nag_turn` published
     /// the line and ran no turn. Whoever holds the clock takes this to record the delivery it would
     /// have recorded, since the shared tail never ran. Taken, so one check is not said twice.
     nag_for_the_record: bool,
@@ -433,16 +432,16 @@ pub struct Harness {
     /// The prompt an automatic reseat last failed onto, by fingerprint: the same target is not
     /// tried again before every turn, only a prompt that moved since.
     auto_reseat_refused: Option<String>,
-    /// R412: the door this session puts the warmth question to when a re-seat is about to spend a
+    /// The door this session puts the warmth question to when a re-seat is about to spend a
     /// cold prefill. `None` is the door the session's own route implies
     /// (`crate::prefix_cache::for_session`); `Some` is the seam — a test's door, or a caller with
     /// a probe of its own wired in.
     prefix_cache: Option<Arc<dyn crate::prefix_cache::PrefixCache>>,
-    /// R468: the reading taken when this daemon announced a restart, for the turn that notice opens.
+    /// The reading taken when this daemon announced a restart, for the turn that notice opens.
     /// The card must go on the same answer the re-seat is decided on, and the notice's own rows are
     /// not in the probe's body, so one reading serves both.
     restart_read: Option<crate::prefix_cache::Reading>,
-    /// R412: what the operator said about a stale prompt whose cache the door still held warm, by
+    /// What the operator said about a stale prompt whose cache the door still held warm, by
     /// target fingerprint. It is why the question is asked ONCE per target, and why their yes is
     /// not lost: it makes the turn that follows re-seat without asking again.
     prefix_warm_answer: Option<(String, wall::WarmAnswer)>,
@@ -483,7 +482,7 @@ pub struct Harness {
     /// Whether the round in flight is STALLED: its model server has said nothing past the
     /// slow-notice threshold, set by the round's silence watch and cleared per attempt. Shared
     /// with every `HubSteering`, which takes a plain `/models` line up mid-round only while it
-    /// is set, cutting the stalled round as `now` would (R421).
+    /// is set, cutting the stalled round as `now` would.
     stalled: Arc<AtomicBool>,
     /// The unsaved buffers the prompt in flight carried, shared with every `HubSteering`. A mark
     /// this turn's reply makes is anchored to this text, not the file on disk, and it is cleared
@@ -566,9 +565,9 @@ pub struct Harness {
     /// "uncached" may rest on: a prefix cache belongs to a door, so a door that has never been sent
     /// this session's prompt holds none of it. Filled where a round goes out, read by the switch
     /// that would spend the prefill. Not persisted - after a restart this build says nothing about
-    /// a door rather than guessing (R514).
+    /// a door rather than guessing.
     doors_sent: std::collections::BTreeSet<String>,
-    /// R567: the background warm-up a switch started for the door it landed on. One at a time:
+    /// The background warm-up a switch started for the door it landed on. One at a time:
     /// a prompt or a newer switch cancels it, and dropping the harness leaves its flag set.
     warm: Option<warm::WarmUp>,
     /// The cloud provider the turns go to, when the session has one. `None` is
@@ -578,17 +577,17 @@ pub struct Harness {
     /// Which of the box's server queues this session's requests join: `interactive` while somebody
     /// is waiting on the answer. Read at every request - see [`crate::waiting`].
     waiting: crate::waiting::PersonWaiting,
-    /// R451: the ending this round's failure has decided on, for a door that never sent a first
+    /// The ending this round's failure has decided on, for a door that never sent a first
     /// byte and has spent its own bound. `judge_the_round` says it in place of the ladder's, which
     /// counted none of those sends. Round state: `take_the_round` clears it on the way in, so a
     /// sentence decided for one round cannot be attached to a later one.
     first_byte_ending: Option<String>,
-    /// R542: the ending for a round whose door was not there at all - refused, no route, or a name
+    /// The ending for a round whose door was not there at all - refused, no route, or a name
     /// that does not resolve. Kept apart from `first_byte_ending` because the two say opposite
     /// things about the same silence (a bound that ran out, and an address with nothing behind it),
     /// and the fallback's notice reads the difference. Round state, cleared the same way.
     connect_ending: Option<String>,
-    /// R568: the last failed turn's request, kept for `/retry`. Cleared when the next turn
+    /// The last failed turn's request, kept for `/retry`. Cleared when the next turn
     /// succeeds or a new prompt starts.
     retry_request: Option<RetryRequest>,
     /// The self-hosted door that is out: while the turn waits it out, and after the window ran
@@ -599,7 +598,7 @@ pub struct Harness {
     provider_troubles: std::sync::Arc<comeback::ProviderTroubles>,
     /// The failed request the round about to run asks again: taken by `rounds` for its first round.
     retry_round: Option<RetryRequest>,
-    /// R568: `/retry` re-asks the failed request as it stood, so no steering text may join it.
+    /// `/retry` re-asks the failed request as it stood, so no steering text may join it.
     retry_quiet: bool,
     /// What this session's provider has learned about pictures: the bytes it refused, and the
     /// models that take text only. The session's own, so a refusal here never re-renders another
@@ -680,7 +679,7 @@ pub struct Harness {
     continuation_of_fallback: bool,
     /// The model a `[fallback]` move took this session off, while the move still stands. A move
     /// made for money is not a life sentence: the way home opens when a call on that account
-    /// SUCCEEDS, never on a probe - a marked account is never sent a call it cannot pay (R509) -
+    /// SUCCEEDS, never on a probe - a marked account is never sent a call it cannot pay -
     /// so it opens on a sibling door, another session, or the operator's own `/models` line. Asked
     /// again by `reconsider_the_fallback_home` at a turn boundary; a pick clears it.
     fallback_home: Option<String>,
@@ -698,10 +697,10 @@ pub struct Harness {
     /// child with no model named follows a fallback's move instead of inheriting the model the
     /// session opened on - which, when that was a dead account, is the model it just left.
     live_model: Arc<std::sync::Mutex<Option<crate::config::ProviderConfig>>>,
-    /// The model this session's turns ACTUALLY go to now, in the spelling `provider_line` gives
-    /// (R481): written by every door that moves the model, read by the `harness` view's
+    /// The model this session's turns ACTUALLY go to now, in the spelling `provider_line` gives:
+    /// written by every door that moves the model, read by the `harness` view's
     /// `[session model]` disclosure. The disclosure slot itself is filled once at open with the
-    /// CONFIGURED precedence, which no switch moves — without this cell the line a seat acts on
+    /// CONFIGURED precedence, which no switch moves - without this cell the line a seat acts on
     /// would name the config, not the door.
     model_door: crate::facts::ModelDoorSlot,
     /// The model this session's SUBAGENTS run on, when the operator chose one
@@ -1002,7 +1001,7 @@ impl Harness {
         &self.hub
     }
 
-    /// Which of the tools a message might name this session actually holds (R513): read off the
+    /// Which of the tools a message might name this session actually holds: read off the
     /// registry that was seated, so a sentence composed about a job names only the verbs the seat
     /// can call. Public because a test drives the same question through `Harness` alone.
     pub fn seat(&self) -> letibot_tools::runtime::Seat {
@@ -1161,7 +1160,7 @@ impl Harness {
         Ok(())
     }
 
-    /// R732: the rows with every tool result bounded at write, or `None` when all are already inside
+    /// The rows with every tool result bounded at write, or `None` when all are already inside
     /// their cap. The one seam every append path goes through, so no writer can put a multi-megabyte
     /// body in the ledger and none has to remember the cap.
     pub(crate) fn bounded_items(&self, items: &[TranscriptItem]) -> Option<Vec<TranscriptItem>> {
@@ -1208,12 +1207,9 @@ impl Harness {
         let mut vouched = false;
         if let Some((have, seats)) = &self.supplies {
             // A `consented` `allow-all` IS `ALLOW_ALL_HERE` - the point whose boundary is the
-            // operator's word - on every box that is not a guest. The test is `on_this_box` and not
-            // `have`'s `Confinement`: with `Confinement` as the test, a box that can build a sandbox
-            // (this Mac's Seatbelt seat, bubblewrap on Linux) kept the bare VM point in the live
-            // session while its ROW said `allow-all` with the operator's instant beside it, so a
-            // restart spelled it one way and the running session another, and every child that
-            // session spawned was clamped out of the point (MEASURED 2026-12-12, planner-loop).
+            // operator's word - on every box that is not a guest. The test is `on_this_box`, not
+            // `have`'s `Confinement`: otherwise a box that can build a sandbox keeps the VM point
+            // live while its row says `allow-all`, and every child is clamped out of the point.
             if consented
                 && mode.name == letibot_tools::mode::Mode::ALLOW_ALL.name
                 && self.on_this_box()
@@ -1307,15 +1303,12 @@ impl Harness {
         self.move_and_record(mode, consented, root)
     }
 
-    /// THIS session's point, moved and recorded against this session ALONE — no project row.
+    /// THIS session's point, moved and recorded against this session alone - no project row.
     ///
-    /// [`Harness::move_mode`] writes the project's row because a root's point IS the project's,
-    /// and the only way anybody moves it is by typing `/mode` where they are standing. A seat's
-    /// `leticode_mode` is not that act: one daemon holds a dozen package sessions in one tree, and
-    /// a seat steering one of them has not spoken for the checkout. R402 is exactly that — a seat
-    /// narrowed one session's point and the project's standing point moved with it, so every
-    /// session opened there afterwards inherited a choice nobody typed. The sentence this returns
-    /// says which of the two happened, because the tool has to say it back.
+    /// [`Harness::move_mode`] writes the project's row because a root's point is the project's. A
+    /// seat's `leticode_mode` steers one of many sessions in a tree and has not spoken for the
+    /// checkout; writing the project row would hand its choice to every later session. The
+    /// returned sentence says which of the two happened.
     pub(crate) fn move_session_point(
         &mut self,
         mode: letibot_tools::mode::Mode,
@@ -1326,14 +1319,13 @@ impl Harness {
         Ok(said)
     }
 
-    /// The half a seat's `leticode_mode` says about SCOPE: one session moved, the checkout's
-    /// standing point untouched (R402). Kept as one line because the plain move and the restore of
-    /// R418 both owe the reader the same sentence, and two copies of it drift.
+    /// The half a seat's `leticode_mode` says about scope: one session moved, the checkout's
+    /// standing point untouched. One copy because the plain move and the restore share it.
     pub(crate) const SESSION_ONLY_NOTE: &'static str = ". Only this session: the project's standing \
         point is unchanged, and `/mode` in a head is what records it";
 
     /// `move_session_point` for a point this session had ALREADY been given: the seat that started
-    /// it is putting back an `allow-all` the operator confirmed on it earlier (R418). The one thing
+    /// it is putting back an `allow-all` the operator confirmed on it earlier. The one thing
     /// that differs is the instant written beside it - the original confirm's, not now - because a
     /// record that said "confirmed at the moment of the retry" would be a record of something that
     /// never happened, and `harness/open.rs` re-derives the confirmed point from that row.
@@ -1474,14 +1466,11 @@ impl Harness {
 
     /// Whether this session's tools run on the operator's own machine rather than inside a guest.
     ///
-    /// It is ONE fact on purpose: four doors ask it - the `--mode allow-all` substitution at open,
+    /// One fact on purpose: four doors ask it - the `--mode allow-all` substitution at open,
     /// `/mode`'s own (`move_point`), whether an `allow-all` needs a person (`mode_needs_consent`),
-    /// and the refusal a child's wider point gets (`mode_past_parent`) - and when the test was
-    /// `supplies`' `Confinement` instead, a box that CAN build a sandbox spelled a consented
-    /// `allow-all` as the VM's point. The session kept the operator's word on its row and lost it in
-    /// its live point, so no child it spawned could carry it: every one was clamped down to
-    /// `writes allowed`, whose `exec` is *ask* (MEASURED 2026-12-12, planner-loop: an `ssh` list and
-    /// `letibot --help` raised cards for a night's children of an `allow-all` parent).
+    /// and a child's wider point (`mode_past_parent`). Testing `Confinement` instead would spell a
+    /// consented `allow-all` as the VM's point on a box that can build a sandbox, and clamp every
+    /// child down to `writes allowed`.
     fn on_this_box(&self) -> bool {
         !self.cfg.in_a_guest()
     }
@@ -1627,14 +1616,13 @@ impl Harness {
         if mode.name != letibot_tools::mode::Mode::ALLOW_ALL.name {
             return false;
         }
-        // The point a person's yes selects IS `ALLOW_ALL_HERE`, on every box that is not a guest,
-        // so the yes is owed on every one of them - including a box that builds a sandbox, where
-        // this used to answer *nobody is asked* and applied the VM's own spelling of the point.
+        // The point a person's yes selects IS `ALLOW_ALL_HERE` on every box that is not a guest,
+        // so the yes is owed on every one of them, including a box that builds a sandbox.
         self.on_this_box()
     }
 
     /// The instant the operator confirmed `allow-all` on THIS session, when `from_seat` is the seat
-    /// that owns it and the point asked for is `allow-all` (R418). Two facts, both read out of the
+    /// that owns it and the point asked for is `allow-all`. Two facts, both read out of the
     /// store and neither out of the claim: the session's row names this seat as its starter or
     /// hangs off its own conversation by the parent edge, and a confirm is on record for THIS
     /// session - the durable stamp that outlives the point, or the answer still standing beside the
@@ -1667,7 +1655,7 @@ impl Harness {
         }
         // The answer beside the point itself, read from the RAW row rather than through
         // `ModeStore::session`: `Mode::parse` drops a row naming the confirmation, and a session
-        // that lost its `allow-all` is exactly the row this question is about (R416).
+        // that lost its `allow-all` is exactly the row this question is about.
         store
             .session_mode_at(session)
             .ok()
@@ -1730,7 +1718,7 @@ impl Harness {
     ///
     /// `from_seat` is who is asking, in the seat's own spelling, empty for a head that is not a seat.
     /// It is the key into two exceptions: the seat that started an owned session may set its
-    /// literal `allow-all` at start (before any prompt or recorded point), and (R418) it may put
+    /// literal `allow-all` at start (before any prompt or recorded point), and it may put
     /// back an `allow-all` the operator confirmed on it before. Nothing else about this door reads it.
     pub fn ask_mode_confirm(
         &mut self,
@@ -1838,7 +1826,7 @@ impl Harness {
                 });
             return Ok(());
         }
-        // R418: the seat that STARTED this session may put back an `allow-all` the operator
+        // The seat that STARTED this session may put back an `allow-all` the operator
         // confirmed on it before - the record of that answer is the evidence, and a seat that lost
         // the point to a restart or a reopen was asking a person the same question every run.
         if let Some(when) = self.restored_allow_all(mode, from_seat) {
@@ -1948,7 +1936,7 @@ impl Harness {
                  can answer a mode confirmation, and this one asked for it"
             ));
         }
-        // And a PERSON answers it (R486's rule, R535). The head's kind is the daemon's own fact
+        // And a PERSON answers it. The head's kind is the daemon's own fact
         // about the connection: the socket hands every operator-role head the operator's signature
         // and a role that may decide, so neither `asked` nor `can_decide` says whose hand typed, and
         // a program on a `remote` or `editor` head is on both lists. The card stays OPEN, because
@@ -2026,11 +2014,10 @@ impl Harness {
     }
 
     /// The asker takes its own ask back (`ClientFrame::ModeWithdraw`): `ask` is the
-    /// `client_request_id` it sent the ask under. R405: a timed-out ask used to stay open, and
-    /// the asker's retry settled it itself with `answer: nobody` - a card in front of a person
-    /// for a request nobody waited on, and a late yes that applied `allow-all` to nobody. This is
-    /// a refusal: the ask is closed as `withdrawn`, nothing is applied, and an answer arriving on
-    /// it settles nothing. Only the head that asked may take it back, and only by its own id.
+    /// `client_request_id` it sent the ask under. This is a refusal: the ask is closed as
+    /// `withdrawn`, nothing is applied, and an answer arriving on it settles nothing, so no card
+    /// waits on a request nobody is waiting for. Only the head that asked may take it back, and
+    /// only by its own id.
     pub fn withdraw_mode_confirm(
         &mut self,
         ask: &str,
@@ -2288,7 +2275,7 @@ impl Harness {
             },
             |unsaid| {
                 self.publish_settings();
-                // A key this build has never heard of is NOT a refusal (R716): the rows followed the
+                // A key this build has never heard of is NOT a refusal: the rows followed the
                 // file and the key is dropped. The read said it on the daemon's log; here it is said
                 // on the session's own warning row, once per process per key, so a key the operator
                 // just wrote and nothing reads is visible without opening a log.
@@ -2314,32 +2301,18 @@ impl Harness {
         followed
     }
 
-    /// R712, widened to the whole door: `providers.toml`'s door, followed between rounds.
+    /// Follow `providers.toml`'s door between rounds.
     ///
-    /// R712 was the `window` line alone: a window edited under a running session reached the
-    /// picker's rows but not the wall, and only a `/models` switch re-read the number. The same
-    /// bug was waiting in the field that actually carries the traffic: a door moved from
-    /// `192.168.1.82:18091` to the local router at `127.0.0.1:8084` on 12-24 and a daemon started
-    /// on 12-22 kept posting to the old box, so every reply re-prefilled on hardware the operator
-    /// had retired and nothing said so. The client is what holds the url, so the act is to build
-    /// the client again when the file's door is no longer the door the running client was built
-    /// from: url, protocol, key and the picture cap (the four a client holds) and the window
-    /// (`Config` holds that one). `max_concurrent` needs nothing: `harness::seats` reads it from
-    /// the file per check.
+    /// The client holds the url, so the client is rebuilt when the file's door (url, protocol,
+    /// key, picture cap) or window differs from the one it was built from. Otherwise a moved door
+    /// keeps receiving traffic at the old address. `harness::seats` reads `max_concurrent` per check.
     ///
-    /// What does NOT move is the conversation's MODEL. The file's `model` line is a door's default
-    /// for a session that named none; a running session's model is its own choice, in its row and
-    /// in the head's header, and moving which model answers a live conversation is `/models`'s act
-    /// with its window and seat checks. A session that carried no model follows the door's.
+    /// The conversation's model does not move: the file's `model` is a default for a session that
+    /// named none, and changing a live session's model is `/models`'s act with its checks.
     ///
-    /// A door the file no longer names keeps the endpoint it resolved and says so ONCE per edit,
-    /// naming `/models`: a deleted section must not stop a conversation, and a silent pin to a box
-    /// nobody describes anymore is exactly what let the incident above run for two days. A file
-    /// that will not parse keeps everything - the door, the key, the window - and says that once.
-    /// One `stat` when nothing moved. A local session's door is its server's `/props`, not this
-    /// file's, so it is left alone; and a door the file no longer names leaves `context_window`
-    /// in force, which is `retune_window`'s rule: an invented number decides when a conversation
-    /// is summarised.
+    /// A door the file no longer names keeps its endpoint and window and says so once per edit,
+    /// naming `/models`. An unparseable file keeps everything and says that once. A local
+    /// session's door is its server's `/props`, so it is left alone. One `stat` when nothing moved.
     pub(crate) fn follow_door(&mut self) {
         let Some(pc) = self.cfg.provider.clone() else {
             return;
@@ -2412,27 +2385,17 @@ impl Harness {
     }
 
     /// Move the running client to the door the file describes now, when it is not the door the
-    /// running client was built from. Two ways to find that out: the ADDRESS differs from the one
-    /// the client posts to (`authority`, read off the very url the client uses, so it cannot
-    /// drift), or the PROTOCOL, the KEY or the PICTURE CAP differs from what this follow last saw
-    /// applied - and a client says nothing about any of them, so those are compared against
-    /// `door_built`, this session's own record of what is in force.
+    /// running client was built from: the ADDRESS differs from the client's own url
+    /// (`authority`), or the PROTOCOL, KEY or PICTURE CAP differs from `door_built`, this session's
+    /// record of what is in force, since a client says nothing about any of them.
     ///
-    /// That record speaks only for the door it was taken on, which is how a `/models` switch is
-    /// told from a file edit: a switch builds the client from this same file and moves the door
-    /// NAME with it, so a record naming another door is re-seeded rather than acted on. A switch
-    /// that kept the door and its address (`/effort`) leaves the door's facts alone, which is what
-    /// the record says and what the client got.
+    /// The record speaks only for the door it was taken on: a `/models` switch moves the door
+    /// NAME too, so a record naming another door is re-seeded rather than acted on.
     ///
-    /// The third case is a door the file STOPPED naming: `lookup` answers the built-in of that name,
-    /// so a rebuild would move a live conversation onto a vendor's endpoint. [`DoorFacts::from_file`]
-    /// says which side of that line the record and the file are on, and the door is kept.
-    ///
-    /// And a fourth, which is what the first comparison is really for: the client in hand may not
-    /// have been built from this file at all. Its `authority` is the one thing it says about itself,
-    /// and a client that posts somewhere the record does not name - a fixture's fake, a client
-    /// another host installed - is followed by nothing: the file has no word on where it should go,
-    /// and rebuilding it would put a conversation on a door nobody aimed it at (#8055).
+    /// A door the file stopped naming is kept: `lookup` would answer the built-in of that name and
+    /// move a live conversation onto a vendor ([`DoorFacts::from_file`] tells the two apart). A
+    /// client that posts somewhere the record does not name (a fixture's fake, another host's) is
+    /// not followed: the file has no word on where it should go.
     fn follow_the_client(&mut self, pc: &crate::config::ProviderConfig, facts: DoorFacts) {
         let Some(running) = self.provider.as_ref() else {
             // No client: a session whose key was missing at open. The key card and `/models` build
@@ -2724,7 +2687,7 @@ impl Harness {
     }
 
     /// Pin the seat's tool-policy block that the late tier carries, so a restart speaks the same
-    /// bytes until a re-seat pins the build's own (R617c). Called where a base rebuild re-seats
+    /// bytes until a re-seat pins the build's own. Called where a base rebuild re-seats
     /// the late tier: the block describes the seat, not the process that happened to open it.
     pub(crate) fn pin_late_tool_notes(&self) {
         let notes = self
@@ -2764,7 +2727,7 @@ impl Harness {
     fn restate_footprint(&self) {
         self.footprint_gauges
             .set_ceiling(crate::footprint::ceiling_for(self.cfg.context_window));
-        // The late tier's tokens are part of the prompt (R602/R614) though not of the ledger's
+        // The late tier's tokens are part of the prompt though not of the ledger's
         // region, so the token count and the bytes both add them or the gauge and the ledger disagree.
         let late = self.session.late_tokens();
         self.footprint_gauges.restate(
@@ -2792,7 +2755,7 @@ impl Harness {
     /// Whether a `todo_write` of this session's board is mid-flight: its rows have landed and the wait
     /// the same call attaches has not (`wait_on` for an `ask` goes in after the room takes the
     /// question). The idle plan-check skips such a session rather than naming the row a moment before
-    /// the wait registers (R453).
+    /// the wait registers.
     pub fn todo_write_in_flight(&self) -> bool {
         self.todos.write_in_flight()
     }
@@ -2838,7 +2801,7 @@ impl Harness {
     }
 
     /// The ledger's size in token units: the four-bytes-a-token estimate on a byte ledger,
-    /// a measured conversion when one exists, and the exact count on a real tokenizer. R732: sized
+    /// a measured conversion when one exists, and the exact count on a real tokenizer. sized
     /// as the next request will SEND it, so an over-cap tool result a provider door carries capped
     /// counts capped and never at its stored row's size.
     pub fn shown_ledger_tokens(&self) -> u64 {
@@ -3178,7 +3141,7 @@ impl Harness {
         self.meter.nag(&session, named, status, operators);
     }
 
-    /// The plan check that opened no turn (R742): the same instrument, the other outcome, so a
+    /// The plan check that opened no turn: the same instrument, the other outcome, so a
     /// quiet check is counted and is never read as a round that was sent.
     fn meter_nag_quiet(&mut self) {
         let session = self.cfg.session_id.clone();
@@ -3194,10 +3157,9 @@ impl Harness {
 
     /// An automatic compaction: `(before, ledger before, sent before)`; the after is read here.
     /// `door` is which door asked, since a fold the operator did not ask for is read differently by
-    /// whoever is watching the bill: `pre-wall`, `refused-door` or `cold-wake` (R742). Both ledger
-    /// counts are the SENT prompt (`Harness::sent_len`), as `before.0` is: the raw ledger leaves out
-    /// the late block, so a fold that failed and changed nothing read as a small one. `why` labels a
-    /// fold that did not land by what stopped it, so a run of failures is counted by cause.
+    /// whoever is watching the bill: `pre-wall`, `refused-door` or `cold-wake`. Both ledger counts are
+    /// the SENT prompt (`Harness::sent_len`), as `before.0` is: the raw ledger leaves out the late
+    /// block. `why` labels a fold that did not land by what stopped it, so failures count by cause.
     fn meter_compaction(
         &mut self,
         door: &str,
@@ -3476,7 +3438,7 @@ mod note_accept;
 pub(crate) mod open;
 mod opshell;
 mod parts;
-// R735: the two placement-log rows only the harness can write - the round as it was decided, and
+// The two placement-log rows only the harness can write - the round as it was decided, and
 // the turn as it closed. The log itself is `crate::placement`.
 mod placement;
 /// The bar a self-hosted door gets when it says nothing about its own prefill: the prompt size
@@ -3492,11 +3454,11 @@ mod queue;
 // A refusal's prose and a probe's body head have the same rule: neither may put a key in a log.
 pub(crate) mod refusal;
 mod room;
-// R711: the seats a model server has, counted at the SERVER (`GET /slots`) so a fleet's other
+// The seats a model server has, counted at the SERVER (`GET /slots`) so a fleet's other
 // hosts count too. Refuses a move onto a full door, skips one as a `[fallback]` candidate, and
 // waits out a round already on it, said.
 pub(crate) mod seats;
-// R732: every tool result is bounded at write in BYTES by the cap its tool renders under.
+// Every tool result is bounded at write in BYTES by the cap its tool renders under.
 mod claude_turn;
 mod stored;
 mod trail;

@@ -1,14 +1,8 @@
-//! R412: a restart and a re-seat are ONE message, and a re-seat waits for the cache.
+//! A restart and a re-seat are one message, and a re-seat waits for the cache.
 //!
-//! After a daemon restart the first thing the model reads is the `[restart]` sentence, and a
-//! session whose prompt moved then got a second opening row, the `[reseat]` one — two messages
-//! for one moment, each of them message 0, and the conversation prefilled on a prompt it was
-//! about to leave. And the cold prefill a re-seat costs is not owed when the endpoint that served
-//! the conversation still holds it: R412 puts a warmth seam in front of the automatic re-seat.
-//!
-//! These tests hold the three claims: the restart turn carries both sentences in ONE row with ONE
-//! prefill; a warm prefix is NOT re-ingested and raises one operator question instead; and a door
-//! whose cache is gone coalesces as the re-seat always did.
+//! The restart turn carries both sentences in one row with one prefill; a warm prefix is not
+//! re-ingested and raises one operator question instead; a door whose cache is gone coalesces
+//! as the re-seat always did.
 
 use super::*;
 use crate::prefix_cache::{PrefixCache, Reading, Remote, Warmth};
@@ -57,9 +51,8 @@ impl Drop for Scratch {
     }
 }
 
-/// What each round was SENT, as the model reads it: the prompt's system bytes and the rows under
-/// them, one label each. One entry is one prefill, which is what R412 counts, and the rows are what
-/// says ONE message carried both sentences rather than two.
+/// What each round was sent, as the model reads it: the system bytes and one label per row. One
+/// entry is one prefill.
 /// One round: the system bytes it was sent with, and the labels of the rows under them.
 type Rounds = Arc<std::sync::Mutex<Vec<(String, Vec<String>)>>>;
 
@@ -99,8 +92,8 @@ fn row_label(item: &TranscriptItem) -> String {
 
 struct Recorded {
     sent: Sent,
-    /// `authority()`: the address the warmth question is put to, which is the door's own and not
-    /// the daemon's — R468 is a session whose model a server on another box serves.
+    /// `authority()`: the address the warmth question is put to - the door's own, not the
+    /// daemon's, since the model may be served from another box.
     door: String,
 }
 
@@ -385,7 +378,7 @@ fn a_restart_onto_a_moved_prompt_says_restart_and_reseat_in_one_message() {
     assert!(line.contains("darwin-1"), "which replica answered: {line}");
 }
 
-/// A door with a reading of its own, and what it was asked with. R412's whole subject is what a
+/// A door with a reading of its own, and what it was asked with. the whole subject is what a
 /// reading does to the re-seat, so the reading is the test's to set; the count says it was asked ONCE
 /// and not once per turn, and the bodies say the question carried the session's own request body
 /// rather than one the harness shaped for it.
@@ -429,8 +422,8 @@ impl PrefixCache for StubDoor {
     }
 }
 
-/// A head that answers with one fixed verdict and keeps the questions it was put. R412 turns on
-/// this answer: a yes spends the cold prefill, a no keeps the prompt, and nothing at all is a no.
+/// A head that answers with one fixed verdict and keeps the questions it was put: a yes spends
+/// the cold prefill, a no keeps the prompt, and nothing at all is a no.
 struct StubHead {
     answer: std::result::Result<(QuestionAnswer, String), AskError>,
     asked: Arc<std::sync::Mutex<Vec<String>>>,
@@ -485,7 +478,7 @@ fn held_in_vram() -> Reading {
     }
 }
 
-/// R473: a disk entry the server says its launch path WOULD restore, at the depth it would reuse —
+/// A disk entry the server says its launch path WOULD restore, at the depth it would reuse —
 /// 158 of 208 tokens. It is the cheap path now, so it holds a re-seat back the way a vram hit does.
 fn held_on_a_disk_a_restore_would_work() -> Reading {
     Reading {
@@ -532,7 +525,7 @@ fn held_on_a_peer() -> Reading {
     }
 }
 
-/// R412(b): the server still holds the conversation's prompt, so the restart sentence goes out
+/// the server still holds the conversation's prompt, so the restart sentence goes out
 /// ALONE and the operator is asked. One question, no re-ingest, and the turn runs on the prompt the
 /// server holds — the cold prefill is not spent on the daemon's own say-so.
 #[test]
@@ -624,9 +617,8 @@ fn a_warm_prompt_goes_out_alone_and_asks_the_operator_once() {
     );
 }
 
-/// R473: the door now answers for the REAL launch path, so a `disk` entry it says it would restore is
-/// the cheap path — R469's vram/ram restriction held only while the tier was all a reply could say.
-/// The restart sentence goes out alone and the operator is asked, exactly as for a resident hit.
+/// A `disk` entry the door says it would restore is the cheap path. The restart sentence goes
+/// out alone and the operator is asked, exactly as for a resident hit.
 #[test]
 fn a_disk_hit_the_server_would_restore_holds_the_reseat_back() {
     let dir = Scratch::new("restart-reseat-restorable-disk");
@@ -676,7 +668,7 @@ fn a_disk_hit_the_server_would_restore_holds_the_reseat_back() {
     assert!(warned(&h, "reseated").is_empty(), "and no re-seat happened");
 }
 
-/// R412(b, the yes): the operator chose to re-seat anyway. The asking turn does not spend the
+/// the operator chose to re-seat anyway. The asking turn does not spend the
 /// prefill — their answer arrives while it is opening — and the NEXT turn moves the conversation,
 /// without the question being put a second time.
 #[test]
@@ -750,7 +742,7 @@ fn a_warm_prompt_and_a_yes_reseats_the_next_turn_and_asks_once() {
     );
 }
 
-/// R412(b, nobody to ask): warm, and the session has no head. No yes is no — the prompt is kept,
+/// warm, and the session has no head. No yes is no — the prompt is kept,
 /// the restart goes out alone, and the fact is filed as a warning rather than a question raised on
 /// a log nobody reads.
 #[test]
@@ -801,7 +793,7 @@ fn a_warm_prompt_with_no_head_keeps_the_prompt_and_says_so() {
     );
 }
 
-/// R412(c): a door that cannot say. `Unknown` is treated as `Gone` — the session does what it did
+/// a door that cannot say. `Unknown` is treated as `Gone` — the session does what it did
 /// before this seam existed, folded into one message — but it is not allowed to raise a question
 /// nobody can answer the reading of.
 #[test]
@@ -847,14 +839,9 @@ fn a_door_that_cannot_say_coalesces_and_asks_nothing() {
     );
 }
 
-/// R469: a hit that has to be restored is not a prompt the next request reads. The rule came from a
-/// restart whose probe read `peer, 158 of 208` — a small body the replica did hold, while the
-/// request that followed it was a full cold prefill — so a Warm reading outside the replica's own
-/// memory must not hold the re-seat back: it is folded into the restart turn, and the row says why.
-/// (R470 corrected the reading of that probe: the endpoint counts the body it is given, and what the
-/// restart's own body got was a 400, not a constant. R473 then had the endpoint say what a restore
-/// would keep, and that answer is what decides when it is there — this door is one that does not
-/// say, which is the shape the tier rule is kept for.)
+/// A hit that has to be restored is not a prompt the next request reads, so on a door that does
+/// not report `would_restore` a warm reading outside the replica's own memory does not hold the
+/// re-seat back: it is folded into the restart turn, and the row says why.
 #[test]
 fn a_hit_that_has_to_be_restored_is_folded_into_the_restart_turn() {
     let dir = Scratch::new("restart-reseat-peer");
@@ -902,7 +889,7 @@ fn a_hit_that_has_to_be_restored_is_folded_into_the_restart_turn() {
     );
 }
 
-/// R469, the asking path: a session a person answers does not keep a stale prompt for a hit that
+/// The asking path: a session a person answers does not keep a stale prompt for a hit that
 /// has to be restored either — the turn it prefills is the one the re-seat rides, and no card is
 /// left behind for a cache that is not where the next request reads it.
 #[test]
@@ -938,7 +925,7 @@ fn an_asking_session_folds_a_restored_hit_into_the_restart() {
     );
 }
 
-/// R412(c, the door we do not run): a metered provider's cache is not ours to ask, which is `Gone`
+/// a metered provider's cache is not ours to ask, which is `Gone`
 /// — so the restart turn coalesces exactly as it did before the seam existed.
 #[test]
 fn a_provider_door_coalesces_without_asking() {
@@ -1036,9 +1023,8 @@ fn an_asking_session_keeps_a_warm_prompt_for_the_card() {
     assert!(warned(&h, "reseated").is_empty());
 }
 
-/// A server on another box, as darwin was on R468's Mac: it takes the request and answers `404`,
-/// because R412's probe endpoint is not deployed on it. That reading is `Unknown` — nobody could
-/// say — and what was asked is kept, so the test can name the address and the body it heard.
+/// A server on another box without the probe endpoint answers `404`. That reading is `Unknown`,
+/// and what was asked is kept so the test can name the address and body it heard.
 fn a_server_that_cannot_say() -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port of its own");
     let at = listener.local_addr().expect("its address").to_string();
@@ -1082,7 +1068,7 @@ fn a_server_that_cannot_say() -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
     (at, asked)
 }
 
-/// R468 (mac1 #4302): the first turn after a daemon restarted onto a session whose model a server
+/// the first turn after a daemon restarted onto a session whose model a server
 /// on ANOTHER box serves, at an address with no probe endpoint. The server's cache was gone with
 /// its own restart, but it cannot be asked, and a reading nobody could make is not a prompt the
 /// server holds — so the restart row carries the re-seat and the conversation is prefilled once.
@@ -1110,7 +1096,7 @@ fn a_restart_on_a_door_that_cannot_say_coalesces_with_no_card() {
 
     h.restore_after_restart().expect("a restart is said");
     // The turn this restart opens re-seats on its own, so the card is withdrawn before it can be
-    // answered: an alt-r on it re-seats a prompt that is current by then — a second prefill (#4302).
+    // answered: an alt-r on it re-seats a prompt that is current by then — a second prefill.
     assert_eq!(
         h.session_registry.stale_prefix(ID),
         None,

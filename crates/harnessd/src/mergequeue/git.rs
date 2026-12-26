@@ -148,7 +148,7 @@ pub fn repo_of_workspace(workspace: &Path) -> Option<PathBuf> {
 
 /// [`repo_of_workspace`] with the home NAMED. A test that asks what a folder of dotfiles means
 /// states its own home rather than writing `HOME`, which the whole process shares and another
-/// test's session reads `providers.toml` through (#8055).
+/// test's session reads `providers.toml` through.
 pub fn repo_of_workspace_in(workspace: &Path, home: Option<&Path>) -> Option<PathBuf> {
     if let Ok(top) = repo_root(workspace) {
         return Some(top);
@@ -940,21 +940,9 @@ fn gh_authenticated() -> bool {
 /// `stem-<pid>-<n>`, returned because the caller must know which tree this attempt got. The clone
 /// is written to `.<name>.tmp` beside it and renamed on, so a reader sees no tree or a complete one.
 ///
-/// Nothing is ever removed here. A row re-seated while its previous reviewer is still alive must
-/// not have its tree cloned out from under it, which is what one path per row cost. The token is
-/// `<pid>-<n>` because the reviewer's handle does not exist yet - its working directory is decided
-/// before it is spawned - and the pid is the one fact about a tree another process can check.
-///
-/// The failure that shape fixes is the clone itself
-///
-/// ```text
-/// git clone of `agent/a-one-line-citation-is-filled`:
-///   fatal: could not open '…/letibot-review-clones/review-s-…-sub-1793298319066201000/.git/objects/pack/tmp_pack_cgbKfF'
-///          for reading: No such file or directory
-///   fatal: fetch-pack: invalid index-pack output
-/// ```
-/// - a clone whose own directory was removed under it, because a second attempt at the same row
-///   removed it before cloning into it.
+/// Nothing is ever removed here: a row re-seated while its previous reviewer is alive must not
+/// have its tree removed mid-clone. The token is `<pid>-<n>` because the reviewer's handle does
+/// not exist yet, and the pid is the one fact about a tree another process can check.
 pub fn clone_branch(repo: &Path, branch: &str, head: &str, stem: &Path) -> Result<PathBuf, String> {
     let parent = stem.parent().unwrap_or(Path::new(""));
     if !parent.as_os_str().is_empty() {

@@ -1013,7 +1013,7 @@ fn a_gate_past_its_deadline_is_killed_and_timed_out_is_its_own_outcome() {
     // And nothing lands on a target nobody could judge.
     run(&q, 1);
     assert_eq!(w.tip(), sh(&w.repo, &["rev-parse", "HEAD"]));
-    // : and it was said, on this repository's hubs, once.
+    // And it was said, on this repository's hubs, once.
     let said = w.door.warnings("target_timed_out");
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("TIMED OUT"), "{}", said[0]);
@@ -1927,9 +1927,9 @@ fn a_landing_that_stops_rings_the_session_that_enqueued_it_once() {
 
 // ===== Red target =====
 
-/// 's done-when, in one repository, under : a red target HALTS BOTH queues. A branch
-/// reviewed and merged; a second approved and waiting when main turns red goes back to review; a third
-/// enqueued while red is not claimed; the red tip goes first; only the fix lands; green, all resumes.
+/// In one repository, a red target HALTS BOTH queues. A branch reviewed and merged; a second
+/// approved and waiting when main turns red goes back to review; a third enqueued while red is not
+/// claimed; the red tip goes first; only the fix lands; green, all resumes.
 #[test]
 fn a_red_target_lands_nothing_but_its_fix_and_goes_first_in_review() {
     let w = World::new("red");
@@ -2576,9 +2576,8 @@ fn a_target_gate_whose_tip_moved_is_stopped_and_the_new_head_is_gated() {
 
 // ===== : a gate that cannot judge, a rewritten target, a re-gate =====
 
-/// A gate whose build and tests passed and which then found no binary is UNJUDGED, not red
-/// : before, the health was `red` and a review asked what in the
-/// code broke it; after, `blocked` with the setup named first, a `gate_setup_failed` raise, nothing lands.
+/// A gate whose build and tests passed and which then found no binary is UNJUDGED, not red:
+/// `blocked` with the setup named first, a `gate_setup_failed` raise, nothing lands.
 #[test]
 fn a_gate_whose_own_setup_fails_after_the_build_is_unjudged_not_red_and_lands_nothing() {
     let w = World::new("setup");
@@ -4502,8 +4501,8 @@ impl GateRunner for KilledAtCapGate {
     }
 }
 
-/// A tip killed at its cap is not re-gated at once by every daemon that takes the queue
-/// : the wait doubles per kill; and the kill is said once per tip, not once per re-gate.
+/// A tip killed at its cap is not re-gated at once by every daemon that takes the queue: the
+/// wait doubles per kill, and the kill is said once per tip, not once per re-gate.
 #[test]
 fn a_tip_killed_at_its_cap_backs_off_before_a_daemon_regates_it() {
     let w = World::new("killedbackoff");
@@ -4885,9 +4884,8 @@ fn a_landing_gate_that_could_not_run_goes_back_in_line_and_waits() {
 }
 
 /// A gate whose filesystem is under `[queue] gate_min_free` does not start, and its row says the
-/// disk's own numbers. 2026-11-24 is what this is for: lab2x1's root was 4 GiB free behind a stale
-/// 223 GB gate cache, and a gate that had run anyway would have spent its whole budget to fail in
-/// the linker and been read as a fault in the branch.
+/// disk's own numbers. A gate run anyway would spend its budget failing in the linker and be read
+/// as a fault in the branch.
 struct NoDiskGate {
     ran: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -8092,7 +8090,7 @@ fn a_removed_review_row_tells_its_live_owner_once() {
 fn a_daemon_that_opens_with_no_enqueued_work_gates_no_target_by_default() {
     let w = World::new("no-auto-gate");
     let gate = Arc::new(Recording::default());
-    // R591: a daemon serves only repositories `[queue] serve` assigns; `serve = ["."]` assigns
+    // A daemon serves only repositories `[queue] serve` assigns; `serve = ["."]` assigns
     // this fixture's repository so the daemon takes its lease and the opt-out is what is measured.
     let e = env_with(
         gate.clone(),

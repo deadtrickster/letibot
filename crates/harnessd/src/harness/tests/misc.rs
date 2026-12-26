@@ -244,7 +244,7 @@ fn a_placement_that_is_not_this_box_seeds_no_environment() {
     }
 }
 
-/// R547: the seed names the user-bus runtime dir for a top-level session, because its spawn
+/// The seed names the user-bus runtime dir for a top-level session, because its spawn
 /// really does give every command the pair (the standing env, and `carried` across a wide
 /// boundary), and makes no claim for a child, which is given neither — a tight view's
 /// `/run` is fresh and holds no socket to point at. The bus ADDRESS value carries `=`, which

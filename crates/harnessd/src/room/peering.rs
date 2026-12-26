@@ -254,7 +254,7 @@ pub fn publish(server: &Server, peer: &Peer) {
 /// lives - never the path, because the other box checked it out somewhere else.
 ///
 /// The repository is the project ROOT's, which need not be a checkout: `~/Projects/letibot` holds
-/// `letibot/` and the worktrees cut beside it, and its identity is that repository's (R396).
+/// `letibot/` and the worktrees cut beside it, and its identity is that repository's.
 ///
 /// `None` when the folder is in no checkout and holds none or several, which is a project whose
 /// seats are matched with nobody and introduced to nobody.
@@ -409,7 +409,7 @@ mod tests {
         );
     }
 
-    /// R396, the operator's own layout: `~/Projects/letibot` is not a checkout and holds the
+    /// The operator's own layout: `~/Projects/letibot` is not a checkout and holds the
     /// repository beside the worktrees cut from it. The identity was empty there, so every seat
     /// published `(no branch)` and a Mac seat on the same repository matched nobody.
     #[test]

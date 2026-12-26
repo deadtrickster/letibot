@@ -1375,8 +1375,8 @@ fn harness_on(dir: &Scratch, sid: &str) -> Harness {
 }
 
 /// The take is where an ending stops being owed; the store's `delivered` follows once the turn's row
-/// is persisted. MEASURED 2026-12-02: a resume fork under a wake re-armed from that store, and one
-/// batch of five was said twice. Two builds with no turn between them, and a third ending that is new.
+/// is persisted, and a resume fork under a wake re-arms from that store, so without the take one
+/// batch is said twice. Two builds with no turn between them, and a third ending that is new.
 #[test]
 fn a_taken_batch_is_told_before_the_row_that_stores_it() {
     let dir = Scratch::new("r79-taken");

@@ -95,7 +95,7 @@ fn demote(door: &str) {
 }
 
 /// llama.cpp's `/metrics` gauges: `(requests_processing, requests_deferred)`. The one reading of
-/// those two numbers lives with the seat count (R715); this is the same call in the widths the
+/// those two numbers lives with the seat count; this is the same call in the widths the
 /// queue's own arithmetic uses.
 pub(crate) fn llama_metrics(text: &str) -> Option<(u64, u64)> {
     letibot_provider::seats::parse_metrics(text)
@@ -188,10 +188,10 @@ pub(crate) struct Round {
     /// Set by the sink when the stream itself carried the progress: the door needs no endpoint, and
     /// a round that says nothing this way takes the door off `Stream`.
     pub progress: Arc<AtomicBool>,
-    /// Set on ANYTHING the door has said about this round - a progress frame on its stream, a prefill
-    /// reading the watch took, a queue depth. The silence watch reads this as well as `spoke`, and R451
-    /// does not: a door that said "three ahead of you" has not started answering, and a prompt that is
-    /// re-sent while it waits is the very thing the first-byte ladder exists to stop.
+    /// Set on anything the door has said about this round - a progress frame, a prefill reading,
+    /// a queue depth. The silence watch reads this as well as `spoke`; the first-byte ladder does
+    /// not, since a door that says "three ahead of you" has not started answering, and re-sending
+    /// while it waits is what that ladder exists to stop.
     pub said: Arc<AtomicBool>,
     /// What the session knows about the prompt this round is sending, for the bar a door that says
     /// nothing gets anyway. `Some` only on a self-hosted door: [`super::prefill_estimate`].
@@ -462,21 +462,17 @@ struct Silent {
     queue: Option<Plan>,
 }
 
-/// A round whose stream has said nothing about its own prefill, which is the round the operator
-/// reads as a hang: a self-hosted door that ignores `return_progress` AND answers no progress
-/// endpoint gives neither a bar nor a queue depth, so a 140 000-token prompt is a minute and a half
-/// of `Responding` with no number on it.
+/// A round whose stream has said nothing about its own prefill, which the operator reads as a
+/// hang: a door that ignores `return_progress` and has no progress endpoint gives neither a bar
+/// nor a queue depth.
 ///
 /// Two things come out of that silence, in this order:
 ///
-/// * the depth of the line at the door, at the grace this watch kept before - six of the door's own
-///   poll intervals, so a tighter cadence does not wait seconds for the first question. A door
-///   holding the request for a free slot (the single-slot llama-server) sends no byte at all until
-///   one is free, and "three ahead of you" is a fact about the wait that beats any guess at speed,
-///   so it is asked first and the bar stays down while the door says the line is in front of us;
-/// * the estimated bar, from [`prefill_estimate::ESTIMATE_AFTER`] of silence, once a second, while
-///   the door still says nothing of its own. It stops the moment the door speaks - a measured frame
-///   always takes over, and the head replaces what it drew.
+/// * the depth of the line at the door, after six of the door's own poll intervals. A door
+///   holding the request for a free slot sends no byte until one is free, and "three ahead of
+///   you" beats any guess at speed, so the bar stays down while the door says there is a line;
+/// * the estimated bar, from [`prefill_estimate::ESTIMATE_AFTER`] of silence, once a second, until
+///   the door speaks - a measured frame always takes over.
 ///
 /// The first token closes the bar at `processed == total` and ends the thread; the head takes the
 /// row down on the delta itself, whatever this last frame says.
@@ -1206,8 +1202,8 @@ mod tests {
         );
     }
 
-    /// A door with no progress endpoint at all is asked ONCE for the daemon's life: the 404 that
-    /// ended every round's watch used to be paid on every round.
+    /// A door with no progress endpoint at all is asked once for the daemon's life, not a 404
+    /// per round.
     #[test]
     fn a_door_that_answers_nothing_is_asked_once() {
         let (at, asked) = serve(Vec::new());

@@ -1,4 +1,4 @@
-//! One `[limit]` row per park episode, and the plan's own reset before any guess (R561).
+//! One `[limit]` row per park episode, and the plan's own reset before any guess.
 //!
 //! A session parked on a refusal that named no reset was re-asked at the same guessed minute for
 //! hours, and each wake appended a row saying the limit had `lifted`: 68 rows in one arangodb1
@@ -333,10 +333,9 @@ fn parked(sessions: &Sessions<'_>, id: &str) -> (u64, u64, bool) {
 }
 
 /// A `Retry-After` header on a WINDOW limit is a wait of seconds, not the instant the window
-/// lifts, and it used to shut the plan out entirely. Kimi's refusal names its 5-hour window and no
-/// clock, and its plan reports the window's `resetTime`; the park is that instant even when the
-/// door also sent `Retry-After: 60`. This is the arangodb1 session: parked a minute at a time for
-/// hours while the same door said the window reset three hours out.
+/// lifts, and must not shut the plan out. Kimi's refusal names its 5-hour window and no clock,
+/// and its plan reports the window's `resetTime`; the park is that instant even when the door
+/// also sent `Retry-After: 60`.
 #[test]
 fn a_retry_after_header_does_not_outrank_the_reset_the_plan_reports() {
     let _alone = alone();

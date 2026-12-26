@@ -545,9 +545,8 @@ pub fn repeated(claim: &Claim, fill: &Fill) -> String {
     )
 }
 
-/// `1131717` → `1,131,717`: the shape the 10-07 report used, and the one a reader can
-/// compare against the head. `pub(crate)` for the one other line that prints a count (R514's
-/// cold-prefill cost), so two spellings of a number cannot drift.
+/// `1131717` → `1,131,717`, the shape a reader compares against the head. `pub(crate)` so the
+/// one other line that prints a count spells it the same way.
 pub(crate) fn grouped(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
@@ -796,8 +795,8 @@ mod tests {
         assert_eq!(second.source, Source::Reply);
     }
 
-    /// 's sentences, verbatim, are claims - the five the store gave, every one
-    /// over the floor.
+    /// The store's sentences, verbatim, are claims - the five the store gave, every one over the
+    /// floor.
     #[test]
     fn the_measured_excuses_are_claims() {
         for s in [

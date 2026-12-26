@@ -266,7 +266,7 @@ fn an_ordinary_line_still_wakes_the_room_it_is_said_in() {
         me_id,
         &path,
         // Not `DEFAULT_PROJECT`: that project's room IS the host room, whose etiquette refuses a
-        // session's unaddressed line - so it cannot carry an ordinary one (R460).
+        // session's unaddressed line - so it cannot carry an ordinary one.
         "dddddddddddd",
         None,
         bell.clone(),
@@ -279,7 +279,7 @@ fn an_ordinary_line_still_wakes_the_room_it_is_said_in() {
         .call(
             // The room this session sits in, said to the room: an ordinary line, which is what this
             // test is about. Not an `announce` - that kind now says what it is and is owed to every
-            // seat of the room (R460), so it cannot stand in for an ordinary line here.
+            // seat of the room, so it cannot stand in for an ordinary line here.
             "say",
             &json!({"room": "project", "text": "the build is green"}),
         )

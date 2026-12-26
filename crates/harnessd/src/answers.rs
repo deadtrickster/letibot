@@ -32,7 +32,7 @@ pub const ANSWER_BUDGET: Duration = Duration::from_secs(300);
 const HEAD_WATCH: Duration = Duration::from_millis(250);
 
 /// How many asks whose deadline passed are remembered, so an answer that is late is refused with
-/// what happened instead of dropped (R408). An answerer is late by seconds, not by sessions.
+/// what happened instead of dropped. An answerer is late by seconds, not by sessions.
 const EXPIRED_KEEP: usize = 64;
 
 /// What became of one open request.
@@ -365,7 +365,7 @@ impl Answers {
                     one_line(&no_head(subagent, budget))
                 } else {
                     // A sentence the model can act on: it is the refusal's `basis` on the call's
-                    // row and what a late answerer reads back, so it says what to do (R408).
+                    // row and what a late answerer reads back, so it says what to do.
                     format!(
                         "the approval timed out: nobody answered within {}s (asked {}). This is not a \
                          denial — nobody decided — so nothing ran and nothing changed; {ASK_AGAIN}.",
@@ -658,7 +658,7 @@ fn escalation(
 /// reading `Answers::ask_question` makes before it posts anything, narrowed to the heads a person is
 /// at ([`crate::waiting::a_persons_head`]). A door that POSES a card and carries on without the
 /// answer asks this first: a card nobody is at is not a question but a line that stopped working -
-/// and a card in front of a program is worse (R538).
+/// and a card in front of a program is worse.
 pub(crate) fn a_person_can_answer(hub: &Arc<Hub>) -> bool {
     // `except` is the empty id, which no head has: the question is "would a person who may decide
     // get this card", and `can_decide` is part of it.
@@ -1245,7 +1245,7 @@ impl AnswerSink for Answers {
         let g = self.lock();
         match g.get(req_id) {
             Some(Slot::Expired { at_ms, told }) => Some(expired_saying(req_id, *at_ms, told)),
-            // R439: settled by another head before this answer landed. Begins with
+            // Settled by another head before this answer landed. Begins with
             // REJECT_UNKNOWN_DECISION so the TUI reads it as "decision gone" and does not put the
             // card back.
             Some(Slot::Answered { by, .. }) => Some(format!(

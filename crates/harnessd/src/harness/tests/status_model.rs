@@ -1,4 +1,4 @@
-//! R481: the `harness` view's `[session model]` line headlines the door the session's turns go
+//! The `harness` view's `[session model]` line headlines the door the session's turns go
 //! to NOW - the live provider after a `/models` switch - with the configured precedence as a
 //! secondary line, and the session's children are listed with the model each runs on.
 

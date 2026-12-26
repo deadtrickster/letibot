@@ -1,4 +1,4 @@
-//! R509: a provider that says the account cannot pay is not a rate limit, and the session does not
+//! A provider that says the account cannot pay is not a rate limit, and the session does not
 //! spend a second call on it.
 //!
 //! Two loopback stubs: the pay-as-you-go door answers `429` with Zhipu's own sentence and the code

@@ -30,7 +30,7 @@ pub struct TrailMirror {
 #[derive(Default)]
 struct TrailInner {
     said: Vec<Said>,
-    /// The sentence this session opened with, held outside the window. R430: `said` keeps the last
+    /// The sentence this session opened with, held outside the window. `said` keeps the last
     /// [`TRAIL_SCAN`] utterances and shows [`TRAIL_UTTERANCES`], so the brief is gone from what an
     /// adjudicator is shown long before the delete it asked for. Set once, by the door that spoke
     /// first - see [`TrailMirror::set_brief`] - and read two ways: [`TrailMirror::trail`] puts it
@@ -104,7 +104,7 @@ impl TrailMirror {
     /// or a peer's - never by the harness's own rows, since a composed notice that happens to name
     /// a path must not become authority for deleting it.
     ///
-    /// This is R399's other half, and the one nothing else could fix: the window is
+    /// This is the other half, and the one nothing else could fix: the window is
     /// [`TRAIL_UTTERANCES`] of [`TRAIL_SCAN`], so by the time a session reaches the call the brief
     /// asked for, the brief is not in what the adjudicator reads. The slot is not a promotion
     /// either: the speaker recorded is the one the words arrived with, so a peer's brief is shown
@@ -254,7 +254,7 @@ impl TrailMirror {
         let g = self.lock();
         let now = Instant::now();
         let mut scanned = g.said.len().min(TRAIL_SCAN);
-        // The brief goes back into the list (R399: the sentence that opened the session is the one
+        // The brief goes back into the list (the sentence that opened the session is the one
         // the work was asked for by, and the window drops it long before the call it authorised).
         // Shown, not promoted: the speaker is the one the words arrived with, so a peer's brief is
         // context here and cannot be cited as an operator's word — the authority a brief carries

@@ -39,7 +39,7 @@ fn config(tag: &str, provider: bool) -> (Config, std::path::PathBuf) {
 }
 
 fn assert_estimated(h: &Harness, raw_prefix: u64, tag: &str) {
-    // R614: the seat's working rules ride in the late tier, so the prompt's ledger bytes
+    // The seat's working rules ride in the late tier, so the prompt's ledger bytes
     // (`ledger_len`) are the prefix plus that block; each count is estimated from its own bytes.
     let raw_ledger = h.ledger_len() as u64;
     for (what, shown, raw) in [
@@ -110,7 +110,7 @@ fn a_provider_session_with_an_unreachable_vocab_endpoint_marks_the_estimate() {
         "the provider's name is in the unit: {}",
         h.token_unit()
     );
-    // The stored row's old byte count is the whole prompt's bytes (R614: prefix plus late tier).
+    // The stored row's old byte count is the whole prompt's bytes (prefix plus late tier).
     let prompt_bytes = h.ledger_len() as u64;
     drop(h);
 

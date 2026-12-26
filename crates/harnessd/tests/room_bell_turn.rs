@@ -353,7 +353,7 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
         let text = std::fs::read_to_string(&manifest)
             .unwrap_or_else(|e| panic!("{} is readable: {e}", manifest.display()));
         // The bridge's seat dials the room on its own wire and takes the room crate's types and
-        // pure helpers; the head takes the pure handle helpers for its own printed name (R606).
+        // pure helpers; the head takes the pure handle helpers for its own printed name.
         // Nothing of the crate that connects or serves is named in either source: the heads stay
         // clients of the daemon.
         if text.contains("letibot-room") {
@@ -431,9 +431,9 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
                     "letibot_room::chat::NICK_MAX",
                     "letibot_room::chat::valid_nick",
                     "letibot_room::chat::drawn(",
-                    // The one printed handle (R606): the bridge names itself name@box.
+                    // The one printed handle: the bridge names itself name@box.
                     "letibot_room::chat::handle_of(",
-                    // The seats routes (R734) print a seat's short id and pick out the DM room.
+                    // The seats routes print a seat's short id and pick out the DM room.
                     "letibot_room::chat::short_id(",
                     "letibot_room::chat::DM_ROOM",
                     "letibot_room::SeatId;",

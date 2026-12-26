@@ -208,8 +208,8 @@ fn watch(registry: Arc<Registry>, every: Duration, leaf: Option<PathBuf>) {
             }
         }
         before = Some(now);
-        // 's number over time : every fifth line - five minutes at the default -
-        // and at every census step below.
+        // The number over time: every fifth line - five minutes at the default - and at every
+        // census step below.
         if tick % 5 == 1 || rss >= next_step {
             crate::instruments::mem_sample(rss, live, peak, threads.values().sum(), &census);
         }

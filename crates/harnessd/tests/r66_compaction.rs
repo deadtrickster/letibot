@@ -619,9 +619,8 @@ fn a_compaction_that_lands_gives_the_conversation_back_and_a_failed_one_does_not
         after.items,
         before.items
     );
-    // The newest exchange is carried WHOLE, its 64 KiB row included: since 65c6011b7 a row larger
-    // than the whole tail allowance (15,000 tokens of this 8M window) is carried anyway, where
-    // `plan_tail` had left it out of the tail.
+    // The newest exchange is carried WHOLE, its 64 KiB row included: a row larger than the whole
+    // tail allowance (15,000 tokens of this 8M window) is carried anyway.
     let carried: Vec<String> = h.items()[1..]
         .iter()
         .map(|i| words(i).to_string())

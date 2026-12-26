@@ -488,13 +488,9 @@ fn a_turn_that_never_comes_back_is_bounded_and_a_second_ctrl_c_exits_at_once() {
     );
 
     shot.ctrl_c();
-    // The second Ctrl-C goes in on the daemon's own word, not on a stopwatch. Measured on lab2x1:
-    // the stop thread's line is in the log 0.4-48 ms after the first signal, and the one-shot is
-    // gone 318-371 ms after it - the stop hands back the reply lane, the step ends as a refusal and
-    // the orderly tail runs, without waiting for the provider at all. The pause this used to sleep
-    // was 300 ms *of* that window, so the second signal reached a live daemon about half the time
-    // and a zombie the rest; a zombie takes the signal, says nothing about it, and leaves the test
-    // to report a missing line as a missing behaviour.
+    // The second Ctrl-C goes in on the daemon's own word, not on a stopwatch: the one-shot can be
+    // gone within a few hundred ms of the first signal, and a second signal sent to a zombie is
+    // silently taken, so a fixed sleep would make the test flaky.
     let heard = shot.wait_for_the_stop();
     println!("  the first signal to the stop thread's line: {heard:?}");
     shot.ctrl_c();

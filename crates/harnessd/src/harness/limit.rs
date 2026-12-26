@@ -563,9 +563,8 @@ impl Harness {
         }
         let park = self.lift_the_park()?;
         let early = park.until_ms < park.reset_ms;
-        // Every ask of a parked turn is a re-try now, early or not: a refusal of it moves the next
-        // ask a step out. Only an early one used to be counted, so a park on a short instant - a
-        // bare `Retry-After`, a window read off prose - was re-asked at the same instant for ever.
+        // Every ask of a parked turn is a re-try, early or not: a refusal moves the next ask a
+        // step out, or a park on a short instant would be re-asked at that instant forever.
         self.limit_probing.asked = Some((park.model.clone(), park.reset_ms));
         self.save_limit_state();
         self.hub.warn(
@@ -755,7 +754,7 @@ impl Harness {
     /// ends the move is the one this box can know without spending a call: the door it moved off is
     /// no longer marked as unable to pay, because a call on its account succeeded - the main door
     /// ANSWERED again. A mark still standing means the move stands, and this is asked again at the
-    /// next boundary; nothing is probed, because R509's rule is that a marked account is never sent
+    /// next boundary; nothing is probed, because the rule is that a marked account is never sent
     /// a call it cannot pay. The switch goes through `/models`' own door, as the limit's way back does.
     pub(crate) fn reconsider_the_fallback_home(&mut self) {
         let Some(home) = self.fallback_home.clone() else {
@@ -876,7 +875,7 @@ impl Harness {
             return None;
         }
         if let Some(pick) = &back.picked {
-            // R409: a choice made after the limit's move stands. The lift is the limited model's
+            // A choice made after the limit's move stands. The lift is the limited model's
             // fact now, not a switch, so nothing is sent to make it happen.
             self.set_limit_row(None);
             self.limited.remove(&back.model);

@@ -1,19 +1,10 @@
-//! R712 and what grew out of it: a `providers.toml` edit made while a session runs reaches its
-//! NEXT ROUND. Two incidents, one seam.
+//! A `providers.toml` edit made while a session runs reaches its next round.
 //!
-//! R712 (lab1x1, darwin): the operator raised the door's `window` from 131072 to 262144 under a
-//! running session; the session kept planning against 131072 and hit the context wall at 113k
-//! resident, and only a `/models` switch made it re-read the number. The rows already follow the
-//! file (`settings_follow.rs`); the WALL must follow it too, in both directions: a raised window
-//! stops a wall that is no longer there, a lowered one compacts as the wall already would.
-//!
-//! The second (lab1x1, xmg1): the door's `url` moved from a box to the local router two days after
-//! a daemon started, and the session kept posting to the retired box. That is not a field of
-//! `Config`, it is the client, so the follow has to build the client again - and the door leaving
-//! the file altogether must NOT stop a session that is answering fine. These tests are the whole
-//! door on one file stamp: address, key, window, the notice a removal owes the operator, and the
-//! broken file that changes nothing. And the door's picture cap, which is the client's as its url
-//! is: a `max_images` edited under a running session trims the next request.
+//! The wall follows the file's `window` both ways: a raised window stops a wall that is no
+//! longer there, a lowered one compacts. The door's `url` is the client, so the follow rebuilds
+//! the client; a door leaving the file does not stop a session that answers. These tests cover
+//! the door on one file stamp: address, key, window, picture cap, the removal notice, and a
+//! broken file that changes nothing.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

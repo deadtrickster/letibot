@@ -529,7 +529,7 @@ fn tail_of(log: &Path) -> (String, u64) {
     }
     // The reported count is stat'ed AFTER the read, so it is never older than the tail: a write
     // between the two must not leave the count saying 4 while the tail already shows `three`
-    // (R411) - "the tail grew" is then told by the count, not contradicted by it.
+    // - "the tail grew" is then told by the count, not contradicted by it.
     let len = f.metadata().map(|m| m.len()).unwrap_or(len);
     (tail, len)
 }
@@ -1781,7 +1781,7 @@ fn run_step(
     lower_priority(&mut cmd);
     // A deliberate `oom_score_adj`, in both arms: a step in a capped scope that inherited `-1000`
     // cannot be killed at that cap, so the cap turns into an OOM loop that writes the box's kernel
-    // log until its disk is full (R433). A step left in the daemon's own cgroup gets the same
+    // log until its disk is full. A step left in the daemon's own cgroup gets the same
     // number: the work dies before the daemon, whatever the scope did.
     raise_oom_score(&mut cmd);
     let child = cmd
