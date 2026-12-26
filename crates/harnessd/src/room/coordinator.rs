@@ -170,7 +170,7 @@ pub struct Coordinator {
     socket: PathBuf,
     stop: Arc<std::sync::atomic::AtomicBool>,
     tie_breaker: Option<std::thread::JoinHandle<()>>,
-    /// The placement service on the box socket (R743). `None` is said once: a bridge then starts
+    /// The placement service on the box socket. `None` is said once: a bridge then starts
     /// sessions as it always did.
     placement: Option<crate::placement_service::Service>,
 }
@@ -446,7 +446,7 @@ mod tests {
         assert!(!cfg.serve_queues);
         assert_eq!(cfg.seat, Seat::Orchestrator);
         // Its own point and never the project default, whose oracle a box may lack: with no store,
-        // no mode row reaches the coordinator, and on a box with no oracle the room refused to open.
+        // no mode row reaches the coordinator, and on a box with no oracle the room would not open.
         assert_eq!(cfg.mode.name, letibot_tools::mode::Mode::ALWAYS_ASK.name);
         // And the arbiter's own session can reach the room it arbitrates. Without this the seat
         // names `room` and the tool behind it is a `NoRoom`: the tie-breaker is woken, told to call

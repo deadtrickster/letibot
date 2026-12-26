@@ -76,7 +76,7 @@ struct Fixture {
     /// The project the session's rows are recorded under: the repository's key, which is not the
     /// folder's.
     key: String,
-    /// The key the folder hashes to, which is what a resume used to open.
+    /// The key the folder hashes to.
     folder_key: String,
 }
 

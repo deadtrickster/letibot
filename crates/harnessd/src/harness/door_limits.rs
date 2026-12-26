@@ -93,7 +93,7 @@ impl Kept {
 static OUT: Mutex<BTreeMap<String, Kept>> = Mutex::new(BTreeMap::new());
 
 /// The DOORS known to be out of balance, and when each said so - keyed by the door's own name,
-/// because a door is what a spawn or a turn is refused on (R509). A billing refusal is the one fact
+/// because a door is what a spawn or a turn is refused on. A billing refusal is the one fact
 /// about a provider that no wait and no retry changes: `429 (1113)` on `glm` is the pay-as-you-go
 /// key's wallet, and four `task` spawns were started onto it and died before anything said so. The
 /// mark lasts the daemon's life - time does not lift a balance - and is dropped only where the whole

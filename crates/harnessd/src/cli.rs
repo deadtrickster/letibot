@@ -1122,8 +1122,8 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                 let asked = letibot_tools::builtins::task::Placement::parse(&w)
                     .map_err(|e| format!("--where: {e}"))?;
                 match asked {
-                    // : the VM and the host are TWO asks, recorded here rather than
-                    // resolved, so the answer does not depend on which flag came first.
+                    // The VM and the host are TWO asks, recorded here rather than resolved, so
+                    // the answer does not depend on which flag came first.
                     letibot_tools::builtins::task::Placement::Firecode => vm_asked = true,
                     // `--where host:NAME` is `--host NAME` under another name, and `--where
                     // host:NAME:vm` is the pair under a third. The name is checked the same
@@ -1543,7 +1543,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     // over the socket
     say_memory_caps();
     crate::instruments::start_writer(&cfg);
-    // R735: the placement log reads its salt once, here, and never again - and says the one line
+    // The placement log reads its salt once, here, and never again - and says the one line
     // that says whether it is writing at all.
     crate::placement::start(&cfg);
     let registry = Registry::new();
@@ -1604,7 +1604,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             .unwrap_or_else(|| "local".to_string());
         // Named with the session's id, on the guard's rule and never the bare id: an unkeyed call is
         // placed by round-robin and takes a sequence slot on whichever replica it reached, which is
-        // how a suggestion that fills a composer came to displace a conversation's KV (R446).
+        // how a suggestion that fills a composer came to displace a conversation's KV.
         let suggester = crate::suggest::LocalSuggester::new(ep, model)
             .with_cache_key(crate::oracle::side_key(&cfg.session_id, "suggest"));
         registry.set_suggester(std::sync::Arc::new(suggester));
@@ -3186,13 +3186,10 @@ fn follow_the_session(cfg: &mut Config, project_given: bool) {
 }
 
 /// A NEW session's project file: the folder's own, unless the folder already has rows in another
-/// one. The key a daemon opened used to be the hash of its working directory, and a bridge spawns a
-/// daemon without a `cd` - so a seat's sessions in a folder recorded the key of the folder the
-/// BRIDGE stood in. Opening the folder's own hash since then left that project's rows behind: its
-/// mode and its consent, its job rows, its todo boards. The folder's own sessions are the record of
-/// where those rows are, and the newest row that names a key wins; a folder with no rows of its own,
-/// or whose recorded file is gone, keeps the folder's hash, and `--project` is the operator's word
-/// over both.
+/// one. A bridge spawns a daemon without a `cd`, so older rows may sit under the key of the folder
+/// the bridge stood in; the folder's own sessions record where its rows are, and the newest row
+/// that names a key wins. A folder with no rows of its own, or whose recorded file is gone, keeps
+/// the folder's hash, and `--project` overrides both.
 fn follow_the_folder(cfg: &mut Config, at: &crate::config::StoreAt, project_given: bool) {
     if project_given {
         return;
@@ -3735,7 +3732,7 @@ fn run_query(
                 .unwrap_or(0);
             // The plain list is the conversations this folder's person can pick from: this
             // folder first, then one block per other folder. `--all` is the census, grouped by
-            // what each session is, and it is what this used to draw for every listing.
+            // what each session is.
             let cols = listing_cols();
             // The marks are the one fact only a running daemon knows, and the palette is the one
             // fact only the terminal knows. Both are asked once, here, and the drawing itself is
@@ -4168,14 +4165,12 @@ fn newest_conversation(
 }
 
 /// The folder's own conversation, whatever STARTED it - what the launcher's `--continue` reopens.
-/// `is_conversation` also refuses `origin = package`, which a bridge's seat records for every
-/// `--parent-seat` root: a folder was told *nothing is here* over a conversation of 279 rows.
-/// The harness's own work stays out: a child, the queue's session, a reviewer, a one-shot's row.
+/// `is_conversation` would also refuse `origin = package`, which a seat records for every
+/// `--parent-seat` root. The harness's own work stays out: a child, the queue's session, a
+/// reviewer, a one-shot's row.
 ///
-/// A PERSON'S OWN CONVERSATION IS STILL THE PICK. A seat's root qualifies here, and it is newer
-/// than the operator's own by definition - it was started later - so "the newest qualifying row"
-/// handed their typing to an agent's package, and `--restart` restarted that daemon. The operator's
-/// row wins; a seat's is the pick only when the folder holds no conversation of theirs.
+/// The operator's own conversation wins: a seat's root is newer by definition, so it is the pick
+/// only when the folder holds no conversation of theirs.
 fn newest_in_folder(
     all: Vec<letibot_tokencore::store::StoredSession>,
     scope: Option<&std::path::Path>,

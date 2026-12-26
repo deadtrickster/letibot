@@ -185,7 +185,7 @@ fn an_injected_notice_is_never_read_back_as_the_operator() {
     );
 }
 
-/// R430, the trail half. What an adjudicator is shown is the last `TRAIL_UTTERANCES` utterances, so
+/// The trail half. What an adjudicator is shown is the last `TRAIL_UTTERANCES` utterances, so
 /// the sentence that opened a session is gone by the turn that finally does what it asked — which is
 /// how `rm -rf` of a path named in that sentence came to be refused with *nothing in the trail asks
 /// for this*. The mirror keeps that one row: shown once, at the end of the list, inside the cap

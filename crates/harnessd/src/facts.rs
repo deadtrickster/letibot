@@ -36,11 +36,11 @@ pub struct DaemonFacts {
     hub: Arc<Hub>,
     disclosures: DisclosureSlot,
     model_door: ModelDoorSlot,
-    /// The doors this box answers on, rendered at the call (R511): a closure and not a String, so a
+    /// The doors this box answers on, rendered at the call: a closure and not a String, so a
     /// door the operator appended to providers.toml under a running daemon is here, and so the
     /// `harness` tool costs one file read rather than a prompt that goes stale.
     doors: Option<Arc<dyn Fn() -> String + Send + Sync>>,
-    /// What a child of this session runs on when nobody names a model (R511).
+    /// What a child of this session runs on when nobody names a model.
     child_default: Option<String>,
 }
 
@@ -68,7 +68,7 @@ impl DaemonFacts {
 }
 
 impl HarnessFacts for DaemonFacts {
-    /// R511: "use X subagents" is answered with the doors this box can answer on, each with the
+    /// "use X subagents" is answered with the doors this box can answer on, each with the
     /// model a bare word for it sends, and what a child runs on when nobody names one. A model
     /// cannot derive any of it, and three spawns on the Mac went on guessing at it.
     fn doors(&self) -> Option<(String, Option<String>)> {
@@ -90,7 +90,7 @@ impl HarnessFacts for DaemonFacts {
         let mut out = Vec::with_capacity(slot.len() + 1);
         for (subject, state, detail) in slot {
             if subject == "session model" {
-                // R481: the headline is the door the turns go to NOW; the configured
+                // The headline is the door the turns go to NOW; the configured
                 // precedence follows as a secondary line, never the other way round.
                 out.push(match &door {
                     Some(door) => (

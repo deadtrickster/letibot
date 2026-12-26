@@ -1234,8 +1234,8 @@ impl RepoQueue {
                     alive: &alive,
                 };
                 // The disk before the code: a gate that cannot build is not a verdict about the
-                // branch, and 2026-11-24's 4 GiB free is what this refusal exists for. A gate on a
-                // declared host is checked there, on the filesystem its target is on.
+                // branch. A gate on a declared host is checked there, on the filesystem its target
+                // is on.
                 let landing = wt.parent().map(Path::to_path_buf);
                 let target = match local {
                     true => gate::gate_target_dir(&wt),
@@ -1787,7 +1787,7 @@ impl RepoQueue {
                             .clear("reviewed_sha")
                             // The base goes with the verdict: a row back in review has judged
                             // nothing, and a base left behind is one the next reader would take
-                            // for a verdict's (R537).
+                            // for a verdict's.
                             .clear("reviewed_base")
                             .set("attempts", 0u32)
                             .set("failure", ""),
@@ -2106,11 +2106,9 @@ impl RepoQueue {
         // the same worktree and branch, but the decision is about commits *on a target*, so two rows
         // naming one tree and different targets are two questions.
         let mut decided: HashMap<(String, String, String), Settled> = HashMap::new();
-        // **The branch heads are read only when a row will be asked about them.** The sweep used to
-        // spawn `git for-each-ref` over every `refs/heads` on every pass — the idle daemon's
-        // remaining spin, measured at ~13 spawns/s before `default_target` was cached and this
-        // was the next in line. A pass with no terminal row holding a worktree has nobody to ask,
-        // and the map is `None` until somebody is.
+        // The branch heads are read only when a row will be asked about them: `git for-each-ref`
+        // on every pass is an idle daemon's spin. A pass with no terminal row holding a worktree
+        // has nobody to ask, and the map is `None` until somebody is.
         let asks_about_a_tree = merges
             .iter()
             .any(|m| !m.state.is_open() && m.worktree.is_some());
@@ -3265,7 +3263,7 @@ impl RepoQueue {
                 self.alarm(h, "gate_killed", super::notices::gate_killed(h, &self.key))?;
             }
             HealthState::TimedOut => {
-                // : nothing lands until it is gated again, so it is said.
+                // Nothing lands until it is gated again, so it is said.
                 self.alarm(
                     h,
                     "target_timed_out",
@@ -3273,8 +3271,8 @@ impl RepoQueue {
                 )?;
             }
             HealthState::Blocked if !h.evidence.starts_with(super::WAITING_FOR_GATE) => {
-                // : the gate could not be read, the landing tree could not be made ready, a
-                // step could not be spawned - the tip is unjudged and nothing lands.
+                // The gate could not be read, the landing tree could not be made ready, a step
+                // could not be spawned - the tip is unjudged and nothing lands.
                 self.alarm(
                     h,
                     "target_unjudged",
@@ -3398,7 +3396,7 @@ impl RepoQueue {
                     .clear("verdict_by")
                     .clear("reviewed_sha")
                     // The red tip is a NEW head: whatever was judged before judged another one, and
-                    // its base goes with its verdict (R537).
+                    // its base goes with its verdict.
                     .clear("reviewed_base")
                     .set("attempts", 0u32)
                     .set("failure", ""),
@@ -3832,8 +3830,8 @@ impl RepoQueue {
             Ok(sha) => sha,
             Err(e) => {
                 let why = e.sentence(&row.branch, &target, &tip);
-                // : said, where the repository's sessions hear it - a parked row nobody is
-                // told about is a branch that never lands.
+                // Said where the repository's sessions hear it: a parked row nobody is told about
+                // is a branch that never lands.
                 self.raise("merge_conflict", super::notices::merge_conflict(row, &why));
                 self.gating_to(
                     row,
@@ -4483,7 +4481,7 @@ impl RepoQueue {
             }
         }
         if matches!(pushed, git::Pushed::Failed(_)) {
-            // : a failed push is said whether or not the project has an install step.
+            // A failed push is said whether or not the project has an install step.
             self.raise(
                 "queue_push_failed",
                 format!(
@@ -5252,9 +5250,9 @@ impl QueueService {
             if workers.contains_key(&key) {
                 continue;
             }
-            // A repository whose target declares no `Merge gate` is not a queue target
-            // : no lease, no health row, so no head counts it unjudged. It is asked every
-            // pass, and what is said about them is ONE line at the end of it ([`Self::say_not_a_targets`]).
+            // A repository whose target declares no `Merge gate` is not a queue target: no
+            // lease, no health row, so no head counts it unjudged. It is asked every pass, and
+            // what is said about them is ONE line at the end ([`Self::say_not_a_targets`]).
             if let Some(target) = self.refusal(&repo) {
                 not_targets.push((key, target));
                 continue;

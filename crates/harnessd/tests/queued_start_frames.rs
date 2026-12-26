@@ -1,25 +1,19 @@
-//! R722: the three frames a `leticode_start` queues for a session its worker has not
+//! The three frames a `leticode_start` queues for a session its worker has not
 //! opened yet - the model, the point, the brief - land in that order BEFORE the first
 //! request, and a first round that comes back refused sends the SAME prompt to the
 //! fallback.
 //!
-//! The report (lab1x3, 2026-12-22): a seat started a session with `leticode_start`, the answer
-//! said `queued: ["model", "mode", "brief"]`, the provider was out of quota, and the turn that
-//! then ran was the daemon's default model, at the default point, with no brief in it.
-//!
 //! * **A** - the three frames arrive on a session that is not open. A prompt opens one; a queued
 //!   model line and a queued point frame must open it the same way, or the FIFO order the answer
-//!   promised is a lie and the frame that was refused is simply gone.
+//!   promised breaks and a refused frame is lost.
 //! * **B** - the first round of the brief's turn is refused by a rate limit and the session moves
 //!   to the fallback. The continuation must carry the brief: a fallback is the same work on
 //!   another door, not a new session.
 //!
-//! One `#[test]`, two scenarios in sequence, for the reason every file of this shape has it:
-//! `XDG_CONFIG_HOME` is process-global and libtest runs the `#[test]`s in one binary in parallel,
-//! so two tests would fight over the config home. See `provider_trouble.rs`, `billing_refusal.rs`.
+//! One `#[test]`, two scenarios in sequence: `XDG_CONFIG_HOME` is process-global and libtest runs
+//! a binary's tests in parallel.
 //!
-//! Nothing here needs a real GGUF: `cfg.vocab_gguf = None` is the byte vocabulary, so the
-//! conversation is built the same way on a box with no model shards as on one with them.
+//! `cfg.vocab_gguf = None` is the byte vocabulary, so no real GGUF is needed.
 
 use std::collections::VecDeque;
 use std::io::Write;

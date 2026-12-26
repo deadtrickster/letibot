@@ -1,4 +1,4 @@
-//! R559: the file's `subagent_model` answers at the SPAWN, not once at the daemon's start.
+//! The file's `subagent_model` answers at the SPAWN, not once at the daemon's start.
 //!
 //! Measured on arangodb1: the operator moved `subagent_model` from `deepseek` to
 //! `darwin/darwin-180b` in `~/.config/letibot/leticode.toml`, and two running daemons kept
@@ -145,7 +145,7 @@ fn a_child_lands_on_the_subagent_model_the_file_says_now() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// R649: the daemon's own re-read of the user file - what a spawn, settings row and `/models`
+/// The daemon's own re-read of the user file - what a spawn, settings row and `/models`
 /// ask - keeps the last good provider override and seat default when the file gains an unknown
 /// nested key, and warns once for that distinct error rather than losing the whole level.
 #[test]

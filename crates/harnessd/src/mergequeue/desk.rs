@@ -102,28 +102,13 @@ pub struct SessionQueue {
     pub registry: Arc<Registry>,
     /// The one connection to `store_path`: opened by the first verb, held for the desk's life.
     ///
-    /// Behind a `Mutex` and not a bare `Store`, for the reason [`crate::supervise::Supervisor`]
-    /// states for its own: a `rusqlite::Connection` is `Send` and not `Sync`, so a bare `Store`
-    /// in an `Arc<SessionQueue>` is not `Send`, and a desk that cannot move onto the thread the
-    /// daemon seated it on is a desk that cannot be seated. The lock is uncontended: one desk,
-    /// one thread, and no verb calls `store()` twice (see [`SessionQueue::store`]).
+    /// Behind a `Mutex` because a `rusqlite::Connection` is `Send` and not `Sync`, and the desk
+    /// must move onto the thread the daemon seats it on. The lock is uncontended: one desk, one
+    /// thread, and no verb calls `store()` twice (see [`SessionQueue::store`]).
     ///
-    /// Held rather than reopened - and the reason is CPU, not write volume, which is not what
-    /// this field claimed when it shipped. A per-verb `Store::open` is not a second connection
-    /// while any handle to the file is live - [`Store::open`] is documented as "the process's one
-    /// connection to this store file", released only when the last connection closes, and the
-    /// supervisor's handle for a split set comes from the same door (`Store::open_file`, through
-    /// `open_sharing`). A daemon always holds one to this store: the CLI starts the
-    /// supervisor at boot and [`crate::supervise::spawn`] opens the store there and keeps that
-    /// handle for the life of its loop. So a verb's drop was never the last handle, and the
-    /// checkpoint-on-close this was written to avoid never happened on this path. The `4.9x`
-    /// figure first quoted here is real (0.94 MiB against 0.19 MiB over 20 identical 4 KB commits
-    /// at `journal_mode=WAL synchronous=FULL`), but its two arms differ in one thing only: whether
-    /// the closing handle is the LAST one on the file. That is the shape of a one-shot CLI
-    /// process, not of a daemon. What holding buys here is the `openat`, the pragmas and a
-    /// statement cache rebuilt per verb. TODO R440 carries the correction and the writer it leaves
-    /// unnamed. `a_verb_keeps_its_store_open` still pins what it says it pins: `-wal` and `-shm`
-    /// exist exactly while some connection to the file is open.
+    /// Held to save the `openat`, the pragmas and the statement cache per verb. The daemon's
+    /// supervisor already holds a handle to this file, so a verb's drop is never the last one and
+    /// no checkpoint-on-close happens here. TODO R440: name the writer the WAL cost belongs to.
     held: std::sync::Mutex<Option<Store>>,
 }
 
@@ -1539,21 +1524,12 @@ mod tests {
 
     /// The desk keeps its connection: the connection belongs to the desk, not to the verb.
     ///
-    /// `store()` used to `Store::open` inside every verb and drop the handle when the verb
-    /// returned, so every verb closed the LAST connection to the queue file - and it is exactly
-    /// that close SQLite checkpoints the journal into the main database and unlinks `-wal` and
-    /// `-shm` on. One verb's pages therefore landed twice (once in the journal, once in the
-    /// main file), and the next verb paid the open, the pragmas and a journal recovery before
-    /// doing any work. Measured on this box over 20 identical 4 KB commits at
-    /// `journal_mode=WAL synchronous=FULL`: **0.94 MiB written through open/work/close against
-    /// 0.19 MiB through one held connection - 4.9x**.
+    /// Closing the last connection makes SQLite checkpoint the journal and unlink `-wal`/`-shm`,
+    /// so a connection per verb writes every page twice and pays an open and recovery each time.
     ///
-    /// The observable is chosen so the test cannot be moved by anything else in the binary: it
-    /// is not `Store::live()` (process-wide, and another test's store would shift it) and not a
-    /// strace. It is `-shm`, which exists exactly while some connection to the file is open -
-    /// measured: after a read with the connection open both `-wal` and `-shm` are there, after
-    /// closing it both are gone, and this file's `TempDir` is nobody else's. A verb that left
-    /// no journal behind had also closed its handle.
+    /// The observable is `-shm`, which exists exactly while some connection to the file is open,
+    /// and this `TempDir` is nobody else's - unlike `Store::live()`, which is process-wide. A verb
+    /// that left no journal behind had also closed its handle.
     #[test]
     fn a_verb_keeps_its_store_open() {
         let dir = TempDir::new("desk-held-store");
@@ -2560,7 +2536,7 @@ mod tests {
         assert!(!all.contains("unserved"), "{all}");
     }
 
-    /// R566: a gate_live row whose owner process is dead is not a gate running - status and the
+    /// A gate_live row whose owner process is dead is not a gate running - status and the
     /// one-line listing both say where it died instead.
     #[test]
     fn a_gate_row_whose_owner_pid_is_dead_reads_as_died_not_running() {

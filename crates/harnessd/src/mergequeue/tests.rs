@@ -250,7 +250,7 @@ fn a_live_rows_own_moves_are_in_the_snapshot_whatever_else_the_queue_has_done() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// R566: a gating row whose published gate_live row belongs to a dead daemon carries `died` (not a
+/// A gating row whose published gate_live row belongs to a dead daemon carries `died` (not a
 /// running step) in the snapshot the head pane draws.
 #[test]
 fn a_gate_row_whose_daemon_is_dead_is_marked_died_in_the_snapshot() {

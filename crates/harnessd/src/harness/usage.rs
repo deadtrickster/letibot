@@ -9,10 +9,9 @@ impl Harness {
     /// `e` as it was, so the window in its prose is still the reading. `true` when the instant
     /// came from the plan, which is what lets a park say the provider said it.
     ///
-    /// A header on a WINDOW limit is a wait of seconds, not the instant the window lifts, and it
-    /// used to shut the plan out entirely: a kimi `429` carrying `Retry-After: 60` parked a minute,
-    /// woke, was refused and parked a minute again, while the same door's usage endpoint said the
-    /// window reset hours out. Only a body naming its own clock outranks the plan's report.
+    /// A header on a WINDOW limit is a wait of seconds, not the instant the window lifts, so it
+    /// must not shut the plan out or the park wakes into a refusal every minute. Only a body
+    /// naming its own clock outranks the plan's report.
     pub(super) fn with_the_plans_reset(
         &self,
         e: letibot_turn::HttpError,

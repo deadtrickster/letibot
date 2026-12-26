@@ -1,6 +1,6 @@
-//! R711: a door that states `max_concurrent` is not entered when the server behind it says every
+//! A door that states `max_concurrent` is not entered when the server behind it says every
 //! seat is working. The count is read at the SERVER, so the sessions other hosts are running there
-//! hold a seat in it too. R715: the count is its `/metrics` gauges and the capacity is the key
+//! hold a seat in it too. the count is its `/metrics` gauges and the capacity is the key
 //! capped by `/props` `parallel_max`, because a server run `--parallel 1 --parallel-max 2` lists
 //! one seat until it opens the second for a request that needs one. The slot list is the fallback,
 //! and there its own count still caps the key, so a `3` on a box that says it has one slot is one
@@ -260,9 +260,9 @@ fn gauges(processing: u64, deferred: u64) -> String {
     )
 }
 
-/// R715, the case R711 got wrong: `--parallel 1 --parallel-max 2` told `max_concurrent = 2`. The
-/// slot list carries the one seat that exists and says it is working, and the gauges say one
-/// request is working. The second seat opens when the next request arrives, so the door has room.
+/// `--parallel 1 --parallel-max 2` means `max_concurrent = 2`. The slot list carries the one
+/// seat that exists and says it is working, and the gauges say one request is working. The
+/// second seat opens when the next request arrives, so the door has room.
 #[test]
 fn a_door_that_opens_seats_on_demand_is_not_full_at_one_listed_slot() {
     let (url, _) = slots_server_with_metrics(200, &slot_list(1, 1), Some(&gauges(1, 0)));
@@ -311,7 +311,7 @@ fn the_gauges_carry_the_numbers_a_full_door_is_refused_with() {
 
 /// Rebuilding the door the session already sits on is not a move onto it: the same name goes
 /// through even once its server is full, because refusing it would strand the session on a door it
-/// is already in — R705's rule for the same shape.
+/// is already in — the rule for the same shape.
 #[test]
 fn a_rebuild_of_the_door_already_on_is_not_a_move() {
     let (url, answer) = slots_server(200, &slot_list(3, 0));

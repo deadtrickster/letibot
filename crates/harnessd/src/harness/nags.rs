@@ -256,8 +256,8 @@ impl Harness {
                 TodoNeed::Job { handle } => {
                     // Only a word that says the job ENDED frees the wait. A row still reading
                     // `running` has no ending to report, and a handle with no row at all is an
-                    // ABSENCE: freeing on it would end a wait nothing can speak for (977157427,
-                    // pinned by `lost_job_waits::a_handle_the_store_never_heard_of_keeps_its_wait`).
+                    // absence: freeing on it would end a wait nothing can speak for (pinned by
+                    // `lost_job_waits::a_handle_the_store_never_heard_of_keeps_its_wait`).
                     let state = match self.job_fate(handle) {
                         JobFate::Running => return None,
                         _ if graced(handle) => return None,
@@ -272,7 +272,7 @@ impl Harness {
                     // closure - "the condition is not met" - and a session with no store, a store
                     // read that failed, a row whose `updated_ms` is NULL, or a job that ended in the
                     // live table before its row was written left the row waiting for ever over a job
-                    // that had ended (R538; review part1 F2). An inner closure gives the `?`s their
+                    // that had ended. An inner closure gives the `?`s their
                     // own scope and `at` its `None`.
                     let at = (|| {
                         let store = self.store.as_ref()?;
@@ -436,7 +436,7 @@ impl Harness {
         self.nag_next
     }
 
-    /// Take the fact that the last plan-check was SAID FOR THE RECORD (R742): it named no act, so
+    /// Take the fact that the last plan-check was SAID FOR THE RECORD: it named no act, so
     /// `nag_turn` published the line and opened no turn. Whoever holds the clock records that
     /// delivery as said here, because the shared tail - which would have done it - never ran.
     /// Taken rather than read, so one check cannot be said for two.
@@ -578,18 +578,13 @@ impl Harness {
         // A plan-check is a turn the model takes anyway, so it carries the held batch, which is
         // what reaches a session that has a plan and nobody typing.
         let riding = self.batch_riding_in();
-        // R742: two checks say something and name NOTHING for the model to do - the plan is PARKED
-        // on a person's answer, or every row waits on a wait that reports its own ending and this is
-        // its re-ask. Either one is a whole prompt spent to read "keep waiting": on a 900k-token
-        // session whose provider cache had lapsed, a 900k-token prefill for a sentence that moves no
-        // row (the `arangodb` session of 2026-12-24: 24 such turns in two days, 21.7M of its 52M
-        // input tokens uncached). The line is said for the record instead - a warning, which is
-        // never a row of the conversation - and this door's owner records it as said, so the parked
-        // plan is not asked again and the re-ask moves to its next window. What ends the wait wakes
-        // the session by itself. Two things still spend the turn: a batch waiting to ride in (the
-        // model gets real content, not only "keep waiting"), and a stale-prompt sentence the check
-        // owes - that sentence is a fact the model has not heard. The test is on the WORDS, after
-        // the layer has had them, so a layer that turns either line into an act gets its turn.
+        // Two checks name nothing for the model to do - the plan is parked on a person's answer,
+        // or this is the re-ask of a wait that reports its own ending. Either would spend a whole
+        // prefill to read "keep waiting", so the line is logged as a warning instead and marked
+        // said; what ends the wait wakes the session by itself. Two things still spend the turn:
+        // a batch waiting to ride in, and a stale-prompt sentence the model has not heard. The
+        // test is on the words after the layer has had them, so a layer that turns either line
+        // into an act gets its turn.
         if riding.is_none() && self.stale_untold().is_none() && check_names_no_act(&text) {
             self.nag_for_the_record = true;
             self.meter_nag_quiet();

@@ -137,7 +137,7 @@ fn the_subagents_verb_moves_this_sessions_cap_and_the_row_keeps_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// R533 (from 3eda316eb): `/subagents` moves the whole TREE's number, so the row it keeps has to be
+/// `/subagents` moves the whole TREE's number, so the row it keeps has to be
 /// the tree's. Run from a CHILD it wrote the child's row and moved the tree's cap - so the root's row
 /// said the old number, a restart read `open_tree(fresh, root_row)` and brought that back, and the
 /// child's row then overrode it on the child's own reopen. One row, at the root, and the child's

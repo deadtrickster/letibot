@@ -676,7 +676,7 @@ fn an_empty_xdg_config_home_is_where_the_daemon_reads_the_user_scope() {
     .expect("a manifest");
     // The environment is STATED to the reader, not written to the process: this binary runs its
     // tests in parallel, and a `HOME` one test wrote is the whole process's - which is how a
-    // session opened by another test came to read a different `providers.toml` (#8055).
+    // session opened by another test came to read a different `providers.toml`.
     let env = letibot_plugins::paths::Env {
         xdg_config_home: Some(std::ffi::OsString::new()),
         xdg_data_home: Some(std::ffi::OsString::new()),

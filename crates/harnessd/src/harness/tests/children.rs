@@ -983,11 +983,9 @@ fn a_parked_child(runner: &HarnessTaskRunner, handle: &str) -> Arc<TaskSlot> {
     slot
 }
 
-/// R533 (from R497): a message takes a running place BEFORE the child is reopened and before
-/// anything is queued, and every failure after that used to leave the permit on the slot for the
-/// daemon's life - a place held by a turn that never started. `max_running` such failures and the
-/// tree had no free place and nothing running, and every later spawn waited in `admit_or_wait` for
-/// ever. The place is a guard's now, and a delivery that fails gives it back.
+/// A message takes a running place BEFORE the child is reopened and before anything is queued.
+/// The place is a guard's, so a delivery that fails gives it back; a leaked permit would leave
+/// the tree with no free place and every later spawn waiting in `admit_or_wait` forever.
 #[test]
 fn a_message_that_cannot_reopen_its_child_gives_the_place_back() {
     use letibot_tools::builtins::task::TaskRunner as _;
@@ -1178,7 +1176,7 @@ fn a_minted_slot_for_a_message_that_never_arrived_is_taken_out_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// R533 (from b273c8beb): the `stopping` row is answered by the child's thread as it leaves, and the
+/// the `stopping` row is answered by the child's thread as it leaves, and the
 /// one interleaving that was left open is the narrow one - the thread said its terminal word (which
 /// clears the bit the row was spoken for with), the exit door asked and found nothing, and `mark_exited`
 /// has not happened yet. A `stopping` published in THAT window was a word nothing answered, and `job_kill`
@@ -1233,7 +1231,7 @@ fn a_stopping_row_said_after_the_exit_door_is_answered_by_its_own_door() {
 /// had no row for it (or `queued` for ever) while `task_result` already said why. The thread's exit
 /// publishes the ending the slot settles with - once, and carrying the refusal's own words.
 ///
-/// The inducement is a perimeter table nobody declared, and not a model word: since R511 a name no
+/// The inducement is a perimeter table nobody declared, and not a model word: a name no
 /// door answers is refused by `start`, BEFORE the thread exists, so it would say nothing about a
 /// thread's exit. The perimeter is composed on the thread, which is what this pins.
 #[test]
@@ -1267,7 +1265,7 @@ fn a_child_refused_in_setup_publishes_its_failure_on_the_parents_hub() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// R511, the mirror half of this file's oldest model fixture: a model word no door answers is
+/// The mirror half of this file's oldest model fixture: a model word no door answers is
 /// refused by `start` ITSELF, before a handle is minted, and the sentence names the doors there are.
 #[test]
 fn a_model_word_no_door_answers_is_refused_before_a_child_exists() {
@@ -1299,7 +1297,7 @@ fn a_model_word_no_door_answers_is_refused_before_a_child_exists() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// R484, the mirror half of the mix-up: a MACHINE typed where a provider belongs. `model:
+/// The mirror half of the mix-up: a MACHINE typed where a provider belongs. `model:
 /// lab2x1/gpt` is refused as no such provider, which is true and no use — the word is in
 /// hosts.toml, and what the caller needs is the argument it belongs in.
 #[test]
@@ -1688,10 +1686,9 @@ fn a_handle_with_no_slot_is_answered_and_not_hung_on() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A person's `job_kill` and then the daemon's own sweep over the parent's children. The last
-/// writer used to win, which left the row `daemon:close` - a word that is NOT final - so a child
-/// somebody stopped came back on a resume. A cause already final is not replaced; a daemon's word
-/// still gives way to an act, which is the other half of the same rule.
+/// A person's `job_kill` and then the daemon's own sweep over the parent's children. A cause
+/// already final is not replaced, or `daemon:close` (not final) would bring a stopped child back
+/// on a resume; a daemon's word still gives way to an act, the other half of the same rule.
 #[test]
 fn a_persons_stop_is_not_downgraded_by_the_daemons_sweep_after_it() {
     use letibot_tools::builtins::task::StopBy;
@@ -1810,7 +1807,7 @@ fn the_two_ungated_doors_leave_different_rows_on_one_child() {
         "and the child's row is untouched"
     );
 
-    // And the head door CARRYING that same word - what a program's head's line gives it (R535): the
+    // And the head door CARRYING that same word - what a program's head's line gives it: the
     // actor is the door's fact, so nothing of this child's is filed as a person's either.
     h.run_operator_call_by(
         "kill-unsaid-head",
@@ -1894,8 +1891,8 @@ fn a_child_stopped_after_its_answer_gets_its_ending_at_the_threads_exit() {
     let (runner, hub, dir) = a_parent_with_a_hub("child-stopped-after-answering");
     let handle = "s-parent-sub-wind-down";
     let slot = Arc::new(TaskSlot::new("s-parent").with_slug("wind-down"));
-    // It answered, and its turn said so. The claim is what shuts every other ending door: the
-    // thread's exit used to be silent, and `stopping` was the last word the daemon ever said.
+    // It answered, and its turn said so. The claim is what shuts every other ending door, so the
+    // thread's exit is never silent.
     slot.claim_ending();
     slot.settle(TaskStatus::Done {
         answer: "the branch is here".into(),
@@ -2472,10 +2469,8 @@ fn a_child_answers_a_prompt_and_leaves_the_machinery_its_parent_owns() {
     }
 }
 
-/// A child owns its OWN approval point, so the ask a seat's `leticode_mode` makes is answered on
-/// the child's thread. It was not: the ask was left as its parent's machinery, no `ModeSettled`
-/// ever came, and the seat answered "nobody answered within 120 seconds" — the R402 report read
-/// that as a confirmation raised for a narrowing, which is the one move that asks nobody.
+/// A child owns its own approval point, so the ask a seat's `leticode_mode` makes is answered on
+/// the child's thread, not left as its parent's machinery.
 /// A point a client claims CONSENT for stays its parent's: a child may not widen itself, and a
 /// consent claimed in another session's name is not this one's.
 #[test]
@@ -2493,7 +2488,7 @@ fn a_child_answers_the_ask_for_its_own_approval_point() {
         ChildCommand::ModeAsk,
         "the ask a seat makes for THIS child is answered on its own thread"
     );
-    // And its take-back (R405): a seat that stopped waiting for that card closes the question
+    // And its take-back: a seat that stopped waiting for that card closes the question
     // on the same thread that opened it.
     assert_eq!(
         child_command(&K::ModeWithdraw { ask: "h3-1".into() }, &person),
@@ -2583,7 +2578,7 @@ fn a_program_cannot_answer_a_childs_mode_consent_for_itself() {
 /// A program's HEAD is not a person. `Voice::is_operator` was true for every head kind that is not
 /// an agent identity, so a `remote` or `editor` head - a seat's own program, the browser bridge that
 /// decides nothing - could answer a parked child's `allow-all` card and widen it with no person
-/// involved. Only a person's own head consents (R486's rule, `waiting::a_persons_head`).
+/// involved. Only a person's own head consents (the rule, `waiting::a_persons_head`).
 #[test]
 fn a_programs_head_cannot_answer_a_childs_mode_consent() {
     use crate::harness::Voice;
@@ -3071,24 +3066,17 @@ fn a_later_answer_the_record_keeps_is_not_kept_twice() {
         "the tree holds {} byte(s) of the later answers it has handed over",
         held(&slots)
     );
-    // And the ROW is what a tree keeps per child once the body is gone: a few hundred bytes, so a
-    // field that makes a slot thousands is the retention coming back. This is a census and not a
-    // budget - each number measured with `size_of` on the field's own type - because a cap nobody
-    // re-derives trips every few months on some unrelated field and gets raised by guesswork:
+    // The ROW is what a tree keeps per child once the body is gone: a few hundred bytes, so a
+    // field that makes a slot thousands is the retention coming back. A census, not a budget -
+    // each number is `size_of` on the field's own type - so the cap is re-derived, not guessed:
     //
     //   record 328 · state 112 · deliverable 64 · again 40 · waiting 40 · spawn_note 40
     //   permit 32 · processes 32 · owner 24 · slug 24 · objective 24 · settled 16
     //   stop_cause 24 (macOS) · flags 1
     //
-    // The one worth watching is `record`: 328 of the 816 is one child's stored row held inline, so
-    // boxing it is how this cap comes DOWN. `stopped_by` arrived here as 24 bytes of that row (an
-    // `Option<String>`) and took the cap from 768 to 800: who stopped a child is one column of the
-    // row every slot already carries. It came back as a WORD rather than a byte, because an
-    // ancestor's cause carries the handle of the session that acted and the settlement rewrites the
-    // row from the slot. That is a lock plus a box: 24 bytes on this Mac, where `Mutex` is an
-    // `os_unfair_lock` (8) and the boxed word is 16. Measured here at 816. On the gate's Linux box
-    // the same field is `pthread_mutex_t` (40) plus the box, which is 56, so the slot is near 848
-    // THERE and this is the number that can trip - the cap is that shape with room, not this one's.
+    // `record` is the one to watch: boxing it is how the cap comes down. `stop_cause` is a lock
+    // plus a box - 24 bytes on macOS (`os_unfair_lock`), 56 on Linux (`pthread_mutex_t`) - so
+    // the Linux slot is the larger one and the cap is sized for it.
     assert!(
         std::mem::size_of::<TaskSlot>() <= 856,
         "one slot is {} bytes before its strings",
@@ -3391,16 +3379,12 @@ fn a_waiting_childs_woken_turn_says_done_once() {
     );
 }
 
-/// The leak mac1 #4522 reported, as the shape it was: a child woken by job A's end ends its turn
-/// with words while job B is still open, and its answer reaches the parent.
+/// A child woken by job A's end ends its turn with words while job B is still open; its answer
+/// must not reach the parent.
 ///
-/// The woken turn's own news is `Done` - it spoke - so the hold cannot rest on the turn's silence.
-/// It rests on `open`, read AFTER the turn: with `jB` still there the ending is the WAIT again, the
-/// slot keeps the child's newest words, and `has_settled()` stays false, which is the whole of what
-/// the parent's `task_result` can read. Measured on this tree it HOLDS (the first arm of
-/// [`turn_end_news`] returns [`waiting_on_jobs`] before `news` is looked at), so this is a guard
-/// against the leak coming back rather than a fix; the Dec 9 daemon that leaked is not what the
-/// tree does today.
+/// The woken turn's own news is `Done`, so the hold rests on `open`, read after the turn: with
+/// `jB` still there the ending is the wait again, the slot keeps the child's newest words, and
+/// `has_settled()` stays false, which is all the parent's `task_result` can read.
 #[test]
 fn a_turn_woken_by_one_job_does_not_settle_while_another_runs() {
     use letibot_tools::builtins::task::TaskStatus;
@@ -3981,12 +3965,9 @@ fn a_childs_models_line_moves_that_child_and_no_other_session() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `turn-end` is a word the daemon sends and the daemon must parse. A session's choice for its
-/// subagents is forwarded to each child as `/models NAME <moment>`, and
-/// `SwitchWhen::word()` spells the third moment `turn-end` - which `ModelsWhen::of_word` did not
-/// know, so the line arrived as a PLAIN switch and *after each child's current turn* was silently
-/// degraded to *at its next round*. The moment an operator answers a card for, and the one a card
-/// nobody answers defaults to, were both this word.
+/// `turn-end` is a word the daemon sends and the daemon must parse: a session's choice for its
+/// subagents reaches each child as `/models NAME <moment>`, spelled by `SwitchWhen::word()`. A
+/// word `ModelsWhen::of_word` did not know would arrive as a plain switch and land a round early.
 ///
 /// Driven through the door a child's turn actually uses: the line is queued at it, and a round
 /// boundary reads it.
@@ -4039,14 +4020,10 @@ fn a_forwarded_turn_end_line_waits_for_the_childs_turn_to_end() {
 }
 
 /// A box whose `providers.toml` is the test's own, and the guard that keeps the pointer held for
-/// the whole test. The `/models` act resolves through the SESSION's file when it names one and
-/// through the box's file otherwise, so for a session with no `providers_file` the pointer is the
-/// hermetic way in - and it is held under `EnvGuard` because a parallel test that moves
-/// `$XDG_CONFIG_HOME` or `$HOME` takes this file away mid-run. Here `deepseek` has a key and
-/// `glm-coding` has none, which is the whole difference between the switch that lands and the one
-/// that comes back with `/models glm-coding --key PASTE`; on a machine with no keys at all, these
-/// tests say the same thing, which the standing harnessd reds on this box's own file are what
-/// this avoids.
+/// the whole test. The `/models` act resolves through the box's file when the session names
+/// none, so the pointer is the hermetic way in, held under `EnvGuard` against parallel tests
+/// moving `$XDG_CONFIG_HOME` or `$HOME`. `deepseek` has a key and `glm-coding` has none: the
+/// switch that lands and the one that comes back with `/models glm-coding --key PASTE`.
 fn a_box_with_its_own_providers(tag: &str) -> (letibot_testenv::EnvGuard, PathBuf) {
     let mut env = letibot_testenv::EnvGuard::lock();
     let dir =
@@ -4146,7 +4123,7 @@ fn a_parent_and_the_child_it_started(tag: &str) -> ParentAndChild {
     }
 }
 
-/// R482, the parent's door. `task_model` moves the child a session started: the parent never
+/// The parent's door. `task_model` moves the child a session started: the parent never
 /// touches the engine under a child it does not own a thread of - it queues the same line a head
 /// types at that child - and the child answers it as itself, so the model the child's NEXT turn
 /// answers on is the one the parent named. The defect this pins is the shape of the door: a tool
@@ -4191,8 +4168,8 @@ fn a_parents_task_model_moves_the_child_it_started_and_its_next_turn_answers_on_
     let letibot_sessionlog::CommandKind::Slash { line } = &cmd.kind else {
         unreachable!("`child_command` answers `/models` and nothing else");
     };
-    // The default moment is spelled, not left off: a bare line is the one a stalled round cuts for
-    // (R421), and this child was told the turn's end. `apply_a_models_line` below is a door with no
+    // The default moment is spelled, not left off: a bare line is the one a stalled round cuts
+    // for, and this child was told the turn's end. `apply_a_models_line` below is a door with no
     // call in flight, where every moment but the fold's means now, so the switch still lands.
     assert_eq!(line, "models deepseek/deepseek-flash turn-end", "{line}");
     let reply = world.child.apply_a_models_line(line);
@@ -4289,11 +4266,8 @@ fn a_parents_model_line_waits_for_the_childs_turn_to_end() {
         )
         .expect("the child is live and the word is one `/models` takes");
     // The running turn's own door reads the line - the only one that could move it mid-turn. The
-    // spelled word takes the when-word arm of it, which RECORDS the switch and answers `true`: that
-    // word's meaning here is "a moment was read, check the new window's wall before the next
-    // attempt" (R500, `apply_queued_model`'s `made`), and the door the line used before the word
-    // rode it answers `false` for the same recorded pend. So the word is not asserted here - the
-    // model is.
+    // spelled word records the switch and answers `true`, while the bare-line door answers
+    // `false` for the same pend, so the model is asserted here, not the word.
     assert!(
         world.child.apply_queued_model(),
         "a spelled `turn-end` was not read as the when-word it is"
@@ -4589,7 +4563,7 @@ fn the_parents_moment_words_are_the_childs_moment_words() {
         // not as a moment at all. So the ask is not the bare word but the LINE the parent's door
         // writes, read back: a moment that does not survive `Slash::parse` is a moment the child
         // never gets, whatever the tool was handed. That is how a `turn-end` arrived as an unnamed
-        // line, and an unnamed line is what a stalled round cuts for (R421).
+        // line, and an unnamed line is what a stalled round cuts for.
         assert_eq!(
             crate::slash::ModelsWhen::of_word(parent.word()).and_then(SwitchWhen::of_line),
             Some(child),
@@ -4884,8 +4858,7 @@ fn a_running_child_hands_its_table_up_and_no_other_childs_is_read() {
 }
 
 /// A child's rows in the parent's job table take the state its RECORD ended with: a child that
-/// finished before a restart is not running anything, whatever its job table still says, and a row
-/// reading `running` under a `done` child is the defect a restart used to leave on the pane.
+/// finished before a restart is not running anything, whatever its job table still says.
 #[test]
 fn a_finished_childs_jobs_read_its_recorded_end_not_running() {
     use crate::testing::{ChildTable, a_running_job};
@@ -4984,9 +4957,8 @@ fn a_childs_config(parent: &Config, file: &std::path::Path, m: SubagentModel) ->
 /// self-hosted 40 per mille, `build_provider` turns the door's `with_self_hosted(true)` on (which
 /// is what puts `X-Llama-Priority` on its requests), and no key is asked for.
 ///
-/// THE DEFECT: `provider_model` resolved the name it was handed against the PROCESS-GLOBAL
-/// providers file instead of the session's, so a door the session names was a door this build did
-/// not know and the spawn refused - a child could not be given a model its parent was running on.
+/// The name resolves against the session's providers file, not the process-global one, so a
+/// child can be given the model its parent runs on.
 #[test]
 fn a_child_given_a_self_hosted_door_by_name_keeps_its_hosting() {
     let (dir, file) = a_self_hosted_door("named");
@@ -5147,13 +5119,10 @@ fn a_task_model_switch_to_a_self_hosted_door_keeps_its_hosting() {
 
 /// A child's door lives nowhere but its row, and the row said only `model_id`.
 ///
-/// mac1 #4508's shape, exactly: the daemon is started `--model qwen-3.8-flash-next` with NO `--url`
-/// (so `provider: None`, the daemon's own server), `providers.toml`'s `[default]` never applies
-/// because the flag level won, and the session's `subagent_model` names a `hosting = "self"` door.
-/// Every darwin child's row reads `model_id darwin-lab2x1/darwin-180b` with `provider_choice NULL`.
-/// Then a session the daemon's worker reopens for that child (`Sessions::open`) had nothing to
-/// restore, kept the daemon's `provider: None`, and its folds paid the in-process 150 per mille -
-/// while the child's turns were meant for the door.
+/// The daemon runs `--model qwen-3.8-flash-next` with no `--url` (`provider: None`), so
+/// `providers.toml`'s `[default]` never applies, and `subagent_model` names a `hosting = "self"`
+/// door. A child reopened by the worker (`Sessions::open`) must come back on that door, not the
+/// daemon's own server.
 ///
 /// Both halves are asserted: the child's open writes the door down, and a row that has only
 /// `model_id` comes back on it.
@@ -5203,7 +5172,7 @@ fn a_child_on_a_self_hosted_subagent_choice_keeps_its_door_across_a_reopen() {
         "THE DEFECT: a child's own door was never written, so only `model_id` named it"
     );
     drop(child);
-    // A row as mac1 #4508 found it: `model_id` names the door, `provider_choice` is NULL.
+    // A row as found it: `model_id` names the door, `provider_choice` is NULL.
     store
         .set_provider_choice(child_id, None)
         .expect("the row goes back to NULL");
@@ -5238,8 +5207,8 @@ fn a_child_on_a_self_hosted_subagent_choice_keeps_its_door_across_a_reopen() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// R519. A `task` that names a child still RUNNING is the same child, not a label to reuse: before
-/// this it silently became `<slug>-2`, a second agent on one job, and no answer said so.
+/// A `task` that names a child still RUNNING is the same child, not a label to reuse: never a
+/// silent `<slug>-2`, a second agent on one job.
 #[test]
 fn a_name_a_running_child_answers_to_is_refused_before_anything_spawns() {
     use letibot_tools::builtins::task::{TaskRunner as _, TaskSpec};
@@ -5361,9 +5330,9 @@ fn a_parked_childs_stop_says_the_ending_its_park_never_would() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// R519. A child stopped while it was opening says `stopping` to every reader, and it is not a
+/// A child stopped while it was opening says `stopping` to every reader, and it is not a
 /// running subagent any more. The opening is aborted rather than waited out: the slot's flag is the
-/// question every placement step asks, which is the whole of what this side has to get right.
+/// question every placement step asks.
 #[test]
 fn a_child_stopped_while_opening_says_stopping_and_never_runs_a_turn() {
     use letibot_tools::builtins::task::{Stop, TaskRunner as _, TaskSpec, TaskStatus};

@@ -170,7 +170,7 @@ pub struct ReseatReport {
     pub grew_how: Vec<String>,
     /// What the summary turn cost; see [`CompactReport::summary_cost_micros`].
     pub summary_cost_micros: Option<u64>,
-    /// R442: how many prompts the operator sent while this carry ran and were put ON TOP of the
+    /// How many prompts the operator sent while this carry ran and were put ON TOP of the
     /// conversation it carried, rather than left in the queue lane to open a turn (and a second
     /// prefill) after it. A caller that runs no turn of its own - a `/reseat` - rings for one from
     /// this number: the words are in the transcript and nobody has answered them yet.
@@ -352,7 +352,7 @@ pub fn reseated_for_the_model(summarise: bool, r: &ReseatReport) -> String {
     said
 }
 
-/// R412: what the operator said when a re-seat was held back because the server still held the
+/// What the operator said when a re-seat was held back because the server still held the
 /// conversation's prompt warm. Kept by target fingerprint, so it is said once and their answer is
 /// not lost between the turn that asked and the turn that acts on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -523,7 +523,7 @@ impl Harness {
     /// Called before every wall decision, since the ledger moves between rounds and a stale pair would convert
     /// those rows by a ratio they have nothing to do with. With nothing measured, it is the estimate.
     pub fn measure_resident(&mut self) -> Resident {
-        // R732: what the next request will actually SEND, never the stored ledger's size: a tool
+        // What the next request will actually SEND, never the stored ledger's size: a tool
         // result a provider door carries capped is counted capped.
         let len = self.sent_len();
         let sent = self.sent_sizes();
@@ -583,7 +583,7 @@ impl Harness {
     }
 
     /// The prompt's size as the door that last measured it reported it, for a line that only prints
-    /// it: a switch's cost (R514) and nothing else. `None` when nothing has measured THIS transcript,
+    /// it: a switch's cost and nothing else. `None` when nothing has measured THIS transcript,
     /// which is a session with no round report since it was cut: it has no number, and the ledger is
     /// another unit, so a caller that wants a figure falls back to it knowingly.
     pub(crate) fn measured_prompt(&self) -> Option<u64> {
@@ -845,14 +845,12 @@ impl Harness {
         true
     }
 
-    /// The report a landed fold gets, whoever asked for it: the after-count measured in its own
-    /// right, the screen's `compacted` row with its wire, and the log's one line with what the new
-    /// base reads again cold. `r`, `w`, `h` and `unit` are the counts the door decided on, so the
-    /// screen and the log name the same pair the fold was planned against.
+    /// The report a landed fold gets, whoever asked for it: the after-count, the screen's
+    /// `compacted` row with its wire, and the log's one line. `r`, `w`, `h` and `unit` are the
+    /// counts the door decided on, so screen and log name the pair the fold was planned against.
     ///
-    /// Both automatic doors go through here - the wall's (`compact_at_the_wall`) and the cold wake's
-    /// (`Harness::cold_wake_fold`, R742) - because a fold that is reported two ways is a fold an
-    /// operator cannot compare.
+    /// Both automatic doors (`compact_at_the_wall`, `Harness::cold_wake_fold`) report here, so
+    /// an operator can compare them.
     pub(crate) fn report_the_fold(
         &mut self,
         report: CompactReport,
@@ -1078,7 +1076,7 @@ impl Harness {
     }
 
     pub fn compact(&mut self) -> Result<CompactReport, HarnessError> {
-        // R705: said before the `compacting` line below - a refusal to attempt is not a fold
+        // Said before the `compacting` line below - a refusal to attempt is not a fold
         // that started.
         if let Some(e) = self.no_window_to_fold_in() {
             return Err(e);
@@ -1090,12 +1088,12 @@ impl Harness {
         self.compact_with(crate::wall::Fold::Ordinary)
     }
 
-    /// R705: why a fold cannot be planned here at all, if it cannot. `fold_budget` is
+    /// Why a fold cannot be planned here at all, if it cannot. `fold_budget` is
     /// `u64::MAX` with no planning window, which plans a fold that fits any door - and a METERED
     /// door always has a window, whether the catalogue named it or not: the first ask of the
     /// whole history is more than it can read, and the bill is not where to learn the number.
     /// The daemon's own server keeps the old path: there the server's `n_ctx` refuses with its
-    /// own numbers and the re-plan below (R560) sizes the next ask by them.
+    /// own numbers and the re-plan below sizes the next ask by them.
     pub(crate) fn no_window_to_fold_in(&self) -> Option<HarnessError> {
         if self.cfg.provider.is_some() && self.cfg.planning_window().is_none() {
             return Some(HarnessError::Setup(format!(
@@ -1130,7 +1128,7 @@ impl Harness {
     /// controller names a harder one when a measured count said the last did not make room. Every fold that lands
     /// is reported to the controller HERE, whoever asked, so a `/compact` on a stuck session restarts the ladder.
     pub fn compact_with(&mut self, fold: crate::wall::Fold) -> Result<CompactReport, HarnessError> {
-        // R705: the same refusal on the wall controller's door, which never passes `compact`.
+        // The same refusal on the wall controller's door, which never passes `compact`.
         if let Some(e) = self.no_window_to_fold_in() {
             return Err(e);
         }
@@ -1236,7 +1234,7 @@ impl Harness {
 
     /// A local round's prefill is a read blocked on a server that has said nothing yet, so the
     /// stream's per-frame escape hatch cannot reach it: until the round speaks, its read carries
-    /// the engine's cancel flag, raised when this session's hub holds the operator's stop (R710).
+    /// the engine's cancel flag, raised when this session's hub holds the operator's stop.
     /// Armed only while nothing has been said - once a delta arrives the frame loop has the door,
     /// and cancelling there would cut the read before a steering message could be taken.
     pub(crate) fn watch_the_prefill_for_a_stop(
@@ -1370,7 +1368,7 @@ impl Harness {
     }
 
     /// Re-read the notes and seat the late tier in place: no prefix row moves, so no re-prefill.
-    /// Run when a fork opens the next base, after the request that made it is out (R615).
+    /// Run when a fork opens the next base, after the request that made it is out.
     fn refresh_late_from_disk(&mut self) {
         let late = self.late_with_live_notes();
         if late != self.late_system {
@@ -1433,7 +1431,7 @@ impl Harness {
         &self,
         _vocab: &letibot_tokencore::Vocab,
     ) -> String {
-        // R602/R614: the head carries no standing notes and no standing-notes markers on any path;
+        // The head carries no standing notes and no standing-notes markers on any path;
         // every note is re-read in the late tier by `late_with_live_notes_measured`, so the head
         // this build composes is fixed for the session's whole life.
         self.base_system.clone()
@@ -1454,7 +1452,7 @@ impl Harness {
             Some(self.skills.as_ref()),
             declared.as_deref(),
         );
-        // R614: a session with no seat overlay seats the same late tier `open` did - its seat's
+        // A session with no seat overlay seats the same late tier `open` did - its seat's
         // own working rules, the standing instruction index and the notes listing.
         let seat = self.cfg.seat_facts.clone().unwrap_or_default();
         let Some(overlay) = self.cfg.seat_overlay.clone() else {
@@ -1555,7 +1553,7 @@ impl Harness {
             (Some(window), Some(carried)) => verbatim_fit(carried, window, self.cfg.headroom()),
             _ => VerbatimFit::Fits,
         };
-        // R442: taken HERE - once a carry is really going to happen, and before the prompt is recorded -
+        // Taken HERE - once a carry is really going to happen, and before the prompt is recorded -
         // so that every failure below hands them back. A re-ingest that refused has re-seated nothing, and
         // a prompt folded into a carry that did not land would be in no transcript at all: the operator's
         // words would be gone with the failure. The fit is measured against the conversation as it stands,
@@ -1618,7 +1616,7 @@ impl Harness {
         let grew = grown_schemas(&self.prefix.tools_json, &next.tools_json);
         let grew_how = grown_with_how(&self.prefix.tools_json, &next.tools_json);
         let mut items: Vec<TranscriptItem> = self.session.items.clone();
-        // R442: whatever rode goes LAST - after all of the history the carry moves - so it is the next
+        // Whatever rode goes LAST - after all of the history the carry moves - so it is the next
         // thing the model reads, which is what putting it on top means.
         items.extend(riding.iter().map(|(_, item)| item.clone()));
 
@@ -1693,7 +1691,7 @@ impl Harness {
         Ok(out)
     }
 
-    /// R442: a carry that did not land has none of these rows in any transcript, so the prompts go
+    /// A carry that did not land has none of these rows in any transcript, so the prompts go
     /// back on the lane they came from, in the order they were typed, and the bell rings so the
     /// session speaks them as soon as it is free - which is what "still pending" has to mean.
     ///
@@ -1737,18 +1735,13 @@ impl Harness {
     /// message 0 announces, carry the conversation onto the prompt a base rebuild composes. Returns
     /// the sentence the turn opens with, or `None`. A refusal is said once per target.
     ///
-    /// Only a tool list, an instruction outside the standing section, or a seat can bring a turn
-    /// here: the notes and the skill pins are re-read at a base rebuild alone
-    /// ([`Self::reseat_candidate`]), so a note written mid-session is not a reason to move message 0
-    /// - moving it re-prefills the whole conversation - and is not announced as one either.
+    /// Notes and skill pins are re-read only at a base rebuild ([`Self::reseat_candidate`]): a
+    /// note written mid-session is not worth re-prefilling the whole conversation.
     ///
-    /// `over_restart` says this turn opens with the daemon's restart sentence. That is the one
-    /// moment R412 asks the cache about: the re-seat's cold prefill and the restart's own reprefill
-    /// are the same bytes, so a prompt the server still holds is not re-ingested on the daemon's
-    /// own say-so — the operator is asked, and the restart sentence goes out alone. Every other
-    /// turn re-seats exactly as it always did.
+    /// `over_restart` says this turn opens with the daemon's restart sentence; then a prompt the
+    /// server still holds is not re-ingested on the daemon's say-so - the operator is asked.
     pub(crate) fn auto_reseat_before_turn(&mut self, over_restart: bool) -> Option<String> {
-        // R468: the reading the daemon took when it announced this restart, for the turn that notice
+        // The reading the daemon took when it announced this restart, for the turn that notice
         // opens — and for no other. Taken before any early return, so a turn that never reaches the
         // question does not leave a stale reading for the next one.
         let announced = self.restart_read.take();
@@ -1805,11 +1798,10 @@ impl Harness {
                 },
                 None => self.probe_prefix_cache(),
             };
-            // R412's rule, and where R468 broke it: at a RESTART the turn is the prefill itself, so a
-            // door that cannot be asked counts as gone; onto a prompt that moved mid-life the card is
-            // the person's answer unless the door says the cache holds nothing. A hit that has to be
-            // restored is nothing held either way — unless the server says that restore would work
-            // (R473), and then `held_resident` is its yes whatever tier it names.
+            // the rule: at a restart the turn is the prefill itself, so a door that cannot be
+            // asked counts as gone; onto a prompt that moved mid-life the card is the person's
+            // answer unless the door says the cache holds nothing. A hit that has to be restored
+            // is nothing held, unless the server says the restore would work.
             let cold = match over_restart {
                 true => !read.read.held_resident(),
                 false => read.read.is_cold(),
@@ -1849,7 +1841,7 @@ impl Harness {
             }
         }
         let was = self.prefix.clone();
-        // R442: not the riding carry. This turn has rows of its own to put before whatever is in the
+        // Not the riding carry. This turn has rows of its own to put before whatever is in the
         // lane, and `submit_items_then` takes the lane itself, after them, so the order the operator
         // typed two prompts in holds.
         match self.reingest_riding(false) {
@@ -1895,10 +1887,10 @@ impl Harness {
         }
     }
 
-    /// A session that asks, on a server we run that holds nothing of its prompt — or holds it only
-    /// where it has to be restored and cannot say the restore would work: its next turn re-seats by
-    /// itself, so there is no card to raise. A reading nobody could make keeps the card, and a
-    /// restart turn withdraws it ([`Harness::read_the_cache_for_the_restart`], R468).
+    /// A session that asks, on a server we run that holds nothing of its prompt (or holds it only
+    /// where it must be restored and cannot vouch for that): its next turn re-seats by itself, so
+    /// there is no card. An unreadable answer keeps the card, and a restart turn withdraws it
+    /// ([`Harness::read_the_cache_for_the_restart`]).
     pub(crate) fn cold_cache_reseats(&self) -> bool {
         if self.cfg.on_stale() != crate::config::OnStale::Ask || !self.cfg.own_server() {
             return false;
@@ -1906,11 +1898,10 @@ impl Harness {
         self.probe_prefix_cache().read.is_cold()
     }
 
-    /// R468: a restart asks the door ONCE, and the answer does two things that must not disagree —
-    /// the turn it opens re-seats unless the answer puts the prompt where the next request reads it
-    /// (R412's rule: R469's tier test for a door that names no restore, R473's `would_restore` for
-    /// one that does), and the card the open raised is withdrawn, since an alt-r on it now re-seats
-    /// a prompt that is already current.
+    /// A restart asks the door once, and the answer does two things that must not disagree: the
+    /// turn re-seats unless the prompt is where the next request reads it (the tier test, or
+    /// `would_restore` when the door says), and the card the open raised is withdrawn, since
+    /// re-seating a current prompt is waste.
     pub(crate) fn read_the_cache_for_the_restart(&mut self) {
         if matches!(self.cfg.on_stale(), crate::config::OnStale::Exempt) {
             // The shadow's prompt is its job's, and no turn of its own moves it.
@@ -1967,7 +1958,7 @@ impl Harness {
         provider.probe_body(&req)
     }
 
-    /// R412: the reading this turn's decision is made on. The body is built only if the door can use
+    /// The reading this turn's decision is made on. The body is built only if the door can use
     /// one — a door we do not run says `Gone` without being handed the conversation, and serialising
     /// a whole transcript to post it nowhere is a cost and not a free try.
     fn probe_prefix_cache(&self) -> Probe {
@@ -1978,16 +1969,12 @@ impl Harness {
         }
     }
 
-    /// R412. The prompt moved and this turn opens with the daemon's restart sentence, so the
-    /// re-seat is about to spend a cold prefill of the whole conversation — on top of the restart's
-    /// own reprefill of the very bytes it would replace. The door has already been asked; this is
+    /// The prompt moved and this turn opens with the daemon's restart sentence, so a re-seat
+    /// would spend a cold prefill on top of the restart's own. The door has been asked; this is
     /// what its answer does.
     ///
-    /// `true` means: do NOT re-seat now. The restart sentence goes out alone, appended to the tail
-    /// of a prompt the server still holds, which is the cheap path; and the operator is asked
-    /// whether to re-seat at all. They decide, because the two sides are a prompt that stays stale
-    /// and a spend of the box's time, and neither is the daemon's to trade away for them. The
-    /// answer is kept by target, so the question is put once.
+    /// `true`: do not re-seat now. The restart sentence goes out alone on the held prompt and the
+    /// operator decides between a stale prompt and the box's time. Kept by target, so asked once.
     fn held_warm_prompt(&mut self, want: &str, probe: &Probe) -> bool {
         use crate::prefix_cache::Warmth;
         use letibot_tools::builtins::intent::Question;
@@ -2379,7 +2366,7 @@ impl Harness {
 
         // Ledger units, and the window of the model that RUNS the fold. After a switch the standing
         // ratio is the one the session LEFT, so the plan this makes can be over the door's own
-        // `n_ctx`; such a door answers with its two numbers, and the loop re-plans by them (R560).
+        // `n_ctx`; such a door answers with its two numbers, and the loop re-plans by them.
         let mut window = fold_budget(&self.cfg);
         let mut tried: u32 = 0;
         let mut said = DoorSay::default();
@@ -2483,7 +2470,7 @@ impl Harness {
         // window, so an attempt the door cut down reserves against the number that cut it.
         let headroom = crate::config::headroom_of(window);
 
-        // R732: before anything is planned or a prompt is built, every body over the fold ceiling
+        // Before anything is planned or a prompt is built, every body over the fold ceiling
         // stands as the stub `recall` reaches it by. The planner reads the CLIPPED history sized as
         // the fold will carry it, so an old store's giant row costs its stub and never its stored
         // size; the fold's own prompt reads the same items.
@@ -2992,7 +2979,7 @@ impl Harness {
             }
 
             OverrunPlan::Cut { .. } => {
-                // R732: the clipped history the planner sized, so the fold reads what the plan planned.
+                // The clipped history the planner sized, so the fold reads what the plan planned.
                 let prefix = self.prefix.clone();
                 let scratch = format!("{}#overrun", self.transcript_id);
 
@@ -3434,7 +3421,7 @@ impl Harness {
         let mut body: Vec<TranscriptItem> = Vec::with_capacity(1 + tail_items.len());
         body.push(note);
         body.extend_from_slice(tail_items);
-        // R732: the tail is a WRITE into the new transcript, so every tool result in it is bounded
+        // The tail is a WRITE into the new transcript, so every tool result in it is bounded
         // by the cap its tool renders under before a row is rendered or stored.
         let body = self.bounded_items(&body).unwrap_or(body);
         let tail_turns = wire_turns(&body[1..]);
@@ -3506,7 +3493,7 @@ impl Harness {
         }
         // The swap is the point of no return, after every store write that could fail: a harness that swapped and
         // then could not persist would be a session whose transcript row exists and whose body does not.
-        // R615: the fold's own request spoke the late tier the live conversation had; the base it
+        // The fold's own request spoke the late tier the live conversation had; the base it
         // lands on reads the notes as they are now.
         self.refresh_late_from_disk();
         let mut next = next;
@@ -4192,7 +4179,7 @@ fn sent_between(
 
 /// The measured ratio for a prompt of `ledger_at` sent tokens counted as `provider` - `None`
 /// on a local session, where the ledger is the prompt. `late` is the size of the late block
-/// seated between the prefix and the rows (R602/R614). `sent` is the per-row sent sizes (see
+/// seated between the prefix and the rows. `sent` is the per-row sent sizes (see
 /// [`sent_since`]); an empty slice means the ledger's own row counts.
 #[allow(clippy::too_many_arguments)] // every one of these is a fact about ONE count, and a struct
 pub(crate) fn sent_scale(
@@ -4257,7 +4244,7 @@ impl Resident {
 /// empty slice means the ledger's own row counts. On a metered session it drops what the request omits
 /// (segment mark, unechoed reasoning); on a local one the request is the prompt. A row starting
 /// before `from` is not counted. `from` and row offsets are prompt-space: the late block sits between
-/// the prefix and the rows, so it shifts every row by `late` (R602/R614).
+/// the prefix and the rows, so it shifts every row by `late`.
 fn sent_since(
     ledger: &letibot_tokencore::ledger::TokenLedger,
     items: &[TranscriptItem],

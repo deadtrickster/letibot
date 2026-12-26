@@ -83,7 +83,7 @@ pub const SWEEP_AFTER: Duration = Duration::from_secs(2);
 /// session has no row unread and no call outstanding.
 pub const SWEEP_STALE_AFTER: Duration = Duration::from_secs(60);
 
-/// R742: how far off a wake has to be before holding a door's cache across the gap is worth a request
+/// How far off a wake has to be before holding a door's cache across the gap is worth a request
 /// at all. A keep costs a fraction of a re-prefill on the doors that publish a cached rate, and a wake
 /// inside a minute is not a gap: the entry outlives it without help, and the turn that wakes refreshes
 /// it anyway.
@@ -390,7 +390,7 @@ pub struct Sessions<'a> {
     /// Each session's idle plan-check clock - absent for a session with nothing to check. See
     /// [`TodoNagClock`], the one clock shared with the thread that serves a subagent.
     nags: HashMap<String, TodoNagClock>,
-    /// R742: for each session whose door cache is being held open, the instant to look at it again.
+    /// For each session whose door cache is being held open, the instant to look at it again.
     /// Absent for a session nothing is holding a cache for. See [`Sessions::keep_warms_due`].
     keep_warms: HashMap<String, Instant>,
     /// The numbers every session's clock is made with: `[nag]`'s three over the clock's own, and
@@ -1514,7 +1514,7 @@ impl<'a> Sessions<'a> {
                     _ => reply,
                 }
             }
-            // R568: ask the failed turn's last request again as it stood, adding no user row.
+            // Ask the failed turn's last request again as it stood, adding no user row.
             Slash::Retry => {
                 if let Err(e) = self.harness(session_id) {
                     return SlashReply {
@@ -2067,7 +2067,7 @@ impl<'a> Sessions<'a> {
             } => {
                 // Open the session if nothing has, the way a prompt does:
                 // `leticode_start` queues this line ahead of the brief, and a queue that
-                // refuses its first frames while its last one runs is not a queue (R722).
+                // refuses its first frames while its last one runs is not a queue.
                 let h = match self.harness(session_id) {
                     Ok(h) => h,
                     Err(e) => {
@@ -2077,14 +2077,13 @@ impl<'a> Sessions<'a> {
                         };
                     }
                 };
-                // A plain line with no turn in flight is the one switch a PERSON at a head should be
-                // asked about: the next turn's request goes to a door with nothing cached, while the
-                // next fold asks a smaller question. The card is posed here too, on its own thread so
-                // the court is not held, and its answer comes back through
-                // `the_asked_switch_between_turns`. `by` says whether there is a person to ask: a line
-                // typed in a head is the operator's own, and a bridge's `leticode_model` is a
-                // program's instruction that names its own moment (a3f47814f), so it switches at the
-                // door. A `--subagents` scope is not this session's switch and asks nothing.
+                // A plain line with no turn in flight is the one switch a person at a head is
+                // asked about: the next request goes to a door with nothing cached, while the next
+                // fold asks a smaller question. The card is posed on its own thread so the court is
+                // not held, and answered through `the_asked_switch_between_turns`. `by` says
+                // whether there is a person: a program's `leticode_model` names its own moment and
+                // switches here. A `--subagents` scope is not this session's switch and asks
+                // nothing.
                 if !subagents
                     && by == crate::nag_pause::NagBy::Operator
                     && matches!(
@@ -2630,9 +2629,9 @@ impl<'a> Sessions<'a> {
             ) {
                 Ok(h) => h,
                 Err(e) => {
-                    // The seat's bookkeeping for a session that did not open goes with it
-                    // : `seat_tool` inserted the slot and the `seated` condition before
-                    // the open could fail, and a retry inserts them again.
+                    // The seat's bookkeeping for a session that did not open goes with it:
+                    // `seat_tool` inserted the slot and the `seated` condition before the open
+                    // could fail, and a retry inserts them again.
                     self.slots.remove(session_id);
                     self.seated.remove(session_id);
                     return Err(e);
@@ -3272,7 +3271,7 @@ impl<'a> Sessions<'a> {
             .min()
     }
 
-    /// R742: the earliest keep-warm lapse armed here (`Sessions::keep_warms_due`). It is its own
+    /// The earliest keep-warm lapse armed here (`Sessions::keep_warms_due`). It is its own
     /// clock because the wake it is timed against is FURTHER off than the keeps: a worker that slept
     /// to the plan-check's deadline would arrive with the cache already gone.
     pub fn next_keep_warm_at(&self) -> Option<Instant> {
@@ -3662,7 +3661,7 @@ impl<'a> Sessions<'a> {
     ///
     /// Only where the main session is the operator's own. A daemon a seat started for one of its
     /// children has that child as its main session, and the seat is a head there: posted, the seat's
-    /// question is an ask its own `wait` wakes on and can answer (R404).
+    /// question is an ask its own `wait` wakes on and can answer.
     pub fn relay_seat_asks(&mut self) -> usize {
         self.seat_asks_at = None;
         if self.base.is_child() {
@@ -4315,7 +4314,7 @@ impl<'a> Sessions<'a> {
         let due: Vec<String> = self
             .nags
             .iter_mut()
-            // R453: a session whose `todo_write` is mid-flight is not asked about. Its rows are
+            // A session whose `todo_write` is mid-flight is not asked about. Its rows are
             // written and the wait the same call attaches has not landed yet (an `ask`'s edge goes in
             // after the room takes the question), and a check that fires inside that gap names the row
             // a moment before the wait registers. The deadline is NOT spent: the next pass sees it.
@@ -4337,8 +4336,8 @@ impl<'a> Sessions<'a> {
                 continue;
             }
             let notice = match self.open.get(&session_id) {
-                // Recorded as the clock reads the plan, not as the wording sent
-                // : the wording moves from one delivery to the next.
+                // Recorded as the clock reads the plan, not as the wording sent: the wording
+                // moves from one delivery to the next.
                 Some(h) => h.nag_notice().map(|_| h.nag_said_as()),
                 None => continue,
             };
@@ -4364,7 +4363,7 @@ impl<'a> Sessions<'a> {
                 // by `due_now`, so this door owes the clock an arming - at the interval the layer
                 // asked for, clamped, or at the clock's own from the plan as it stands.
                 None => {
-                    // R742: a check that named no act was SAID FOR THE RECORD - the line reached
+                    // A check that named no act was SAID FOR THE RECORD - the line reached
                     // the head and the log and no turn ran. The tail records a delivery, and there
                     // was no tail, so it is recorded here: without it the parked plan is read as
                     // news at every window and the re-ask ladder never moves to its next one.
@@ -4412,22 +4411,16 @@ impl<'a> Sessions<'a> {
         }
     }
 
-    /// R742: act on every door cache whose moment has come, and answer how many sessions were acted on.
+    /// Act on every door cache whose moment has come, and answer how many sessions were acted on.
     ///
     /// Two actions share this clock, because the plan-check's next instant is the only wake either
-    /// has: a keep-warm and a fold. A keep-warm is not a turn and never touches a plan: it is the
-    /// one-token background request a switch's warm-up already sends (`Harness::keep_warm_now`),
-    /// sent again so the door's cache does not lapse while the session waits for something it cannot
-    /// act on. A fold (`Harness::cold_wake_fold`) is for the gap the keeps cannot pay for: the
-    /// transcript is made small now, while the server still holds its prefix, instead of being read
-    /// cold at the wake. Which of the two is the door's arithmetic
-    /// (`crate::harness::warm::keep_warm_plan`): Kimi's five-minute tier stops paying for keeps past
-    /// about fifty minutes, and that is where it folds; a door that publishes no TTL is never acted
-    /// on, because silence is kept as silence.
+    /// has. A keep-warm (`Harness::keep_warm_now`) is the one-token background request that keeps a
+    /// door's cache from lapsing; it is not a turn. A fold (`Harness::cold_wake_fold`) is for a gap
+    /// keeps cannot pay for. Which one is `crate::harness::warm::keep_warm_plan`'s arithmetic; a
+    /// door that publishes no TTL is never acted on.
     ///
-    /// The look is what costs - it reads the provider table - so a session is looked at when its
-    /// lapse is due or when it is seen for the first time, never at every tick. A session that stops
-    /// waiting is dropped: a plan with nothing in it holds nothing open.
+    /// The look reads the provider table, so a session is looked at when its lapse is due or when
+    /// it is first seen, never at every tick. A session that stops waiting is dropped.
     pub fn keep_warms_due(&mut self) -> usize {
         let mut sent = self.ask_courts(|s| s.keep_warms_due());
         let now = Instant::now();
@@ -4716,7 +4709,7 @@ impl<'a> Sessions<'a> {
         }
     }
 
-    /// `/gate reopen`: lift this session's refusal breaker, if the line is allowed to (R420).
+    /// `/gate reopen`: lift this session's refusal breaker, if the line is allowed to.
     /// The rule is the store's - the seat that started the session names itself, a person at a
     /// head names nobody - and the act is recorded on the session's log as a warning every head
     /// draws: who lifted it and which directions stopped being refused, at the event's own stamp.
@@ -5142,15 +5135,10 @@ impl<'a> Sessions<'a> {
                         if summarise {
                             h.reseat()
                         } else {
-                            // NOT `reingest()`: that one RIDES the operator's waiting prompt into the
-                            // carry, which is right for a caller that runs no turn afterwards. This
-                            // command runs one - the model is told its prompt moved - and a riding
-                            // prompt is written LAST in the carried body, so `[reseat] Carry on.` would
-                            // land after the operator's words and the model would read them in the
-                            // wrong order. `false` leaves the prompt on the lane, and the turn this
-                            // command opens takes it as its first row, after the sentence. See
-                            // `reingest_riding`'s own doc: a turn that is opening carries with `false`
-                            // because it has rows of its own to put first.
+                            // Not `reingest()`, which rides the waiting prompt into the carry and
+                            // writes it last, so `[reseat] Carry on.` would land after the
+                            // operator's words. `false` leaves the prompt on the lane, and the turn
+                            // this command opens takes it as its first row, after the sentence.
                             h.reingest_riding(false)
                         }
                     }
@@ -5158,7 +5146,7 @@ impl<'a> Sessions<'a> {
                 };
                 match out {
                     Ok(r) => {
-                        // R442's wake, kept for the path that still rides: a prompt that is in the
+                        // the wake, kept for the path that still rides: a prompt that is in the
                         // carried body is on every head as sent, so the wait reads as the session
                         // working on it rather than as a message stuck behind a re-seat. A
                         // re-ingest here rides nothing (see `reingest_riding(false)` above), so the
@@ -5247,7 +5235,7 @@ impl<'a> Sessions<'a> {
                             hub.warn_with("reseated", said, compaction);
                         }
                         // And the model is told, in a turn of its own: the person's act reached only the head.
-                        // R485: NOT for a child nothing is running. What such a child's conversation
+                        // NOT for a child nothing is running. What such a child's conversation
                         // ends on is its own `[parent]` brief, so "carry on with what you were doing"
                         // is that brief again - the child re-running its task from a reseat card, on
                         // whatever model seats this daemon now. Bringing it back is `task_resume`, or a
@@ -5585,7 +5573,7 @@ impl<'a> Sessions<'a> {
                 let name = name.clone();
                 let arguments = arguments.clone();
                 let who = who.clone();
-                // WHO the door knows acted (R535): a person's own head runs their call as their
+                // WHO the door knows acted: a person's own head runs their call as their
                 // act, and a head that is a program's says nobody rather than pretending a person.
                 let by = crate::harness::Voice::of_command(cmd, hub.as_deref()).operator_actor();
                 let admitted = match self.open.get_mut(session_id) {
@@ -5600,7 +5588,7 @@ impl<'a> Sessions<'a> {
                         if let Some(hub) = &hub {
                             hub.note_operator_call(&call_id, &cmd.head_id, &name, &who);
                         }
-                        // : the daemon runs it, when the head asked it to. The head has no
+                        // The daemon runs it, when the head asked it to. The head has no
                         // tool runtime and no HTTP client; the daemon has both, and the payload then
                         // comes from *this* program, bounded by this session's caps and spill policy.
                         if *execute {
@@ -5663,7 +5651,7 @@ impl<'a> Sessions<'a> {
                 if !self.open.contains_key(session_id) {
                     return Outcome::Failed(self.not_open(session_id, &format!("`{line}`")));
                 }
-                // WHO this door knows acted (R535), read once, where the head and its kind are still
+                // WHO this door knows acted, read once, where the head and its kind are still
                 // both in hand: a line from a head that is a program's is not a person's act, and the
                 // queued and the immediate paths below must agree about it.
                 let by = crate::harness::Voice::of_command(cmd, hub.as_deref()).operator_actor();
@@ -6026,7 +6014,7 @@ impl<'a> Sessions<'a> {
                     }
                 }
             }
-            // The asker takes its ask back (R405): a timed-out ask is refused here, not left to be
+            // The asker takes its ask back: a timed-out ask is refused here, not left to be
             // settled by whatever asks next. A refusal of the take-back itself is the asker's to read.
             CommandKind::ModeWithdraw { ask } => {
                 if self.hand_back_to_the_owner(session_id, &hub, cmd) {
@@ -6074,7 +6062,7 @@ impl<'a> Sessions<'a> {
                 };
                 // The point is a field of a harness, so this opens the session for it as a
                 // prompt does: the start queues this frame ahead of the brief and nothing
-                // resends a refusal (R722). `move_mode` judges `consented` as before.
+                // resends a refusal. `move_mode` judges `consented` as before.
                 let harness = match self.harness(session_id) {
                     Ok(h) => h,
                     Err(e) => {
@@ -7408,9 +7396,9 @@ mod the_wake_route {
 
 #[cfg(test)]
 mod the_wire_report {
-    //! 's `warning.compaction`, built and read back. The builder is private to this module and
+    //! The compaction warning, built and read back. The builder is private to this module and
     //! takes a `CompactReport`, so this is where it can be exercised without a store, a model
-    //! or a turn
+    //! or a turn.
 
     use super::*;
     use crate::harness::{CompactReport, ForkReport};
@@ -8759,7 +8747,7 @@ mod models_at_the_slash_door {
     /// `/models NAME` through this door under `letibot-mcp`, and the card posed for it went to the
     /// head that had asked - the bridge's own - so `Head::set_model_within` read the ack's `ok` and
     /// returned, the model never moved, and the session sat in `asking` with its next turn waiting
-    /// (R538: `crates/bridge/tests/end_to_end.rs`'s first turn never read `running`, and every
+    /// (`crates/bridge/tests/end_to_end.rs`'s first turn never read `running`, and every
     /// bridge test that starts a session on a model ran it on the daemon's default instead).
     #[test]
     fn a_bridges_models_line_switches_at_the_slash_door_and_poses_no_card() {

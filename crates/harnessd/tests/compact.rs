@@ -80,7 +80,7 @@ fn opened(cfg: &Config, parts: &Parts) -> Harness {
 /// This box's rendered PROMPT in the tokeniser's own count: the system prompt plus the tool schemas
 /// a session here seats, which at open is the whole ledger. Every fold's arithmetic is measured
 /// against it (`prefix + WRITE_ROOM + CUT_MARGIN < window` before a two-half plan exists at all), so
-/// a fixture that hard-codes a window is a fixture written for one box's prompt - R520's rule.
+/// a fixture that hard-codes a window is a fixture written for one box's prompt - the rule.
 fn box_prompt_tokens(tag: &str) -> u64 {
     let dir = TempDir::new(tag);
     let path = dir.path().join("sessions.db");
@@ -93,7 +93,7 @@ fn box_prompt_tokens(tag: &str) -> u64 {
 
 /// A window with `room` above THIS fixture's prompt, measured and never assumed: the prompt is the
 /// build's head and every tool schema it advertises, and the fixed windows this file carried were an
-/// order of magnitude under it (R520's rule).
+/// order of magnitude under it.
 fn window_over_the_prompt(tag: &str, room: u64) -> u64 {
     box_prompt_tokens(tag) + room
 }
@@ -649,7 +649,7 @@ fn a_compaction_forks_onto_the_prompt_the_daemon_seats_now() {
 }
 
 /// `/tools` names the gap between seated and announced. The head advertises every tool the build
-/// ships whatever the seat seats (R602: a role narrows what can be CALLED, not what message zero
+/// ships whatever the seat seats (a role narrows what can be CALLED, not what message zero
 /// announces), so a fresh session's gap is the head's extras over this seat, and nothing seated is
 /// ever unannounced.
 #[test]
@@ -1289,7 +1289,7 @@ fn a_child_session_compacts_on_a_tool_result_overrun_and_finishes() {
     // The window that makes the tool results an overrun, sized from THIS fixture's prompt: a two-half
     // fold exists only while `prefix + WRITE_ROOM + CUT_MARGIN < window`, and the prefix is the head
     // plus every tool schema it advertises - an order of magnitude past the ~3,634 the fixed `32_768`
-    // was written for, so a fixed window measures the head and not the fold (R520). The room above
+    // was written for, so a fixed window measures the head and not the fold. The room above
     // the prefix is `WRITE_ROOM` (16,384) + `CUT_MARGIN` (8,192) plus a tail's worth.
     cfg.context_window = Some(box_prompt_tokens("harnessd-child-wall-prefix") + 24_576 + 16_000);
 
@@ -2015,12 +2015,7 @@ fn the_summary_request_carries_the_templates_own_non_thinking_lead_and_an_ordina
 
 /// A fold whose newest tool result is larger than the whole tail budget: the exchange is carried
 /// with the call's body standing as a one-line stub the record's map names, and the base it makes
-/// is under the wall.
-///
-/// At the time of writing this was the reported defect on lab2x1: `plan_tail` answers `Split` (or
-/// `None`) when one item is larger than the allowance, so the tool result the turn was inside was
-/// DROPPED and the fold's row said `nothing dropped` - a session carried out of its own exchange by
-/// a large `read`, with no line saying the result was gone.
+/// is under the wall. The result must never be dropped silently under `nothing dropped`.
 #[test]
 fn a_fold_whose_newest_tool_result_exceeds_its_tail_budget_cuts_the_body_and_keeps_the_call() {
     hermetic();

@@ -1,10 +1,8 @@
 //! A session stopped at the context wall must not take the daemon with it.
 //!
-//! The wedge this is the regression guard for: the wall asks for a compaction, the compaction's
-//! summary turn is a model call, and the operator stops the session while it is inside it. The
-//! stop is served on the daemon's ONE worker, which used to wait on that session's own thread with
-//! no bound - so every later duty (a new session's open, its `/models`, the idle exit, the stop)
-//! stood still behind a turn that answers when, or if, the model does.
+//! The wall asks for a compaction, whose summary turn is a model call, and the operator stops
+//! the session inside it. The stop is served on the daemon's one worker, so an unbounded wait on
+//! the session's thread would stall every later duty behind a model that may never answer.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

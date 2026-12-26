@@ -823,8 +823,8 @@ fn the_boundary_is_due_and_a_delivery_disarms_either_way() {
     assert!(clock.due_at().is_none());
 }
 
-/// : an operator's ADD earns the check back and arms it at the shorter window - a notice
-/// that had climbed the ladder is not where their row waits, and neither is the full minute.
+/// An operator's ADD earns the check back and arms it at the shorter window - a notice that had
+/// climbed the ladder is not where their row waits, and neither is the full minute.
 #[test]
 fn an_operator_add_earns_the_check_back_at_the_shorter_window() {
     use std::time::{Duration, Instant};

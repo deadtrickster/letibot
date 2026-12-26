@@ -257,11 +257,10 @@ fn an_ended_jobs_edge_wakes_once_because_a_restatement_cannot_re_arm_it() {
                        "needs": [{"kind": "job", "handle": "j7"}]}]}),
         Some(&ended),
     );
-    // The rule since `22ba19072` ("a wait on a job that has already ended is SAID, not a refusal
-    // of the call"): the restatement lands, the ended edge is dropped from it, and the reply says
-    // so in `wait_on`'s words. Refusing the call was the older arm and it made a model's plan
-    // unwritable; the arm that keeps one ending to one wake is that the edge never goes back on
-    // the row, which is what the two assertions below measure.
+    // A wait on a job that has already ended is said, not a refusal of the call: the restatement
+    // lands, the ended edge is dropped from it, and the reply says so in `wait_on`'s words.
+    // Refusing would make a model's plan unwritable. One ending stays one wake because the edge
+    // never goes back on the row, which the two assertions below measure.
     assert_eq!(
         restated.outcome,
         letibot_transcript::ToolOutcome::Ok,
@@ -455,9 +454,8 @@ fn a_stop_ends_the_wait_on_a_busy_store() {
     );
 }
 
-/// The whole daemon is stalled by one session's wait, so every other session's head is told why
-///: the worker runs one turn at a time, and a session left to read `queued` with no
-/// reason is the operator's report.
+/// The whole daemon is stalled by one session's wait, so every other session's head is told why:
+/// the worker runs one turn at a time, and `queued` with no reason looks like a hang.
 #[test]
 fn a_wait_on_the_store_is_said_on_every_other_session_too() {
     let dir = Scratch::new("r91-10-others");

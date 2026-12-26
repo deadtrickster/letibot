@@ -106,7 +106,7 @@ impl Harness {
     /// payload must be the one this program would have produced, and the gate is not consulted because the call was
     /// already admitted against the door's allowlist. The size is noted between the run and the append.
     ///
-    /// This is the PERSON's console (R535): a head that is a program's reaches
+    /// This is the PERSON's console: a head that is a program's reaches
     /// [`Self::run_operator_call_by`] with [`letibot_tools::Actor::Unsaid`], and nothing about a call
     /// it made is recorded as a person's act.
     pub fn run_operator_call(
@@ -177,7 +177,7 @@ impl Harness {
     /// no exec host, no confinement and no standing environment, and that environment carries the socket `sudo` needs.
     /// Nothing gates it, and both rows go in one append, the result as a `ToolResult` that gets no `Speaker`.
     ///
-    /// This is the PERSON's console (R535): a `!` line from a head whose kind is a program's reaches
+    /// This is the PERSON's console: a `!` line from a head whose kind is a program's reaches
     /// [`Self::run_operator_shell_by`] with [`letibot_tools::Actor::Unsaid`].
     pub fn run_operator_shell(&mut self, line: &str, who: &str) -> Result<(), String> {
         self.run_operator_shell_by(line, who, letibot_tools::Actor::Person)

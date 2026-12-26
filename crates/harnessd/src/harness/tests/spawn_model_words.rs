@@ -1,4 +1,4 @@
-//! R511: the model word a spawn names is resolved BEFORE the child exists.
+//! The model word a spawn names is resolved BEFORE the child exists.
 //!
 //! Three spawns were spent on the Mac finding this out: `darwin` read as a machine and placed the
 //! child on lab2x1, `local` was tried on a daemon with no local vocabulary, and then

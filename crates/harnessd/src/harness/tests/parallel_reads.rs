@@ -313,7 +313,7 @@ fn with_parallel_off_every_call_of_a_round_runs_alone() {
 }
 
 /// A tool of any access class that sleeps `ms` and records when it ran, and the wait the runtime
-/// told it it had since the round's proposal (R617).
+/// told it it had since the round's proposal.
 /// When each of a round's calls ran, as the tools saw it.
 type Spans = Arc<Mutex<Vec<(String, Instant, Instant)>>>;
 
@@ -402,7 +402,7 @@ impl Tool for Sleepy {
     }
 }
 
-/// R617: a round's calls of other access classes are independent. A slow session call (the
+/// A round's calls of other access classes are independent. A slow session call (the
 /// `digest` of the report) no longer holds a read beside it: both start together.
 #[test]
 fn a_slow_session_call_does_not_hold_a_neighbour_of_the_same_round() {
@@ -440,7 +440,7 @@ fn a_slow_session_call_does_not_hold_a_neighbour_of_the_same_round() {
     );
 }
 
-/// R617: a call the round held behind a barrier says what it waits behind on its row, and the
+/// A call the round held behind a barrier says what it waits behind on its row, and the
 /// tool is told how long it waited since the model proposed it.
 #[test]
 fn a_held_call_says_what_it_waits_behind_and_knows_its_wait() {
@@ -484,7 +484,7 @@ fn a_held_call_says_what_it_waits_behind_and_knows_its_wait() {
     );
 }
 
-/// R617: the auto-background threshold covers every tool, not only `bash`. A call still running at
+/// The auto-background threshold covers every tool, not only `bash`. A call still running at
 /// the threshold, counted from the proposal, is moved to the background: the round comes back
 /// with a `Backgrounded` row while the tool runs, and its result arrives as a message when it ends.
 #[test]

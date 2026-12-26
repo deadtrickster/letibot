@@ -93,7 +93,7 @@ fn a_harness(id: &str) -> (Harness, std::path::PathBuf) {
         thinking: false,
     });
     // The fixture's own file: with none named this session would follow the operator's, whose
-    // path another test's `HOME` moves under it (#8055).
+    // path another test's `HOME` moves under it.
     cfg.providers_file = Some(fixture_providers(&dir));
     let parts = Parts::load(&cfg).expect("the byte vocabulary loads");
     let h = Harness::open(&parts, cfg, Hub::new(id)).expect("the session opens");
@@ -136,7 +136,7 @@ fn pairing_warnings(hub: &Arc<Hub>) -> Vec<String> {
         .collect()
 }
 
-/// R515, from mac1 #4532 (arangodb, turn `t88#1235`, round 1244): a round whose reply was cut and
+/// From (arangodb, turn `t88#1235`, round 1244): a round whose reply was cut and
 /// then asked for the rest of announced three rows - the room's dm, the cut answer, the rest - and
 /// reported one, so the head was told about three rows it could pair only one of and drew the long
 /// one empty. The pairing is the announcement's own: the id and the row arrive on the same event.

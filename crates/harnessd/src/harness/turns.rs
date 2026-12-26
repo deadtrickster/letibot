@@ -9,17 +9,17 @@ use letibot_tools::events::{ToolEvent, ToolEventSink};
 use std::sync::Mutex;
 use std::time::Instant;
 
-/// R568: the most endpoint-wait rungs a `hosting = "self"` door takes; the shipped first three
+/// The most endpoint-wait rungs a `hosting = "self"` door takes; the shipped first three
 /// are 1, 2 and 5 minutes, enough for our own server to come back after a restart.
 pub const SELF_DOOR_ENDPOINT_WAITS: usize = 3;
 
-/// R683: how many calls an address with nothing behind it is worth before the turn ends (or
-/// moves to `[fallback]`). A refused connect (R542's rule: refused, unresolvable, no route)
+/// How many calls an address with nothing behind it is worth before the turn ends (or
+/// moves to `[fallback]`). A refused connect (the rule: refused, unresolvable, no route)
 /// answers in microseconds; a self-hosted door's minute waits are for a server that is UP and
 /// failing, not for an empty port, and waiting them out is a prompt that hangs silently.
 pub const UNREACHABLE_ATTEMPTS: u32 = 3;
 
-/// The waits before the second and the last try (R683): three calls over five seconds.
+/// The waits before the second and the last try: three calls over five seconds.
 pub const UNREACHABLE_WAITS: [std::time::Duration; 2] = [
     std::time::Duration::from_secs(1),
     std::time::Duration::from_secs(4),
@@ -135,9 +135,9 @@ pub(crate) struct CapturingSink {
     /// Set on a `PromptProgress`, for the prefill watch: the stream itself carried the progress, so
     /// the door has no endpoint to poll and the next round must not try one.
     progress: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
-    /// Set on a `PromptProgress` as well as `progress`: the door said SOMETHING about this round, so
-    /// the silence watch has no stall to claim. Deliberately not `spoke` - R451 counts a round that
-    /// produced nothing, and a prefill frame is not an answer to the prompt.
+    /// Set on a `PromptProgress` as well as `progress`: the door said something about this round,
+    /// so the silence watch has no stall to claim. Not `spoke` - the first-byte ladder counts a
+    /// round that produced nothing, and a prefill frame is not an answer.
     said: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// The round's prefill frames, windowed: what the daemon learns the server's speed from when a
     /// door reports no `prompt_ms` of its own (a chat-completions door reports none, and the frames
@@ -317,13 +317,10 @@ impl EventSink for CapturingSink {
 /// `Harness::reconcile`, so the summary-turn helper pairs rows by the same rule. Both facts arrive on
 /// one event, so this is the announcement's own pairing and no list is zipped against another.
 ///
-/// `items` is the caller's account of what it appended, and the check below is one-directional on
-/// purpose. A round can take more than one attempt - a reply cut at the door's cap and asked for the
-/// rest of, an empty reply asked again, a switch cancelling the call it interrupts, an endpoint
-/// failure retrying the round - and every attempt announces to this same sink, so the announcements
-/// are the complete account while a `TurnOk` names at most the attempt that ended the round. The
-/// direction that would be a daemon bug is the other one: a row the caller reports that no event
-/// announced is a row the model has and the head has never been told about.
+/// `items` is the caller's account of what it appended, and the check is one-directional on
+/// purpose: a round can take several attempts (a cut reply, an empty reply, a switch, a retry),
+/// each announcing to this sink, while a `TurnOk` names at most the last. The daemon bug is the
+/// other direction: a row the caller reports that no event announced.
 pub(crate) fn reconcile_rows(
     hub: &Arc<Hub>,
     sink: &mut CapturingSink,
@@ -448,9 +445,9 @@ impl Harness {
     }
 
     /// Did a person's own line open this turn? A seat types with the operator's signature but is not
-    /// one, so this is the door's own fact and not the row's signature. Read by the balance rule
-    /// (R509): an unbid turn is not sent to a door known to be out of money, and a person's own
-    /// prompt is the one call that can prove a top-up.
+    /// one, so this is the door's own fact and not the row's signature. Read by the balance rule:
+    /// an unbid turn is not sent to a door known to be out of money, and a person's own prompt is
+    /// the one call that can prove a top-up.
     pub(crate) fn a_person_opened_this_turn(&self) -> bool {
         self.waiting.a_person_opened_this_turn()
     }
@@ -641,7 +638,7 @@ impl Harness {
         }
         self.trail.say(speaker, text, Some(Instant::now()));
         // The first of these is the session's brief, and the mirror keeps that one row outside the
-        // window it drops everything else from (R399, R430). The test is on the ROW, not on the
+        // window it drops everything else from. The test is on the ROW, not on the
         // trail's speaker: a peer's brief is recorded as context and its row still names its
         // sender, while every row the harness composes — a queued batch, a board notice, an MCP
         // turn-start line, a skill body — is an Agent row. A composed line naming a path must not
@@ -1333,7 +1330,7 @@ impl Harness {
     /// `None` when there was nothing to do, which is the ordinary open.
     pub fn restore_after_restart(&mut self) -> Option<String> {
         let notice = self.restore_after_restart_owed();
-        // R468: the turn this notice opens re-seats a prompt nothing says is held, so the card the
+        // The turn this notice opens re-seats a prompt nothing says is held, so the card the
         // open raised has to go with the same reading the re-seat is decided on.
         if notice.is_some() {
             self.read_the_cache_for_the_restart();
@@ -1342,7 +1339,7 @@ impl Harness {
         // RESUMED announces itself when its thread opens, but a child this daemon HOLDS is
         // `subagent_record::decide`'s `Leave` - nothing is spawned for it, so nothing here has ever
         // said it is there, and a session reopened inside one daemon (a parked session, a
-        // `/resume`) drew no row for a child that was working the whole time (R531).
+        // `/resume`) drew no row for a child that was working the whole time.
         self.subagents.announce_children();
         // A provider-trouble notice a dead daemon left standing is in this hub's view already, and
         // is this session's to lift when its door next answers.
@@ -1376,9 +1373,9 @@ impl Harness {
         };
         let me = self.session_registry.instance().to_string();
         let back_ms = self.session_registry.started_ms();
-        // When this session is being opened - the clock the restore threshold is applied to
-        //: the operator's rule is *"more than 1 hours after the stop"*, and a session
-        // opened hours after the daemon came back is exactly the case the threshold exists for.
+        // When this session is being opened - the clock the restore threshold is applied to. The
+        // rule is "more than 1 hours after the stop", and a session opened hours after the daemon
+        // came back is exactly the case the threshold exists for.
         let opened_ms = letibot_sessionlog::event::now_ms();
         let sid = self.cfg.session_id.clone();
         // Where this session's own job output lands (`<owner root>/tmp/spill/job-<id>.out`): a job
@@ -1701,10 +1698,8 @@ impl Harness {
         let ended = |job: &JobRecord, ctx: &letibot_tokencore::store::JobContext| {
             ctx.started_ms.saturating_add(job.elapsed_ms)
         };
-        // A job that ended BEFORE the turn this restart cut off began is not what the session was
-        // running - it is history - so the notice does not list it (mac1 #4478: a notice listed a
-        // job that ended 2h58m before the stop). Its delivery is recorded on the way out, so the
-        // next open does not list it either: an ending nobody can act on is not owed to anyone.
+        // A job that ended before the cut-off turn began is history, so the notice does not list
+        // it. Its delivery is recorded on the way out, so the next open does not list it either.
         let interrupted_at = self.open_turn_began_ms(&store);
         let settled: Vec<_> = settled
             .into_iter()
@@ -1774,7 +1769,7 @@ impl Harness {
         // A report whose ONLY news is job results older than the session's last finished turn is a
         // record, not work. It is filed as a transcript row the model reads at its next real turn
         // and the endings it names are acked with the row; the notice opens no turn, which on a
-        // long session is a whole prefill spent saying no action is needed (R710).
+        // long session is a whole prefill spent saying no action is needed.
         if crate::restart::nothing_to_act_on(
             &lines,
             kept_block.is_some(),
@@ -1973,9 +1968,8 @@ impl Harness {
         let jobs = self.running_jobs(&board);
         crate::restart::Owed {
             // The whole transcript, not the store's `last_item`: whether a turn is open is a state
-            // its rows carry, and a notice filed after a finished turn is the row that used to
-            // make one look unfinished. A park restored with the session owes its turn at its own
-            // instant, not now.
+            // its rows carry, and a notice filed after a finished turn must not make it look
+            // unfinished. A park restored with the session owes its turn at its own instant.
             mid_turn: self
                 .limit_park
                 .is_none()
@@ -2220,15 +2214,11 @@ impl Harness {
         self.submit_items_then(items, |_| {})
     }
 
-    /// R442: the prompts the operator sent while nothing could hear them, as the rows they become at
+    /// The prompts the operator sent while nothing could hear them, as the rows they become at
     /// the top of the conversation being prefilled.
     ///
-    /// A re-ingest's carry is the reprefill: it moves the whole conversation onto a prompt the server
-    /// has to read from the beginning, and it holds this session's worker for its whole length. A
-    /// prompt typed during it used to wait in the queue lane and open a turn of its own after the
-    /// carry - a second prefill, and the operator waiting through an answer to the previous question
-    /// before asking this one. These go in FIRST instead, so the one prefill the carry is paying for
-    /// covers them and generation starts at the end of the last.
+    /// A re-ingest's carry is the reprefill and holds the worker for its length. These go in
+    /// first, so the one prefill covers them instead of a second prefill for a turn of their own.
     ///
     /// Only the `steer` lane rides: `queue` says "as a turn of my own", and a carry has no turn to
     /// be beside. The row is built the way the submit door builds one - the words first and whole,
@@ -2299,7 +2289,7 @@ impl Harness {
         // then starts before the rows, since the append publishes and a waiting head should read `turn`.
         // Idempotent: a wall-continuation arrives with the clock running.
         //
-        // R412: on the turn that opens with the daemon's own restart sentence, the re-seat's sentence
+        // On the turn that opens with the daemon's own restart sentence, the re-seat's sentence
         // joins that row as a second paragraph instead of opening a message of its own. Two rows are
         // two messages to the model and to anyone reading the transcript; the restart's reprefill and
         // the re-ingest's cold prefill were being spent on the same turn-opening bytes.
@@ -2319,7 +2309,7 @@ impl Harness {
                 }
             }
         }
-        // R442: what the operator sent while that was getting ready goes on top of these rows, in the
+        // What the operator sent while that was getting ready goes on top of these rows, in the
         // order they typed it and after the words that opened this turn. Taken here rather than inside
         // the carry, because the carry does not know that this turn's own prompt comes first.
         if reprefilling {
@@ -2505,12 +2495,12 @@ impl Harness {
         out
     }
 
-    /// R568: whether the last turn ended on a provider failure whose request `/retry` kept.
+    /// Whether the last turn ended on a provider failure whose request `/retry` kept.
     pub(crate) fn has_failed_turn(&self) -> bool {
         self.retry_request.is_some()
     }
 
-    /// R568: continue the failed turn by asking its last request again as it stood - no user
+    /// Continue the failed turn by asking its last request again as it stood - no user
     /// row, notice row or steering text - on the session's current model.
     pub fn retry_failed_turn(&mut self) -> Result<Reply, HarnessError> {
         let Some(req) = self.retry_request.clone() else {
@@ -2602,7 +2592,7 @@ impl Harness {
     /// cannot fit with its own reserve compacts FIRST and runs, and a wall no round-sized compaction
     /// can clear stops the turn, which is the honest half a `Harness` can do alone.
     fn stop_the_turn_at_the_wall(&mut self, round: usize) -> Result<(), HarnessError> {
-        // R712, widened: first the door itself. `providers.toml` may say another address, key or
+        // Widened: first the door itself. `providers.toml` may say another address, key or
         // window than the one this session started on - a door moved behind a router after the
         // start, or widened, or narrowed - and the round below plans against whatever
         // `context_window` holds and posts to whatever client `provider` holds. One `stat` when the
@@ -3047,7 +3037,7 @@ impl Harness {
                 Err(e) => {
                     if let HarnessError::Endpoint { said, .. } = &e {
                         self.retry_request = Some(self.retry_snapshot(round_retry.as_ref(), &tail));
-                        // R737: the door's window ran out inside the turn - the ending is the one
+                        // The door's window ran out inside the turn - the ending is the one
                         // notice, and the watch that offers `/retry` is armed here, where the
                         // ending is final. No-op unless the wait was the door's own.
                         self.arm_comeback(said);
@@ -3070,7 +3060,7 @@ impl Harness {
                 let after = ok.items.len() + ok.steering_applied.len();
                 match rows.len().checked_sub(after) {
                     Some(0) => self.session.prompt_prefix_len() as u64,
-                    // R732: the anchor is the prompt as the next request would SEND, so a tool result
+                    // The anchor is the prompt as the next request would SEND, so a tool result
                     // a provider door carries capped counts capped, never at the stored row's size.
                     Some(n) => self.sent_len_at(n),
                     None => self.sent_len(),
@@ -3503,7 +3493,7 @@ impl Harness {
     }
 
     /// The `ssh` calls this session has already made, each with the transcript row it is on
-    /// (R458, mac1 #4227). Read from the hub's retained rows, because a row is the text a call
+    ///. Read from the hub's retained rows, because a row is the text a call
     /// was: the operand is read out of it by the same reader the predicates use, and the call
     /// this round is running now is left out of its own history.
     fn earlier_ssh_calls(
@@ -3514,7 +3504,7 @@ impl Harness {
     }
 
     /// The round's calls, each as its appended row. Independent calls run in one pool, whatever
-    /// their access class (R617); a barrier - a write, an exclusive tool, an unknown name - runs
+    /// their access class; a barrier - a write, an exclusive tool, an unknown name - runs
     /// alone with the batches on either side of it waiting. Rows keep call order, because GLM's
     /// template sorts results by it and any other order rewrites cached bytes. Answers the rows
     /// and whether one gave the floor back to the operator. `pub(crate)` because the pooling is a
@@ -3527,9 +3517,9 @@ impl Harness {
     ) -> (Vec<TranscriptItem>, bool) {
         self.sync_immediate_modes();
         // The model proposed these calls at one moment, and a call a barrier held has spent that
-        // wait before it began: the clock a foreground budget counts from (R617).
+        // wait before it began: the clock a foreground budget counts from.
         let proposed = Instant::now();
-        // R458 (mac1 #4227): the ssh calls this session has already made, each with its
+        // the ssh calls this session has already made, each with its
         // transcript row, so a `pgrep -f` that matches a client one of them left behind says
         // WHICH call it was (a `nohup` launcher lingers, and its argv is that call's operand).
         self.runtime.set_ssh_calls(self.earlier_ssh_calls(calls));
@@ -3542,7 +3532,7 @@ impl Harness {
         let batches = self.runtime.batches(calls);
         for (at, range) in batches.iter().enumerate() {
             // A call in the next batch is waiting for this one: its row says what it waits behind
-            // rather than sitting `proposed` with no reason (R617).
+            // rather than sitting `proposed` with no reason.
             if let Some(ahead) = calls.get(range.end - 1)
                 && let Some(waiting) = batches.get(at + 1)
             {
@@ -3596,7 +3586,7 @@ impl Harness {
     /// call order. A call still running at the session's threshold - counted from the proposal,
     /// and never one whose tool keeps its own clock (`bash`) - is moved to the background: the
     /// round answers it `Backgrounded` and the turn goes on, while the thread's own result reaches
-    /// the model as a message when it ends (R617).
+    /// the model as a message when it ends.
     fn run_this_batch(
         &mut self,
         turn_id: &str,
@@ -3656,7 +3646,7 @@ impl Harness {
                 let ran_at = Instant::now();
                 self.call_pool.spawn(move || {
                     // A call the round had queued when the operator stopped the turn is answered
-                    // rather than begun: a turn that ended starts no new work (R617). A call that
+                    // rather than begun: a turn that ended starts no new work. A call that
                     // had already begun is the tool's to end - `bash` leaves a background or kept
                     // job running and kills a turn-scoped one.
                     let stopped = rt.not_started_if_stopped(&turn, &call_owned, sink.as_mut());
@@ -3952,8 +3942,8 @@ impl Harness {
                 // it tried and for how long, so the ending is its sentence rather than one call's error under
                 // `FAILED` with no count. The typed cause rides along, since `switch_back_notice` asks which 4xx.
                 // A round whose door never sent a first byte is the bound's account and not the ladder's,
-                // because the ladder counted none of those sends (R451); that sentence names the setting.
-                // A door that was not there at all is its own account (R542): it names the address.
+                // because the ladder counted none of those sends; that sentence names the setting.
+                // A door that was not there at all is its own account: it names the address.
                 return Err(HarnessError::Endpoint {
                     said: self
                         .connect_ending
@@ -4023,31 +4013,31 @@ impl Harness {
         let mut limit_retries = 0u32;
         // How many of the long waits after a spent ladder on a failing server this round has taken.
         let mut endpoint_waits = 0usize;
-        // R568: the operator's own door is usually our server restarting, so a refused connect
-        // takes the endpoint waits instead of R542's fail-fast.
+        // The operator's own door is usually our server restarting, so a refused connect
+        // takes the endpoint waits instead of failing fast.
         let self_door = self
             .cfg
             .provider
             .as_ref()
             .is_some_and(|p| p.self_hosted(self.cfg.providers_file.as_deref()));
-        // R451: how many times this round has been sent because the door never sent a first byte.
+        // How many times this round has been sent because the door never sent a first byte.
         // Its own count, and not the ladder's: see the arm under the failure.
         let mut first_byte_misses = 0u32;
-        // R542: whether `endpoint_refused` has been said this round for an address the box cannot
+        // Whether `endpoint_refused` has been said this round for an address the box cannot
         // reach at all. That class waits on the offline ladder, which can ask a hundred times in
         // an hour, and the sentence is said once.
         let mut refusal_said = false;
-        // R683: how many calls this round has made to an address with nothing behind it, and how
+        // How many calls this round has made to an address with nothing behind it, and how
         // long it has waited between them. This is its own brief bound, not the ladder's 31 s and
         // not the self door's minute waits: nothing starts a listener by waiting.
         let mut unreachable_attempts = 0u32;
         let mut unreachable_waited = std::time::Duration::ZERO;
-        // R737: whether the one "the model server is restarting" notice has been said this round.
+        // Whether the one "the model server is restarting" notice has been said this round.
         let mut restart_said = false;
         // The ending a spent bound decides, said by `judge_the_round` in place of the ladder's,
         // which counted none of these attempts. Cleared here so it cannot outlive this round.
         self.first_byte_ending = None;
-        // And the same for a door that was not there at all (R542).
+        // And the same for a door that was not there at all.
         self.connect_ending = None;
         let outcome = loop {
             self.sync_immediate_modes();
@@ -4063,15 +4053,12 @@ impl Harness {
             if self.read_the_asked_switch(ReadAs::Boundary)? {
                 self.stop_the_turn_at_the_wall(round)?;
             }
-            // R509: a door this daemon has already been told cannot pay is not worth a request. The
-            // refusal is the one it gave - kept, so the sentence carries the vendor's own words - and
-            // what happens next is R479's shape: the same model on a sibling door, asked again INSIDE
-            // this turn, or an ending here with nothing sent at all.
+            // A door already known not to pay is not worth a request. The vendor's refusal is kept
+            // for the sentence; next is the same model on a sibling door inside this turn, or an
+            // ending with nothing sent.
             //
-            // A PERSON's own prompt is the exception, and it is not a loophole: it is the one call
-            // that can prove a top-up, and a mark nothing could lift would lock a session out of a
-            // door the operator had just paid for. Every unbid turn - a child's, a continuation, a
-            // nag, a seat's line - is refused at once.
+            // A person's own prompt is the exception: it is the one call that can prove a top-up.
+            // Every unbid turn - a child's, a continuation, a nag, a seat's line - is refused.
             if !self.a_person_opened_this_turn()
                 && let Some((why, kept)) = self.a_door_that_cannot_pay()
             {
@@ -4113,7 +4100,7 @@ impl Harness {
                     }
                 }
             }
-            // R711: a door whose SERVER reports every seat working is not sent into. The count is
+            // A door whose SERVER reports every seat working is not sent into. The count is
             // read there rather than from this daemon, because a fleet is several hosts driving one
             // box and the queue a round joins is inside the server, invisible to every head. The
             // wait says so on the trouble line and sends the round the moment a seat frees; its
@@ -4157,7 +4144,7 @@ impl Harness {
                     });
                 }
             }
-            // R735: the placement log's request row, said HERE because this is the moment the door
+            // The placement log's request row, said HERE because this is the moment the door
             // is final and its seats are known - the last point at which the round could still have
             // gone elsewhere. A retried attempt is another request and gets another row.
             self.placement_request(round);
@@ -4218,7 +4205,7 @@ impl Harness {
                     .prefill_poll,
             );
             // The stall reading is this attempt's own: cleared here so a stall a PREVIOUS
-            // attempt measured cannot let a plain `/models` line cut a healthy call (R421),
+            // attempt measured cannot let a plain `/models` line cut a healthy call,
             // and set by this attempt's watch when its silence passes the threshold.
             self.stalled
                 .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -4232,7 +4219,7 @@ impl Harness {
                 stalls,
                 // Cloned, because the round's own failure reads it afterwards: whether anything
                 // arrived at all is what makes a timeout a first byte's rather than the answer
-                // budget's (R451), and the watch moves nothing.
+                // budget's, and the watch moves nothing.
                 spoke.clone(),
                 // And the door's own word that it is busy with this prompt: a prefill bar or a queue
                 // depth on the screen is the progress the stall claim was contradicting.
@@ -4243,13 +4230,13 @@ impl Harness {
                 self.stalled.clone(),
             );
             // The prompt is about to go out and nothing has come back. Said BEFORE the send, so the
-            // head's row names what is happening instead of `Responding` (R514) - and the door it
+            // head's row names what is happening instead of `Responding` - and the door it
             // names is kept, because THIS attempt's failure must be filed against the host that took
             // it, which a switch taken at the boundary before `outage_failed` no longer is.
             let attempt_host = self.announce_first_byte(first_byte_misses + 1);
             // A local prefill is a read blocked on a server that has said nothing yet, and the
             // stream's per-frame door cannot reach a frame that has not come: until this round
-            // speaks, its read carries the cancel the operator's Esc raises (R710).
+            // speaks, its read carries the cancel the operator's Esc raises.
             let prefill_stop = (self.provider.is_none()
                 && !spoke.load(std::sync::atomic::Ordering::SeqCst))
             .then(|| self.watch_the_prefill_for_a_stop(spoke.clone()));
@@ -4263,13 +4250,10 @@ impl Harness {
                 // A cloud turn: the transcript as messages, the ledger as the
                 // record. Same events, same verdicts, same TurnOk.
                 Some(p) => {
-                    // This round owes an answer: a reply the door cut at its cap is asked for the
-                    // rest of, and a reply that says nothing is asked for again once (R431, R432 -
-                    // both measured on `darwin/darwin-180b`). Cleared the moment the round is back,
-                    // so it cannot reach a compaction summary running on this same engine: that
-                    // round's cap IS its budget, and a record longer than its room is a worse
-                    // answer than a short one. A cheap wake's round is capped by design and its
-                    // silence is the answer, so it is never asked twice.
+                    // This round owes an answer: a reply cut at its cap is asked for the rest, and
+                    // an empty reply is asked again once. Cleared when the round is back, so it
+                    // cannot reach a compaction summary on this engine, whose cap is its budget. A
+                    // cheap wake's round is capped by design and its silence is the answer.
                     self.engine.expect_an_answer = !self.cheap_turn;
                     // And how many times it is owed: a session's own bound, so a door that answers at
                     // its cap every round is not a turn that never ends, and a person who wants the
@@ -4397,26 +4381,23 @@ impl Harness {
                 }
                 continue;
             }
-            // This attempt failed, and the outage it belongs to remembers how many have: the record changes
-            // here and is published nowhere, because the row is written once when the outage ends. After the
-            // key arm, since a refused key is that card's news and not the endpoint's weather. The host is the
-            // one the attempt was SENT to: a `/models` taken at the boundary above moves `self.provider`, and a
-            // failure filed against the door the session moved TO is the wrong endpoint at the wrong instant
-            // (R514, mac1 #4531).
-            // R737: a self door that is restarting - refused, reset before the first byte, or a
-            // 503 while it loads - waits out its own bound instead of R683's three tries over five
-            // seconds. Read here because the outage row's bound depends on it. A daemon that
-            // retries nothing means it, as the offline budget reads it.
+            // The outage's record changes here and is published nowhere: the row is written once
+            // when the outage ends. After the key arm, since a refused key is that card's news. The
+            // host is the one the attempt was SENT to: a boundary `/models` moves `self.provider`.
+            //
+            // A self door that is restarting - refused, reset before the first byte, or a 503
+            // while it loads - waits out its own bound instead of three quick tries. Read here
+            // because the outage row's bound depends on it.
             let restart_wait = self_door
                 && self.cfg.http_retries > 0
                 && restarting_door(&e, spoke.load(Ordering::SeqCst));
-            // R737: any other HTTP answer means the door is back; the wait's notice comes down
+            // Any other HTTP answer means the door is back; the wait's notice comes down
             // before this failure's own notice replaces it.
             if !restart_wait {
                 self.door_back();
             }
             self.outage_failed(&e, &attempt_host, restart_wait);
-            // R542: a door that is not there is not a SLOW one. A refused connection (and a name
+            // A door that is not there is not a SLOW one. A refused connection (and a name
             // that does not resolve, and an address no route reaches) answers in microseconds:
             // there is nothing on the other end to be working on the prompt, so no first-byte
             // deadline in the tree can outlast it and waiting one out is waiting for somebody
@@ -4427,7 +4408,7 @@ impl Harness {
             // A refused connection is said on every attempt of its short ladder; a name or a
             // route the box cannot reach at all waits on the offline budget, which can ask a
             // hundred times in an hour, and that one is said once. A restarting self door is
-            // also said once (R737): its notice is the one that carries the waiting.
+            // also said once: its notice is the one that carries the waiting.
             let every_attempt = !letibot_http::retry::Policy::is_offline(&e) && !restart_wait;
             if nothing_listens && !restart_wait && (every_attempt || !refusal_said) {
                 refusal_said = true;
@@ -4440,16 +4421,11 @@ impl Harness {
                 );
                 self.note_provider_trouble();
             }
-            // R451: the door said NOTHING at all, and this is not the ladder's failure to run. The
-            // ladder counts CALLS, and every endpoint wait below starts a fresh one, so one
-            // 212k-token prompt went out 48 times over nearly an hour on a session whose cold
-            // prefill takes 93 s: each send fell inside the same 60 s of silence that had killed
-            // the last, and each one closed the connection while the server was still working
-            // through the prompt, so the server started that work again from nothing. A first-byte
-            // miss gets its own bound, said once per retry, and a deadline that WIDENS rather than
-            // repeating itself: a server mid-prefill answers LATER, not inside the same silence.
-            // (A door that opened its stream and then sent nothing for the whole answer budget is
-            // the same fact from here - the round produced nothing - and is bound the same way.)
+            // The door said nothing at all. The ladder counts calls and each endpoint wait starts
+            // a fresh one, so a slow prefill would be re-sent indefinitely, each send closing the
+            // connection mid-work. A first-byte miss gets its own bound, said once per retry, and
+            // a deadline that widens: a server mid-prefill answers later, not inside the same
+            // silence. A stream that opened and then sent nothing is bound the same way.
             let first_byte_miss = !spoke.load(Ordering::SeqCst)
                 && matches!(
                     &e,
@@ -4469,7 +4445,7 @@ impl Harness {
             };
             let d = self.cfg.deadlines_for(self.cfg.provider.as_ref());
             let wait = if restart_wait {
-                // R737: the operator's own door is restarting. The waits double from two seconds
+                // The operator's own door is restarting. The waits double from two seconds
                 // and cap at thirty, until `self_door_restart_budget` is spent; the notice is said
                 // once, before the first wait, and the ending names the window and `/retry`.
                 unreachable_attempts += 1;
@@ -4551,7 +4527,7 @@ impl Harness {
                     }
                 }
             } else if refused_connection(&e) {
-                // R683: a port with nothing behind it is retried briefly and then the turn ends
+                // A port with nothing behind it is retried briefly and then the turn ends
                 // naming it (or moves to `[fallback]`). Every further call reaches the same empty
                 // port in microseconds, so a ladder or an endpoint wait buys nothing. A name that
                 // does not resolve or a route the box cannot reach keeps the offline budget
@@ -4733,18 +4709,10 @@ impl Harness {
                         // round again, on a growing step, so a turn is not lost to an outage that
                         // passes while nobody watches.
                         //
-                        // R451: not when a first byte was never sent and that bound is spent - the
-                        // sentence above is what decides this round. Each of these waits starts a
-                        // fresh ladder, which is how one prompt reached 48 sends; re-sending a
-                        // request the door cannot answer inside its deadline buys nothing but a
-                        // prefill the server throws away.
-                        //
-                        // R542: and not for an address nothing answers at. These rungs are the
-                        // daemon waiting out a SERVER that is up and failing - a model reloading,
-                        // a box under load - and the shipped ladder is 1, 2, 5, 10, 30, 30, 30
-                        // MINUTES. Nobody can start a listener by waiting, so the round's ending is
-                        // the whole answer: the operator's own report is a session that sat on
-                        // `attempt 1 of 3 · 27s of 5m00s` against a port with nothing in it.
+                        // Not when the first-byte bound is spent: each wait starts a fresh ladder,
+                        // and re-sending what the door cannot answer in time only buys a prefill
+                        // the server throws away. And not for an address nothing answers at: the
+                        // ladder runs for minutes, and waiting starts no listener.
                         let wait_cap = if self_door {
                             self.cfg.endpoint_waits.len().min(SELF_DOOR_ENDPOINT_WAITS)
                         } else {
@@ -4753,7 +4721,7 @@ impl Harness {
                         let next_wait = (endpoint_waits < wait_cap)
                             .then(|| self.cfg.endpoint_waits.get(endpoint_waits).copied())
                             .flatten();
-                        // R683: and never for an address nothing answers at, whoever hosts it: that
+                        // And never for an address nothing answers at, whoever hosts it: that
                         // class takes `UNREACHABLE_ATTEMPTS` short tries and then fails or moves.
                         if next.is_none()
                             && self.first_byte_ending.is_none()
@@ -4852,10 +4820,10 @@ impl Harness {
                                     &e,
                                     opens_a_turn,
                                     outage.as_ref(),
-                                    // R451's bound and not the ladder's is what ended this round, and
-                                    // the sentence says which (R479).
+                                    // The first-byte bound and not the ladder's is what ended this
+                                    // round, and the sentence says which.
                                     self.first_byte_ending.is_some(),
-                                    // R683: a port with nothing behind it says its own sentence,
+                                    // A port with nothing behind it says its own sentence,
                                     // naming the model, the address and the cause.
                                     refused_connection(&e).then(|| {
                                         unreachable_ending(
@@ -4915,7 +4883,7 @@ impl Harness {
                                 });
                             }
                         }
-                        // R542: the door was not there, so the ending names the address and the
+                        // The door was not there, so the ending names the address and the
                         // ladder's own account of how many times it was asked. `judge_the_round`
                         // says this in place of the ladder's sentence, which cannot name a door.
                         // NOT when the no-network budget is what ran out: `Ladder::ending` already
@@ -4986,7 +4954,7 @@ impl Harness {
     /// firing is not delivered twice. The boundary is also where a `/mode` and a door call are taken.
     fn apply_queued_head_run(&mut self) {
         while let Some(cmd) = self.hub.try_head_run_command() {
-            // WHO this door knows acted (R535), read off the queue's own command and this session's
+            // WHO this door knows acted, read off the queue's own command and this session's
             // hub: a line a program's head typed is not a person's act, and the parked and the
             // immediate paths below must agree about it.
             let by = Voice::of_command(&cmd, Some(&self.hub)).operator_actor();
@@ -5117,7 +5085,7 @@ impl Harness {
             // thread, since the question door blocks its caller until it is answered. The moment is
             // RESOLVED and RECORDED here, though, not left to the card: this door has `&mut self`,
             // so a conversation switch is pended for the turn's end before the card is posed, and a
-            // line this turn would refuse is answered here rather than dropped (R500). The card's
+            // line this turn would refuse is answered here rather than dropped. The card's
             // answer, when one comes, promotes or replaces what stands.
             let asks = when == crate::slash::ModelsWhen::Ask
                 || (plain_asks
@@ -5160,7 +5128,7 @@ impl Harness {
             // reads it at its next boundary - a `now` also raises the abort that cancels the call in
             // flight. This is the mid-turn door, so a `now` or `next-round` is RECORDED rather than
             // applied: the ladder goes on against the model the turn started on, and said now - or a
-            // shortcut that answered nothing for a minute reads as a click nobody heard (R500).
+            // shortcut that answered nothing for a minute reads as a click nobody heard.
             if let Some(moment) = SwitchWhen::of_line(when) {
                 self.switch_ask.stash_line(line.clone(), moment);
                 // A fold's moment is recorded the way the turn's end is: read here, so it is pended
@@ -5232,17 +5200,13 @@ impl Harness {
         })
     }
 
-    /// R514: the prompt is OUT on this attempt and nothing has come back, published BEFORE the
-    /// send so a head can say what is happening instead of `Responding`. One event per SEND: a
-    /// retry publishes again with its own place in the ladder and the wider deadline it is given,
-    /// and nothing withdraws it - a head takes it down on the first thing that proves the door
-    /// answered.
+    /// The prompt is OUT on this attempt and nothing has come back, published before the send so
+    /// a head can say what is happening instead of `Responding`. One event per send; a head takes
+    /// it down on the first thing that proves the door answered.
     ///
-    /// `cold` is the one claim about a cache this daemon is entitled to make: a prefix cache belongs
-    /// to a DOOR, and [`Harness::doors_sent`] is the doors this session has actually been sent to, so
-    /// a door absent from it has never seen these bytes. Nothing here reads a vendor's cache, and a
-    /// warm door says nothing rather than guessing (a switch says its cost; see
-    /// `Harness::cold_prefill_said`).
+    /// `cold` is the one cache claim this daemon is entitled to: a door absent from
+    /// [`Harness::doors_sent`] has never seen these bytes. A warm door says nothing rather than
+    /// guessing.
     ///
     /// Answers the host this attempt goes to, which the round keeps: a failure is filed against the
     /// door that TOOK the request, and by the time one is filed a switch may have moved the session.
@@ -5281,7 +5245,7 @@ impl Harness {
     /// Records a failed attempt on the outage. The host named is the one contacted, not the local endpoint:
     /// `host` is what the ATTEMPT was sent to, read before the request left, because a switch taken at the
     /// boundary between the send and this call moves `self.provider` and the failure still belongs to the
-    /// door that took it (R514).
+    /// door that took it.
     /// From the second failure it moves the session's ONE live line - never a row: the line is withdrawn when
     /// the ladder ends, and a failure the ladder never retried is not an outage at all.
     fn outage_failed(&mut self, e: &letibot_turn::HttpError, host: &str, restarting: bool) {
@@ -5314,18 +5278,16 @@ impl Harness {
                 said: e.to_string(),
                 reason: reason.clone(),
                 log: vec![stamp(&reason)],
-                // R683: the bound a refused connect is retried to, so the line says `retry n/N`.
-                // A restarting self door is not bounded by a count (R737), so its line says the
+                // The bound a refused connect is retried to, so the line says `retry n/N`.
+                // A restarting self door is not bounded by a count, so its line says the
                 // count alone.
                 unreachable_of: (refused_connection(e) && !restarting)
                     .then(|| UNREACHABLE_ATTEMPTS.min(self.cfg.http_retries.saturating_add(1))),
             }),
         };
         if let Some(old) = displaced {
-            // The session moved to another DOOR; this one did not give up. Written as its own
-            // outcome, because a `gave_up` here is a row against a host at a moment when the call
-            // that failed belonged to another (mac1 #4531: `api.kimi.ai gave_up` 58 s after a
-            // switch to GLM, whose request was the one that timed out).
+            // The session moved to another door; this one did not give up. Its own outcome, so the
+            // row does not blame a host for a call that belonged to another.
             self.end_outage(&old, Ended::Moved);
         }
         if let Some(o) = self.outage.as_ref()
@@ -5423,10 +5385,9 @@ impl Harness {
             let now = letibot_sessionlog::event::now_ms();
             let kept = super::door_limits::Kept::of(e, now);
             super::door_limits::note_refused(&pc.name, code, now);
-            // And the DOOR, when it is money: R509. A balance is the one refusal no wait and no
-            // second call changes, so the fact is kept for the daemon's life and every later spawn
-            // and turn asks it before spending a request - four `task` spawns were started onto a
-            // pay-as-you-go `glm` and died of `429 (1113)` before anything said so.
+            // And the door, when it is money. A balance is the one refusal no wait and no second
+            // call changes, so the fact is kept for the daemon's life and every later spawn and
+            // turn checks it before spending a request.
             if letibot_http::retry::Policy::is_out_of_money(e)
                 && let Some(kept) = kept.clone()
             {
@@ -5505,7 +5466,7 @@ impl Harness {
     /// Is the model itself the likely fault? A refusal, a spent account, a server that is down, or a run
     /// of timeouts long enough to stop reading as weather. The first two are the provider's own words; a
     /// timeout says nothing about the model on its own, which is why it has to repeat - EXCEPT the one
-    /// timeout the daemon has already bounded out of the turn (R451), which needs no repetition.
+    /// timeout the daemon has already bounded out of the turn, which needs no repetition.
     fn worth_moving_for(&self, e: &letibot_turn::HttpError) -> bool {
         use letibot_http::retry::Trouble;
         match letibot_http::retry::Policy::trouble(e) {
@@ -5516,15 +5477,10 @@ impl Harness {
                 } else {
                     1
                 };
-                // R479: a door that has just failed to send a FIRST BYTE three times in this one turn
-                // has said everything a timeout can say about itself. R451's bound has already refused
-                // to send this prompt to that lane again, so what is left on the table is not "wait
-                // and see": it is the fallback or an ended turn. Measured 2026-12-09 on a self-hosted
-                // fork with a 100k prefill: three sends, each restarting the same cold prefill from
-                // nothing on the lane that had just timed out three times, and the turn ended although
-                // `[fallback]` named a lane that answers. Every OTHER timeout keeps the count - one
-                // round that timed out says nothing about the model, which is why the rule is
-                // `fallback_after_timeouts` and not one.
+                // A door that failed to send a first byte three times this turn has said all a
+                // timeout can say, and the first-byte bound will not send this prompt there again:
+                // what is left is the fallback or an ended turn. Every other timeout keeps the
+                // count, since one timeout says nothing about the model.
                 self.first_byte_ending.is_some()
                     || this_one >= self.cfg.fallback_after_timeouts.max(1)
             }
@@ -5534,7 +5490,7 @@ impl Harness {
             // from: the provider flips that door to `as_user` for the daemon's life, so the next
             // round on it is sent differently, and moving the session away would spend a metered
             // model on a refusal this door can now serve.
-            // R683: an address with nothing behind it is the model being out, whether or not the
+            // An address with nothing behind it is the model being out, whether or not the
             // wire failure says so: `[fallback]` is the answer to a server nobody started.
             Some(Trouble::Stall) | None => {
                 letibot_http::retry::Policy::nothing_listens(e)
@@ -5547,7 +5503,7 @@ impl Harness {
     /// without making it: a re-issued round carries the old turn's rest, which a thinking-mode
     /// provider refuses. One move makes it at once rather than at the turn's end - the LIMIT's, in
     /// `take_the_round`, where the round that hit the limit recorded nothing and is asked again on
-    /// the model that answers (R403); a dead endpoint's move keeps the turn-end shape, because its
+    /// the model that answers; a dead endpoint's move keeps the turn-end shape, because its
     /// notice says so and the turn a refusal ends is owed a continuation. Triggers: provider
     /// refusal, spent account, 5xx, or a long timeout run. Metered names only.
     pub(crate) fn fall_back_from(
@@ -5559,7 +5515,7 @@ impl Harness {
         let mut list =
             crate::leticode_config::fallback_for(&self.cfg.fallback_for, &self.cfg.fallback, &here)
                 .to_vec();
-        // R509: a refusal about MONEY is the same model's question, not another model's. The account
+        // A refusal about MONEY is the same model's question, not another model's. The account
         // behind this door cannot pay, and a sibling door of the same vendor (`glm-coding` for `glm`,
         // `deepseek-anthropic` for `deepseek`) is the SAME model on a different bill - the move that
         // keeps the conversation together and the one the operator made by hand when four spawns
@@ -5601,12 +5557,12 @@ impl Harness {
             }
             // And a door already marked out of balance in its own name: the account is the wider
             // fact, and a `providers.toml` door is not in `presets::ALL`, so this is the half the
-            // account rule cannot see (R509).
+            // account rule cannot see.
             if let Some(why) = self.door_out_of_balance(&name) {
                 self.fallback_skip(&name, &why);
                 continue;
             }
-            // R705: and one whose window the conversation no longer fits. The field moved a
+            // And one whose window the conversation no longer fits. The field moved a
             // session holding 526k tokens onto a 262144-token door and every turn after died at
             // the wall: a fallback into that wall is not a way out. With no name left that fits,
             // the session stays where it is, which is `after_the_ladder`'s own answer - parked on
@@ -5621,7 +5577,7 @@ impl Harness {
                 );
                 continue;
             }
-            // R711: and one whose server says every seat is working. A fallback exists to escape a
+            // And one whose server says every seat is working. A fallback exists to escape a
             // door that cannot answer, and a seat this box cannot get is that same wait wearing a
             // new name — with the count read at the server, so the sessions other hosts are running
             // there are in it. `switch_on_a_refusal` would refuse it anyway; saying it here is what
@@ -5673,7 +5629,7 @@ impl Harness {
 
     /// Why a round must not be sent to `name`'s door: this daemon has already been told the account
     /// behind it cannot pay. Both halves, the door's own mark and the account's - the door is what a
-    /// spawn or a turn names, and the account is what every door on one key shares (R509).
+    /// spawn or a turn names, and the account is what every door on one key shares.
     pub(crate) fn door_out_of_balance(&self, name: &str) -> Option<String> {
         let door = super::door_limits::door_of(name);
         super::door_limits::why_not(
@@ -5683,7 +5639,7 @@ impl Harness {
         )
     }
 
-    /// R509: why this session's own door must not be sent a request, with the refusal the daemon kept
+    /// Why this session's own door must not be sent a request, with the refusal the daemon kept
     /// so the sentence can carry the vendor's own words. `None` in the ordinary case - and the cheap
     /// question first, since nothing here reads the providers file while no door is out.
     fn a_door_that_cannot_pay(&self) -> Option<(String, letibot_turn::HttpError)> {
@@ -5816,7 +5772,7 @@ impl Harness {
             // round would report a round's stop as nothing at all.
             stopped: self.stopped.clone(),
             // And the stall reading, for `switch_asked`'s reason: a plain `/models` line is taken
-            // up mid-round only while the round is stalled, as it cuts the call like `now` (R421).
+            // up mid-round only while the round is stalled, as it cuts the call like `now`.
             stalled: self.stalled.clone(),
             // The one fact `mid_turn_switch_ok` reads, so the stalled round's pickup refuses
             // exactly the lines the attempt boundary would.
@@ -6501,7 +6457,7 @@ impl Harness {
     /// returns `Reask` so the round goes out on the new door without waiting out the rung.
     /// [`super::seats`] waits on it for the same reason: a seat held by another host must not
     /// swallow the operator's own line about moving somewhere else.
-    /// R737: wait out a self-hosted door that is down. The first wait is the backoff rung the
+    /// Wait out a self-hosted door that is down. The first wait is the backoff rung the
     /// arm above spent; after it the door is probed cheaply, and a door that does not answer is
     /// waited out again (every [`super::comeback::PROBE_EVERY`]) without sending the round. The
     /// round goes out again only once the door answers.
@@ -6896,7 +6852,7 @@ impl Harness {
     }
 }
 
-/// R737: how often a turn waiting on a self-hosted door probes it before sending the round
+/// How often a turn waiting on a self-hosted door probes it before sending the round
 /// again. Cheap enough to ask often: one GET to a door that is down or still loading.
 const WAIT_PROBE_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -6905,7 +6861,7 @@ const WAIT_PROBE_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 /// measured cold reload the ladder exists for. A caller that knows the port is dead sets it to 0.
 pub const MAX_HTTP_RETRIES: u32 = letibot_http::retry::STANDARD_RETRIES;
 
-/// R568: the steering source a round uses: the session's own, or none for a retry that must ask
+/// The steering source a round uses: the session's own, or none for a retry that must ask
 /// the failed request again with nothing spliced into it.
 #[allow(clippy::large_enum_variant)] // one per round; boxing a HubSteering buys nothing here
 enum RoundSteering {
@@ -6938,7 +6894,7 @@ impl letibot_turn::SteeringSource for RoundSteering {
     }
 }
 
-/// R451: how many times ONE round is sent to a door that never returned a first byte. Three, then
+/// How many times ONE round is sent to a door that never returned a first byte. Three, then
 /// the turn ends and says so: a server still working its way through a long prompt answers on the
 /// widened second or third attempt, and a door that is down does not answer at all, so past three
 /// the only honest thing left is the sentence. This is NOT the ladder's count — the ladder counts
@@ -6954,7 +6910,7 @@ fn first_byte_backoff(misses: u32) -> std::time::Duration {
     std::time::Duration::from_secs(1u64 << misses.saturating_sub(1).min(5))
 }
 
-/// R542: a door that is not there, in the words that name it and the address it was asked at.
+/// A door that is not there, in the words that name it and the address it was asked at.
 /// [`letibot_http::retry::Policy::nothing_listens`] decides when this sentence is the right one and
 /// nothing else does, so the sentence and the rule cannot drift apart. Three failures, three
 /// sentences: a name that resolves to nothing is not a port that refused a connection, and saying
@@ -6971,13 +6927,13 @@ fn nothing_listens_sentence(model: &str, host: &str, e: &letibot_turn::HttpError
     }
 }
 
-/// R683: a refused connect, and only that: a name that does not resolve or a route the box
+/// A refused connect, and only that: a name that does not resolve or a route the box
 /// cannot reach has the offline budget (`Policy::is_offline`), which is a bounded wait of its own.
 fn refused_connection(e: &letibot_turn::HttpError) -> bool {
     letibot_http::retry::Policy::what(e) == "the connection was refused"
 }
 
-/// R737: a failure a restarting self-hosted door produces BEFORE any byte of an answer: a refused
+/// A failure a restarting self-hosted door produces BEFORE any byte of an answer: a refused
 /// connection, a connection reset before the first byte, or the `503` a server answers while it is
 /// still loading. A round that started streaming and then broke keeps today's rule, which is why
 /// `spoke` is part of the question.
@@ -6994,7 +6950,7 @@ fn restarting_door(e: &letibot_turn::HttpError, spoke: bool) -> bool {
     }
 }
 
-/// R683: an address with nothing behind it, in the sentence a turn's ending and a `[fallback]`
+/// An address with nothing behind it, in the sentence a turn's ending and a `[fallback]`
 /// notice carry: the model, the address, and why nothing answered.
 fn unreachable_ending(
     model: &str,
@@ -7010,7 +6966,7 @@ fn unreachable_ending(
         "the host could not be reached" => {
             "no route to the host - the model server is not reachable from this box"
         }
-        // R737: the restarting self door's own failures, said as what they are. Only a refused
+        // The restarting self door's own failures, said as what they are. Only a refused
         // connect, a pre-first-byte reset and a 503 reach these arms: every other caller of this
         // sentence hands it a name, a route or a refusal.
         "the connection was reset" => "connection reset - the model server is restarting",
@@ -7023,7 +6979,7 @@ fn unreachable_ending(
     )
 }
 
-/// R737: the turn's ending when a self-hosted door stayed down for the whole restart window.
+/// The turn's ending when a self-hosted door stayed down for the whole restart window.
 /// It says what happened, and that `/retry` asks again when the door is back: a recovered door
 /// is offered by a notice and never replayed by the daemon.
 fn restart_ending(
@@ -7050,7 +7006,7 @@ fn restart_ending(
     )
 }
 
-/// R451: the turn's ending once a door has failed to send a first byte `attempts` times: why it
+/// The turn's ending once a door has failed to send a first byte `attempts` times: why it
 /// stopped, and the one number that would have let the prompt through. `Ladder::ending` cannot say
 /// this, because the ladder counted none of those sends; its words about a failure it never saw
 /// would read as "1 call, no waiting" over a turn that made three of them.
@@ -7109,9 +7065,7 @@ fn named_a_template_exception(e: &letibot_turn::HttpError) -> bool {
 
 /// How an outage ended. Three answers and not a bool, because `model.retry`'s outcome is a claim
 /// about a HOST: a session that moved to another door while this one was failing never gave up on
-/// it, and recording that as `gave_up` blames the wrong endpoint at the wrong instant (R514 - a
-/// `gave_up` landed against `api.kimi.ai` 58 s after a switch to GLM, whose request was the one
-/// that timed out).
+/// it, and `gave_up` would blame the wrong endpoint at the wrong instant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ended {
     /// The door answered: a retry that worked.
@@ -7159,7 +7113,7 @@ pub(crate) struct Outage {
     /// Every failed attempt as `<clock> · <reason>`, oldest first: the popup's list, so the reader
     /// who wants the shape of the outage has it on one click and not in six rows.
     log: Vec<String>,
-    /// R683: the bound an address with nothing behind it is retried to, so the live line reads
+    /// The bound an address with nothing behind it is retried to, so the live line reads
     /// `provider unreachable, retry n/N` rather than a count with no end in sight.
     unreachable_of: Option<u32>,
 }
@@ -7269,7 +7223,7 @@ fn fallback_notice(
         _ => String::new(),
     };
     // WHAT ran out. The ladder counts CALLS, and a door that never sent a first byte is bounded
-    // outside it (R451), so the ladder's count must not be cited as the reason that round ended -
+    // outside it, so the ladder's count must not be cited as the reason that round ended -
     // it made none of the sends that ended it. The bound is what says what the daemon decided.
     let ran_out = if first_byte_bound_spent {
         "it has stopped answering inside its first-byte deadline, and the daemon will not send \
@@ -7282,7 +7236,7 @@ fn fallback_notice(
     };
     // The provider's own words, and - for a refusal about money - what they mean in English: the
     // vendor's message often arrives in another language, and a row a person reads has to say whether
-    // the answer is *wait* or *top up* (R509).
+    // the answer is *wait* or *top up*.
     let said = match (unreachable, super::refusal::billing_words(e)) {
         (Some(said), _) => said,
         (None, Some(words)) => format!("{e} — {words}"),
@@ -7311,7 +7265,7 @@ fn limit_fallback_notice(why: &str, goes: WorkGoes) -> String {
     format!("[fallback] {why}. {on}")
 }
 
-/// R509: the row for a round that was NOT SENT to a door this daemon already knows cannot pay, and is
+/// The row for a round that was NOT SENT to a door this daemon already knows cannot pay, and is
 /// asked again on `now` inside the same turn. The limit's own notice cannot be borrowed: it says the
 /// round HIT something, and a sentence about a call that never went out would send the reader looking
 /// for it.
@@ -7417,7 +7371,7 @@ fn stopped_in_the_wait(
 /// cannot recover from the transcript: what refused, where it is now, and that nothing was lost.
 fn fallback_continuation_notice(was: &str, now: &str, e: &letibot_turn::HttpError) -> String {
     // A refusal about money says what the vendor said and what it MEANS: the model's own copy of the
-    // news has to name the wallet and not a status code (R509).
+    // news has to name the wallet and not a status code.
     let said = match super::refusal::billing_words(e) {
         Some(words) => format!("{}; {words}", refusal_word(e)),
         None => refusal_word(e),
@@ -7573,7 +7527,7 @@ fn openai_context_numbers(body: &str) -> Option<ContextLengthRefusal> {
     })
 }
 
-/// R412: the row the daemon's restart sentence opens a turn with. Every sentence `restart.rs`
+/// The row the daemon's restart sentence opens a turn with. Every sentence `restart.rs`
 /// builds stands on this header, and requiring it is what makes the fold safe to do by text: a row
 /// that carries it is the daemon talking about itself, which is the one message the re-seat's
 /// sentence belongs inside rather than beside.
@@ -7689,11 +7643,11 @@ impl SilenceWatch {
     /// `spoke` is the round's own word that it has started answering, set by the sink it streams through.
     /// `said` is the door's word that it is busy with this prompt - a prefill frame on its stream, or a
     /// reading its watch took - which is not an answer and so is not `spoke`.
-    /// `spoken` counts the deltas the sink has delivered: while it stays at zero the round is judged
-    /// from its start, as it always was; after it the watch measures the GAP between two deltas and
-    /// names a stall when one passes the threshold.
+    /// `spoken` counts the deltas the sink has delivered: at zero the round is judged from its
+    /// start; after it the watch names a stall when the gap between two deltas passes the
+    /// threshold.
     /// `stalled` is the session's own flag, set here when the notice fires: the steering poll reads
-    /// it to decide whether a plain `/models` line cuts THIS call rather than waits (R421).
+    /// it to decide whether a plain `/models` line cuts THIS call rather than waits.
     // One per flag the watch reads, and they are three subjects: the round's speech, the door's
     // word about this prompt, the session's stall. A struct would only rename them.
     #[allow(clippy::too_many_arguments)]
@@ -8271,7 +8225,7 @@ mod endpoint_retry {
         );
     }
 
-    /// R479: a round bounded out of the turn by the first-byte rule (R451) never saw the ladder run
+    /// A round bounded out of the turn by the first-byte rule never saw the ladder run
     /// on those sends, so the notice must not report the ladder as what ran out. It says the bound
     /// instead, and still names where the session went and that the work goes on.
     #[test]
@@ -8816,12 +8770,10 @@ mod endpoint_retry {
         assert!(!n.contains("has produced nothing"), "{n}");
     }
 
-    /// A progress frame DOES end the silence watch, and `spoke` still says the round has not
-    /// answered: the two are deliberately different flags. A prefill streaming `prompt_progress` for
-    /// longer than `slow_notice_seconds` (15 by default) was announced as a stall while the counters
-    /// were arriving - the operator's ruling on the shape this file used to pin the other way. R451's
-    /// first-byte ladder keeps reading `spoke`, so a door that showed a prefill and then timed out is
-    /// still a round that produced NOTHING and is not sent again on the ordinary rung wait.
+    /// A progress frame ends the silence watch, and `spoke` still says the round has not
+    /// answered: the two flags differ on purpose. A prefill streaming `prompt_progress` is not a
+    /// stall. The first-byte ladder keeps reading `spoke`, so a round that showed a prefill and
+    /// then timed out still produced nothing and is not re-sent on the ordinary rung.
     #[test]
     fn a_progress_frame_ends_the_silence_watch() {
         use letibot_sessionlog::SessionEvent;
@@ -9038,7 +8990,7 @@ mod endpoint_retry {
 
     /// What the fold is left with when the provider client has unwrapped the refusal: the client
     /// keeps `error.message` and drops the fields, so the `type` that named the wall is gone and the
-    /// sentence is all that is left. R560's field failure reached the fold in exactly this shape.
+    /// sentence is all that is left.
     #[test]
     fn the_unwrapped_llama_sentence_is_the_wall_and_brings_its_numbers() {
         assert_eq!(
@@ -9161,7 +9113,7 @@ mod endpoint_retry {
     }
 }
 
-/// The `ssh` calls in a session's rows, each with the row it is on (R458, mac1 #4227): a live
+/// The `ssh` calls in a session's rows, each with the row it is on: a live
 /// client an earlier call left behind carries its operand, so a notice that flags the match can
 /// name the call. `current` is this round's calls, which are not their own history.
 fn ssh_calls_in(
@@ -9202,7 +9154,7 @@ fn ssh_calls_in(
     out
 }
 
-/// What a call the round moved to the background answers with (R617): still running, with no job
+/// What a call the round moved to the background answers with: still running, with no job
 /// handle to wait on, because its result is delivered as a message once it ends.
 fn detached_result(
     call: &ToolCall,
@@ -9267,7 +9219,7 @@ fn no_answer_result(call: &ToolCall) -> letibot_tools::result::ToolResult {
 }
 
 /// A detached call's own result, delivered to the model as a prompt of its own once it ends: the
-/// turn it came from has gone on (R617).
+/// turn it came from has gone on.
 fn deliver_a_late_result(
     hub: &Arc<Hub>,
     me: &str,
@@ -9296,7 +9248,7 @@ fn deliver_a_late_result(
     );
 }
 
-/// The threads a round's calls run on, reused for the life of one harness (R617).
+/// The threads a round's calls run on, reused for the life of one harness.
 ///
 /// Not a fresh thread per call: a sandboxed command's parent is the THREAD that forked it, and
 /// bwrap's `--die-with-parent` (`PR_SET_PDEATHSIG`) kills the command when that thread exits. A
@@ -9418,7 +9370,7 @@ mod ssh_history_tests {
         }
     }
 
-    /// R458 (mac1 #4227): the history that names an earlier call is read from the rows, and
+    /// the history that names an earlier call is read from the rows, and
     /// this round's own call is not its own history.
     #[test]
     fn an_earlier_ssh_call_is_named_by_its_row_and_the_current_round_is_not() {
@@ -9460,7 +9412,7 @@ mod restarting_door_tests {
         }
     }
 
-    /// R737: refused always; a reset only before the first byte; a 503 while it loads. A round
+    /// Refused always; a reset only before the first byte; a 503 while it loads. A round
     /// that spoke keeps today's rule, and so does everything else.
     #[test]
     fn a_restarting_door_is_refused_a_pre_first_byte_reset_or_a_503() {

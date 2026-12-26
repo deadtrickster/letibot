@@ -154,7 +154,7 @@ const CUT_MARGIN: u64 = 8_192;
 /// The room a two-half fold needs beyond the prompt itself - `WRITE_ROOM` and `CUT_MARGIN`.
 const CUT_ROOM: u64 = letibot_turn::compaction::WRITE_ROOM + CUT_MARGIN;
 
-/// The room ONE rolling pass needs beyond the prompt (R532): the record a pass carries in, the ask
+/// The room ONE rolling pass needs beyond the prompt: the record a pass carries in, the ask
 /// after it, and the `max_tokens` its own record is written in - all four terms are sent in one
 /// request, and a door refuses one whose prompt and cap together outgrow its window. Below this
 /// `rolling_room` answers `None` and the daemon refuses the fold with its own sentence, so a window
@@ -201,7 +201,7 @@ fn a_window_the_fold_fits_in(cfg: &Config, prompt: u64) -> u64 {
     prompt + CUT_ROOM + sizing.headroom()
 }
 
-/// A window a ROLLING fold fits in: the prompt, the room one pass needs beyond it (R532), and the
+/// A window a ROLLING fold fits in: the prompt, the room one pass needs beyond it, and the
 /// reserve a turn needs. A fixture that must fold a long history at a small window takes this one -
 /// below `a_pass` over the prompt, `rolling_room` answers `None` and no fold of a long history can
 /// be planned at all.
@@ -286,7 +286,7 @@ fn a_stuck_session_is_released_by_a_measured_count_and_then_compacts_at_the_wall
     let prompt = the_prompt_this_box_composes("harnessd-refused-daemon-prompt", &parts, &cfg);
     let history = ten_reads_of(vocab, &dir, &rel);
     // The middle of the band: far enough above the fold's floor for a pass to be planned at all
-    // (`a_pass`, R532), far enough below the reads that they overrun it.
+    // (`a_pass`), far enough below the reads that they overrun it.
     let window = a_window_over_the_reads(prompt, history);
     let reserve = {
         let mut sizing = cfg.clone();

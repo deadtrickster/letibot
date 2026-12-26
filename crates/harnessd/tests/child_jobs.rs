@@ -240,7 +240,7 @@ fn a_child_that_ends_over_a_job_is_turned_back_and_answers_after_it() {
 
     // The turn-back turn: an agent row naming the job, and the hold's own words. Since the child is
     // HELD for the job it started (`children.rs::waiting_on_jobs`), the notice must not tell it to
-    // wait or to answer again - doing nothing is the wait (R513, mac1 #4522).
+    // wait or to answer again - doing nothing is the wait.
     let sent = rows_of(sub.hub(), Who::Agent);
     let notice = sent
         .iter()
@@ -398,7 +398,7 @@ fn a_child_that_ends_over_a_job_is_turned_back_and_answers_after_it() {
 
 /// The decision itself: nothing running is no notice, one job is one notice, and the same notice
 /// twice is not news - the metronome rule the plan check keeps, one subject over. The notice's own
-/// words are the HOLD's (R513, mac1 #4522): a child that ends its turn over a job has not answered,
+/// words are the HOLD's: a child that ends its turn over a job has not answered,
 /// so telling it to wait, or to answer again, tells it to do what ends the wait.
 #[test]
 fn a_running_job_is_turned_back_once_and_the_same_job_is_not_said_twice() {
@@ -434,7 +434,7 @@ fn a_running_job_is_turned_back_once_and_the_same_job_is_not_said_twice() {
         turn_back_for_jobs(&[a_job()], &mut again, &mut said, full).is_none(),
         "the same notice is not said twice"
     );
-    // And a seat narrowed below `job_kill` is not told about it (R513): the one verb the notice
+    // And a seat narrowed below `job_kill` is not told about it: the one verb the notice
     // names is said only where the seat holds it.
     let narrowed = Seat::of_names(["bash", "job_output", "job_wait"]);
     let mut left = JOBS_TURN_BACKS;

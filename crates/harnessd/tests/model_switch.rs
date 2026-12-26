@@ -178,7 +178,7 @@ fn same_vocab_asserts_the_weights_and_skips_the_probe() {
     assert_eq!(got, LocalSwitch::SameWeights);
 }
 
-/// R425: a template no dialect matches, on a daemon that HAS a vocabulary, is no longer a refusal.
+/// A template no dialect matches, on a daemon that HAS a vocabulary, is no longer a refusal.
 /// The vocabulary's family decides — its control tokens resolved as one family, and the switch's
 /// own fit check still refuses if that family's tokens do not resolve in the weights being loaded
 /// — and the sha of the bytes that matched nothing rides along so the switch can say out loud that
@@ -371,8 +371,7 @@ fn a_silent_endpoint_is_refused_by_name() {
 // --- the byte-vocabulary daemon: `None` ------------------------------------
 //
 // The family is `None` beside the vocabulary everywhere in this section: a daemon with no
-// vocabulary has no family to offer, which is exactly why an alien template is still refused here
-// (R425 moved the fallback onto the vocabulary, not onto a guess).
+// vocabulary has no family to offer, so an alien template is still refused here.
 
 /// A daemon with no vocabulary of its own still switches - to the weights the target itself
 /// reports. Nothing can be `SameWeights` there, so the decision is the ordinary cross-weights

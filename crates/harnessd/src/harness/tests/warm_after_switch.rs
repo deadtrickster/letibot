@@ -1,4 +1,4 @@
-//! R567: a switch that lands while no turn runs warms the new door's prompt cache in the
+//! A switch that lands while no turn runs warms the new door's prompt cache in the
 //! background - one capped request carrying the session's own prefix and transcript, recorded as
 //! a warm-up and never as a turn; a cloud door is left alone.
 
@@ -403,7 +403,7 @@ fn held_door(dir: &std::path::Path, port: u16, cache_keys: &str) -> std::path::P
     file
 }
 
-/// R742: the same request goes out again on a clock while the session waits past the door's TTL.
+/// The same request goes out again on a clock while the session waits past the door's TTL.
 /// Nothing about the conversation moves: no item, no ledger row, no turn - only the door's cache
 /// and the instrument row, which carries `keep-warm` so the two reasons are told apart.
 #[test]

@@ -277,7 +277,7 @@ pub fn git_place(workspace: &Path) -> (String, String, String) {
         }
         at = dir.parent();
     }
-    // R396: the seat's own folder is in no checkout and says nothing, so it is on the repository
+    // The seat's own folder is in no checkout and says nothing, so it is on the repository
     // the project root HOLDS - a session opened in `~/Projects/letibot` is on `letibot`'s branch.
     match crate::leticode_config::workspace::repository_of(workspace) {
         Some(repo) => (folder(&repo), branch_of(&repo.join(".git")), String::new()),
@@ -454,7 +454,7 @@ mod tests {
                 &path,
                 // Not `DEFAULT_PROJECT`: that project's room IS the host room, whose etiquette
                 // refuses a session's unaddressed line, so an announcement would have to carry it -
-                // and an announcement is for the whole room and is never passing by (R460). The
+                // and an announcement is for the whole room and is never passing by. The
                 // passing line this test is about has to be one in a room of its own.
                 "ffffffffffff",
                 None,
@@ -553,7 +553,7 @@ mod tests {
             git_place(&wt.join("crates")),
             ("letibot".into(), "z-r163".into(), "wt-x".into())
         );
-        // R396: a seat opened in the PARENT of the checkout and its worktree is on the
+        // A seat opened in the PARENT of the checkout and its worktree is on the
         // repository's branch, because its own folder says nothing better. The files are the ones
         // above; only the folder asked about is new.
         assert_eq!(

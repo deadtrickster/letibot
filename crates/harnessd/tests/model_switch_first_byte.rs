@@ -1,4 +1,4 @@
-//! R570: a model switch taken while the door holds its first byte must pose the WHEN card at
+//! A model switch taken while the door holds its first byte must pose the WHEN card at
 //! once and `now` must cancel the waiting request and ask the new door. Both the typed line and
 //! the picker's line (`models NAME when`) are the same question mid-turn.
 

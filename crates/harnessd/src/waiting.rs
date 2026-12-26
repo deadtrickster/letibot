@@ -1,11 +1,10 @@
 //! Which of the box's server queues this session's model calls join: llama-server's
 //! `X-Llama-Priority` - `interactive` while a person is waiting on the answer, `batch` otherwise.
 //!
-//! R723 sharpened the question from "is a head attached" to "can a person SEE it". A head says so
-//! itself (`ClientFrame::HeadVisibility`: terminal focus, `document.visibilitychange`), the hub
-//! keeps the word, and the grace below covers the moment between looking and not-looking that
-//! nobody reports. A head that never says anything is read as looked at while it is attached,
-//! which is the rule every build up to protocol 95 ran by.
+//! The question is whether a person can see the session. A head says so itself
+//! (`ClientFrame::HeadVisibility`: terminal focus, `document.visibilitychange`), the hub keeps the
+//! word, and the grace below covers the unreported moment around a look away. A head that never
+//! says anything is read as looked at while attached.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -151,7 +150,7 @@ impl PersonWaiting {
         self.state.store(NOBODY, Ordering::Relaxed);
     }
 
-    /// The line that opened this turn is a person's own typing. Read by the balance rule (R509): a
+    /// The line that opened this turn is a person's own typing. Read by the balance rule: a
     /// door this daemon has been told cannot pay is not sent a turn UNBIDDEN, and a person's own
     /// prompt is the one call that can prove a top-up - it is their act, not the daemon's.
     pub(crate) fn a_person_opened_this_turn(&self) -> bool {
@@ -228,7 +227,7 @@ fn attended(head: &HeadWord, now_ms: u64) -> bool {
 /// person waiting, whoever hands it the keyboard.
 ///
 /// The LIST lives in `letibot_sessionlog::stop::a_persons_head`, because the door that decides a
-/// stop's cause reads it too (R535): one list, so what a person's head is cannot be one thing here
+/// stop's cause reads it too: one list, so what a person's head is cannot be one thing here
 /// and another where a stop is recorded.
 pub(crate) fn a_persons_head(kind: &str) -> bool {
     letibot_sessionlog::stop::a_persons_head(kind)
@@ -402,9 +401,8 @@ mod tests {
         );
     }
 
-    /// The fact R723 is for: a head that says nobody is looking, and has said nothing else for
-    /// longer than the grace, is not somebody waiting. This is a background tab, and its turn is
-    /// work for the fleet.
+    /// A head that says nobody is looking, and has said nothing else for longer than the grace,
+    /// is not somebody waiting: a background tab, whose turn is work for the fleet.
     #[test]
     fn a_head_that_says_nobody_is_looking_is_batch() {
         assert_eq!(

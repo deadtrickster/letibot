@@ -1,4 +1,4 @@
-//! R705: doors that cannot hold the conversation. A session grown on a wide model and moved to a
+//! Doors that cannot hold the conversation. A session grown on a wide model and moved to a
 //! narrow one - 526k resident tokens onto a 262144-token door in the field - died at the context
 //! wall every turn for hours, each death claiming "A compaction was ATTEMPTED". The move is asked
 //! BEFORE it is made: the `[fallback]` list skips a name whose catalogue window cannot hold the

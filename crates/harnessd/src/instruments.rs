@@ -63,7 +63,7 @@ pub struct TurnMeter {
     finish: Option<String>,
     tokens: [u64; 3],
     /// Milliseconds spent GENERATING across the turn's rounds, and the tokens they produced: the
-    /// two halves of the decode rate the placement log carries (R735). The first byte is in neither
+    /// two halves of the decode rate the placement log carries. The first byte is in neither
     /// - that is `ttfb_ms`, and a queue at the server belongs to it and not to the rate.
     decode_ms: f64,
     decode_tokens: u64,
@@ -98,7 +98,7 @@ impl TurnMeter {
     }
 
     /// Whether a turn is open in this meter at all. [`TurnMeter::end`] says no row for a door that
-    /// found nothing to say, and the placement log keeps the same rule (R735).
+    /// found nothing to say, and the placement log keeps the same rule.
     pub(crate) fn turn_ran(&self) -> bool {
         self.began_ms.is_some()
     }
@@ -224,7 +224,7 @@ impl TurnMeter {
             .emit();
     }
 
-    /// A plan check that named no act was said FOR THE RECORD and opened no turn (R742). The same
+    /// A plan check that named no act was said FOR THE RECORD and opened no turn. The same
     /// kind as [`Self::nag`] with a different outcome, so "how many checks, how many of them
     /// without a model" is one query and a quiet check is never counted as a sent one.
     pub fn nag_quiet(&mut self, session: &str) {
@@ -241,7 +241,7 @@ impl TurnMeter {
     /// One model endpoint's outage, once its ladder is over - `Harness::settle_outage`. The record a
     /// recovered retry would have been, as a number: the line that counted it is withdrawn, so this
     /// row and `turn.end`'s `retries` are where the ladder is answerable at all. `outcome` is the
-    /// word for HOW it ended - a host the session left is not a host that gave up (R514).
+    /// word for HOW it ended - a host the session left is not a host that gave up.
     pub fn retry(
         &mut self,
         session: &str,
@@ -343,7 +343,7 @@ impl TurnMeter {
             .emit();
     }
 
-    /// The numbers the placement log keeps for a turn as it closes (R735) - the ones the `turn.end`
+    /// The numbers the placement log keeps for a turn as it closes - the ones the `turn.end`
     /// row carries, plus the decode rate those numbers are the quotient of. Said here because this
     /// struct owns the arithmetic; the log never re-adds a turn.
     pub(crate) fn placement_numbers(&self) -> crate::placement::TurnNumbers {
@@ -368,7 +368,7 @@ impl TurnMeter {
 /// blacklist: `finish_word` also returns the provider's own string for `FinishReason::Other`, and
 /// `stop` and `tool_calls` — what an OpenAI-compatible door answers with on every clean turn, a tool
 /// call included — are clean endings. Listing the failures keeps a server that invents a new
-/// `finish_reason` from reading as a failing turn (R735).
+/// `finish_reason` from reading as a failing turn.
 pub(crate) const FAIL_WORDS: [&str; 6] = [
     "length",
     "wall",
@@ -380,7 +380,7 @@ pub(crate) const FAIL_WORDS: [&str; 6] = [
 
 /// A turn's ending, twice over: the word `turn.end` records, and the failure code the placement log
 /// records (`None` when the turn ended the way it meant to). One mapping for both readers, so one
-/// turn is never described as ending two different ways in two files (R735).
+/// turn is never described as ending two different ways in two files.
 pub(crate) fn turn_ending(
     out: &Result<Reply, HarnessError>,
     finish: Option<&str>,
@@ -495,7 +495,7 @@ pub fn turn_ends(
     };
     let board = |row: &str| rows.iter().find(|(c, _)| c == row).map(|(_, s)| s.clone());
     // The placement log's outcome row, read before the meter closes: the same numbers, a different
-    // reader (R735).
+    // reader.
     h.placement_turn_end(out);
     h.meter.end(&session, &transcript, out, board);
 }
@@ -513,7 +513,7 @@ fn outcome_word(o: &letibot_transcript::ToolOutcome) -> String {
         .unwrap_or_else(|| "other".into())
 }
 
-/// One command's wait on the worker, and its run (c12d044) - `Daemon::run`, around
+/// One command's wait on the worker, and its run - `Daemon::run`, around
 /// `sessions.dispatch`. n1 is from the head's submit to the dequeue; `dur` the dispatch.
 /// The queue depth the design names (n2) is not read in phase 1
 #[derive(Debug, Clone, Copy)]
@@ -873,8 +873,8 @@ mod tests {
         assert_eq!(got[0].ts_ms, 30_000, "stamped at the dequeue");
     }
 
-    /// 's record is the delivery row - mid-turn when the session's turn has run a
-    /// round, at the turn's start otherwise; the wait, the rule and the batch carried over.
+    /// The record is the delivery row - mid-turn when the session's turn has run a round, at the
+    /// turn's start otherwise; the wait, the rule and the batch carried over.
     #[test]
     fn a_delivery_row_knows_whether_it_interrupted_a_turn() {
         use crate::delivery::{Delivered, ResultKind, Rule, Why};
@@ -931,7 +931,7 @@ mod tests {
         assert_eq!((s.n[0], s.n[1]), (Some(10), Some(100)), "fill and window");
     }
 
-    /// : did the turn a check opened touch the row it named?
+    /// Did the turn a check opened touch the row it named?
     #[test]
     fn a_nag_follow_up_says_whether_the_named_row_moved() {
         for (after, want) in [
@@ -988,7 +988,7 @@ mod tests {
     /// An OpenAI-compatible door answers `stop` on a clean turn and `tool_calls` on a clean turn that
     /// used a tool, and both arrive as `FinishReason::Other` — so both are the provider's own words in
     /// `finish_word`. A tool-using turn logs `fail: null`: it is a turn that worked, and a placement
-    /// policy must not be taught that every tool call is a failure (R735).
+    /// policy must not be taught that every tool call is a failure.
     #[test]
     fn a_clean_tool_using_turn_ends_with_no_failure() {
         for finish in [

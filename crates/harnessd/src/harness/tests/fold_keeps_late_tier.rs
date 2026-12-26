@@ -1,4 +1,4 @@
-//! R585: a fold, a summarising re-seat or any other request the daemon sends "as one more
+//! A fold, a summarising re-seat or any other request the daemon sends "as one more
 //! message" must reuse the cached turn's bytes up to the end of the conversation. The session-
 //! volatile (tier-3) block sits after the shared prefix and its tool schemas, so a request that
 //! drops it diverges right there and re-prefills almost the whole conversation.

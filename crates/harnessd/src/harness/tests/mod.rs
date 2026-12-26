@@ -34,8 +34,7 @@ fn user(text: &str) -> TranscriptItem {
 }
 
 /// The point a fixture opens at when the test is not about the point. A project nobody configured
-/// is `automode` since 2026-11-18, and opening a session there needs an authorisation oracle:
-/// each test below is about something else, so it stands where it always did.
+/// is `automode`, which needs an authorisation oracle; these tests are about something else.
 fn at_always_ask(cfg: &mut Config) {
     cfg.mode = letibot_tools::mode::Mode::ALWAYS_ASK;
 }
@@ -44,7 +43,7 @@ fn at_always_ask(cfg: &mut Config) {
 /// config. A session with no file named resolves the OPERATOR's through `$HOME`, and a test that
 /// owns a box of its own writes `HOME` for the whole process - which moves that path under a
 /// session opened elsewhere, and its door follow then reads a file this fixture never wrote
-/// (#8055).
+///.
 fn fixture_providers(dir: &std::path::Path) -> std::path::PathBuf {
     std::fs::create_dir_all(dir).expect("the fixture's directory");
     let file = dir.join("providers.toml");
@@ -206,13 +205,13 @@ mod delivery;
 mod fallback;
 mod firings;
 mod fold_hold;
-// R585: a fold request keeps the late tier where the cached turn had it.
+// A fold request keeps the late tier where the cached turn had it.
 mod fold_keeps_late_tier;
-// R602: one byte-stable prompt head per letibot version.
+// One byte-stable prompt head per letibot version.
 mod fold_window;
 mod follow_providers;
 mod fork_carry;
-// R732: a giant tool result (16 MB measured) neither walls the session nor makes a fold refuse.
+// A giant tool result (16 MB measured) neither walls the session nor makes a fold refuse.
 mod giant_tool_result;
 mod head_stable;
 mod import_rows;
@@ -247,7 +246,7 @@ mod prompt_rides_reingest;
 mod prune;
 mod questions;
 mod recall;
-// R673: `/login chat` and `/logout chat` against a stub head API: the operator's link and revoke.
+// `/login chat` and `/logout chat` against a stub head API: the operator's link and revoke.
 mod login_chat;
 // `/remote-control` while a turn runs: the busy-slash gate answers it instead of dropping it.
 mod remote_control;
@@ -259,16 +258,16 @@ mod reviewer_mode;
 mod roles;
 mod seam_store;
 mod seat_inherits;
-// R711: a door that states `max_concurrent` is not entered while its server says every seat works.
+// A door that states `max_concurrent` is not entered while its server says every seat works.
 mod seat_limit;
 mod seat_waits;
-// R588: a server-rendered chat template keeps the late tier after the tools.
+// A server-rendered chat template keeps the late tier after the tools.
 mod server_template_preamble;
 mod shadow_during;
 mod shadow_turn_end;
-// The shown-lines gate across a fold and a reopen (R529).
+// The shown-lines gate across a fold and a reopen.
 mod shown_lines;
-// R705: a door whose window cannot hold the conversation is no fallback and no switch.
+// A door whose window cannot hold the conversation is no fallback and no switch.
 mod smaller_window;
 mod spawn_model_words;
 mod stable_prefix_order;
@@ -279,7 +278,7 @@ mod store_release;
 mod store_writes;
 // `/subagents` at the session's door: the row, the refusal, the cap that comes back on a restart.
 mod subagent_cap;
-// The file's `subagent_model` answers at the spawn, not at the daemon's start (R559).
+// The file's `subagent_model` answers at the spawn, not at the daemon's start.
 mod subagent_model_live;
 mod switch_cost;
 // `providers.toml` model names are operator data; the clause-6 lint must not refuse them.

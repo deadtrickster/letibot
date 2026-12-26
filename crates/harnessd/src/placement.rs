@@ -1,4 +1,4 @@
-//! R735: the placement training log — numbers only, so a placement policy can be learned from real
+//! The placement training log — numbers only, so a placement policy can be learned from real
 //! traffic without anybody keeping a second transcript.
 //!
 //! One JSON line per model request (every round, at the moment the round is decided) and one per

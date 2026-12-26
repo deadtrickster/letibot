@@ -26,7 +26,7 @@ fn config(store: &std::path::Path, session_id: &str) -> Config {
     cfg.http_retries = 0;
     // ...and no outage ladder behind them: a refused connection is retryable, so the daemon's own
     // waits (1+2+5+10+30+30+30 minutes) would re-take the round rung by rung and park the test for
-    // over an hour where it means to fail at once (R516). Empty = the failure is the answer.
+    // over an hour where it means to fail at once. Empty = the failure is the answer.
     cfg.endpoint_waits = Vec::new();
     cfg.vocab_gguf = support::vocab::gguf();
     cfg
@@ -159,11 +159,9 @@ fn a_restore_resolves_stale_waits_on_ended_and_missing_jobs() {
     let parts = Parts::load(&config(&path, &id)).expect("the vocabulary must load");
     let (sessions, _registry) = opened(&parts, &path, &id);
 
-    // A handle the store has never heard of KEEPS its wait, and nothing is said about it: no row is
-    // no ending, and a note would be the sweep speaking for a job it cannot see (977157427, and
-    // `lost_job_waits::a_handle_the_store_never_heard_of_keeps_its_wait` pins the same fact). R301
-    // freed it with "not in this session's job table"; that decision was reversed, and this test is
-    // the one that did not catch up (R538).
+    // A handle the store has never heard of keeps its wait, and nothing is said about it: no row
+    // is no ending, and a note would be the sweep speaking for a job it cannot see
+    // (`lost_job_waits::a_handle_the_store_never_heard_of_keeps_its_wait` pins the same fact).
     for (content, needs) in job_needs(&sessions, &id) {
         assert!(
             needs

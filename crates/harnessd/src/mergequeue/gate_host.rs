@@ -1494,14 +1494,11 @@ pub fn launcher_script_for(
     } else {
         step.to_string()
     };
-    // **The apparatus, exported by the launcher and computed on the host** — the same three paths
-    // `scripts/gate-env.sh` threads for the local gate, by the same rule: the caller's value if it
-    // named one, else the box's file under the real HOME, and only when it is there. A gate that
-    // moved to a declared host lost exactly this, and 92 tokencore tests failed on a machine that
-    // HAS the calibration set because the step never heard of it. The whole of `gate-env.sh`
-    // cannot wrap the step here: it ends in `exec env -i "$@"`, which cannot exec a shell builtin
-    // (`exec systemd-run …`), and it copies the config into a scratch the run dir will not take.
-    // So this is the apparatus half, spelled once, where the host can read it.
+    // The apparatus, exported by the launcher and computed on the host: the three paths
+    // `scripts/gate-env.sh` threads for the local gate, by the same rule - the caller's value if
+    // it named one, else the box's file under the real HOME, only when it is there. `gate-env.sh`
+    // itself cannot wrap the step: its `exec env -i "$@"` cannot exec a shell builtin, and it
+    // copies the config into a scratch the run dir will not take.
     let apparatus = "real=${HOME:-/nonexistent}; \\
          for a in \\
            LETIBOT_VOCAB_GGUF=\"$real/models/qwen3.8-flash-next/Qwen3.8-Flash-Next-UD-Q6_K_XL-00001-of-00006.gguf\" \\

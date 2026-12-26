@@ -260,18 +260,15 @@ const MAX_ANCESTORS: usize = 32;
 
 /// Renew in `shared.db` the lease of every owner the TREE still holds: a head, a turn or a job of
 /// its own, or one of a session it started, at any depth. Idleness is measured from the lease, so
-/// this is where a session says that its tree is working; a parent whose only activity is a
-/// child's turn used to age out and close, and the close took the child with it.
+/// a parent whose only activity is a child's turn must not age out and take the child with it.
 ///
-/// The witnesses are the three the renewal already had, and no others: a head (a landed package's
-/// head does not count, so it still idles out), a turn in flight, or a job through
-/// [`lifecycle::busy`] - the closer's own witness, so the lease renews on exactly what a close
-/// would refuse to fire on. What changed is the scope: each of those now renews its ancestors too.
+/// The witnesses are a head (a landed package's head does not count, so it still idles out), a
+/// turn in flight, or a job through [`lifecycle::busy`] - the closer's own witness, so the lease
+/// renews on exactly what a close would refuse to fire on - and each renews its ancestors too.
 ///
-/// Two readings, because a daemon sees its own hubs and the store sees the rest: this daemon's
-/// hubs, and every other live child row the same `busy` answers for - a child another daemon serves
-/// is in no hub here, and this pass may not ask a daemon anything. A child that has answered and
-/// gone quiet is none of these, so it holds nothing: an idle parent still idles out.
+/// Two readings, because a daemon sees its own hubs and the store sees the rest: a child another
+/// daemon serves is in no hub here, and this pass may not ask a daemon anything. A child that has
+/// answered and gone quiet holds nothing, so an idle parent still idles out.
 fn renew_held(store: &Store, registry: &Registry, now: i64) {
     for id in registry.ids() {
         let Some(hub) = registry.get(&id) else {

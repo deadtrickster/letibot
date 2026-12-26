@@ -401,9 +401,7 @@ fn the_wall_failure_says_the_providers_count_and_names_its_unit() {
 }
 
 /// The sentence about committed work at the wall is `git status --porcelain`'s answer, read at the
-/// moment of the wall - never the daemon's claim about the turn. MEASURED: a wall reached with 28
-/// files uncommitted (the live lab2x1 session) said *everything this turn produced is committed*,
-/// and an operator who reads that stops looking.
+/// moment of the wall - never the daemon's claim about the turn, which an operator would trust.
 #[test]
 fn the_walls_sentence_about_committed_work_is_gits_answer_and_not_the_daemons() {
     // The phrase itself: the claim is only ever made of a clean tree, and `git status` is what made

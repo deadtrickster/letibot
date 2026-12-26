@@ -187,10 +187,9 @@ impl Roster {
     /// This session's own CHAIN, from the store's index: [`Registry::brief`] is one `lookup` per
     /// hop, so a session's parent edge costs a row per level and never a listing of the store.
     ///
-    /// The open asks [`Self::seat_of`] and [`Self::room_key_of`] BEFORE it knows whether a session
-    /// joins a room at all, and those two used to take the whole snapshot for it - a scan of every
-    /// session on the box, on every open, for one session's ancestry (R538: the operator's decision
-    /// is that the snapshot is taken lazily, on first ROOM use). A brief answers from the live row
+    /// The open asks [`Self::seat_of`] and [`Self::room_key_of`] before it knows whether a session
+    /// joins a room, so these must not take the whole snapshot (a scan of every session on the
+    /// box); the snapshot is taken lazily, on first room use. A brief answers from the live row
     /// even when the store has none yet, which is the session that has just opened.
     fn chain_of(&self, id: &str) -> Vec<SessionBrief> {
         // The same bound `project_of_session` walks with: a chain that loops is not a chain.

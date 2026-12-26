@@ -84,10 +84,9 @@ pub fn open_asks(store: &Store) -> Vec<Ask> {
 /// Every open operator ask on the boards of this daemon's OTHER top-level sessions (US-47). The
 /// main session's own asks are its head's already, the queue's tree is [`crate::queue_asks`']
 /// (named by role), and a child's reach its parent's head; the rest are sessions the operator
-/// opened beside the one they sit in. On 2026-12-24 `/new asker` wrote a row waiting on the
-/// operator and the head back on session 1 showed nothing: no line, alt-h nothing, `/asks` "nothing
-/// is waiting on you" - only ctrl-s said `1 waiting`. A session is this daemon's when its row is in
-/// the main session's project file, or when the daemon holds it open; `open` names those.
+/// opened beside the one they sit in, which the head would otherwise never show. A session is
+/// this daemon's when its row is in the main session's project file, or when the daemon holds it
+/// open; `open` names those.
 pub fn open_session_asks(
     store: &Store,
     main: &str,

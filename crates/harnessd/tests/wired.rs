@@ -940,15 +940,11 @@ fn consenting_to_allow_all_admits_a_shell_command_unasked() {
         .set_mode_consented(letibot_tools::mode::Mode::ALLOW_ALL, true)
         .expect("consent moves the session");
     eprintln!("  set_mode_consented -> {said}");
-    // A consented `allow-all` is the consented point on every box that is not a guest, so the move
-    // says what it stands on the confirmation wherever it runs. What it says about CONFINEMENT is
-    // the substrate's fact, read off the session rather than guessed from the operating system: the
-    // `cfg!(target_os = "linux")` this pinned by was wrong twice over - this Mac's wide seat builds
-    // a Seatbelt boundary that a session which opened at a narrower point keeps through the move
-    // (the sentence that lied about it), and a session that OPENED at a point admitting everything
-    // builds no boundary on Linux either, because `allow-all` is what was selected.
-    // (MEASURED 2026-12-12; `harness/tests/child_mode.rs` pins the same rule where no oracle is
-    // needed, since this test skips wherever nothing is serving the guard model.)
+    // A consented `allow-all` is the consented point on every box that is not a guest. What the
+    // move says about confinement is the substrate's fact, read off the session rather than the
+    // operating system: a Mac seat that opened narrower keeps its Seatbelt boundary, and a Linux
+    // session that opened at `allow-all` built none. `harness/tests/child_mode.rs` pins the same
+    // rule without an oracle, since this test skips wherever no guard model serves.
     assert!(
         said.contains("confirmation"),
         "a consented move always says what it stands on: {said}"
@@ -1233,7 +1229,7 @@ fn reingest_writes_no_summary_and_says_so_in_the_note() {
 // The base prompt is one fixed head; the seat's own facts and tools ride late
 // ---------------------------------------------------------------------------
 
-/// R614: the facts the prompt is composed from are the seated registry's, and the head is the
+/// The facts the prompt is composed from are the seated registry's, and the head is the
 /// build's one fixed text over the fixed tool union - for each seat, with and without `--bash`.
 /// The seat's own policy is in the late tier.
 #[test]

@@ -243,8 +243,8 @@ fn an_ambiguous_or_unknown_name_is_refused_with_the_names() {
     assert!(e.contains("no session named") && e.contains("s-1"), "{e}");
 }
 
-/// : the two asks, and the pair that means a VM on that machine - the mapping `run`
-/// calls once the whole command line has been read. Each half alone is what it always was.
+/// The two asks, and the pair that means a VM on that machine - the mapping `run` calls once
+/// the whole command line has been read. Each half alone keeps its own meaning.
 #[test]
 fn a_vm_and_a_host_are_two_asks_and_the_pair_is_a_vm_there() {
     use letibot_tools::builtins::task::Placement;

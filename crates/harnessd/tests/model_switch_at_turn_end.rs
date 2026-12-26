@@ -493,7 +493,7 @@ fn config(
     // No ladder unless a scenario asks for one. A 429 that names a reset time is not something
     // to wait out: the turn ends, which is what these scenarios need to see.
     cfg.http_retries = 0;
-    // And none of the daemon's outage rungs either (R516's rule, `store_writes.rs:47`):
+    // And none of the daemon's outage rungs either (the rule, `store_writes.rs:47`):
     // `Config::for_this_box` carries `endpoint_waits` of MINUTES, and a round whose failure is
     // retryable is RE-TAKEN after each one, so the refusing door this file stands in would be
     // waited out for an hour instead of ending the turn the scenario is about.
@@ -875,9 +875,8 @@ fn a_model_switch_takes_effect_when_the_turn_ends() {
         "which names what refused and where the work goes on: {:?}",
         continuation.last_text
     );
-    // And it is the harness's row, not the operator's. A head draws the two differently
-    // , and a continuation that read as a prompt would be the session talking as a person
-    // who said nothing.
+    // And it is the harness's row, not the operator's. A head draws the two differently, and a
+    // continuation read as a prompt would be the session talking as a person who said nothing.
     assert!(
         carries_the_daemons_notice(&hub),
         "the continuation's user row is not marked as the harness's own: {:?}",

@@ -6,8 +6,8 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// How often the daemon pokes a running step. This is the gate's liveness, and it replaces the
-/// poll that used to ask: a step's output arrives on the same round.
+/// How often the daemon pokes a running step. This is the gate's liveness, and a step's output
+/// arrives on the same round.
 pub const TICK: Duration = Duration::from_secs(5);
 
 /// How many pokes a step may miss before it is down - Erlang counts `net_ticktime` this way, and

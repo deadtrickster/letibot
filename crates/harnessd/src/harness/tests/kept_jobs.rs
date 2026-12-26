@@ -23,7 +23,7 @@ impl Scratch {
         // under a link whose target is not in the view; and `scratch_root()` answers the ALIAS
         // `/tmp/lbt-<pid>` whenever `$TMPDIR` is longer than `SHORT_ROOT`. So a fixture spelled
         // through the alias names a file the job never sees, and the job spins for ever on a
-        // `let-go` that is right there (R540: `the job's own process never ended`, deterministic
+        // `let-go` that is right there (`the job's own process never ended`, deterministic
         // under gate-env, whose `TMPDIR=/var/tmp/letibot-gate/checkwt` is 28 bytes).
         let real = std::fs::canonicalize(&p).unwrap_or(p);
         Scratch(real)
@@ -201,7 +201,7 @@ fn opened(dir: &Scratch, sid: &str) -> Harness {
 }
 
 /// This daemon opening a CHILD session: the same host, under a parent that is not held here. A
-/// child's jobs live in a session scope of its own, which is the fact R521 is about.
+/// child's jobs live in a session scope of its own.
 fn opened_child(dir: &Scratch, sid: &str, parent: &str) -> Harness {
     let mut cfg = Config::for_this_box(&dir.0);
     cfg.dialect = crate::Dialect::Qwen;
@@ -225,7 +225,7 @@ fn until(f: impl FnMut() -> bool) -> bool {
 ///
 /// It is read from the job and not re-derived from `/proc`: the spawn takes that read at its join,
 /// so a second one is a second chance to lose the race with a process that ends at once - which is
-/// exactly the `pid <n> never had a stamp` failure `kept_jobs` gave under load (R539).
+/// exactly the `pid <n> never had a stamp` failure `kept_jobs` gave under load.
 fn stamp_of(host: &dyn letibot_tools::ProcessHost, id: &letibot_tools::exec::JobId) -> String {
     let stamp = host
         .identity_of(id)
@@ -298,7 +298,7 @@ fn a_new_daemon_adopts_a_kept_job_and_says_so_once() {
 /// The daemon that takes a kept job back WATCHES it: the end it reaches under this daemon is
 /// noticed here - the row stops reading `running`, the pane stops drawing it, and the store holds
 /// the ending as one owed to the model - so a later restart does not find an ending nobody was
-/// told about. Measured on mac1 #4481: a job reattached at one restart and ended a moment later was
+/// told about. Measured on: a job reattached at one restart and ended a moment later was
 /// still `running` at the next one.
 #[test]
 fn a_reattached_jobs_end_is_noticed_by_the_daemon_that_adopted_it() {
@@ -343,7 +343,7 @@ fn a_reattached_jobs_end_is_noticed_by_the_daemon_that_adopted_it() {
         "the jobs pane still draws the reattached job running"
     );
     // And the ending is the model's to hear: the turn the settlement wakes carries it, exactly as
-    // for a job this daemon started. That is the half mac1 #4481 saw missing - no `[job] … ended`
+    // for a job this daemon started. That is the half saw missing - no `[job] … ended`
     // ever reached the model - so the wake is drained here and the row it stores is read back.
     h.provider = Some(Box::new(Says("noted")));
     let _ = h.wake().expect("the wake runs");
@@ -691,7 +691,7 @@ fn a_restart_keeps_the_job_through_every_stop_step_and_the_next_daemon_takes_it_
 
 /// A CHILD's host job is kept by a restart exactly as a root session's is - the scope is left
 /// alone, the rows say `detached`, and the daemon that brings the child back takes the job over and
-/// hands the child its end. Measured on mac1 #4546: three of a child's jobs were killed with
+/// hands the child its end. Measured on: three of a child's jobs were killed with
 /// `killed by the session scope ending` at the restart that was supposed to keep them, because a
 /// child's own ending settled its estate and ended every scope it held.
 #[test]

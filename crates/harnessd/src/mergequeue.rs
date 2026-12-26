@@ -90,15 +90,12 @@ pub fn newest_landing<'a>(merges: &'a [MergeRow], review_id: &str) -> Option<&'a
 
 /// An `approved` review row that nothing is landing and that did NOT land: the state that reads
 /// *waiting to land* with nothing doing it. It is a person's to clear
-/// (`mergequeue::verbs::withdraw_by`), and one a status must print - the row that started this was
-/// invisible everywhere and the operator had no door.
+/// (`mergequeue::verbs::withdraw_by`), and one a status must print, or nobody can see it.
 ///
-/// The `approved` state is TERMINAL for the review queue: a row keeps it for ever as the record of
-/// the verdict, and `serve::landed` touches only the landing. So the landing's ending is the whole
-/// of the test: a row whose last landing is `landed` (or `landed_local`, whose own row is parked
-/// and says a person must push it) is a finished success - counting it here made every branch that
-/// ever landed a permanent "approved, and nothing is landing it: its landing `m-x` landed", which
-/// is history, not somebody's business, and grows without bound.
+/// `approved` is terminal for the review queue: a row keeps it forever as the record of the
+/// verdict, and `serve::landed` touches only the landing. So the landing's ending is the whole
+/// test: a last landing of `landed` (or `landed_local`, parked for a person to push) is a finished
+/// success, not a row to report forever.
 pub fn stranded(r: &ReviewRow, merges: &[MergeRow]) -> bool {
     if r.state != letibot_tokencore::store::ReviewState::Approved
         || landing_in_line(merges, &r.id).is_some()
@@ -1168,12 +1165,9 @@ pub fn serves(workspace: &Path, repo: &Path) -> bool {
 /// and the review queue's own session, whose board IS the queue. Never every hub - a red `main` is
 /// news to those and noise everywhere else.
 ///
-/// **Inside, not identified with.** Since R396 a folder that HOLDS a repository (`~/Projects/letibot`)
-/// is identified with it - for peering, for notes, for a seat's branch - and the alert's audience
-/// read that identity, so a session seated above the repository began hearing its alerts
-/// (`a_repositorys_alert_reaches_its_sessions_and_the_board_and_not_the_home_session`: reached 4,
-/// not 3). A session above the tree is not in it: this asks git where the session stands
-/// (`repository_key` answers only for a path inside a checkout), not what the folder is the project of.
+/// Inside, not identified with: a folder that holds a repository is identified with it for
+/// peering, notes and branches, but a session seated above the tree is not in it. This asks git
+/// where the session stands (`repository_key` answers only inside a checkout).
 pub fn hubs_of_repository(
     registry: &letibot_sessionlog::registry::Registry,
     store: Option<&Store>,

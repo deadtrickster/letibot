@@ -1,4 +1,4 @@
-//! R560: a fold the door it asked refuses for length.
+//! A fold the door it asked refuses for length.
 //!
 //! A session that grew on a wide model and was switched to a narrow one carries the WIDE model's
 //! measurement: `planning_window` converts the new window with the ratio the old model measured, so
@@ -490,9 +490,9 @@ fn a_refusal_that_names_no_numbers_asks_again_with_less_and_stops() {
     );
 }
 
-/// R571 field case: a 114 KB byte prefix (about 29k tokens) against a door at 131k n_ctx that
-/// refuses the first plan. The fold must re-plan inside the door's room and land, not call the
-/// byte-counted prefix hopeless against the door's token window.
+/// A 114 KB byte prefix (about 29k tokens) against a door at 131k n_ctx that refuses the first
+/// plan. The fold must re-plan inside the door's room and land, not call the byte-counted
+/// prefix hopeless against the door's token window.
 #[test]
 fn a_byte_ledger_prompt_is_planned_in_tokens_after_the_door_refuses_the_fold() {
     let _serial = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());

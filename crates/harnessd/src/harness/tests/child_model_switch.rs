@@ -1,13 +1,10 @@
-//! R500: a model pick aimed at a CHILD session gets an ack on the picking head, and the switch is
-//! recorded where the moment it names comes. The defect these pin is the mid-turn `when` door: an
-//! `Ask` line used to be consumed by the steering poll, which posed a card and dropped the moment, so
-//! a `when` pick mid-turn was recorded nowhere and applied nowhere.
+//! A model pick aimed at a CHILD session gets an ack on the picking head, and the switch is
+//! recorded where the moment it names comes, including a `when` pick made mid-turn.
 //!
-//! Each test drives [`Harness::apply_queued_model`] directly - the ONE door with `&mut self` that can
-//! pend - by queueing the line a head types and calling it, and asserts on the SYNCHRONOUS effects:
-//! the `model_switch_pending` / `model_switch_applied` / `slash_refused` warning, the pending
-//! switch's moment, and the store's `model_switch` row. The `ask_when` card is posed on its own
-//! thread and never answered here, so nothing is asserted on it.
+//! Each test drives [`Harness::apply_queued_model`] directly - the one door with `&mut self` that
+//! can pend - by queueing the line a head types and calling it, and asserts on the synchronous
+//! effects: the warning, the pending switch's moment, and the store's `model_switch` row. The
+//! `ask_when` card is posed on its own thread and never answered here.
 
 use super::*;
 use letibot_tokencore::store::IntentKind;

@@ -109,7 +109,7 @@ fn over_budget() -> String {
     "filler sentence that exists only to spend the budget. ".repeat(80)
 }
 
-/// R542: the index has a budget of its own, and past it a note is COUNTED and said so - newest
+/// The index has a budget of its own, and past it a note is COUNTED and said so - newest
 /// first, since `gather` walks in that order. Without it a notes directory of a few hundred notes
 /// was 92% of a fresh session's first request (134,926 of 147,350 tokens on lab2x1).
 #[test]
@@ -369,7 +369,7 @@ fn the_abstract_never_ends_inside_a_path() {
         ),
     );
     let s = section(&ws, &dir("none"), &no_box(), &vocab()).expect("a section");
-    // R542: the derived abstract is no longer printed beside the heading rows (it was the first
+    // The derived abstract is no longer printed beside the heading rows (it was the first
     // row's own lead twice), so the sentence-end rule is read off the lead itself.
     assert!(
         s.contains("para — See merge_review.attempts, .5 of the rows."),

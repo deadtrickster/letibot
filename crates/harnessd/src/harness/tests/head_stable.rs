@@ -1,4 +1,4 @@
-//! R602: the prompt head - the first system message and the tools JSON - is one byte string per
+//! The prompt head - the first system message and the tools JSON - is one byte string per
 //! letibot version, the same in every session on every box. Everything per-project, per-session,
 //! per-seat or per-box rides in the later message (the late tier, after the marker).
 
@@ -7,15 +7,6 @@ use super::*;
 /// The golden hash of the head this version ships: `system` + NUL + each tools JSON entry joined
 /// by NUL. A deliberate change to the base prompt or a tool schema updates this constant, so a
 /// stray per-session string in the head cannot pass unnoticed.
-/// R603: the `working` section gained the ask-don't-dig rule for an unsettled operator referent.
-/// R606: the room tool's head schema now names the one printed handle (`room_who`, `name@box`).
-/// R613: `task_start`'s `base` now defaults to the repository's queue target, not HEAD.
-/// R614: the `working` section's seat-dependent rules moved to the late tier, so the head is one
-/// text for every seat, role, project and box.
-/// R616: `ask_user_question`'s description says the person can always reply freely, so the model
-/// offers only real options (the head's card always carries the `Reply…` row).
-/// R733: `read_spill` is renamed `read_blob`, taking an `id`.
-/// The room tool's `text` and `body` name the 4000 byte cap.
 const HEAD_SHA256_PIN: &str = "9158913dcff9fc1a46b46e6b389078817b452c571ac647cd532f810cd3183855";
 
 struct Dir(std::path::PathBuf);
@@ -177,7 +168,7 @@ fn sha256_head(system: &str, tools: &[String]) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// R614: one fixture for every real open path the test below walks - its own workspace, store,
+/// One fixture for every real open path the test below walks - its own workspace, store,
 /// scratch, notes checkout and AGENTS.md, and the seat overlay the path would set.
 #[allow(clippy::too_many_arguments)]
 fn r614_fixture(
@@ -231,7 +222,7 @@ fn r614_fixture(
     cfg
 }
 
-/// The R614 real paths: the daemon's `open_first_with_seat`, and `open_with_registry` as the
+/// The real paths: the daemon's `open_first_with_seat`, and `open_with_registry` as the
 /// package, child and no-overlay paths open.
 fn r614_open(cfg: Config) -> (StablePrefix, String) {
     let id = cfg.session_id.clone();
@@ -459,7 +450,7 @@ fn the_head_is_byte_identical_across_sessions() {
     );
 }
 
-/// R603: an operator line whose referent is not settled is answered by asking, not by digging.
+/// An operator line whose referent is not settled is answered by asking, not by digging.
 #[test]
 fn the_head_says_to_ask_about_an_unresolved_referent() {
     let head = crate::config::head_system();
@@ -473,7 +464,7 @@ fn the_head_says_to_ask_about_an_unresolved_referent() {
     );
 }
 
-/// R614: the head is one text per build on every real open path - the operator head session
+/// The head is one text per build on every real open path - the operator head session
 /// (leticode role), the coder package session, the child task session, a session with no seat
 /// overlay, and two projects on two boxes with their own AGENTS.md and notes. Every seat-specific
 /// sentence and every note rides in the late tier.

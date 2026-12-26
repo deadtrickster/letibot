@@ -1,4 +1,4 @@
-//! R568: `/retry` continues a failed turn by re-asking the exact request it last sent - no new
+//! `/retry` continues a failed turn by re-asking the exact request it last sent - no new
 //! user row, no notice row, no steering text - and the failure line names it.
 
 use std::io::Write;

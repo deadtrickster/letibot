@@ -37,7 +37,7 @@ const SUBTASK: &str = "count the files and report\nmarker: the subtask";
 /// told from its first.
 const MESSAGE: &str = "marker: and the other half";
 
-/// The child's answer to its task. A notice carries the whole of a short answer (R496), so this
+/// The child's answer to its task. A notice carries the whole of a short answer, so this
 /// one is on the notice as it stands.
 const TO_THE_TASK: &str = "the count is forty-two";
 
@@ -446,8 +446,8 @@ fn a_parked_childs_later_turn_reaches_its_parent() {
     );
 
     // And the turn said itself on the parent's hub, in the order a head's count reads it: a parked
-    // child has no thread, so the daemon's worker is the door that ran this turn, and the row it
-    // left behind used to be the ending of the turn BEFORE it. Both ends are said once.
+    // child has no thread, so the daemon's worker ran this turn and must report this turn's
+    // ending, not the one before. Both ends are said once.
     let states: Vec<String> = parent_hub
         .retained()
         .iter()

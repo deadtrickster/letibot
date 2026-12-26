@@ -1,4 +1,4 @@
-//! The seats a model server has, and what this session does when they are all working (R711).
+//! The seats a model server has, and what this session does when they are all working.
 //!
 //! `max_concurrent = N` on a `[provider.<name>]` is a promise about a MACHINE, not about this
 //! daemon: a fleet is several hosts driving one llama-server, and only the server knows how many of
@@ -73,7 +73,7 @@ impl Harness {
 
     /// Why a round would find every seat on `pc` working, if it would: `(taken, capacity)`, where
     /// capacity is the key capped by `/props` `parallel_max` when the server publishes one, and the
-    /// smaller of the key and the slot list on the `/slots` fallback (R715).
+    /// smaller of the key and the slot list on the `/slots` fallback.
     fn full_reading(&self, pc: &crate::config::ProviderConfig) -> Option<(usize, usize)> {
         let (url, limit) = self.seat_limit_of(pc)?;
         let reading = self.seat_reading(&url, &pc.name, limit);
@@ -84,7 +84,7 @@ impl Harness {
     }
 
     /// Why a MOVE onto `pc` would land on a full door, if it would. The door this session is already
-    /// on is exempt — R705's rule for the same shape: that is a rebuild and not a move, and
+    /// on is exempt — the rule for the same shape: that is a rebuild and not a move, and
     /// refusing it would strand the session on the door it is already sitting in.
     pub(crate) fn no_seat_for(&self, pc: &crate::config::ProviderConfig) -> Option<(usize, usize)> {
         if crate::harness::models::model_name_of(&Some(pc.clone())) == self.model_name() {
@@ -106,7 +106,7 @@ impl Harness {
     /// What the server says about one door's seats, WITHOUT the exemption a move gets: `(taken,
     /// capacity)` for the door this session is already on included. That exemption is a rule about
     /// refusing a MOVE; a record of what the round knew has to say the number even when it is the
-    /// door the round is sitting in (R735). `None` is the door that states no `max_concurrent`, or
+    /// door the round is sitting in. `None` is the door that states no `max_concurrent`, or
     /// answers neither `/metrics` nor `/slots`.
     pub(crate) fn seat_numbers_for_name(&self, name: &str) -> Option<(usize, usize)> {
         let (provider, model) = crate::slash::split_model_name(name);

@@ -77,7 +77,7 @@ impl Dialect {
 
     /// Does this dialect drive the template a server reports? Every boundary literal this
     /// dialect's own template writes must appear in it - what a renderer needs, not the prose
-    /// around it. A template edited in its text still matches (R425: darwin moved the effort line
+    /// around it. A template edited in its text still matches (darwin moved the effort line
     /// after the last message, and every boundary stayed), while another family's template is
     /// missing the boundaries this renderer writes turns with.
     pub fn drives_template(self, served: &str) -> bool {
@@ -651,7 +651,7 @@ mod tests {
         );
     }
 
-    /// R425, measured rather than assumed. What a dialect needs from a served template is the
+    /// Measured rather than assumed. What a dialect needs from a served template is the
     /// boundaries its OWN renderer writes: the set must be non-empty (a filter that matched nothing
     /// would let every template match every dialect), each dialect must drive its own shipped
     /// template, and neither may claim the other's. That exclusivity is what lets a template edited

@@ -1040,7 +1040,7 @@ fn home_adopts_no_child_repository() {
     for home in [&one, &many] {
         // The home is NAMED to the reader, not written to the process: `HOME` belongs to every
         // test in this binary, and a session another test opened resolves `providers.toml`
-        // through it and follows whatever it finds there (#8055).
+        // through it and follows whatever it finds there.
         assert_eq!(repo_of_workspace_in(home, Some(home)), None);
         assert!(repos_of_workspace_in(home, Some(home)).is_empty());
     }

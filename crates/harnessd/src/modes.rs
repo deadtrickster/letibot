@@ -278,7 +278,7 @@ impl ModeStore {
 
     /// Say that a PERSON confirmed `allow-all` for this session at `when`, beside its row. The
     /// point's own `consented_at` is overwritten by the next move; this is not, which is the whole
-    /// reason it exists (R418).
+    /// reason it exists.
     pub fn confirm_session_allow_all(&self, session_id: &str, when: &str) -> std::io::Result<()> {
         let Some(db) = &self.session_db else {
             return Ok(());
@@ -289,9 +289,9 @@ impl ModeStore {
         Ok(())
     }
 
-    /// The last instant a person confirmed `allow-all` on this session, if one ever did — including
-    /// now, while the session stands somewhere narrower. This is the evidence a restore stands on
-    /// (R418), so it is read from the row and never from what the asking seat claims.
+    /// The last instant a person confirmed `allow-all` on this session, if one ever did - including
+    /// now, while the session stands somewhere narrower. This is the evidence a restore stands on,
+    /// so it is read from the row and never from what the asking seat claims.
     ///
     /// A row that cannot be read answers `None`, which is the direction that keeps the gate up: a
     /// store that predates the column, or a row that is not there, gets the head confirm.
@@ -313,20 +313,17 @@ impl ModeStore {
     }
 
     /// Record the point a CHILD opened at, with whose it is - the point its parent handed it, or the
-    /// same point seen through the child's own seat. The operator's rule: *a child's mode is its
-    /// parent's live mode at spawn, consent included*, and this row is what answers *what did this
-    /// child run at* afterwards (MEASURED 2026-12-12: none of a night's children had a row at all,
-    /// so the store could not say).
+    /// same point seen through the child's own seat. A child's mode is its parent's live mode at
+    /// spawn, consent included, and this row answers what a child ran at afterwards.
     ///
     /// It is a RECORD and not a choice: the mark [`POINT_INHERITED`] is what makes a later open read
     /// it as a copy of the ceiling rather than as the child's own word, so a parent that narrows
-    /// still narrows the child. `allow_all_confirmed_at` is deliberately NOT written - that column
-    /// is *a person confirmed allow-all for THIS session* (R418), and the word was given for the
-    /// parent's conversation.
+    /// still narrows the child. `allow_all_confirmed_at` is deliberately not written: that column
+    /// means a person confirmed allow-all for this session, and the word was given for the
+    /// parent's.
     ///
     /// `when` is the moment that word was given, when the point is the consented `allow-all`: passed
-    /// down rather than stamped now, because `stored_row` would otherwise date it to this record and
-    /// a restore would quote an instant nobody answered at.
+    /// down rather than stamped now, so a restore never quotes an instant nobody answered at.
     pub fn record_inherited(
         &self,
         session_id: &str,
@@ -411,7 +408,7 @@ impl ModeStore {
 /// because [`Mode::parse`] must not take the confirmation's name from a string (`Mode::NAMED`
 /// deliberately omits it). A row written under the live name cannot be read back - and an
 /// unparseable SESSION row is a silent drop, not an `unreadable` line: the session reopens at its
-/// project's or the daemon's point while every word the operator read said allow-all (R416). The
+/// project's or the daemon's point while every word the operator read said allow-all. The
 /// consent defaults to the moment of writing when the caller carries none: the point standing at
 /// all is the evidence a word was given, and the row must be able to say so on its own.
 fn stored_row(mode: Mode, consented: Option<&str>) -> (&'static str, Option<String>) {
@@ -462,7 +459,7 @@ pub fn record(
 /// `record` with the answer's instant GIVEN rather than now. `Some(when)` means *a person confirmed
 /// this `allow-all` at `when`*: it goes beside the point, and it is stamped in the column that a
 /// later narrowing does not clear. A restore passes the ORIGINAL instant, because what the record
-/// is quoting is the moment the word was given, not the moment a seat asked again (R418).
+/// is quoting is the moment the word was given, not the moment a seat asked again.
 pub fn record_at(
     store: &std::sync::RwLock<ModeStore>,
     project: Option<&Path>,
@@ -652,7 +649,7 @@ mod tests {
         assert!(c.is_set(&d.0.join("later")), "a fresh read sees it");
     }
 
-    /// The consented `allow-all` round-trips (R416): the live point is `ALLOW_ALL_HERE`, whose
+    /// The consented `allow-all` round-trips: the live point is `ALLOW_ALL_HERE`, whose
     /// name `Mode::parse` refuses, so the row must go down as `allow-all` beside the recorded
     /// word - a session row written under the confirmation's own name came back as NO ROW on the
     /// reopen, and the session stood at automode while every word the operator had read said
@@ -827,7 +824,7 @@ mod tests {
         assert!(d.contains("will not survive"), "{d}");
     }
 
-    /// R418: a person's answer is written TWICE - beside the point, where a resume reads it, and in
+    /// A person's answer is written TWICE - beside the point, where a resume reads it, and in
     /// the column a later move cannot clear - and the restore of that point writes the ORIGINAL
     /// instant, because a record saying "confirmed at the moment of the retry" records something that
     /// never happened.

@@ -1,6 +1,6 @@
 //! What a round is SENT above the history is the session's PINNED prefix: the system bytes and the
 //! tool list move only at a base rebuild - a re-seat or a compaction - so a note written off disk and
-//! a deploy that changes a tool's text leave every round until then byte-identical (`R499`).
+//! a deploy that changes a tool's text leave every round until then byte-identical.
 //!
 //! The byte vocabulary throughout: a provider stub answers, so no GGUF and no server is needed, and
 //! these tests cannot be skipped by a build without `local` (`vocab_gguf()` is `None` there, and a
@@ -92,12 +92,9 @@ impl letibot_backend::MessagesBackend for Recorded {
 /// the harness takes rather than a card.
 const QUEUE: &str = "s-gatekeeper-0123456789ab";
 
-/// R602: the FIRST request of a fresh session is the build's fixed head plus a bounded late tier,
-/// and the size of the notes directory does not set it. Measured on lab2x1, 2026-12-15
-/// (`docs/review/2026-12-15-first-turn-size.md`): a fresh session sent 147,350 tokens of which
-/// 134,926 (92%) were the index of 314 project notes; the operator's Mac session sent 114,000 the
-/// same way. Three hundred notes here - more than this repository holds - and the fixed head:
-/// the late tier is bounded, so the first request stays at the head plus that budget.
+/// The FIRST request of a fresh session is the build's fixed head plus a bounded late tier,
+/// and the size of the notes directory does not set it. Three hundred notes here and the fixed
+/// head: the late tier is bounded, so the first request stays at the head plus that budget.
 const LATE_TIER_BYTES: usize = 16_000;
 
 fn config(dir: &Scratch, id: &str) -> Config {
@@ -116,8 +113,8 @@ fn parts(cfg: &Config) -> Parts {
     parts
 }
 
-/// R602's fixed head: the build's one system text and the tool names of `head::schemas` plus the
-/// flowy door. Every fixture updated for R602 asserts against this.
+/// The fixed head: the build's one system text and the tool names of `head::schemas` plus the
+/// flowy door. Fixtures assert against this.
 fn assert_the_fixed_head(prefix: &StablePrefix) {
     assert_eq!(
         prefix.system,
@@ -217,7 +214,7 @@ fn notes_updates(h: &Harness) -> Vec<String> {
         .collect()
 }
 
-/// R614: notes live in the late tier on every path, never in the head. A note written while the
+/// Notes live in the late tier on every path, never in the head. A note written while the
 /// daemon was down refreshes the late tier at the next open; the head stays the build's one fixed
 /// text, and the change is not a stale prefix because neither the head nor the tools moved.
 #[test]
@@ -383,7 +380,7 @@ fn a_tool_a_deploy_removed_is_not_sent_until_a_reseat() {
     );
 }
 
-/// R617c: the late tier's tool-policy block is the one the session was SEATED with until a
+/// The late tier's tool-policy block is the one the session was SEATED with until a
 /// re-seat. A box that comes up with another threshold in force - as a deploy that changes the
 /// wording does - still gets the seated sentence on the resumed session's rounds, and only the
 /// re-seat composes the new one.
@@ -521,13 +518,10 @@ fn the_stored_tool_text_is_what_a_restarted_session_sends() {
     assert_ne!(third.1, now[1].1, "and it is not the stored copy");
 }
 
-/// R542: the FIRST request of a fresh session has a budget, and the size of the notes directory
-/// does not set it. Measured on lab2x1, 2026-12-15 (`docs/review/2026-12-15-first-turn-size.md`):
-/// a fresh session sent 147,350 tokens of which 134,926 (92%) were the index of 314 project
-/// notes, and the operator's Mac session sent 114,000 the same way. Three hundred notes here -
-/// more than this repository holds - and every tool seated: the prefix (system + tool schemas) is
-/// in bytes, since this file runs on the byte vocabulary, and the budget is the one number a
-/// change that adds a tool's prose or a second copy of a note has to stay under.
+/// The FIRST request of a fresh session has a budget, and the size of the notes directory
+/// does not set it. Three hundred notes here and every tool seated: the prefix (system + tool
+/// schemas) is in bytes on the byte vocabulary, and the budget is the number a change adding a
+/// tool's prose or a second copy of a note has to stay under.
 #[test]
 fn a_fresh_sessions_first_request_is_bounded_whatever_the_notes_directory_holds() {
     let dir = Scratch::new("first-request-budget");

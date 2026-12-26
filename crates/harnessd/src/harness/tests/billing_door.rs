@@ -1,4 +1,4 @@
-//! R509: a door the daemon has been told cannot pay is MARKED, and both paths that could spend a
+//! A door the daemon has been told cannot pay is MARKED, and both paths that could spend a
 //! request on it ask before they do. This file is the spawn's half - the turn's is
 //! `crates/harnessd/tests/billing_refusal.rs`, where a stub provider answers the refusal.
 //!
@@ -202,7 +202,7 @@ fn a_named_model_moves_to_the_same_model_on_a_door_that_can_pay() {
 ///
 /// EVERY door of the family is marked, and the two the fixture's providers file does not declare are
 /// marked in their own right rather than left to the key lookup: a door nobody declared can still
-/// answer a name when the box has a key for it (`keys::resolve`'s opencode fallback is R495's own
+/// answer a name when the box has a key for it (`keys::resolve`'s opencode fallback is the own
 /// finding), and a test whose refusal depends on what the box holds is a test of the box.
 #[test]
 fn a_spawn_with_no_door_left_is_refused_before_a_child_exists() {

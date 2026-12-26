@@ -1,4 +1,4 @@
-//! R588: on a door whose server renders the chat template (deepseek41: llama-server,
+//! On a door whose server renders the chat template (deepseek41: llama-server,
 //! chat-completions), the session-volatile late tier and the harness's own system rows ride in a
 //! user turn, so the leading system block the server pins its preamble checkpoint at is the shared
 //! prefix and the tool definitions it attaches to it: two sessions and one session before and
@@ -370,7 +370,7 @@ fn a_compaction_leaves_the_leading_block_and_the_tools_alone() {
     );
 }
 
-/// R615: a note written while the conversation runs refreshes the late tier at the next base
+/// A note written while the conversation runs refreshes the late tier at the next base
 /// rebuild, but the fold that rebuild sends must still speak the bytes the live turn sent: a
 /// server-rendered template caches from the first token, so a moved late block re-prefills the
 /// whole history cold.
@@ -440,7 +440,7 @@ fn a_note_written_before_a_fold_does_not_change_the_fold_requests_late_tier() {
     );
 }
 
-/// R615: the half-summary overrun fold, with a tool result in its slice. Its request is a scratch
+/// The half-summary overrun fold, with a tool result in its slice. Its request is a scratch
 /// session, and it must still send the live conversation's own bytes up to where the slice ends:
 /// the same late tier, and tool result bodies verbatim rather than the stubs `evict::reduce`
 /// writes for the recall map.
@@ -559,7 +559,7 @@ fn a_half_fold_with_tool_results_sends_the_live_bytes_before_its_instruction() {
     );
 }
 
-/// R615: a note written between two turns of one session must not rewrite the first user turn: the
+/// A note written between two turns of one session must not rewrite the first user turn: the
 /// server-rendered template caches the conversation from the end of the preamble, so a moved late
 /// block re-prefills every token of history behind it. The note waits for the next base rebuild.
 #[test]

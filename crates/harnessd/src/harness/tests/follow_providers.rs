@@ -182,7 +182,7 @@ fn a_providers_file_that_will_not_parse_keeps_the_last_rows_and_says_why_once() 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// R716, the same seam: a key this build has never heard of is NOT a refusal. The file is read and
+/// The same seam: a key this build has never heard of is NOT a refusal. The file is read and
 /// the door the operator added is on the picker either way; the key is said on its own warning row,
 /// once, rather than as the file being refused.
 #[test]
@@ -341,8 +341,8 @@ impl letibot_backend::MessagesBackend for NotTheFiles {
     }
 }
 
-/// The door moved, and the client that moves with it is the one the file built. That is R712, and
-/// it has to stay true for the guard below to mean anything.
+/// The door moved, and the client that moves with it is the one the file built. The guard below
+/// means nothing unless this holds.
 #[test]
 fn the_client_the_file_built_follows_the_address_the_file_moves_to() {
     let dir = letibot_sessionlog::testing::scratch_root()

@@ -1,43 +1,21 @@
-//! R412: whether the endpoint a session's turns run through still holds its prompt warm.
+//! Whether the endpoint a session's turns run through still holds its prompt warm.
 //!
-//! A re-seat moves message 0, and moving message 0 re-prefills the whole conversation. That cost is
-//! exactly what the automatic re-seat pays when a daemon comes back and finds the prompt moved
-//! while it was down — and it is only a cost when nothing holds the old prompt any more. A metered
-//! API's cache is not ours to ask about; a server the operator runs is, and it answers: [`Local`]
-//! puts the conversation's own request body to `POST /v1/cache/probe`, which reads the KV cache and
-//! touches nothing.
+//! A re-seat moves message 0 and re-prefills the whole conversation, which is only a cost when
+//! nothing holds the old prompt. A metered API's cache is not ours to ask about; a server the
+//! operator runs is: [`Local`] puts the conversation's own request body to
+//! `POST /v1/cache/probe`, which reads the KV cache and touches nothing.
 //!
-//! **The body is the real one.** The probe is asked with exactly what the next round to that door
-//! would post — the same `/v1/chat/completions` JSON, built by the same function that builds the
-//! real request ([`letibot_backend::MessagesBackend::probe_body`]), not a hand-made copy of it. The
-//! server counts THOSE bytes and answers about the replica the router would send them to, so a body
-//! reconstructed here would report a cache nobody is going to hit. Its media is the one exception,
-//! and it is the endpoint's own rule: a prompt that carries a picture is refused with a 400 there (a
-//! picture's count depends on its own preprocessing), so a picture rides that body NAMED in place
-//! and the answer is about the bytes up to the first one (R470). A newer endpoint does accept media
-//! (R473 measured `media: true` on a probe that carried a picture), but its answer reports `media`
-//! about the body it was GIVEN — no reply says in advance that a door would take one — so the only
-//! way to learn it would be to post the bytes and be refused, which is the cost R470 took off a
-//! restart's first turn. A picture therefore still rides named here.
+//! The body is the real one, built by [`letibot_backend::MessagesBackend::probe_body`], because
+//! the server answers about the bytes it is given. A picture rides named in place: posting its
+//! bytes to a door that refuses media would cost a restart's first turn.
 //!
-//! The rule the answer feeds: a warm prompt is NOT re-ingested on the daemon's own say-so. The
-//! restart sentence goes out alone and the operator is asked whether to re-seat, because they are
-//! the one who decides whether a stale prompt is worth more than a cold prefill. Gone — or a door
-//! that cannot be asked — and the re-seat runs as it always did, folded into the same sentence.
+//! A warm prompt is not re-ingested on the daemon's own say-so: the restart sentence goes out
+//! alone and the operator decides whether to re-seat. A cold or unaskable door re-seats folded
+//! into the same sentence. A door without the endpoint, or one that refuses the body or answers
+//! something else, is `Unknown`; every probe logs the verdict or the cause.
 //!
-//! The probe is live: a router in front of the replicas answers `POST /v1/cache/probe`, so a reading
-//! is the server's own answer about the prompt it was handed. The reply's `prompt_tokens` is the
-//! prompt it tokenised, not a constant — R470 measured 208 for `hi`, 1408 for a 1.2 k-word message
-//! and 59 130 for a 277 KB conversation, on this box's darwin — so the answer is only as good as the
-//! body it is asked with. A door without the endpoint, one that refuses the body, or one that
-//! answers something else, is `Unknown`; every probe logs the verdict or the cause either way.
-//!
-//! **R473: the answer is about the real launch path.** Beside `best` the endpoint now reports
-//! `would_restore` (would the restore a launch would run find this prompt) with `reuse_tokens`,
-//! `best_lcp_tokens` and `f_keep`, so the warm rule is that answer and a ratio of it rather than a
-//! tier. A `disk` entry the server says it would restore is the cheap path: R469's vram/ram-only
-//! restriction held only while the tier was all a reply could say. A reply with no `would_restore`
-//! is an older server's and is still read by that tier rule, so both keep working.
+//! The warm rule reads `would_restore` (with `reuse_tokens`, `best_lcp_tokens`, `f_keep`) when
+//! the reply has it. A reply without it is an older server's and falls back to the tier rule.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -80,7 +58,7 @@ pub enum Warmth {
 /// even under a `Gone` verdict so a re-seat that spent a cold prefill can be read against the answer
 /// it was made on.
 ///
-/// The last four are the newer answer's (R473) and are absent from an older server's reply, which is
+/// The last four are the newer answer's and are absent from an older server's reply, which is
 /// what tells the two shapes apart: a reply that names no `would_restore` is read by the tier rule it
 /// was written for.
 #[derive(Debug, Clone, PartialEq)]
@@ -123,10 +101,10 @@ impl Reading {
 
     /// Whether the door says the prompt is where the next request reads it without moving it again.
     ///
-    /// An older server answers per tier, and only its own vram or ram counts (R469): a `disk` or
+    /// An older server answers per tier, and only its own vram or ram counts: a `disk` or
     /// `peer` hit has to be restored, and a restore can miss, so it is not the cheap path. A newer
     /// one answers for the real launch path — `would_restore` — and then its yes IS that path
-    /// whatever tier it names (R473), so the tier stops deciding.
+    /// whatever tier it names, so the tier stops deciding.
     pub fn held_resident(&self) -> bool {
         match &self.warmth {
             Warmth::Warm { tier, .. } => match self.heard.as_ref().and_then(|h| h.would_restore) {
@@ -164,7 +142,7 @@ impl Reading {
                         " — best.tier={} best.tokens={} prompt_tokens={}",
                         h.tier, h.tokens, h.prompt_tokens
                     ));
-                    // R473: what a restore would do, when the server says. Absent from an older
+                    // What a restore would do, when the server says. Absent from an older
                     // reply, and then not printed — the line stays what that server answered.
                     if let Some(n) = h.reuse_tokens {
                         line.push_str(&format!(" reuse_tokens={n}"));
@@ -362,13 +340,10 @@ fn head(body: &str) -> String {
 
 /// The reading, decided from the reply alone so the verdict is testable without a server.
 ///
-/// A reply that names `would_restore` is a newer server's: it has answered for the real launch path,
-/// so warm is its yes AND a restore that would reuse at least [`WARM_SHARE_PER_MILLE`] of the prompt
-/// the server counted (R473). A reply with no `would_restore` is an older server's and is read by the
-/// tier rule it was written for: warm when the best tier is not `"none"` and its tokens cover the
-/// prompt (R412, R469). Either way, gone when the server says most of the prompt prefills, and
-/// unknown when the reply is not a reading at all — never `Gone`, because a door's silence must not
-/// be read as "nothing holds it" and re-seat the conversation for nothing.
+/// A reply with `would_restore` is warm on that yes AND a restore reusing at least
+/// [`WARM_SHARE_PER_MILLE`] of the prompt. Without it, the tier rule: warm when the best tier is
+/// not `"none"` and its tokens cover the prompt. Gone when most of the prompt prefills; unknown
+/// when the reply is not a reading - never `Gone`, or silence would re-seat for nothing.
 pub fn verdict(reply: &str) -> Reading {
     match serde_json::from_str::<serde_json::Value>(reply) {
         Ok(v) => verdict_of(&v, reply),
@@ -419,7 +394,7 @@ fn verdict_of(v: &serde_json::Value, reply: &str) -> Reading {
             format!("`best.tokens` is missing: {}", head(reply)),
         );
     };
-    // R473's fields. `would_restore` is required to be a boolean when it is there at all, and a
+    // the fields. `would_restore` is required to be a boolean when it is there at all, and a
     // `reuse_tokens` of the wrong type is as unusable as a missing one; the other two are read for
     // the log line only, so a shape this build cannot read is left out rather than failing the
     // reading.
@@ -449,7 +424,7 @@ fn verdict_of(v: &serde_json::Value, reply: &str) -> Reading {
     };
     let warmth = match would_restore {
         // The server answered for the real launch path: its yes is the fact, and the depth a
-        // restore would reuse is the ratio's numerator (R473). The tier no longer decides.
+        // restore would reuse is the ratio's numerator. The tier no longer decides.
         Some(true) => match reuse_tokens {
             Some(reuse) => warm_or_gone(reuse, asked, &tier),
             None => {
@@ -463,7 +438,7 @@ fn verdict_of(v: &serde_json::Value, reply: &str) -> Reading {
             }
         },
         Some(false) => Warmth::Gone,
-        // An older server: the tier rule the reply was written for (R412, R469).
+        // An older server: the tier rule the reply was written for.
         None if tier == "none" || best_tokens == 0 => Warmth::Gone,
         None => warm_or_gone(best_tokens, asked, &tier),
     };
@@ -598,10 +573,9 @@ mod tests {
         );
     }
 
-    /// The reading has to be checkable against the reply it came from, so the log line names the
-    /// numbers the server gave. The reply is the one measured on this box's darwin
-    /// (`rel-next 4bff87c2e`, R473) for a body the server counted as 208 tokens: 233 in its best
-    /// entry, a 158-token longest common prefix, and a restore that would reuse those 158.
+    /// The log line names the numbers the server gave, so a reading is checkable against its
+    /// reply: a body of 208 tokens, 233 in the best entry, a 158-token common prefix, and a
+    /// restore that would reuse those 158.
     #[test]
     fn the_measured_answer_reads_warm_and_the_line_names_what_a_restore_would_keep() {
         let live = r#"{"best":{"est_restore_ms":22.99,"tier":"disk","tokens":158},"best_entry_tokens":233,"best_lcp_tokens":158,"f_keep":0.678,"f_sim":0.760,"media":false,"per_tier":[{"tier":"vram","tokens":0},{"tier":"ram","tokens":0},{"tier":"disk","tokens":158},{"tier":"peer","tokens":0}],"prompt_tokens":208,"replica":"http://127.0.0.1:8180","reuse_tokens":158,"why":"least-busy","would_restore":true}"#;
@@ -673,7 +647,7 @@ mod tests {
 
     /// An older server says nothing about a restore, and is read by the rule it was written for:
     /// the tier and the entry's tokens, with only vram and ram counting as held where the next
-    /// request reads it (R469). Both shapes keep working on one build.
+    /// request reads it. Both shapes keep working on one build.
     #[test]
     fn an_older_answer_is_read_by_the_tier_rule_it_was_written_for() {
         let resident = verdict(r#"{"prompt_tokens":208,"best":{"tier":"ram","tokens":158}}"#);
@@ -727,10 +701,9 @@ mod tests {
         );
     }
 
-    /// Only the answering replica's own memory is somewhere the next request reads without moving
-    /// the bytes again — on a server that says nothing about a restore. A `disk` or `peer` hit has to
-    /// be restored, and a restore can miss, so a hit there is not the cheap path a re-seat is weighed
-    /// against (R469's rule, kept for that shape; R473 reads `would_restore` when it is there).
+    /// On a server that says nothing about a restore, only the answering replica's own memory is
+    /// read without moving bytes. A `disk` or `peer` hit has to be restored and a restore can miss,
+    /// so it is not the cheap path a re-seat is weighed against.
     #[test]
     fn only_a_resident_tier_is_held_where_the_next_request_reads_it() {
         let held = |tier: &str| {

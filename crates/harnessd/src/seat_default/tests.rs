@@ -89,7 +89,7 @@ fn a_machine_that_cannot_start_a_vm_runs_the_seat_here_and_says_why() {
     );
 }
 
-/// R649: a project file that gains an unknown nested key keeps the seat default it last parsed
+/// A project file that gains an unknown nested key keeps the seat default it last parsed
 /// and says why once - the daemon re-reads this on every headless spawn.
 #[test]
 fn a_broken_project_file_keeps_the_seat_default_and_warns_once() {

@@ -255,7 +255,7 @@ fn config(
     // And the ladder BEHIND them is off: a scenario whose round fails on a refused connection (a
     // stub that is not there, a refusal with no fallback left) is re-taken after each of the daemon's
     // endpoint waits, which are minutes, so what these tests mean to happen at once parks for hours
-    // instead (R516). Empty = no rungs.
+    // instead. Empty = no rungs.
     cfg.endpoint_waits = Vec::new();
     // A park waits for the reset alone unless a scenario is about the early re-tries.
     cfg.limit_probe = Vec::new();
@@ -530,7 +530,7 @@ fn a_switch_moves_the_turn_to_the_fallback_and_back_after_the_reset() {
     );
 }
 
-/// R403: the turn that hits a limit whose reset is past `wait_if_within` is not the turn that
+/// The turn that hits a limit whose reset is past `wait_if_within` is not the turn that
 /// ends. The round that met the `429` is asked again on the fallback INSIDE that turn, so an
 /// unwatched package carries on by itself: nothing is published as a failed turn, and the
 /// fallback is sent the operator's own ask rather than a notice opening a second turn.
@@ -580,7 +580,7 @@ fn a_limits_move_re_runs_the_round_on_the_fallback_in_the_same_turn() {
         "the fallback took the re-issued round exactly once: {:?}",
         deepseek.seen.lock().unwrap()
     );
-    // The whole of R403: on the way to that answer, nothing was reported as a failed turn.
+    // The whole of on the way to that answer, nothing was reported as a failed turn.
     assert!(
         said(&hub, "turn_failed").is_empty(),
         "the turn that hit the limit is not the turn that ended: {:?}",
@@ -619,7 +619,7 @@ fn a_limits_move_re_runs_the_round_on_the_fallback_in_the_same_turn() {
     );
 }
 
-/// The other half of R403: the re-run is ONCE. A fallback that refuses too ends the turn, and
+/// The other half of the re-run is ONCE. A fallback that refuses too ends the turn, and
 /// the ending names both refusals - the limit that moved the session and what the model it moved
 /// to answered. Either one alone reads as a whole story, and neither is.
 #[test]
@@ -2673,7 +2673,7 @@ fn a_turn_that_failed_after_a_limit_moved_it_is_taken_up_once_when_the_limit_lif
     assert_eq!(glm.count(), 1, "and the model was not asked again");
 }
 
-/// R409: the lift undoes only the switch the limit itself forced. glm-coding's `429` moved the
+/// The lift undoes only the switch the limit itself forced. glm-coding's `429` moved the
 /// session to the fallback; a seat then picked a third model (`leticode_model`, which is the
 /// `/models` line a head types); the reset passed; the session stays on the pick, and ONE row
 /// names the kept choice and when it was made.

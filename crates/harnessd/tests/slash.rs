@@ -112,10 +112,9 @@ fn slash_verbs_answer_on_the_log_and_name_the_next_command() {
         "{refused}"
     );
 
-    // The moment is SAID, not left to the card: a plain `/models NAME` between turns asks WHEN
-    // (c3d024517), and this test's subject is the verb's answer, not the question - a line that
-    // waits for a card is answered with the ack, and the key is not stored (R539; red on `main`
-    // 9c2a570f5 for the same reason).
+    // The moment is SAID, not left to the card: a plain `/models NAME` between turns asks WHEN,
+    // and this test is about the verb's answer - a line that waits for a card is answered with the
+    // ack, and the key is not stored.
     let switched = send(
         "models deepseek/deepseek-chat --key sk-test now",
         &mut sessions,

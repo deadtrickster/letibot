@@ -454,7 +454,7 @@ fn pending_row(
 /// ONE key, two doors. A switch pended at a turn end and a `next-round` line the steering poll has
 /// taken up both publish `models.pending`, so a line coming off the stash must put the pended
 /// switch's row BACK: dropping the key blinds the head's pending line, its cancel shortcut and a
-/// parent's `task_result` until the next full publish, which on an idle session is never (R537).
+/// parent's `task_result` until the next full publish, which on an idle session is never.
 #[test]
 fn a_line_coming_off_the_stash_puts_a_pended_switchs_row_back() {
     let (dir, _store, cfg) = scratch("row-back");

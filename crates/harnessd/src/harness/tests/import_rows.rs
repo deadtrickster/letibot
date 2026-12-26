@@ -45,7 +45,7 @@ fn a_run_of_tool_results_read_from_a_foreign_conversation_is_one_user_turn() {
         thinking: false,
     });
     // The fixture's own file: with none named this session would follow the operator's, whose
-    // path another test's `HOME` moves under it (#8055).
+    // path another test's `HOME` moves under it.
     cfg.providers_file = Some(fixture_providers(&dir.0));
     let parts = Parts::load(&cfg).expect("the byte vocabulary loads");
     *parts.mode_store.write().unwrap() = crate::modes::ModeStore::default();

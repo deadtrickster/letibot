@@ -637,9 +637,9 @@ fn the_session_is_started_once_and_not_twice() {
     );
 }
 
-/// A claimed review is a `task` child of THIS session, bound to the head the claim read
-///, and the row says which child is on it; a second pass starts no second child
-/// the verdict takes the row off.
+/// A claimed review is a `task` child of THIS session, bound to the head the claim read, and the
+/// row says which child is on it; a second pass starts no second child, and the verdict takes
+/// the row off.
 #[test]
 fn a_claimed_review_is_this_sessions_child_and_its_row_says_so() {
     let Some(f) = Fixture::new("child") else {
@@ -901,7 +901,7 @@ fn the_queue_seat_resolves_to_the_queue_role() {
         "a reviewer child is not the queue: {}",
         reviewer.session_id
     );
-    // Its own seat, with the shell - and the job verbs that travel with it (R513) - behind the
+    // Its own seat, with the shell - and the job verbs that travel with it - behind the
     // daemon's flag as `base_role_for_seat` filters them: the queue's check must not have taken the
     // reviewer's seat over. The filter is CALLED rather than retyped, so a change to it cannot
     // leave this fixture measuring a seat nobody seats.

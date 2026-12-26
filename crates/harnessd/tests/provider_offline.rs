@@ -151,7 +151,7 @@ struct Rec {
     /// Every `turn_failed` sentence, in order - what the operator read under `FAILED - `.
     failed: Vec<String>,
     answered: usize,
-    /// Every warning as `code: detail`: R542 reads `endpoint_refused` out of this.
+    /// Every warning as `code: detail`, so `endpoint_refused` can be read out of it.
     said: Vec<String>,
 }
 
@@ -394,7 +394,7 @@ fn a_turn_waits_out_a_name_that_will_not_resolve_and_gives_up_when_the_budget_ru
         outage.attempts().len() >= 3,
         "the ladder did not take the round again enough times to have waited: {said}"
     );
-    // R542: the unreachable address is said to the head ONCE for the whole offline wait - the
+    // The unreachable address is said to the head ONCE for the whole offline wait - the
     // ladder can ask a hundred times in an hour - and the ending above stays the ladder's own
     // `no network for ...` rather than the address's sentence.
     let refused: Vec<&String> = rec

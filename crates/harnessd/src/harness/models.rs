@@ -207,7 +207,7 @@ fn target_of(payload: &str) -> String {
         .unwrap_or_else(|_| "?".into())
 }
 
-/// What a switch to a door this session has never been sent to costs (R514): the prompt's size, the
+/// What a switch to a door this session has never been sent to costs: the prompt's size, the
 /// model, and why it is cold. The reason is the whole point of the sentence - a prefix cache belongs
 /// to a DOOR, so `no request of this session has gone to <authority>` is exactly why the bytes are
 /// uncached there, and it is a fact this daemon holds rather than a guess about a vendor's cache.
@@ -369,7 +369,7 @@ impl Harness {
                 format!(", sampling {}", render_sampling(&m.profile.sampling))
             }
         );
-        // The endpoint moved, so the door the turns go through moved with it (R481).
+        // The endpoint moved, so the door the turns go through moved with it.
         self.note_the_model_door();
         Ok(line)
     }
@@ -560,7 +560,7 @@ impl Harness {
         // ratio measured on the old one is not evidence about this one, and the
         // conversation just changed size under it anyway.
         let moved = self.retune_window_local(want, &m.name, m.profile.window);
-        // R425, said twice: a red warning in the log for whoever watches the session, and a
+        // Said twice: a red warning in the log for whoever watches the session, and a
         // sentence in the line for whoever ran the picker. A fallback that passes in silence is how
         // a wrong dialect becomes normal.
         let mut note = String::new();
@@ -602,7 +602,7 @@ impl Harness {
             note
         );
         self.publish_settings();
-        // The weights moved, so the door the turns go through moved with it (R481).
+        // The weights moved, so the door the turns go through moved with it.
         self.note_the_model_door();
         Ok(line)
     }
@@ -828,7 +828,7 @@ impl Harness {
         self.tell_its_parent_the_model();
     }
 
-    /// The twin of `note_the_live_model` at the session's own level (R481): the `harness` view's
+    /// The twin of `note_the_live_model` at the session's own level: the `harness` view's
     /// `[session model]` disclosure headlines the door the turns go to NOW rather than the
     /// configured precedence, because a config line no `/models` switch moves is the one that
     /// made a seat act on a model it was not on. Called wherever the model moves.
@@ -1081,7 +1081,7 @@ impl Harness {
             // window and vocabulary, re-seated, not a provider clear. `set_own_server` is this arm.
             None => self.set_own_server(true),
             Some(pc) => {
-                // R705: a door whose window cannot hold the conversation is refused, with both
+                // A door whose window cannot hold the conversation is refused, with both
                 // numbers, before anything moves. The fold the move would need is not applied on
                 // the quiet: it is lossy, and the usual reason for the move is a door that is
                 // dying, where a pre-fold could not run at all. The field switched 526k resident
@@ -1098,7 +1098,7 @@ impl Harness {
                          makes the switch at the next fold."
                     )));
                 }
-                // R711: a door whose SERVER says every seat is working is not moved onto. The count
+                // A door whose SERVER says every seat is working is not moved onto. The count
                 // is the server's own, so it holds the sessions other hosts are driving at the same
                 // box — the ones nobody can see from here, which is why the key asks the machine
                 // instead of counting this daemon's own. The numbers are the answer: "full" without
@@ -1137,7 +1137,7 @@ impl Harness {
                 )
                 .map_err(HarnessError::Setup)?;
                 // Not "METERED": a remote door's caps are a cache fact (the prefix check is
-                // skipped), and two seats read the old word as a bill (R409).
+                // skipped), and two seats read the old word as a bill.
                 let tail = if pc.self_hosted(self.cfg.providers_file.as_deref()) {
                     "SELF-HOSTED; the prefix check is skipped, the ledger stays the record"
                 } else {
@@ -1148,7 +1148,7 @@ impl Harness {
                     p.name(),
                     p.model()
                 );
-                // R514: what the move costs, when it costs a whole prefill. The claim is about THIS
+                // What the move costs, when it costs a whole prefill. The claim is about THIS
                 // daemon's own record - a prefix cache belongs to a door, and a door this session has
                 // never been sent to holds no copy of these bytes - so it is read here, before the
                 // switch, from `doors_sent` and the prompt the last round measured. A door that has
@@ -1191,7 +1191,7 @@ impl Harness {
                 // Say it, or the head goes on drawing the old name: the header reads the model
                 // from the daemon's word, and that word was sent once at attach.
                 self.publish_settings();
-                // And the harness view's `[session model]` line names THIS, not the config (R481).
+                // And the harness view's `[session model]` line names THIS, not the config.
                 self.note_the_model_door();
                 Ok(line)
             }
@@ -1332,7 +1332,7 @@ impl Harness {
                     lines.push(why);
                 }
                 lines.push(line);
-                // A pick that took stands over a limit's way back: the lift keeps it (R409).
+                // A pick that took stands over a limit's way back: the lift keeps it.
                 self.note_a_pick(&picked);
                 crate::slash::SlashReply { lines, ok: true }
             }
@@ -1559,10 +1559,8 @@ impl Harness {
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = target.clone();
         let Some(m) = target else {
-            // `inherit` tells the running children NOTHING, and says so: `models inherit` at a child
-            // is a conversation switch to a provider of that name, which no box has - so the line
-            // this used to send came back refused and left them on the model the choice had put
-            // them on, under a reply that claimed they had been told.
+            // `inherit` tells the running children nothing, and says so: `models inherit` at a
+            // child would be a switch to a provider of that name, which no box has.
             lines.push(format!(
                 "this session's subagents go back to {} for the children it spawns from now on, \
                  and the choice this session made is gone. The running ones stay on the model they \
@@ -1757,7 +1755,7 @@ impl Harness {
         }
         line.push_str(&reseat);
         self.publish_settings();
-        // The return re-seats the session on its own server, so the door moves with it (R481).
+        // The return re-seats the session on its own server, so the door moves with it.
         self.note_the_model_door();
         Ok(line)
     }
@@ -1882,7 +1880,7 @@ impl Harness {
         Ok(())
     }
 
-    /// R705: why the door `pc` cannot hold this conversation as it stands, if it cannot: the
+    /// Why the door `pc` cannot hold this conversation as it stands, if it cannot: the
     /// resident count and the target's window. The catalogue figure, or the door file's own
     /// `window =`, is the only number to ask BEFORE a move; a door whose window nobody named is
     /// not refused for a number nobody has, and neither is the model already on, where this is a
@@ -2066,7 +2064,7 @@ impl Harness {
 
     /// The session is over and there is nothing to keep: the same teardown as [`Self::close_backend`],
     /// through [`ExecBackend::discard`], so a substrate that would otherwise copy its work back does
-    /// not - a child stopped before its first turn ran produced none (R519).
+    /// not - a child stopped before its first turn ran produced none.
     pub fn discard_backend(&self) -> Option<String> {
         if self.cfg.placement.is_vm() {
             let _ = self.jobs_lost_with_the_vm();
@@ -2227,15 +2225,9 @@ impl Harness {
     /// The door this session is running on, written down as its own: what
     /// [`Self::restore_provider_choice`] comes back to.
     ///
-    /// A switch writes itself (`persist_provider_choice`, where `publish_settings` is). A CHILD
-    /// spawned with no `model:` inherited its parent's door and has no switch to write, so the only
-    /// place its door appeared was `model_id` - a display field - and `provider_choice` stayed NULL
-    /// (mac1 #4508: every darwin child's row reads `model_id darwin-lab2x1/darwin-180b`,
-    /// `provider_choice NULL`). A session reopened by the daemon's worker (`Sessions::open`) then
-    /// had nothing to restore and kept the DAEMON's own model - `--model qwen-3.8-flash-next` and
-    /// no `--url`, so `provider: None` - and its folds paid the in-process 150 per mille while its
-    /// turns were meant for a door. Said once, at the child's open; a store that refuses is named
-    /// and swallowed, because the child is running and what is lost is one restore's fidelity.
+    /// A child spawned with no `model:` inherits its parent's door and has no switch to write, so
+    /// without this a reopened child restores nothing and runs on the daemon's own model. Written
+    /// once at the child's open; a store failure is logged and swallowed, since the child runs.
     pub fn keep_the_door_it_runs_on(&self) {
         let Some(store) = &self.store else {
             return;
@@ -2287,7 +2279,7 @@ impl Harness {
     ///
     /// A row with NO recorded switch still says which model the session was on (`model_id`), and that
     /// is the only place a child's door was ever written down - so it is read here rather than left
-    /// to the daemon's default (mac1 #4508).
+    /// to the daemon's default.
     pub fn restore_provider_choice(&mut self) -> Option<String> {
         let recorded = self
             .store
@@ -2380,7 +2372,7 @@ pub enum LocalSwitch {
         /// The GGUF `/props` named, as a path THIS box must be able to read.
         gguf: std::path::PathBuf,
         /// Set when the served template matched no dialect and the vocabulary's family settled it
-        /// instead: the hex sha-256 of those bytes. The switch warns with it (R425).
+        /// instead: the hex sha-256 of those bytes. The switch warns with it.
         unmatched_template_sha: Option<String>,
     },
 }
@@ -2538,7 +2530,7 @@ fn dialect_for_target(
             // tokenizes with is a basis the server cannot mislead: its control tokens resolved as
             // one family, and the fit check in `set_local_model_weights` still refuses if that
             // family's control and stop literals do not resolve in the weights being loaded. So a
-            // template edited in its text (R425) cannot refuse every start, and cannot be driven
+            // template edited in its text cannot refuse every start, and cannot be driven
             // with a foreign renderer either. The sha rides so the warning can name the bytes.
             Some(basis) => Ok(DialectChoice {
                 dialect: basis,
@@ -2722,12 +2714,9 @@ pub(crate) fn told_once(
 
 /// Does `pc`'s key fail to resolve: the one failure a pasted key fixes?
 ///
-/// `file` is the session's `providers.toml`, and it is load-bearing twice: `registry::lookup`
-/// answers for the (name, file) pair, and `keys::resolve` reads the entry out of the same file. A
-/// door the SESSION names, resolved against the box's own file, is a door this build does not
-/// know. And a `hosting = "self"` door in that position reads as one with a missing key, which is
-/// what turns a working session into "no provider, and a card asking for a key its server never
-/// had".
+/// `file` is the session's `providers.toml`: `registry::lookup` and `keys::resolve` both answer
+/// for it. Resolved against the box's file instead, a `hosting = "self"` door the session names
+/// would read as missing a key it never needed.
 pub(crate) fn key_is_missing(
     pc: &crate::config::ProviderConfig,
     file: Option<&std::path::Path>,

@@ -1,4 +1,4 @@
-//! R408: an always-ask card nobody answers ends the call as timed out, with a sentence the model can
+//! An always-ask card nobody answers ends the call as timed out, with a sentence the model can
 //! act on, and an answer that arrives after the deadline is refused as `expired` - to a head over
 //! the session socket, saying when it expired and what the model was told - rather than dropped.
 //! The call is a real one through the gate and the runtime, so "nothing ran" is read off the disk.

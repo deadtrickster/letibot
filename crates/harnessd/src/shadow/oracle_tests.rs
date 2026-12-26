@@ -832,10 +832,9 @@ fn an_unresolved_inspection_reaches_the_reviewer_at_exec() {
     );
 }
 
-/// The operator's own card, verbatim, is READ since 2026-11-26: a value a reader produced does not
-/// make a call unreadable, and this one is five of them. It still reaches the reviewer at `exec`
-/// and nobody is asked - what changed is that the reviewer is shown the structure, because there
-/// is a reading and a second meaning of the text is what a raw string invites.
+/// The operator's own card, verbatim, is READ: a value a reader produced does not make a call
+/// unreadable, and this one is five of them. It still reaches the reviewer at `exec` and nobody
+/// is asked; the reviewer is shown the structure, since a raw string invites a second meaning.
 #[test]
 fn the_operators_inspection_is_read_before_it_is_judged() {
     let (mut g, person, _, asked) = automode_gate(&all_stages(), ALLOW);

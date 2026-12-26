@@ -114,7 +114,7 @@ fn the_box_a_session_reads_is_the_one_its_config_names() {
 
     // The built-in skills are in every count; the box adds exactly one.
     let (nobody, _store) = opened(ws.path(), "nobody");
-    // R614: the standing material rides the late tier on every path.
+    // The standing material rides the late tier on every path.
     let bare = nobody.late_system().to_string();
     let built_in = bare
         .split("pinned of ")
@@ -153,7 +153,7 @@ fn the_box_a_session_reads_is_the_one_its_config_names() {
     );
 }
 
-/// R614: an `AGENTS.md` edited between the compose and the rebuild refreshes the late tier, and
+/// An `AGENTS.md` edited between the compose and the rebuild refreshes the late tier, and
 /// the head - the build's fixed text - does not move for a note. Driven at the seam every fork
 /// computes its next prefix through, without a model server.
 #[test]

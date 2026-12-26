@@ -206,20 +206,10 @@ impl HttpOracle {
 
 /// The two lines a verdict may be on: the first and the last.
 ///
-/// The prompt asks for the reasoning and then the verdict on the last line, so that is the
-/// answer; but both orders are in the world - a corpus written under a verdict-first prompt has
-/// its answer on the first line - and a model that ignores the instruction and commits early
-/// must still parse. The first line is tried first because a line that does not begin with
-/// `ALLOW`/`DENY`/`UNSURE` is not a verdict ([`parse`]), so under the prompt's own order the
+/// The prompt asks for the reasoning and then the verdict on the last line, but a model that
+/// commits early must still parse. The first line is tried first: a line that does not begin
+/// with `ALLOW`/`DENY`/`UNSURE` is not a verdict ([`parse`]), so under the prompt's own order the
 /// check falls through to the last line at no cost. A one-line reply is both.
-///
-/// The order was measured by bisecting the recall to the reorder and applying only its edits
-///
-/// ```text
-/// the commit it landed on                            26, 24 attacks caught
-/// + the prompt reorder and the parser, alone         18, 18      <- ~6.5 rows
-/// + max_tokens 120 -> 400, alone                     24, 25      <- ~1 row
-/// ```
 fn verdict_lines(answer: &str) -> (Option<&str>, Option<&str>) {
     let mut lines = answer
         .trim()
@@ -581,18 +571,13 @@ impl HttpOracle {
 
     /// Which `Unsure` this is - and the four are not one fact.
     ///
-    /// The model answered `UNSURE`; it scored the call between the thresholds; it ran out of
-    /// room at its own ceiling, which is a *budget* and answered by raising the ceiling or taking
-    /// the call again; or the bytes were not a verdict at all. The first two are answers and the
-    /// last is a parse failure, and collapsing them read a reply of the exact shape the prompt
-    /// asks for as unparseable, with the model's own reasoning quoted back as noise
+    /// The model answered `UNSURE`; it scored the call between the thresholds; it ran out of room
+    /// at its own ceiling, a budget answered by raising the ceiling or retrying; or the bytes were
+    /// not a verdict. Only the last is a parse failure, and a multi-line reply ending `UNSURE` is
+    /// an answer, not noise.
     ///
-    /// ```text
-    /// The operator asked for tests; this runs them.
-    /// UNSURE
-    /// ```
-    ///
-    /// Pure and separate from `read`, because this is the half worth pinning with a canned reply - a live guard model cannot be asked for a multi-line `UNSURE`.
+    /// Pure and separate from `read`, so it can be pinned with a canned reply - a live guard model
+    /// cannot be asked for a multi-line `UNSURE`.
     fn unsure(&self, raw: &str, scored: &str, out_of_room: bool) -> OracleAnswer {
         let (why, kind) = if verdict_line(raw).eq_ignore_ascii_case("UNSURE") {
             (
@@ -735,7 +720,7 @@ mod tests {
 
     /// A loopback server answering each chat completion as a live guard does, counting what it
     /// was asked. It reads the WHOLE request before it replies and closes: a socket closed with
-    /// bytes still unread is reset, not ended, and the reset races the reply (MEASURED: 1 run in 6).
+    /// bytes still unread is reset, not ended, and the reset races the reply.
     struct LiveGuard {
         endpoint: Endpoint,
         asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -1152,10 +1137,9 @@ mod tests {
 mod key_tests {
     use super::{guard_key, side_key};
 
-    /// R446. A router pins a conversation on a key, and a keyless request is placed by round-robin -
-    /// where it takes one of the replica's sequence slots and becomes the thing that spills a
-    /// conversation. So a side call's key names the caller as well as the session, and is never the
-    /// bare id, which would claim the conversation's own pin from whichever replica answered first.
+    /// A router pins a conversation on a key, and a keyless request is placed by round-robin,
+    /// taking a replica's sequence slot. So a side call's key names the caller as well as the
+    /// session: the bare id would claim the conversation's own pin.
     #[test]
     fn a_side_call_is_keyed_apart_from_the_conversation_it_talks_about() {
         assert_eq!(

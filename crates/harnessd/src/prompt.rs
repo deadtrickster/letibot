@@ -515,9 +515,8 @@ mod tests {
         );
     }
 
-    /// An unreadable run raises no card, only the sentence. The card that used to sit beside it
-    /// was raised on *a run of the operator's own is in flight* - not a reading - and it owned the
-    /// head's keyboard for as long as the run lasted: `! sudo` for two minutes took no key.
+    /// An unreadable run raises no card, only the sentence: a card would own the head's keyboard
+    /// for as long as the run lasts.
     #[test]
     fn an_unreadable_run_raises_no_card_and_the_sentence_stays() {
         let hub = a_hub();

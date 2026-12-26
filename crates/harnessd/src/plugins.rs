@@ -552,7 +552,7 @@ pub fn declared_tools(session: &str, workspace: &Path) -> Vec<DeclaredTool> {
 
 /// [`declared_tools`] against an environment a caller NAMES, so a test states the home it means
 /// instead of writing `HOME` into the process, where every other test's session reads it - and
-/// with it the path of `providers.toml` (#8055).
+/// with it the path of `providers.toml`.
 pub fn declared_tools_in(
     env: &letibot_plugins::paths::Env,
     session: &str,

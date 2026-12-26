@@ -1072,7 +1072,7 @@ fn request_of(repo: &Path, r: &ReviewRow, cwd: String) -> ReviewRequest {
     // The base a diff is read from, in the same order the prompt and the commands use it: the fresh
     // merge base, or the row's own cut point when git named none.
     let from = base_now.clone().unwrap_or_else(|| r.base_sha.clone());
-    // What this change did to the tests that already existed (R557). This is a QUESTION for the
+    // What this change did to the tests that already existed. This is a QUESTION for the
     // reviewer, not a gate. A diff git would not answer is NOT "nothing changed": the reason rides on
     // `unreadable`, and the brief then says the list is INCOMPLETE and tells the reviewer to read the
     // diff for themselves, rather than showing an empty list that reads as a clean change.
@@ -1495,7 +1495,7 @@ fn verdict(
     // The base the reviewer was TOLD to diff from - the merge base git named, or the row's own cut
     // point when it named none - because that is the tree the verdict is about. Not `base_sha` bare:
     // a red-target row's is empty by design, and an empty stamp would say the verdict judged no base
-    // (R537).
+    //.
     let judged_base = asked.diff_from().to_string();
     // A second opinion on a head that is not the row's current one is said as one, in the words the
     // operator and the session both read.
@@ -2053,7 +2053,7 @@ pub fn enqueue_finished(
                     .clear("verdict_by")
                     .clear("reviewed_sha")
                     // A verdict that is gone names no base either: the next reader of
-                    // `reviewed_base` must not find one for a head nobody judged (R537).
+                    // `reviewed_base` must not find one for a head nobody judged.
                     .clear("reviewed_base")
                     .set("attempts", 0u32),
                 now,

@@ -11,7 +11,7 @@ fn refusal(requested: Option<u64>, limit: Option<u64>) -> ContextLengthRefusal {
     ContextLengthRefusal { requested, limit }
 }
 
-/// The field body, in its own numbers (R560): a session holding 718528 tokens on a 1M model was
+/// The field body, in its own numbers: a session holding 718528 tokens on a 1M model was
 /// switched to a 262144 one, and its fold prompt came back refused at 265432 - the estimate that
 /// sized it was the model the session left. The next plan is the room the door named, less what a
 /// fold also asks to write and less the margin; it is smaller than the window it replaces, and it

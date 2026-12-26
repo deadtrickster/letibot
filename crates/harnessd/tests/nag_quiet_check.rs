@@ -1,4 +1,4 @@
-//! The idle plan-check that names nothing the model can act on is a RECORD, not a turn (R742).
+//! The idle plan-check that names nothing the model can act on is a RECORD, not a turn.
 //!
 //! The check is composed locally, without a model. Two of its sentences ask the model for
 //! nothing it could answer from a cold context: the plan is parked on a person's answer, and the
@@ -221,8 +221,8 @@ fn a_reasked_wait_is_said_and_starts_no_turn() {
         sessions.next_nag_at().is_some(),
         "the premise: an all-waits plan still arms the check"
     );
-    // Past the window's end plus the second of drift the clock keeps (R453's schedule), and long
-    // before the next one, which is twice as wide again.
+    // Past the window's end plus the second of drift the clock keeps, and long before the next
+    // one, which is twice as wide again.
     std::thread::sleep(Duration::from_millis(1_500));
 
     assert_eq!(
