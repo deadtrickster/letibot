@@ -165,7 +165,7 @@ use std::io::Write;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -2089,6 +2089,8 @@ pub struct ConsentAsk {
 /// What the server answers with.
 pub struct Server {
     tokens: TokenBook,
+    /// The bounds every connection is read under.
+    pub limits: ConnLimits,
     pub store: PathBuf,
     pub rundir: PathBuf,
     pub host: String,
@@ -2165,6 +2167,7 @@ impl Server {
 
     pub fn new(tokens: Vec<Token>, store: PathBuf, rundir: PathBuf, host: String) -> Server {
         Server {
+            limits: ConnLimits::default(),
             seat_names: SeatNames::new(host.clone()),
             tokens: TokenBook::new(tokens, None),
             store,
@@ -2220,6 +2223,12 @@ impl Server {
     /// The same server, reading projects from `path` on each request.
     pub fn with_projects_file(mut self, path: Option<PathBuf>) -> Server {
         self.projects_file = path;
+        self
+    }
+
+    /// The same server under other connection bounds.
+    pub fn with_limits(mut self, limits: ConnLimits) -> Server {
+        self.limits = limits;
         self
     }
 
@@ -3201,17 +3210,75 @@ impl<'a> Emitter<'a> {
 /// completion is a head of a session.
 pub fn serve(listener: TcpListener, server: Arc<Server>) {
     start_background(&server);
+    let open = Arc::new(AtomicUsize::new(0));
+    let unauthenticated = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming().flatten() {
         if server.stopped.load(Ordering::SeqCst) {
             return;
         }
+        // A connection over either bound is closed unread: a thread each is the cost of one.
+        let Some(conn) = Slot::take(&open, server.limits.connections) else {
+            continue;
+        };
+        let Some(pre) = Slot::take(&unauthenticated, server.limits.pre_auth) else {
+            continue;
+        };
         let server = server.clone();
         let _ = std::thread::Builder::new()
             .name("head-api-conn".into())
             .spawn(move || {
+                let _conn = conn;
+                let mut pre = Some(pre);
                 let mut stream = stream;
-                handle(&mut stream, &server);
+                handle(&mut stream, &server, &mut pre);
             });
+    }
+}
+
+/// The most body a request takes before its bearer is checked.
+pub const PRE_AUTH_BODY: usize = 64 * 1024;
+
+/// The bounds a connection is served under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConnLimits {
+    /// Most connections open at once, streams included.
+    pub connections: usize,
+    /// Most connections open at once that have not shown a valid bearer yet.
+    pub pre_auth: usize,
+    /// How long one read may wait while the request is being read.
+    pub read: Duration,
+    /// How long one write may wait on a client that does not read.
+    pub write: Duration,
+}
+
+impl Default for ConnLimits {
+    fn default() -> ConnLimits {
+        ConnLimits {
+            connections: 512,
+            pre_auth: 64,
+            read: Duration::from_secs(15),
+            write: Duration::from_secs(60),
+        }
+    }
+}
+
+/// One place under a bound, given back when dropped.
+pub struct Slot(Arc<AtomicUsize>);
+
+impl Slot {
+    fn take(count: &Arc<AtomicUsize>, max: usize) -> Option<Slot> {
+        count
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n < max).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| Slot(count.clone()))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -3433,24 +3500,54 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
     let _ = client.detach();
 }
 
-fn handle(stream: &mut TcpStream, server: &Server) {
+fn handle(stream: &mut TcpStream, server: &Server, pre_auth: &mut Option<Slot>) {
     // R734: every non-2xx answer the reply wrapper writes logs one line naming this request.
     let log = reply::RequestScope::enter();
     // An upload into a session's blobs is the one body bigger than a JSON request.
-    let cap = |method: &str, path: &str| {
-        let path = path.split('?').next().unwrap_or("");
-        if method == "POST" && path.starts_with("/v1/sessions/") && path.ends_with("/blobs") {
-            blobs::MAX_BLOB_UPLOAD
-        } else {
-            MAX_BODY
-        }
-    };
-    let req = match crate::browser::http::read_request_capped(stream, cap) {
-        Ok(r) => r,
+    // Until the bearer is checked a connection is anyone's: its head and a small body must arrive
+    // by one deadline, and a larger body waits for the bearer. Writes are bounded for every
+    // connection, so a client that stops reading ends.
+    let deadline = Some(Instant::now() + server.limits.read);
+    let _ = stream.set_write_timeout(Some(server.limits.write));
+    let mut head = match crate::browser::http::read_head(stream, deadline) {
+        Ok(h) => h,
         Err(r) => return openai_error(stream, r.status, &r.why),
     };
-    log.set(&req.method, &req.path);
-    let path = req.path.split('?').next().unwrap_or("");
+    if head.len() <= PRE_AUTH_BODY
+        && let Err(r) = head.read_body(stream, PRE_AUTH_BODY, deadline)
+    {
+        return openai_error(stream, r.status, &r.why);
+    }
+    let _ = stream.set_read_timeout(Some(server.limits.read));
+    log.set(&head.req.method, &head.req.path);
+    let path_owned = head.req.path.split('?').next().unwrap_or("").to_string();
+    let path = path_owned.as_str();
+    let unauthenticated = matches!(
+        path,
+        PATH_PAIR_START
+            | PATH_PAIR_POLL
+            | PATH_PAIR_CANCEL
+            | PATH_OPERATOR_LOOKUP
+            | PATH_OPERATOR_APPROVE
+            | PATH_OPERATOR_DENY
+            | PATH_OPERATOR_LINKS
+            | PATH_OPERATOR_REVOKE
+            | PATH_INFO
+            | PATH_WK_PR
+            | PATH_WK_AS
+    );
+    if unauthenticated && !head.body_read() {
+        return openai_error(
+            stream,
+            413,
+            &format!(
+                "the request body is {} bytes and a route without a bearer takes at most \
+                 {PRE_AUTH_BODY}",
+                head.len()
+            ),
+        );
+    }
+    let req = &head.req;
     // Pairing's two doors first: the client half needs no bearer (its device secret is the
     // credential), the operator half needs the operator secret, and neither is the token file's.
     match path {
@@ -3474,7 +3571,7 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         | PATH_OPERATOR_APPROVE
         | PATH_OPERATOR_DENY
         | PATH_OPERATOR_LINKS
-        | PATH_OPERATOR_REVOKE => return operator_route(stream, server, &req, path),
+        | PATH_OPERATOR_REVOKE => return operator_route(stream, server, req, path),
         // The discovery routes next, and unauthenticated: `GET /v1/info` names no session, and a
         // client reading its way into an OAuth flow is by definition one that has no token yet
         // (`docs/protocol/auth.md` Discovery).
@@ -3482,7 +3579,7 @@ fn handle(stream: &mut TcpStream, server: &Server) {
             if req.method != "GET" {
                 return openai_error(stream, 405, "wrong method");
             }
-            let base = base_url(stream, &req);
+            let base = base_url(stream, req);
             return match path {
                 PATH_INFO => info_route(stream, server, &base),
                 PATH_WK_PR => protected_resource_route(stream, &base),
@@ -3491,14 +3588,17 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         }
         _ => {}
     }
-    let given = crate::web::bearer(req.header("authorization")).unwrap_or_default();
+    let given = crate::web::bearer(req.header("authorization"))
+        .unwrap_or_default()
+        .to_string();
+    let given = given.as_str();
     let Some((label, owner)) = server.authorize_with_owner(given) else {
         // The body is the one this route has always answered with and `401` keeps it: the
         // challenge is the only thing added (`docs/protocol/auth.md`, step 1).
         return openai_error_header(
             stream,
             401,
-            &reply::challenge(&base_url(stream, &req)),
+            &reply::challenge(&base_url(stream, req)),
             if given.is_empty() {
                 "no bearer token: send `Authorization: Bearer <token>`"
             } else {
@@ -3506,6 +3606,21 @@ fn handle(stream: &mut TcpStream, server: &Server) {
             },
         );
     };
+    pre_auth.take();
+    // Only an owner may upload a session blob, so only an owner's body may be that large.
+    let blob_upload =
+        req.method == "POST" && path.starts_with("/v1/sessions/") && path.ends_with("/blobs");
+    let max_body = if owner && blob_upload {
+        blobs::MAX_BLOB_UPLOAD
+    } else {
+        MAX_BODY
+    };
+    if let Err(r) = head.read_body(stream, max_body, None) {
+        return openai_error(stream, r.status, &r.why);
+    }
+    // The request is whole: a websocket or a long stream reads on its own clock.
+    let _ = stream.set_read_timeout(None);
+    let req = head.req;
     if path == term::PATH_TERM {
         return term_route(stream, server, &req, &label, owner);
     }
@@ -10677,6 +10792,153 @@ mod tests {
         assert_eq!(server.authorize("not-a-token"), None);
         assert_eq!(server.authorize(""), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A server on loopback under `limits`, with one owner token `tok-own`.
+    fn serve_limited(limits: ConnLimits) -> std::net::SocketAddr {
+        let server = Arc::new(
+            Server::new(
+                vec![Token {
+                    label: "alice".into(),
+                    token: "tok-own".into(),
+                    created: None,
+                    owner: true,
+                    scopes: None,
+                    shares: Vec::new(),
+                }],
+                PathBuf::from("/nowhere.db"),
+                PathBuf::from("/nowhere"),
+                "box".into(),
+            )
+            .with_limits(limits),
+        );
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || serve(listener, server));
+        addr
+    }
+
+    /// Send `bytes` and read whatever comes back until the server closes or 5 s pass.
+    fn exchange(addr: std::net::SocketAddr, bytes: &[u8]) -> (String, Duration) {
+        use std::io::Read;
+        let mut c = TcpStream::connect(addr).expect("connect");
+        c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let at = Instant::now();
+        c.write_all(bytes).unwrap();
+        let mut out = Vec::new();
+        let _ = c.read_to_end(&mut out);
+        (String::from_utf8_lossy(&out).into_owned(), at.elapsed())
+    }
+
+    /// A body the client only claims is not waited for, or allocated, before the bearer is
+    /// checked: a wrong token is refused at once.
+    #[test]
+    fn a_claimed_body_is_not_read_before_the_bearer() {
+        let addr = serve_limited(ConnLimits::default());
+        let (said, took) = exchange(
+            addr,
+            b"POST /v1/sessions/x/blobs HTTP/1.1\r\nAuthorization: Bearer wrong\r\n\
+              Content-Length: 67108864\r\n\r\n",
+        );
+        assert!(said.starts_with("HTTP/1.1 401"), "{said}");
+        assert!(took < Duration::from_secs(3), "{took:?}");
+    }
+
+    /// A route that needs no bearer takes a small body only.
+    #[test]
+    fn a_route_without_a_bearer_takes_a_small_body_only() {
+        let addr = serve_limited(ConnLimits::default());
+        let (said, _) = exchange(
+            addr,
+            format!(
+                "POST {PATH_PAIR_START} HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+                PRE_AUTH_BODY + 1
+            )
+            .as_bytes(),
+        );
+        assert!(said.starts_with("HTTP/1.1 413"), "{said}");
+    }
+
+    /// A body past the pre-bearer cap is read once the bearer is good.
+    #[test]
+    fn a_larger_body_is_read_after_the_bearer() {
+        let addr = serve_limited(ConnLimits::default());
+        let body = format!(
+            "{{\"model\":\"nobody@box\",\"req_id\":\"r\",\"pad\":\"{}\"}}",
+            "x".repeat(PRE_AUTH_BODY * 2)
+        );
+        let (said, _) = exchange(
+            addr,
+            format!(
+                "POST {PATH_CARDS_ANSWER} HTTP/1.1\r\nAuthorization: Bearer tok-own\r\n\
+                 Content-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
+        );
+        assert!(
+            !said.starts_with("HTTP/1.1 413") && !said.starts_with("HTTP/1.1 401"),
+            "{said}"
+        );
+        assert!(said.starts_with("HTTP/1.1 "), "{said}");
+    }
+
+    /// A head that trickles in is cut off at the deadline, not at the last byte's idle time.
+    #[test]
+    fn a_slow_head_is_cut_off_at_its_deadline() {
+        use std::io::Read;
+        let addr = serve_limited(ConnLimits {
+            read: Duration::from_millis(400),
+            ..ConnLimits::default()
+        });
+        let mut c = TcpStream::connect(addr).expect("connect");
+        c.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        let at = Instant::now();
+        let mut out = Vec::new();
+        for b in
+            b"GET /v1/models HTTP/1.1\r\nX-Slow: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".iter()
+        {
+            if c.write_all(&[*b]).is_err() {
+                break;
+            }
+            let mut buf = [0u8; 256];
+            if let Ok(n) = c.read(&mut buf) {
+                out.extend_from_slice(&buf[..n]);
+                break;
+            }
+        }
+        let _ = c.set_read_timeout(Some(Duration::from_secs(5)));
+        let _ = c.read_to_end(&mut out);
+        let said = String::from_utf8_lossy(&out);
+        assert!(said.starts_with("HTTP/1.1 408"), "{said}");
+        assert!(at.elapsed() < Duration::from_secs(3), "{:?}", at.elapsed());
+    }
+
+    /// Connections that have not shown a bearer are bounded: one over the bound is closed unread,
+    /// and the slots come back when those connections end.
+    #[test]
+    fn connections_without_a_bearer_are_bounded() {
+        use std::io::Read;
+        let addr = serve_limited(ConnLimits {
+            pre_auth: 2,
+            read: Duration::from_millis(800),
+            ..ConnLimits::default()
+        });
+        let idle: Vec<TcpStream> = (0..2)
+            .map(|_| TcpStream::connect(addr).expect("connect"))
+            .collect();
+        std::thread::sleep(Duration::from_millis(100));
+        let mut over = TcpStream::connect(addr).expect("connect");
+        over.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let _ = over.write_all(b"GET /v1/models HTTP/1.1\r\n\r\n");
+        let mut out = Vec::new();
+        let _ = over.read_to_end(&mut out);
+        assert!(out.is_empty(), "{}", String::from_utf8_lossy(&out));
+        // The two idle ones time out; a new connection is served again.
+        std::thread::sleep(Duration::from_millis(1500));
+        let (said, _) = exchange(addr, b"GET /v1/models HTTP/1.1\r\n\r\n");
+        assert!(said.starts_with("HTTP/1.1 401"), "{said}");
+        drop(idle);
     }
 
     /// A line without `owner` reaches only the sessions its `sessions=` names, and a card goes to
