@@ -63,11 +63,10 @@ fn live_port() -> u16 {
     port
 }
 
+/// Nothing listens on port 1. A port bound and let go is the next stub's, in this binary or a
+/// parallel one, and the turn would then reach a server that answers.
 fn dead_port() -> u16 {
-    let l = TcpListener::bind("127.0.0.1:0").expect("an ephemeral port");
-    let port = l.local_addr().unwrap().port();
-    drop(l);
-    port
+    1
 }
 
 fn config(scratch: &std::path::Path, tag: &str, door: &str) -> Config {
