@@ -397,6 +397,15 @@ impl App {
                 self.context_estimated = false;
                 // The round is over, so no wait for its first byte is left to draw.
                 self.end_the_wait_row();
+                // The model answered, so an endpoint fault that stood before it is over: the alarm is a
+                // condition and the answered turn is the proof it ended.
+                if matches!(
+                    finish_reason,
+                    letibot_sessionlog::event::FinishReason::Eos
+                        | letibot_sessionlog::event::FinishReason::Word
+                ) {
+                    self.end_endpoint_faults();
+                }
                 // Summed as the turns land. A turn with no cost - a local server, or a metered model
                 // nothing prices - adds nothing and does not light the meter: free and unpriced are
                 // both "no number", and `$0.0000` on every local header would be noise.

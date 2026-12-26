@@ -282,38 +282,45 @@ impl App {
         .into_iter()
         .find(|(_, n, s)| n > s)?;
         let named = match name {
-            "failed" => self.fault_codes(true).first().cloned(),
-            "refused" => self.fault_codes(false).first().cloned(),
+            "failed" => self.fault_words(true),
+            "refused" => self.fault_words(false),
             _ => None,
         };
         Some(match named {
-            Some(code) => format!("{name}: {code} · /status"),
+            Some(words) => format!("{name}: {words} · /status"),
             None => format!("{name} · /status"),
         })
     }
 
-    /// The codes behind a fault counter, newest first and deduped, read off the note list rather
-    /// than a counter of their own: the list is what `/notes` shows, and a second record of the
-    /// same faults would be a second thing to keep in step. A fault that aged out of the list is
-    /// not named, which is why the edge still falls back to the class word.
+    /// The newest STANDING fault of one class, in plain words cut for the edge: the daemon's own
+    /// sentence's first clause, its backticks gone. Never the internal code - the code is what
+    /// `/notes` and `/status` list, and the edge is for a person. `None` with no fault standing.
+    fn fault_words(&self, failure: bool) -> Option<String> {
+        let f = self.faults.iter().rev().find(|f| {
+            let c = letibot_sessionlog::warning::class(&f.code);
+            match failure {
+                true => c.is_failure(),
+                false => c.is_refused(),
+            }
+        })?;
+        plain_words(&f.detail, 44)
+    }
+
+    /// The codes behind a fault counter, newest first and deduped, read off the STANDING faults:
+    /// a fault whose condition has ended is no longer a fact about now and is not named. This is the
+    /// list `/notes` draws its rows from, so a named fault is one a reader can still find there.
     pub(crate) fn fault_codes(&self, failure: bool) -> Vec<String> {
         use letibot_sessionlog::warning::class;
         let mut out: Vec<String> = Vec::new();
-        for (_, n) in self.notes.iter().rev() {
-            let Note::Warned(w) = n else { continue };
-            // A retired or muted note is hidden on purpose, and the edge does not name what the
-            // reader put away.
-            if self.is_retired(n) {
-                continue;
-            }
-            let class = class(&w.code);
+        for f in self.faults.iter().rev() {
+            let class = class(&f.code);
             let hit = if failure {
                 class.is_failure()
             } else {
                 class.is_refused()
             };
-            if hit && !out.contains(&w.code) {
-                out.push(w.code.clone());
+            if hit && !out.contains(&f.code) {
+                out.push(f.code.clone());
             }
         }
         out
@@ -387,6 +394,80 @@ impl App {
         self.notice_until = None;
     }
 
+    /// File a fault: a failure or a refusal the daemon raised, kept while it still describes NOW.
+    /// One standing row per code - a second saying of the same fault is the same condition, and the
+    /// newest sentence is the one that is true now. Counted on the edge as `failed`/`refused`.
+    pub(crate) fn note_fault(&mut self, code: &str, detail: &str) {
+        let class = letibot_sessionlog::warning::class(code);
+        if !class.is_failure() && !class.is_refused() {
+            return;
+        }
+        self.faults.retain(|f| f.code != code);
+        self.faults.push(Fault {
+            code: code.to_string(),
+            detail: detail.to_string(),
+        });
+        if class.is_refused() {
+            self.refused += 1;
+        } else {
+            self.failed += 1;
+        }
+    }
+
+    /// The condition behind a fault is over: the endpoint answered, or the daemon's own list no
+    /// longer carries the notice. The alarm is a condition, not a scar - the row leaves the edge,
+    /// the count gives it back, and `/notes` still holds the sentence as history.
+    pub(crate) fn end_fault(&mut self, code: &str) {
+        let Some(at) = self.faults.iter().position(|f| f.code == code) else {
+            return;
+        };
+        let f = self.faults.remove(at);
+        if letibot_sessionlog::warning::class(&f.code).is_refused() {
+            self.refused = self.refused.saturating_sub(1);
+        } else {
+            self.failed = self.failed.saturating_sub(1);
+        }
+        // An ack past the count is not a debt the edge collects later.
+        self.acked.refused = self.acked.refused.min(self.refused);
+        self.acked.failed = self.acked.failed.min(self.failed);
+    }
+
+    /// A turn the model answered proves the model is answering: the endpoint's own faults are over.
+    pub(crate) fn end_endpoint_faults(&mut self) {
+        let over: Vec<String> = self
+            .faults
+            .iter()
+            .filter(|f| {
+                let code = letibot_sessionlog::warning::family(&f.code);
+                code == "model_endpoint_retry"
+                    || code == "endpoint_refused"
+                    || code.starts_with("model_endpoint")
+                    || code.starts_with("endpoint_")
+            })
+            .map(|f| f.code.clone())
+            .collect();
+        for code in over {
+            self.end_fault(&code);
+        }
+    }
+
+    /// A fresh snapshot is the daemon's own list of what still stands: a durable fault it no longer
+    /// carries has ended - a seat that opens without the missing-token notice is carrying the token.
+    pub(crate) fn end_faults_not_in(&mut self, warnings: &[letibot_sessionlog::view::Warned]) {
+        let gone: Vec<String> = self
+            .faults
+            .iter()
+            .filter(|f| {
+                letibot_sessionlog::warning::is_durable(&f.code)
+                    && !warnings.iter().any(|w| w.code == f.code)
+            })
+            .map(|f| f.code.clone())
+            .collect();
+        for code in gone {
+            self.end_fault(&code);
+        }
+    }
+
     /// Take down the notes whose sentence has been on the screen long enough, on this head's clock. It returns
     /// whether anything went so the caller rebuilds once, since a note is a seam and the walk is incremental, and a
     /// timer may not write the retired key.
@@ -406,6 +487,30 @@ pub(crate) enum RetiredWrite {
     Union,
     /// Take this head's set as the whole truth. A restore is an assertion of removal.
     Replace,
+}
+
+/// One fault the daemon raised that still describes NOW: what it was, and the sentence it came in.
+/// An alarm is a condition while it stands and leaves this list when the condition ends.
+#[derive(Debug, Clone)]
+pub(crate) struct Fault {
+    pub(crate) code: String,
+    pub(crate) detail: String,
+}
+
+/// The plain words a fault's sentence gives an edge: the first clause, its backticks gone, cut to
+/// the room the border has. Never an internal code - the code is for `/notes` and `/status`.
+pub(crate) fn plain_words(detail: &str, max: usize) -> Option<String> {
+    let flat = detail.split_whitespace().collect::<Vec<_>>().join(" ");
+    let end = [" (", ": ", "; ", " — "]
+        .iter()
+        .filter_map(|m| flat.find(m))
+        .min()
+        .unwrap_or(flat.len());
+    let words = flat[..end]
+        .trim_end_matches([',', '.', ':'])
+        .replace('`', "");
+    let words = words.trim();
+    (!words.is_empty()).then(|| crate::ui::render::trim_to(words, max))
 }
 
 /// The disclosure counters as one comparable value: a struct rather than one argument each, because the alarm and

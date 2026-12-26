@@ -1480,6 +1480,7 @@ pub(crate) fn golden(name: &str, now: String) -> String {
     })
 }
 
+mod alarms;
 mod archive;
 mod askaway;
 mod askedcard;
