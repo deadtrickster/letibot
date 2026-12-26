@@ -124,6 +124,56 @@ fn always(priority: Priority) -> Waiting {
     Waiting::new(move || priority)
 }
 
+/// One round as the listener recorded it: its head, and its body.
+type Posts = Arc<Mutex<Vec<(String, String)>>>;
+
+/// A chat-completions door on loopback that records the HEAD and the BODY of every round, so
+/// one test can hold the header and the body's `priority` field together.
+fn posting() -> (String, Posts) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://{}/v1/chat/completions",
+        listener.local_addr().unwrap()
+    );
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            let mut reader = BufReader::new(conn.try_clone().unwrap());
+            let mut first = String::new();
+            let _ = reader.read_line(&mut first);
+            let mut length = 0usize;
+            let mut head = String::new();
+            loop {
+                let mut h = String::new();
+                if reader.read_line(&mut h).unwrap_or(0) == 0 || h.trim().is_empty() {
+                    break;
+                }
+                if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap_or(0);
+                }
+                head.push_str(&h);
+            }
+            let mut body = vec![0u8; length];
+            let _ = reader.read_exact(&mut body);
+            let path = first.split_whitespace().nth(1).unwrap_or("");
+            if path.ends_with("/chat/completions") {
+                kept.lock()
+                    .unwrap()
+                    .push((head, String::from_utf8_lossy(&body).into_owned()));
+            }
+            let _ = write!(
+                conn,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{ANSWER}",
+                ANSWER.len()
+            );
+        }
+    });
+    (url, seen)
+}
+
 /// The `X-Llama-Priority` the nth request carried, if any.
 fn priority(heads: &Arc<Mutex<Vec<String>>>, n: usize) -> Option<String> {
     let all = heads.lock().unwrap();
@@ -341,4 +391,73 @@ fn a_door_the_file_pins_claims_its_pin_whoever_is_waiting() {
     let refused = letibot_provider::registry::lookup("qwen", Some(&bad))
         .expect_err("an unknown word refuses the entry");
     assert!(refused.contains("priority"), "{refused}");
+}
+
+/// The body's `priority` field rides beside the header: a batch claim on a door we host says
+/// `background` in the body and `batch` in the header, and neither an interactive claim nor a
+/// remote door writes the field.
+#[test]
+fn a_batch_claim_says_background_in_the_body_beside_the_header() {
+    let (url, posts) = posting();
+    let f = providers_toml("pair", &entry("darwin", &url, Some("self")));
+    let preset = door("darwin", &f);
+    turn(
+        &provider(preset, &f)
+            .with_self_hosted(true)
+            .with_session("s-batch")
+            .with_class("agent")
+            .with_waiting(Waiting::nobody()),
+    );
+    turn(
+        &provider(preset, &f)
+            .with_self_hosted(true)
+            .with_session("s-interactive")
+            .with_class("agent")
+            .with_waiting(always(Priority::Interactive)),
+    );
+    let remote_file = providers_toml("pair-remote", &entry("darwin", &url, Some("remote")));
+    let remote = door("darwin", &remote_file);
+    turn(
+        &provider(remote, &remote_file)
+            .with_session("s-remote")
+            .with_class("agent")
+            .with_waiting(always(Priority::Interactive)),
+    );
+
+    let all = posts.lock().unwrap();
+    let header = |n: usize| -> Option<String> {
+        all[n].0.lines().find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("x-llama-priority")
+                .then(|| value.trim().to_string())
+        })
+    };
+    let body: Vec<serde_json::Value> = all
+        .iter()
+        .map(|(_, b)| serde_json::from_str(b).expect("the round posted JSON"))
+        .collect();
+    assert_eq!(header(0).as_deref(), Some("batch"), "{:?}", all[0].0);
+    assert_eq!(
+        body[0].get("priority").and_then(|v| v.as_str()),
+        Some("background"),
+        "the header and the body say the same thing: {}",
+        all[0].1
+    );
+    assert_eq!(header(1).as_deref(), Some("interactive"), "{:?}", all[1].0);
+    assert!(
+        body[1].get("priority").is_none(),
+        "an interactive claim writes nothing in the body: {}",
+        all[1].1
+    );
+    assert_eq!(
+        header(2),
+        None,
+        "a remote door gets no header: {:?}",
+        all[2].0
+    );
+    assert!(
+        body[2].get("priority").is_none(),
+        "and no body field either: {}",
+        all[2].1
+    );
 }
