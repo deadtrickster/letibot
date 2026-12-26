@@ -309,9 +309,11 @@ impl PrefillWatch {
             let mut last: Option<Reading> = None;
             // The queue depth already said, so a wait of two minutes is ONE row that moves.
             let mut seen: Option<u64> = None;
-            let publish = |(processed, total, cache): Reading| {
+            // False while the round has no turn id yet: the caller must not count the reading as
+            // said, or a poll that beat the turn id is never published.
+            let publish = |(processed, total, cache): Reading| -> bool {
                 let Some(turn_id) = turn.lock().ok().and_then(|t| t.clone()) else {
-                    return;
+                    return false;
                 };
                 hub.publish(SessionEvent::PromptProgress {
                     turn_id,
@@ -323,11 +325,13 @@ impl PrefillWatch {
                         estimated: false,
                     },
                 });
+                true
             };
             if let Some(now) = seed {
-                last = Some(now);
                 spoke.store(true, Ordering::SeqCst);
-                publish(now);
+                if publish(now) {
+                    last = Some(now);
+                }
             }
             // The queue depth, said to the head that is waiting in it. Once per CHANGE, and a `0` is
             // a change: it is what takes the clause down when the door admits the request.
@@ -371,9 +375,10 @@ impl PrefillWatch {
                     }
                     Ok(Some(Pick::Reading(_))) if stream_only => {}
                     Ok(Some(Pick::Reading(now))) if last != Some(now) => {
-                        last = Some(now);
                         spoke.store(true, Ordering::SeqCst);
-                        publish(now);
+                        if publish(now) {
+                            last = Some(now);
+                        }
                     }
                     Ok(Some(Pick::Reading(_))) => {}
                     // Nothing is prefilling and the door says requests are waiting for a slot: this
@@ -1174,6 +1179,41 @@ mod tests {
             vec![(1024, 4000), (3072, 4000), (4000, 4000)],
             "the last frame says done, and another request's prefill after it is not read"
         );
+    }
+
+    /// A poll that lands before the round has its turn id is not counted as said: the same reading
+    /// is published once the id is there.
+    #[test]
+    fn a_reading_taken_before_the_turn_id_is_published_once_it_exists() {
+        let turn = Arc::new(Mutex::new(None));
+        let (at, asked) = serve((0..500).map(|_| gauges(1, 2048, 4000)).collect());
+        let (hub, w) = watch(
+            at,
+            false,
+            Round {
+                turn: turn.clone(),
+                ..round(false, false)
+            },
+        );
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        while asked.lock().unwrap_or_else(|e| e.into_inner()).len() < 3 {
+            assert!(
+                std::time::Instant::now() < until,
+                "the door was never polled"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(progress(&hub).is_empty(), "no turn id, nothing published");
+        *turn.lock().unwrap() = Some("t1".to_string());
+        while !progress(&hub).contains(&(2048, 4000)) {
+            assert!(
+                std::time::Instant::now() < until,
+                "the reading polled before the turn id was never published: {:?}",
+                progress(&hub)
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        w.finish();
     }
 
     #[test]
