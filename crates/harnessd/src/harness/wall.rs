@@ -3901,8 +3901,11 @@ impl Harness {
         self.session = next;
         self.transcript_id = new_id.clone();
         self.persisted = 0;
-        // A fold or a rolling swap replaced the prefix the server holds: the next turn goes full.
-        letibot_provider::delta_turns::forget(&crate::harness::open::delta_chain_path(&self.cfg));
+        // A fold, a rolling swap or `/compact` replaced the prefix the server holds: the next turn
+        // goes full, counted as expected.
+        letibot_provider::delta_turns::forget_after_fold(&crate::harness::open::delta_chain_path(
+            &self.cfg,
+        ));
         self.unsealed_fork = Some(UnsealedFork {
             transcript_id: new_id.clone(),
             fingerprint,

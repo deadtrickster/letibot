@@ -1417,13 +1417,21 @@ impl OpenAiProvider {
         let door = (self.preset.name, self.model.as_str(), self.url.as_str());
         let full_split = delta.and_then(|_| dt::Split::of(&body, &payload));
         let link = delta.and_then(|d| d.chain.load());
+        let folded = link.is_none() && delta.is_some_and(|d| d.chain.folded());
         let props = origin_of(&self.url).map(|o| format!("{o}/props"));
         let (mut outcome, mut sent_body, mut sent_payload) = match delta.map(|_| {
-            dt::plan(&body, full_split.as_ref(), link.as_ref(), door, || {
-                props
-                    .as_deref()
-                    .is_some_and(|p| dt::enabled(p, || Self::ask_props_json(p)))
-            })
+            dt::plan(
+                &body,
+                full_split.as_ref(),
+                link.as_ref(),
+                folded,
+                door,
+                || {
+                    props
+                        .as_deref()
+                        .is_some_and(|p| dt::enabled(p, || Self::ask_props_json(p)))
+                },
+            )
         }) {
             Some(Plan::Delta {
                 body: b,

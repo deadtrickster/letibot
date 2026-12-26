@@ -109,11 +109,30 @@ impl Chain {
     pub fn forget(&self) {
         forget(&self.path);
     }
+
+    /// Whether the chain was reset by a fold, a rolling swap or `/compact` since the last answer.
+    pub fn folded(&self) -> bool {
+        std::fs::read_to_string(&self.path).is_ok_and(|t| t == FOLDED)
+    }
 }
 
-/// Drop a chain: a fold or a rolling swap changed the conversation's prefix.
+/// What a fold leaves in place of the chain, so its one full send is counted as expected.
+const FOLDED: &str = "{\"folded\":true}";
+
+/// Drop a chain.
 pub fn forget(path: &Path) {
     let _ = std::fs::remove_file(path);
+}
+
+/// Drop a chain because a fold, a rolling swap or `/compact` rewrote the history: the next turn
+/// goes full as `full_after_swap`, which is not a miss and says nothing to a head.
+pub fn forget_after_fold(path: &Path) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if std::fs::write(path, FOLDED).is_err() {
+        forget(path);
+    }
 }
 
 /// How a turn went out.
@@ -132,8 +151,10 @@ pub enum Outcome {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Why {
-    /// Nothing kept: the first turn, or the chain was reset by a fold.
+    /// Nothing kept: the first turn.
     NoState,
+    /// The first send after a fold, a rolling swap or `/compact`: expected, not a miss.
+    AfterSwap,
     /// The kept link is another door's or model's.
     OtherDoor,
     /// The history the link stood for is no longer this body's prefix.
@@ -178,6 +199,7 @@ impl Why {
     pub fn word(self) -> &'static str {
         match self {
             Why::NoState => "no_state",
+            Why::AfterSwap => "full_after_swap",
             Why::OtherDoor => "other_door",
             Why::PrefixChanged => "prefix_changed",
             Why::ParamsChanged => "params_changed",
@@ -355,9 +377,13 @@ pub fn plan(
     body: &Value,
     split: Option<&Split>,
     link: Option<&Link>,
+    folded: bool,
     door: (&str, &str, &str),
     enabled: impl FnOnce() -> bool,
 ) -> Plan {
+    if folded {
+        return Plan::Full(Why::AfterSwap);
+    }
     let Some(split) = split else {
         return Plan::Full(Why::Unsplittable);
     };
