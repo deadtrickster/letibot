@@ -41,6 +41,8 @@ def main(argv=None):
     ap.add_argument("--experts", default="grouped_mm", choices=("grouped_mm", "eager"))
     ap.add_argument("--cuda-fraction", type=float, default=0.0)
     ap.add_argument("--chunk", type=int, default=1024, help="tokens per logits chunk in the loss")
+    ap.add_argument("--autocast", default="bfloat16", choices=("bfloat16", "none"),
+                    help="the trainer runs forward under accelerate's bf16 autocast; none = plain dtypes")
     a = ap.parse_args(argv)
     from peft import get_peft_model
 
@@ -74,10 +76,11 @@ def main(argv=None):
         # The loss over the vocabulary in chunks, each recomputed in backward: full logits at 8k
         # tokens are 4 GB in bf16 and 16 GB more once upcast for the loss.
         try:
-            h = base(input_ids=ids).last_hidden_state[0, :-1]
-            y = ids[0, 1:]
-            loss = sum(checkpoint(chunk_loss, h[i:i + a.chunk], y[i:i + a.chunk], use_reentrant=False)
-                       for i in range(0, h.shape[0], a.chunk)) / h.shape[0]
+            with torch.autocast(dev, dtype=torch.bfloat16, enabled=a.autocast != "none"):
+                h = base(input_ids=ids).last_hidden_state[0, :-1]
+                y = ids[0, 1:]
+                loss = sum(checkpoint(chunk_loss, h[i:i + a.chunk], y[i:i + a.chunk], use_reentrant=False)
+                           for i in range(0, h.shape[0], a.chunk)) / h.shape[0]
             loss.backward()
         except torch.OutOfMemoryError as e:
             # The CUDA fence tripped: record the row length that did not fit and stop the ladder.
