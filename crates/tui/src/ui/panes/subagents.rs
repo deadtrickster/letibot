@@ -46,7 +46,10 @@ impl App {
     pub(crate) fn subagents_lines(&mut self, w: usize) -> Vec<String> {
         let pane = self.subagents_view();
         let stops = pane.stops();
-        let content = pane.content(w);
+        let hint = pane.hint_text();
+        // rano's own hint row is a second copy of the keys the hint bar already names, in other
+        // words: the bar is the one hint line the pane has.
+        let content = crate::ui::panes::without_hint(pane.content(w), hint);
         let content = self.with_queued_marks(content, &stops);
         let content = self.with_progress_marks(content, &stops);
         let content = self.with_held_rows(content, &stops);

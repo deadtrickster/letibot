@@ -584,7 +584,9 @@ impl App {
             facts: rows,
             footer: "/status or esc closes this".into(),
         };
-        text_rows(&pane.lines(w), self.cfg.palette())
+        // The hint bar already says this pane's keys; the pane's own footer would say them twice.
+        let lines = crate::ui::panes::without_footer(pane.lines(w), "/status or esc closes this");
+        text_rows(&lines, self.cfg.palette())
     }
 
     /// The last ending's prefix verdict as one value, in the words a reader acts on: `held` with

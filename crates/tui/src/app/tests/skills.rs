@@ -181,7 +181,8 @@ fn the_notice_says_handing_until_the_daemon_answers() {
     assert!(!said.contains("handed"), "{said}");
 }
 
-/// The pane's bar and the `/skills` help both say Enter opens and `s` hands over.
+/// The pane's hint bar says Enter opens and `s` hands over: the keys are the bar's to name, and the
+/// title above the rows counts what the pane holds and nothing else.
 #[test]
 fn the_pane_and_help_say_enter_opens_and_s_hands_over() {
     let mut a = app();
@@ -190,7 +191,8 @@ fn the_pane_and_help_say_enter_opens_and_s_hands_over() {
     a.apply(frame(rows()));
     let drawn = a.screen(120, 24).join("\n");
     assert!(
-        drawn.contains("enter opens its file, s hands it"),
+        drawn.contains("enter opens the skill's file in the editor")
+            && drawn.contains("s hands the skill to the session"),
         "{drawn}"
     );
 }

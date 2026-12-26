@@ -59,6 +59,9 @@ impl Listed {
 pub(crate) struct List {
     pub(crate) rows: Vec<Listed>,
     pub(crate) content: PaneLines,
+    /// The hint line the tree drew inside its own content, as text: the head's hint bar already
+    /// names the same keys, so the pane's copy goes before the frame draws it.
+    pub(crate) hint: Option<String>,
 }
 
 impl List {
@@ -1354,6 +1357,7 @@ impl App {
         };
         Some(List {
             rows: listed(&view, self),
+            hint: list.hint_text(),
             content: list.content(width),
         })
     }
@@ -1809,6 +1813,7 @@ impl App {
         };
         List {
             rows: Vec::new(),
+            hint: tree.hint_text(),
             content: tree.content(w.max(20)),
         }
     }

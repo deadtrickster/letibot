@@ -153,7 +153,11 @@ impl App {
         };
         // Drawn once at full width, and cut to `w` from that - the same cut `content(w)` makes,
         // kept beside the uncut rows because a link's columns are read off the row as rano built it.
-        let mut full = pane.content(usize::MAX);
+        // rano's hint row goes: the head's hint bar is the one hint line the pane has.
+        let mut full = crate::ui::panes::without_hint_like(
+            pane.content(usize::MAX),
+            "↑↓ moves (or click a row)",
+        );
         let group_row = done_group_line(&mut full, group_after, group_done, self.todos_fold_done);
         // The seats' boards go between the session's plan and the repo's file: a reader passes the
         // plan, then what the seats' own heads are doing, then what the project intends.
@@ -313,7 +317,6 @@ impl App {
             },
         }
         lines.push(Line::default());
-        lines.push(pane::faint("    esc goes back to the list"));
         text_rows(&lines, self.cfg.palette())
     }
 }
