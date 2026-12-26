@@ -1,6 +1,6 @@
 //! A bridge seat answering a permission card, against a real hub and socket: the answer is filed as
 //! the agent's and never as a person's, and a card of a session no package started is refused. And
-//! an answer after the card's deadline (R408): `leticode_answer` says `expired`, with what the model
+//! an answer after the card's deadline: `leticode_answer` says `expired`, with what the model
 //! was told, instead of `answered: true`.
 
 use std::path::PathBuf;
@@ -246,7 +246,7 @@ fn a_bridge_seat_cannot_answer_a_card_of_a_session_it_did_not_start() {
 }
 
 /// A seat's `leticode_answer` on a card whose deadline has passed is not `answered: true`: the
-/// daemon refused it, and the seat reads when the card expired and what the model was told (R408).
+/// daemon refused it, and the seat reads when the card expired and what the model was told.
 /// Before, the tool said `answered` for any answer it managed to send.
 #[test]
 fn leticode_answer_after_the_deadline_says_expired_with_what_the_model_was_told() {

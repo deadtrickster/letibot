@@ -1,6 +1,6 @@
 //! `leticode_mode` on a RUNNING SUBAGENT, over a real daemon and a real seat.
 //!
-//! R402: a probe session started one subagent and the seat narrowed it. The ask reached the
+//! A probe session started one subagent and the seat narrowed it. The ask reached the
 //! daemon, but the child's own loop left `ModeConfirm` as a door a child does not own, so no
 //! `ModeSettled` ever came back and the seat answered "the confirmation was put in front of the
 //! session's heads and nobody answered within 120 seconds" — about the one move that asks nobody.
@@ -36,8 +36,8 @@ const CHILD_ANSWER: &str = "mode-child-answer-marker: three things are wrong";
 /// How long the child's turn takes. Generous on purpose: it is what makes *the child is still
 /// running* a state the seat's call stands in, which is the report's own situation.
 const CHILD_TAKES: Duration = Duration::from_secs(10);
-/// The ceiling on the narrowing. The bridge's own patience is 120 s, and the R402 failure is that
-/// call waiting all of it; anything under this is the child answering its own door.
+/// The ceiling on the narrowing, under the bridge's own 120 s patience: anything under this is the
+/// child answering its own door.
 const NARROW_PATIENCE: Duration = Duration::from_secs(60);
 /// Generous for everything else: a correct build produces each of these states in seconds.
 const PATIENCE: Duration = Duration::from_secs(90);
@@ -401,14 +401,11 @@ fn narrowing_a_running_subagent_applies_with_nobody_asked_and_writes_one_row() {
     );
 
     // A head that COULD answer a confirmation, attached to the child before the seat's call: the
-    // narrowing must not put one in front of it, and this is what says none was raised.
+    // narrowing must not put one in front of it.
     //
-    // The child's store row lands while its harness is still OPENING, and the daemon adopts the
-    // child into its registry only once the open has succeeded (harness/children.rs: open, then
-    // adopt) - so a head that attaches the moment the store names the child is refused "no such
-    // session" for that window. Attach until the child is really attachable: the claim this test
-    // makes is that a head CAN be attached before the narrowing, not that the first frame is the
-    // one that gets in.
+    // The store row lands before the daemon adopts the child (open, then adopt), so an early attach
+    // is refused "no such session". Retry until it attaches; the claim is only that a head CAN be
+    // attached before the narrowing.
     let deadline = Instant::now() + PATIENCE;
     let attached = loop {
         match HeadClient::attach(
@@ -440,8 +437,7 @@ fn narrowing_a_running_subagent_applies_with_nobody_asked_and_writes_one_row() {
 
     // The narrowing. It asks nobody — `answer: nobody` is the assertion that no confirmation was
     // raised — and it applies. The child is inside its turn, so the command is taken when that turn
-    // releases the harness; what the R402 build could not do at all was answer it, and the seat's
-    // call sat out the bridge's 120-second patience and said so.
+    // releases the harness, well inside the bridge's 120-second patience.
     let began = Instant::now();
     let moved = bridge
         .set_mode(&child, "read-only")

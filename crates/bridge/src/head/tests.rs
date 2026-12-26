@@ -100,7 +100,7 @@ fn skew_and_unreadable_lines_reach_the_status() {
     );
 }
 
-/// R407's rule on one reading: a daemon from an OLDER build is a note, a NEWER one is a gap, and a
+/// One reading: a daemon from an OLDER build is a note, a NEWER one is a gap, and a
 /// frame this build truly could not read is a gap whatever the daemon's build. The direction is the
 /// number the `Hello` carried, so a sentence set by hand cannot make an older daemon unreadable.
 #[test]
@@ -1465,7 +1465,7 @@ fn status_shows_the_model_right_after_leticode_model() {
 }
 
 /// A quiet reading is what a `wait` answers with - but only when it is a reading, and only when
-/// the wait's own business is done (R453). Stated as readings, not raced through a daemon: what
+/// the wait's own business is done. Stated as readings, not raced through a daemon: what
 /// decides each answer is the SHAPE of the reading, not the moment it was taken.
 #[test]
 fn a_quiet_reading_ends_a_wait_whether_or_not_it_read_its_job_list() {
@@ -1480,11 +1480,8 @@ fn a_quiet_reading_ends_a_wait_whether_or_not_it_read_its_job_list() {
     // The same reading on a connection that has not fetched its job list: a daemon this build
     // cannot ask (a fake one, an answer still out). The list is the SEAT's mirror of the session's
     // jobs; this decision reads the daemon's activity, which already names every job and child the
-    // session waits on, so an unfetched list is not a reading that owes something.
-    //
-    // Asked here, it held every turn end of such a head until the deadline: `head_reap`'s fake
-    // daemon answers no `ListJobs`, so `s-bye`'s `turn_ended` never arrived at all (60 s, measured
-    // before this fix and green after it).
+    // session waits on, so an unfetched list is not a reading that owes something. `head_reap`'s
+    // fake daemon answers no `ListJobs`, and its turn ends must still arrive.
     let blind = State::of("s-wait").blind_to_jobs();
     assert!(
         blind.quiet_ends_a_wait(false, 0),

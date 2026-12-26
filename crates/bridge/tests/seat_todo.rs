@@ -68,7 +68,7 @@ fn call(bridge: &Bridge, name: &str, args: Value) -> Result<Value, String> {
 }
 
 fn rows(bridge: &Bridge) -> Vec<TodoItem> {
-    // R443: the read lists only the rows that are work by default; these tests read the WHOLE
+    // The read lists only the rows that are work by default; these tests read the WHOLE
     // board, finished rows included.
     let answer = call(bridge, "todos", json!({"all": true})).expect("the board reads");
     serde_json::from_value(answer["rows"].clone()).expect("rows are the store's own type")
@@ -944,10 +944,10 @@ fn a_wait_on_another_projects_row_or_an_unknown_one_is_refused_by_name() {
     );
 }
 
-/// The seat's `todo_write` is the SESSION's tool (R518, R529): the schema `tools/list` publishes is
+/// The seat's `todo_write` is the SESSION's tool: the schema `tools/list` publishes is
 /// `TodoWriteTool`'s own, so a wait the session's door takes is a key this seat's model is told
 /// about - in the top-level argument and in the `wait_on` an entry carries, which are one object.
-/// `monitor` is the key that was missing before R518, and this is the door a Claude Code seat reads.
+/// This is the door a Claude Code seat reads.
 #[test]
 fn a_seats_todo_write_schema_offers_every_wait_the_door_takes() {
     seat_handle();

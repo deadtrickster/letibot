@@ -197,7 +197,7 @@ impl Seat {
         })
     }
 
-    /// The board as the `todos` read answers it by DEFAULT (R443): the rows that are work — open,
+    /// The board as the `todos` read answers it by DEFAULT: the rows that are work — open,
     /// waiting, postponed — with their waits. Finished rows are the board's history, and reading
     /// the whole board back per call is what made `todo_write` burn context on a long plan;
     /// `{"all": true}` reaches the history through [`Seat::board_json`].
@@ -647,7 +647,7 @@ impl Seat {
 
     /// The answer to a call that changed the board: what it said and whether the store took them -
     /// a board that could not be written is said out loud rather than silently living in one
-    /// process's memory. The rows are NOT here (R443): the write's reply names the rows the call
+    /// process's memory. The rows are NOT here: the write's reply names the rows the call
     /// changed, and `todos` is where the board is read.
     fn persisted(&self, mut answer: Value) -> Value {
         let stored = opened(&self.store)
@@ -822,7 +822,7 @@ fn run(seat: &Arc<Seat>, outbox: &Arc<Outbox>) {
             moved,
             active,
             now,
-            // R453: a `todo_write` of this seat's that is mid-flight has written its rows and not yet
+            // A `todo_write` of this seat's that is mid-flight has written its rows and not yet
             // attached the wait it carries, and a check reading the board in that gap names the row a
             // moment before the wait registers. The deadline is not spent, so the next pass asks again.
             seat.board.write_in_flight(),
@@ -868,7 +868,7 @@ fn read_packages(
         // The trust flag is half the signature: a head that starts or stops being readable is a
         // change in the plan's reading, so the check must re-arm on it. So is the job list's arrival:
         // the moment the head can answer for its jobs is the moment a row waiting on one may be asked
-        // about again (R453).
+        // about again.
         signature.push_str(&format!(
             "|{}:{running}:{}:{:?}:{older_daemon:?}:{}",
             state.session,
@@ -886,7 +886,7 @@ fn read_packages(
         // A job list this head has not fetched yet is as good as a skipped frame: a handle the reading
         // does not hold may well be running, and a row waiting on one read against that empty list is
         // a row asked to start on a lie. This is the reconnect: the head re-attaches, asks, and until
-        // the answer lands its list is empty because it has not looked (R453).
+        // the answer lands its list is empty because it has not looked.
         let blind_about_jobs = unknown.is_some() || !state.jobs_seen;
         if blind_about_jobs {
             jobs = jobs.uncertain();
@@ -977,7 +977,7 @@ fn a_pass(
 /// [`a_pass`] with the board's mid-write state, which only `Seat::run` can read for itself: while a
 /// `todo_write` call is in flight its rows are on the board and the wait it attaches is not (an
 /// `ask`'s edge lands after the room has taken the question), so a check that fires in that gap names
-/// a row a moment before the wait it is in progress for registers (R453). Held, the deadline is not
+/// a row a moment before the wait it is in progress for registers. Held, the deadline is not
 /// spent - the pass is simply not taken, and the next one asks the same question.
 #[allow(clippy::too_many_arguments)] // one argument per thing a pass reads, and `a_pass`'s shape is the tests'
 fn a_pass_holding(
@@ -1010,7 +1010,7 @@ fn a_pass_holding(
     clock.said_plan(&askable, notice.clone(), now);
     // A check that names no act wakes nobody, and the seat's model spends a whole prompt reading it:
     // the PARKED line waits on the person's answer, and the WAITING re-ask asks whether a wait that
-    // reports its own ending has ended. The daemon's door reads the same predicate (R742), so the two
+    // reports its own ending has ended. The daemon's door reads the same predicate, so the two
     // doors cannot disagree about who is left alone. Recorded above, so it is not asked again either.
     if notice.as_deref().is_some_and(check_names_no_act) {
         return Some(None);
@@ -1341,7 +1341,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// R453: a `todo_write` call in flight has written its rows and not yet attached the wait it
+    /// A `todo_write` call in flight has written its rows and not yet attached the wait it
     /// carries - an `ask`'s edge goes in only after the room has taken the question. A pass landing in
     /// that gap names the row a moment before the wait registers, so the seat holds the board for the
     /// whole call and the pass is not taken at all.
@@ -1714,7 +1714,7 @@ mod tests {
         );
     }
 
-    /// The other check that names no act, R742: a plan whose only row waits on something outside
+    /// The other check that names no act: a plan whose only row waits on something outside
     /// letibot, asked about again once its quiet window closes. The seat's model cannot answer that
     /// from a cold turn, and spends its whole prompt reading the question.
     #[test]
@@ -1731,7 +1731,7 @@ mod tests {
         waiting.needs = vec![TodoNeed::External {
             what: "the fork's CI".into(),
             // A hundred ms short of the two-hour quiet window: the clock arms the re-ask at its end
-            // plus a second of drift, so a pass at two seconds is that re-ask (R453's schedule).
+            // plus a second of drift, so a pass at two seconds is that re-ask.
             since_ms: Some(now_ms - (2 * 3_600_000 - 100)),
         }];
         let mut clock = TodoNagClock::with_window(window).keyed_by_plan();
@@ -1830,7 +1830,7 @@ mod tests {
 
     /// A head whose daemon is from a NEWER build, or that skipped frames this build could not read,
     /// is not a head that ended its turn: its package is still a child, and a row waiting on it is
-    /// never told it waits on nothing. (An OLDER daemon is the other skew, and is read - R407.)
+    /// never told it waits on nothing. An OLDER daemon is the other skew, and is read.
     #[test]
     fn a_package_whose_head_could_not_be_read_is_never_read_as_idle() {
         let window = Duration::from_millis(50);
@@ -1929,7 +1929,7 @@ mod tests {
     /// The reconnect: a head that has just re-attached holds an EMPTY job list because it has not
     /// fetched it yet (`seed()` asks; the answer has not landed), and an absence in a list not yet
     /// fetched is not an ending. A row waiting on one of those handles is read as still waiting - the
-    /// same reading a skipped frame gives, for the same reason (R453).
+    /// same reading a skipped frame gives, for the same reason.
     #[test]
     fn a_head_that_has_not_fetched_its_job_list_yet_is_not_read_as_one_whose_jobs_ended() {
         let window = Duration::from_millis(50);
@@ -2092,7 +2092,7 @@ mod tests {
 
     /// The answer to `ListJobs` with nothing running: the head has LOOKED, so an absence in its list
     /// is a fact and not a question still open. A head that never fetched it reads every job wait as
-    /// still waiting - which is right (R453) and is not what this test is about.
+    /// still waiting - which is right and is not what this test is about.
     fn a_jobs_frame(session: &str) -> String {
         serde_json::to_string(&letibot_sessionlog::protocol::ServerFrame::Jobs {
             session_id: session.into(),
@@ -2103,12 +2103,10 @@ mod tests {
         .unwrap()
     }
 
-    /// R407: after a deploy a child daemon is from the older build until it restarts, and the
-    /// seat's board drew that as a fault - *cannot say whether it is stuck ... skipped frames it
-    /// could not read* - though every frame an older daemon sends, this bridge reads. The skew is a
-    /// note on a whole reading and never a gap in one: the child is read as it is, a moving child
-    /// is not spoken about (the shape the sighting had), and when the board does speak it names
-    /// both builds and the restart that ends the skew.
+    /// After a deploy a child daemon runs the older build until it restarts, and this bridge reads
+    /// every frame an older daemon sends. The skew is a note on a whole reading, never a gap: a
+    /// moving child is not spoken about, and when the board does speak it names both builds and the
+    /// restart.
     #[test]
     fn a_child_on_an_older_daemon_is_read_and_its_row_names_the_skew() {
         let n = letibot_sessionlog::protocol::PROTOCOL_VERSION;
@@ -2123,7 +2121,7 @@ mod tests {
         );
         let end = Instant::now() + Duration::from_secs(10);
         // BOTH frames: the turn, and the answer to `ListJobs`. The reading is not whole until the list
-        // lands, and this test is about a whole reading on an older build (R453) - a head still
+        // lands, and this test is about a whole reading on an older build - a head still
         // waiting on its list reads every job as possibly running, which would make the assertions
         // below true for the wrong reason.
         let mut state = h.snapshot();
@@ -2238,7 +2236,7 @@ mod tests {
         );
     }
 
-    /// The wording R407 keeps: a frame this build truly could not read, on the same protocol, is a
+    /// A frame this build truly could not read, on the same protocol, is a
     /// reading with a hole in it, and the board says so and waits. No skew is named, because there
     /// is none.
     #[test]

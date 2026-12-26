@@ -1,21 +1,14 @@
 //! The pane board: the packages this bridge holds, the seat's todo rows and the followed
 //! transcript, published to a FILE that the plugin's panes read.
 //!
-//! Until R400 the panes asked for each of those themselves, every five seconds, with
-//! `leticode_list` / `leticode_status` / `todos` / `leticode_transcript` calls made over the seat's
-//! own MCP connection. The engine reports a plugin's MCP call back into the session, so a seat that
-//! had called nothing received a stream of background task completions it never asked for - about a
-//! minute of them, for an hour, for a session that had closed hours earlier and answered "no
-//! session … is held by this bridge". The followed id lived only in the plugin's own atom, and
-//! nothing there dropped it: the branch meant to "say so once" wrote an error and kept polling.
+//! The engine reports a plugin's MCP call back into the session, so panes that polled over the
+//! seat's own connection would flood it with task completions it never asked for. The polling
+//! belongs here, where the state already is: the bridge folds what the panes show into one small
+//! document and a pane refresh is a file read. Two rules the fold enforces:
 //!
-//! So the polling belongs HERE, where the state already is: the bridge folds what the panes show
-//! into one small document and writes it, and a pane refresh is a file read. Two rules the fold
-//! enforces, neither of which the plugin could enforce on itself:
-//!
-//! 1. **Only what this bridge holds is polled.** The session list is [`Bridge::list`], so a session
+//! 1. Only what this bridge holds is polled. The session list is [`Bridge::list`], so a session
 //!    that ended or was dropped is not in the board and is not asked for anything.
-//! 2. **A follow that names a session nobody holds is said once and deleted.** The follow request is
+//! 2. A follow that names a session nobody holds is said once and deleted. The follow request is
 //!    a file the plugin writes; the bridge removes it the first time it finds the session gone, so
 //!    the stale id cannot outlive the session, a reconnect, or the pane.
 //!
@@ -32,8 +25,7 @@ use serde_json::{Value, json};
 
 pub mod conversation;
 
-/// How often the bridge republishes, while a client is attached. The panes' own cadence before
-/// R400; what changes is that a tick costs the seat nothing.
+/// How often the bridge republishes, while a client is attached. A tick costs the seat nothing.
 pub const PUBLISH_MS: u64 = 5_000;
 
 /// The suffix of the document a pane reads, and of the request a pane writes. A pane lists the
@@ -255,7 +247,7 @@ fn follow_file_name(cwd: &Path) -> String {
 
 /// Whether a listing row names a session whose connection ended. `leticode_list` writes `closed`
 /// as `null` or the daemon's reason for the goodbye; a row spelled with a `true` means the same.
-/// Either way there is nothing behind it to ask, and asking is the flood R400 was.
+/// Either way there is nothing behind it to ask.
 fn is_closed(row: &Value) -> bool {
     matches!(row["closed"].as_bool(), Some(true)) || row["closed"].as_str().is_some()
 }

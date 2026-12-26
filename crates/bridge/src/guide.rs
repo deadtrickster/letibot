@@ -19,9 +19,8 @@ mod tests {
     /// would otherwise decide whether a byte budget passes.
     const HANDLE: &str = "cc@host:seat";
 
-    /// Every rule the tool descriptions used to carry, as a phrase the guide keeps it in. The
-    /// descriptions are one line each now, so this list is what stops a rule being dropped on the
-    /// way out rather than moved. Each entry is (what the rule is, the words it lives in).
+    /// Every rule the tool descriptions do not carry, as a phrase the guide keeps it in, so a rule
+    /// cannot drop out of both. Each entry is (what the rule is, the words it lives in).
     const RULES: &[(&str, &str)] = &[
         (
             "the seat id is keyed on the Claude Code session",
@@ -272,9 +271,9 @@ mod tests {
         ),
     ];
 
-    /// The guide says every rule the tool descriptions used to state, in a sentence a client can
-    /// act on. The phrases are matched with runs of whitespace flattened, so a rewrap of the page
-    /// is not a lost rule.
+    /// The guide says every rule the one-line tool descriptions leave out, in a sentence a client
+    /// can act on. The phrases are matched with runs of whitespace flattened, so a rewrap of the
+    /// page is not a lost rule.
     #[test]
     fn every_rule_the_descriptions_stated_is_in_the_guide() {
         let flat = text(HANDLE)

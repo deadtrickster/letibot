@@ -292,13 +292,9 @@ impl Drop for World {
     }
 }
 
-/// What the head's ring says happened, in the order the daemon marked it.
-///
-/// The status snapshot is a MOMENT, and this test's premise is an ORDER. On a loaded box the fold
-/// delivers the settlement's turn, its answer and the quiet in one batch, so the idle between the
-/// started turn and the settlement is never visible to a poll - which is how this test failed three
-/// times at three different lines while every assertion in it was about the same ordering. The ring
-/// is the record of the same facts, and it does not care who was watching at the instant.
+/// What the head's ring says happened, in the order the daemon marked it. This test's premise is an
+/// ORDER, and on a loaded box the fold delivers the settlement's turn, answer and quiet in one
+/// batch, so a status snapshot (a moment) would never see the idle between them.
 fn ring(bridge: &Bridge, session: &str) -> Vec<Value> {
     match bridge.events(session, Some(0), Some(256)) {
         Ok(ev) => ev["entries"].as_array().cloned().unwrap_or_default(),
@@ -389,12 +385,9 @@ fn settled_with(bridge: &Bridge, session: &str, marker: &str) -> Value {
 }
 
 /// The job the turn saying `marker` ended on was still RUNNING, read from the ring: a handle whose
-/// `job started` comes before that turn's end and whose `job ended` does not. This is the fact the
-/// old poll was trying to catch (`jobs_open` non-empty while the snapshot happened to be idle), and
-/// an ordering cannot be missed the way a window can. The job list itself is not re-read: what arms
-/// the `wait` is the DAEMON's activity, and the ring is the same daemon's record.
-///
-/// Answers the handle, so the caller can ask the ring afterwards whether that same job ended.
+/// `job started` precedes that turn's end and whose `job ended` does not. An ordering cannot be
+/// missed the way a polling window can. Answers the handle, so the caller can ask whether that job
+/// ended.
 fn with_a_job_open(bridge: &Bridge, session: &str, marker: &str, what: &str) -> String {
     let deadline = Instant::now() + PATIENCE;
     loop {
@@ -462,10 +455,8 @@ fn a_wait_holds_on_a_running_job_and_not_on_the_one_the_model_parked() {
          (after {took:?}): {said}"
     );
     // That it HELD is an order in the ring and not a stopwatch: `{started_job}` ended, and the turn
-    // its settlement woke ended after it. A clock here measures the machine - on a box at load 35 the
-    // 2500 ms floor this replaced failed at 1.64 s while the wait had done exactly what it promises,
-    // because the ring readings above had already spent three of the job's five seconds before the
-    // wait was even called (R453, measured on the landing runs).
+    // its settlement woke ended after it. A clock here would measure the machine: on a loaded box
+    // the ring readings above can spend most of the job's five seconds before the wait is called.
     let (ended, woken) = {
         let deadline = Instant::now() + PATIENCE;
         loop {

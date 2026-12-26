@@ -1,5 +1,5 @@
 //! A `wait` armed on a job is owed the turn its settlement WAKES, not the moment the job clears
-//! (R453).
+//!.
 //!
 //! The fold is allowed to state the quiet first. On a loaded box the frames arrive in one batch;
 //! a resync seed replaces the whole reading at once. A `wait` that answers at that quiet hands
@@ -132,8 +132,8 @@ fn the_quiet_before_the_woken_turn_does_not_answer_the_wait_with_the_started_one
     });
     // The head's own thread folds these; the sample is taken once it holds them. Nothing here
     // waits for the job list: it is the SEAT's mirror, and a `wait` reads the daemon's activity,
-    // which already names the job - a head that never fetched its list still ends a turn (R453
-    // follow-up, `head_reap`).
+    // which already names the job - a head that never fetched its list still ends a turn
+    // (`head_reap`).
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let seen = head.snapshot();

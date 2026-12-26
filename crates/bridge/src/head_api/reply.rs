@@ -22,7 +22,7 @@ thread_local! {
     static REQUEST: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
 }
 
-/// R734: the scope one request's answers are logged under. `handle` holds it for the thread that
+/// The scope one request's answers are logged under. `handle` holds it for the thread that
 /// reads the request; dropping it clears what the next answer on this thread would have named.
 pub struct RequestScope;
 
@@ -354,7 +354,7 @@ mod tests {
         assert!(!said.contains("scope="), "{said}");
     }
 
-    /// R734: one line per non-2xx answer, with the method, the path (the model id included), the
+    /// One line per non-2xx answer, with the method, the path (the model id included), the
     /// status, the code and the reason - and never a body field that is not those two.
     #[test]
     fn a_failed_answer_logs_one_line_and_never_a_body_or_a_token() {

@@ -1335,7 +1335,7 @@ fn room_wait_exits_on_a_matching_message_and_not_on_others() {
 
     // A message for it ends the wait, and the print MOVES THE CURSOR: the seat's place in the log is
     // the coordinator's, because the next pass of the plugin's loop is a new process whose mark is
-    // its own (R551).
+    // its own.
     let link2 = RoomLink::at(&fake.path);
     let (code, said, printed) = std::thread::scope(|scope| {
         let h = scope.spawn(|| {

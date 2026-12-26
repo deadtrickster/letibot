@@ -1,4 +1,4 @@
-//! R572: `leticode_status` answers from the background size cache instead of walking an owner's
+//! `leticode_status` answers from the background size cache instead of walking an owner's
 //! worktree on the request thread. One test per binary, so the fixture's env is its own.
 
 #[path = "support/world.rs"]

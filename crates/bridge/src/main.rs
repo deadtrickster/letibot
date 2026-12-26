@@ -236,13 +236,10 @@ fn serve() -> i32 {
             }
         });
     }
-    // R400: what the plugin's panes show - the packages this bridge holds, the seat's todo rows,
+    // What the plugin's panes show - the packages this bridge holds, the seat's todo rows,
     // the followed transcript - is folded to a FILE here, on a cadence, for as long as this client
-    // is here. The panes used to ask for each of those themselves, every five seconds, with tool
-    // calls made on the seat's own MCP connection; the engine reports a plugin's call back into the
-    // session, so a seat that had called nothing received a stream of background completions it
-    // never asked for - for a session that had closed hours earlier, and forever. A pane refresh is
-    // a file read now, and a session this bridge no longer holds leaves the poll list at once.
+    // is here. Panes polling over the seat's MCP connection would wake the seat with every call;
+    // a pane refresh is a file read (see `panes`).
     let publishing = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
         let (polls, stop, folding, at) = (

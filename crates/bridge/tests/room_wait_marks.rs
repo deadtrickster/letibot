@@ -116,7 +116,7 @@ fn marks(data: &Path) -> Vec<PathBuf> {
     kept
 }
 
-/// The operator's own case: a seat's `to_me` waiter delivered #3013, then the same seat asked for
+/// A seat's `to_me` waiter delivered a row, then the same seat asked for
 /// `all` and the unaddressed retriage line below it was never seen.
 #[test]
 fn a_to_me_waiter_does_not_move_the_all_waiters_mark() {

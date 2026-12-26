@@ -1,4 +1,4 @@
-//! R543: a slash line a seat sends is a COMMAND, not a prompt. `leticode_send {"/models …"}` runs
+//! A slash line a seat sends is a COMMAND, not a prompt. `leticode_send {"/models …"}` runs
 //! the verb (the model moves, and the line reaches no turn as a prompt row); a verb this door does
 //! not run is refused with the pointer, and nothing is queued; a line that begins with a PATH is
 //! still the prompt it looks like.

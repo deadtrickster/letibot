@@ -1,4 +1,4 @@
-//! R693: head-api's real output, pinned as the contract LibreChat's staging mock replays.
+//! Head-api's real output, pinned as the contract LibreChat's staging mock replays.
 //!
 //! A test hands what the server really answered to [`assert_golden`]; the file under
 //! `tests/fixtures/head_api/` is the same bytes with the volatile parts replaced by placeholders
@@ -37,14 +37,14 @@ pub const ID: &str = "<id>";
 pub const CREATED: &str = "<created>";
 pub const CREATED_MS: &str = "<created_ms>";
 pub const LAST_ACTIVITY_MS: &str = "<last_activity_ms>";
-/// A value card's deadline: the helper's own give-up time, a now plus a wait (R706).
+/// A value card's deadline: the helper's own give-up time, a now plus a wait.
 pub const DEADLINE_MS: &str = "<deadline_ms>";
 pub const WORKSPACE: &str = "<workspace>";
 /// A card's id keeps its kind's prefix (`q-`, `adj-`, `relay-ask:`, `seat-ask:`) and loses the
 /// rest: a question's number is a sequence over the whole daemon, a relay's hash its ask's.
 pub const REQ_ID: &str = "<req_id>";
 /// The turn an interrupt stopped: the daemon's id for it. In a history page it is the same key
-/// naming the transcript row that opened the item's turn (R714).
+/// naming the transcript row that opened the item's turn.
 pub const TURN_ID: &str = "<turn_id>";
 /// How long a provider notice has been standing: the transport lag in a stream's delta, the
 /// standing time in a status read. Never the same byte twice.
@@ -56,9 +56,9 @@ pub const QUEUE_ID: &str = "<queue_id>";
 /// The moment a prompt joined the queue, a room message was said, or a child's row was written,
 /// in milliseconds.
 pub const TS: &str = "<ts>";
-/// A transcript row's own creation time, in ms: every history item carries one (R714).
+/// A transcript row's own creation time, in ms: every history item carries one.
 pub const TS_MS: &str = "<ts>";
-/// A child's own start (P18): the daemon's clock at the moment it was spawned, which no two runs
+/// A child's own start: the daemon's clock at the moment it was spawned, which no two runs
 /// share.
 pub const STARTED_MS: &str = "<started_ms>";
 /// How long a tool call ran: a measurement, never the same twice.
@@ -89,7 +89,7 @@ pub fn normalise(text: &str, v: &Volatile) -> String {
         s = map_json_string(&s, key, id_placeholder);
     }
     s = map_json_string(&s, "turn_id", |_| Some(TURN_ID.to_string()));
-    // A fence inside a streamed message's text is JSON-escaped, so the delivery fence (P5)
+    // A fence inside a streamed message's text is JSON-escaped, so the delivery fence
     // spells its turn `\"turn_id\":\"…\"`; the same placeholder covers both spellings.
     s = map_escaped_json_string(&s, "turn_id", |_| Some(TURN_ID.to_string()));
     // A queue row answers to `h<head>-<n>`; nothing else in the set does, so the mask cannot
@@ -118,7 +118,7 @@ pub fn normalise(text: &str, v: &Volatile) -> String {
         |c| c.is_ascii_digit(),
         LAST_ACTIVITY_MS,
     );
-    // A value card's deadline (R706), and the same field inside the fence a notify payload
+    // A value card's deadline, and the same field inside the fence a notify payload
     // carries as an escaped string: a golden may not pin a wall clock in either form.
     s = mask_runs(&s, "\"deadline_ms\":", |c| c.is_ascii_digit(), DEADLINE_MS);
     s = mask_runs(
@@ -137,7 +137,7 @@ pub fn normalise(text: &str, v: &Volatile) -> String {
         // A tool fence's clock, escaped inside a message's text.
         ("\\\"started_ms\\\":", STARTED_MS),
         ("\\\"duration_ms\\\":", DURATION_MS),
-        // A row's clock inside a fence a message's text carries as an escaped string (P18).
+        // A row's clock inside a fence a message's text carries as an escaped string.
         ("\\\"ts\\\":", TS),
     ] {
         s = mask_runs(&s, needle, |c| c.is_ascii_digit(), placeholder);

@@ -20,7 +20,7 @@
 //!
 //! * `GET /v1/cards?model=<model id>` lists the open cards THIS session raised itself (own
 //!   permission and question cards, never board/todo operator questions and never another
-//!   seat's ask), oldest first, and with them the value asks open right now (R706). Each card is
+//!   seat's ask), oldest first, and with them the value asks open right now. Each card is
 //!   `{req_id, kind, title, body, choices: [{index, label}], free_reply, created_ms}` with 1-based
 //!   choice indexes; an own permission card's `allow_always` choice also carries
 //!   `kind: "allow_always"` and `rule` (its default glob), and a board card keeps
@@ -50,7 +50,7 @@
 //!   the client can refetch `GET /v1/cards`.
 //! * Every card is this session's own (`"owner": "session"`) or a board question relayed onto it
 //!   (`relay-ask:`, `seat-ask:`; `"owner": "board"` with `seat` - the asking seat's printed handle
-//!   `name@box` - `seat_id`, the raw id its board is keyed by, and `board_row`) (R693, R694). Only an
+//!   `name@box` - `seat_id`, the raw id its board is keyed by, and `board_row`). Only an
 //!   own card is written into a completion's text, as one `letibot-card` fence that ends the stream
 //!   there. The dock lists and answers both, the push carries both; a child's card and a peer's are
 //!   the TUI's alone.
@@ -67,7 +67,7 @@
 //!   for `/restart`, which needs the launcher; 400 `unknown_verb` for a word nobody knows.
 //!
 //! A session's model and mode move from the chat too, under `/v1/sessions/{model}/…`, owner-only
-//! like the verb routes (R697):
+//! like the verb routes:
 //!
 //! * `GET /v1/sessions/{model}/models` is the TUI's model picker, read over the daemon's own
 //!   `Settings` rows: `{current, models: [{id, label, window, hosting, current}]}`. `hosting` is
@@ -76,7 +76,7 @@
 //! * `POST /v1/sessions/{model}/model` with `{"llm":"provider/model","when":"now|turn_end|on_compaction"}`
 //!   sends the daemon's `/models` line: 200 `{current, applies}`, where `applies`
 //!   is the moment the switch took. A door this box cannot take is 400 `unknown_model`, a word that
-//!   names no moment 400 `bad_when`, and R705's refusal of a door whose window cannot hold the
+//!   names no moment 400 `bad_when`, and the refusal of a door whose window cannot hold the
 //!   conversation is 409 `window_too_small` carrying both counts.
 //! * `POST /v1/sessions/{model}/mode` with `{"mode":"default|writes-allowed|allow-all"}` - the
 //!   daemon's parser's words - moves a point: 200 `{mode}`, spelled as the daemon's row spells it.
@@ -207,7 +207,7 @@ pub const PATH_MODELS: &str = "/v1/models";
 pub const PATH_CHAT: &str = "/v1/chat/completions";
 pub const PATH_CARDS: &str = "/v1/cards";
 pub const PATH_CARDS_ANSWER: &str = "/v1/cards/answer";
-/// R706: the only door a value card is answered at - a choice is not a password.
+/// The only door a value card is answered at - a choice is not a password.
 pub const PATH_CARDS_SECRET: &str = "/v1/cards/secret";
 pub const PATH_SESSIONS: &str = "/v1/sessions";
 pub const PATH_HOSTS: &str = "/v1/hosts";
@@ -225,13 +225,13 @@ pub const SESSION_MODES_TAIL: &str = "modes";
 pub const SESSION_QUEUE_TAIL: &str = "queue";
 /// The fence a steered delivery is announced in, one line at the top of the completion.
 pub use letibot_wire::fence::DELIVERY as DELIVERY_FENCE;
-/// The box's rooms, for a chat (P20): the list, and the one stream that is not a room's own path.
+/// The box's rooms, for a chat: the list, and the one stream that is not a room's own path.
 pub const PATH_ROOMS: &str = "/v1/rooms";
 pub const PATH_ROOMS_EVENTS: &str = "/v1/rooms/events";
 pub const PATH_ROOMS_WHO: &str = "/v1/rooms/who";
 /// Every pinned `announce` across the operator's rooms: the banners a chat draws until unpinned.
 pub const PATH_ROOMS_ANNOUNCEMENTS: &str = "/v1/rooms/announcements";
-/// R734: the seats routes - the list, each seat's board and DM thread, and the live stream.
+/// The seats routes - the list, each seat's board and DM thread, and the live stream.
 pub const PATH_SEATS: &str = "/v1/seats";
 pub const PATH_SEATS_EVENTS: &str = "/v1/seats/events";
 pub const SEAT_TODOS_TAIL: &str = "/todos";
@@ -252,16 +252,16 @@ pub const SESSION_HISTORY_TAIL: &str = "history";
 /// screenful above a composer is the unit; the ceiling bounds one store read and one response.
 pub const HISTORY_LIMIT_DEFAULT: u32 = 50;
 pub const HISTORY_LIMIT_MAX: u32 = 200;
-/// P18: the children list, and one child's page hung under it: `children/<child id>/transcript`.
+/// The children list, and one child's page hung under it: `children/<child id>/transcript`.
 pub const SESSION_CHILDREN_TAIL: &str = "children";
 pub const CHILD_TRANSCRIPT_TAIL: &str = "transcript";
-/// P19: the session's todo board, read and written by the person who owns the session.
+/// The session's todo board, read and written by the person who owns the session.
 pub const SESSION_TODOS_TAIL: &str = "todos";
-/// R697: a session's own model and mode routes, each `PATH_SESSIONS/<model id>/` + this tail.
+/// A session's own model and mode routes, each `PATH_SESSIONS/<model id>/` + this tail.
 pub const SESSION_MODELS_TAIL: &str = "models";
 pub const SESSION_MODEL_TAIL: &str = "model";
 pub const SESSION_MODE_TAIL: &str = "mode";
-/// R723: the page's word about whether a person is looking at this conversation, which is what
+/// The page's word about whether a person is looking at this conversation, which is what
 /// decides which of the box's server queues its next model request joins.
 pub const SESSION_VISIBILITY_TAIL: &str = "visibility";
 
@@ -373,9 +373,9 @@ const SECRET_SETTLE_PATIENCE: Duration = Duration::from_millis(1000);
 /// this the stream ends on a `turn_continues` notice and the head detaches, never interrupting.
 pub const TURN_PATIENCE: Duration = Duration::from_secs(30 * 60);
 
-/// R683: how long a completion may go without a first token (or before the prompt's own row is
-/// seen) before the stream ends with an error. A session whose model endpoint is down or stuck
-/// used to hold the stream open for the whole half hour of [`TURN_PATIENCE`].
+/// How long a completion may go without a first token (or before the prompt's own row is
+/// seen) before the stream ends with an error, so a stuck model endpoint does not hold the stream
+/// for the whole of [`TURN_PATIENCE`].
 pub const FIRST_TOKEN_PATIENCE: Duration = Duration::from_secs(120);
 
 /// How long `/stop` waits for the turn's terminal event.
@@ -387,34 +387,34 @@ pub const VERB_PATIENCE: Duration = Duration::from_secs(30);
 /// wedged daemon, not a person's pause.
 pub const QUEUE_PATIENCE: Duration = Duration::from_secs(5);
 
-/// R697: how long the model and mode routes wait for the daemon's answer to the frame or line they
+/// How long the model and mode routes wait for the daemon's answer to the frame or line they
 /// sent - the patience the bridge gives a `/models` reply, so a session whose worker is still
 /// opening is waited for rather than reported silent.
 pub const SAID_PATIENCE: Duration = crate::head::MODEL_PATIENCE;
 
-/// R697: how long a consent ask waits for the daemon's refusal before it is taken as posed. The
+/// How long a consent ask waits for the daemon's refusal before it is taken as posed. The
 /// daemon says `no head to confirm on` at once; a posed ask is a person's to answer, later.
 const CONSENT_PATIENCE: Duration = Duration::from_millis(1500);
 
-/// R697: how long the settings read keeps re-asking for a frame that names the `model` row. The
+/// How long the settings read keeps re-asking for a frame that names the `model` row. The
 /// answer is the snapshot the harness last published and the fresh rows arrive a beat later, so an
 /// empty frame is not an answer; a session that has named nothing in this long is not going to.
 const SETTINGS_PATIENCE: Duration = Duration::from_secs(10);
 
-/// R697: how long one settings ask waits before the read asks again. A frame the daemon pushes
+/// How long one settings ask waits before the read asks again. A frame the daemon pushes
 /// because a file moved under the session arrives on the same channel and counts as an answer.
 const SETTINGS_ASK: Duration = Duration::from_millis(500);
 
-/// R697: how long the posed ask's own watcher waits for the daemon's settle. The daemon's own
+/// How long the posed ask's own watcher waits for the daemon's settle. The daemon's own
 /// confirmation has a deadline and settles `nobody` when it passes, so this is the backstop for a
 /// session that died with the card still up.
 const CONSENT_SETTLE_PATIENCE: Duration = Duration::from_secs(150);
 
-/// R697: the head that waits out a posed confirmation is not a chat's; it answers nothing and is
+/// The head that waits out a posed confirmation is not a chat's; it answers nothing and is
 /// named so a session log says which connection held the ask.
 const CONSENT_WATCH_IDENTITY: &str = "head-api-consent";
 
-/// R697: the one point this server recognises by name, because it is the one the daemon will not
+/// The one point this server recognises by name, because it is the one the daemon will not
 /// move on a program's word: the literal, as the daemon's `mode` row spells it.
 const ALLOW_ALL: &str = "allow-all";
 
@@ -448,7 +448,7 @@ pub struct Options {
     /// Where the runtime record goes (`head-api.json`: listen address, token file, operator
     /// secret); `None` takes the data directory's own.
     pub state_file: Option<PathBuf>,
-    /// How long a completion waits for a first token before ending with an error (R683); `None`
+    /// How long a completion waits for a first token before ending with an error; `None`
     /// keeps [`FIRST_TOKEN_PATIENCE`].
     pub first_token: Option<Duration>,
     /// `--term`: serve `GET /v1/term` to owner tokens. Off by default.
@@ -1069,23 +1069,23 @@ struct Live {
     client: HeadClient,
     rx: Receiver<Inbound>,
     open: Vec<OpenDecision>,
-    /// R706: the value asks open as of the attach. Never a value - the daemon holds the ask here
+    /// The value asks open as of the attach. Never a value - the daemon holds the ask here
     /// and the value on a channel it owns.
     secrets: Vec<OpenSecretAsk>,
-    /// R695: a turn still in flight, including a round's tool calls (the hub's rule).
+    /// A turn still in flight, including a round's tool calls (the hub's rule).
     turn_in_flight: bool,
     /// The turn running as of the attach, by the daemon's id for it: what an interrupt stops.
     running: Option<String>,
     /// The daemon's own protocol version, read off its `Hello`: the door the queue routes
     /// check before asking it anything they cannot ask of an older daemon (93).
     proto: u32,
-    /// R697: the hub's name for this head. A consent ask's card id is this head plus the ask's own
+    /// The hub's name for this head. A consent ask's card id is this head plus the ask's own
     /// request id (`Harness::ask_mode_confirm`), so the route that asks can name the card.
     head_id: String,
-    /// R697: the session's seq at the attach. An event at or below it is the log replayed to a new
+    /// The session's seq at the attach. An event at or below it is the log replayed to a new
     /// head, never an answer to a frame this head sent.
     baseline: u64,
-    /// What the daemon last said the session is waiting on, for the deadline notice (R719).
+    /// What the daemon last said the session is waiting on, for the deadline notice.
     activity: Activity,
     /// The turn a row this stream announces belongs to, as history names it: seeded from the
     /// snapshot's last operator prompt, so a follow-on's first row names the turn it joined.
@@ -1101,7 +1101,7 @@ impl Live {
         }
     }
 
-    /// R697: the session's settings rows, the ones a TUI's picker draws - asked for over the
+    /// The session's settings rows, the ones a TUI's picker draws - asked for over the
     /// `Settings` frame and read back off this connection. The answer is the snapshot the harness
     /// last published, EMPTY before that publish and repushed a beat later, so this asks again
     /// until a frame names the `model` row and keeps the last frame that did.
@@ -1133,7 +1133,7 @@ impl Live {
         })
     }
 
-    /// R697: frames until `of` takes one, up to `patience`. Every frame on the way is acked or
+    /// Frames until `of` takes one, up to `patience`. Every frame on the way is acked or
     /// weighed by [`Live::heard`]. `Ok(None)` is a window in which nothing answered.
     fn frames_until<T>(
         &mut self,
@@ -1162,7 +1162,7 @@ impl Live {
         }
     }
 
-    /// R697: one frame this head was not waiting for: an event is acked, a `Bye` ends the read.
+    /// One frame this head was not waiting for: an event is acked, a `Bye` ends the read.
     fn heard(&mut self, frame: &ServerFrame) -> Result<(), String> {
         if let ServerFrame::Event(env) = frame {
             let _ = self.client.ack(Ack {
@@ -1177,7 +1177,7 @@ impl Live {
         Ok(())
     }
 
-    /// R697: the daemon's answer to the `/` line this head sent, as `Ok(Ok(said))` for its yes and
+    /// The daemon's answer to the `/` line this head sent, as `Ok(Ok(said))` for its yes and
     /// `Ok(Err(why))` for its no. A `/models` line asked of a running turn has a SECOND answer and
     /// no slash reply (`harness/hub_io::switch_asked`): the round in flight says the pending line,
     /// or refuses it, and the sentence names the model the line asked for.
@@ -1218,7 +1218,7 @@ impl Live {
         })
     }
 
-    /// R697: the daemon's answer to a mode frame this head sent: `mode_set` is its yes, and a
+    /// The daemon's answer to a mode frame this head sent: `mode_set` is its yes, and a
     /// refusal is `mode_set_refused`, `mode_unknown` or the frame's own `Rejected`. The warning
     /// carries no echo to tie it to this line, so the attach seq is what keeps a replayed one out.
     fn mode_said(&mut self, request: &str) -> Result<Result<String, String>, String> {
@@ -1334,7 +1334,7 @@ fn turn_of(item_id: &str) -> Option<String> {
 }
 
 /// Whether a turn is still in flight: a round generating, or a prompt that has not ended with
-/// its calls - the hub's `turn_in_flight` rule, read off a snapshot (R695).
+/// its calls - the hub's `turn_in_flight` rule, read off a snapshot.
 fn turn_in_flight(s: &Snapshot) -> bool {
     s.turn.as_ref().is_some_and(|t| match &t.state {
         TurnState::Running => true,
@@ -1361,7 +1361,7 @@ pub struct CardOption {
 }
 
 /// A card waiting for an answer, as this server remembers it and renders it to a chat client.
-/// Never a child's card or a peer's (R693): both constructors give `None` for those, so a chat
+/// Never a child's card or a peer's: both constructors give `None` for those, so a chat
 /// neither streams, lists nor pushes one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingCard {
@@ -1374,9 +1374,9 @@ pub struct PendingCard {
     pub choices: Vec<String>,
     pub options_note: String,
     pub because: String,
-    /// R693: whose card it is, which says where a chat may show it.
+    /// Whose card it is, which says where a chat may show it.
     pub owner: CardOwner,
-    /// R706: set on a VALUE card - the ask a program is waiting on. Nothing else in a
+    /// Set on a VALUE card - the ask a program is waiting on. Nothing else in a
     /// `PendingCard` is a value card, and this struct has no field a value could be written into:
     /// head-api never holds one.
     pub value: Option<OpenSecretAsk>,
@@ -1384,7 +1384,7 @@ pub struct PendingCard {
     pub advice: Option<ModelAdvice>,
 }
 
-/// R693: whose card an open decision on a session is, read off its id and its `subagent` - one
+/// Whose card an open decision on a session is, read off its id and its `subagent` - one
 /// reading for the stream, the dock and the push ([`owner_of`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CardOwner {
@@ -1452,12 +1452,12 @@ impl CardOwner {
         }
     }
 
-    /// R693: the only card a completion writes into its text - this session's own.
+    /// The only card a completion writes into its text - this session's own.
     fn streams_into_chat(&self) -> bool {
         matches!(self, CardOwner::Session)
     }
 
-    /// R693: what `GET /v1/cards` lists and `POST /v1/cards/answer` answers - this session's own
+    /// What `GET /v1/cards` lists and `POST /v1/cards/answer` answers - this session's own
     /// cards and the board questions relayed here. A chat message answers neither.
     fn the_dock_shows(&self) -> bool {
         !matches!(self, CardOwner::Elsewhere)
@@ -1471,7 +1471,7 @@ fn kind_word(k: OptionKind) -> String {
         .unwrap_or_default()
 }
 
-/// R693: the card an event raised, unless a chat never shows it (a child's card, a peer's).
+/// The card an event raised, unless a chat never shows it (a child's card, a peer's).
 fn card_from_event(e: &SessionEvent, session: &str, names: &SeatNames) -> Option<PendingCard> {
     let SessionEvent::DecisionRequested {
         req_id,
@@ -1515,7 +1515,7 @@ fn card_from_event(e: &SessionEvent, session: &str, names: &SeatNames) -> Option
     })
 }
 
-/// R693: the same for a card already open when a head attached - the watch's snapshot, the dock's
+/// The same for a card already open when a head attached - the watch's snapshot, the dock's
 /// list, the answer's lookup.
 fn card_from_open(d: &OpenDecision, session: &str, names: &SeatNames) -> Option<PendingCard> {
     let owner = owner_of(names, session, &d.req_id, d.subagent.as_ref());
@@ -1545,7 +1545,7 @@ fn card_from_open(d: &OpenDecision, session: &str, names: &SeatNames) -> Option<
     })
 }
 
-/// R706: a value ask as a dock card. It has no ladder and no value: the value is on the daemon's
+/// A value ask as a dock card. It has no ladder and no value: the value is on the daemon's
 /// channel, and what a head is shown is the ask. It is always this session's own - a child's ask
 /// waits on the child's hub - so it never goes through `owner_of`, which knows only the `adj-` and
 /// `q-` prefixes.
@@ -1615,7 +1615,7 @@ fn value_body(ask: &OpenSecretAsk) -> String {
     lines.join("\n")
 }
 
-/// R706: the live `SecretRequested` as the struct a snapshot carries, so one function renders
+/// The live `SecretRequested` as the struct a snapshot carries, so one function renders
 /// both. The event has no creation stamp; the dock's countdown reads `deadline_ms`.
 fn secret_ask(e: &SessionEvent) -> Option<OpenSecretAsk> {
     let SessionEvent::SecretRequested {
@@ -1654,7 +1654,7 @@ fn unix_ms_now() -> u64 {
         .unwrap_or_default()
 }
 
-/// R693: whose card this is. A board question is known by the daemon's id for it and carries the
+/// Whose card this is. A board question is known by the daemon's id for it and carries the
 /// asker in its `subagent`; a child's card carries a `subagent` under the child's own id.
 fn owner_of(
     names: &SeatNames,
@@ -2023,7 +2023,7 @@ struct Notified {
     model_id: String,
     title: String,
     aliases: Vec<String>,
-    /// R693: whose card it was, so the resolved notice says the same as the card's did.
+    /// Whose card it was, so the resolved notice says the same as the card's did.
     owner: CardOwner,
 }
 
@@ -2039,8 +2039,8 @@ impl Drop for Active<'_> {
     }
 }
 
-/// R697: a mode confirmation this server asked the daemon for and nobody has answered. The daemon
-/// poses that card in front of a terminal's head only (R486/R535), never the asker's, so the dock's
+/// A mode confirmation this server asked the daemon for and nobody has answered. The daemon
+/// poses that card in front of a terminal's head only, never the asker's, so the dock's
 /// copy is this record; the ask's own watcher takes it down when the daemon settles it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsentAsk {
@@ -2064,7 +2064,7 @@ pub struct Server {
     pairing: std::sync::Mutex<pair::Pairing>,
     /// The secret the operator-side pairing routes require; `None` refuses them all.
     operator: Option<String>,
-    /// R683: cards are read fresh from the session by `GET /v1/cards`, so nothing is kept here.
+    /// Cards are read fresh from the session by `GET /v1/cards`, so nothing is kept here.
     notify: Option<Notifier>,
     /// The last label that drove each session, so a card is announced to that LibreChat account.
     labels: std::sync::Mutex<HashMap<String, String>>,
@@ -2097,15 +2097,15 @@ pub struct Server {
     /// The watch heads attached, by session id: their stop flag and the generation that owns it.
     watches: std::sync::Mutex<HashMap<String, (u64, Arc<AtomicBool>)>>,
     next_watch: AtomicU64,
-    /// R683: how long a completion waits for the turn's first token before the stream ends with
+    /// How long a completion waits for the turn's first token before the stream ends with
     /// an error - a down or stuck model endpoint may not hold the client open for half an hour.
     first_token: Duration,
-    /// R734: how long a completion follows a turn before it ends on a `turn_continues` notice.
+    /// How long a completion follows a turn before it ends on a `turn_continues` notice.
     turn_patience: Duration,
-    /// The box's rooms, for a chat (P20): the operator's connection to the coordinator, and the
+    /// The box's rooms, for a chat: the operator's connection to the coordinator, and the
     /// live streams it feeds.
     rooms: rooms::Rooms,
-    /// R697: the consent ask open on each session, at most one - a newer ask supersedes it. An
+    /// The consent ask open on each session, at most one - a newer ask supersedes it. An
     /// `Arc` because the head that waits for the settle outlives the request that posed the ask.
     consents: Arc<std::sync::Mutex<HashMap<String, ConsentAsk>>>,
     /// Room read marks per token label: in memory, or beside the state file when serving.
@@ -2116,7 +2116,7 @@ pub struct Server {
     names: earlier_names::Names,
     /// The projects registry; `None` or a missing file is no named projects.
     pub projects_file: Option<PathBuf>,
-    /// P27: the other boxes this head-api merges and proxies; `None` serves this box alone.
+    /// The other boxes this head-api merges and proxies; `None` serves this box alone.
     hub: Option<hub::Hub>,
 }
 
@@ -2177,7 +2177,7 @@ impl Server {
         self
     }
 
-    /// The same server as the fleet's hub over `hub`'s boxes (P27).
+    /// The same server as the fleet's hub over `hub`'s boxes.
     pub fn with_hub(mut self, hub: Option<hub::Hub>) -> Server {
         self.hub = hub;
         self
@@ -2201,13 +2201,13 @@ impl Server {
         self
     }
 
-    /// R683: the first-token deadline a completion gets, in place of [`FIRST_TOKEN_PATIENCE`].
+    /// The first-token deadline a completion gets, in place of [`FIRST_TOKEN_PATIENCE`].
     pub fn with_first_token(mut self, patience: Duration) -> Server {
         self.first_token = patience;
         self
     }
 
-    /// R734: the deadline a completion follows a turn for, in place of [`TURN_PATIENCE`].
+    /// The deadline a completion follows a turn for, in place of [`TURN_PATIENCE`].
     pub fn with_turn_patience(mut self, patience: Duration) -> Server {
         self.turn_patience = patience;
         self
@@ -2244,7 +2244,7 @@ impl Server {
         self
     }
 
-    /// R697: the consent ask open on `session`, if this server posed one the daemon has not settled.
+    /// The consent ask open on `session`, if this server posed one the daemon has not settled.
     fn consent_on(&self, session: &str) -> Option<ConsentAsk> {
         self.consents
             .lock()
@@ -2253,7 +2253,7 @@ impl Server {
             .cloned()
     }
 
-    /// R697: pose an ask: the dock lists it from here until the daemon settles it. Posed before the
+    /// Pose an ask: the dock lists it from here until the daemon settles it. Posed before the
     /// daemon's refusal could arrive, so a settle landing in that window cannot leave the record up.
     fn pose_consent(&self, ask: ConsentAsk) {
         self.consents
@@ -2262,7 +2262,7 @@ impl Server {
             .insert(ask.session_id.clone(), ask);
     }
 
-    /// R697: the daemon settled `req_id` on `session`, or refused it: the dock's copy comes down.
+    /// The daemon settled `req_id` on `session`, or refused it: the dock's copy comes down.
     fn settle_consent(&self, session: &str, req_id: &str) {
         let mut g = self.consents.lock().unwrap_or_else(|e| e.into_inner());
         if g.get(session).is_some_and(|a| a.req_id == req_id) {
@@ -2427,7 +2427,7 @@ impl Server {
             .copied()
             .unwrap_or(0)
             > 0
-            // R706: a value card is never written into a completion's text, so a stream can be
+            // A value card is never written into a completion's text, so a stream can be
             // waiting on one and showing nothing. Deferring it would wait for the turn the
             // missing password is holding up.
             && card.value.is_none()
@@ -2877,7 +2877,7 @@ fn openai_error(stream: &mut TcpStream, status: u16, why: &str) {
     reply::json(stream, status, None, &body);
 }
 
-/// An OpenAI error with a machine `code`, for a client that branches on it (R695).
+/// An OpenAI error with a machine `code`, for a client that branches on it.
 fn openai_error_code(stream: &mut TcpStream, status: u16, code: &str, why: &str) {
     let mut body = json!({
         "error": {
@@ -2903,7 +2903,7 @@ fn openai_error_header(stream: &mut TcpStream, status: u16, extra: &str, why: &s
     reply::json_with(stream, status, None, extra, &body);
 }
 
-/// R683: a turn that failed or timed out, as an OpenAI-style error. The same body an opened
+/// A turn that failed or timed out, as an OpenAI-style error. The same body an opened
 /// stream carries as its error chunk; headers+502 is what a caller that has not streamed yet gets.
 fn turn_error(why: &str) -> Value {
     json!({
@@ -3071,7 +3071,7 @@ impl<'a> Emitter<'a> {
         ok
     }
 
-    /// R683: the turn failed or did not answer in time. An OpenAI-style error either way: an error
+    /// The turn failed or did not answer in time. An OpenAI-style error either way: an error
     /// chunk and `[DONE]` on a stream that has already opened, and a JSON error body for the
     /// caller to send as a 502 when it has not.
     fn failed(&mut self, why: &str) -> Option<Value> {
@@ -3347,7 +3347,7 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
                 ..
             })) => server.watch_selection(session, rev, &by),
             Ok(Inbound::Frame(ServerFrame::ModeSettled { req_id, .. })) => {
-                // R697: a mode confirmation has settled - a person's yes or no at a terminal, or a
+                // A mode confirmation has settled - a person's yes or no at a terminal, or a
                 // newer ask's supersede - and the dock's copy comes down with it. The settle goes to
                 // every head of the session, so a watch sees it although the card was never posed in
                 // front of it: `remote` is not a person's head.
@@ -3363,7 +3363,7 @@ fn watch_session(server: &Arc<Server>, socket: &Path, session: &str, stop: &Arc<
 }
 
 fn handle(stream: &mut TcpStream, server: &Server) {
-    // R734: every non-2xx answer the reply wrapper writes logs one line naming this request.
+    // Every non-2xx answer the reply wrapper writes logs one line naming this request.
     let log = reply::RequestScope::enter();
     // An upload into a session's blobs is the one body bigger than a JSON request.
     let cap = |method: &str, path: &str| {
@@ -3479,7 +3479,7 @@ fn handle(stream: &mut TcpStream, server: &Server) {
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
-    // The box's rooms (P20): the operator's own reading of them, their line, and the live stream.
+    // The box's rooms: the operator's own reading of them, their line, and the live stream.
     if path == PATH_ROOMS_EVENTS {
         return match req.method.as_str() {
             "GET" => rooms_events_route(stream, server),
@@ -3538,7 +3538,7 @@ fn handle(stream: &mut TcpStream, server: &Server) {
             _ => openai_error(stream, 405, "wrong method"),
         };
     }
-    // R734: the seats routes, owner-only like the rooms above. A seat id is `<host>/<local>` and
+    // The seats routes, owner-only like the rooms above. A seat id is `<host>/<local>` and
     // may carry a `/`, so the tail names the route and everything before it is the id.
     if path == PATH_SEATS_EVENTS {
         return match req.method.as_str() {
@@ -3614,7 +3614,7 @@ fn handle(stream: &mut TcpStream, server: &Server) {
     // The read-only session routes sit beside the verbs menu, behind the same owner gate as
     // every other path under `/v1/sessions/`: what a session is doing right now, where it
     // stands on the ladder a chat shows as three points, what its queue is holding, and the
-    // conversation it already had. R697's model and mode routes hang here too, addressed by the
+    // conversation it already had. The model and mode routes hang here too, addressed by the
     // segment a completion's `model` names the session by.
     if let Some((model, tail)) = session_action_path(path) {
         return match (req.method.as_str(), tail) {
@@ -3839,12 +3839,10 @@ fn protected_resource_route(stream: &mut TcpStream, base: &str) {
     );
 }
 
-/// `GET /.well-known/oauth-authorization-server` (RFC 8414). What exists today is the ISSUER and
-/// no endpoint: there is no `/authorize`, no `/token`, no `/device_authorization`, no `/revoke`,
-/// no `/introspection_endpoint`: those are step 2 (`docs/protocol/auth.md`), and a document that
-/// named them would point a client at a 404. The two REQUIRED members are here and both are empty,
-/// which is the server saying it serves none of those flows; the `note` is where a reader learns
-/// how a token is actually got on this box.
+/// `GET /.well-known/oauth-authorization-server` (RFC 8414): the ISSUER and no endpoint. There is
+/// no `/authorize`, `/token` or other flow yet (step 2, `docs/protocol/auth.md`), and naming them
+/// would point a client at a 404. The two REQUIRED members are empty; `note` says how a token is
+/// actually got on this box.
 fn authorization_server_route(stream: &mut TcpStream, base: &str) {
     reply::json(
         stream,
@@ -4238,7 +4236,7 @@ fn box_models_json(server: &Server) -> Result<Value, String> {
                 "created": r.created_ms / 1000,
                 "owned_by": "letibot",
                 "session_id": r.session_id,
-                // Additive (R731): a chat that does not know the key lists the model as it
+                // Additive: a chat that does not know the key lists the model as it
                 // always did; one that does says "stopped" instead of hiding the model.
                 "state": if r.running { "running" } else { "stopped" },
             });
@@ -4251,12 +4249,10 @@ fn box_models_json(server: &Server) -> Result<Value, String> {
     Ok(json!({ "object": "list", "data": data }))
 }
 
-/// `GET /v1/sessions` - the operator's sessions panel. The panel is remote control, so by default
-/// it lists the conversations a remote operator can act on: the top-level ones with
-/// `/remote-control` on. A subagent, a shadow, the review queue's work and a plain session that was
-/// never exposed are not panel rows - the panel that showed all of them was a task manager, not a
-/// way back to a conversation. `?all=1` is the old answer, every row the head can see; `?archived=1`
-/// asks for the archived ones as well, which are still only the exposed top-level ones.
+/// `GET /v1/sessions` - the operator's sessions panel: by default the top-level conversations with
+/// `/remote-control` on, the ones a remote operator can act on. Subagents, shadows, review work and
+/// unexposed sessions are left out. `?all=1` lists every row the head can see; `?archived=1` adds
+/// the archived exposed top-level ones.
 fn sessions_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
     match sessions_list_json(server, path_and_query) {
         Ok(body) => reply::json(stream, 200, None, &body),
@@ -4781,7 +4777,7 @@ fn room_path(path: &str) -> Option<String> {
     (!room.is_empty()).then_some(room)
 }
 
-/// R694: `POST /v1/sessions/<id>/wake {"model"?: "<name>"}` - bring a stored session back into a
+/// `POST /v1/sessions/<id>/wake {"model"?: "<name>"}` - bring a stored session back into a
 /// daemon and make it reachable from LibreChat: its daemon is started on the id when down, the
 /// session resumed when an up daemon holds none of it, then `/remote-control on` and, when asked,
 /// the model moved. The row answers as `GET /v1/sessions` spells it.
@@ -4883,9 +4879,7 @@ fn wake_model(body: &[u8]) -> Result<Option<String>, String> {
 }
 
 /// How long a wake waits for the session to be live. A resume replays the conversation before the
-/// daemon answers with the session, and a long one is a minute of work: the 30s this used to allow
-/// answered "The session did not wake." for a wake that was still running, while the daemon came up
-/// behind the refusal.
+/// daemon answers with the session, and a long one is a minute of work.
 pub const WAKE_PATIENCE: Duration = Duration::from_secs(180);
 
 /// How far a wake got. `Waking` is not a failure: the daemon is up and working through the resume,
@@ -4970,7 +4964,7 @@ fn wake_now(
 /// What a wake says when its bound passes. A daemon that answers is still working through the
 /// resume: that is a wait and not a failure, so the wake route answers `202` and a chat tells the
 /// person to send it again. A daemon that does not answer is a wake that is not coming, and that is
-/// the failure. The two are not the same answer and were one until R731.
+/// the failure.
 fn wake_bound_passed(daemon_up: bool, session: &str, socket: &Path) -> Result<Wake, String> {
     if daemon_up {
         Ok(Wake::Waking)
@@ -5050,7 +5044,7 @@ fn status_route(stream: &mut TcpStream, server: &Server, model: &str) {
     reply::json(stream, 200, None, &body);
 }
 
-/// R723: the two words a chip reads. `set` is the session's own `/priority` row; `effective` is the
+/// The two words a chip reads. `set` is the session's own `/priority` row; `effective` is the
 /// word its next model request carries, which this server can only state when the setting is
 /// explicit: under `auto` the daemon holds it, and it turns on who is looking at that moment.
 fn priority_words(server: &Server, session: &str) -> Value {
@@ -5563,7 +5557,7 @@ fn probe_once(
     }
 }
 
-/// R694: `POST /v1/sessions {"folder","host","model"?,"mode"?,"prompt"?}` - open a NEW session
+/// `POST /v1/sessions {"folder","host","model"?,"mode"?,"prompt"?}` - open a NEW session
 /// for the chat through the chain `leticode_start` runs, on a host `GET /v1/hosts` lists. The
 /// folder is one `GET /v1/folders` lists, a registered project's, or any other the box says is a
 /// directory. `{"project", "host"?}` in place of `folder` starts in the project's folder on that
@@ -6627,7 +6621,7 @@ fn verb_allowed(verb: &str) -> Result<bool, (&'static str, String)> {
 }
 
 /// `POST /v1/sessions/{model}/verb` with `{"line":"/effort low"}`: one verb, asked for by name -
-/// never a guess about a chat message (R683). Everything decidable from the line is decided before
+/// never a guess about a chat message. Everything decidable from the line is decided before
 /// the session is reached, so a refusal costs no attach.
 fn verb_route(stream: &mut TcpStream, server: &Server, label: &str, model: &str, body: &[u8]) {
     let v = match json_body(body) {
@@ -6778,7 +6772,7 @@ fn daemon_verb(live: &mut Live, rest: &str) -> Result<(bool, String), String> {
 }
 
 // ---------------------------------------------------------------------------
-// R697: a session's model and mode, moved from the chat
+// A session's model and mode, moved from the chat
 // ---------------------------------------------------------------------------
 
 /// Whether a warning code is the daemon's answer to a model switch whose MOMENT the round in
@@ -6962,13 +6956,9 @@ fn session_models_route(stream: &mut TcpStream, server: &Server, model: &str) {
 }
 
 /// When the switch the chat asked for takes: `now` when the row already names the model asked for,
-/// and otherwise the moment the daemon parked it for. This is what a `turn_end` asked of a running
-/// turn is for: the answer must not read as though the next request were already on the new door.
-///
-/// `models.pending` is the daemon's own account of a switch waiting for its moment, but it is the
-/// TURN that publishes it, so a line the running round has not taken up yet leaves no row. When
-/// nothing moved and the daemon said yes, the moment is the one the line named - which is what the
-/// daemon is waiting for, because it is the word it was given.
+/// else the moment the daemon parked it for, so a `turn_end` answer does not read as already
+/// switched. `models.pending` is published by the TURN, so a line the round has not taken up leaves
+/// no row; then the moment is the one the line named.
 fn applies_of(
     before: Option<&str>,
     current: &str,
@@ -6988,7 +6978,7 @@ fn applies_of(
     "now".to_string()
 }
 
-/// R705's refusal, which the daemon says as one sentence holding both counts
+/// The too-small-window refusal, which the daemon says as one sentence holding both counts
 /// (`harness/models.rs::too_small_for_it`), read back as the two numbers a chip compares. The
 /// sentence travels as the message; these are the same numbers in a form a client can act on.
 fn window_too_small(said: &str) -> Option<(u64, u64)> {
@@ -7011,7 +7001,8 @@ fn number_after(said: &str, mark: &str) -> Option<u64> {
 /// `POST /v1/sessions/{model}/model` with `{"llm": "provider/model", "when": "turn_end"}`: the
 /// daemon's own `/models` line, sent over a head and answered with what the rows say once the
 /// daemon has answered. The daemon's no to the line is this box's no to the door - 400
-/// `unknown_model`, in the daemon's words - except R705's, which is a count and not a name.
+/// `unknown_model`, in the daemon's words - except a too-small window, which is a count and not a
+/// name.
 fn session_model_route(stream: &mut TcpStream, server: &Server, model: &str, body: &[u8]) {
     let v = match json_body(body) {
         Ok(v) => v,
@@ -7120,7 +7111,7 @@ enum ModeMove {
 /// is how a head types `/mode`), answered as the daemon's `mode` row spells the point - so
 /// `default` answers `always-ask` and `writes-allowed` answers `writes allowed`.
 ///
-/// `allow-all` is the one point this server may not grant on a program's word. It asks (R486/R535).
+/// `allow-all` is the one point this server may not grant on a program's word. It asks.
 fn session_mode_route(
     stream: &mut TcpStream,
     server: &Server,
@@ -7169,13 +7160,10 @@ fn session_mode_route(
 }
 
 /// `POST /v1/sessions/{model}/visibility` with `{"visible": true}`: whether a person is looking at
-/// this conversation right now, which is what decides which of the box's server queues its next
-/// model request claims.
+/// this conversation now, which decides which server queue its next model request claims.
 ///
-/// The daemon holds the rule and the grace clock; this carries the fact and nothing else, on the
-/// head identity the page's own pings use, so the `true` a completion ping carries lands on the head
-/// the next completion attaches as. A POST and not a verb: a focus change is not a line somebody
-/// typed, and it answers nothing but itself.
+/// The daemon holds the rule and the grace clock; this carries the fact on the head identity the
+/// page's pings use. A POST and not a verb: a focus change is not a typed line.
 fn session_visibility_route(
     stream: &mut TcpStream,
     server: &Server,
@@ -7293,7 +7281,7 @@ fn ask_allow_all(live: &mut Live, server: &Server, row: &Exposed, name: &str) ->
     }
 }
 
-/// R697: one head on the session until the daemon settles `req_id`, and the dock's copy of the
+/// One head on the session until the daemon settles `req_id`, and the dock's copy of the
 /// confirmation comes down with it. Only a person's head may answer, and they may do it long after
 /// the request that asked is gone; a session this head cannot attach to has no ask to settle.
 fn settle_when_asked(
@@ -7342,7 +7330,7 @@ fn consent_json(ask: &ConsentAsk) -> Value {
 }
 
 /// A dock answer to a mode confirmation, forwarded as the daemon's `ModeConsent`. The daemon
-/// refuses it - a program's head is not a person and cannot give the consent (R486/R535) - and the
+/// refuses it - a program's head is not a person and cannot give the consent - and the
 /// refusal is the answer this route gives: the card stays up for the terminal that was shown it,
 /// so the record is NOT taken down here.
 fn consent_answer(
@@ -7440,7 +7428,7 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool,
             "a follow completion needs `stream: true`",
         );
     }
-    // P5: `delivery` belongs to a prompt. A follow completion sends none, so a body that asks
+    // `delivery` belongs to a prompt. A follow completion sends none, so a body that asks
     // for a lane while following is refused by name rather than quietly dropping the ask.
     if follow && v.get("delivery").is_some() {
         return openai_error_code(
@@ -7466,7 +7454,7 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool,
         };
         Some(text)
     };
-    // R731: how long the session took to come back, when this request had to wake it. The stream
+    // How long the session took to come back, when this request had to wake it. The stream
     // says so, because the wait is the resume's own and a minute of silence needs a reason.
     let mut woken: Option<Duration> = None;
     let row = match resolve_exposed(server, &model) {
@@ -7577,15 +7565,13 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool,
         return stop_route(stream, &row, &mut live, streaming);
     }
 
-    // R683: a chat message is ALWAYS a prompt. Cards are answered only through
-    // `POST /v1/cards/answer`, never by guessing that a message answered one.
-    // P5: on the lane the chat named. `steer` with a turn running joins it at its next step
-    // boundary; `queue` - the default - waits behind it. With no turn running the daemon opens
-    // one either way, and the stream says nothing about the lane: there was nothing to join.
-    // R718: a daemon from before R714 does not know the `chat` kind. It takes this head as a PEER,
-    // and a peer connection is handed the head's identity as the author of what it types - the
-    // person's words land under `librechat:<account>` and reach the model signed with it, which
-    // reads its operator as another agent and answers nothing. Say that, and send nothing.
+    // A chat message is ALWAYS a prompt; cards are answered only through `POST /v1/cards/answer`.
+    // `steer` joins a running turn at its next step boundary, `queue` (the default) waits behind
+    // it.
+    //
+    // A daemon older than `CHAT_HEAD_SINCE` takes this head as a PEER and would sign the person's
+    // words as `librechat:<account>`, which the model reads as another agent. Say so and send
+    // nothing.
     if live.proto < letibot_sessionlog::CHAT_HEAD_SINCE {
         return openai_error_code(
             stream,
@@ -7636,7 +7622,7 @@ fn chat_route(stream: &mut TcpStream, server: &Server, label: &str, owner: bool,
 }
 
 /// Follow the attached turn as a completion and write its answer, then detach. `wait` is the
-/// prompt's own row to skip past; `None` follows the turn already running from now on (R695).
+/// prompt's own row to skip past; `None` follows the turn already running from now on.
 /// `opening` is what the stream says before it follows the turn - the wake, the delivery - each in
 /// a paragraph of its own.
 fn run_completion(
@@ -7672,7 +7658,7 @@ fn run_completion(
             FollowEnd::Ended | FollowEnd::ClientGone => Ok(emitter.conclude("stop")),
             FollowEnd::Failed(why) => Err((emitter, why)),
             FollowEnd::Timeout => {
-                // R734: the deadline ends the completion with the notice in its text and the route
+                // The deadline ends the completion with the notice in its text and the route
                 // to pick the running turn up again - never a 502 a client retries as a failure.
                 let notice = turn_continues_notice();
                 let _ = emit_notice(
@@ -7691,7 +7677,7 @@ fn run_completion(
                 taken,
                 activity,
             } => {
-                // R719: the deadline ends the completion with the notice in its text, not a 502
+                // The deadline ends the completion with the notice in its text, not a 502
                 // an empty chat bubble hides and a client retries.
                 let notice = no_reply_notice(patience, taken, &activity);
                 let _ = emit_notice(
@@ -7742,7 +7728,7 @@ fn cards_route(stream: &mut TcpStream, server: &Server, path_and_query: &str) {
         &live.secrets,
     );
     live.detach();
-    // R697: a mode confirmation is not an open decision - the daemon poses it as its own frame, in
+    // A mode confirmation is not an open decision - the daemon poses it as its own frame, in
     // front of a terminal's head only - so the dock's copy comes from this server's record of the
     // ask it made, not from the session.
     if let Some(ask) = server.consent_on(&row.session_id) {
@@ -8086,7 +8072,7 @@ fn spilled_bytes(row: &Exposed, hash: &str) -> Option<Vec<u8>> {
 }
 
 // ---------------------------------------------------------------------------
-// P18/P19: a chat's window on a session's children and on its todo board.
+// A chat's window on a session's children and on its todo board.
 // ---------------------------------------------------------------------------
 
 /// What a path under `/v1/sessions/` asks for beyond the routes above it. A model id, a child id
@@ -8805,9 +8791,9 @@ fn author_word(by: &TodoBy) -> String {
         .unwrap_or_else(|| "someone else".to_string())
 }
 
-/// The cards a LibreChat dock may show and answer (R693): this session's own and the board
+/// The cards a LibreChat dock may show and answer: this session's own and the board
 /// questions relayed here, oldest first. A child's card and a peer's stay out. The value asks open
-/// now (R706) are on the same list, in the same order by when they were raised.
+/// now are on the same list, in the same order by when they were raised.
 fn dock_cards(
     names: &SeatNames,
     session: &str,
@@ -8820,7 +8806,7 @@ fn dock_cards(
     cards
 }
 
-/// One value ask as a dock row (R706): the card shape, `masked`, and no value - head-api holds no
+/// One value ask as a dock row: the card shape, `masked`, and no value - head-api holds no
 /// copy of one. `kind` is `sudo` or `secret`; `text`, the unmasked plain value, is a dock kind
 /// there is no ask for here, so `masked` is never said to be false.
 fn value_card_json(s: &OpenSecretAsk) -> Value {
@@ -8979,7 +8965,7 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
         Ok(None) => return card_expired(stream),
         Err(why) => return card_error(stream, 500, &why),
     };
-    // R697: a mode confirmation answers by `ModeConsent`, not by an `Answer` frame, and it is not
+    // A mode confirmation answers by `ModeConsent`, not by an `Answer` frame, and it is not
     // in the session's open decisions - the daemon never poses one in front of a `remote` head.
     if server
         .consent_on(&row.session_id)
@@ -9007,7 +8993,7 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
     let Some((d, owner)) = found else {
         let value_card = live.secrets.iter().any(|s| s.req_id == req_id);
         live.detach();
-        // R706: a value card is answered only at `/v1/cards/secret`. An option number is not a
+        // A value card is answered only at `/v1/cards/secret`. An option number is not a
         // password, and the two routes must not be confusable by a client that got it wrong.
         if value_card {
             return card_error(stream, 400, "use_secret_route");
@@ -9102,7 +9088,7 @@ fn card_expired(stream: &mut TcpStream) {
     );
 }
 
-/// `POST /v1/cards/secret` (R706): `{"model","req_id","value":"..."}` gives the value a program is
+/// `POST /v1/cards/secret`: `{"model","req_id","value":"..."}` gives the value a program is
 /// waiting for, `{"model","req_id","refuse":true}` refuses it, this command only. 200
 /// `{"accepted":true}` when a helper was waiting on the card, `{"accepted":false}` when nothing
 /// was; 404 `{"error":"stale"}` when the card is no longer open; 400 for a body that sends both,
@@ -9396,7 +9382,7 @@ enum FollowEnd {
     Card,
     Failed(String),
     Timeout,
-    /// R683/R719: no reply before the first-token deadline. `taken` is false when the prompt's own
+    /// No reply before the first-token deadline. `taken` is false when the prompt's own
     /// row was never seen - the turn it asked for did not start; `activity` is what the session
     /// last said it waits on.
     NoReply {
@@ -9424,7 +9410,7 @@ fn row_said(item: &TranscriptItem) -> Option<String> {
     )
 }
 
-/// R719: whether this row is the prompt this stream sent. The daemon records a person's words as
+/// Whether this row is the prompt this stream sent. The daemon records a person's words as
 /// typed and a peer's under the sender's handle ([`Speaker::signed`]), so the binding cannot ask
 /// for the operator's signature: a chat head an older daemon classifies as a peer records the
 /// operator's prompt as `Peer`, and its row carries the handle in front. A steer that coalesced
@@ -9555,12 +9541,9 @@ pub use letibot_wire::fence::TOOL_VERSION as TOOL_FENCE_VERSION;
 
 /// The JSON contract of one tool call, followed by the blockquote fallback in comment markers.
 ///
-/// The fence is a preview: the arguments and the front of the output, each bounded, and how big
-/// each one was whole. `GET /v1/sessions/{model}/tool/{id}` answers the whole of both.
-/// `edits` is the array `diffs::file_diffs` built from the row's excerpts, so a chat card draws
-/// the diff from the fence alone; empty for a call that changed no file, which leaves the key out
-/// rather than assert an empty list. The plain-text fallback line says the same thing a non-parser
-/// can read: the payload's own first line.
+/// The fence is a bounded preview; `GET /v1/sessions/{model}/tool/{id}` answers the whole. `edits`
+/// (from `diffs::file_diffs`) lets a chat card draw the diff from the fence alone, and is left out
+/// for a call that changed no file.
 pub fn tool_block(
     call_id: &str,
     name: &str,
@@ -9683,7 +9666,7 @@ fn follow_turn(
     wait: Option<(String, String)>,
 ) -> FollowEnd {
     let deadline = Instant::now() + server.turn_patience;
-    // R683/R719: the first-token deadline. A model endpoint that is down or stuck, or a prompt
+    // The first-token deadline. A model endpoint that is down or stuck, or a prompt
     // still queued behind a card, may not hold this stream open for the whole half hour: before
     // the first token (or the prompt's own row) the stream ends with a notice saying what held it.
     let first_token_at = Instant::now() + server.first_token;
@@ -9779,7 +9762,7 @@ fn follow_turn(
                         return FollowEnd::ClientGone;
                     }
                 }
-                // Only this session's OWN card streams (R693): a board question relayed here is the
+                // Only this session's OWN card streams: a board question relayed here is the
                 // dock's - listed, answered, pushed - never the text's. An own card is owed even
                 // before this prompt's row.
                 if let Some(card) = card_from_event(&event, session_id, &server.seat_names)
@@ -9804,7 +9787,7 @@ fn follow_turn(
                     _ => (None, None),
                 };
                 if !taken {
-                    // R719: the row is matched by the words this stream sent, whatever speaker the
+                    // The row is matched by the words this stream sent, whatever speaker the
                     // daemon recorded - a chat head an older daemon classifies as a peer signs it.
                     // A failed turn before our row is the turn we are queued behind, not ours.
                     if let (Some(want), Some(row)) = (&wait_text, row)
@@ -10604,7 +10587,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// R673: the token book follows the file on disk - a line `/login chat` adds is accepted without
+    /// The token book follows the file on disk - a line `/login chat` adds is accepted without
     /// a restart, a token `/logout chat` removes stops working at once, and a malformed edit keeps
     /// the last good list rather than answering 401 to everybody.
     #[test]
@@ -10739,7 +10722,7 @@ mod tests {
         letibot_wire::contract::check("CardFence", &contract).expect("the wire's card shape");
     }
 
-    /// R693: the dock lists this session's own cards and the board question relayed here, oldest
+    /// The dock lists this session's own cards and the board question relayed here, oldest
     /// first, each saying whose it is; a peer's card stays out. An own permission card lists its
     /// `allow_always` rung with `kind` and `rule` and carries no `allow_always_hidden`; a board card
     /// keeps the field.
@@ -10834,7 +10817,7 @@ mod tests {
         assert!(describe_card(&board).contains("only answerable from a TUI head"));
     }
 
-    /// R693: whose card it is, one reading. Only this session's own (`adj-<session>-`, `q-<session>-`,
+    /// Whose card it is, one reading. Only this session's own (`adj-<session>-`, `q-<session>-`,
     /// no `subagent`) streams into a chat; a board question joins it in the dock; a child's card and
     /// a peer's are nowhere in a chat.
     #[test]
@@ -11005,7 +10988,7 @@ mod tests {
         assert_eq!(none.printed("  "), "a seat on here");
     }
 
-    /// R693: a board question is a `PendingCard` for the dock and the push, carrying who asks, and
+    /// A board question is a `PendingCard` for the dock and the push, carrying who asks, and
     /// never streams; a child's card and a peer's are no card at all here, from an event or from
     /// the watch's snapshot.
     #[test]
@@ -11352,7 +11335,7 @@ mod tests {
         assert_eq!(v["args_bytes"], 0);
     }
 
-    /// P14: the fence is a PREVIEW of a bigger thing. A spilled result names the locator the tool
+    /// The fence is a PREVIEW of a bigger thing. A spilled result names the locator the tool
     /// route reads, and arguments over the bound travel as text - never as half an object.
     #[test]
     fn a_tool_fence_previews_a_spilled_output_and_cut_arguments() {
@@ -11654,7 +11637,7 @@ mod tests {
         assert_eq!(block.lines().count(), 3, "one fenced line: {block}");
     }
 
-    /// R718: a token paired through `/login chat` is stored under a label that already carries the
+    /// A token paired through `/login chat` is stored under a label that already carries the
     /// front's prefix ([`pair::label_for`]). Adding it again spells `librechat:librechat:<account>`,
     /// and a handle is what a peer's line is signed with, so the doubling is the person's words
     /// filed under somebody else's name.
@@ -11666,7 +11649,7 @@ mod tests {
         assert_eq!(head_identity("librechat"), "librechat:librechat");
     }
 
-    /// R719: the stream binds by the words it sent, not by the speaker the daemon recorded. A
+    /// The stream binds by the words it sent, not by the speaker the daemon recorded. A
     /// chat head an older daemon classifies as a peer is stored under the sender's handle; a
     /// coalesced operator steer is one row with both lines.
     #[test]
@@ -11702,8 +11685,7 @@ mod tests {
         ));
     }
 
-    /// R731: a resume that has not finished is a wait, not a failure. The daemon was coming up
-    /// behind the "The session did not wake." this build used to answer with.
+    /// A resume that has not finished is a wait, not a failure.
     #[test]
     fn a_resume_still_running_is_not_reported_as_a_failed_wake() {
         let socket = std::path::Path::new("/run/letibot/testbox/daemon.sock");
@@ -11718,8 +11700,8 @@ mod tests {
             why.contains("s-asleep") && why.contains("daemon.sock"),
             "{why}"
         );
-        // The bound is the resume's own. A conversation with hundreds of rows is a minute of
-        // replay, and the 30s this used to allow was a head's patience, not a session's startup.
+        // The bound is the resume's own: a conversation with hundreds of rows is a minute of
+        // replay.
         assert!(
             WAKE_PATIENCE >= Duration::from_secs(120),
             "a long conversation's resume outlives a {WAKE_PATIENCE:?} bound"

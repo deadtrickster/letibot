@@ -312,7 +312,7 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
         OPENING_MODE,
         "a session opens at the point it was started with"
     );
-    // R402: and ONLY that session. The project's standing point is what every later session in
+    // And ONLY that session. The project's standing point is what every later session in
     // this checkout opens on, and a seat steering one conversation must not move it. The project
     // already has a row here - the session's own START wrote it - so the claim is exact: the seat's
     // call leaves that row alone, mode and moment both. A move that recorded the project would
@@ -370,7 +370,7 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
         refused.contains(&format!("leticode --session {alone}")),
         "and names the session: {refused}"
     );
-    // R526: asking the SAME thing again is refused as fast as the first time. The daemon's
+    // Asking the SAME thing again is refused as fast as the first time. The daemon's
     // sentence is the same bytes both times, so a bridge that recognised a refusal by its words
     // read the second one as the refusal it was already holding and waited out the whole
     // patience - which is how `leticode_mode allow-all` held a Claude Code session's stdio loop
@@ -435,7 +435,7 @@ fn a_mode_that_needs_nobody_applies_and_allow_all_waits_for_a_person() {
             panic!("a person confirmed it: {why}\nthe session's warnings: {said:#?}")
         });
     // The head is joined HERE, after the ask settled: the daemon reads whose hand answered off the
-    // LIVE connection (R535), so a thread that dropped its head the instant it wrote the answer
+    // LIVE connection, so a thread that dropped its head the instant it wrote the answer
     // would be answering as a connection the session no longer holds.
     let (_person, (req_id, asked)) = answering.join().expect("the person's thread");
     assert!(!req_id.is_empty(), "the card carried a request id");

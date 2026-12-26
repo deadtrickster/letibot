@@ -1,4 +1,4 @@
-//! P27 slice 1: this head-api as the fleet's hub. Each box in `head-api-boxes.toml` runs its own
+//! This head-api as the fleet's hub. Each box in `head-api-boxes.toml` runs its own
 //! head-api on loopback, reached over an ssh forward the hub dials. The hub merges the list routes
 //! and proxies every request that names one remote session, byte for byte, SSE included.
 

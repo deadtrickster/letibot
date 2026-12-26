@@ -4,8 +4,7 @@
 //!
 //! What is compared is the build stamp the binary carries - the version and the commit `build.rs`
 //! baked in - and not the file's inode. An install of the SAME commit hands every Claude seat a
-//! new file with the same stamp, and there is nothing to restart for; the inode comparison charged
-//! every seat a `/mcp` for it (mac1's log, R530's item e).
+//! new file with the same stamp, and there is nothing to restart for.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
