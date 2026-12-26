@@ -210,8 +210,14 @@ fn a_raise_admits_the_waiting_in_the_order_they_asked() {
         });
     }
     assert_eq!(adm.snapshot(1).2, 2, "two spawns wait for the one place");
-    adm.set_cap(1, Some(3));
-    // Free the first place too, so nothing depends on the raise alone.
+    // A raise of one place, so one waiter at a time is admitted: two places opened at once admit
+    // both, and the order they report in is the scheduler's, not the queue's. A waiter names itself
+    // before it frees its place, so the next one in is always named after it.
+    adm.set_cap(1, Some(2));
+    wait_until("the raise admits a waiter", || {
+        admitted.lock().unwrap().len() >= 2
+    });
+    // Freed only now: with the first place free as well, two places would open at once again.
     held_tx.send(()).unwrap();
     for thread in threads {
         thread.join().unwrap();
