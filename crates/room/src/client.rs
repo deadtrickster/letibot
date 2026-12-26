@@ -314,14 +314,26 @@ impl Client {
 
     /// Hear pushed chat. Replaces any earlier hook, and hands it what arrived before this call:
     /// the first frames on a reconnected member's socket are the messages it missed.
+    ///
+    /// The hook is installed only once the early frames are all handed over, so the reader cannot
+    /// pass it a newer frame while older ones are still being replayed. A frame that arrives during
+    /// the replay joins the queue and goes in the next round. Called outside the lock, as the
+    /// reader calls it.
     pub fn on_chat(&self, hook: ChatHook) {
-        let early: Vec<(crate::chat::Message, bool)> = {
-            let mut slot = self.inner.chat.lock().expect("the chat lock");
-            slot.hook = Some(Arc::clone(&hook));
-            slot.early.drain(..).collect()
-        };
-        for (message, names_you) in early {
-            hook(&message, names_you);
+        loop {
+            let early: Vec<(crate::chat::Message, bool)> = {
+                let mut slot = self.inner.chat.lock().expect("the chat lock");
+                if slot.early.is_empty() {
+                    slot.hook = Some(Arc::clone(&hook));
+                    return;
+                }
+                // A replaced hook is not called meanwhile: what arrives now queues for this one.
+                slot.hook = None;
+                slot.early.drain(..).collect()
+            };
+            for (message, names_you) in early {
+                hook(&message, names_you);
+            }
         }
     }
 
