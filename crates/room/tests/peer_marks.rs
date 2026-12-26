@@ -467,18 +467,17 @@ fn a_mark_made_while_the_box_is_away_goes_after_its_line() {
     });
 }
 
-/// A dm the operator of box A sends to a seat on B crosses with `operator` for its author, which
-/// names no box. A mark made on either copy reaches the other: the copy on B is filed under the box
-/// that numbered the line, and the mark on A goes to the box its addressee lives on.
+/// A line the operator of box A says here does not cross a link. A link carries only what a SEAT
+/// of the box it comes from said, and the operator's name names no seat of any box: the dm is
+/// filed on A and the seat on B is told nothing of it.
 #[test]
-fn a_mark_on_an_operator_line_crosses_both_ways() {
+fn an_operator_line_stays_on_the_box_its_operator_said_it() {
     let lan = Lan::new();
     let a = open("op-a", "lab2x1", &lan, Wire::new("lan"));
     let b = open("op-b", "mac1", &lan, Wire::new("lan"));
     publish_seat(&b.peer, "mac1", "s-b1");
     let target = seat(&b.server, "s-b1", Seat::Session);
     let person = seat(&a.server, OPERATOR, Seat::Operator);
-    let person_b = seat(&b.server, OPERATOR, Seat::Operator);
     wait_until("the link", || {
         a.peer.alive("mac1") && b.peer.alive("lab2x1")
     });
@@ -488,74 +487,39 @@ fn a_mark_on_an_operator_line_crosses_both_ways() {
         "mac1/s-b1",
         "restart the box when the queue is empty",
     );
-    let there = target.line("restart the box").seq;
-
-    // A pin on B's copy reaches A, the box that numbered the line, under A's own seq.
-    let marks = target.marked(Request::Pin {
+    match person.call(Request::Read {
         room: "dm".into(),
-        seq: there,
-        on: true,
-    });
-    assert!(marks.pinned.is_some());
-    let (room, seq, marks) = person.mark();
-    assert_eq!(
-        (room.as_str(), seq),
-        ("dm", here),
-        "the line's own seq on A"
-    );
-    assert_eq!(
-        marks.pinned.expect("pinned on A").text,
-        "restart the box when the queue is empty"
-    );
-
-    // A reaction on A's copy reaches B under B's own seq.
-    person.marked(Request::React {
-        room: "dm".into(),
-        seq: here,
-        word: "+1".into(),
-        on: true,
-    });
-    let (_, seq, marks) = target.mark();
-    assert_eq!(seq, there, "the copy's own seq on B");
-    assert_eq!(marks.reactions["+1"].len(), 1);
-    assert!(marks.pinned.is_some(), "the pin made on B is kept");
-
-    // The operator's own seat on B marks B's copy, and A hears it too.
-    person_b.marked(Request::React {
-        room: "dm".into(),
-        seq: there,
-        word: "ok".into(),
-        on: true,
-    });
-    let (_, seq, marks) = person.mark();
-    assert_eq!(seq, here);
-    assert_eq!(marks.reactions["ok"].len(), 1);
-    let (_, seq, marks) = target.mark();
-    assert_eq!(seq, there);
-    assert_eq!(marks.reactions["ok"].len(), 1);
-
-    // Taking the pin off on A reaches B.
-    person.marked(Request::Pin {
-        room: "dm".into(),
-        seq: here,
-        on: false,
-    });
-    let (_, seq, marks) = target.mark();
-    assert_eq!(seq, there);
-    assert!(marks.pinned.is_none(), "the pin is off on B");
-
-    // Both boxes read the same marks for the line from their operator's seat.
-    for (who, seq) in [(&person, here), (&person_b, there)] {
-        match who.call(Request::Marks { room: "dm".into() }) {
-            Response::Marks { rows, .. } => {
-                let row = rows.iter().find(|r| r.seq == seq).expect("marked here");
-                assert!(row.marks.pinned.is_none());
-                assert_eq!(row.marks.reactions["+1"].len(), 1);
-                assert_eq!(row.marks.reactions["ok"].len(), 1);
-            }
-            other => panic!("{other:?}"),
-        }
+        since: 0,
+        last: Some(10),
+        thread: None,
+        before: None,
+    }) {
+        Response::History(h) => assert!(
+            h.rows
+                .iter()
+                .any(|m| m.seq == here && m.text.contains("restart the box")),
+            "the dm is filed on the box whose operator said it: {}",
+            h.rows.len()
+        ),
+        other => panic!("the dm was not filed: {other:?}"),
     }
+    assert!(
+        target
+            .heard
+            .recv_timeout(Duration::from_millis(700))
+            .is_err(),
+        "the far seat was told of the operator's dm"
+    );
+    // And the far box filed nothing: no copy of the line is there to answer a card or carry a mark.
+    let head = b.server.chat_head();
+    assert!(
+        target
+            .marks
+            .recv_timeout(Duration::from_millis(300))
+            .is_err(),
+        "a mark was pushed for a line the far box does not hold"
+    );
+    assert_eq!(b.server.chat_head(), head, "the far box filed the line");
 }
 
 /// A linked box marks only a line that crossed to it, and the mark is credited to a seat of that

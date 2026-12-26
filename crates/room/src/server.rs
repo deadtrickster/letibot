@@ -1008,10 +1008,152 @@ impl Server {
         path.is_some_and(|path| chat::logged_request(&path, room, seat, request).is_some())
     }
 
+    /// Why a line that came over the link from `from` is not filed here, or `None` when it may be.
+    /// `announcement` is a [`PeerFrame::Broadcast`]: addressed to the room, so it says something.
+    ///
+    /// The handshake proves a box knows the cookie, and nothing after it is signed: every field
+    /// of a line is the link's own word. So a line is taken as what a SEAT OF THAT BOX said, and
+    /// only there: the author is a seat id whose host half is the link's own name - never the
+    /// operator, whose every line is a full turn for the whole box, never a seat of this box, and
+    /// never a handle - and the kind is a seat's. A dm is to a seat here; the host room takes what
+    /// it takes from a seat of this box, an announcement or a line naming one; a project room is
+    /// one this box holds and that box has a seat in, or one the author was invited into by a
+    /// line here that named it. The link is meant to run inside an ssh tunnel; this is what a
+    /// tunnel's far end may still say.
+    fn remote_line_refusal(
+        &self,
+        from: &str,
+        message: &chat::Message,
+        announcement: bool,
+    ) -> Option<String> {
+        let here = self.seat_host();
+        if from.is_empty() || from == here {
+            return Some(format!(
+                "{from} sent a line over a link named like this box - it was not filed"
+            ));
+        }
+        match crate::SeatId::parse(&message.author) {
+            Some(id) if link_may_claim(id.host(), from, &here, false) => {}
+            Some(id) => {
+                return Some(format!(
+                    "{from} sent a line as `{}`, which is a seat of {} and not of that box - it \
+                     was not filed",
+                    message.author,
+                    id.host()
+                ));
+            }
+            None => {
+                return Some(format!(
+                    "{from} sent a line as `{}`, which is not a seat of that box - only a seat of \
+                     the box a link came from speaks over it, and it was not filed",
+                    message.author
+                ));
+            }
+        }
+        if !matches!(message.kind, Seat::Session | Seat::External) {
+            return Some(format!(
+                "{from} sent a line as `{}` with the kind `{}`, which only a connection to this \
+                 box may hold - it was not filed",
+                message.author,
+                message.kind.word()
+            ));
+        }
+        if announcement && message.say_kind() != crate::SayKind::Announce {
+            return Some(format!(
+                "{from} sent a line for the room as `{}` that is no announcement - it was not \
+                 filed",
+                message.author
+            ));
+        }
+        let room = message.room.as_str();
+        // An ask frame is addressed to a seat here and held here in the host room: the room it
+        // names is the asker's own, and is not where this box files it.
+        if message
+            .refs
+            .iter()
+            .any(|r| r.kind == PEER_ASK || r.kind == PEER_ASKED)
+        {
+            return message.to.is_none().then(|| {
+                format!(
+                    "{from} sent an ask as `{}` addressed to nobody - it was not filed",
+                    message.author
+                )
+            });
+        }
+        if room == chat::DM_ROOM {
+            return (message.to.is_none()).then(|| {
+                format!(
+                    "{from} sent a dm as `{}` addressed to nobody - it was not filed",
+                    message.author
+                )
+            });
+        }
+        if room == chat::HOST_ROOM {
+            let names_here = chat::mentions(&message.text)
+                .iter()
+                .any(|m| seat_of_box(m, &here));
+            return (message.to.is_none()
+                && message.say_kind() != crate::SayKind::Announce
+                && !names_here)
+                .then(|| {
+                    format!(
+                        "{from} sent a line as `{}` into the host room that is no announcement and \
+                     names no seat of this box - it was not filed",
+                        message.author
+                    )
+                });
+        }
+        let Some(key) = chat::project_of_room(room) else {
+            return Some(format!(
+                "{from} sent a line as `{}` into `{room}`, which is no room of this box's - it \
+                 was not filed",
+                message.author
+            ));
+        };
+        let held = self
+            .inner
+            .rooms
+            .lock()
+            .expect("the rooms lock")
+            .contains_key(key);
+        if !held || !(self.is_guest(room, &message.author) || self.link_shares(from, key)) {
+            return Some(format!(
+                "{from} sent a line as `{}` into `{room}`, a project that box is not in - it \
+                 was not filed",
+                message.author
+            ));
+        }
+        None
+    }
+
+    /// Does `from` hold a seat in this box's project `key`? By the repository identity each names
+    /// the project by: a seat that box announced against this box's own published projects. Not
+    /// the introduction's `introduce` flag - that says who is told, not who may speak.
+    fn link_shares(&self, from: &str, key: &str) -> bool {
+        let Some(peer) = self.peer() else {
+            return false;
+        };
+        let projects = peer.projects();
+        let Some(identity) = projects
+            .iter()
+            .find(|p| p.key == key)
+            .map(|p| p.identity.as_str().to_string())
+        else {
+            return false;
+        };
+        peer.announced_by(from)
+            .iter()
+            .any(|s| s.identity() == identity)
+    }
+
     /// A line that came over a link, said here: the far side numbered it and said it in its own
     /// room, so this box files it under the sender and its seq - a redelivery is the same message,
     /// never a second one - and addresses it to the seat here that holds the id.
     fn accept_remote(&self, from: &str, message: chat::Message) {
+        if let Some(why) = self.remote_line_refusal(from, &message, false) {
+            eprintln!("room: {why}");
+            return;
+        }
         let host = self.seat_host();
         let to_id = match message.to.as_deref() {
             Some(to) => match crate::SeatId::parse(to) {
@@ -1140,6 +1282,10 @@ impl Server {
     /// its seq - a redelivery is the same message, never a second one - and pushes it to whoever may
     /// see that room. It is not held under an absent seat: there is no seat to hold it for.
     fn accept_broadcast(&self, from: &str, message: chat::Message) {
+        if let Some(why) = self.remote_line_refusal(from, &message, true) {
+            eprintln!("room: {why}");
+            return;
+        }
         let request = crossed_request(from, &message.author, message.seq);
         let (text, _) = self.localize_named_mentions(&message.text, &message.room);
         let (attachments, text) = self.remote_attachments(&text, &message.attachments);
@@ -6385,9 +6531,10 @@ impl Server {
         if line.to.is_none() && line.say_kind() == crate::SayKind::Announce {
             return true;
         }
-        let of_from = |s: &str| crate::SeatId::parse(s).is_some_and(|id| id.host() == from);
-        line.to.as_deref().is_some_and(of_from)
-            || chat::mentions(&line.text).iter().any(|m| of_from(m))
+        line.to.as_deref().is_some_and(|s| seat_of_box(s, from))
+            || chat::mentions(&line.text)
+                .iter()
+                .any(|m| seat_of_box(m, from))
     }
 
     /// Send one mark change over the links `line` crossed, keeping it for a box that is away.
@@ -9117,12 +9264,23 @@ fn crossed_request(from: &str, author: &str, seq: u64) -> String {
     }
 }
 
+/// Is `name` a seat id of box `host`?
+fn seat_of_box(name: &str, host: &str) -> bool {
+    crate::SeatId::parse(name).is_some_and(|id| id.host() == host)
+}
+
+/// May box `from` speak, here on box `me`, as a name of box `host`? The one check a line's author
+/// and a mark's name both pass: only its own seats, and what it relays may name a third box,
+/// never this one.
+fn link_may_claim(host: &str, from: &str, me: &str, relayed: bool) -> bool {
+    host != me && (host == from || (relayed && !host.is_empty()))
+}
+
 /// The name a mark from box `from` is credited to here: a handle of that box. A mark `from`
 /// passes on (`relayed`) may name a third box, never this one.
 fn far_mark_by(by: &str, from: &str, me: &str, relayed: bool) -> String {
     match by.rsplit_once('@') {
-        Some((_, host)) if host == from => by.to_string(),
-        Some((_, host)) if relayed && !host.is_empty() && host != me => by.to_string(),
+        Some((_, host)) if link_may_claim(host, from, me, relayed) => by.to_string(),
         Some((name, _)) => format!("{name}@{from}"),
         None => format!("{by}@{from}"),
     }

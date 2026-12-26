@@ -922,6 +922,25 @@ impl Peer {
             .cloned()
     }
 
+    /// Every project this box published, whatever its `introduce` says: what a room is matched
+    /// against when the question is which rooms a link may write into rather than who is told.
+    pub fn projects(&self) -> Vec<ProjectProfile> {
+        self.inner
+            .projects
+            .lock()
+            .expect("the projects lock")
+            .clone()
+    }
+
+    /// What `host` last said its seats were, linked or away: the list its own link carried.
+    pub fn announced_by(&self, host: &str) -> Vec<SeatProfile> {
+        self.inner
+            .mesh
+            .lock()
+            .expect("the mesh lock")
+            .known_seats(host)
+    }
+
     /// Every seat a live peer holds: the mesh's half of a roster.
     pub fn peer_seats(&self) -> Vec<SeatProfile> {
         self.inner.mesh.lock().expect("the mesh lock").seats()
