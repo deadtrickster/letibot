@@ -1491,6 +1491,7 @@ mod bindings;
 mod board_question;
 mod bottom;
 mod card_field;
+mod card_wait;
 mod cardkeys;
 mod cards;
 mod chat_plugin;

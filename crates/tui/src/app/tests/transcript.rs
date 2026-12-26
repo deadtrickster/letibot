@@ -1029,7 +1029,7 @@ fn the_conversation_rung_hides_no_warning_no_card_and_no_liveness() {
     // Liveness: with the tool rows hidden the composer's border is the only thing saying a turn runs,
     // so it must still say so.
     assert!(
-        all.contains("Responding") || all.contains("Running "),
+        all.contains("waiting on you"),
         "the turn's own status line must survive the rung: {all}"
     );
 }

@@ -134,10 +134,9 @@ impl App {
                     deadline,
                     on_timeout,
                     subagent,
-                    // Not `ts`. A head renders how long a decision has been waiting
-                    // from the view's own stamp, and this arm is the live one - the
-                    // snapshot path at `apply` carries the real `asked_ts`.
-                    asked_ts: 0,
+                    // The envelope's clock, which is the stamp the view gives a snapshot's card:
+                    // the status row counts the wait on the operator from it.
+                    asked_ts: ts,
                     edits,
                 };
                 // Another seat's board question waits on the seat-questions line and never takes

@@ -56,6 +56,16 @@ impl App {
             // so this takes no line from the conversation.
             _ => return self.activity_line(w),
         };
+        // A card this session's turn asked is the turn's wait: nothing generates until it is answered.
+        if let Some(asked) = self.blocking_card_since() {
+            let mut said = "waiting on you · the card above".to_string();
+            if asked != 0 && self.now_ms >= asked {
+                said.push_str(&format!(" · {}", span(self.now_ms - asked)));
+            }
+            let line = Line::new(vec![Span::role(said, Role::Pending)]);
+            let line = rano::render::text::truncate_owned(line, w);
+            return self.usage_first(line, w);
+        }
         // A prefill is the one phase whose row is not rano's: the rate a reader needs is the last few
         // seconds', and the wait before the first frame is a number of its own. The spinner, the tone
         // and the cut around the segment are the row's as they were.
@@ -663,6 +673,16 @@ impl App {
             }
             _ => None,
         }
+    }
+
+    /// When the oldest open card of this session's own was asked: `Some(0)` for one with no clock.
+    /// A subagent's card is the child's wait, not this turn's.
+    pub(crate) fn blocking_card_since(&self) -> Option<u64> {
+        self.open
+            .iter()
+            .filter(|d| d.subagent.is_none())
+            .map(|d| d.asked_ts)
+            .min()
     }
 
     /// What the daemon is holding back from the model, in a few words (`held: 2 jobs · 1 room
