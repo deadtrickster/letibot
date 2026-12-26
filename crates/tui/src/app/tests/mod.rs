@@ -1520,6 +1520,7 @@ mod host_build;
 mod host_warm;
 mod jobcard;
 mod jobs;
+mod kept_endings;
 mod limit_notice;
 mod link_chat;
 mod linkclick;

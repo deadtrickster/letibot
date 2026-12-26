@@ -1,0 +1,9 @@
+  ▌ first prompt
+
+  ── FAILED — It said http 503 upstream overloaded (nothing was recorded)
+
+  ▌ second prompt
+
+  ── interrupted: operator pressed esc twice (no partial answer)
+
+  ▌ third prompt

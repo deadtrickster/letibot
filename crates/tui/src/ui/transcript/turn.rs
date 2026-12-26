@@ -89,7 +89,7 @@ fn park_line(model: &str, until_ms: u64, retry_at_ms: Option<u64>) -> String {
 }
 
 /// The park reasons a daemon without `TurnInterrupted::park` sends, spelled by its `limit.rs`.
-fn is_park_reason(reason: &str) -> bool {
+pub(crate) fn is_park_reason(reason: &str) -> bool {
     reason.starts_with("paused until ")
         || reason.starts_with("limited until ")
         || reason.starts_with("this session is paused until ")

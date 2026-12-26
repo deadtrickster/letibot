@@ -515,6 +515,12 @@ pub(crate) enum Note {
         /// How many of them the head is holding above the seam.
         kept: usize,
     },
+    /// How a turn ended when the ending is news (failed, interrupted, cut short), kept as a row
+    /// once the next turn replaces the pane that drew it.
+    Ended {
+        turn_id: String,
+        state: letibot_sessionlog::view::TurnState,
+    },
 }
 
 /// One series of retries, as the row that draws it. The values are the daemon's: the words of the
@@ -589,9 +595,11 @@ pub(crate) fn note_kind(n: &Note) -> Option<&str> {
         // A series is a kind of its own, so `ctrl-n` retires a settled one and [`LIVE`] keeps it
         // out of a burst: its attempts are counted in its line, not in a count of rows.
         Note::Retrying(_) => Some(MODEL_RETRY),
-        Note::Decided(_) | Note::Answered { .. } | Note::Pane { .. } | Note::Compacted { .. } => {
-            None
-        }
+        Note::Decided(_)
+        | Note::Answered { .. }
+        | Note::Pane { .. }
+        | Note::Compacted { .. }
+        | Note::Ended { .. } => None,
     }
 }
 
@@ -647,6 +655,7 @@ pub(crate) fn note_key(n: &Note) -> String {
         // One fork is one seam, named by the transcript it left: two folds of one conversation are
         // two markers and as many as the history has boundaries.
         Note::Compacted { parent, .. } => format!("f|{parent}"),
+        Note::Ended { turn_id, .. } => format!("e|{turn_id}"),
     }
 }
 
