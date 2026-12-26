@@ -545,6 +545,21 @@ impl Daemon {
                             ),
                         }
                     }
+                    // A bounded scope near its end: restart at this idle point, jobs kept, and
+                    // the bridge reopens what it holds in a fresh scope.
+                    if let Some(age) = sessions.age_restart_due() {
+                        eprintln!(
+                            "  scope is {} min old and nothing runs - restarting so the next start \
+                             gets a fresh scope; jobs are kept and every session is in the store",
+                            age.as_secs() / 60
+                        );
+                        crate::start_record::say(format!(
+                            "exit: restart, scope {} min old",
+                            age.as_secs() / 60
+                        ));
+                        self.registry().close_for_restart();
+                        break;
+                    }
                     if sessions.idle_exit_due() {
                         eprintln!(
                             "  idle for {} min: no head, turn, job, subagent, monitor or queue work \

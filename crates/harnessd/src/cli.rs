@@ -658,6 +658,7 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
     // live operator's box running the review queue, so this is where the PROJECT's answer to
     // *where do my reviewers run* is read (`[queue] reviewers`) - every fixture builds its
     let mut cfg = Config::for_the_daemon(cwd);
+    cfg.scope_started_ms = crate::config::scope_started_ms();
     // A line that named no session has its id minted with the record: one id, the config's and
     // the record's, so the directory is the session's own from the first act.
     if !record.named() {

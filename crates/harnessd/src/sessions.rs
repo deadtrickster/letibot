@@ -112,6 +112,12 @@ pub(crate) const REVIEW_PASS_EVERY: Duration = Duration::from_secs(REVIEW_PASS_S
 /// How often a daemon that is still busy is looked at again for the idle exit - a head that
 /// detaches is noticed within this, so the hour it counts is an hour and at most five minutes.
 pub(crate) const IDLE_EXIT_RECHECK: Duration = Duration::from_secs(300);
+/// How often a due age restart that something holds off looks again.
+const AGE_RESTART_RECHECK: Duration = Duration::from_secs(5);
+/// How far past `restart_after` a held age restart says loudly that it may miss the bound.
+const AGE_RESTART_LOUD: Duration = Duration::from_secs(30 * 60);
+/// The bridge's scope bound past `restart_after`: the package hard TTL plus an hour.
+const AGE_RESTART_BOUND_LEFT: Duration = Duration::from_secs(3600);
 
 /// The same number in seconds, for the reader that has no `Duration` - the merge queue's own
 /// grace is counted in PASSES rather than seconds, so a grace shorter than one pass cannot declare
@@ -422,6 +428,10 @@ pub struct Sessions<'a> {
     idle_held: Option<String>,
     /// What last held a due re-exec off, said once each time it changes (`crate::reexec`).
     reexec_held: Option<String>,
+    /// What last held a due scope-age restart off, said once each time it changes.
+    age_held: Option<String>,
+    /// Whether the age restart has said it may miss the scope's bound.
+    age_warned: bool,
     /// The operator's run, per session: whether one is in flight on its own thread and the
     /// lines queued behind it. See [`crate::bangrun::State`] - this map only holds the handle
     bangs: HashMap<String, Arc<crate::bangrun::State>>,
@@ -858,6 +868,8 @@ impl<'a> Sessions<'a> {
             busy_seen: Instant::now(),
             idle_held: None,
             reexec_held: None,
+            age_held: None,
+            age_warned: false,
             bangs: HashMap::new(),
             gatekeeper_said: None,
             relay_answered: Default::default(),
@@ -1197,6 +1209,8 @@ impl<'a> Sessions<'a> {
             busy_seen: Instant::now(),
             idle_held: None,
             reexec_held: None,
+            age_held: None,
+            age_warned: false,
             bangs: HashMap::new(),
             gatekeeper_said: None,
             relay_answered: Default::default(),
@@ -3314,7 +3328,16 @@ impl<'a> Sessions<'a> {
         let reexec = self
             .reexecs()
             .then(|| Instant::now() + crate::reexec::check_every());
-        [self.next_idle_at(), exe, reexec]
+        let age = self
+            .base
+            .restart_after
+            .zip(self.base.scope_started_ms)
+            .map(|(after, born)| {
+                let due = born.saturating_add(after.as_millis() as u64);
+                let left = due.saturating_sub(letibot_sessionlog::registry::now_ms());
+                Instant::now() + Duration::from_millis(left).max(AGE_RESTART_RECHECK)
+            });
+        [self.next_idle_at(), exe, reexec, age]
             .into_iter()
             .flatten()
             .min()
@@ -3346,11 +3369,69 @@ impl<'a> Sessions<'a> {
             && !self.base.room
     }
 
+    /// How old this daemon's bounded scope is, once it is past [`Config::restart_after`] and
+    /// nothing holds a restart off. The scope's wall-clock bound kills the daemon wherever it is;
+    /// a restart at an idle point keeps the jobs, and the bridge reopens what it holds in a fresh
+    /// scope. Held by what holds a re-exec, except that a daemon with no session still goes.
+    pub fn age_restart_due(&mut self) -> Option<Duration> {
+        let after = self.base.restart_after?;
+        let born = self.base.scope_started_ms?;
+        let now_ms = letibot_sessionlog::registry::now_ms();
+        let age = Duration::from_millis(now_ms.saturating_sub(born));
+        if age < after {
+            return None;
+        }
+        let held = self.quiet_refusal().or_else(|| {
+            self.base
+                .store
+                .as_deref()
+                .and_then(crate::mergequeue::busy_here)
+        });
+        if held != self.age_held {
+            match &held {
+                Some(why) => eprintln!(
+                    "  scope is {} min old; restart into a fresh scope waits: {why}",
+                    age.as_secs() / 60
+                ),
+                None => eprintln!("  scope is {} min old and nothing runs", age.as_secs() / 60),
+            }
+            self.age_held = held.clone();
+        }
+        if held.is_some() && age >= after + AGE_RESTART_LOUD && !self.age_warned {
+            self.age_warned = true;
+            let line = format!(
+                "WARNING: scope is {} min old and no idle point came ({}); its bound, about {} \
+                 min, kills this daemon wherever it is",
+                age.as_secs() / 60,
+                held.as_deref().unwrap_or_default(),
+                (after + AGE_RESTART_BOUND_LEFT).as_secs() / 60
+            );
+            eprintln!("  {line}");
+            crate::start_record::say(line);
+        }
+        held.is_none().then_some(age)
+    }
+
     /// What keeps this daemon from re-executing now, or `None`. Unlike the idle exit, an attached
     /// head does not hold it - a head reconnects - but a turn, an open card, a job, a subagent, a
     /// limit, a `!` run, a terminal pane, queue work or a session event in the last
     /// [`crate::reexec::quiet`] does. A monitor does not: a restart declares it again.
     pub fn reexec_refusal(&self) -> Option<String> {
+        if let Some(why) = self.quiet_refusal() {
+            return Some(why);
+        }
+        if self.reexec_sessions().is_empty() {
+            return Some("it holds no session to reopen".into());
+        }
+        self.base
+            .store
+            .as_deref()
+            .and_then(crate::mergequeue::busy_here)
+    }
+
+    /// The per-session half of [`Sessions::reexec_refusal`]: a turn, a card, a wait, a `!` run, a
+    /// pane or a recent event.
+    fn quiet_refusal(&self) -> Option<String> {
         use letibot_sessionlog::activity::Waiting;
         let closed = self.owners_with_no_compute();
         let queue = self.gatekeeper.as_str();
@@ -3392,13 +3473,7 @@ impl<'a> Sessions<'a> {
                 ));
             }
         }
-        if self.reexec_sessions().is_empty() {
-            return Some("it holds no session to reopen".into());
-        }
-        self.base
-            .store
-            .as_deref()
-            .and_then(crate::mergequeue::busy_here)
+        None
     }
 
     /// The root sessions a re-exec reopens: every top-level session this daemon holds whose
