@@ -394,6 +394,15 @@ impl Hosts {
         &self.local
     }
 
+    /// [`local_path`] for box `name`: its `path` in front of this process's `PATH`.
+    pub fn local_path(&self, name: &str) -> Option<std::ffi::OsString> {
+        local_path(
+            &self.get(name)?.path,
+            std::env::var_os("PATH"),
+            Paths::from_env().home(),
+        )
+    }
+
     pub fn get(&self, name: &str) -> Option<&Host> {
         self.hosts.get(name).or_else(|| {
             self.hosts
@@ -989,6 +998,33 @@ pub fn path_export(entries: &[String]) -> Option<String> {
 pub fn path_prefix(entries: &[String]) -> Option<String> {
     let entries = quoted_entries(entries)?;
     Some(format!("PATH={}:\"$PATH\"", entries.join(":")))
+}
+
+/// The `PATH` a program spawned on THIS box searches: `dirs` (the host's `path`), `~` expanded
+/// against `home`, in front of `inherited`. A daemon's own `PATH` (a systemd unit's) lacks the
+/// operator's `~/.local/bin`. `None` when `dirs` is empty, so the inherited one stands.
+pub fn local_path(
+    dirs: &[String],
+    inherited: Option<std::ffi::OsString>,
+    home: &Path,
+) -> Option<std::ffi::OsString> {
+    let mut parts: Vec<PathBuf> = dirs
+        .iter()
+        .map(|d| d.trim())
+        .filter(|d| !d.is_empty())
+        .map(|d| match d.strip_prefix("$HOME/") {
+            Some(rest) => home.join(rest),
+            None if d == "$HOME" => home.to_path_buf(),
+            None => expand(Path::new(d), home),
+        })
+        .collect();
+    if parts.is_empty() {
+        return None;
+    }
+    if let Some(rest) = inherited {
+        parts.extend(std::env::split_paths(&rest));
+    }
+    std::env::join_paths(parts).ok()
 }
 
 /// The list as shell words, or `None` when there is nothing to say.

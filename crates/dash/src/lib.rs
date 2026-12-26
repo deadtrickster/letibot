@@ -44,6 +44,9 @@ pub struct Env {
     pub store: PathBuf,
     /// The artifactd CLI; `None` writes the page and publishes nothing (tests).
     pub artifactd: Option<PathBuf>,
+    /// `PATH` for what a pass spawns: this box's `path` from `hosts.toml` in front of the daemon's.
+    /// `None` inherits.
+    pub path: Option<std::ffi::OsString>,
     /// The renderer's classic build, copied beside each page.
     pub components_js: PathBuf,
     /// Told once per transition: a source went silent, the page was orphaned.
@@ -67,6 +70,7 @@ impl Env {
             dir: var("LETIBOT_DASH_DIR").unwrap_or_else(|| data.join("dashboards")),
             store: var("LETIBOT_STORE").unwrap_or_else(|| data.clone()),
             artifactd: Some(var("LETIBOT_ARTIFACTD").unwrap_or_else(|| "artifactd".into())),
+            path: letibot_tools::remote::Hosts::load().local_path(&letibot_room::host_name()),
             components_js: var("LETIBOT_COMPONENTS_JS")
                 .unwrap_or_else(|| data.join("components").join("components.js")),
             attention: None,
@@ -141,6 +145,9 @@ pub struct State {
     pub frozen_at: u64,
     #[serde(default)]
     pub versions: u64,
+    /// The last publish failure, logged once until it changes.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub publish_error: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -409,7 +416,7 @@ fn publish(env: &Env, spec: &Value, doc: &Value) -> Result<(), String> {
     let Some(cli) = &env.artifactd else {
         return Ok(());
     };
-    let mut cmd = Command::new(cli);
+    let mut cmd = command(env, cli);
     cmd.arg("publish");
     for f in &files {
         cmd.arg(out.join(f));
@@ -433,9 +440,18 @@ fn publish(env: &Env, spec: &Value, doc: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// `prog` with the box's `PATH`: a bare name resolves where the operator's tools live.
+fn command(env: &Env, prog: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut cmd = Command::new(prog);
+    if let Some(p) = &env.path {
+        cmd.env("PATH", p);
+    }
+    cmd
+}
+
 fn collect(env: &Env, id: &str) {
     if let Some(cli) = &env.artifactd {
-        let _ = Command::new(cli)
+        let _ = command(env, cli)
             .args(["delete", id])
             .stdin(std::process::Stdio::null())
             .output();
@@ -451,7 +467,7 @@ fn raise(env: &Env, spec: &Value, words: &str) {
         && let Some(prog) = prog.as_str()
     {
         let args: Vec<&str> = rest.iter().filter_map(Value::as_str).collect();
-        let _ = Command::new(prog)
+        let _ = command(env, prog)
             .args(args)
             .arg(words)
             .stdin(std::process::Stdio::null())
@@ -557,8 +573,14 @@ pub fn pass(env: &Env, id: &str, now: u64) -> Result<Outcome, String> {
                     state.frozen_at = now;
                 }
                 log(env, id, &format!("published ({})", state.status));
+                state.publish_error.clear();
             }
-            Err(why) => log(env, id, &why),
+            Err(why) => {
+                if why != state.publish_error {
+                    log(env, id, &why);
+                    state.publish_error = why;
+                }
+            }
         }
     }
     let text = serde_json::to_string(&state).map_err(|e| e.to_string())?;
@@ -667,6 +689,7 @@ pub fn try_lock(dir: &Path) -> Result<Option<Lock>, String> {
 pub fn run(env: &Env, every: Duration, stop: &AtomicBool) {
     let mut lock = None;
     let mut said = false;
+    let mut failed: BTreeMap<String, String> = BTreeMap::new();
     while !stop.load(Ordering::Relaxed) {
         if lock.is_none() {
             match try_lock(&env.dir) {
@@ -696,8 +719,15 @@ pub fn run(env: &Env, every: Duration, stop: &AtomicBool) {
         }
         if lock.is_some() {
             for id in list(&env.dir) {
-                if let Err(why) = pass(env, &id, now_ms()) {
-                    log(env, &id, &format!("pass failed: {why}"));
+                match pass(env, &id, now_ms()) {
+                    Ok(_) => {
+                        failed.remove(&id);
+                    }
+                    Err(why) if failed.get(&id) != Some(&why) => {
+                        log(env, &id, &format!("pass failed: {why}"));
+                        failed.insert(id, why);
+                    }
+                    Err(_) => {}
                 }
             }
         }

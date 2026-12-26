@@ -19,6 +19,7 @@ fn scratch(tag: &str) -> Box_ {
         dir: root.join("dashboards"),
         store: root.join("store"),
         artifactd: None,
+        path: None,
         components_js: root.join("none.js"),
         attention: Some(Arc::new(move |_who: Option<&str>, words: &str| {
             sink.lock().unwrap().push(words.to_string());
