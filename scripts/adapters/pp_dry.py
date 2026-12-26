@@ -86,11 +86,12 @@ def main(argv=None):
             # The CUDA fence tripped: record the row length that did not fit and stop the ladder.
             print(json.dumps({"step": step, "tokens": tokens, "oom": str(e)[:200]}), flush=True)
             opt.zero_grad(set_to_none=True)
-            pp_stage.remote_step(link, 0.0, None)
+            pp_stage.remote_step(link, 0.0)
             break
+        pp_stage.clip_grad_norm_global([p for p in model.parameters() if p.requires_grad], link, 1.0)
         opt.step()
         opt.zero_grad(set_to_none=True)
-        pp_stage.remote_step(link, 2e-5, 1.0)
+        pp_stage.remote_step(link, 2e-5)
         if dev == "cuda":
             torch.cuda.synchronize()
         used = host_used_mib()

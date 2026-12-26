@@ -11,8 +11,9 @@ never weights.
     stage 0:  trl_letibot.py ... --pipeline-split 12 --pipeline-master 10.77.0.1:29500
 
 The link is a private process group (TCPStore + NCCL, or Gloo on CPU), not torch's default group, so
-accelerate on stage 0 still sees a world of one. Stage 1's optimizer steps when stage 0's does; its
-LoRA tensors are merged into every adapter stage 0 saves, under the layer numbers vLLM knows.
+accelerate on stage 0 still sees a world of one. Stage 1's optimizer steps when stage 0's does, after one
+gradient clip over both stages; its LoRA tensors are merged into every adapter stage 0 saves, under the
+layer numbers vLLM knows.
 """
 import argparse
 import json
@@ -279,9 +280,15 @@ class Stage1:
                 self._log("bwd", t0, mb=cmd["mb"], held=len(self.graphs))
             elif op == "drop":
                 self.graphs.pop(cmd["mb"], None)
+            elif op == "norms":
+                grads = [p.grad for p in self.lora if p.grad is not None]
+                norms = torch.stack([torch.linalg.vector_norm(g, 2.0) for g in grads]) if grads else torch.zeros(0)
+                self.link.send_obj(norms)
+            elif op == "clip":
+                grads = [p.grad for p in self.lora if p.grad is not None]
+                if grads:
+                    torch._foreach_mul_(grads, cmd["coef"].to(grads[0].device))
             elif op == "step":
-                if cmd.get("max_grad_norm"):
-                    torch.nn.utils.clip_grad_norm_(self.lora, cmd["max_grad_norm"])
                 for g in self.opt.param_groups:
                     g["lr"] = cmd["lr"]
                 self.opt.step()
@@ -467,8 +474,50 @@ def attach(model, link):
     return text.layers[-1]
 
 
-def remote_step(link, lr, max_grad_norm=None):
-    link.send_obj({"op": "step", "lr": lr, "max_grad_norm": max_grad_norm})
+def remote_step(link, lr):
+    link.send_obj({"op": "step", "lr": lr})
+
+
+def clip_grad_norm_global(params, link, max_norm):
+    """torch's clip_grad_norm_ over both stages' gradients: one norm, one coefficient for both."""
+    grads = [p.grad for p in params if p.grad is not None]
+    dev = grads[0].device if grads else torch.device("cpu")
+    local = torch.stack([torch.linalg.vector_norm(g, 2.0) for g in grads]) if grads else torch.zeros(0)
+    link.send_obj({"op": "norms"})
+    remote = link.recv_obj().to(dev)
+    total = torch.linalg.vector_norm(torch.cat([local.to(dev).float(), remote.float()]), 2.0)
+    coef = torch.clamp(max_norm / (total + 1e-6), max=1.0)
+    if grads:
+        torch._foreach_mul_(grads, coef.to(grads[0].device))
+    link.send_obj({"op": "clip", "coef": coef})
+    return total
+
+
+def pipeline_hooks(trainer, link):
+    """Stage 1 follows the trainer: one global gradient clip over both stages, a step on every optimizer
+    step, and its LoRA in every checkpoint adapter."""
+    from transformers import TrainerCallback
+
+    def clip(model):
+        trainer.accelerator.unscale_gradients()
+        params = [p for p in model.parameters() if p.requires_grad]
+        return clip_grad_norm_global(params, link, trainer.args.max_grad_norm)
+
+    trainer._clip_grad_norm = clip
+
+    class StageSync(TrainerCallback):
+        def on_optimizer_step(self, args, state, control, **kwargs):
+            remote_step(link, trainer.lr_scheduler.get_last_lr()[0])
+
+        def on_save(self, args, state, control, **kwargs):
+            ckpt = os.path.join(args.output_dir, f"checkpoint-{state.global_step}")
+            if os.path.exists(os.path.join(ckpt, "adapter_model.safetensors")):
+                merge_remote_lora(link, ckpt)
+
+        def on_train_end(self, args, state, control, **kwargs):
+            link.send_obj({"op": "stop"})
+
+    trainer.add_callback(StageSync())
 
 
 def merge_remote_lora(link, adapter_dir):

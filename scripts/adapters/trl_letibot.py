@@ -320,21 +320,11 @@ def load_model(path, four_bit, gpu=0, ngram_on_cpu=True, experts="grouped_mm"):
 
 
 def pipeline_hooks(trainer, link):
-    """Stage 1 steps when stage 0 steps, and every adapter stage 0 saves carries stage 1's LoRA."""
+    """pp_stage's trainer hooks (global clip, stage 1 steps, checkpoints and resume), and every adapter
+    stage 0 publishes to vLLM carries stage 1's LoRA."""
     import trl.trainer.async_grpo_trainer as agt
 
-    class StageSync(TrainerCallback):
-        def on_optimizer_step(self, args, state, control, **kwargs):
-            pp_stage.remote_step(link, trainer.lr_scheduler.get_last_lr()[0], args.max_grad_norm)
-
-        def on_save(self, args, state, control, **kwargs):
-            ckpt = os.path.join(args.output_dir, f"checkpoint-{state.global_step}")
-            if os.path.exists(os.path.join(ckpt, "adapter_model.safetensors")):
-                pp_stage.merge_remote_lora(link, ckpt)
-
-        def on_train_end(self, args, state, control, **kwargs):
-            link.send_obj({"op": "stop"})
-
+    pp_stage.pipeline_hooks(trainer, link)
     save = agt.save_lora_adapter
 
     def save_both(model, accelerator, name, adapter_dir):
@@ -344,7 +334,6 @@ def pipeline_hooks(trainer, link):
         return out
 
     agt.save_lora_adapter = save_both
-    trainer.add_callback(StageSync())
 
 
 def main(argv=None):
