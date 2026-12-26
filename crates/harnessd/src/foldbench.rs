@@ -833,6 +833,11 @@ pub fn run_arm(
     let full_ask = ask(h, door, max_output);
     let full_agreement = agreement(&recorded, &full_ask.action);
     let full_arg = arg_match(&recorded, &full_ask.action);
+    // The door's count of the full prompt is the measurement every live round leaves a session
+    // with: without it the window stays in door tokens while the ledger counts bytes.
+    if let Some(n) = full_ask.prompt_tokens.filter(|n| *n > 0) {
+        h.config_mut().ledger_scale = Some((h.sent_len(), n));
+    }
     let full = ArmResult {
         prompt_tokens: full_ask.prompt_tokens,
         wall_ms: full_ask.wall_ms,

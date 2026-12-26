@@ -331,6 +331,10 @@ fn what_the_harness_carries_counts_as_named_and_is_never_invented() {
     let carried = "## Facts the harness recorded\n- `/src/wal.rs` read\n- job j999 running";
     let v = judge(&items, &c, "", &rec, carried);
     assert!(v.forward_misses.is_empty(), "{:?}", v.forward_misses);
-    assert!(v.fidelity.introduced.is_empty(), "{:?}", v.fidelity.introduced);
+    assert!(
+        v.fidelity.introduced.is_empty(),
+        "{:?}",
+        v.fidelity.introduced
+    );
     assert!(v.passed(), "{v:?}");
 }
