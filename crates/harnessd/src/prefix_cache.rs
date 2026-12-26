@@ -923,11 +923,9 @@ mod tests {
     /// session does not wait for either. The bound is generous: the timeouts are 500ms and 2s.
     #[test]
     fn a_door_that_does_not_answer_is_unknown_and_costs_seconds_not_minutes() {
-        // Nothing is listening on this port: the bind gives one no stub took.
-        let at = {
-            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            l.local_addr().unwrap().to_string()
-        };
+        // Nothing listens on port 1. A port bound and let go is free for the next stub to take, in
+        // this binary or another, and a probe of it would then answer that stub's script.
+        let at = "127.0.0.1:1".to_string();
         let began = std::time::Instant::now();
         let mut ask = || Some(BODY.to_string());
         assert_eq!(local(&at).probe(&mut ask).warmth, Warmth::Unknown);
@@ -960,11 +958,9 @@ mod tests {
         let (nonsense, _) = serve(vec![(200, "<html>no</html>".into())]);
         let (no_best, _) = serve(vec![(200, r#"{"prompt_tokens":100}"#.into())]);
         let silent = hold();
-        // A door that is not there at all: the bind gives a port nothing is listening on.
-        let nobody = {
-            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            l.local_addr().unwrap().to_string()
-        };
+        // A door that is not there at all: nothing listens on port 1. A port bound and let go is
+        // the next stub's, and probing it took that stub's one reply.
+        let nobody = "127.0.0.1:1".to_string();
         let mut lines = Vec::new();
         for (what, at) in [
             ("http 404", no_endpoint.as_str()),
