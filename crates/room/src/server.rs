@@ -5650,12 +5650,18 @@ impl Server {
                 data,
             } => {
                 let bytes = crate::blob::decode_base64(data);
-                let out = self
-                    .inner
-                    .blobs
-                    .lock()
-                    .expect("the blob lock")
-                    .put_part(upload, blob_name, mime, *part, &bytes, *last, now);
+                let put = || {
+                    self.inner
+                        .blobs
+                        .lock()
+                        .expect("the blob lock")
+                        .put_part(upload, blob_name, mime, *part, &bytes, *last, now)
+                };
+                let mut out = put();
+                if let Err(crate::Refused::BlobStoreFull { .. }) = out {
+                    self.make_blob_room(bytes.len() as u64, now);
+                    out = put();
+                }
                 match out {
                     Ok(attachment) => {
                         if let Some(a) = &attachment {
@@ -6073,6 +6079,26 @@ impl Server {
             g.insert(key);
         }
         seen
+    }
+
+    /// The store is at its total: drop what no kept line names, oldest first, until `need` fits.
+    /// The names are read from the whole log, as for a collection.
+    fn make_blob_room(&self, need: u64, now: u64) {
+        let kept = self
+            .inner
+            .chat
+            .lock()
+            .expect("the chat lock")
+            .kept_attachments();
+        let dropped = self
+            .inner
+            .blobs
+            .lock()
+            .expect("the blob lock")
+            .make_room(&kept, need, now);
+        if dropped > 0 {
+            eprintln!("room: the blob store was full; dropped {dropped} unreferenced file(s)");
+        }
     }
 
     /// Drop the blobs no message names, once the state has been written whole: that rewrite is the

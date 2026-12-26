@@ -825,6 +825,11 @@ The store keeps `image/png`, `image/jpeg`, `image/gif`, `image/webp` and `text/p
 same bytes uploaded twice are the same blob. A `say` or `dm` naming a blob the store does not hold is
 refused (`unknown_blob`), so a message never carries an id a reader cannot fetch.
 
+The whole store, blobs and staged uploads together, is at most 2 GiB. A part past that first drops
+stale staged uploads and the oldest blobs no kept line names (never one younger than a minute), and
+is refused with `blob_store_full` when that frees too little. A blob that arrives from a linked box is
+refused the same way.
+
 ### Subscribing
 
 A connected client is subscribed to every room it may see, and to its DMs. The coordinator pushes
