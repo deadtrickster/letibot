@@ -3743,6 +3743,21 @@ impl Server {
             .collect()
     }
 
+    /// The other party of the dm thread `root` is the root of: the root's addressee when `name`
+    /// wrote it, its author otherwise. `None` when the root is not a dm's. Read off the root and
+    /// never off a request's `to`: which dm a reply belongs to is the root's fact.
+    fn dm_thread_party(root: &chat::Message, name: &str) -> Option<String> {
+        if root.room != chat::DM_ROOM {
+            return None;
+        }
+        if root.author == name {
+            root.to.clone()
+        } else {
+            Some(root.author.clone())
+        }
+        .filter(|t| t != name)
+    }
+
     /// May a principal in `seat` and `project` see chat room `room`?
     fn may_see(&self, name: &str, seat: Seat, project: &str, room: &str) -> bool {
         if room == chat::HOST_ROOM {
@@ -5286,6 +5301,30 @@ impl Server {
                     if root.room != chat::DM_ROOM {
                         text = Self::linked_to(&root, &text);
                         thread = None;
+                    } else {
+                        match Self::dm_thread_party(&root, name) {
+                            Some(party) if party == to => {}
+                            // The party is the root's, never the frame's `to`: a dm to somebody
+                            // else cannot hang from this thread, the rule `say` keeps.
+                            Some(party) => {
+                                return refuse(
+                                    Some(id),
+                                    crate::Refused::ThreadIsAnotherDm {
+                                        thread: root.seq,
+                                        with: party,
+                                    },
+                                );
+                            }
+                            None => {
+                                return refuse(
+                                    Some(id),
+                                    crate::Refused::UnknownAddressee {
+                                        name: root.room.clone(),
+                                        known: Vec::new(),
+                                    },
+                                );
+                            }
+                        }
                     }
                 } else if let Some(t) = thread {
                     return refuse(Some(id), crate::Refused::UnknownThread { thread: t });
@@ -6502,26 +6541,16 @@ impl Server {
                     missed,
                 );
             }
-            // A reply in a dm thread is still a dm: the other party is the root's addressee, or
-            // its author when somebody answers this session's own message.
-            let other = match root.room == chat::DM_ROOM {
-                false => None,
-                true => {
-                    let other = if root.author == name {
-                        root.to.clone()
-                    } else {
-                        Some(root.author.clone())
-                    };
-                    match other.filter(|t| t != name) {
-                        Some(t) => Some(t),
-                        None => {
-                            return refuse(crate::Refused::UnknownAddressee {
-                                name: root.room,
-                                known: Vec::new(),
-                            });
-                        }
-                    }
+            // A reply in a dm thread is still a dm: the other party is the root's, read off the
+            // root and never off the frame's `to`.
+            let other = match Self::dm_thread_party(&root, name) {
+                None if root.room == chat::DM_ROOM => {
+                    return refuse(crate::Refused::UnknownAddressee {
+                        name: root.room.clone(),
+                        known: Vec::new(),
+                    });
                 }
+                party => party,
             };
             // A dm thread is the two people in it. A message that names a third cannot answer
             // it: handing it to the thread's other party instead is how a dm to a bridge was

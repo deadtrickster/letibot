@@ -9,7 +9,7 @@ use std::time::Duration;
 use letibot_room::client::Client;
 use letibot_room::server::Server;
 use letibot_room::{
-    Event, Group, Member, Refused, Request, Response, Room, Seat, Speaker, room_name,
+    Event, Group, Member, OPERATOR, Refused, Request, Response, Room, Seat, Speaker, room_name,
 };
 
 mod support;
@@ -484,6 +484,162 @@ fn a_say_that_names_somebody_else_does_not_ride_another_pairs_dm_thread() {
         Some(Some(root)),
         "and it rides the thread"
     );
+}
+
+/// A `say` that names the `dm` room - what a chat's pane posts - with the caller's `to` and
+/// `thread` and no room of its own to fall back on.
+fn in_dm(id: &str, text: &str, to: Option<&str>, thread: Option<u64>) -> Request {
+    Request::Say {
+        id: id.into(),
+        room: "dm".into(),
+        text: text.into(),
+        to: to.map(str::to_string),
+        thread,
+        refs: Vec::new(),
+        attachments: Vec::new(),
+        kind: Default::default(),
+    }
+}
+
+fn read_thread(thread: u64) -> Request {
+    Request::Read {
+        room: "dm".into(),
+        since: 0,
+        last: None,
+        thread: Some(thread),
+        before: None,
+    }
+}
+
+/// A dm thread is answered by the two people in it and nobody else. The reply names the `dm`
+/// room with no `to`, and the party is read off the root, for the operator as for a seat. A third
+/// seat cannot post into the thread with a forged `to`, by `say` or by `dm`, nor read it: the root
+/// is looked up under the reader's own visibility. And a dm to one seat cannot hang from a thread
+/// whose other party is somebody else.
+#[test]
+fn a_dm_thread_is_answered_by_its_two_and_closed_to_everyone_else() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let a1 = seat(&server, "s-a1", A, Seat::Session);
+    let a2 = seat(&server, "s-a2", A, Seat::Session);
+    let a3 = seat(&server, "s-a3", A, Seat::Session);
+    let op = seat(&server, OPERATOR, "", Seat::Operator);
+
+    let root = said(op.dm("1", "s-a1", "one thing")).seq;
+    // The seat's reply names the dm room and no `to`: the party is the root's addressee, so it
+    // is the operator's, and the reply rides the thread.
+    let back = said(a1.call(in_dm("2", "and another", None, Some(root))));
+    assert_eq!(
+        (back.room.as_str(), back.to.as_deref(), back.thread),
+        ("dm", Some(OPERATOR), Some(root))
+    );
+    // The seat opens a second line, and the operator answers it: the party is the root's author
+    // this time. The log keeps the local half of the name; the response prints the handle.
+    let second = said(a1.dm("3", OPERATOR, "second thing")).seq;
+    let again = said(op.call(in_dm("5", "and a third", None, Some(second))));
+    assert_eq!(
+        (again.to.as_deref(), again.thread),
+        (Some("s-a1@lab2x1"), Some(second))
+    );
+    assert!(
+        logged(&dir).contains(&(
+            again.seq,
+            OPERATOR.into(),
+            Some("s-a1".into()),
+            Some(second)
+        )),
+        "stored as the seat's dm on the thread: {:?}",
+        logged(&dir)
+    );
+    // A `dm` frame rides the thread too, when `to` is the root's party.
+    let framed = said(op.call(Request::Dm {
+        id: "4".into(),
+        to: "s-a1".into(),
+        text: "by frame".into(),
+        thread: Some(root),
+        attachments: Vec::new(),
+    }));
+    assert_eq!(framed.thread, Some(root));
+    // What the two legit lines pushed to their addressee is read off; from here nothing may reach
+    // a1 or a2.
+    a1.drain();
+
+    // A line in `dm` with no party anywhere is refused and stored nowhere: there is no dm it
+    // belongs to. `dm` is not a room every seat may post in.
+    let before = logged(&dir).len();
+    assert!(matches!(
+        refused(op.call(in_dm("6", "to whom?", None, None))),
+        Refused::UnknownChatRoom { room } if room == "dm"
+    ));
+    assert_eq!(logged(&dir).len(), before);
+
+    // A third seat, same project, forging `to`: by `say` and by `dm` the thread is not there.
+    for to in ["s-a1", "s-a2", OPERATOR] {
+        assert!(
+            matches!(
+                refused(a3.call(in_dm("7", "let me in", Some(to), Some(root)))),
+                Refused::UnknownThread { thread } if thread == root
+            ),
+            "say to {to}"
+        );
+        assert!(
+            matches!(
+                refused(a3.call(Request::Dm {
+                    id: "8".into(),
+                    to: to.into(),
+                    text: "let me in".into(),
+                    thread: Some(root),
+                    attachments: Vec::new(),
+                })),
+                Refused::UnknownThread { thread } if thread == root
+            ),
+            "dm to {to}"
+        );
+    }
+    assert_eq!(
+        logged(&dir).len(),
+        before,
+        "nothing of the third seat was stored"
+    );
+    a1.silent();
+    a2.silent();
+    // Nor does the thread read: under the third seat's eyes the dm holds only its own dms.
+    for thread in [root, second] {
+        match a3.call(read_thread(thread)) {
+            Response::History(h) => assert!(h.rows.is_empty(), "{:?}", h.rows),
+            other => panic!("a read: {other:?}"),
+        }
+    }
+    // The operator, a party to both, reads each thread whole - the replies that named no `to`
+    // included.
+    for (thread, texts) in [
+        (root, &["one thing", "and another", "by frame"][..]),
+        (second, &["second thing", "and a third"][..]),
+    ] {
+        match op.call(read_thread(thread)) {
+            Response::History(h) => {
+                let got: Vec<&str> = h.rows.iter().map(|m| m.text.as_str()).collect();
+                assert_eq!(got, texts, "thread {thread}: {got:?}");
+            }
+            other => panic!("a read: {other:?}"),
+        }
+    }
+
+    // A party's dm to somebody else cannot hang from the thread: the party is the root's, never
+    // the frame's `to`. Nothing reaches the seat it named.
+    match refused(a1.call(Request::Dm {
+        id: "9".into(),
+        to: "s-a2".into(),
+        text: "look at this".into(),
+        thread: Some(root),
+        attachments: Vec::new(),
+    })) {
+        Refused::ThreadIsAnotherDm { thread, with } => {
+            assert_eq!((thread, with.as_str()), (root, OPERATOR))
+        }
+        other => panic!("{other:?}"),
+    }
+    a2.silent();
 }
 
 /// A second bridge in one folder, spoken by hand: it lost the race for `family`, took a suffixed
