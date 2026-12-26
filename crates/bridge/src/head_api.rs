@@ -130,10 +130,11 @@
 //! `GET /v1/rooms/announcements` lists every pinned `announce`, the banners a chat keeps up until
 //! the line is unpinned. head-api opens the coordinator's operator seat itself - the same one the
 //! TUI's room pane speaks through - so a posted line is authored `operator`, the room's own
-//! refusals come back as the room's own code and sentence, and reading moves no cursor. [`rooms`]
-//! has the shapes. `POST /v1/rooms/blobs` puts one picture or text file in the coordinator's blob
-//! store, a line names its id in `attachments`, and `GET /v1/rooms/blobs/{id}` reads the bytes
-//! back.
+//! refusals come back as the room's own code and sentence, and reading moves no cursor. A line in
+//! `dm` names its other party in `to`, or names a dm thread's root in `thread` and the room reads
+//! the party off it. [`rooms`] has the shapes. `POST /v1/rooms/blobs` puts one picture or text
+//! file in the coordinator's blob store, a line names its id in `attachments`, and
+//! `GET /v1/rooms/blobs/{id}` reads the bytes back.
 //!
 //! What a call made that is not text reaches the chat as a PAIR of fences and one route. After the
 //! `letibot-tool` fence of the call that made it comes one `letibot-media` fence -
@@ -4470,6 +4471,10 @@ fn rooms_read_route(stream: &mut TcpStream, server: &Server, room: &str, path_an
 /// `POST /v1/rooms/{room}/messages` (owner-only): one line said as the operator, in the same
 /// voice the TUI's room pane uses. What the room refuses comes back as the room's own code and
 /// sentence; a `kind` this build has no word for is refused before a frame is sent.
+///
+/// In `dm` the line needs its other party: `to` names the seat, or `thread` names a dm thread's
+/// root and the room reads the party off it. A line with neither is refused here: the room's
+/// answer for it reads as a room name to fix, not a peer to name.
 fn rooms_post_route(stream: &mut TcpStream, server: &Server, room: &str, body: &[u8]) {
     let v = match json_body(body) {
         Ok(v) => v,
@@ -4518,7 +4523,17 @@ fn rooms_post_route(stream: &mut TcpStream, server: &Server, room: &str, body: &
     };
     let thread = match v.get("thread") {
         None | Some(Value::Null) => None,
-        Some(Value::Number(n)) => n.as_u64(),
+        Some(Value::Number(n)) => match n.as_u64() {
+            Some(thread) => Some(thread),
+            None => {
+                return api_error(
+                    stream,
+                    400,
+                    "invalid_request",
+                    "`thread` is the `seq` of the message this answers, a whole number",
+                );
+            }
+        },
         Some(_) => {
             return api_error(
                 stream,
@@ -4544,6 +4559,15 @@ fn rooms_post_route(stream: &mut TcpStream, server: &Server, room: &str, body: &
         }
     };
     let ids = files.into_iter().map(|(id, _)| id).collect();
+    if room.trim() == letibot_room::chat::DM_ROOM && to.is_none() && thread.is_none() {
+        return api_error(
+            stream,
+            400,
+            "dm_needs_to",
+            "a dm needs its other party: put the seat in `to`, or answer one of its threads with \
+             `thread` - nothing was sent",
+        );
+    }
     match server
         .rooms
         .say_with(room, &text, to, thread, kind, Vec::new(), ids)
