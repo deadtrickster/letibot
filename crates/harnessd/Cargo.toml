@@ -119,6 +119,10 @@ path = "src/bin/harnessd.rs"
 name = "letibot-m1"
 path = "src/bin/letibot-m1.rs"
 
+[[bin]]
+name = "letibot-fold-bench"
+path = "src/bin/letibot-fold-bench.rs"
+
 [[test]]
 name = "reprefill_feasibility"
 # The gate passes `--features local`, which is the only build that carries it now.
