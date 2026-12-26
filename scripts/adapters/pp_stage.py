@@ -13,7 +13,8 @@ never weights.
 The link is a private process group (TCPStore + NCCL, or Gloo on CPU), not torch's default group, so
 accelerate on stage 0 still sees a world of one. Stage 1's optimizer steps when stage 0's does, after one
 gradient clip over both stages; its LoRA tensors are merged into every adapter stage 0 saves, under the
-layer numbers vLLM knows, and each checkpoint carries its optimizer state for resume.
+layer numbers vLLM knows, and each checkpoint carries its optimizer state for resume. Its routers add
+their statistics to the MoE load-balancing loss stage 0 computes.
 """
 import argparse
 import json
@@ -196,6 +197,17 @@ class Stage1:
         self.graphs = {}
         self.cfg = layers.text_config
         self.tree_patched = False
+        # Router logits of this stage's layers, collected only during a forward that asks for them
+        # (never during the checkpoint recompute in backward).
+        self._routers = None
+        for layer in self.layers:
+            gate = getattr(getattr(layer, "mlp", None), "gate", None)
+            if gate is not None:
+                gate.register_forward_hook(self._record_router)
+
+    def _record_router(self, module, args, output):
+        if self._routers is not None:
+            self._routers.append(output[0] if isinstance(output, tuple) else output)
 
     def match_backend(self, meta):
         """Stage 0's attention kernel and SDPA flags, and TRL's tree packing patches: the trainer applies
@@ -235,11 +247,20 @@ class Stage1:
         # Stage 0 runs under the trainer's autocast; its layers are only correct under the same one.
         # Non-reentrant checkpoint restores this autocast state for the backward recompute.
         amp = meta.get("autocast")
-        with torch.autocast(self.link.device.type, dtype=amp or torch.bfloat16, enabled=amp is not None):
-            h = hidden
-            for layer in self.layers:
-                h = checkpoint(layer, h, use_reentrant=False, **kw) if grad else layer(h, **kw)
-        return h
+        want = meta.get("router_stats")
+        if want:
+            self._routers = []
+        try:
+            with torch.autocast(self.link.device.type, dtype=amp or torch.bfloat16, enabled=amp is not None):
+                h = hidden
+                for layer in self.layers:
+                    h = checkpoint(layer, h, use_reentrant=False, **kw) if grad else layer(h, **kw)
+                stats = None
+                if want and self._routers:
+                    stats = router_stats(self._routers, want["num_experts"], want["top_k"])
+        finally:
+            self._routers = None
+        return h, stats
 
     def _log(self, op, t0, **kw):
         """One line per forward and backward: shape, seconds and the CUDA peak since the last line."""
@@ -263,19 +284,26 @@ class Stage1:
                 if cmd["grad"]:
                     hidden.requires_grad_(True)
                     with torch.enable_grad():
-                        out = self.run(hidden, meta, True)
-                    self.graphs[cmd["mb"]] = (hidden, out)
+                        out, stats = self.run(hidden, meta, True)
+                    self.graphs[cmd["mb"]] = (hidden, out, stats[1] if stats else None)
                 else:
                     with torch.no_grad():
-                        out = self.run(hidden, meta, False)
-                self.link.send_obj({"shape": tuple(out.shape), "dtype": out.dtype})
+                        out, stats = self.run(hidden, meta, False)
+                self.link.send_obj({"shape": tuple(out.shape), "dtype": out.dtype,
+                                    "router": None if stats is None else (stats[0], stats[2])})
                 self.link.send_tensor(out.detach())
+                if stats is not None:
+                    self.link.send_tensor(stats[1].detach())
                 self._log("fwd", t0, mb=cmd["mb"], grad=cmd["grad"], shape=list(cmd["shape"]),
                           dtype=str(cmd["dtype"]).removeprefix("torch."), held=len(self.graphs))
             elif op == "bwd":
-                hidden, out = self.graphs.pop(cmd["mb"])
+                hidden, out, prob_sum = self.graphs.pop(cmd["mb"])
                 grad = self.link.recv_tensor(out.shape, out.dtype)
-                out.backward(grad)
+                if prob_sum is None:
+                    out.backward(grad)
+                else:
+                    grad_p = self.link.recv_tensor(prob_sum.shape, prob_sum.dtype)
+                    torch.autograd.backward([out, prob_sum], [grad, grad_p])
                 self.link.send_tensor(hidden.grad.to(hidden.dtype))
                 self._log("bwd", t0, mb=cmd["mb"], held=len(self.graphs))
             elif op == "drop":
@@ -428,18 +456,74 @@ def load_stage0(copy, device, dtype=torch.bfloat16, experts="grouped_mm"):
 _EXPERT = __import__("re").compile(r"(.+\.mlp\.experts)\.(\d+)\.(gate_proj|up_proj|down_proj)\.weight$")
 
 class _Remote(torch.autograd.Function):
+    """Stage 1 as one autograd node: hidden in, hidden out, plus its routers' probability sums when the
+    forward asks for router logits (their gradient goes back with the hidden state's)."""
+
     @staticmethod
     def forward(ctx, hidden, stage):
         ctx.stage, ctx.mb = stage, stage._fwd(hidden, grad=True)
         ctx.in_shape, ctx.in_dtype, ctx.out_dtype = hidden.shape, hidden.dtype, stage._last.dtype
-        return stage._last
+        ctx.router = stage._router is not None
+        prob_sum = stage._router[1] if ctx.router else hidden.new_zeros(0)
+        return stage._last, prob_sum
 
     @staticmethod
-    def backward(ctx, grad):
+    def backward(ctx, grad, grad_p):
         link = ctx.stage.link
         link.send_obj({"op": "bwd", "mb": ctx.mb})
         link.send_tensor(grad.to(ctx.out_dtype))
+        if ctx.router:
+            link.send_tensor(grad_p.float())
         return link.recv_tensor(ctx.in_shape, ctx.in_dtype), None
+
+
+# Stage 1's router statistics of the latest forward, for the next load-balancing loss on stage 0.
+_REMOTE_ROUTER = []
+
+
+def router_stats(logits, num_experts, top_k):
+    """Per-expert top-k counts, routing probability sums and row count over layers: the sums Mixtral's
+    load_balancing_loss_func builds (no padding mask), which add across stages where the loss does not."""
+    dev = logits[0].device
+    histc_dtype = torch.float32 if dev.type in ("cpu", "mps") else torch.int32
+    tok = torch.zeros(num_experts, dtype=torch.float32, device=dev)
+    prob = torch.zeros(num_experts, dtype=torch.float32, device=dev)
+    rows = 0.0
+    for gate in logits:
+        weights = torch.nn.functional.softmax(gate.to(dev), dim=-1)
+        _, sel = torch.topk(weights, top_k, dim=-1)
+        tok = tok + torch.histc(sel.reshape(-1).to(histc_dtype), bins=num_experts, min=0, max=num_experts)
+        prob = prob + weights.float().sum(dim=0)
+        rows = rows + weights.shape[0]
+    return tok, prob, rows
+
+
+def _balancing_loss_with_remote(original):
+    def loss(gate_logits, num_experts=None, top_k=2, attention_mask=None):
+        remote = _REMOTE_ROUTER.pop() if _REMOTE_ROUTER else None
+        if remote is None or gate_logits is None or not isinstance(gate_logits, tuple):
+            return original(gate_logits, num_experts, top_k, attention_mask)
+        if attention_mask is not None and not bool(attention_mask.all()):
+            raise RuntimeError("pp_stage: the split load-balancing loss assumes no padding (TRL packs rows)")
+        tok, prob, rows = router_stats(gate_logits, num_experts, top_k)
+        r_tok, r_prob, r_rows = remote
+        tok, prob, rows = tok + r_tok.to(tok.device), prob + r_prob.to(prob.device), rows + r_rows
+        return torch.sum((tok / rows) * (prob / rows).unsqueeze(0)) * num_experts
+
+    loss.pp_remote = True
+    return loss
+
+
+def patch_balancing_loss():
+    """Route stage 1's router statistics into the MoE load-balancing loss: TRL's fused head calls Mixtral's,
+    the model's own forward its module copy. Both are looked up at call time."""
+    import importlib
+
+    for name in ("transformers.models.mixtral.modeling_mixtral", "transformers.models.qwen4_exp.modeling_qwen4_exp"):
+        mod = importlib.import_module(name)
+        fn = getattr(mod, "load_balancing_loss_func", None)
+        if fn is not None and not getattr(fn, "pp_remote", False):
+            mod.load_balancing_loss_func = _balancing_loss_with_remote(fn)
 
 
 class RemoteStage(torch.nn.Module):
@@ -451,6 +535,7 @@ class RemoteStage(torch.nn.Module):
         self._text_config = config
         self._mb = 0
         self._last = None
+        self._router = None
         self._dropped = set()
 
     def _fwd(self, hidden, grad):
@@ -467,22 +552,42 @@ class RemoteStage(torch.nn.Module):
         # Stage 1's output dtype follows its autocast, not the input's.
         head = self.link.recv_obj()
         self._last = self.link.recv_tensor(head["shape"], head["dtype"])
+        self._router = None
+        if head.get("router") is not None:
+            tok, rows = head["router"]
+            prob = self.link.recv_tensor((tok.shape[0],), torch.float32)
+            self._router = (tok.to(self._last.device), prob, rows)
         return self._mb
 
     def forward(self, hidden_states, position_embeddings=None, attention_mask=None, conv_mask=None, cache=None,
                 ple_input_ids=None, **kwargs):
+        from transformers.utils.output_capturing import _active_collector
+
         # Layer kwargs stage 1's layers act on: TRL's tree packing tensors. Its path object is rebuilt there.
         tree = {k: v for k, v in kwargs.items() if k.startswith("tree_") and k != "tree_qwen4_exp"}
         kwargs.pop("tree_qwen4_exp", None)
+        kwargs.pop("output_router_logits", None)
         dropped = set(kwargs) - set(tree) - self._dropped
         if dropped:
             self._dropped |= dropped
             print(f"pp_stage: not sent to stage 1: {sorted(dropped)}", file=sys.stderr, flush=True)
         self._meta = {"position_embeddings": position_embeddings, "attention_mask": attention_mask,
                       "conv_mask": conv_mask, "kwargs": tree}
+        # The model's forward records router logits for the load-balancing loss: stage 1's layers add theirs
+        # as statistics, which the patched loss function picks up.
+        collector = _active_collector.get()
+        _REMOTE_ROUTER.clear()
+        if collector is not None and "router_logits" in collector:
+            cfg = self._text_config
+            self._meta["router_stats"] = {"num_experts": cfg.num_experts, "top_k": cfg.num_experts_per_tok}
         if torch.is_grad_enabled() and hidden_states.requires_grad:
-            return _Remote.apply(hidden_states, self)
+            out, prob = _Remote.apply(hidden_states, self)
+            if self._router is not None:
+                _REMOTE_ROUTER.append((self._router[0], prob, self._router[2]))
+            return out
         self._fwd(hidden_states, grad=False)
+        if self._router is not None:
+            _REMOTE_ROUTER.append(self._router)
         return self._last
 
 
@@ -491,6 +596,7 @@ def attach(model, link):
     text = model.model.language_model if hasattr(model.model, "language_model") else model.model
     text.layers.append(RemoteStage(link, text.config))
     text.config.num_hidden_layers = len(text.layers)
+    patch_balancing_loss()
     return text.layers[-1]
 
 

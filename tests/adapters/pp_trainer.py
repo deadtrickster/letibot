@@ -1,5 +1,6 @@
-"""The layer split trains like the whole model: gradient clipping uses one norm over both stages, and a
-resumed run takes the same steps as one that never stopped. Two processes on CPU over Gloo, a tiny random Qwen4 MoE.
+"""The layer split trains like the whole model: the MoE load-balancing loss covers both stages' routers,
+gradient clipping uses one norm over both stages, and a resumed run takes the same steps as one that never
+stopped. Two processes on CPU over Gloo, a tiny random Qwen4 MoE.
 
     python pp_trainer.py TINY_MODEL_DIR SPLIT WORK_DIR     (the `train` venv: torch, transformers, peft)
 """
@@ -32,18 +33,27 @@ def lora_b_noise(model):
             p.data.copy_(torch.randn(p.shape, generator=g) * 0.02)
 
 
-def reference_model(model_dir):
+def fused_head(m):
+    """TRL's fused LM head, added before PEFT as TRL does: its aux loss is Mixtral's function."""
+    from trl.trainer.utils import add_fused_lm_head
+
+    add_fused_lm_head(m)
+
+
+def reference_model(model_dir, fused=False):
     from peft import get_peft_model
     from transformers import AutoModelForImageTextToText
 
     torch.manual_seed(1)
     m = AutoModelForImageTextToText.from_pretrained(model_dir, dtype=torch.float32, experts_implementation="eager")
+    if fused:
+        fused_head(m)
     m = get_peft_model(m, pp_stage.lora_config())
     lora_b_noise(m)
     return m
 
 
-def split_model(model_dir, split, port, lora):
+def split_model(model_dir, split, port, lora, fused=False):
     """Stage 0 with the reference's LoRA on both stages."""
     from peft import get_peft_model
 
@@ -51,6 +61,8 @@ def split_model(model_dir, split, port, lora):
     m = pp_stage.load_stage0(copy, "cpu", dtype=torch.float32, experts="eager")
     link = pp_stage.Link(f"127.0.0.1:{port}", 0, "cpu")
     pp_stage.attach(m, link)
+    if fused:
+        fused_head(m)
     m = get_peft_model(m, pp_stage.lora_config())
     own = dict(m.named_parameters())
     remote = {}
@@ -97,6 +109,48 @@ def max_diff(a, b):
     if not keys or set(a) != set(b):
         return float("inf"), len(keys)
     return max((a[k] - b[k]).abs().max().item() for k in keys), len(keys)
+
+
+# --- 1. load-balancing loss over both stages -----------------------------------------------------
+
+def aux_forward(model, ids, fused):
+    # The trainer's forward runs under bf16 autocast; the fused variant checks that path too.
+    with torch.autocast("cpu", dtype=torch.bfloat16, enabled=fused):
+        return _aux_forward(model, ids, fused)
+
+
+def _aux_forward(model, ids, fused):
+    if fused:
+        out = model(input_ids=ids, shift_labels=ids.roll(-1, 1), fused_lm_head=True, output_router_logits=True)
+    else:
+        out = model(input_ids=ids, output_router_logits=True)
+    return out.aux_loss
+
+
+def aux_split(model_dir, split, port, lora, ids, fused):
+    m, link = split_model(model_dir, split, port, lora, fused)
+    aux = aux_forward(m, ids, fused)
+    aux.backward()
+    grads = lora_grads(m)
+    link.send_obj({"op": "grads"})
+    grads.update(link.recv_obj())
+    link.send_obj({"op": "stop"})
+    return aux.detach(), grads
+
+
+def test_aux(model_dir, split, ids, port, fused):
+    ref = reference_model(model_dir, fused)
+    lora = {n: p.detach().clone() for n, p in ref.named_parameters() if "lora_" in n}
+    aux_ref = aux_forward(ref, ids, fused)
+    aux_ref.backward()
+    ref_grads = lora_grads(ref)
+    aux, grads = run_pair(model_dir, split, port, aux_split, lora, ids, fused)
+    dg, n = max_diff(grads, ref_grads)
+    da = abs(aux.item() - aux_ref.item())
+    ok = da < TOL and dg < TOL and n == len(ref_grads)
+    print({"test": "aux_loss" + ("_fused" if fused else ""), "aux_ref": aux_ref.item(), "aux_split": aux.item(),
+           "aux_abs_diff": da, "lora_grads": n, "grad_max_abs_diff": dg, "ok": ok})
+    return ok
 
 
 # --- 2. one gradient norm over both stages -------------------------------------------------------
@@ -217,7 +271,8 @@ def main():
     os.makedirs(work, exist_ok=True)
     torch.manual_seed(0)
     ids = torch.randint(2, 500, (1, 24))
-    results = [test_clip(model_dir, split, ids, 29623), test_resume(model_dir, split, work, 29624)]
+    results = [test_aux(model_dir, split, ids, 29621, False), test_aux(model_dir, split, ids, 29622, True),
+               test_clip(model_dir, split, ids, 29623), test_resume(model_dir, split, work, 29624)]
     print("PASS" if all(results) else "FAIL")
     return 0 if all(results) else 1
 
