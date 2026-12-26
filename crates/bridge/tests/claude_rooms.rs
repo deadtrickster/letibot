@@ -52,6 +52,8 @@ fn dm(tester: &Client, to: &str, text: &str) {
 
 #[test]
 fn a_claude_session_is_one_seat_reached_by_id_and_by_name() {
+    // The fake claude runs letibot-mcp from the daemon's env: no door of the running session.
+    letibot_testenv::isolate();
     let bin = std::env::temp_dir().join(format!("claude-rooms-bin-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&bin);
     std::fs::create_dir_all(&bin).expect("the fake's directory");
