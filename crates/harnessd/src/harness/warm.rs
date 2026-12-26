@@ -226,7 +226,10 @@ impl Harness {
     /// turn runs, and a metered cloud door is skipped unless the knob says otherwise.
     pub(crate) fn start_warm_up(&mut self) {
         self.cancel_warm_up();
-        if self.prompt_in_flight.load(Ordering::SeqCst) || self.turn_open {
+        if self.prompt_in_flight.load(Ordering::SeqCst)
+            || self.turn_open
+            || self.context_is_claudes()
+        {
             return;
         }
         let Some(pc) = self.cfg.provider.clone() else {
@@ -246,7 +249,10 @@ impl Harness {
     /// [`keep_warm_check`] and got an instant; this is the send, and it refuses while a prompt is in
     /// flight or a turn is open, because a turn refreshes the cache by itself and better.
     pub(crate) fn keep_warm_now(&mut self) -> bool {
-        if self.prompt_in_flight.load(Ordering::SeqCst) || self.turn_open {
+        if self.prompt_in_flight.load(Ordering::SeqCst)
+            || self.turn_open
+            || self.context_is_claudes()
+        {
             return false;
         }
         // A session on the daemon's own server is not on this path: its warmth is answered by the
@@ -265,6 +271,9 @@ impl Harness {
     /// Whether this session should hold its door's cache open, and how long from now the next
     /// keep-warm goes. See [`keep_warm_plan`]; `CacheGap::Nothing` is "do not".
     pub(crate) fn keep_warm_check(&self) -> CacheGap {
+        if self.context_is_claudes() {
+            return CacheGap::Nothing;
+        }
         let Some(pc) = self.cfg.provider.as_ref() else {
             return CacheGap::Nothing;
         };
@@ -287,6 +296,7 @@ impl Harness {
     /// under `bound`.
     pub(crate) fn cold_wake_fold(&mut self, bound: u64, ttl: Duration, wake_in: Duration) -> bool {
         if bound == 0
+            || self.context_is_claudes()
             || self.prompt_in_flight.load(Ordering::SeqCst)
             || self.turn_open
             || self.compacting

@@ -275,8 +275,16 @@ pub(crate) fn tool_result_row_lines(
     // the word, rano draws the reason under it, and this line repeated both. Dropped here, where the
     // payload is laid out, so the fold, the seam's count and the window all see one text.
     let word = display_outcome(outcome).word();
-    let mut sentences: Vec<&str> = payload.lines().collect();
-    if let Some(at) = envelope_outcome_at(payload, word) {
+    // A leticode tool called from inside Claude Code answers in the bridge's JSON: folded, the
+    // row draws one line of it, and `/t` shows the JSON whole.
+    let json_line = (!tools.is_open())
+        .then(|| bridge_json_summary(name, payload))
+        .flatten();
+    let mut sentences: Vec<&str> = match &json_line {
+        Some(line) => vec![line.as_str()],
+        None => payload.lines().collect(),
+    };
+    if let Some(at) = envelope_outcome_at(payload, word).filter(|_| json_line.is_none()) {
         sentences.remove(at);
     }
     let sentences = if unchanged {
@@ -528,6 +536,63 @@ pub(crate) fn tool_result_row_lines(
         ));
     }
     (RowClass::Activity, step_in(rendered, ind))
+}
+
+/// One line for a leticode bridge tool's JSON answer (`room_say`, `room_inbox`, ...), the words
+/// letibot's own `room` tool would have said. `None` for any other tool or a payload that is not
+/// one JSON object.
+pub(crate) fn bridge_json_summary(name: &str, payload: &str) -> Option<String> {
+    let (server, _) = letibot_transcript::tool_labels::mcp_parts(name)?;
+    if !server.contains("leticode") {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_str(payload.trim()).ok()?;
+    let o = v.as_object()?;
+    let kind = o.get("type").and_then(|t| t.as_str()).unwrap_or("answer");
+    let count = |key: &str| o.get(key).and_then(|r| r.as_array()).map(Vec::len);
+    let plural = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    let mut line = match kind {
+        "said" => {
+            let m = o.get("message");
+            let seq = m
+                .and_then(|m| m["seq"].as_u64())
+                .map(|n| format!(" #{n}"))
+                .unwrap_or_default();
+            let room = m.and_then(|m| m["room"].as_str()).unwrap_or("");
+            let mut l = format!("said{seq}");
+            if !room.is_empty() {
+                l.push_str(&format!(" in [{room}]"));
+            }
+            if let Some(to) = m.and_then(|m| m["to"].as_str()).filter(|t| !t.is_empty()) {
+                l.push_str(&format!(" to {to}"));
+            }
+            let woke: Vec<&str> = o
+                .get("woke")
+                .and_then(|w| w.as_array())
+                .map(|w| w.iter().filter_map(|n| n.as_str()).collect())
+                .unwrap_or_default();
+            l.push_str(&format!(
+                ", woke: {}",
+                if woke.is_empty() {
+                    "nobody".to_string()
+                } else {
+                    woke.join(", ")
+                }
+            ));
+            l
+        }
+        _ if count("by_me").is_some() || count("of_me").is_some() => format!(
+            "{kind}: {} by me, {} of me",
+            count("by_me").unwrap_or(0),
+            count("of_me").unwrap_or(0)
+        ),
+        _ => match count("rows") {
+            Some(n) => format!("{kind}: {}", plural(n, "row")),
+            None => format!("{kind}: {}", plural(o.len(), "field")),
+        },
+    };
+    line.push_str(" · /t shows the JSON");
+    Some(line)
 }
 
 /// The tools whose call is mostly prose: a child's brief, and a message sent to a child. Every

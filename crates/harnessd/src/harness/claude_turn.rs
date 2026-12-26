@@ -411,6 +411,12 @@ impl Harness {
         }
     }
 
+    /// Claude Code keeps this session's context: letibot's rows are for heads and are never sent,
+    /// so nothing folds, rolls or warms them on letibot's own door.
+    pub(crate) fn context_is_claudes(&self) -> bool {
+        self.cfg.engine == Engine::Claude
+    }
+
     /// The name the Claude Code session this one resumes had as its own seat (`<box>/cc-<id>`),
     /// so a dm to its old handle reaches the session that continues it.
     fn claude_old_seat_name(&self, room: &crate::room::link::SessionRoom) -> Option<String> {

@@ -390,7 +390,7 @@ impl Harness {
 
     /// Whether rolling compaction runs for this session.
     pub(crate) fn rolling_on(&self) -> bool {
-        self.rolling.forced.unwrap_or_else(enabled)
+        !self.context_is_claudes() && self.rolling.forced.unwrap_or_else(enabled)
     }
 
     /// Turn rolling compaction on or off for this session alone, whatever the daemon's switch says.

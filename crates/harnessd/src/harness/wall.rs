@@ -744,6 +744,9 @@ impl Harness {
     /// decision - the arithmetic is NOT copied - and `why` is the only thing the
     /// two doors disagree on.
     fn compact_at_the_wall(&mut self, why: WallWhy) -> bool {
+        if self.context_is_claudes() {
+            return false;
+        }
         // Measured first, so the decision and the line are one count: the roll brings `ledger_scale` to this
         // ledger and the provider-sized count, and `should_compact` on the ledger figure below is then exactly the
         // provider's count against the provider's window.
@@ -1102,6 +1105,13 @@ impl Harness {
     }
 
     pub fn compact(&mut self) -> Result<CompactReport, HarnessError> {
+        if self.context_is_claudes() {
+            return Err(HarnessError::Setup(
+                "this session runs on Claude Code, which keeps and compacts its own context. \
+                 letibot's copy is never sent, so there is nothing for letibot to fold."
+                    .into(),
+            ));
+        }
         // Said before the `compacting` line below - a refusal to attempt is not a fold
         // that started.
         if let Some(e) = self.no_window_to_fold_in() {
