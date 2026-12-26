@@ -40,6 +40,7 @@ impl Harness {
             room.turn_started();
         }
         self.room = Some(room);
+        self.claude_take_room_name();
         true
     }
 

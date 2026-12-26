@@ -44,7 +44,6 @@ fn a_runner(
     base.notes_home = Some(own.notes().to_path_buf());
     base.providers_file = Some(own.providers().to_path_buf());
     base.web_search = None;
-    base.claude_room_wait = false;
     let parts = Parts::load(&base).expect("the byte vocabulary needs no file");
     let registry = letibot_sessionlog::registry::Registry::new();
     let hub = registry

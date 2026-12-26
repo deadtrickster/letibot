@@ -2,7 +2,9 @@
 # A stand-in `claude -p` for tests: logs its argv and every stdin line beside itself, and answers
 # each line with one stream-json turn whose text is FAKE-CLAUDE-ANSWER. Never the real Claude Code.
 # A control request is acknowledged without a turn. A line with FAKE-SLOW streams a delta and
-# waits for the file `release` beside the fake before it answers.
+# waits for the file `release` beside the fake before it answers. A line with FAKE-ROOM-REPLY,
+# when $FAKE_CLAUDE_MCP names letibot-mcp, first calls its `room_dm` to $FAKE_CLAUDE_REPLY_TO the
+# way the plugin's server is called from inside Claude Code.
 dir=$(dirname "$0")
 printf '%s\n' "$*" >>"$dir/argv"
 printf '%s\n' "$$" >>"$dir/pids"
@@ -25,6 +27,26 @@ while IFS= read -r line; do
 		rid=$(printf '%s' "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
 		printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$rid"
 		continue
+		;;
+	esac
+	case $line in
+	*FAKE-ROOM-REPLY*)
+		if [ -n "${FAKE_CLAUDE_MCP:-}" ]; then
+			out="$dir/mcp.$n"
+			: >"$out"
+			# The writer waits on the server's answer in the file the server writes: on purpose.
+			# shellcheck disable=SC2094
+			{
+				printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fake-claude","version":"0"}}}'
+				printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+				printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"room_dm","arguments":{"to":"%s","text":"FAKE-ANSWERED-IN-ROOM %s"}}}\n' "$FAKE_CLAUDE_REPLY_TO" "$n"
+				i=0
+				while ! grep -q '"id":2' "$out" && [ $i -lt 300 ]; do
+					sleep 0.1
+					i=$((i + 1))
+				done
+			} | CLAUDE_CODE_SESSION_ID=$sid "$FAKE_CLAUDE_MCP" >"$out" 2>>"$dir/mcp.err"
+		fi
 		;;
 	esac
 	case $line in

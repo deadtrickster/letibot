@@ -939,10 +939,8 @@ pub struct Config {
     pub claude_deny: Vec<String>,
     /// Arguments passed through to every claude process (`--claude-arg`), such as a channel flag.
     pub claude_args: Vec<String>,
-    /// Wake a claude-engine session on a room message for the seat Claude Code runs as.
-    pub claude_room_wait: bool,
-    /// The room name the claude process's bridge takes; `None` is one unique to its session. A
-    /// handed-over terminal session names its old one, so its seat keeps its address.
+    /// The label a claude-engine session's seat is drawn by; `None` is the resumed Claude Code
+    /// session's own title or nick. A handed-over terminal session keeps its old address this way.
     pub claude_room_name: Option<String>,
     /// How long a metered provider may take to answer AT ALL - its response headers - before the
     /// round fails as a timeout. `None` is the provider's own ten minutes, which is right for a box
@@ -2538,7 +2536,6 @@ impl Config {
                 .map(|s| s.to_string())
                 .collect(),
             claude_args: Vec::new(),
-            claude_room_wait: true,
             claude_room_name: None,
             // The provider's own ten minutes: a box that has an opinion sets it, and a fixture that
             // must measure a timeout sets a short one.

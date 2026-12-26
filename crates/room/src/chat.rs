@@ -85,6 +85,16 @@ pub fn valid_nick(nick: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// The label part of a printed handle: `mac-build@mac1` is `mac-build`. A Claude seat's own handle
+/// (`cc@folder`) and a bare label are returned as written.
+pub fn label_of_handle(word: &str) -> &str {
+    let word = word.trim().trim_start_matches('@');
+    if word.starts_with("cc@") {
+        return word;
+    }
+    word.split_once('@').map_or(word, |(label, _)| label)
+}
+
 /// The nick to offer when `nick` is held: `db-fuzz-fable-2`, then `-3`, and when the wanted name is
 /// already numbered, the next number (`db-fuzz-fable-2` asks for `-3`, never `-2-2`). `held` answers
 /// whether a candidate is somebody's. Every candidate is a label the room would take ([`valid_nick`])

@@ -407,13 +407,13 @@ pub(super) const FLAGS: &[Flag] = &[
     flag(
         &["--claude-room-name"],
         Some("NAME"),
-        "room name of a claude process's seat; default unique",
+        "label of a claude-engine session's seat; default its title",
         None,
     ),
     flag(
         &["--claude-no-room-wait"],
         None,
-        "no room wake for claude-engine sessions",
+        "ignored; letibot delivers room mail to claude sessions",
         None,
     ),
     flag(

@@ -189,3 +189,58 @@ fn a_bridges_facts_are_in_the_roster_by_repository_branch_and_row() {
     drop(client);
     server.stop();
 }
+
+/// A session's daemon link and the bridge inside its `claude -p` are two connections of one
+/// session. The bridge closing is not the session going: what the session claimed stays claimed.
+#[test]
+fn a_second_connection_of_a_session_closing_keeps_its_claims() {
+    let dir = Scratch::new();
+    let server = coordinator(&dir);
+    let room = letibot_room::room_name(&server.name(), "aaaaaaaaaaaa");
+    let daemon = Client::connect_as(
+        server.path(),
+        Speaker::top_level("s-claude"),
+        room.clone(),
+        Seat::Session,
+        wake(),
+    )
+    .expect("the daemon's link");
+    let posted = daemon
+        .request(&Request::Post {
+            id: "p1".into(),
+            tag: "ram".into(),
+            body: "8 GB".into(),
+        })
+        .expect("a post");
+    assert!(matches!(posted, Response::Posted { .. }), "{posted:?}");
+    let claimed = daemon
+        .request(&Request::Claim {
+            id: "c1".into(),
+            tag: "ram".into(),
+        })
+        .expect("a claim");
+    assert!(matches!(claimed, Response::Claimed { .. }), "{claimed:?}");
+    let bridge = Client::connect_shared(
+        server.path(),
+        Speaker::top_level("s-claude"),
+        room,
+        Seat::Session,
+        "",
+        wake(),
+    )
+    .expect("the bridge joins the session's seat");
+    assert_eq!(server.connections(), 2);
+    drop(bridge);
+    wait_until("the bridge's close", || server.connections() == 1);
+    // The close's own bookkeeping runs after the connection leaves the list.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let held = match daemon.request(&Request::Queue { tag: "ram".into() }) {
+        Ok(Response::Queue { rows, .. }) => rows,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        held.first().and_then(|i| i.claim()).map(|c| c.by.as_str()),
+        Some("s-claude"),
+        "{held:?}"
+    );
+}

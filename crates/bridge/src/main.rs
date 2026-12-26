@@ -195,7 +195,12 @@ fn serve() -> i32 {
     let stops = block_stop_signals();
     // The folder's plugin layers: a `tool_` layer becomes a tool this client can call, and
     // `push_channel` decides what wakes it. The server's door is the only one that reads them.
-    let mut bridge = Bridge::new().streaming_rooms().with_layers_from_disk();
+    let mut bridge = Bridge::new().with_layers_from_disk();
+    // Inside a letibot session's `claude -p` the daemon delivers the seat's mail; a stream here
+    // would be a second delivery and would move the session's cursor.
+    if letibot_bridge::rooms::speaks_for().is_none() {
+        bridge = bridge.streaming_rooms();
+    }
     // Off unless the user's file says `[bridge] permission_relay = true`: the relay approves tool
     // calls in somebody's session, which is not a thing to find switched on.
     if letibot_bridge::settings::BridgeSettings::load_user().permission_relay {
@@ -221,6 +226,21 @@ fn serve() -> i32 {
     let stdout = std::io::stdout();
     // What this seat is on, into its room, on a slow poll: a Claude Code seat's branch and its
     // board's row change mid-session, and a peer's roster draws only what the room was last told.
+    // Speaking for a session: connect now and after every drop, so the seat's label is said
+    // without waiting for the model's first room call.
+    if letibot_bridge::rooms::speaks_for().is_some() {
+        let holding = std::sync::Arc::downgrade(&bridge);
+        std::thread::spawn(move || {
+            loop {
+                let Some(bridge) = holding.upgrade() else {
+                    return;
+                };
+                let _ = bridge.rooms().ensure();
+                drop(bridge);
+                std::thread::sleep(std::time::Duration::from_secs(10));
+            }
+        });
+    }
     if bridge.stream_rooms() {
         let reporting = std::sync::Arc::downgrade(&bridge);
         std::thread::spawn(move || {

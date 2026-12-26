@@ -1310,7 +1310,8 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
                 cfg.claude_deny.push(next()?)
             }
             "--claude-arg" => cfg.claude_args.push(next()?),
-            "--claude-no-room-wait" => cfg.claude_room_wait = false,
+            // Accepted for old launchers: room mail reaches the session through letibot now.
+            "--claude-no-room-wait" => {}
             "--claude-room-name" => cfg.claude_room_name = Some(next()?),
             "--stall-rounds" => {
                 cfg.stall_rounds = next()?.parse().map_err(|e| format!("{arg}: {e}"))?

@@ -775,18 +775,15 @@ pub struct Launch {
     /// The command the `PreToolUse` hook runs on every Bash call: refuses an `rm` of a path
     /// outside the working folder. `None` runs no hook.
     pub rm_guard: Option<String>,
-    /// Wake the session on a room message for its seat (`letibot-mcp room-wait`).
-    pub room_wait: bool,
-    /// The room name Claude Code's own bridge and the waiter both take (`$LETIBOT_ROOM_NAME`): one
-    /// name, so the waiter reads this session's seat and never another bridge's in the same folder.
-    pub room_name: String,
+    /// The letibot session this process is the engine of. Its bridge speaks as that session's
+    /// seat (`$LETIBOT_ROOM_SESSION`), so the rooms see one seat and letibot delivers its mail.
+    pub session: String,
+    /// The label that seat is drawn by (`$LETIBOT_ROOM_NAME`), when the operator named one.
+    pub room_name: Option<String>,
 }
 
-/// The room name a session's Claude Code takes when nobody named one: unique per Claude Code
-/// session, so a fork never shares a seat with the session it came from.
-pub fn default_room_name(claude_id: &str) -> String {
-    format!("cc-{}", &claude_id[..claude_id.len().min(8)])
-}
+/// The variable that tells the bridge inside `claude -p` which letibot session's seat it speaks as.
+pub const ROOM_SESSION_ENV: &str = "LETIBOT_ROOM_SESSION";
 
 impl Launch {
     pub fn args(&self) -> Vec<String> {
@@ -988,9 +985,6 @@ pub type Say = Arc<dyn Fn(String) + Send + Sync>;
 pub struct Proc {
     child: Arc<Mutex<Child>>,
     stdin: Arc<Mutex<Option<ChildStdin>>>,
-    /// The room waiter running now, killed with the process so it never reads a message nobody
-    /// will hand on.
-    waiter: Arc<Mutex<Option<Child>>>,
     pub lines: Receiver<String>,
     pub mapper: Mapper,
     pub claude_id: String,
@@ -1002,9 +996,14 @@ pub struct Proc {
 
 impl Proc {
     pub fn spawn(cwd: &Path, launch: &Launch, ring: Ring, say: Say) -> std::io::Result<Proc> {
-        let mut child = Command::new("claude")
-            .args(launch.args())
-            .env("LETIBOT_ROOM_NAME", &launch.room_name)
+        let mut cmd = Command::new("claude");
+        cmd.args(launch.args())
+            .env(ROOM_SESSION_ENV, &launch.session)
+            .env_remove("LETIBOT_ROOM_NAME");
+        if let Some(name) = &launch.room_name {
+            cmd.env("LETIBOT_ROOM_NAME", name);
+        }
+        let mut child = cmd
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1064,17 +1063,6 @@ impl Proc {
             })?;
         let child = Arc::new(Mutex::new(child));
         let stdin = Arc::new(Mutex::new(Some(stdin)));
-        let waiter = Arc::new(Mutex::new(None));
-        if launch.room_wait {
-            room_waiter(
-                cwd,
-                &launch.room_name,
-                child.clone(),
-                stdin.clone(),
-                live.clone(),
-                waiter.clone(),
-            )?;
-        }
         let (reap_child, reap_stdin, reap_live) = (child.clone(), stdin.clone(), live.clone());
         std::thread::Builder::new()
             .name("claude-reaper".into())
@@ -1112,7 +1100,6 @@ impl Proc {
         Ok(Proc {
             child,
             stdin,
-            waiter,
             lines,
             mapper: Mapper::new(&launch.claude_id),
             claude_id: launch.claude_id.clone(),
@@ -1210,119 +1197,8 @@ impl Proc {
     }
 }
 
-/// The words a room message for the seat is handed to Claude Code in: the lines `room-wait`
-/// printed, which are already off the seat's inbox.
-pub fn room_prompt(lines: &str) -> String {
-    format!(
-        "[letibot room] messages for this seat:\n{}\nAnswer in the room where an answer is owed.",
-        lines.trim()
-    )
-}
-
-/// Wakes the session on a room message for its seat: `letibot-mcp room-wait` as the seat Claude
-/// Code runs as, and what it prints written to stdin as the next turn. Started only once Claude
-/// Code has said its own id, so a fork never reads the inbox of the session it was forked from.
-fn room_waiter(
-    cwd: &Path,
-    room_name: &str,
-    child: Arc<Mutex<Child>>,
-    stdin: Arc<Mutex<Option<ChildStdin>>>,
-    live: Arc<Mutex<Live>>,
-    waiter: Arc<Mutex<Option<Child>>>,
-) -> std::io::Result<()> {
-    let cwd = cwd.to_path_buf();
-    let room_name = room_name.to_string();
-    std::thread::Builder::new()
-        .name("claude-room-wait".into())
-        .spawn(move || {
-            let alive = || {
-                matches!(
-                    child.lock().unwrap_or_else(|e| e.into_inner()).try_wait(),
-                    Ok(None)
-                ) && stdin.lock().unwrap_or_else(|e| e.into_inner()).is_some()
-            };
-            let id = loop {
-                if !alive() {
-                    return;
-                }
-                if let Some(id) = live
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .session
-                    .clone()
-                {
-                    break id;
-                }
-                std::thread::sleep(Duration::from_millis(200));
-            };
-            while alive() {
-                // A short wait: a daemon killed without its drop leaves this waiter, and it must
-                // not hold the seat's reader for long after the process it fed is gone.
-                let spawned = Command::new("letibot-mcp")
-                    .args(["room-wait", "--attention", "to_me", "--timeout", "2m"])
-                    .env("CLAUDE_CODE_SESSION_ID", &id)
-                    .env("LETIBOT_ROOM_NAME", &room_name)
-                    .current_dir(&cwd)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::null())
-                    .spawn();
-                let Ok(mut w) = spawned else {
-                    std::thread::sleep(Duration::from_secs(30));
-                    continue;
-                };
-                let stdout = w.stdout.take();
-                *waiter.lock().unwrap_or_else(|e| e.into_inner()) = Some(w);
-                let mut said = String::new();
-                if let Some(mut s) = stdout {
-                    use std::io::Read;
-                    let _ = s.read_to_string(&mut said);
-                }
-                let status = waiter
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .take()
-                    .and_then(|mut w| w.wait().ok());
-                let Some(status) = status else {
-                    // Taken by the process's drop: the session is closing.
-                    return;
-                };
-                let out = std::process::Output {
-                    status,
-                    stdout: said.into_bytes(),
-                    stderr: Vec::new(),
-                };
-                match out.status.code() {
-                    Some(0) => {
-                        let said = String::from_utf8_lossy(&out.stdout).to_string();
-                        if said.trim().is_empty() {
-                            continue;
-                        }
-                        let mut g = stdin.lock().unwrap_or_else(|e| e.into_inner());
-                        let Some(w) = g.as_mut() else { return };
-                        let line = user_line(&room_prompt(&said));
-                        if w.write_all(line.as_bytes())
-                            .and_then(|_| w.write_all(b"\n"))
-                            .and_then(|_| w.flush())
-                            .is_err()
-                        {
-                            return;
-                        }
-                    }
-                    Some(30) => {}
-                    _ => std::thread::sleep(Duration::from_secs(30)),
-                }
-            }
-        })?;
-    Ok(())
-}
-
 impl Drop for Proc {
     fn drop(&mut self) {
-        if let Some(mut w) = self.waiter.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = w.kill();
-            let _ = w.wait();
-        }
         self.close();
         let mut c = self.child.lock().unwrap_or_else(|e| e.into_inner());
         let _ = c.kill();

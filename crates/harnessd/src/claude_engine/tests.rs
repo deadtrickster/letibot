@@ -172,8 +172,8 @@ fn a_session_id_maps_to_one_stable_claude_id() {
         deny: DENY.iter().map(|s| s.to_string()).collect(),
         extra: vec!["--x".into()],
         rm_guard: Some("/bin/harnessd --claude-rm-guard".into()),
-        room_wait: false,
-        room_name: default_room_name(&a),
+        session: "s-1796771920593962810".into(),
+        room_name: None,
     };
     let argv = launch.args();
     let pair = |k: &str, v: &str| argv.windows(2).any(|w| w[0] == k && w[1] == v);
@@ -403,14 +403,6 @@ fn the_rm_guard_keeps_removal_inside_the_working_folder() {
     assert!(rm_outside("rm -rf .", cwd, home).is_some());
     assert!(rm_outside("rm -rf \"$TARGET\"", cwd, home).is_some());
     assert!(rm_outside("FOO=1 /bin/rm /work/other/x", cwd, home).is_some());
-}
-
-/// A room message reaches Claude Code as the turn's words, marked as the room's.
-#[test]
-fn a_room_message_is_a_prompt_that_names_the_room() {
-    let p = room_prompt("#12 [dm] operator -> you: status?\n");
-    assert!(p.starts_with("[letibot room]"));
-    assert!(p.contains("#12 [dm] operator -> you: status?"));
 }
 
 /// The stream names its model and its real context window, from `init` and again from a `result`'s

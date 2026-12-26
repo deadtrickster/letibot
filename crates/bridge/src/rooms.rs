@@ -20,6 +20,34 @@ pub const NAME_ENV: &str = "LETIBOT_ROOM_NAME";
 /// and a fork (a new session id, a copied transcript) a new one.
 pub const SESSION_ENV: &str = "CLAUDE_CODE_SESSION_ID";
 
+/// The letibot session this bridge speaks for, set by the daemon on the `claude -p` that is that
+/// session's engine. The bridge is then one more connection of the session's own seat: the daemon
+/// delivers the seat's mail as turns, and this process only speaks and reads.
+pub const SPEAKS_FOR_ENV: &str = "LETIBOT_ROOM_SESSION";
+
+/// The session named by [`SPEAKS_FOR_ENV`], when this bridge runs inside one.
+pub fn speaks_for() -> Option<String> {
+    std::env::var(SPEAKS_FOR_ENV)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// The label a session this bridge speaks for is drawn by: the name the operator gave
+/// (`$LETIBOT_ROOM_NAME`, a printed `label@box` taken as its label), else the nick or the title
+/// the Claude Code session already had as a seat of its own.
+fn speaking_label() -> Option<String> {
+    if let Ok(named) = std::env::var(NAME_ENV)
+        && !named.trim().is_empty()
+    {
+        let label = letibot_room::chat::label_of_handle(&named);
+        return title_name(label);
+    }
+    session_env()
+        .and_then(|s| read_session_nick(&data_dir(), &s))
+        .or_else(session_title)
+}
+
 /// A name the way every name this module makes is spelled: lowercase, `a-z0-9` and `@` kept, one
 /// `-` for everything else, and no `-` or `@` at an edge.
 fn clean(raw: &str) -> String {
@@ -574,6 +602,9 @@ fn take_refusal(refused: Option<(String, String)>) {
 fn name_cell() -> &'static Mutex<String> {
     static NAME: std::sync::OnceLock<Mutex<String>> = std::sync::OnceLock::new();
     NAME.get_or_init(|| {
+        if let Some(session) = speaks_for() {
+            return Mutex::new(session);
+        }
         let dir = data_dir();
         let cwd = std::env::current_dir().unwrap_or_default();
         let base = base();
@@ -668,6 +699,9 @@ pub(crate) fn cwd() -> PathBuf {
 /// mint is stable too.
 fn mint_seat(dir: &std::path::Path, here: &std::path::Path) -> String {
     let host = letibot_room::id::seat_host(dir);
+    if let Some(session) = speaks_for() {
+        return letibot_room::SeatId::of_session(&host, &session).to_string();
+    }
     if let Some(raw) = std::env::var(SESSION_ENV)
         .ok()
         .map(|s| s.trim().to_string())
@@ -702,6 +736,9 @@ pub fn known_seat() -> Option<String> {
     let dir = data_dir();
     let here = cwd();
     let host = letibot_room::id::seat_host(&dir);
+    if let Some(session) = speaks_for() {
+        return Some(letibot_room::SeatId::of_session(&host, &session).to_string());
+    }
     if let Some(raw) = session_env() {
         return Some(letibot_room::SeatId::of_bridge(&host, &raw).to_string());
     }
@@ -1555,6 +1592,9 @@ impl RoomLink {
         //
         // Once a Claude Code session's seat has spoken, the SEAT decides both: its processes start
         // in different directories, and minting from each would split one seat across two projects.
+        if let Some(speaks_for) = speaks_for() {
+            return self.open_as_session(reader, writer, &speaks_for);
+        }
         let session = session_env();
         let settled = session
             .as_deref()
@@ -1708,6 +1748,80 @@ impl RoomLink {
             .map_err(|e| e.to_string())?;
         *self.inner.live.lock().unwrap_or_else(|e| e.into_inner()) =
             Some(Live { writer, generation });
+        Ok(())
+    }
+
+    /// [`RoomLink::open`] for a bridge inside a letibot session's `claude -p`: one more connection
+    /// of that session's seat, under its id, in the room its folder makes. Nothing is minted or
+    /// kept, and the label the seat had as a Claude Code seat is said for the session.
+    fn open_as_session(
+        &self,
+        mut reader: BufReader<UnixStream>,
+        mut writer: UnixStream,
+        session: &str,
+    ) -> Result<(), String> {
+        let here = std::env::current_dir()
+            .map(|cwd| hello_room(&cwd))
+            .unwrap_or_default();
+        let hello = json!({
+            "type": "hello",
+            "protocol": PROTOCOL,
+            "speaker": { "session": session, "parent": null },
+            "room": here,
+            "seat": "session",
+            "share": true,
+        });
+        write_line(&mut writer, &hello)?;
+        let mut first = String::new();
+        reader
+            .read_line(&mut first)
+            .map_err(|e| format!("reading from the room: {e}"))?;
+        let first: Value = serde_json::from_str(first.trim())
+            .map_err(|_| "the room closed the connection before saying hello".to_string())?;
+        match first["type"].as_str() {
+            Some("welcome") => {
+                let theirs = first["protocol"].as_u64().map(|p| p as u16);
+                if let Some(theirs) = theirs
+                    && let Some(why) = letibot_room::wire::protocol_refusal(theirs)
+                {
+                    return Err(self.go_dark(why));
+                }
+                *self.inner.named.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                *self
+                    .inner
+                    .protocol
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = theirs;
+                *self
+                    .inner
+                    .instance
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = first["instance"].as_u64();
+            }
+            Some("refused") => {
+                return Err(format!(
+                    "the room refused `{session}`: {}",
+                    why(&first["why"])
+                ));
+            }
+            _ => return Err(format!("the room answered hello with {first}")),
+        }
+        let _ = writer.set_read_timeout(None);
+        let _ = writer.set_write_timeout(None);
+        let generation = self.inner.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let weak = Arc::downgrade(&self.inner);
+        std::thread::Builder::new()
+            .name("room-read".into())
+            .spawn(move || read_loop(reader, weak, generation))
+            .map_err(|e| e.to_string())?;
+        *self.inner.live.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(Live { writer, generation });
+        if let Some(label) = speaking_label() {
+            // A label another live seat holds is refused; the seat keeps answering to its id.
+            if let Ok(reply) = self.round_trip(&json!({ "type": "nick", "nick": label })) {
+                remember_printed(reply["handle"].as_str().unwrap_or(""));
+            }
+        }
         Ok(())
     }
 
@@ -3378,6 +3492,15 @@ pub fn wait_marked(
     // two processes agree on the folder and not on an id - Claude Code's session id reaches its
     // MCP server and may not reach the monitor that runs this loop - so the waiter names none and
     // the room attaches it to the seat that holds the name.
+    // Inside a letibot session the daemon delivers the seat's mail as turns: a waiter here would
+    // move the session's cursor past lines its daemon has yet to hand over.
+    if speaks_for().is_some() {
+        eprintln!(
+            "letibot-mcp: this Claude Code is a letibot session's engine; letibot delivers its \
+             room messages, so no waiter is needed"
+        );
+        return (CHANNEL_DELIVERS, String::new());
+    }
     link.as_reader();
     // A session started with the development-channels flag already gets every room message as a
     // channel frame, so the waiter steps aside rather than wake the seat twice. Only for the

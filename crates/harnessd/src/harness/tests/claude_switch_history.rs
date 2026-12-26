@@ -21,7 +21,6 @@ fn a_seat(tag: &str) -> (OwnBox, std::path::PathBuf, Config) {
     cfg.notes_home = Some(own.notes().to_path_buf());
     cfg.providers_file = Some(own.providers().to_path_buf());
     cfg.web_search = None;
-    cfg.claude_room_wait = false;
     (own, bin, cfg)
 }
 

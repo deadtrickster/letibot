@@ -354,12 +354,8 @@ impl Harness {
             rm_guard: std::env::current_exe()
                 .ok()
                 .map(|exe| format!("{} {}", exe.display(), crate::claude_engine::RM_GUARD_FLAG)),
-            room_wait: self.cfg.claude_room_wait,
-            room_name: self
-                .cfg
-                .claude_room_name
-                .clone()
-                .unwrap_or_else(|| crate::claude_engine::default_room_name(&id)),
+            session: self.cfg.session_id.clone(),
+            room_name: self.cfg.claude_room_name.clone(),
         })
     }
 
@@ -385,9 +381,26 @@ impl Harness {
                 h.warn("claude_reaped", s);
             }
         });
-        Proc::spawn(&self.cfg.workspace, &launch, ring, say).map_err(|e| {
+        let proc = Proc::spawn(&self.cfg.workspace, &launch, ring, say).map_err(|e| {
             HarnessError::Setup(format!("could not start `claude -p` for this session: {e}"))
-        })
+        })?;
+        self.claude_take_room_name();
+        Ok(proc)
+    }
+
+    /// Draw this session's seat by the room name the operator gave its Claude Code, so a message
+    /// to that name is this session's. The bridge inside `claude -p` says it too once it connects;
+    /// this covers the time before, and a process that is not running.
+    pub(crate) fn claude_take_room_name(&self) {
+        if self.cfg.engine != Engine::Claude {
+            return;
+        }
+        let (Some(name), Some(room)) = (&self.cfg.claude_room_name, &self.room) else {
+            return;
+        };
+        if let Err(why) = room.nick(letibot_room::chat::label_of_handle(name)) {
+            self.hub.warn("claude_room_name", why);
+        }
     }
 
     /// One turn: write `line` when there is one, then draw Claude Code's turn until its `result`.

@@ -1196,6 +1196,23 @@ impl SessionRoom {
         }
     }
 
+    /// Take `nick` as the label this session's seat is drawn by, so a seat addressed by that name
+    /// is this session. The room refuses one another live seat holds, with that seat named.
+    pub fn nick(&self, nick: &str) -> Result<String, String> {
+        let response = self
+            .client
+            .request(&Request::Nick {
+                id: String::new(),
+                nick: nick.to_string(),
+            })
+            .map_err(|e| format!("the room at {} did not answer: {e}", self.socket.display()))?;
+        match response {
+            Response::Nicked { nick, .. } => Ok(nick),
+            Response::Refused { why, .. } => Err(format!("the room refused the nick: {why}")),
+            other => Err(format!("the room answered a nick with {other:?}")),
+        }
+    }
+
     /// Take one of this session's asks back: its row was done, cancelled, detached or re-worded, so
     /// the target must stop being nagged by a question nobody waits for. The room pass sends this;
     /// no model verb does.

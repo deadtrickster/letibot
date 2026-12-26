@@ -433,6 +433,8 @@ fn the_clients_that_cannot_hear_a_room_event_say_so_where_a_person_looks() {
                     "letibot_room::chat::drawn(",
                     // The one printed handle: the bridge names itself name@box.
                     "letibot_room::chat::handle_of(",
+                    // A seat's label read out of a printed `label@box` the operator named.
+                    "letibot_room::chat::label_of_handle(",
                     // The seats routes print a seat's short id and pick out the DM room.
                     "letibot_room::chat::short_id(",
                     "letibot_room::chat::DM_ROOM",

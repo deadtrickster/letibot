@@ -8832,13 +8832,23 @@ impl Server {
                 if seat.is_wide() || me.inner.stop.load(Ordering::SeqCst) {
                     return;
                 }
-                let events = me.with_room(&project, |room| {
-                    room.note_gone(
-                        &speaker.session,
-                        &format!("`{}`'s room connection closed", speaker.session),
-                        now_ms(),
-                    )
-                });
+                // A session whose daemon link is still here is not gone: the bridge inside its
+                // `claude -p` closing takes none of the session's claims.
+                let still_here = me
+                    .conn_list()
+                    .iter()
+                    .any(|c| c.who.session == speaker.session);
+                let events = if still_here {
+                    Vec::new()
+                } else {
+                    me.with_room(&project, |room| {
+                        room.note_gone(
+                            &speaker.session,
+                            &format!("`{}`'s room connection closed", speaker.session),
+                            now_ms(),
+                        )
+                    })
+                };
                 me.route(&project, &events);
                 // A subtree room ends with its last member's LINK, and a socket closing is that
                 // fact however two members' closes are ordered - see `Server::end_if_empty`. LAST,
