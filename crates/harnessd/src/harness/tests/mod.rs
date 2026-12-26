@@ -271,12 +271,13 @@ mod shadow_during;
 mod shadow_turn_end;
 // The shown-lines gate across a fold and a reopen (R529).
 mod shown_lines;
-// R705: a door whose window cannot hold the conversation is no fallback and no switch.
+// A door whose window cannot hold the conversation: the move folds first.
 mod smaller_window;
 mod spawn_model_words;
 mod stable_prefix_order;
 mod status_model;
 mod steer_door;
+mod switch_to_a_smaller_window;
 // A closed session lets go of its store: the descriptors, and the gate the hub's door held.
 mod store_release;
 mod store_writes;

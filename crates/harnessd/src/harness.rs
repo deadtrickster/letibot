@@ -635,6 +635,12 @@ pub struct Harness {
     /// field and not a hub queue, because the request is answered the moment it is taken and what is
     /// left is one act at one moment. A queue would let two switches stack.
     pending_switch: Option<PendingSwitch>,
+    /// A fold for a move onto a smaller window failed on every door that could write it: a
+    /// `[fallback]` candidate that needs one is skipped rather than folded again every turn.
+    move_fold_failed: bool,
+    /// The model a `[fallback]` move is leaving because it refused: it does not write the fold
+    /// that move needs.
+    refused_door: Option<String>,
     /// What `providers.toml` was the last time this session's rows were computed from it: the gate
     /// of [`Harness::follow_providers`], seeded at open beside the first publish. Per session, since
     /// each harness publishes its own rows from its own read of the file.
@@ -3441,6 +3447,7 @@ pub(crate) mod limit;
 mod limit_hook;
 pub use limit_hook::QuestionSlot;
 mod models;
+mod move_fold;
 pub(crate) mod nags;
 mod note_accept;
 pub(crate) mod open;

@@ -5073,6 +5073,8 @@ impl Harness {
             switch_back: None,
             // Nothing waiting: a switch asked for between turns takes effect at once.
             pending_switch: None,
+            move_fold_failed: false,
+            refused_door: None,
             providers_seen,
             door_seen,
             door_built,

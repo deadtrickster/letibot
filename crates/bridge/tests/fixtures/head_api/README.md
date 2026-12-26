@@ -275,8 +275,8 @@ Rules the set pins:
   the catalogue's count or `null`. `POST …/model` answers `{"current":…, "applies":…}`, where
   `applies` is the moment the switch took (`now`, or the moment the daemon parked it for); a door
   this box cannot take is `400 unknown_model`, a `when` that names no moment `400 bad_when`, and a
-  door whose window cannot hold the conversation `409 window_too_small` with `resident` and `window`
-  beside the message (R705). `POST …/mode` answers `{"mode": …}` with the point as the daemon's row
+  door whose window cannot hold the conversation, when no door could fold it to fit,
+  `409 window_too_small` with `resident` and `window` beside the message. `POST …/mode` answers `{"mode": …}` with the point as the daemon's row
   spells it, `400 unknown_mode` for a word that names none, and `202 {"pending_card": …}` for
   `allow-all` - which this server may not grant on a program's word, only ask (R486/R535). The dock
   lists that ask as a `"kind": "mode"` card of this session's, and answering it from the dock is the

@@ -5705,17 +5705,17 @@ impl Harness {
                 self.fallback_skip(&name, &why);
                 continue;
             }
-            // R705: and one whose window the conversation no longer fits. The field moved a
-            // session holding 526k tokens onto a 262144-token door and every turn after died at
-            // the wall: a fallback into that wall is not a way out. With no name left that fits,
-            // the session stays where it is, which is `after_the_ladder`'s own answer - parked on
-            // the limited model until it lifts, said once.
-            if let Some((resident, window)) = self.too_small_for_it_by_name(&name) {
+            // A smaller window is taken with a fold at the move, unless that fold already
+            // failed for this session: then it would fail again every turn.
+            if self.move_fold_failed
+                && let Some((resident, window)) = self.too_small_for_it_by_name(&name)
+            {
                 self.fallback_skip(
                     &name,
                     &format!(
                         "this conversation holds about {resident} tokens and that door's window \
-                         is {window}, which cannot hold it and the turn after"
+                         is {window}, and a fold to fit a smaller window already failed for this \
+                         session"
                     ),
                 );
                 continue;
@@ -5854,6 +5854,7 @@ impl Harness {
         // fallback is a switch nobody typed, so the sentence that matters is
         // `fallback_notice`'s, said by the caller with the provider's own refusal in it.
         let target = model_name_of(&Some(pc.clone()));
+        self.refused_door = Some(here.clone());
         self.pend_switch(Some(pc), target.clone());
         if let Some(p) = self.pending_switch.as_mut() {
             p.forced = true;

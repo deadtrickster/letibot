@@ -932,10 +932,11 @@ answers `{"current":"…","applies":"now"}`. `when` is `now`, `turn_end`, `next_
 `applies` says which moment the switch took, so a `turn_end` asked of a running turn answers
 `"applies":"turn_end"` with `current` still the model that turn started on, and `on_compaction`
 stands at `"on_compaction"` until a fold comes. A door this box cannot take is `400 unknown_model`
-with the daemon's own sentence; a `when` that names no moment is `400 bad_when`; and a door whose
-window cannot hold the conversation is `409 window_too_small`, carrying both counts -
-`{"error":{"code":"window_too_small","resident":526000,"window":262144,"message":"…"}}` - because the
-fix is a fold, not a retry (R705).
+with the daemon's own sentence; a `when` that names no moment is `400 bad_when`. A door whose
+window cannot hold the conversation is moved onto by folding first, written by the model being left
+when it answers and by the new door otherwise. When neither fold lands the answer is
+`409 window_too_small`, carrying both counts -
+`{"error":{"code":"window_too_small","resident":526000,"window":262144,"message":"…"}}`.
 
 `POST …/mode` with `{"mode":"default"}` moves a permission point, in the words the daemon's parser
 takes - `default`, `read-only`, `writes-allowed`, `automode`, `allow-all` - and answers
