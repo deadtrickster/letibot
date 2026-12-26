@@ -462,6 +462,21 @@ reports "(no operator line)" for a transcript whose first `user` line is machine
 `<pasted_content>` frame's closing tag carries its id, so matching `</tag>` exactly misses every
 paste.
 
+### Continuing one in letibot
+
+`letibot --continue claude-<id>` (or `cc-<id>`, or a unique id prefix) moves a Claude Code
+conversation into letibot in one command. The first time it opens a new session `claude-<id>` in
+the transcript's folder: the transcript is imported so heads show the history, and the turns run on
+the Claude engine with `claude -p --resume <id>`, so the model keeps its own context. The seat takes
+the name the old Claude Code seat had in the rooms (`--claude-room-name` overrides), so a DM to the
+old handle reaches it. Later runs reopen the session holding the conversation: the `claude-<id>`
+one, a session switched with `/models claude#<id>`, or an earlier `cc-<id>` import. Exit the Claude
+Code that holds the conversation first: two writers would fork its transcript. An unknown id is
+refused with the closest transcripts. `harnessd --find-foreign WORD` is the lookup.
+
+`--continue oc-<id>` (`opencode-<id>`) imports an opencode session. Import only: opencode has no
+engine here, so its turns run on letibot's own model.
+
 ## What is measured
 
 `crates/bridge/tests/transcript.rs` and `crates/bridge/tests/mode_consent.rs` drive the daemon's own

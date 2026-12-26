@@ -395,12 +395,34 @@ impl Harness {
         if self.cfg.engine != Engine::Claude {
             return;
         }
-        let (Some(name), Some(room)) = (&self.cfg.claude_room_name, &self.room) else {
+        let Some(room) = &self.room else {
             return;
         };
-        if let Err(why) = room.nick(letibot_room::chat::label_of_handle(name)) {
+        let Some(name) = self
+            .cfg
+            .claude_room_name
+            .clone()
+            .or_else(|| self.claude_old_seat_name(room))
+        else {
+            return;
+        };
+        if let Err(why) = room.nick(letibot_room::chat::label_of_handle(&name)) {
             self.hub.warn("claude_room_name", why);
         }
+    }
+
+    /// The name the Claude Code session this one resumes had as its own seat (`<box>/cc-<id>`),
+    /// so a dm to its old handle reaches the session that continues it.
+    fn claude_old_seat_name(&self, room: &crate::room::link::SessionRoom) -> Option<String> {
+        let id = self.cfg.claude.session.as_deref()?;
+        let local = format!("{}{id}", letibot_room::id::BRIDGE);
+        room.roster_handles()
+            .into_iter()
+            .find(|(_, seat)| seat.rsplit('/').next() == Some(local.as_str()))
+            .map(|(name, _)| name)
+            .filter(|name| {
+                letibot_room::chat::valid_nick(letibot_room::chat::label_of_handle(name))
+            })
     }
 
     /// One turn: write `line` when there is one, then draw Claude Code's turn until its `result`.

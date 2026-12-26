@@ -1712,9 +1712,9 @@ pub fn serve_conn_on(
                     }
                 } else {
                     match registry.resumable(&session_id) {
-                        // An `oc-` id is imported, not resumed: it marks an opencode conversation, and
-                        // nothing is in the store to restore one.
-                        None if session_id.starts_with("oc-") => {
+                        // An `oc-` or `claude-` id is imported, not resumed: it marks an opencode or
+                        // Claude Code conversation, and nothing is in the store to restore one.
+                        None if ["oc-", "claude-"].iter().any(|p| session_id.starts_with(p)) => {
                             match registry.create(&session_id, "", SessionWiring::default()) {
                                 Ok(_) => ServerFrame::Sessions {
                                     sessions: registry.list(),

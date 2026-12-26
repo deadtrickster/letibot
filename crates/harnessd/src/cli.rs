@@ -40,6 +40,7 @@
 
 use std::path::PathBuf;
 
+pub(crate) mod continue_foreign;
 mod help;
 /// The one-shot's job tail, in a file of its own: it is the only part of this loop that waits.
 mod oneshot;
@@ -901,6 +902,8 @@ fn run_armed(args: &[String], record: &crate::start_record::Record) -> Result<i3
             "--any-origin" => any_origin = true,
             "--resolve-session" => query = Some(Query::Resolve(next()?)),
             "--find-session" => query = Some(Query::Find(next()?)),
+            // `letibot --continue claude-<id>`: the session continuing that conversation.
+            "--find-foreign" => query = Some(Query::Foreign(next()?)),
             "--tsv" => tsv = true,
             "--all" => list_all = true,
             "--rename" => {
@@ -2731,6 +2734,34 @@ fn list_claude_in(dir: &std::path::Path, tsv: bool) -> Result<i32, String> {
     Ok(0)
 }
 
+/// `--find-foreign WORD`: one line for the launcher (`open|new`, id, title, folder), or the
+/// refusal with the transcripts the word could have meant. A box with no store yet holds nothing.
+fn find_foreign(cfg: &Config, word: &str) -> Result<i32, String> {
+    use continue_foreign::Word;
+    let stored = cfg
+        .store_at()
+        .and_then(|at| at.open_existing().ok())
+        .and_then(|s| s.list_sessions().ok())
+        .unwrap_or_default();
+    let target = match continue_foreign::parse(word) {
+        Some(Word::Claude(typed)) => {
+            let dir = letibot_claude::default_projects_dir()
+                .ok_or("no $HOME, so no Claude Code transcript directory to read")?;
+            let src = letibot_claude::Source::open(&dir).map_err(|e| e.to_string())?;
+            let list = src.sessions().map_err(|e| e.to_string())?;
+            continue_foreign::claude_target(&list, &stored, typed, &dir)?
+        }
+        Some(Word::Opencode(typed)) => continue_foreign::opencode_target(&stored, typed)?,
+        None => {
+            return Err(format!(
+                "`{word}` names no conversation: `claude-<id>`, `cc-<id>`, `opencode-<id>` or                  `oc-<id>`"
+            ));
+        }
+    };
+    println!("{}", target.line());
+    Ok(0)
+}
+
 /// Write this session's conversation out as a Claude Code transcript and a Markdown
 /// copy, into `to`. Two files, and they promise different things
 fn handover(
@@ -2987,6 +3018,8 @@ enum Query {
     Latest,
     Resolve(String),
     Find(String),
+    /// The session that continues a Claude Code (`claude-`/`cc-`) or opencode conversation.
+    Foreign(String),
     Rename(String, String),
     Delete(String),
     /// Put a session out of sight, or bring it back, with the reason the operator gave.
@@ -3256,6 +3289,7 @@ fn run_query(
         Query::Providers => return list_providers(cfg.providers_file.as_deref()),
         Query::Note { transcript, text } => return append_note(transcript, text),
         Query::Revert { transcript, backup } => return revert_transcript(transcript, backup),
+        Query::Foreign(word) => return find_foreign(cfg, word),
         _ => {}
     }
     // `--note-continued` needs the store - it composes the line out of the session's own
@@ -3289,7 +3323,11 @@ fn run_query(
     match q {
         // Answered above, before the store was asked for. Here only because a `match` must be
         // exhaustive
-        Query::ListClaude | Query::Providers | Query::Note { .. } | Query::Revert { .. } => Ok(0),
+        Query::ListClaude
+        | Query::Providers
+        | Query::Note { .. }
+        | Query::Revert { .. }
+        | Query::Foreign(_) => Ok(0),
         // This session's conversation, as a transcript Claude Code can resume, plus a
         // Markdown copy (Package H). The rows come from the store, which is the only place
         // a finished conversation exists whole.
