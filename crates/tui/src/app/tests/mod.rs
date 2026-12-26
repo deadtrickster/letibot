@@ -1518,6 +1518,7 @@ mod header_ctx;
 mod hits;
 mod host_build;
 mod host_warm;
+mod inline_code;
 mod jobcard;
 mod jobs;
 mod limit_notice;

@@ -15,7 +15,7 @@ impl App {
     pub(crate) fn skills_lines(&mut self, w: usize) -> Vec<String> {
         let (content, stops) = self.skills_view(w);
         self.skills_stop_rows = stops;
-        crate::ui::render::row_strings(&content.lines, self.cfg.palette())
+        crate::ui::render::text_rows(&content.lines, self.cfg.palette())
     }
 
     /// The skills a `/` filter keeps, as indices into [`App::skills`]: every skill when nothing

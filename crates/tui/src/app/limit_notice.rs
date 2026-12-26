@@ -46,6 +46,6 @@ impl App {
             return Vec::new();
         };
         let said = format!("{said} · ctrl-n dismisses");
-        crate::ui::render::row_strings(&facts::warning(&said, w), self.cfg.palette())
+        crate::ui::render::text_rows(&facts::warning(&said, w), self.cfg.palette())
     }
 }

@@ -416,7 +416,7 @@ fn a_restart_or_stale_shape_this_head_does_not_know_falls_back() {
     let screen = a.screen(200, 40);
     let joined = screen.join("\n");
     assert_eq!(
-        rows_with(&screen, "session · restart · subagent `s-1`").len(),
+        rows_with(&screen, "session · restart · subagent s-1").len(),
         1,
         "{joined}"
     );

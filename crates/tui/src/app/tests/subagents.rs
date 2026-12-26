@@ -2161,7 +2161,7 @@ fn a_held_childs_row_names_the_job_it_is_held_for_and_stays_live() {
     a.key(Key::CtrlG);
     let screen = a.screen(120, 24).join("\n");
     assert!(
-        screen.contains("`tests · j41`"),
+        screen.contains("tests · j41"),
         "the child's row does not name the job it is held for:\n{screen}"
     );
     assert!(
@@ -2261,8 +2261,10 @@ fn a_queued_child_is_drawn_as_queued_and_not_as_running() {
     // says what the child waits for instead of leaving `waiting` as the whole story.
     a.key(Key::CtrlG);
     let screen = a.screen(120, 24).join("\n");
+    // The cap's own name is drawn as code, so its colour splits the row's words: the sentence is
+    // read in the two halves the escape leaves.
     assert!(
-        screen.contains("the `[subagents]` running cap is full"),
+        screen.contains("queued: the ") && screen.contains("running cap is full"),
         "the row does not say what the child waits for:\n{screen}"
     );
     assert!(
@@ -3119,7 +3121,7 @@ fn a_waiting_childs_row_keeps_its_task_as_the_title() {
     // And the wait is said where it belongs: the child's own line under its row.
     let screen = a.screen(120, 24).join("\n");
     assert!(
-        screen.contains("waiting on 1 job(s) it started: `j71070`"),
+        screen.contains("waiting on 1 job(s) it started: j71070"),
         "the pane does not say what the child waits for:\n{screen}"
     );
 }

@@ -151,7 +151,7 @@ impl App {
                     }
                 );
                 let mut out = vec![
-                    crate::ui::render::row_strings(
+                    crate::ui::render::text_rows(
                         &[rano::agent::pane::faint(crate::ui::render::trim_to(
                             &strip, term_w,
                         ))],

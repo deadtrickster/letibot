@@ -3,7 +3,7 @@
 
 use crate::app::*;
 use crate::ui::panes::queue::Standings;
-use crate::ui::render::{row, row_strings, trim_to, visible_width, wrap};
+use crate::ui::render::{row, row_strings, text_rows, trim_to, visible_width, wrap};
 use crate::ui::*;
 use rano::agent::composer::{BoxBottom, BoxTop};
 use rano::agent::screens;
@@ -1440,7 +1440,7 @@ impl App {
                         "  that row is gone — esc goes back to the pane",
                     )]
                 });
-                let rows = row_strings(&lines, self.cfg.palette());
+                let rows = text_rows(&lines, self.cfg.palette());
                 self.pane_window(rows, room)
             }
             Drawn::Conversation => {

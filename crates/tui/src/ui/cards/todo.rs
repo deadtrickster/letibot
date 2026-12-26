@@ -1,7 +1,7 @@
 //! The todo card: writing a todo, field by field.
 
 use crate::app::*;
-use crate::ui::render::row_strings;
+use crate::ui::render::text_rows;
 use rano::agent::todos::{TodoCard, TodoField as Field};
 
 impl App {
@@ -25,6 +25,6 @@ impl App {
                 TodoField::When => Field::When,
             },
         };
-        row_strings(&card.lines(w), self.cfg.palette())
+        text_rows(&card.lines(w), self.cfg.palette())
     }
 }

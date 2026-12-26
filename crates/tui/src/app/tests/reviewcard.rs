@@ -42,12 +42,16 @@ const OPERATORS_LINE: &str = "review · agent/panic-groupingsets-join · could n
 /// Every session shape, and the line it draws.
 fn session_shapes() -> Vec<(&'static str, &'static str, String)> {
     vec![
-        ("parked, could not decide", CANNOT_DECIDE, OPERATORS_LINE.to_string()),
+        (
+            "parked, could not decide",
+            CANNOT_DECIDE,
+            OPERATORS_LINE.to_string(),
+        ),
         (
             "parked, blocked",
             BLOCKED,
             format!(
-                "review · {BRANCH} · blocked · the reviewer `s-gatekeeper-sub-17920` vanished \
+                "review · {BRANCH} · blocked · the reviewer s-gatekeeper-sub-17920 vanished \
                  without a verdict · click for details"
             ),
         ),
@@ -61,7 +65,7 @@ fn session_shapes() -> Vec<(&'static str, &'static str, String)> {
         (
             "parked, the red tip's review blocked",
             RED_TIP_BLOCKED,
-            "review · main's red tip 60bf819c · blocked · a reviewer for `main` could not start… · \
+            "review · main's red tip 60bf819c · blocked · a reviewer for main could not start… · \
              click for details"
                 .to_string(),
         ),

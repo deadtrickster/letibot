@@ -3,7 +3,7 @@
 //! standings, the scope and the gate tails stay here, because only the head knows them.
 
 use crate::app::*;
-use crate::ui::render::row_strings;
+use crate::ui::render::text_rows;
 use letibot_sessionlog::event::{QueueMerge, QueueReview, QueueSnapshot};
 use rano::agent::pane::{self, PaneLines};
 
@@ -155,7 +155,7 @@ impl App {
             out.push(pane::title("the queue"));
             out.blank();
             out.push(pane::faint("    asking the daemon for the queues…"));
-            return row_strings(&out.lines, self.cfg.palette());
+            return text_rows(&out.lines, self.cfg.palette());
         }
         if let Some(lines) = self.queue_plugin_lines(w) {
             return lines;
@@ -174,7 +174,7 @@ impl App {
             "    `/queue plugin` asks it again",
             w,
         )));
-        row_strings(&out.lines, self.cfg.palette())
+        text_rows(&out.lines, self.cfg.palette())
     }
 
     /// The entry read whole: the plugin's `detail`, hosted. The layer writes the prose on the row;
@@ -215,7 +215,7 @@ impl App {
                 out
             }
         };
-        row_strings(&lines.lines, self.cfg.palette())
+        text_rows(&lines.lines, self.cfg.palette())
     }
 
     /// Into the session of the reviewer working the row - the row opened whole, else the one

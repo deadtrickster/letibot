@@ -183,7 +183,7 @@ fn a_red_target_is_an_alarm_and_its_review_reads_as_the_target() {
         screen.contains("main in letibot is red"),
         "the alarm: {screen}"
     );
-    assert!(screen.contains("`cargo test` failed"), "{screen}");
+    assert!(screen.contains("cargo test failed"), "{screen}");
     assert!(
         screen.contains("main's own tip"),
         "the target's own review reads as a target: {screen}"
@@ -577,7 +577,7 @@ fn a_session_outside_every_repository_is_told_and_offered_all() {
     let rows = a.screen(160, 40);
     let screen = rows.join("\n");
     assert!(
-        screen.contains("/home/dead is in no repository") && screen.contains("`/queue all`"),
+        screen.contains("/home/dead is in no repository") && screen.contains("/queue all"),
         "{screen}"
     );
     assert!(!screen.contains("agent/mine"), "{screen}");

@@ -642,7 +642,16 @@ fn the_todo_header_counts_the_rows_the_pane_draws() {
     assert_eq!(drawn("[ ] "), 2, "two open rows, one of them the model's");
     assert_eq!(drawn("[~] "), 1, "one started");
     assert_eq!(drawn("[x] "), 1, "one finished");
-    assert_eq!(drawn("[p] "), 1, "one set aside");
+    // The postponed row by its own words: the note under the list opens with the same mark and is
+    // not a row of the board.
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|l| l.contains("[p] ") && l.contains("push once CI lands"))
+            .count(),
+        1,
+        "one set aside"
+    );
 
     let screen = a.screen(120, 40).join("\n");
     assert!(
@@ -2445,7 +2454,7 @@ fn the_overlay_shows_what_the_row_needs() {
     a.key(Key::Enter);
     let screen = a.screen(120, 30).join("\n");
     assert!(
-        screen.contains("needs row `seat the tool`, job j89"),
+        screen.contains("needs row seat the tool, job j89"),
         "{screen}"
     );
 }
@@ -2603,7 +2612,7 @@ fn a_board_waiting_on_the_operator_draws_a_resident_line() {
     waiting_board(&mut a);
     let line = a.waiting_line(200).join("");
     assert!(
-        line.contains("\"which database should staging use?\" on `deploy the staging box`"),
+        line.contains("\"which database should staging use?\" on deploy the staging box"),
         "{line}"
     );
     assert!(line.contains("alt-a to answer"), "{line}");
@@ -3592,7 +3601,7 @@ fn a_row_waiting_on_another_session_is_drawn_with_the_peer_and_the_ask() {
     a.todos_open = Some(TodoStop::Theirs("wire the port".into()));
     let card = a.todos_open_lines(120).join("\n");
     assert!(
-        card.contains("the session `serenedb` — asked \"which port?\" (ask #4211 in host)"),
+        card.contains("the session serenedb — asked \"which port?\" (ask #4211 in host)"),
         "{card}"
     );
 }

@@ -2,7 +2,7 @@
 //! `rano::agent::quit` from the counts this head keeps.
 
 use crate::app::*;
-use crate::ui::render::row_strings;
+use crate::ui::render::text_rows;
 use rano::agent::quit::QuitCard;
 use rano::render::{Line, Span, wrap};
 use rano::style::Role;
@@ -31,7 +31,7 @@ impl App {
     }
 
     pub(crate) fn quit_card_lines(&self, w: usize) -> Vec<String> {
-        let mut rows = row_strings(&self.quit_view().lines(w), self.cfg.palette());
+        let mut rows = text_rows(&self.quit_view().lines(w), self.cfg.palette());
         for said in [self.unsaved_buffers(), self.also_killing()]
             .into_iter()
             .flatten()

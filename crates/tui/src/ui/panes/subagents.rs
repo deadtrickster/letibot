@@ -1,7 +1,7 @@
 //! The subagents pane: the tree of children this session spawned, and a child's output.
 
 use crate::app::*;
-use crate::ui::render::row_strings;
+use crate::ui::render::text_rows;
 use crate::ui::*;
 use letibot_sessionlog::event::{Envelope, SessionEvent};
 use letibot_sessionlog::view::SnapshotItem;
@@ -51,7 +51,7 @@ impl App {
         let content = self.with_progress_marks(content, &stops);
         let content = self.with_held_rows(content, &stops);
         self.subagents_stop_rows = content.stop_rows;
-        row_strings(&content.lines, self.cfg.palette())
+        text_rows(&content.lines, self.cfg.palette())
     }
 
     /// A queued child's row, drawn with this head's own mark. The state word rano is handed for a
@@ -331,7 +331,7 @@ impl App {
         };
         let l = frame.layout(room, v.lines.len(), v.scroll);
         v.scroll = l.scroll;
-        let mut out = row_strings(&l.head, p);
+        let mut out = text_rows(&l.head, p);
         // The child's own rows, already drawn by this head's renderer.
         out.extend(v.lines[l.start..l.end].iter().cloned());
         out.extend(std::iter::repeat_n(String::new(), l.pad));

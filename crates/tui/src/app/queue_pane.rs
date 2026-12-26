@@ -493,7 +493,7 @@ impl App {
         let content = crate::ui::panes::plugin::content(&view, screen, self.queue_sel, w);
         self.queue_stop_rows = content.lines.stop_rows.clone();
         self.queue_held = Some(view);
-        Some(crate::ui::render::row_strings(
+        Some(crate::ui::render::text_rows(
             &content.lines.lines,
             self.cfg.palette(),
         ))

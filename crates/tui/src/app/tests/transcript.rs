@@ -1009,10 +1009,12 @@ fn the_conversation_rung_hides_no_warning_no_card_and_no_liveness() {
     a.invalidate_history();
     let frame = a.screen(100, 40);
     let all = frame.join("\n");
-    // A warning is held in `/notes` at every rung, and drawn at none: the ladder is about the
-    // conversation's rows, and a warning is not one.
+    // A warning is held in `/notes` at every rung, and drawn as no row of the conversation: the
+    // ladder is about the conversation's rows, and a warning is not one. The alarm on the composer's
+    // edge is the one place it is said at all, and it names the fault's own words rather than a code.
+    let rows: Vec<&str> = all.lines().filter(|l| !l.contains('⚠')).collect();
     assert!(
-        !all.contains("WARNING-MAGIC-SENTENCE"),
+        !rows.join("\n").contains("WARNING-MAGIC-SENTENCE"),
         "a warning drew a row: {all}"
     );
     assert!(

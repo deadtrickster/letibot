@@ -2,7 +2,7 @@
 //! the daemon's session list and the setting's choices this head holds.
 
 use crate::app::*;
-use crate::ui::render::row_strings;
+use crate::ui::render::text_rows;
 use rano::agent::picker::{SettingPicker, SettingValue};
 
 /// How the setting card's keys are named on the hint bar: a row number MARKS the row and Enter
@@ -66,7 +66,7 @@ impl App {
             })
             .collect();
         let lines: Vec<_> = field.into_iter().chain(content.lines).collect();
-        (row_strings(&lines, self.cfg.palette()), spans)
+        (text_rows(&lines, self.cfg.palette()), spans)
     }
 
     /// The setting card: one renderer for `/mode`, `/models`, `/verbosity` and `/diff`, because
@@ -124,6 +124,6 @@ impl App {
             .enumerate()
             .map(|(k, &start)| start..stops.get(k + 1).copied().unwrap_or(foot).max(start + 1))
             .collect();
-        (row_strings(&content.lines, self.cfg.palette()), spans)
+        (text_rows(&content.lines, self.cfg.palette()), spans)
     }
 }

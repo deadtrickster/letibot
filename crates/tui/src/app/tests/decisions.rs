@@ -323,7 +323,7 @@ fn the_card_draws_the_reason_a_rung_is_missing() {
         .find(|l| l.contains("not offered for the session"))
         .expect("the card said nothing about the rung it dropped");
     assert!(
-        note.contains("`$PWD/target`"),
+        note.contains("$PWD/target"),
         "the note does not name the word a person would rewrite: {note}"
     );
     // Under the ladder, not buried in the evidence above it: it is a fact about what can
@@ -405,11 +405,7 @@ fn the_command_being_approved_gets_its_own_line() {
 
     // The question above it names the tool and the access, and does NOT repeat
     // the command or carry layer A's vocabulary.
-    assert!(
-        lines[0].contains("`bash` wants exec access"),
-        "{}",
-        lines[0]
-    );
+    assert!(lines[0].contains("bash wants exec access"), "{}", lines[0]);
     assert!(
         !lines[0].contains(cmd),
         "the command is back in the headline: {}",
@@ -447,7 +443,7 @@ fn the_card_says_the_declared_access_is_what_asks() {
     let exec = says("exec");
     assert!(exec.contains("the access is what asks"), "{exec}");
     assert!(
-        exec.contains("a tool declared to `exec`"),
+        exec.contains("a tool declared to exec"),
         "the clause names the declaration the headline already named: {exec}"
     );
     // Under the two statements it joins, because that is what it joins.
@@ -1820,8 +1816,8 @@ fn a_permission_card_reads_in_russian_at_eighty_columns() {
         "Разрешить один раз",
         "Запретить",
         "Запретить и объяснить модели почему",
-        "Разрешить `cargo` (этот класс) до конца сеанса",
-        "Разрешить всегда `cargo test`",
+        "Разрешить cargo (этот класс) до конца сеанса",
+        "Разрешить всегда cargo test",
     ] {
         assert!(
             russian.contains(said),
@@ -1946,7 +1942,7 @@ fn the_grant_sentence_gives_its_rows_to_the_evidence_on_a_short_pane() {
     typed(&mut a, "mv*");
     let short = a.screen(80, 15).join("\n");
     assert!(
-        short.contains("writes the rule `mv*` to permission.json"),
+        short.contains("writes the rule mv* to permission.json"),
         "the rule preview stays:\n{short}"
     );
     assert!(
