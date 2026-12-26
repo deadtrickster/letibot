@@ -1192,6 +1192,7 @@ impl App {
         self.edit_area = crate::ui::editor::editor_inner(x, y, w, room).into();
         self.file_rows.clear();
         self.notice_rows.clear();
+        self.background_rows.clear();
         // And a finished child's lines with them - a frame with no conversation on it draws no
         // settlement, and a click measured against the last frame's rows would switch to a child
         // from under whatever is covering it now.
@@ -1477,6 +1478,10 @@ impl App {
                 // this same window - the shift is the same one, and a record that forgot it is
                 // the whole defect this list's note describes.
                 for (row, _) in &mut self.call_rows {
+                    *row += y;
+                }
+                // And a background run's line, which is a history row's first line (`app::background`).
+                for (row, _) in &mut self.background_rows {
                     *row += y;
                 }
                 rows

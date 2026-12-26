@@ -234,6 +234,12 @@ impl App {
                 self.open_latest_notice();
                 return None;
             }
+            // alt-u opens or folds the newest background run in place - the key for what a click on
+            // its line does (`app::background`); with none folded, it says so.
+            Key::AltU => {
+                self.toggle_newest_background();
+                return None;
+            }
             // alt-t opens the newest call whose arguments carry prose its row cut short - a child's brief, a
             // message sent to one. The clause under such a row says so, and names this key.
             Key::AltT => {
@@ -986,6 +992,10 @@ pub enum Key {
     /// alt-t: open the newest call whose arguments carry prose its row could not show - the popup a click
     /// on the clause under that row opens (`ui::transcript::tool_result`).
     AltT,
+    /// alt-u: the newest background run - a stretch of harness notices folded into one line - opened
+    /// or folded again, the key for what a click on that line does (`app::background`). `u` for the
+    /// updates the line counts; every ctrl letter is taken and so are the alt keys around it.
+    AltU,
     /// alt-h: fold what is waiting on you away, or back - the questions' yellow line goes,
     /// and the composer's bottom edge counts them (`app/waiting.rs`).
     AltH,
@@ -1180,6 +1190,7 @@ impl Key {
             | Key::AltP
             | Key::AltN
             | Key::AltT
+            | Key::AltU
             | Key::AltH
             | Key::AltL
             | Key::AltJ

@@ -122,6 +122,11 @@ pub(crate) fn help_lines_with(
             "open the newest notice whole; a click on a notice line does the same, esc closes it",
         ),
         (
+            "alt-u",
+            "open the newest run of background notices — the `session · 8 background updates · …` \
+             line a click also opens, or folds again — in place",
+        ),
+        (
             "alt-t",
             "open the newest call whose arguments are prose its row could not show: a child's brief, \
              a message sent to one; a click on that row opens the same popup",

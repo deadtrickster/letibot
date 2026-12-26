@@ -571,6 +571,15 @@ impl App {
         let card_at = card.map(|i| self.note_cards[i].at);
         match (row, card, card_at) {
             (_, Some(i), Some(c)) if row.is_none_or(|(_, r)| c > r) => self.open_card_popup(i),
+            // The newest notice is a folded background run's line: open the run first, so the
+            // notices are on the screen for the next press to open whole (`app::background`).
+            (Some((k, _)), _, _)
+                if self.background_header(k) == 1
+                    && !self.background_is_open(&self.items[k].item_id) =>
+            {
+                let id = self.items[k].item_id.clone();
+                self.toggle_background(&id);
+            }
             (Some((k, _)), _, _) => self.open_notice_popup(k),
             _ => self.say("no notice on the conversation to open"),
         }
@@ -674,6 +683,8 @@ impl App {
             if line >= sp.at + sp.lines {
                 continue;
             }
+            // A background run's line is its notice row's first line, and stays in this table so the
+            // row has a hit for the click: the click itself is `App::background_at`'s first.
             let is_notice = match last {
                 Some((row, is)) if row == sp.row => is,
                 _ => {
@@ -752,15 +763,20 @@ impl App {
                         }
                         _ => Vec::new(),
                     };
-                    // One list or none - see this function's docstring.
-                    if ids.len() != sp.lines {
+                    // One list or none - see this function's docstring. A background run's line
+                    // above them is the header, not a settlement of its own.
+                    if ids.len() + self.background_header(sp.row) != sp.lines {
                         ids.clear();
                     }
                     last = Some((sp.row, ids.clone()));
                     ids
                 }
             };
-            let Some(Some(id)) = ids.get(line - sp.at) else {
+            // Past the header, when there is one: the line above the settlements is not theirs.
+            let Some(at) = line.checked_sub(sp.at + self.background_header(sp.row)) else {
+                continue;
+            };
+            let Some(Some(id)) = ids.get(at) else {
                 continue;
             };
             if self.index_of(id).is_none() {

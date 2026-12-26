@@ -309,6 +309,47 @@ fn every_key_on_the_conversation_bar_does_what_its_words_say() {
                     a.notice
                 );
             }
+            // And with nothing folded, alt-u says so; with a run on the conversation it opens it.
+            (Key::AltU, "background updates") => {
+                a.key(Key::AltU);
+                assert!(
+                    a.notice
+                        .as_deref()
+                        .is_some_and(|n| n.contains("no run of background")),
+                    "alt-u did not answer for the background runs: {:?}",
+                    a.notice
+                );
+                shell_row(
+                    &mut a,
+                    2,
+                    "s.2",
+                    "user",
+                    TranscriptItem::User {
+                        speaker: letibot_transcript::Speaker::Agent,
+                        parts: vec![UserPart::Text {
+                            text: "[reseat] the prompt changed".into(),
+                        }],
+                    },
+                );
+                shell_row(
+                    &mut a,
+                    4,
+                    "s.4",
+                    "user",
+                    TranscriptItem::User {
+                        speaker: letibot_transcript::Speaker::Agent,
+                        parts: vec![UserPart::Text {
+                            text: "[fallback] glm refused (429)".into(),
+                        }],
+                    },
+                );
+                a.screen(100, 30);
+                a.key(Key::AltU);
+                assert!(
+                    a.background_is_open("s.2"),
+                    "alt-u did not open the newest background run"
+                );
+            }
             (Key::CtrlP, "hold") => {
                 a.key(Key::CtrlP);
                 assert!(a.hold, "ctrl-p did not hold the view");
