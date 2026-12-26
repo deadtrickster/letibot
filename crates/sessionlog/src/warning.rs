@@ -1132,6 +1132,13 @@ pub const TABLE: &[(&str, Class, Action)] = &[
     // Claude Code's own subagent file.
     ("claude_child_unstored", Class::Failure, Action::Developer),
     ("prefix_divergence", Class::Failure, Action::Developer),
+    // The room would not give a Claude-engine seat its Claude Code name: a dm by that name misses
+    // it until the bridge inside `claude -p` connects, and a dm by the session id still lands.
+    (
+        "claude_room_name",
+        Class::Failure,
+        Action::Do("dm the session by its id"),
+    ),
     // The token chain does not agree with the ledger, or rows are missing from the
     // store's coverage, or a row a round reports was never announced to the head.
     ("ledger_chain_mismatch", Class::Failure, Action::Developer),
@@ -2309,15 +2316,15 @@ mod the_register_census {
     /// The census, pinned: a code moved or added without a thought fails here rather than silently
     /// changing what a reader is taught by the colour of the screen.
     #[test]
-    fn the_table_is_150_routine_18_refused_and_139_failures() {
+    fn the_table_is_150_routine_18_refused_and_140_failures() {
         let count = |c: Class| TABLE.iter().filter(|(_, k, _)| *k == c).count();
         // The name above is the census too, so a register that moves fails twice.
-        assert_eq!(TABLE.len(), 307, "the table's size");
+        assert_eq!(TABLE.len(), 308, "the table's size");
         // 150: housekeeping, a command's own answer, and a hiccup already being handled.
         assert_eq!(count(Class::Routine), 150, "the limits are routine");
         assert_eq!(count(Class::Refused), 18, "the eighteen in READER_INPUT");
-        // 139, and 150 + 18 + 139 is the 307 above: every row sits in exactly one register.
-        assert_eq!(count(Class::Failure), 139);
+        // 140, and 150 + 18 + 140 is the 308 above: every row sits in exactly one register.
+        assert_eq!(count(Class::Failure), 140);
         // A code with an id is read by its family.
         assert_eq!(class("denied:req-7"), Class::Failure);
         assert_eq!(class("memory_high"), Class::Failure);
