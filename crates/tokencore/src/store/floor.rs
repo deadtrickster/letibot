@@ -132,6 +132,7 @@ pub const READER_ARMS: &[(i64, Arm)] = &[
     // switched onto mid-conversation
     (77, Arm::Additive),
     (78, Arm::Additive), // todo/seat_todo.changed_json: a defaulted column an older reader never names
+    (79, Arm::Additive), // fold_chunk: a new table, which an older reader never names
 ];
 
 /// The floor a store at `version` carries: the newest arm at or below it that [`Arm::Breaks`],
