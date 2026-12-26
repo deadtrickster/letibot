@@ -15,6 +15,10 @@ letibot-wire.workspace = true
 letibot-tokencore.workspace = true
 # The `http` source: the tree's one blocking HTTP client.
 letibot-http.workspace = true
+# `hosts.toml`'s `path` for this box (by the room's box name), so a bare `artifactd` resolves under a
+# systemd unit's PATH.
+letibot-tools.workspace = true
+letibot-room.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # One supervisor per dashboard directory: an advisory lock, so a coordinator and a stray binary
@@ -22,6 +26,10 @@ serde_json.workspace = true
 libc = "0.2"
 # The `file` source's generic parser: a regex with named groups, one field per group.
 regex = "1.13"
+
+[dev-dependencies]
+# A test's `letibot-dash` runs without the session's `LETIBOT_*` doors.
+letibot-testenv.workspace = true
 
 [[bin]]
 name = "letibot-dash"
