@@ -125,6 +125,7 @@ fn answerer(
                             option_id: "deny".into(),
                             pattern: None,
                             note: None,
+                            bounded: false,
                         },
                     },
                 );

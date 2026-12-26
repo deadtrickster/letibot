@@ -230,6 +230,7 @@ fn a_bridge_seat_cannot_answer_a_card_of_a_session_it_did_not_start() {
                 option_id: "reject_once".into(),
                 pattern: None,
                 note: None,
+                bounded: false,
             },
         },
     );

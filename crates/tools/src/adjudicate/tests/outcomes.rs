@@ -723,6 +723,64 @@ fn always_allow_on_an_exec_call_becomes_an_exact_rule_that_is_written_down() {
     assert_eq!(asked.load(std::sync::atomic::Ordering::Relaxed), 2);
 }
 
+/// An always-allow answer that carries its own glob, bounded or not.
+struct Typed(&'static str, bool);
+
+impl Adjudicator for Typed {
+    fn decide(&self, req: &AdjudicationRequest) -> AdjudicationDecision {
+        AdjudicationDecision::selected(req, "allow_always", "human:test", "fine")
+    }
+
+    fn describe(&self) -> String {
+        "typed glob".into()
+    }
+
+    fn last_pattern(&self) -> Option<String> {
+        Some(self.0.to_string())
+    }
+
+    fn last_pattern_bounded(&self) -> bool {
+        self.1
+    }
+}
+
+/// The operator's own typed glob is the rule, however wide. A bounded one - a person without an
+/// owner's token, through a chat head - that is wider than the call writes no rule; the call still
+/// runs, and the row says why nothing was kept. The derived glob, typed back, is kept.
+#[test]
+fn a_bounded_always_rule_wider_than_the_call_is_refused() {
+    let run = |typed: &'static str, bounded: bool| {
+        let written: std::sync::Arc<std::sync::Mutex<Vec<crate::permission::Rule>>> =
+            Default::default();
+        let w = written.clone();
+        let mut g = AdjudicatedGate::new(Box::new(Typed(typed, bounded)))
+            .with_mode(crate::mode::Mode::WRITES_ALLOWED)
+            .with_permission(crate::permission::seed())
+            .with_permission_sink(std::sync::Arc::new(move |r| {
+                w.lock().unwrap().push(r.clone());
+                Ok(())
+            }))
+            .with_surroundings(pinned())
+            .with_trail_source(|_| crate::authorise::AuthorisationTrail::from_messages(vec![], 1));
+        let args = json!({"command": "sed -i s/x/y/ crates/tools/src/lib.rs"});
+        assert_eq!(g.admit(&bash(&args)), GateDecision::Admit);
+        let basis = g.log.last().expect("a row").decision.basis.clone();
+        let rules = written.lock().unwrap().clone();
+        (rules, basis)
+    };
+    for wide in ["*", "sed *", "sed -i s/x/y/ crates/*"] {
+        let (rules, basis) = run(wide, true);
+        assert!(rules.is_empty(), "`{wide}` was written: {rules:?}");
+        assert!(basis.contains("wider than this call"), "{basis}");
+        let (rules, _) = run(wide, false);
+        assert_eq!(rules.len(), 1, "the operator's `{wide}`");
+        assert_eq!(rules[0].pattern, wide);
+    }
+    let (rules, _) = run("sed -i s/x/y/ crates/tools/src/lib.rs", true);
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].pattern, "sed -i s/x/y/ crates/tools/src/lib.rs");
+}
+
 /// An allow rule never settles an always-ask call: `rm*` admits `rm a.txt` inside the project,
 /// and `rm -rf ~/x` is still put to a person.
 #[test]

@@ -934,6 +934,7 @@ fn answering_a_settled_decision_is_refused_rather_than_held() {
                 option_id: "allow".into(),
                 pattern: None,
                 note: None,
+                bounded: false,
             },
         },
     );
@@ -941,6 +942,70 @@ fn answering_a_settled_decision_is_refused_rather_than_held() {
         f,
         ServerFrame::Rejected { ref reason, .. } if reason == REJECT_UNKNOWN_DECISION
     ));
+}
+
+/// Only a chat head's answer is bounded: it relays people who may not hold an owner's token, and
+/// one that does not declare the owner's feature counts as such. Any other head is the operator's.
+#[test]
+fn only_a_chat_heads_answer_without_the_owner_feature_is_bounded() {
+    let hub = Hub::new("s");
+    let tui = attach(&hub, 64);
+    let chat = hub.attach(
+        crate::peer::CHAT_HEAD_KIND,
+        "librechat:kid",
+        Caps::default(),
+        0,
+    );
+    let owner = hub.attach(
+        crate::peer::CHAT_HEAD_KIND,
+        "librechat:dead",
+        Caps {
+            features: vec![crate::protocol::FEATURE_OWNER_TOKEN.to_string()],
+            ..Caps::default()
+        },
+        0,
+    );
+    for r in ["r1", "r2", "r3"] {
+        hub.publish(requested(r, "rm -rf /"));
+    }
+    let answer = |head: &str, req: &str| {
+        hub.submit(
+            head,
+            format!("c-{req}"),
+            0,
+            CommandKind::Answer {
+                req_id: req.into(),
+                reply: Reply::Permission {
+                    option_id: "allow_always".into(),
+                    pattern: Some("*".into()),
+                    note: None,
+                    bounded: false,
+                },
+            },
+        )
+    };
+    for (head, req) in [(&tui, "r1"), (&chat, "r2"), (&owner, "r3")] {
+        assert!(matches!(
+            answer(&head.head_id, req),
+            ServerFrame::Accepted { .. }
+        ));
+    }
+    let bounded = |cmd: QueuedCommand| match cmd.kind {
+        CommandKind::Answer {
+            reply: Reply::Permission { bounded, .. },
+            ..
+        } => bounded,
+        other => panic!("not an answer: {other:?}"),
+    };
+    assert!(!bounded(hub.try_command().unwrap()), "the TUI's answer");
+    assert!(
+        bounded(hub.try_command().unwrap()),
+        "the chat head's answer"
+    );
+    assert!(
+        !bounded(hub.try_command().unwrap()),
+        "the owner's chat head"
+    );
 }
 
 #[test]
@@ -1009,6 +1074,7 @@ fn a_read_only_head_cannot_answer() {
                 option_id: "allow".into(),
                 pattern: None,
                 note: None,
+                bounded: false,
             },
         },
     );
@@ -1116,6 +1182,7 @@ fn an_answer_reaches_the_sink_and_never_the_queue() {
                 option_id: "allow".into(),
                 pattern: None,
                 note: None,
+                bounded: false,
             },
         },
     );
@@ -1165,6 +1232,7 @@ fn with_no_sink_an_answer_queues_exactly_as_it_did() {
                 option_id: "allow".into(),
                 pattern: None,
                 note: None,
+                bounded: false,
             },
         },
     );
@@ -1206,6 +1274,7 @@ fn the_two_answer_vocabularies_do_not_cross() {
                 option_id: "allow".into(),
                 pattern: None,
                 note: None,
+                bounded: false,
             },
         },
     );
@@ -1542,6 +1611,7 @@ fn allow(req_id: &str) -> CommandKind {
             option_id: "allow".into(),
             pattern: None,
             note: None,
+            bounded: false,
         },
     }
 }

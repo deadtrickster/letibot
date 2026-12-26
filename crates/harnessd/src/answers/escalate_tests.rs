@@ -103,6 +103,7 @@ fn allow(hub: &Hub, head: &str, req_id: &str) -> letibot_sessionlog::protocol::S
                 option_id: "allow_once".into(),
                 pattern: None,
                 note: None,
+                bounded: false,
             },
         },
     )
@@ -385,6 +386,7 @@ fn a_relayed_card_names_the_reviewer_and_offers_no_box_wide_rule() {
                     option_id: "allow_always".into(),
                     pattern: None,
                     note: None,
+                    bounded: false,
                 },
             },
         );
@@ -466,6 +468,7 @@ fn a_session_grant_from_a_relayed_ask_lands_on_the_reviewers_gate() {
                             option_id: "allow_session".into(),
                             pattern: None,
                             note: None,
+                            bounded: false,
                         },
                     },
                 );
@@ -827,6 +830,7 @@ fn allow_for_session(
                             option_id: "allow_session".into(),
                             pattern: None,
                             note: None,
+                            bounded: false,
                         },
                     },
                 );
@@ -1063,6 +1067,7 @@ fn ask_watching(
                     option_id: option.into(),
                     pattern: None,
                     note: None,
+                    bounded: false,
                 },
             },
         );
@@ -1624,6 +1629,7 @@ fn the_grant_scope_is_read_from_the_answer() {
                     option_id: "grant_ro".into(),
                     pattern: None,
                     note: None,
+                    bounded: false,
                 },
             },
         );

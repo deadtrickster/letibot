@@ -1278,10 +1278,25 @@ impl Drop for Live {
 /// Attach as a head that may prompt and decide, with the full snapshot: the open cards, the
 /// running turn and the session's own name come back in `Hello`.
 fn attach_live(socket: &Path, session: &str, identity: &str) -> Result<Live, String> {
+    attach_live_as(socket, session, identity, false)
+}
+
+/// [`attach_live`] for a person's card answer: `owner` declares that the token is an owner's,
+/// without which the daemon bounds the answer's typed rule.
+fn attach_live_as(
+    socket: &Path,
+    session: &str,
+    identity: &str,
+    owner: bool,
+) -> Result<Live, String> {
+    let mut features = vec![FEATURE_QUEUE_PROMPT.to_string()];
+    if owner {
+        features.push(letibot_sessionlog::protocol::FEATURE_OWNER_TOKEN.to_string());
+    }
     let caps = Caps {
         can_decide: true,
         row_bodies: true,
-        features: vec![FEATURE_QUEUE_PROMPT.to_string()],
+        features,
         ..Caps::default()
     };
     let (client, hello, reader) = HeadClient::attach(socket, session, 0, HEAD_KIND, identity, caps)
@@ -4011,7 +4026,7 @@ fn handle(stream: &mut TcpStream, server: &Server) {
         ("GET", PATH_ROOMS) => rooms_list_route(stream, server, &label, &req.path),
         ("GET", PATH_SEATS) => seats::list_route(stream, server, &req.path),
         ("GET", PATH_CARDS) => cards_route(stream, server, &req.path),
-        ("POST", PATH_CARDS_ANSWER) => cards_answer_route(stream, server, &label, &req.body),
+        ("POST", PATH_CARDS_ANSWER) => cards_answer_route(stream, server, &label, owner, &req.body),
         ("POST", PATH_CARDS_SECRET) => cards_secret_route(stream, server, &label, &req.body),
         ("POST", PATH_CHAT) => chat_route(stream, server, &label, owner, &req.body),
         (_, PATH_MODELS | PATH_CARDS | PATH_SESSIONS | PATH_HOSTS | PATH_FOLDERS | PATH_ROOMS) => {
@@ -9273,8 +9288,16 @@ fn card_title(owner: &CardOwner, question: bool) -> String {
 /// `POST /v1/cards/answer`: `{"model","req_id","choice":<1-based index>,"pattern"?}` or
 /// `{"model","req_id","text":"..."}` (text only on a `free_reply` card). An own card and a
 /// relayed board question both answer here, by the same `Answer` frame a TUI head sends; an own
-/// `allow_always` carries the operator's glob, or the rung's default rule when none was typed.
-fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body: &[u8]) {
+/// `allow_always` carries the operator's glob, or the rung's default rule when none was typed. A
+/// grant that outlives the call (`allow_session`, `allow_always`) and a typed glob are an owner
+/// token's alone. The head declares whether the token is an owner's, so the daemon bounds the rest.
+fn cards_answer_route(
+    stream: &mut TcpStream,
+    server: &Server,
+    label: &str,
+    token_owner: bool,
+    body: &[u8],
+) {
     let v = match json_body(body) {
         Ok(v) => v,
         Err(why) => return card_error(stream, 400, &why),
@@ -9306,6 +9329,9 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
         Some(Value::String(s)) => Some(s.trim().to_string()),
         Some(_) => return card_error(stream, 400, "pattern_not_allowed"),
     };
+    if !token_owner && pattern.as_deref().is_some_and(|p| !p.is_empty()) {
+        return not_owner_answer(stream, "only an owner token may type a rule");
+    }
     let row = match resolve_exposed(server, model) {
         Ok(Some(r)) => r,
         Ok(None) => return card_expired(stream),
@@ -9317,10 +9343,14 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
         .consent_on(&row.session_id)
         .is_some_and(|a| a.req_id == req_id)
     {
+        // Confirming a mode change is an owner's act; refusing one is anyone's.
+        if !token_owner && choice == Some(1) {
+            return not_owner_answer(stream, "only an owner token may confirm a mode change");
+        }
         return consent_answer(stream, server, &row, label, req_id, choice, text);
     }
     let identity = head_identity(label);
-    let mut live = match attach_live(&row.socket, &row.session_id, &identity) {
+    let mut live = match attach_live_as(&row.socket, &row.session_id, &identity, token_owner) {
         Ok(l) => l,
         Err(why) => return card_error(stream, 502, &why),
     };
@@ -9374,7 +9404,12 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
             (Some(n), _) if n >= 1 && (n as usize) <= d.options.len() => {
                 let opt = &d.options[n as usize - 1];
                 let always = is_allow_always_parts(&opt.option_id, &kind_word(opt.kind));
-                if always && !own {
+                let standing = always
+                    || opt.option_id == "allow_session"
+                    || kind_word(opt.kind) == "allow_session";
+                if standing && !token_owner {
+                    Err((403, "only an owner token may grant beyond this call".into()))
+                } else if always && !own {
                     Err((
                         400,
                         "allow_always can only be answered from a TUI head".into(),
@@ -9412,12 +9447,23 @@ fn cards_answer_route(stream: &mut TcpStream, server: &Server, label: &str, body
             None,
             &json!({ "answered": true, "follow": follow }),
         ),
+        Err((403, why)) => not_owner_answer(stream, &why),
         Err((status, why)) => card_error(stream, status, &why),
     }
 }
 
 fn card_error(stream: &mut TcpStream, status: u16, why: &str) {
     reply::json(stream, status, None, &json!({ "error": why }));
+}
+
+/// A card answer only an owner token may give: `error` is the flat word card refusals carry.
+fn not_owner_answer(stream: &mut TcpStream, why: &str) {
+    reply::json(
+        stream,
+        403,
+        None,
+        &json!({ "error": "not_owner", "code": "not_owner", "message": why }),
+    );
 }
 
 /// The `code` of a 409 on `POST /v1/cards/answer` for a card that is no longer open.

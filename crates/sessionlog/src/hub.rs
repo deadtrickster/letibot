@@ -319,6 +319,9 @@ pub enum Reply {
         /// What the operator wants the model told, for `deny_and_tell`. `None` on every other option,
         /// and required on that one.
         note: Option<String>,
+        /// A chat head relayed this for a person without an owner's token: `pattern` may narrow
+        /// the rule derived from the call and never widen it. Only a chat head's answer keeps it.
+        bounded: bool,
     },
     /// A person's answer to a question: a choice, a note on it, or typed text. Deliberately
     /// not expressed with [`crate::event::OptionKind`] - see `question.rs`.
@@ -2390,7 +2393,7 @@ impl Hub {
         head_id: &str,
         client_request_id: impl Into<String>,
         expected_seq: u64,
-        kind: CommandKind,
+        mut kind: CommandKind,
     ) -> ServerFrame {
         let client_request_id = client_request_id.into();
         let is_prompt = matches!(kind, CommandKind::Prompt { .. });
@@ -2407,7 +2410,24 @@ impl Hub {
             // The daemon is not a head, it is the thing that seats them. Requiring the caller to be
             // one of this session's heads stops a stray connection acting on a session it does not hold.
             let (identity, can_decide) = match g.heads.iter().find(|h| h.id == head_id) {
-                Some(h) => (h.identity.clone(), h.caps.can_decide),
+                Some(h) => {
+                    // Only a chat head relays for people who may not hold an owner's token, and one
+                    // that does not declare the owner's feature counts as such. Any other head's
+                    // answer is the operator's own and is never bounded.
+                    if let CommandKind::Answer {
+                        reply: Reply::Permission { bounded, .. },
+                        ..
+                    } = &mut kind
+                    {
+                        *bounded = h.kind == crate::peer::CHAT_HEAD_KIND
+                            && !h
+                                .caps
+                                .features
+                                .iter()
+                                .any(|f| f == crate::protocol::FEATURE_OWNER_TOKEN);
+                    }
+                    (h.identity.clone(), h.caps.can_decide)
+                }
                 None if head_id == DAEMON_SUBMITTER
                     && matches!(
                         kind,
