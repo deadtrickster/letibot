@@ -1977,6 +1977,7 @@ dependencies = [
  "letibot-transcript",
  "serde",
  "serde_json",
+ "sha2",
  "ureq",
 ]
 

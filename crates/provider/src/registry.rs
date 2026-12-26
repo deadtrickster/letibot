@@ -78,6 +78,7 @@ const KEYS: &[&str] = &[
     "vision",
     "max_images",
     "priority",
+    "delta_turns",
 ];
 
 /// Sampling keys `fixed` may name: the ones a cloud request carries.
@@ -178,6 +179,9 @@ struct Entry {
     /// `priority = "interactive" | "batch"`: the `X-Llama-Priority` every request on this door
     /// claims, over the per-request reading. `None` leaves the reading.
     priority: Option<crate::priority::Priority>,
+    /// `delta_turns = true`: the session's own turns send only the messages since the previous
+    /// response, on a door we host whose `/props` enables it. Off unless stated.
+    delta_turns: bool,
 }
 
 /// The doors as read once: built-ins first (each changed by its entry, if any), then env doors,
@@ -257,6 +261,7 @@ impl Registry {
                 keep_warm: kv.and_then(stated_keep_warm),
                 vision: kv.and_then(stated_vision),
                 priority: kv.and_then(stated_priority),
+                delta_turns: kv.is_some_and(stated_delta_turns),
             });
         }
         for (name, spec) in env_doors(env) {
@@ -289,6 +294,7 @@ impl Registry {
                 keep_warm: kv.and_then(stated_keep_warm),
                 vision: kv.and_then(stated_vision),
                 priority: kv.and_then(stated_priority),
+                delta_turns: kv.is_some_and(stated_delta_turns),
             });
         }
         for (i, (name, kv)) in sections.iter().enumerate() {
@@ -319,6 +325,7 @@ impl Registry {
                 keep_warm: stated_keep_warm(kv),
                 vision: stated_vision(kv),
                 priority: stated_priority(kv),
+                delta_turns: stated_delta_turns(kv),
             });
         }
         // A running daemon says each new sentence once and moves on with the file it can read; a
@@ -542,6 +549,12 @@ impl Registry {
         self.stated(name, |e| e.priority)
     }
 
+    /// Whether this door takes delta turns: `delta_turns = true` on a `hosting = "self"` entry.
+    pub fn delta_turns(&self, name: &str) -> bool {
+        self.stated(name, |e| Some(e.delta_turns && e.self_hosted))
+            .unwrap_or(false)
+    }
+
     /// Every door that can be used, in listing order.
     pub fn doors(&self) -> Vec<&'static Preset> {
         self.entries
@@ -607,6 +620,11 @@ pub fn keep_warm(name: &str, file: Option<&Path>) -> Option<bool> {
 /// What `file`'s `[provider.<name>] priority` says: the queue every request on the door claims.
 pub fn priority(name: &str, file: Option<&Path>) -> Option<crate::priority::Priority> {
     Registry::read(file).priority(name)
+}
+
+/// What `file`'s `[provider.<name>] delta_turns` says, on a door we host.
+pub fn delta_turns(name: &str, file: Option<&Path>) -> bool {
+    Registry::read(file).delta_turns(name)
 }
 
 /// Every usable door, with `file`'s entries over the built-ins.
@@ -778,6 +796,10 @@ fn stated_max_concurrent(kv: &BTreeMap<String, String>) -> Option<usize> {
     kv.get("max_concurrent")
         .and_then(|v| v.trim().parse::<usize>().ok())
         .filter(|n| *n > 0)
+}
+
+fn stated_delta_turns(kv: &BTreeMap<String, String>) -> bool {
+    kv.get("delta_turns").map(|v| v.trim()) == Some("true")
 }
 
 fn stated_priority(kv: &BTreeMap<String, String>) -> Option<crate::priority::Priority> {
@@ -972,6 +994,12 @@ fn build(
                 ));
             }
         }
+    }
+    if let Some(v) = kv.get("delta_turns").map(|v| v.trim())
+        && v != "true"
+        && v != "false"
+    {
+        return Err(at("delta_turns", format!("`{v}` is not `true` or `false`")));
     }
     if let Some(v) = kv.get("priority")
         && crate::priority::Priority::parse(v).is_none()
