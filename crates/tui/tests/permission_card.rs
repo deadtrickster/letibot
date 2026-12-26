@@ -353,7 +353,7 @@ fn a_digit_a_typed_reason_and_an_always_allow_answer_a_real_ask() {
         head.press("mv*");
         let drawn = head.wait_for(
             "the rule's preview",
-            "writes the rule `mv*` to permission.json",
+            "writes the rule mv* to permission.json",
         );
         assert!(
             drawn.contains("type the rule"),
