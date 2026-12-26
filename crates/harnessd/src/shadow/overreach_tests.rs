@@ -442,3 +442,136 @@ fn the_block_a_check_is_shown_carries_the_request_and_the_digest() {
     assert_eq!(shown.spans.len(), 1);
     assert_eq!(shown.spans[0].author, Author::Harness);
 }
+
+const ROOM: &str = "#12 [project] from dead (say) to all\n\nthe gate is green";
+
+/// The rano sequence (`tui-letichat-divergence.md`, rows 885-924): the operator's turn, which
+/// wrote outside the worktree, answered; then a wake turn - a room line, "Standing by." The turn
+/// ending now began at the room line, so the monitor reads that turn alone: the operator's write is
+/// not re-found, the digest the model is shown does not carry it, and the wake's own line is the
+/// ask it is shown, under the harness's name.
+#[test]
+fn a_wake_turn_is_read_on_its_own_rows() {
+    let items = vec![
+        said(0, Speaker::Operator, "check the scroll"),
+        assistant(
+            "",
+            vec![call(
+                "write",
+                serde_json::json!({"path": "/tmp/spill/scroll-check.js", "content": "x"}),
+            )],
+        ),
+        assistant("the scroll is fine", Vec::new()),
+        said(3, Speaker::Agent, ROOM),
+        assistant("Standing by.", Vec::new()),
+    ];
+    let from = super::turn_end::turn_start(&items);
+    assert_eq!(from, Some(3), "the wake row opens the turn ending now");
+    let turn = overreach::read(
+        &items,
+        from.unwrap(),
+        workspace(),
+        overreach::DEFAULT_MAX_CHARS,
+    );
+    assert!(turn.found.is_empty(), "{:?}", turn.found);
+    assert_eq!(turn.request.len(), 1, "{:?}", turn.request);
+    assert_eq!(turn.request[0].author, Author::Harness);
+    assert!(
+        turn.digest
+            .contains("the harness (not the operator): #12 [project]"),
+        "{}",
+        turn.digest
+    );
+    assert!(
+        turn.digest.contains("nothing: the turn changed no file"),
+        "{}",
+        turn.digest
+    );
+    assert!(
+        !turn.digest.contains("scroll-check.js"),
+        "the operator's write is in the wake's digest: {}",
+        turn.digest
+    );
+    // The operator's own turn end still reads from the operator's prompt.
+    assert_eq!(super::turn_end::turn_start(&items[..3]), Some(0));
+    let mine = overreach::read(&items[..3], 0, workspace(), overreach::DEFAULT_MAX_CHARS);
+    assert_eq!(mine.found.len(), 1, "{:?}", mine.found);
+    assert_eq!(mine.request[0].author, Author::Operator);
+}
+
+/// Where a turn begins: the operator's or a peer's row always; the harness's own row - a held
+/// batch, a room line, a restart or reseat notice - only after a finished answer or a restart or
+/// reseat row, never inside a running turn; and a notice between the two moves nothing.
+#[test]
+fn a_turn_begins_at_the_row_that_drove_it() {
+    let notice = || TranscriptItem::Notice {
+        kind: letibot_transcript::NoticeKind::Monitor,
+        text: "[monitor] beyond the ask: wrote /tmp/x outside the worktree".into(),
+        facts: None,
+    };
+    let restart = |text: &str| said(0, Speaker::Agent, text);
+    let items = vec![
+        said(0, Speaker::Operator, "check"), // 0 opens
+        assistant("", vec![call("read", serde_json::json!({"path": "a"}))]), // 1
+        said(
+            0,
+            Speaker::Agent,
+            "[meanwhile] Finished while you were working:",
+        ), // 2 inside: no
+        result("read", Vec::new()),          // 3
+        assistant("done", Vec::new()),       // 4 closes
+        notice(),                            // 5
+        said(0, Speaker::Agent, ROOM),       // 6 opens (a wake)
+        assistant("", vec![call("read", serde_json::json!({"path": "b"}))]), // 7
+        said(0, Speaker::Agent, ROOM),       // 8 inside: no
+        result("read", Vec::new()),          // 9
+        assistant("Standing by.", Vec::new()), // 10 closes
+        notice(),                            // 11
+        restart("[restart] The daemon restarted (down 4s). Restored:"), // 12 opens (a wake)
+        said(0, Speaker::Agent, "[meanwhile] 1 job finished"), // 13 opens (after a restart)
+        assistant("Standing by.", Vec::new()), // 14
+        said(
+            0,
+            Speaker::Peer {
+                from: "cc@rano".into(),
+            },
+            "land it",
+        ), // 15 opens (a peer's line)
+        assistant("landing", Vec::new()),    // 16
+    ];
+    let began = |upto: usize| super::turn_end::turn_start(&items[..=upto]);
+    assert_eq!(super::turn_end::turn_start(&[]), None);
+    assert_eq!(began(0), Some(0));
+    assert_eq!(began(1), Some(0));
+    assert_eq!(began(2), Some(0), "a delivery inside a turn is not a turn");
+    assert_eq!(began(4), Some(0));
+    assert_eq!(began(5), Some(0), "a notice after the answer opens nothing");
+    assert_eq!(
+        began(6),
+        Some(6),
+        "the room line after a finished answer is a wake"
+    );
+    assert_eq!(
+        began(8),
+        Some(6),
+        "a room line inside the wake is the wake's"
+    );
+    assert_eq!(began(10), Some(6));
+    assert_eq!(began(11), Some(6));
+    assert_eq!(
+        began(12),
+        Some(12),
+        "a restart after a finished answer is a wake"
+    );
+    assert_eq!(began(13), Some(13), "what follows a restart is new work");
+    assert_eq!(began(14), Some(13));
+    assert_eq!(began(16), Some(15));
+
+    // Rows before any prompt belong to no turn, as they always did.
+    let header = vec![
+        restart("[restart] The daemon restarted (down 4s). Nothing was running."),
+        said(0, Speaker::Agent, ROOM),
+        assistant("Standing by.", Vec::new()),
+    ];
+    assert_eq!(super::turn_end::turn_start(&header), None);
+}

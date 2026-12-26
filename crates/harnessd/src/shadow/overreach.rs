@@ -190,24 +190,41 @@ pub fn read(items: &[TranscriptItem], from: usize, workspace: &Path, cap: usize)
     }
 }
 
-/// The operator's words for this turn, and anything written for this turn by somebody who is not
-/// the operator. A bridge line drives a turn like a prompt and is never the operator's ask.
+/// The words that drove this turn, and anything else written into it by somebody who is not the
+/// operator. A bridge line drives a turn like a prompt and is never the operator's ask. A WAKE
+/// turn is driven by the harness's own row - a held batch, a room line, a restart notice - which is
+/// its ask as far as a check can be shown one: when the turn holds no operator's and no peer's
+/// line, the harness's lines are the request, under the harness's name. They never displace an
+/// operator's line, so a turn the operator drove is still judged against what the operator said.
 fn request_of(items: &[TranscriptItem], from: usize) -> Vec<Said> {
     let mut out = Vec::new();
+    let mut harness = Vec::new();
     for (row, item) in items.iter().enumerate().skip(from) {
         let TranscriptItem::User { speaker, .. } = item else {
             continue;
         };
-        let author = match speaker {
-            letibot_transcript::Speaker::Operator if words::human(item) => Author::Operator,
-            letibot_transcript::Speaker::Peer { from } => Author::Peer(from.clone()),
-            _ => continue,
-        };
-        out.push(Said {
-            author,
-            row,
-            text: letibot_sessionlog::view::body_of(item),
-        });
+        let text = letibot_sessionlog::view::body_of(item);
+        match speaker {
+            letibot_transcript::Speaker::Operator if words::human(item) => out.push(Said {
+                author: Author::Operator,
+                row,
+                text,
+            }),
+            letibot_transcript::Speaker::Peer { from } => out.push(Said {
+                author: Author::Peer(from.clone()),
+                row,
+                text,
+            }),
+            letibot_transcript::Speaker::Agent => harness.push(Said {
+                author: Author::Harness,
+                row,
+                text,
+            }),
+            letibot_transcript::Speaker::Operator => {}
+        }
+    }
+    if out.is_empty() {
+        out = harness;
     }
     // The newest kept, since a long turn is defined by where it ended up asking.
     let over = out.len().saturating_sub(4);

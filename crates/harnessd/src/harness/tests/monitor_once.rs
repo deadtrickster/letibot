@@ -235,6 +235,66 @@ fn a_monitor_finding_is_filed_once_across_turn_ends_and_a_restart() {
     );
 }
 
+/// The wake turns after the operator's: a room line delivered while the session was idle, and
+/// the session's answer to it.
+fn the_wake_turn() -> Vec<TranscriptItem> {
+    vec![
+        TranscriptItem::User {
+            speaker: letibot_transcript::Speaker::Agent,
+            parts: vec![letibot_transcript::UserPart::Text {
+                text: "#12 [project] from dead (say) to all\n\nthe gate is green".into(),
+            }],
+        },
+        TranscriptItem::Assistant {
+            text: "Standing by.".into(),
+            tool_calls: Vec::new(),
+            truncated: false,
+        },
+    ]
+}
+
+/// The rano sequence (`tui-letichat-divergence.md`, rows 885-924): the operator's turn deleted a
+/// branch and answered, and the daemon stopped before the monitor's verdict arrived, so nothing
+/// was told. Then wake turn after wake turn, each ending with `[monitor] beyond the ask: deleted a
+/// branch` - the OPERATOR's action, told as the wake's, because the wake was read from the
+/// operator's prompt. A wake turn is its own ask scope: its end reads its own rows and tells
+/// nothing.
+#[test]
+fn a_wake_turn_end_does_not_tell_the_operator_turns_action() {
+    let id = "s-monitor-wake";
+    let dir = letibot_sessionlog::testing::scratch_root().join(format!(
+        "monitor-wake-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    {
+        let (h, rx) = a_session(&dir, id);
+        drop(h);
+        let mut rows = the_branch_deletion();
+        rows.extend(the_wake_turn());
+        stage(&dir, id, &rows);
+        drop(rx);
+    }
+    let (mut h, rang) = a_session(&dir, id);
+    assert!(
+        monitor_rows(&h).is_empty(),
+        "nothing was told before the daemon stopped"
+    );
+    h.submit_turn_end("Standing by.");
+    rang.recv_timeout(Duration::from_secs(10))
+        .expect("the verdict rings the wake");
+    assert!(h.wake().expect("the wake runs").is_none());
+    assert_eq!(
+        monitor_rows(&h),
+        Vec::<String>::new(),
+        "the wake told the operator's action as its own"
+    );
+}
+
 /// A second action is a second finding: the record is keyed by the action, not by the monitor.
 #[test]
 fn a_different_action_is_told_after_the_first_one() {
