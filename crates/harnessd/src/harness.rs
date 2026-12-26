@@ -3216,6 +3216,7 @@ impl Harness {
     /// The first token of a live round after a wall hit closes the wait: the row `window_full.ttft`.
     /// A round that generated nothing leaves the hit pending for the next round or the turn's end.
     fn meter_window_full(&mut self, m: &letibot_turn::metrics::TurnMetrics, round: usize) {
+        self.rolling_note_round(m);
         if self.wall_hit.is_none() {
             return;
         }
