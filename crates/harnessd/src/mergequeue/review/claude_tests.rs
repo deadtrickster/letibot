@@ -58,12 +58,13 @@ impl TaskRunner for Recorder {
     }
 }
 
-/// The stub binary: a script that appends its arguments, one per line, to `argv.txt` in the tree it
-/// was started in - so two runs on one review are two records - and then does what its body says.
+/// The stub binary: a script that writes its arguments, one per line, to `argv-<pid>.txt` in the tree
+/// it was started in - so two runs on one review are two records - and then does what its body
+/// says. Renamed into place whole, so a reader never sees a run's argv half written.
 fn stub(dir: &TempDir, name: &str, body: &str) -> PathBuf {
     let path = dir.0.join(name);
     let script =
-        format!("#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\" >> argv.txt; done\n{body}\n");
+        format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > .argv.$$ && mv .argv.$$ argv-$$.txt\n{body}\n");
     // Written in this process and installed by another: a sibling test's fork can inherit an open
     // write fd, and exec'ing a file still open for writing is ETXTBSY. `install`'s fd dies with it.
     let draft = dir.0.join(format!(".{name}.draft"));
@@ -486,15 +487,24 @@ fn a_claude_reviewer_is_not_re_seated_by_the_upkeep() {
     }
 }
 
-/// The argv the stub was called with, as the lines it appended to `argv.txt` in its trees.
+/// The argv the stub was called with, as the lines of every `argv-<pid>.txt` in its trees.
 fn recorded(clones: &Path) -> Vec<String> {
     let mut out = Vec::new();
     let Ok(entries) = std::fs::read_dir(clones) else {
         return out;
     };
     for e in entries.flatten() {
-        if let Ok(text) = std::fs::read_to_string(e.path().join("argv.txt")) {
-            out.extend(text.lines().map(str::to_string));
+        for run in std::fs::read_dir(e.path()).into_iter().flatten().flatten() {
+            let name = run.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("argv-") && name.ends_with(".txt") {
+                out.extend(
+                    std::fs::read_to_string(run.path())
+                        .unwrap_or_default()
+                        .lines()
+                        .map(str::to_string),
+                );
+            }
         }
     }
     out
