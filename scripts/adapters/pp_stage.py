@@ -156,6 +156,7 @@ def load_layers(path, lo, hi, device, dtype=torch.bfloat16, experts="grouped_mm"
     if missing:
         raise SystemExit(f"stage 1 is missing {len(missing)} tensors, e.g. {min(missing)}")
     layers.load_state_dict(state, assign=True)
+    layers.text_config = cfg
     return layers
 
 
@@ -192,10 +193,32 @@ class Stage1:
         self.link = link
         self.lo = lo
         self.graphs = {}
+        self.cfg = layers.text_config
+        self.tree_patched = False
+
+    def match_backend(self, meta):
+        """Stage 0's attention kernel and SDPA flags. TRL's tree packing swaps both, and routes the linear
+        attention functions along each sample's path only in the process it patched."""
+        impl = meta.get("attn_implementation")
+        tree = any(k.startswith("tree_") for k in meta.get("kwargs", {}))
+        if (tree or impl == "tree_fa3") and not self.tree_patched:
+            from trl.trainer.async_grpo_trainer import patch_tree_recurrent, register_tree_attention
+
+            register_tree_attention()
+            types = set(self.cfg.layer_types) - {"full_attention"}
+            if types and not patch_tree_recurrent(self.layers[0], *types):
+                raise SystemExit(f"stage 1: TRL cannot route {sorted(types)} layers along the tree")
+            self.tree_patched = True
+        if impl and impl != self.cfg._attn_implementation:
+            self.cfg._attn_implementation = impl
+            print(f"stage 1: attention {impl}", file=sys.stderr, flush=True)
+        if "cudnn_sdp" in meta and self.link.device.type == "cuda":
+            torch.backends.cuda.enable_cudnn_sdp(meta["cudnn_sdp"])
 
     def run(self, hidden, meta, grad):
+        self.match_backend(meta)
         kw = {"position_embeddings": meta["position_embeddings"], "attention_mask": meta.get("attention_mask"),
-              "conv_mask": meta.get("conv_mask"), "cache": None, "ple_input_ids": None}
+              "conv_mask": meta.get("conv_mask"), "cache": None, "ple_input_ids": None, **meta.get("kwargs", {})}
         # Stage 0 runs under the trainer's autocast; its layers are only correct under the same one.
         # Non-reentrant checkpoint restores this autocast state for the backward recompute.
         amp = meta.get("autocast")
@@ -383,17 +406,22 @@ class _Remote(torch.autograd.Function):
 class RemoteStage(torch.nn.Module):
     """Stands in for layers [split, N) in stage 0's layer list."""
 
-    def __init__(self, link):
+    def __init__(self, link, config):
         super().__init__()
         self.link = link
+        self._text_config = config
         self._mb = 0
         self._last = None
+        self._dropped = set()
 
     def _fwd(self, hidden, grad):
         self._mb += 1
         meta = dict(self._meta)
         dev = hidden.device.type
         meta["autocast"] = torch.get_autocast_dtype(dev) if torch.is_autocast_enabled(dev) else None
+        meta["attn_implementation"] = self._text_config._attn_implementation
+        if dev == "cuda":
+            meta["cudnn_sdp"] = torch.backends.cuda.cudnn_sdp_enabled()
         self.link.send_obj({"op": "fwd", "mb": self._mb, "grad": grad, "shape": tuple(hidden.shape),
                             "dtype": hidden.dtype, "meta": meta})
         self.link.send_tensor(hidden.detach())
@@ -404,8 +432,14 @@ class RemoteStage(torch.nn.Module):
 
     def forward(self, hidden_states, position_embeddings=None, attention_mask=None, conv_mask=None, cache=None,
                 ple_input_ids=None, **kwargs):
+        # Layer kwargs stage 1's layers act on: TRL's tree packing (tree_*). The rest is the LM head's business.
+        tree = {k: v for k, v in kwargs.items() if k.startswith("tree_")}
+        dropped = set(kwargs) - set(tree) - self._dropped
+        if dropped:
+            self._dropped |= dropped
+            print(f"pp_stage: not sent to stage 1: {sorted(dropped)}", file=sys.stderr, flush=True)
         self._meta = {"position_embeddings": position_embeddings, "attention_mask": attention_mask,
-                      "conv_mask": conv_mask}
+                      "conv_mask": conv_mask, "kwargs": tree}
         if torch.is_grad_enabled() and hidden_states.requires_grad:
             return _Remote.apply(hidden_states, self)
         self._fwd(hidden_states, grad=False)
@@ -415,7 +449,7 @@ class RemoteStage(torch.nn.Module):
 def attach(model, link):
     """Append the remote stage to a stage-0 model loaded with layers [0, split)."""
     text = model.model.language_model if hasattr(model.model, "language_model") else model.model
-    text.layers.append(RemoteStage(link))
+    text.layers.append(RemoteStage(link, text.config))
     text.config.num_hidden_layers = len(text.layers)
     return text.layers[-1]
 
