@@ -238,3 +238,58 @@ fn a_continued_claude_conversation_past_the_window_runs_its_turn_without_compact
     crate::harness::claude_turn::release(&cfg.session_id);
     drop(own);
 }
+
+/// `letibot --forget claude-<id>`: the import's session goes, the transcript stays byte for byte,
+/// and the next continue imports it again. A session a daemon holds open is refused.
+#[test]
+fn forgetting_an_import_removes_its_session_and_the_next_continue_imports_again() {
+    let (mut own, _bin) = a_box_with_claude("forget");
+    let projects = transcript(&own);
+    own._env.set("CLAUDE_PROJECTS_DIR", &projects);
+    let file = projects.join(format!("-mac-build/{ID}.jsonl"));
+    let before = std::fs::read(&file).expect("the transcript");
+    let mut cfg = Config::for_this_box(own.workspace());
+    cfg.mode = Mode::ALLOW_ALL_HERE;
+    cfg.store = Some(own.workspace().join("sessions.db"));
+    cfg.notes_home = Some(own.notes().to_path_buf());
+    cfg.providers_file = Some(own.providers().to_path_buf());
+    cfg.web_search = None;
+    letibot_tokencore::Store::open(cfg.store.as_ref().unwrap()).expect("an empty store");
+    cfg.session_id = continue_target(&cfg, "claude-e90320f4").id;
+
+    let h = open(&cfg);
+    assert_eq!(said(&h, "MAC-HISTORY-QUESTION"), 1);
+    let live = crate::cli::forget_foreign(&cfg, "claude-e903", true).unwrap_err();
+    assert!(live.contains("open in a daemon"), "{live}");
+    drop(h);
+    crate::harness::claude_turn::release(&cfg.session_id);
+
+    let unasked = crate::cli::forget_foreign(&cfg, "cc-e903", false).unwrap_err();
+    assert!(unasked.contains("--yes"), "{unasked}");
+    crate::cli::forget_foreign(&cfg, "cc-e903", true).expect("forgotten");
+    let store = letibot_tokencore::Store::open(cfg.store.as_ref().unwrap()).expect("the store");
+    assert!(
+        store.session(&cfg.session_id).unwrap().is_none(),
+        "the session is gone"
+    );
+    drop(store);
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        before,
+        "the transcript is untouched"
+    );
+    assert!(
+        crate::cli::forget_foreign(&cfg, "claude-e903", true)
+            .unwrap_err()
+            .contains("nothing to forget")
+    );
+
+    let again = continue_target(&cfg, "claude-e90320f4");
+    assert!(again.fresh, "nothing holds it now: {again:?}");
+    let h = open(&cfg);
+    assert_eq!(said(&h, "MAC-HISTORY-QUESTION"), 1, "imported again, once");
+    assert_eq!(h.config().engine, Engine::Claude);
+    drop(h);
+    crate::harness::claude_turn::release(&cfg.session_id);
+    drop(own);
+}
